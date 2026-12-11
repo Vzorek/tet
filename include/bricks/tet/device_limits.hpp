@@ -5,8 +5,8 @@
 
 /**
  * Per-game capacities of the device firmware. Games are cached and loaded at run time, so a game must fit the limits
- * the firmware was built with. The TypeScript build refuses games that exceed them (`tet/ts/analysis/device-limits.ts`,
- * compared with this file by `device-limits.test.ts`). Sizes and reasons: tet/docs/runtime.md#device-limits.
+ * the firmware was built with. The TypeScript build refuses games that exceed them (`ts/analysis/device-limits.ts`,
+ * compared with this file by `device-limits.test.ts`). Sizes and reasons: docs/runtime.md#device-limits.
  */
 namespace bricks::tet::bayou::device_limits {
 
@@ -18,14 +18,14 @@ inline constexpr std::size_t targets = 8;
 inline constexpr std::size_t events = 64;
 /// Bytes of one event payload of a game with a full root, in RAM, in the journal and on the radio: the code byte, the
 /// mark byte and the recorded values at their widths. One compact checkpoint still holds
-/// 16 worst-case operations with it (`session.hpp` asserts it). See tet/docs/state-layout.md#budgets.
+/// 16 worst-case operations with it (`session.hpp` asserts it). See docs/state-layout.md#budgets.
 inline constexpr std::size_t payload_bytes = 96;
 /// Capture definitions of one class over all its events. The routing game's truck, whose visit is 23 `onEnter` arms each
-/// binding its router and reading its values, needs 63 (tet/docs/routing-game.md#trucks).
+/// binding its router and reading its values, needs 63 (docs/routing-game.md#trucks).
 inline constexpr std::size_t captures = 64;
 /// Slots of one KeyedCounter LVar: the values of its setup key.
 inline constexpr std::size_t keyed_slots = 16;
-/// A class's state in bytes, its values at their widths (tet/docs/state-layout.md#budgets): its scalar fields, hidden
+/// A class's state in bytes, its values at their widths (docs/state-layout.md#budgets): its scalar fields, hidden
 /// ones included, then its own LVar components or a game with a full root's timeline number.
 inline constexpr std::size_t state_bytes = 256;
 /// Members of one owner history: the root and the owner.
@@ -37,7 +37,7 @@ inline constexpr std::size_t seals = 8;
 /// Largest checkpoint: one Chronicler record. A checkpoint is never split over several records.
 inline constexpr std::size_t checkpoint_bytes = 4079;
 
-/// First card page a guest class uses: the user page after page 4, the persistent page (tet/docs/guests.md#card-layout).
+/// First card page a guest class uses: the user page after page 4, the persistent page (docs/guests.md#card-layout).
 inline constexpr std::size_t card_first_page = 5;
 /// Card models a guest class has a layout for: NTAG213, NTAG215 and NTAG216, told apart by their page counts.
 inline constexpr std::size_t card_models = 3;
@@ -48,7 +48,7 @@ inline constexpr std::size_t card_config_pages = 5;
 /// The default RAM budget of one device's neighbor table (`partial::Neighborhood::bytes`), which a package may set per
 /// device type; a full table drops the neighbor heard longest ago. 8 KiB is 5 % of the ~160 KiB a
 /// board has free after loading a game; an entry is 26 B and its beacon's bytes, so it holds 240 neighbors that advertise
-/// two u32 values, or 163 that advertise six. See tet/docs/neighborhood-interactions.md#limits.
+/// two u32 values, or 163 that advertise six. See docs/neighborhood-interactions.md#limits.
 inline constexpr std::size_t neighborhood_bytes = 8192;
 /// A neighbor entry without its beacon's bytes (`partial::Neighborhood::Neighbor`).
 inline constexpr std::size_t neighbor_bytes = 26;
@@ -67,7 +67,7 @@ inline constexpr std::size_t escrows = 4;
 /// per device type: its escrows, the transactions it closed last, the answers it owes and its
 /// responder table, which takes the rest. 700 B are fixed and an initiator takes 15 B, so 2 KiB holds 89 initiators;
 /// when they are all taken, an offer from a new initiator is not answered. See
-/// tet/docs/neighborhood-interactions.md#limits-1.
+/// docs/neighborhood-interactions.md#limits-1.
 inline constexpr std::size_t transaction_bytes = 2048;
 /// The fixed part of the transaction tables, and one responder table entry (`partial::Transactions`).
 inline constexpr std::size_t transaction_table_bytes = 700;

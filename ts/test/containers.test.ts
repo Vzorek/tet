@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { buildGame } from "../analysis/game-build.js";
 
-// Container fields of local state (tet/docs/state-layout.md#containers): their layout, the logic the build emits for
+// Container fields of local state (docs/state-layout.md#containers): their layout, the logic the build emits for
 // them, and what it refuses.
 const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 const imports = `import { all, definePackage, deviceClass, event, global, local, sequence } from ${

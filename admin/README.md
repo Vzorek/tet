@@ -95,12 +95,12 @@ Creation records the verified runtime association in the chosen workspace. If th
 save fails, reload and let *Make ready* take up the run, or link it there;
 do not create another runtime session merely to retry a workspace save.
 Catalog and session readback require TET firmware with the
-[library-query extension](../tet/docs/console-library.md).
+[library-query extension](../docs/console-library.md).
 
 The map screen shows a running game's devices with their values, named by the game build's
 `names.txt`, and playing-field maps where you place static devices over an optional
 background image; it needs a full root with the
-[live-view queries](../tet/docs/console-library.md#live-views). See the [live view](docs/live-view.md),
+[live-view queries](../docs/console-library.md#live-views). See the [live view](docs/live-view.md),
 which also explains how to try it against a simulated root with no boards.
 
 The optional [Game Studio](../studio/README.md) edits, verifies and simulates game

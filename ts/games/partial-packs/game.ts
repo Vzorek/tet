@@ -4,15 +4,15 @@ import {
 } from "../authoring.js";
 
 // A synthetic fixture for a partial root, not a port of any game (GhostBuster is ../ghostbuster): ticks and
-// physical state (tet/docs/neighborhood-interactions.md#ticks and #physical-state), a request with a timeline event, and
+// physical state (docs/neighborhood-interactions.md#ticks and #physical-state), a request with a timeline event, and
 // two transactions. A proton pack drains one charge a second and recharges ten a second while an open charger is near. Its
 // trigger and battery are physical state the device adapter polls: holding the trigger fires the beam each second the
 // pack has charge for it, the beam is off each second it is released, and `check` copies the battery into the pack's
-// state. The local-only ticks merge (tet/docs/neighborhood-interactions.md#tick-merging); fire does not, as it adds to
+// state. The local-only ticks merge (docs/neighborhood-interactions.md#tick-merging); fire does not, as it adds to
 // the base's shots, and turning the beam off is journaled alone, as it changes an advertised value. The base's `storm` warning reaches
 // every pack, which shields itself if its battery holds at least 20 %.
 //
-// Two transactions change both sides (tet/docs/neighborhood-interactions.md#transactions). A pack buys 100 charge for
+// Two transactions change both sides (docs/neighborhood-interactions.md#transactions). A pack buys 100 charge for
 // 10 points at an open charger near it when its `buy` button is pressed (`sale`, loss: what a broken-off sale moved may
 // vanish, never exist twice). A ghost worn down to no health by a beaming pack hands that pack its ectoplasm (`trap`,
 // doubling: better a ghost counted twice than a bust lost).

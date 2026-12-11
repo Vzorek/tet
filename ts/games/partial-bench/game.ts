@@ -1,6 +1,6 @@
 import { definePackage, deviceClass, local, neighborhood, environment, event } from "../authoring.js";
 
-// The board run's game (tet/docs/partial-root-games.md, step 10): every partial-root runtime path the bench console can drive
+// The board run's game (docs/partial-root-games.md, step 10): every partial-root runtime path the bench console can drive
 // with its two buttons. A tap is a local event that contributes to an LVar and sends a request; the root's rule
 // counts it and pushes a timeline event for every device, whose reaction counts the timeline event. A light toggles a neighborhood field and
 // records what the device hears of its neighbours'.

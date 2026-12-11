@@ -34,7 +34,7 @@ namespace bricks::tet {
  * Chunk 'K', u8 version, u64 id, u32 size, u16 index, bytes.
  *
  * Every frame goes out through the resident's `Airtime` as its transfer source (`Airtime::Priority::Transfer`), which
- * gets the tokens session traffic leaves and at least one in four; see tet/docs/distribution.md#replication.
+ * gets the tokens session traffic leaves and at least one in four; see docs/distribution.md#replication.
  */
 class Replicator final : public Airtime::Source {
   public:
@@ -68,7 +68,7 @@ class Replicator final : public Airtime::Source {
             throw std::runtime_error("transport packets are too small");
     }
 
-    /// Sets the persistent name this device advertises (tet/docs/device-linking.md); empty: none.
+    /// Sets the persistent name this device advertises (docs/device-linking.md); empty: none.
     void set_identifier(std::string identifier) {
         if (!valid_device_identifier(identifier))
             throw std::invalid_argument("identifier must be at most 12 ASCII letters, digits, '-' or '_'");

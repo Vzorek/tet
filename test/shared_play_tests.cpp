@@ -1,4 +1,4 @@
-// A device that changes a shared value (tet/docs/shared-state.md): an altar of the raid-boss example, played
+// A device that changes a shared value (docs/shared-state.md): an altar of the raid-boss example, played
 // by LocalPlay over a device journal, with the `W` records its hits leave.
 
 #include "bricks/tet/device_journal.hpp"

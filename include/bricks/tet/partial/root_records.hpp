@@ -36,9 +36,9 @@ struct LvarRead {
  * could not take is kept, marked `refused`: it has no number and does not count, and replay refuses it again from the
  * mark. Values are at their widths with no counts, sized by the root class: a request's data by its rule (a
  * transaction report's `Report::bytes`), a root event's by its captures, the emitted timeline event's by its layout;
- * the sequence and the timeline count are u16s (tet/docs/state-layout.md#protocol-integers), an LVar value a u32, and
- * the reads keep their one-byte count. See tet/docs/partial-root-games.md#4-root-runtime and
- * tet/docs/distribution.md#the-timeline.
+ * the sequence and the timeline count are u16s (docs/state-layout.md#protocol-integers), an LVar value a u32, and
+ * the reads keep their one-byte count. See docs/partial-root-games.md#4-root-runtime and
+ * docs/distribution.md#the-timeline.
  */
 struct RootRecord {
     static constexpr std::uint8_t request_kind = 'Q';
@@ -269,7 +269,7 @@ struct RootSnapshot {
 
 /**
  * @brief A full root's `D` record: a device's record as it was admitted. Kind, the device's 6-byte id, then the record
- * as sent. See tet/docs/commitment-engine.md#the-engine-on-the-root.
+ * as sent. See docs/commitment-engine.md#the-engine-on-the-root.
  */
 struct DeviceRecord {
     static constexpr std::uint8_t kind = 'D';

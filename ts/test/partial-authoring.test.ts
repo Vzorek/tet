@@ -12,7 +12,7 @@ import type { GameModel } from "../analysis/game-model.js";
 import { timelineBudget, timelineShare } from "../analysis/timeline-budget.js";
 import { formatDiagnostic, loadProject } from "../analysis/project.js";
 
-// Step 2 of tet/docs/partial-root-games.md: the authoring API, partial/full derivation, the scope rule and the one-frame
+// Step 2 of docs/partial-root-games.md: the authoring API, partial/full derivation, the scope rule and the one-frame
 // size check.
 const authoring = fileURLToPath(new URL("../../games/authoring.d.ts", import.meta.url));
 const imports = `import { definePackage, deviceClass, local, neighborhood, global, environment, event, observe, setup,
@@ -61,7 +61,7 @@ const player = `const player = deviceClass({ name: "player", state: {
 } });
 `;
 
-/** The spec's flag-race example (tet/docs/partial-root-games.md#1-authoring-api), without its device adapters. */
+/** The spec's flag-race example (docs/partial-root-games.md#1-authoring-api), without its device adapters. */
 const flagRace = `const teams = { values: { red: 0, blue: 1 } } as const;
 export const referee = deviceClass({
   name: "referee", singleton: true,

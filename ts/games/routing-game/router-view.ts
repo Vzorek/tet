@@ -3,7 +3,7 @@ import { screen } from "../../../devices/rg_box/screen.js";
 
 /*
  * What the three router classes' device adapters share: a router as they show it, the `generic` one-line render and the
- * `rg_box` screen (tet/docs/rg-box.md). Each class has its own adapter files, as a device adapter serves one class; they
+ * `rg_box` screen (docs/rg-box.md). Each class has its own adapter files, as a device adapter serves one class; they
  * only read their class's fields into a `Router`.
  */
 
@@ -43,7 +43,7 @@ export function ready(busy: number, inputs: readonly Store[]): boolean {
   return busy === 0 && inputs.every(input => input.stock >= input.amount);
 }
 
-/** A store against the capacity, or for the sink against what a run needs (tet/docs/routing-game-rules.md#displays). */
+/** A store against the capacity, or for the sink against what a run needs (docs/routing-game-rules.md#displays). */
 function shown(router: Router, store: Store): string {
   return `${colours[store.colour]}=${store.stock}/${router.capacity ?? store.amount}`;
 }

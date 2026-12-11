@@ -2,7 +2,7 @@ import {
   defineGameParams, definePackage, deviceClass, global, local, neighborhood, run, runtime, seconds, transaction,
 } from "../authoring.js";
 
-// The four-board run's game (tet/devices/full_bench_test.py): what a game with a full root in the default mode does, with
+// The four-board run's game (devices/full_bench_test.py): what a game with a full root in the default mode does, with
 // the bench console's two buttons. All share the boss's hit points and a pot; a panel also pays a stall, the other class,
 // so that there are two to link. Each board's light button goes to its next event, its tap makes that event.
 const game = defineGameParams({

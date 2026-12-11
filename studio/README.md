@@ -1,8 +1,5 @@
 # Bricks Game Studio
 
-Published LAN instance: [studio.example.org](https://studio.example.org/).
-[Deployment and service lifecycle](docs/lan-hosting.md).
-
 VS Code Explorer and Monaco TypeScript game editor with verified TET builds and an embedded Schwi
 simulator running the real C++ runtime. See the [feature contract](docs/development-environment.md)
 for storage, replay, hosting and verification boundaries.
@@ -11,7 +8,7 @@ Requires Node.js 24+, npm, CMake and an activated Emscripten SDK. Build dependen
 are downloaded during installation; the built application uses local assets.
 
 ```sh
-npm ci --prefix tet/ts
+npm ci --prefix ts
 npm ci --prefix studio
 npm --prefix studio run build:wasm
 npm --prefix studio run build:deployment
@@ -20,7 +17,7 @@ npm --prefix studio run dev
 ```
 
 Open the development server's localhost URL. Press **▶ Run**: the example plays, with
-[simulated players](../tet/docs/simulator-example.md).
+[simulated players](../docs/simulator-example.md).
 Use Projects to create, duplicate or archive games. Expand Scenario editor to
 edit devices, setup values and timed actions on the authoring map. Build problems
 open their source locations. Expand Deploy & monitor devices to connect a host

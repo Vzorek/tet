@@ -1,7 +1,7 @@
 import { all, defineGameParams, definePackage, deviceClass, global, local, neighborhood, physical, run, runtime, seconds, setup } from "../authoring.js";
 
 /*
- * GhostBuster by its rules (tet/docs/ghostbuster-rules.md); tet/docs/ghostbuster-game.md has the mapping
+ * GhostBuster by its rules (docs/ghostbuster-rules.md); docs/ghostbuster-game.md has the mapping
  * and what tet cannot say yet.
  *
  * Every device there acts twice a second on the signals it hears. Here a signal is an advertised field, and a rule a

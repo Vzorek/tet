@@ -1,6 +1,6 @@
 // Ticks, physical state, the version counters and tick merging in games with a partial root, on the partial-packs
 // example: a pack's ticks at exact periods of game time, its poll function polled only after the hardware's update,
-// clamped values, replay that never polls (tet/docs/neighborhood-interactions.md#ticks and #physical-state), and merged
+// clamped values, replay that never polls (docs/neighborhood-interactions.md#ticks and #physical-state), and merged
 // runs of firings journaled as `C` records (#tick-merging).
 
 #include "bricks/tet/device_journal.hpp"

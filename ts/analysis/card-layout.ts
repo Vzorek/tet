@@ -2,11 +2,11 @@ import type ts from "typescript";
 import type { GameModel } from "./game-model.js";
 import { layoutOf } from "./layout.js";
 
-/** A guest class's card layout, as the package carries it (class flag b2); see tet/docs/guests.md#card-layout. */
+/** A guest class's card layout, as the package carries it (class flag b2); see docs/guests.md#card-layout. */
 export interface CardLayout {
   /** Bit i: hosts playing class index i may run this class. */
   hosts: number;
-  /** Pages of the class's state bytes (tet/docs/state-layout.md#packing), its monotonic fields' own components
+  /** Pages of the class's state bytes (docs/state-layout.md#packing), its monotonic fields' own components
    * included, the last one padded. */
   statePages: number;
 }

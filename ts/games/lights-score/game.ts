@@ -1,7 +1,7 @@
 import { definePackage, deviceClass, local, global, observe, all, seconds } from "../authoring.js";
 
 // A synthetic fixture, not a port of any game: one writer per field under a full root
-// (tet/docs/commitment-engine.md). A bust counts for the team only with the house's lights on, as the player last heard
+// (docs/commitment-engine.md). A bust counts for the team only with the house's lights on, as the player last heard
 // them published. That read is a fact: a bust made after the lights went off, before the player heard so, counts at
 // the root too, which never judges an event.
 export const house = deviceClass({

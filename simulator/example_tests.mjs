@@ -1,14 +1,14 @@
-// Plays Studio's GhostBuster example (tet/docs/simulator-example.md) without its page:
+// Plays Studio's GhostBuster example (docs/simulator-example.md) without its page:
 // node example_tests.mjs <tet_simulator.js> <folder of the built game>
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import ts from "../ts/node_modules/typescript/lib/typescript.js";
-import { SimulatedGame, buttonsOf } from "../../studio/simulator/game.js";
+import { SimulatedGame, buttonsOf } from "../studio/simulator/game.js";
 
 const [wasm, built] = process.argv.slice(2).map(path => resolve(path));
-const example = name => readFileSync(new URL("../../studio/examples/ghostbuster/" + name, import.meta.url), "utf8");
+const example = name => readFileSync(new URL("../studio/examples/ghostbuster/" + name, import.meta.url), "utf8");
 const module = await (await import(pathToFileURL(wasm).href)).default();
 const { outputText } = ts.transpileModule(example("players.ts"), { compilerOptions: { target: "es2022", module: "esnext" } });
 const players = (await import("data:text/javascript," + encodeURIComponent(outputText))).default;

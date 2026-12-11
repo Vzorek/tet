@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { buildGame } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
-// remoteReconciliation and observe.global (tet/docs/neighborhood-interactions.md#remote-reconciliation,
+// remoteReconciliation and observe.global (docs/neighborhood-interactions.md#remote-reconciliation,
 // #global-reads): what the build accepts and refuses, and what it emits.
 const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 

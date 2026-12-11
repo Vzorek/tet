@@ -6,7 +6,7 @@
 #include <span>
 
 /**
- * Container fields of a class's local state (tet/docs/state-layout.md#containers): `capacity` elements of `bits` bits,
+ * Container fields of a class's local state (docs/state-layout.md#containers): `capacity` elements of `bits` bits,
  * packed from bit 0 of the container's first byte, little endian, element 0 first. The all-ones pattern at the element
  * width marks an empty slot; elements fill the slots from index 0, so the size is the count of slots before the first
  * empty one. A freed slot, and the padding bits of the last byte, are ones. The build calls each function only on the

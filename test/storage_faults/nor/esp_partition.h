@@ -3,7 +3,7 @@
 // Keep the regular fake partition and override only its two mutation functions.
 #define esp_partition_write original_partition_write
 #define esp_partition_erase_range original_partition_erase_range
-#include "../../host_flash/esp_partition.h"
+#include_next <esp_partition.h>
 #undef esp_partition_write
 #undef esp_partition_erase_range
 

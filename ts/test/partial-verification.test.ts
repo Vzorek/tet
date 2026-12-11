@@ -9,8 +9,8 @@ import { buildGame, runGameDefinition, type BuildResult } from "../analysis/game
 import type { GameModel } from "../analysis/game-model.js";
 import { verifyScopedPackage, type ScopedOperationVerification } from "../analysis/scoped-verification.js";
 
-// Step 3 of tet/docs/partial-root-games.md: recorded reads, LVar thresholds, `once` timeline events and root field reports
-// (tet/docs/scoped-verification.md#games-with-a-partial-root-and-the-root-class). Every adversarial game below must come out
+// Step 3 of docs/partial-root-games.md: recorded reads, LVar thresholds, `once` timeline events and root field reports
+// (docs/scoped-verification.md#games-with-a-partial-root-and-the-root-class). Every adversarial game below must come out
 // disproven or unknown, never proven.
 const imports = `import { definePackage, deviceClass, local, neighborhood, environment, event, observe, setup,
   all, sequence } from ${JSON.stringify(fileURLToPath(new URL("../../games/authoring.js", import.meta.url)))};\n`;
@@ -36,7 +36,7 @@ async function build(source: string): Promise<Built> {
 const once = (built: Built, name: string) => built.rootVerification!.timelineEvents.find(item => item.timelineEvent === name)!.once;
 const notProven = (status: string, label: string) => assert.notEqual(status, "proven", label);
 
-/** The spec's flag-race (tet/docs/partial-root-games.md#1-authoring-api), with room for one more root rule or event. */
+/** The spec's flag-race (docs/partial-root-games.md#1-authoring-api), with room for one more root rule or event. */
 const flagRace = (extra = "") => `const teams = { values: { red: 0, blue: 1 } } as const;
 export const referee = deviceClass({
   name: "referee", singleton: true,

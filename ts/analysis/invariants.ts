@@ -23,7 +23,7 @@ export interface InvariantReader {
 interface Lowered { name: string; of?: string; check: string }
 
 /**
- * The package's invariant bundle (tet/docs/neighborhood-interactions.md#game-invariants), or undefined when it declares
+ * The package's invariant bundle (docs/neighborhood-interactions.md#game-invariants), or undefined when it declares
  * none: `cls.invariant(name, state => ...)` calls and `definePackage({ invariants })`, lowered to ES5 with the
  * class tables and the runtime that checks them over the root's snapshots.
  */

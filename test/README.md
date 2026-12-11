@@ -3,7 +3,7 @@
 Run the host tests from the repository root:
 
 ```sh
-cmake -S tet/test -B /tmp/tet-lvar-build -DCMAKE_BUILD_TYPE=Debug
+cmake -S test -B /tmp/tet-lvar-build -DCMAKE_BUILD_TYPE=Debug
 cmake --build /tmp/tet-lvar-build -j2
 ctest --test-dir /tmp/tet-lvar-build --output-on-failure
 ```
@@ -106,7 +106,7 @@ detaching, and the adapted [Flood TTL](../docs/radio.md#flood-ttl).
 to the root with: the window, backoff and misses, cumulative acks by run and owner,
 streaming, and the `0xc1` frame's bounds.
 
-The board run of a game with a partial root is `tet/devices/semaphore/partial_bench_test.py`.
+The board run of a game with a partial root is `devices/semaphore/partial_bench_test.py`.
 
 `finite_set_tests` covers lattice laws, positive thresholds, invalid input,
 and runtime universe sizes from 1 to 257 members. The universe size is supplied
@@ -399,7 +399,7 @@ status, card workflow and audio asset checks. Its real LVGL shell/modal test is
 a separate headless build, using the firmware's downloaded LVGL 9.4 source:
 
 ```sh
-cmake -S tet/test/rg_box_ui -B /tmp/rg-box-ui-build
+cmake -S test/rg_box_ui -B /tmp/rg-box-ui-build
 cmake --build /tmp/rg-box-ui-build -j4
 ctest --test-dir /tmp/rg-box-ui-build --output-on-failure
 ```
@@ -421,4 +421,4 @@ over Schwi's ns-3 backend. They build with `-DSCHWI_WITH_NS3=ON` and take minute
 
 `live_console_demo` is not a test: it runs `full-charging` in real time over Schwi, packs
 walking between two chargers, and serves the root's console on a pseudo-terminal for the
-admin's [live view](../../admin/docs/live-view.md#trying-it-without-boards).
+admin's [live view](../admin/docs/live-view.md#trying-it-without-boards).

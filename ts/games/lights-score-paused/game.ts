@@ -1,8 +1,8 @@
 import { definePackage, deviceClass, local, global, observe, all, seconds } from "../authoring.js";
 
 // The lights-score fixture, pausable: the root may pause it, and while paused writes a player's state only through the
-// organizer's pause corrections (tet/docs/neighborhood-interactions.md#pause-corrections). Otherwise as lights-score,
-// a synthetic fixture (tet/docs/commitment-engine.md): a bust counts for the team only with the house's lights on, as
+// organizer's pause corrections (docs/neighborhood-interactions.md#pause-corrections). Otherwise as lights-score,
+// a synthetic fixture (docs/commitment-engine.md): a bust counts for the team only with the house's lights on, as
 // the player last heard them published, and the root never judges it again.
 export const house = deviceClass({
   name: "house", singleton: true,

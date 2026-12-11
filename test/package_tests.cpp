@@ -635,7 +635,7 @@ void environment_start_values() {
     require(values[1].value == 1, "a value from the root's row");
     require(resolve_environment(index, row_of(setup, 0x10), 0x0123456789abcdefull) == values, "deterministic");
 
-    // The derivation the TypeScript reference must reproduce; see tet/docs/scoped-setup.md.
+    // The derivation the TypeScript reference must reproduce; see docs/scoped-setup.md.
     const auto word = environment_word(0x0123456789abcdefull, 131074);
     std::cout << "environment_word(0x0123456789abcdef, 131074) = " << word << ", in 1..10: " << values[0].value << '\n';
     require(word == bayou::detail::setup_word({.mac = {0, 0, 0x01, 0x23, 0x45, 0x67}, .run_seed = 0x89abcdef}, 131074),

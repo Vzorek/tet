@@ -5,7 +5,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 await mkdir(root + 'public/deployment-core', { recursive: true });
 const result = spawnSync(process.env.EMXX || 'em++', [
   ...['root_wasm', 'root', 'stream_console'].map(name => root + `../admin/src/${name}.cpp`),
-  '-I' + root + '../admin/include', '-I' + root + '../tet/include',
+  '-I' + root + '../admin/include', '-I' + root + '../include',
   '-std=c++20', '-O2', '-fexceptions', '--no-entry',
   '-sASYNCIFY=1', '-sASYNCIFY_STACK_SIZE=65536', '-sMODULARIZE=1', '-sEXPORT_ES6=1', '-sENVIRONMENT=web,node',
   '-sALLOW_MEMORY_GROWTH=1', '-sSTACK_SIZE=1048576', '-sDISABLE_EXCEPTION_CATCHING=0',

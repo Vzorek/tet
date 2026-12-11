@@ -1,4 +1,4 @@
-// The charging example through Node over the Schwi radio (tet/docs/neighborhood-interactions.md): players walk up to
+// The charging example through Node over the Schwi radio (docs/neighborhood-interactions.md): players walk up to
 // chargers and away, so chargers enter and leave their neighborhood by signal strength, open and close, and a pause
 // holds entering back until the run resumes. A button binds the nearest open charger; another copies the device id a
 // charger advertises into a device id field.

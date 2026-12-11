@@ -1,7 +1,12 @@
 import { mkdir, copyFile, rm, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
 import { build } from "vite";
 const root = new URL("../", import.meta.url);
+// Studio's sources import Schwi's from bricks.
+const bricks = spawnSync("python3", [fileURLToPath(new URL("../scripts/bricks.py", root)), "checkout"], { stdio: "inherit" });
+if (bricks.error) throw bricks.error;
+if (bricks.status !== 0) process.exit(bricks.status ?? 1);
 await mkdir(new URL("public/compiler/", root), { recursive: true });
 for (const [source, target] of [
   ["esbuild-wasm/esbuild.wasm", "esbuild.wasm"],
@@ -11,13 +16,13 @@ for (const [source, target] of [
   await copyFile(
     new URL(
       (source.startsWith("z3-solver/")
-        ? "../tet/ts/node_modules/"
+        ? "../ts/node_modules/"
         : "node_modules/") + source,
       root,
     ),
     new URL("public/compiler/" + target, root),
   );
-// The simulated game is the admin's own page (tet/docs/simulator.md), so that it changes with it.
+// The simulated game is the admin's own page (docs/simulator.md), so that it changes with it.
 const page = new URL("public/simulator/", root), admin = new URL("../admin/web/", root);
 await rm(page, { recursive: true, force: true });
 await mkdir(page, { recursive: true });

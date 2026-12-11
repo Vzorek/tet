@@ -9,7 +9,7 @@ for (const [command, args] of [
     [
       "cmake",
       "-S",
-      root + "../tet/simulator",
+      root + "../simulator",
       "-B",
       build,
       "-DCMAKE_BUILD_TYPE=Release",

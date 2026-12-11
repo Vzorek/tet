@@ -12,7 +12,7 @@ import { partialGameSource, runtimeGameSource } from "../analysis/runtime-game.j
 import { frameProblems } from "../analysis/partial-frames.js";
 import { InvalidDefinition, type GameModel } from "../analysis/game-model.js";
 
-// tet/docs/neighborhood-interactions.md: neighbor bindings, stale reads (heardWithin), and onEnter and onLeave.
+// docs/neighborhood-interactions.md: neighbor bindings, stale reads (heardWithin), and onEnter and onLeave.
 
 const here = dirname(fileURLToPath(import.meta.url));
 const authoring = join(here, "../../games/authoring.d.ts");

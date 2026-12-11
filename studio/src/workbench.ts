@@ -40,9 +40,9 @@ import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
 import TsWorker from "@codingame/monaco-vscode-standalone-typescript-language-features/worker?worker";
 import JsonWorker from "@codingame/monaco-vscode-standalone-json-language-features/worker?worker";
 import TextmateWorker from "@codingame/monaco-vscode-textmate-service-override/worker?worker";
-import authoring from "../../tet/ts/games/authoring.d.ts?raw";
+import authoring from "../../ts/games/authoring.d.ts?raw";
 import schwi from "../simulator/schwi.d.ts?raw";
-import verification from "../../tet/ts/verification/model.ts?raw";
+import verification from "../../ts/verification/model.ts?raw";
 import type { BuildDiagnostic } from "./diagnostics";
 import { validateProject, type Project } from "./project";
 

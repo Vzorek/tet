@@ -58,7 +58,7 @@ namespace bricks::tet::partial {
  * overwrites them. Under such a root every
  * record but a `P` is journaled to be sent to the root by `uploads` (a `RecordUplink`), and a part's ending bypasses
  * the outbox. The root's pause corrections are applied by `correct`, each journaled as an `X` record. See
- * tet/docs/partial-root-games.md#local-state-and-journal and tet/docs/commitment-engine.md#on-the-device.
+ * docs/partial-root-games.md#local-state-and-journal and docs/commitment-engine.md#on-the-device.
  */
 template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Host::Own, public shared::Store {
   public:
@@ -488,7 +488,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
      * Applies the root's pause correction `correction`; `PartialRun` passes one only while the
      * run is paused at the pause it names. One newer than the last applied is journaled as an `X` record, which goes to
      * the root like any record and is its delivery, and sets the values it names
-     * (tet/docs/neighborhood-interactions.md#pause-corrections). Ignored: applied already, or another device's.
+     * (docs/neighborhood-interactions.md#pause-corrections). Ignored: applied already, or another device's.
      */
     Result correct(const Correction& correction) {
         if (m_full)
@@ -586,7 +586,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
     /**
      * An offer from neighbor `offer.sender`, of class `initiator_class`, heard at `time` (step 2 of
-     * tet/docs/neighborhood-interactions.md#the-transaction-protocol). One for another device, of a type this class
+     * docs/neighborhood-interactions.md#the-transaction-protocol). One for another device, of a type this class
      * does not respond to, or from another class is ignored. A duplicate gets the stored answer, an older one stale; a
      * new initiator that finds the responder table full, or an offer that finds no room in the outbox for its report or
      * a timeline event waiting, gets no answer, and the initiator sends it again. Otherwise it is accepted or refused
@@ -1092,7 +1092,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
     /**
      * Of the arms of `call`'s branched event or tick, the first whose guard holds on `state`, in `m_values`; the first
-     * arm when none does (tet/docs/neighborhood-interactions.md#encounters). `call` when its event does not branch.
+     * arm when none does (docs/neighborhood-interactions.md#encounters). `call` when its event does not branch.
      */
     std::optional<Game::Call> first_arm(const Game::Call& call, const State& state, std::uint32_t game_time,
                                         const bayou::Reads& reads,
@@ -1326,7 +1326,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
     /**
      * Lowers the data word of each of `data`'s "up to" legs to what moves within a visit: no more than it says, the
-     * giver holds or the receiver has room for, as `a` and `b`, the two sides, say (tet/docs/guests.md).
+     * giver holds or the receiver has room for, as `a` and `b`, the two sides, say (docs/guests.md).
      */
     static void fit(const Party& a, const Party& b, std::span<std::uint8_t> data) {
         for (std::size_t i = 0; i < a.side.leg_count && i < b.side.leg_count; ++i) {
@@ -1662,7 +1662,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     }
 
     /**
-     * Plays one period's ticks in RAM (tet/docs/neighborhood-interactions.md#the-rule). The firings that apply extend
+     * Plays one period's ticks in RAM (docs/neighborhood-interactions.md#the-rule). The firings that apply extend
      * the open run when they are the run's next period, with its firings and recorded values and within its merge bound
      * (`TickRun::extends`); otherwise the open run closes and they open a new one. Nothing if a firing that applies has
      * an outward effect: it makes requests, starts a transaction, contributes to an LVar or changes an advertised

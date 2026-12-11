@@ -1,7 +1,7 @@
-// The routing game's `rg_box` router adapters (ts/games/routing-game/*-rg-box.ts, tet/docs/rg-box.md) in the real
+// The routing game's `rg_box` router adapters (ts/games/routing-game/*-rg-box.ts, docs/rg-box.md) in the real
 // runtime: router B, a source of device type `rg_box`, matched in the setup by its persistent name, renders the box
 // screen in mQuickJS, its touch buttons start its process or only open and close a popup, and it hosts truck cards
-// through the firmware's card workflow (tet/devices/rg_box/card_workflow.hpp) with the screen's default plan, one `tap`
+// through the firmware's card workflow (devices/rg_box/card_workflow.hpp) with the screen's default plan, one `tap`
 // visit. Its screen says what a visit did: a delivery, a crash or a refusal. Router C, the sink, is `generic`; the
 // root plays the organizer and replays both routers' records. Every node hears every other.
 #include "bricks/tet/bayou/root_services.hpp"
@@ -41,7 +41,7 @@ struct Flash {
 constexpr std::uint8_t blue = 2;
 constexpr std::uint64_t root_mac = 11, box_mac = 22, c_mac = 23;
 
-/// A truck card's state as its class lays it out (tet/docs/state-layout.md): its info, colour and duty, then intact,
+/// A truck card's state as its class lays it out (docs/state-layout.md): its info, colour and duty, then intact,
 /// load and the ring.
 constexpr std::size_t intact = 2, load = 3;
 

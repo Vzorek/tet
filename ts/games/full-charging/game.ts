@@ -3,7 +3,7 @@ import {
   all, seconds, self, invariant, total,
 } from "../authoring.js";
 
-// The charging and partial-packs neighborhood interactions under a full root (tet/docs/neighborhood-interactions.md#both-
+// The charging and partial-packs neighborhood interactions under a full root (docs/neighborhood-interactions.md#both-
 // kinds-of-root): the same neighbor table, bindings, stale reads, entering and leaving, ticks and physical state as
 // under a partial root. Neighborhood values travel on the advertisement; each event a device makes is an operation of
 // its own history, with what it read recorded in it. remoteReconciliation is "never": nothing but the device's own
@@ -16,7 +16,7 @@ import {
 // last 10 s, `survey` notes the best level in reach if every charger it counts was heard in the last 10 s, `check`
 // copies the battery (physical) into the state, `watch` the device id a charger advertises as its warden (`guard`), in
 // six bytes, into a device id field. The organizer's `warn` pushes a storm, and every pack whose battery holds
-// at least 20 % shields itself. The root warns the organizer (tet/docs/neighborhood-interactions.md#game-invariants)
+// at least 20 % shields itself. The root warns the organizer (docs/neighborhood-interactions.md#game-invariants)
 // when a pack counts more departures than arrivals, or when the packs hold more than 5,000 charge in all.
 export const base = deviceClass({
   name: "base", singleton: true,
@@ -66,7 +66,7 @@ export const pack = deviceClass({
 
 const dock = charger.near.where(charger.state.open.atLeast(1));
 // A pack's arrivals after its first count as returns, and its departures after a return as partings: each arm is an
-// event of its own, which the root replays (tet/docs/neighborhood-interactions.md#encounters).
+// event of its own, which the root replays (docs/neighborhood-interactions.md#encounters).
 pack.onEnter(dock, (self, station) => guards()
   .when(self.state.docked.atMost(0), [self.state.docked.add(1), self.state.station.set(station.id)])
   .when(all(self.state.docked.atMost(999), self.state.returns.atMost(999)),

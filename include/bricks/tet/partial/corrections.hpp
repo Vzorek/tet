@@ -15,7 +15,7 @@
 namespace bricks::tet::partial {
 
 /**
- * @brief A pause correction (tet/docs/neighborhood-interactions.md#pause-corrections): the organizer's absolute values
+ * @brief A pause correction (docs/neighborhood-interactions.md#pause-corrections): the organizer's absolute values
  * for some of one device's values, which the root sends while the run is paused at the pause it names.
  *
  * Its bytes, the same in the root's `X` record, the device's `X` record and the `0xc7` frame: kind, the device's 6-byte

@@ -9,7 +9,7 @@ import type { GameModel } from "../analysis/game-model.js";
 import { frameProblems } from "../analysis/partial-frames.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
-// A game with a full root in the default mode is built for LocalPlay: ABI 2 classes with global fields (tet/docs/neighborhood-interactions.md#the-device-records-and-the-outbox).
+// A game with a full root in the default mode is built for LocalPlay: ABI 2 classes with global fields (docs/neighborhood-interactions.md#the-device-records-and-the-outbox).
 const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 
 /** The build's errors, its package bytes and class `logic`'s generated code. */

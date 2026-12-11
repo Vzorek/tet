@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Plays the partial-bench game (tet/ts/games/partial-bench) on three boards: a root and two panels. Destroys what is on
-them. Step 10 of tet/docs/partial-root-games.md; the results are summarised in tet/docs/runtime.md#evidence.
+"""Plays the partial-bench game (ts/games/partial-bench) on three boards: a root and two panels. Destroys what is on
+them. Step 10 of docs/partial-root-games.md; the results are summarised in docs/runtime.md#evidence.
 
     benchd lease soc=esp32c3 --slot b:soc=esp32c3 --slot c:soc=esp32c3 --ttl 40m \\
         -- python partial_bench_test.py <firmware build dir> <partial-bench package dir> <output dir> [--no-flash]
@@ -372,7 +372,7 @@ def run():
     check('applied everywhere', wait(until=all_show(panels, heard=total), limit=15), [shown(b) for b in panels])
 
     # 7. A hard error and the failure log: the next run's setup gives right a class the console has no device adapter
-    # for, so it cannot join. (A board that only declares such a class waits for another, tet/docs/distribution.md.)
+    # for, so it cannot join. (A board that only declares such a class waits for another, docs/distribution.md.)
     command(right, 'isolate 1')
     second = bench.put(root, setup('bench', 2, 'partial-bench', [(right.mac, {}, 'sensor')]))
     command(root, f'create {second:x}')

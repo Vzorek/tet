@@ -2,7 +2,7 @@
 """An s3-root alone, chosen as root, so a full root: boot, memory, a game with a full root in the default mode
 (full-charging, the root playing its singleton `base`), its journal across a restart and a crash, and a game under
 `remoteReconciliation: "always"` (timers, the root playing a `player`) whose history is archived in `tet_archive`, across
-a restart and a crash. Destroys what is on the board. See tet/devices/README.md.
+a restart and a crash. Destroys what is on the board. See devices/README.md.
 
     benchd lease soc=esp32s3 psram=octal --ttl 20m \\
         -- python root_bench_test.py <s3-root build dir> <full-charging package dir> <timers package dir> \\
@@ -162,7 +162,7 @@ def run():
     measure('seconds from create to the root showing its part', round(time.monotonic() - began, 2))
     s = memory('after load')
     check('the session is loaded', s['session'] == f'{session:016x}' and s['error'] == 'none', s)
-    # Organizer buttons work while paused (tet/docs/partial-root-games.md): this storm counts.
+    # Organizer buttons work while paused (docs/partial-root-games.md): this storm counts.
     check('an organizer input before the start is an event', command(root, 'in tap') == 1)
     began = time.monotonic()
     command(root, 'start')

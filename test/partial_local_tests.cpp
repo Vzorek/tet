@@ -1,5 +1,5 @@
 // A device's own play in games with a partial root: Outbox, its journal records and LocalPlay on the device journal, on
-// the golden package (tet/docs/partial-root-games.md, steps 6 and 6b).
+// the golden package (docs/partial-root-games.md, steps 6 and 6b).
 
 #include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/library.hpp"

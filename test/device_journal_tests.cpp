@@ -1,5 +1,5 @@
 // A device's one journal: control records where the newest wins, runs as Chronicler sessions, game records under
-// one overwrite rule (tet/docs/partial-root-games.md#storage-one-journal-per-device).
+// one overwrite rule (docs/partial-root-games.md#storage-one-journal-per-device).
 
 #include "bricks/tet/device_journal.hpp"
 

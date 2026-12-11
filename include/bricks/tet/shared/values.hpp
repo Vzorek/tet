@@ -12,7 +12,7 @@
 #include <vector>
 
 /**
- * Shared values: the values many devices change in a game with a full root (tet/docs/shared-state.md). Devices gossip
+ * Shared values: the values many devices change in a game with a full root (docs/shared-state.md). Devices gossip
  * their writes and hold them until the root has counted them (`Held`); the root puts them in the order they happened
  * (`Order`).
  */

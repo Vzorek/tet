@@ -2,7 +2,8 @@
 set -euo pipefail
 
 test_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-repo_dir=$(cd "$test_dir/../.." && pwd)
+repo_dir=$(cd "$test_dir/.." && pwd)
+chronicler_dir=$(python3 "$repo_dir/scripts/bricks.py" checkout)/chronicler
 fault_dir="$test_dir/storage_faults"
 build_dir=$(mktemp -d)
 trap 'rm -rf -- "$build_dir"' EXIT
@@ -12,13 +13,13 @@ if [[ ${SANITIZE:-0} == 1 ]]; then
     compile_flags+=(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie -no-pie)
 fi
 
-"${CXX:-c++}" "${compile_flags[@]}" -I "$fault_dir/nor" -I "$test_dir/host_flash" \
-    -I "$repo_dir/tet/include" -I "$repo_dir/chronicler/include" \
-    "$test_dir/bayou_large_storage_tests.cpp" "$repo_dir/chronicler/chronicler.cpp" \
+"${CXX:-c++}" "${compile_flags[@]}" -I "$fault_dir/nor" -I "$chronicler_dir/host_flash" \
+    -I "$repo_dir/include" -I "$chronicler_dir/include" \
+    "$test_dir/bayou_large_storage_tests.cpp" "$chronicler_dir/chronicler.cpp" \
     -o "$build_dir/partial-nor"
 
-"${CXX:-c++}" "${compile_flags[@]}" -I "$test_dir/host_flash" \
-    -I "$repo_dir/tet/include" -I "$repo_dir/chronicler/include" \
+"${CXX:-c++}" "${compile_flags[@]}" -I "$chronicler_dir/host_flash" \
+    -I "$repo_dir/include" -I "$chronicler_dir/include" \
     "$fault_dir/root_posix_faults.cpp" -Wl,--wrap=pwrite,--wrap=fsync,--wrap=ftruncate \
     -o "$build_dir/root-posix"
 

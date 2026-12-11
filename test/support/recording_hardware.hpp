@@ -13,7 +13,7 @@
 #include <vector>
 
 // A `Hardware` for host tests and Schwi: it posts named events on request, holds the physical readings a test sets, and
-// records what each render handed it. See tet/docs/runtime.md#hardware.
+// records what each render handed it. See docs/runtime.md#hardware.
 namespace bricks::tet::test {
 
 /// Generic host hardware's buttons, by the names the test packages' `generic` device adapters know.

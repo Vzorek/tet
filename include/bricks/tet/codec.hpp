@@ -13,7 +13,7 @@ namespace bricks::tet::bayou {
 
 /// One datagram: ESP-NOW v2's 1470-byte payload (`ESP_NOW_MAX_DATA_LEN_V2`) less disnet's `EspNow` header (source,
 /// target, sequence: 16) and `Flood` header (TTL, origin: 7), `Flood<EspNow>::max_payload_size` on the firmware. Every
-/// tet frame fits it (tet/docs/radio.md#the-datagram).
+/// tet frame fits it (docs/radio.md#the-datagram).
 inline constexpr std::size_t max_datagram_bytes = 1447;
 
 /// Every tet frame fits one datagram; transports with more framing overhead can supply a smaller DatagramBytes to the
@@ -171,7 +171,7 @@ class PacketReader {
  * descriptor can be recovered from the operation payload in that same game.
  *
  * A payload is `Bytes` bytes, the same in RAM as on the wire; an operation carries them up to the last that is not
- * zero, and a reader restores the zeros (tet/docs/state-layout.md#payloads).
+ * zero, and a reader restores the zeros (docs/state-layout.md#payloads).
  */
 template <std::size_t Members, std::size_t Bytes> class PacketCodec {
     static_assert(Members > 0 && Members <= 8);

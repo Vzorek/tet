@@ -2,7 +2,7 @@
 // the encounters from a scripted root; `labels` gives the session's game id and class names from its package. A root that
 // refuses a query (`TET ERROR`) answers 409 and blocks nothing; a malformed reply blocks the console.
 #include "bricks/admin/root.hpp"
-#include "../../tet/test/support/runtime_packages.hpp"
+#include "../../test/support/runtime_packages.hpp"
 #include "bricks/tet/sha256.hpp"
 #include <algorithm>
 #include <cassert>

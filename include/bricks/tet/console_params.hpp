@@ -13,7 +13,7 @@ namespace bricks::tet {
 
 /**
  * @brief A root's console verbs for the game's runtime params, `params` and `param`
- * (tet/docs/scoped-setup.md#runtime-params has their formats). Answers nothing for any other.
+ * (docs/scoped-setup.md#runtime-params has their formats). Answers nothing for any other.
  * @throws std::runtime_error For a malformed or refused one; nothing is changed then.
  */
 template <class Node>

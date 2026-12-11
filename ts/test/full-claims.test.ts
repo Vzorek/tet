@@ -9,8 +9,8 @@ import { buildGame } from "../analysis/game-build.js";
 import type { GameModel } from "../analysis/game-model.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
-// A game with a full root and a root class (tet/docs/partial-root-games.md#timeline-events-in-games-with-a-full-root;
-// tet/test/full_root_schwi_tests.cpp): the root class runs on the partial-root runtime (ABI 2 logic), the device class in its
+// A game with a full root and a root class (docs/partial-root-games.md#timeline-events-in-games-with-a-full-root;
+// test/full_root_schwi_tests.cpp): the root class runs on the partial-root runtime (ABI 2 logic), the device class in its
 // history (ABI 1), turning each timeline event into an operation of its own history. A game with a full root has no requests.
 const games = fileURLToPath(new URL("../../games/", import.meta.url));
 const project = join(games, "full-claims", "tsconfig.json");

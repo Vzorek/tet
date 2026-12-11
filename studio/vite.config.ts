@@ -1,5 +1,5 @@
 import { defineConfig } from "vite";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { hostedFiles } from "./scripts/hosted-files.ts";
 const dependencies = JSON.parse(
   readFileSync(new URL("./package.json", import.meta.url), "utf8"),
@@ -20,7 +20,7 @@ export default defineConfig({
       "Cross-Origin-Opener-Policy": "same-origin",
       "Cross-Origin-Embedder-Policy": "require-corp",
     },
-    fs: { allow: [".."] },
+    fs: { allow: ["..", ...(existsSync("../.bricks") ? [realpathSync("../.bricks")] : [])] },
   },
   preview: {
     headers: {

@@ -1,4 +1,4 @@
-// Games with a partial root through Node over the Schwi radio (tet/docs/partial-root-games.md, step 7): the golden
+// Games with a partial root through Node over the Schwi radio (docs/partial-root-games.md, step 7): the golden
 // package's referee on the root and three player devices. Neighborhood reads and LVars on the state carrier, a claim to
 // the root and its one timeline event, organizer events while paused, restarts, and a full journal as a hard error.
 // Built twice: on Chronicler, and as partial_run_journal_tests on a ForwardingJournal (TET_FORWARDING_JOURNAL), a

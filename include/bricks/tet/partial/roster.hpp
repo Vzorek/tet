@@ -11,7 +11,7 @@ namespace bricks::tet::partial {
 
 /**
  * @brief The run's members as the state carrier reads them, under either kind of root: residents by their 6-byte id,
- * their MAC (tet/docs/neighborhood-interactions.md#the-6-byte-id), and the class each one declared when it joined. It
+ * their MAC (docs/neighborhood-interactions.md#the-6-byte-id), and the class each one declared when it joined. It
  * reads the register, so a device that joins mid-run is known at once.
  */
 class Roster final : public StateCarrier::Directory {

@@ -1,6 +1,6 @@
 // The root's side of games with a partial root: its journal records, RootPlay on the device journal, AckBatch, and the
 // run's timeline (the register's entries, their spread and order, its budget), on the golden package
-// (tet/docs/partial-root-games.md, steps 6 and 6b; tet/docs/distribution.md#the-timeline).
+// (docs/partial-root-games.md, steps 6 and 6b; docs/distribution.md#the-timeline).
 
 #include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/library.hpp"

@@ -366,7 +366,7 @@ void failures_and_captures() {
         require(failed && state == game.initial());
     }
 
-    // Logic that throws or runs past its time limit is the hard error Error::Logic (tet/docs/callback-handlers.md).
+    // Logic that throws or runs past its time limit is the hard error Error::Logic (docs/callback-handlers.md).
     for (const auto code : {3u, 6u}) {
         std::optional<bricks::tet::Error> error;
         try {
@@ -1062,7 +1062,7 @@ void full_payloads_replay() {
 }
 
 /**
- * Byte state through a checkpoint (tet/docs/state-layout.md#packing): a u8, a u16, a
+ * Byte state through a checkpoint (docs/state-layout.md#packing): a u8, a u16, a
  * u32 and a device id field, set from one event's recorded words, committed, compacted into a checkpoint and recovered
  * by a fresh JS machine as the same bytes.
  */
@@ -1118,7 +1118,7 @@ void widths_checkpoint() {
 }
 
 /**
- * Atomic events (tet/docs/neighborhood-interactions.md#atomic-events): every operand of an event reads the state before
+ * Atomic events (docs/neighborhood-interactions.md#atomic-events): every operand of an event reads the state before
  * it, writes apply in order. Both global writes compute from the local field's value before the event, and the merge
  * action reads the state it runs on.
  */
@@ -1153,7 +1153,7 @@ void atomic_events() {
 }
 
 /// The widths example (ts/games/widths): one class with every width and device id guards, run on the runtime's JS
-/// (tet/docs/state-layout.md#widths).
+/// (docs/state-layout.md#widths).
 namespace widths {
 
 // Events and fields in name order, as the build numbers them.
@@ -1185,7 +1185,7 @@ struct Player {
 };
 
 /**
- * A full root's payloads at their widths (tet/docs/state-layout.md#payloads): the code and mark bytes, then each value
+ * A full root's payloads at their widths (docs/state-layout.md#payloads): the code and mark bytes, then each value
  * at its width, in RAM as on the radio; a packet carries them up to the last byte that is not zero. Submitted,
  * committed, checkpointed and recovered through the journal they stay the same.
  */
@@ -1306,7 +1306,7 @@ void run(const char* directory) {
 } // namespace widths
 
 /// The callbacks example (ts/games/callbacks): JS callbacks as actions and guards, with library code, on the runtime's
-/// mQuickJS (tet/docs/callback-handlers.md).
+/// mQuickJS (docs/callback-handlers.md).
 namespace callbacks {
 
 // Events and fields in name order, as the build numbers them.

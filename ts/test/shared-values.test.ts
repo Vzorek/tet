@@ -8,7 +8,7 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { buildGame } from "../analysis/game-build.js";
 
-// Shared values (tet/docs/shared-state.md): how a game declares, tests and changes them, the logic the build
+// Shared values (docs/shared-state.md): how a game declares, tests and changes them, the logic the build
 // emits, and what it refuses.
 const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 

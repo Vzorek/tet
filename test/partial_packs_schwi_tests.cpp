@@ -1,11 +1,11 @@
-// The partial-packs example through Node over the Schwi radio (tet/docs/neighborhood-interactions.md#ticks and
+// The partial-packs example through Node over the Schwi radio (docs/neighborhood-interactions.md#ticks and
 // #physical-state): packs drain every second of game time and recharge while an open charger is near, their trigger
 // and battery come from the hardware's readings through the poll function, a pause stops the ticks without making up
 // its periods afterwards, and the base's storm warning shields the packs whose battery holds. It measures a pack's
-// journal over five minutes with its ticks merging and not (tet/docs/neighborhood-interactions.md#tick-merging). With a
+// journal over five minutes with its ticks merging and not (docs/neighborhood-interactions.md#tick-merging). With a
 // ghost, packs walk up to the charger to buy charge (`sale`, loss), one walks off before its offer is heard and loses
 // its points at the give-up time, and a beaming pack traps the ghost's ectoplasm (`trap`, doubling); the root keeps
-// every side's report (tet/docs/neighborhood-interactions.md#the-transaction-protocol).
+// every side's report (docs/neighborhood-interactions.md#the-transaction-protocol).
 #include "bricks/tet/node.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/schwi_common.hpp"
@@ -430,7 +430,7 @@ Usage measure(bool merging) {
     field.act(Root, [&](Node& n, std::uint64_t local) { n.create_session(field.setup, local); });
     field.pass(3000ms);
 
-    // A test knob: whether the pack's own play merges its ticks (tet/docs/neighborhood-interactions.md#tick-merging).
+    // A test knob: whether the pack's own play merges its ticks (docs/neighborhood-interactions.md#tick-merging).
     const_cast<tet::partial::LocalPlay*>(field.node(Pat).partial()->local())->merging = merging;
     const auto before = usage(field.node(Pat));
     field.act(Root, [](Node& n, std::uint64_t local) { n.start(local); });

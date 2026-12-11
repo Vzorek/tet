@@ -47,20 +47,20 @@ struct PackageSource {
  * u16 adapters x {u16 class index, str8 device_type, str32 code}, one per device adapter,
  * u8 device types x {str8 device_type, i8 touch dBm, i8 near dBm, u16 neighborhood bytes, u16 transaction bytes},
  * u8 published x {u32 code, u8 width}: every global and environment value, codes ascending
- * (tet/docs/publications.md#frames). u8 expected hours, 1 to 255 (definePackage's `expectedHours`;
- * tet/docs/game-build.md#package-format). str32 invariants: the code a full root checks its game invariants with, empty
- * for none (tet/docs/neighborhood-interactions.md#game-invariants). Class flags: b0 singleton, b1 owner scoped, b2
+ * (docs/publications.md#frames). u8 expected hours, 1 to 255 (definePackage's `expectedHours`;
+ * docs/game-build.md#package-format). str32 invariants: the code a full root checks its game invariants with, empty
+ * for none (docs/neighborhood-interactions.md#game-invariants). Class flags: b0 singleton, b1 owner scoped, b2
  * guest, b3 advertises, b4 hears, b5 responds, b6 provisions. A guest class has its card layout after the flags: u32
- * host class mask, u8 state pages. See tet/docs/guests.md#card-layout. A class another class hears (b3) then has u32
+ * host class mask, u8 state pages. See docs/guests.md#card-layout. A class another class hears (b3) then has u32
  * advertisement period ms, u8 values x {u32 field code, u8 width, u32 min} in beacon order; a class that hears others
  * (b4) u32 class mask, then u32 leave ms per class in the mask, ascending; a class that responds to transactions (b5) a
  * u32 mask of the classes that initiate them; a host class that provisions cards (b6) the u8 index of the guest class
- * it gives a card no setup row names (tet/docs/guests.md#provisioning). Device types are sorted by their bytes, unique,
- * touch above near. See tet/docs/neighborhood-interactions.md#what-the-package-carries.
+ * it gives a card no setup row names (docs/guests.md#provisioning). Device types are sorted by their bytes, unique,
+ * touch above near. See docs/neighborhood-interactions.md#what-the-package-carries.
  * Canonical and enforced: keys ascending by key, labels by value, environment by code, required key indexes
  * ascending, device adapters by class index then device type bytes. The schema hash is FNV-1a 32 over the encoded key
  * table, from its count to its last label byte; it is for diagnostics and not checked. See
- * tet/docs/distribution.md#package-format.
+ * docs/distribution.md#package-format.
  */
 struct PackageIndex {
     /// The execution ABI: BayouJs, classes on Bayou replicas; Partial, the partial-root runtime's generated exports.
@@ -85,7 +85,7 @@ struct PackageIndex {
     enum class KeyKind : std::uint8_t { Number = 0, Flag = 1 };
 
     /**
-     * @brief Where a key's value comes from (tet/docs/distribution.md#setup): the device's or card's setup row, the
+     * @brief Where a key's value comes from (docs/distribution.md#setup): the device's or card's setup row, the
      * setup's game-wide values (`game.params`), or the identifier the row matched by: a device's persistent name, through
      * the key's labels, or a card's colour.
      */
@@ -136,7 +136,7 @@ struct PackageIndex {
      * @brief Card layout of a guest class: a card carries its state between hosts of the host classes.
      *
      * Pages from `device_limits::card_first_page`: a header, then two state slots of the state's pages. See
-     * tet/docs/guests.md#card-layout.
+     * docs/guests.md#card-layout.
      */
     struct Guest {
         std::uint32_t hosts;      ///< Bit i: hosts playing class index i may run this class.
@@ -164,7 +164,7 @@ struct PackageIndex {
     };
 
     /**
-     * @brief How a class another class hears advertises itself. See tet/docs/neighborhood-interactions.md.
+     * @brief How a class another class hears advertises itself. See docs/neighborhood-interactions.md.
      */
     struct Advertising {
         /// A neighborhood value on its beacon: a scalar field or, under a partial root, an LVar's own component. A
@@ -237,12 +237,12 @@ struct PackageIndex {
     /// Whether the root may pause a run. A pausable game discards events made during a pause; see runtime.md.
     bool allow_pause = false;
     /// Whether the full root may reconcile local state; a game with a partial root has only `Never`. See
-    /// tet/docs/neighborhood-interactions.md#remote-reconciliation.
+    /// docs/neighborhood-interactions.md#remote-reconciliation.
     Reconciliation reconciliation = Reconciliation::Never;
     RootType required_root = RootType::Partial;
     /// BayouJs: classes run on Bayou replicas. Partial: they use the partial-root runtime's exports (requests,
     /// timeline events, reactions, LVars), which firmware before ABI 2 does not have. See
-    /// tet/docs/game-build.md#partial-or-full.
+    /// docs/game-build.md#partial-or-full.
     Execution execution = Execution::BayouJs;
     std::uint32_t setup_schema_hash = 0; ///< Diagnostics only.
     std::vector<Key> keys;

@@ -59,7 +59,7 @@ inline std::uint64_t get_varint(Reader& in, unsigned max_bits) {
  * @brief One entry of a run's timeline: a start, a pause, or an event the game's root pushed, with its arguments.
  *
  * `time` is the game clock time the root pushed it at. Starts and pauses carry no arguments. See
- * tet/docs/distribution.md#the-timeline.
+ * docs/distribution.md#the-timeline.
  */
 struct TimelineEntry {
     static constexpr std::uint8_t start = 0xfe; ///< The run runs from here: its first start, or a resume.
@@ -72,7 +72,7 @@ struct TimelineEntry {
     std::uint8_t type = 0;
     std::uint64_t time = 0;
     /// A game event's data at the widths its package declares, which a device decodes with the package and a relay
-    /// passes on without it: tet/docs/state-layout.md#values-in-records-payloads-and-frames.
+    /// passes on without it: docs/state-layout.md#values-in-records-payloads-and-frames.
     std::vector<std::uint8_t> args{};
 
     /// Whether a start or a pause, which decide when the run was running.
@@ -271,7 +271,7 @@ struct Timeline {
 
 /**
  * @brief A device that joined the run, with its class and the setup row that matched it, by which every device finds
- * its values (tet/docs/distribution.md#joining). Under a full root its owner number is its position among the members
+ * its values (docs/distribution.md#joining). Under a full root its owner number is its position among the members
  * plus two.
  */
 struct Member {
@@ -327,7 +327,7 @@ struct RegisterPacket {
 };
 
 /**
- * @brief The run's members, all of them, as the root and every device pass them on (tet/docs/distribution.md#joining).
+ * @brief The run's members, all of them, as the root and every device pass them on (docs/distribution.md#joining).
  *
  * Wire format, little endian: 'M', u32 run, then each member's 6-byte id, u8 class index and u8 setup row.
  */
@@ -502,8 +502,8 @@ inline std::optional<MembersPacket> decode_members_packet(std::span<const std::u
 
 /**
  * @brief `0xc3`: a device asks the root to join the run with its class and the setup row that matched it, by Flood
- * until the register lists it or the root has not listed it after `max_tries` (tet/docs/distribution.md#joining); or it
- * has no class, and waits until the organizer links one to it (tet/docs/distribution.md#linking-by-hand).
+ * until the register lists it or the root has not listed it after `max_tries` (docs/distribution.md#joining); or it
+ * has no class, and waits until the organizer links one to it (docs/distribution.md#linking-by-hand).
  *
  * Wire format, little endian: the tag, u32 run, the 6-byte id, u8 class index, u8 setup row, str8 device type, str8
  * persistent name.

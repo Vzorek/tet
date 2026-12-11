@@ -16,8 +16,8 @@ namespace bricks::tet::partial {
 /**
  * @brief A device's game records but `P`, `H`, `W` and `A`, sent to a full root from flash in journal order, numbered from 1
  * for a cumulative ack. A transaction's part is one record, its ending, so the root sees it whole.
- * See tet/docs/neighborhood-interactions.md#the-device-records-and-the-outbox. A device with nothing to send still
- * sends the root a sign of life now and then (tet/docs/radio.md#signs-of-life).
+ * See docs/neighborhood-interactions.md#the-device-records-and-the-outbox. A device with nothing to send still
+ * sends the root a sign of life now and then (docs/radio.md#signs-of-life).
  */
 template <chronicler::Journal Log>
 class BasicRecordUplink final : public Airtime::Source,

@@ -1,5 +1,5 @@
 // Measurements for the shared-state design round, taken before any of it is built
-// (tet/docs/research/2026-12-09-shared-state-measurements/README.md). Devices run tet's real radio sources over ns-3's
+// (docs/research/2026-12-09-shared-state-measurements/README.md). Devices run tet's real radio sources over ns-3's
 // ESP-NOW MAC and PHY (CSMA, collisions, hidden terminals, frame-size dependent loss): the `Airtime` token bucket, the
 // `StateCarrier` (beacon plus LVar news and rotation, the gossip the design builds on), the `Uplink` and the root's
 // `AckBatch`, all through disnet's `Flood`. What the runtime has no code for is a model, named as such: the events the
@@ -110,7 +110,7 @@ double percentile(std::vector<double> values, double p) {
 }
 
 /// The firmware queues at most this many frames between two loops and drops the rest (`max_queued_packets`,
-/// tet/devices/semaphore/main/main.cpp); the harness does the same and counts what it drops.
+/// devices/semaphore/main/main.cpp); the harness does the same and counts what it drops.
 constexpr std::size_t max_queued = 32;
 
 /// What a frame on air is: a device's own frames by source, and Flood's rebroadcasts by what they carry.
@@ -441,7 +441,7 @@ struct Device {
         }
 
         if (options.background) {
-            // The register under Trickle at its longest interval, and the cache advert every 2 s (tet/docs/runtime.md).
+            // The register under Trickle at its longest interval, and the cache advert every 2 s (docs/runtime.md).
             background._periodic.push_back({.period_ms = 32'000, .bytes = 60, .next_ms = random() % 32'000});
             background._periodic.push_back({.period_ms = 2'000, .bytes = 40, .next_ms = random() % 2'000});
         }

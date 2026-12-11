@@ -6,14 +6,14 @@ import { deviceLimits } from "./device-limits.js";
 /**
  * The one-frame size check: an event, request, reaction or beacon must fit one radio frame, without
  * fragmentation. Sizes are worst cases computed from declared ranges: records, requests and timeline
- * events, offers' data and beacons carry each value at its width (tet/docs/state-layout.md#values-in-records-payloads-and-frames),
- * frames' headers are varints at their worst case (run 5 bytes, sequences 5). See tet/docs/partial-root-games.md#one-frame-size-check, whose table these
+ * events, offers' data and beacons carry each value at its width (docs/state-layout.md#values-in-records-payloads-and-frames),
+ * frames' headers are varints at their worst case (run 5 bytes, sequences 5). See docs/partial-root-games.md#one-frame-size-check, whose table these
  * constants are; `partial-authoring.test.ts` checks the datagram and the fixed bytes against C++ (`partial/frames.hpp`).
  */
 export const partialFrames = {
   /**
    * One datagram: ESP-NOW v2's 1470 bytes less disnet's 16-byte EspNow and 7-byte Flood headers (`max_datagram_bytes`
-   * in tet/include/bricks/tet/codec.hpp).
+   * in include/bricks/tet/codec.hpp).
    */
   datagramBytes: 1447,
   /** Journal record `E`: u8 kind, u32 session clock when it was made, u8 event code. */
@@ -69,13 +69,13 @@ function capturedBytes(captures: readonly Capture[]): number {
 
 /**
  * The run's timeline lives in the run-control register, one datagram, so its game events share a byte budget with the
- * organizer's pauses (tet/docs/distribution.md#the-timeline). These constants are `Timeline`'s in
- * tet/include/bricks/tet/run_control.hpp; `timeline.test.ts` checks them against it.
+ * organizer's pauses (docs/distribution.md#the-timeline). These constants are `Timeline`'s in
+ * include/bricks/tet/run_control.hpp; `timeline.test.ts` checks them against it.
  */
 export const timelineBudget = {
   /**
    * Entry bytes: the datagram less the register's header, four u64 identities, the member and entry counts and the
-   * packet's clock. The members themselves travel in their own packet (tet/docs/distribution.md#joining).
+   * packet's clock. The members themselves travel in their own packet (docs/distribution.md#joining).
    */
   capacity: partialFrames.datagramBytes - (1 + 4 * 8 + 2 + 2 + 8),
   /** The first start at its widest: the type and an absolute time of up to 2^60. */

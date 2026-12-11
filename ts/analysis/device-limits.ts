@@ -10,9 +10,9 @@ const maxHandlerCode = 255;
 
 /**
  * Per-game capacities of the device firmware, as C++ `bayou::device_limits` defines them in
- * `tet/include/bricks/tet/device_limits.hpp`; `device-limits.test.ts` checks that both agree. Games are cached and
+ * `include/bricks/tet/device_limits.hpp`; `device-limits.test.ts` checks that both agree. Games are cached and
  * loaded at run time, so the runtime build refuses a class that a device built from that firmware would reject.
- * Sizes and reasons: tet/docs/runtime.md#device-limits.
+ * Sizes and reasons: docs/runtime.md#device-limits.
  */
 export const deviceLimits = {
   fields: 64,
@@ -20,7 +20,7 @@ export const deviceLimits = {
   events: 64,
   /**
    * A game with a full root: bytes of one event payload in RAM, in the journal and on the radio, its code and mark bytes
-   * and its recorded values at their widths (tet/docs/state-layout.md#budgets).
+   * and its recorded values at their widths (docs/state-layout.md#budgets).
    */
   payloadBytes: 96,
   /** Capture definitions over all events of one class (`device_limits::captures`). */
@@ -29,7 +29,7 @@ export const deviceLimits = {
   keyedSlots: 16,
   /**
    * A class's state in bytes: its scalar fields at their widths, its own monotonic components and hidden values
-   * (tet/docs/state-layout.md#budgets).
+   * (docs/state-layout.md#budgets).
    */
   stateBytes: 256,
   /**
@@ -66,7 +66,7 @@ export function deviceLimitProblems(
     if (count > limit) problems.push({ message: `Class ${name} has ${count} ${what}; a device accepts at most ${limit}` });
   };
   // In a game with a full root, a device class that knows timeline events keeps one hidden u16, the timeline event number its history
-  // holds (tet/docs/partial-root-games.md#timeline-events-in-games-with-a-full-root).
+  // holds (docs/partial-root-games.md#timeline-events-in-games-with-a-full-root).
   const layouts = partial ? [] : messageLayouts(game, []);
   over(game.fields.length, deviceLimits.fields - (layouts.length ? 1 : 0),
     layouts.length ? "scalar fields (one more holds the timeline event number)" : "scalar fields");
@@ -103,7 +103,7 @@ export function deviceLimitProblems(
 /**
  * What each device type's table budgets hold for each class that runs on it (has a device adapter for it; any class on
  * a device type the package does not name): neighbors at the widest beacon the class hears, and initiators. A budget
- * holding none is a problem. See tet/docs/neighborhood-interactions.md#limits.
+ * holding none is a problem. See docs/neighborhood-interactions.md#limits.
  */
 export function tableBudgets(pkg: RuntimePackage): { problems: string[]; printout: string } {
   const problems: string[] = [];
@@ -140,7 +140,7 @@ export function tableBudgets(pkg: RuntimePackage): { problems: string[]; printou
 }
 
 /**
- * Bytes of an event's payload in a game with a full root (tet/docs/state-layout.md#payloads):
+ * Bytes of an event's payload in a game with a full root (docs/state-layout.md#payloads):
  * the code and mark bytes, its recorded captures at their widths, a u32 game time if timed and, in a pausable game, a
  * u32 creation time.
  */

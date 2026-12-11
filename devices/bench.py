@@ -1,4 +1,4 @@
-"""Drives boards running a tet/devices firmware (semaphore, s3-root) over benchd lease paths. Meant to run under
+"""Drives boards running a devices firmware (semaphore, s3-root) over benchd lease paths. Meant to run under
 `benchd lease ... -- python`; the device folders' bench scripts import it."""
 import os
 import re

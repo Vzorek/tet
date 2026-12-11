@@ -14,3 +14,6 @@ build*
 
 __pycache__/
 *.pyc
+
+# bricks, as scripts/bricks.py checks it out
+.bricks

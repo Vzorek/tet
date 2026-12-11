@@ -8,8 +8,8 @@ building their WASM assets:
 
 ```sh
 npm --prefix studio run build
-npm --prefix tet/tooling ci
-(cd tet/tooling && npm pack)
+npm --prefix tooling ci
+(cd tooling && npm pack)
 npm install -g ./tet/tooling/tet-tooling-0.1.0.tgz
 ```
 
@@ -50,5 +50,5 @@ If the client cannot find globally installed npm executables, use its absolute
 path or launch `node` with the absolute path to this package's `src/cli.mjs`.
 The agent retains its own authentication; TET does not use provider credentials.
 
-See [the feature design](../docs/local-tooling.md) ([installed copy](dist/local-tooling.md)) for storage, tests, MCP,
+See [the feature design](../docs/local-tooling.md) for storage, tests, MCP,
 security constraints, platform evidence and extraction boundaries.

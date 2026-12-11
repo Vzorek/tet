@@ -3,3 +3,24 @@ dependencies:
   lvgl/lvgl: "9.4.0"
   atanisoft/esp_lcd_touch_xpt2046: "^1.0.5"
   espressif/cjson: "^1.7.19"
+  # bricks, at the commit in bricks.commit (scripts/bricks.py pin)
+  chronicler:
+    git: https://github.com/haberturdeur/bricks.git
+    path: chronicler
+    version: 427799f2195e72a673775ca1502461b4c27faf76
+  disnet:
+    git: https://github.com/haberturdeur/bricks.git
+    path: disnet
+    version: 427799f2195e72a673775ca1502461b4c27faf76
+  events:
+    git: https://github.com/haberturdeur/bricks.git
+    path: events
+    version: 427799f2195e72a673775ca1502461b4c27faf76
+  mfrc522:
+    git: https://github.com/haberturdeur/bricks.git
+    path: mfrc522
+    version: 427799f2195e72a673775ca1502461b4c27faf76
+  mjaculus:
+    git: https://github.com/haberturdeur/bricks.git
+    path: mjaculus
+    version: 427799f2195e72a673775ca1502461b4c27faf76

@@ -1,10 +1,10 @@
 import {
   initializeBrowserCompiler,
   buildBrowserGame,
-} from "../../tet/ts/analysis/browser-game";
+} from "../../ts/analysis/browser-game";
 import { compilePlayers } from "./check-players";
-import authoring from "../../tet/ts/games/authoring.d.ts?raw";
-import model from "../../tet/ts/verification/model.ts?raw";
+import authoring from "../../ts/games/authoring.d.ts?raw";
+import model from "../../ts/verification/model.ts?raw";
 const raw = import.meta.glob("../node_modules/typescript/lib/lib.*.d.ts", {
   query: "?raw",
   import: "default",

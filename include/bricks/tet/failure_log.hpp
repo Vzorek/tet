@@ -18,7 +18,7 @@ namespace bricks::tet {
  *
  * Fixed-size records are appended into erased flash and never rewritten; only a PC clears the partition (esptool).
  * A full log stops the boot. A record is written only when a hard error stops a run, at most once per run and code,
- * and writing allocates nothing. See tet/docs/runtime.md#failure-log.
+ * and writing allocates nothing. See docs/runtime.md#failure-log.
  */
 class FailureLog {
   public:

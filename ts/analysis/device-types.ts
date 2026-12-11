@@ -5,7 +5,7 @@ import type { GameModel } from "./game-model.js";
 export const interfaceNames: readonly string[] = ["nfc"];
 
 /**
- * What the repo's device types (tet/devices) host and are guests of, and the hardware events they make, by the names in
+ * What the repo's device types (devices) host and are guests of, and the hardware events they make, by the names in
  * their firmware. `generic` is any device, so it is checked nowhere.
  */
 const deviceTypes: Readonly<Record<string, { hosts?: readonly string[]; guestOf?: readonly string[]; events?: readonly string[] }>> = {
@@ -23,7 +23,7 @@ const guestType = "card";
 
 /**
  * Refuses a class that meets its guests on a device type they cannot visit: each adapter of a host class, and of a guest
- * class, whose adapters are by its hosts' device types (tet/docs/guests.md#device-types). `declared` is what
+ * class, whose adapters are by its hosts' device types (docs/guests.md#device-types). `declared` is what
  * `definePackage({ deviceTypes })` says that types host.
  */
 export function interfaceProblems(games: readonly GameModel[],

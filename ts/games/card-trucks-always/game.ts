@@ -1,7 +1,7 @@
 import { definePackage, deviceClass, local, neighborhood, event, seconds, guards }
   from "../authoring.js";
 
-// The card trucks under remoteReconciliation "always" (tet/docs/guests.md#guests-under-always): the box's onEnter and
+// The card trucks under remoteReconciliation "always" (docs/guests.md#guests-under-always): the box's onEnter and
 // onLeave are its own Bayou events, which the root replays and may refuse; the truck's events are final on the card,
 // never corrected. No trades: a transaction needs "never". The run may be paused.
 export const office = deviceClass({

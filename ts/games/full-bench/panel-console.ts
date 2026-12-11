@@ -1,7 +1,7 @@
 import { defineAdapter } from "../authoring.js";
 import type { panel } from "./game.js";
 
-// The bench console (tet/devices/semaphore): `light` goes to the next event, `tap` makes it.
+// The bench console (devices/semaphore): `light` goes to the next event, `tap` makes it.
 const events = ["hit", "nurse", "mend", "spin", "pay"] as const;
 let at = 0;
 

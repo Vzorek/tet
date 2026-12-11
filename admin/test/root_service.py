@@ -389,7 +389,7 @@ for failure in ('reject', 'wrong_hash', 'wrong_state'):
         assert len(root.commands) == before
         assert request({'op':'status'})[0] == 200
 
-fixture = pathlib.Path(__file__).resolve().parents[2] / 'tet/test/fixtures/package-golden.hex'
+fixture = pathlib.Path(__file__).resolve().parents[2] / 'test/fixtures/package-golden.hex'
 package = fixture.read_text().strip()
 with service(connected=False) as (root, request, port):
     code, body = request({'op':'inspect-package', 'artifact':package})

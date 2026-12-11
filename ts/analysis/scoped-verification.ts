@@ -10,7 +10,7 @@ import {
 
 /**
  * What runs an operation: a device event, the root class's own event (an organizer input), a root request rule, or a
- * device class's reaction to a timeline event (tet/docs/partial-root-games.md#what-the-verifier-proves).
+ * device class's reaction to a timeline event (docs/partial-root-games.md#what-the-verifier-proves).
  */
 export type ScopedRole = "event" | "root-event" | "request" | "reaction";
 
@@ -46,7 +46,7 @@ export interface ScopedOperationVerification {
 
 /**
  * Whether the root emits a timeline event at most once in a run: required of one declared `once`, and the timeline
- * budget's bound for every other (tet/docs/distribution.md#the-timeline).
+ * budget's bound for every other (docs/distribution.md#the-timeline).
  */
 export interface ScopedTimelineEventVerification {
   timelineEvent: string;
@@ -232,7 +232,7 @@ class Space {
   }
 
   /**
-   * A fresh value a JS callback chooses (tet/docs/callback-handlers.md#what-a-callback-gives-up); `fixed`: from what the
+   * A fresh value a JS callback chooses (docs/callback-handlers.md#what-a-callback-gives-up); `fixed`: from what the
    * event recorded alone, so the same whatever the state.
    */
   havoc(sort: FieldSort, fixed = false): Expr {
@@ -264,7 +264,7 @@ function stateVars(game: GameModel, space: Space, prefix = "s"): Expr[] {
 }
 
 /**
- * What the class's open transactions may reserve in its fields (tet/docs/neighborhood-interactions.md#the-transaction-protocol):
+ * What the class's open transactions may reserve in its fields (docs/neighborhood-interactions.md#the-transaction-protocol):
  * by field, a variable for the units reserved to give (`out`, a field a leg gives from) and for the room reserved for
  * units to come (`in`, a field an initiator's leg receives into), held fixed while an input runs. An input whose result
  * would spend the one or fill the other fails; clamps stop at the declared bounds only, and guards and operands read
@@ -385,7 +385,7 @@ class Lvars {
 }
 
 function operand(item: Operand, state: readonly Expr[], values: Map<string, Expr>): Expr {
-  // Containers are not modeled: a rule that reads one, or tests one in its guard, is unknown (tet/docs/state-layout.md#containers).
+  // Containers are not modeled: a rule that reads one, or tests one in its guard, is unknown (docs/state-layout.md#containers).
   if (item.container) throw new Unsupported("A container element is not modeled");
   if (item.capture) {
     const value = values.get(`${item.capture}:${item.element ?? 0}`);
@@ -501,7 +501,7 @@ function actionsOf(game: GameModel, items: readonly Action[], values: Map<string
   for (const item of items) {
     // A JS callback may set each field of the state it names to any value (the final bounds check keeps it in range);
     // without a space for it (a replayed event's model, where two runs would share the values) it is unsupported
-    // (tet/docs/callback-handlers.md#what-a-callback-gives-up).
+    // (docs/callback-handlers.md#what-a-callback-gives-up).
     if (item.kind === "callback") {
       if (!space) throw new Unsupported("A JS callback is not verified");
       for (const [index, field] of game.fields.entries()) {
@@ -792,7 +792,7 @@ async function verifySingleWriter(game: GameModel, input: Input, result: ScopedO
   result.predicateAlwaysTrue = await implies(space, domain, guard, options);
   result.predicateTrueForAllU32Inputs = result.predicateAlwaysTrue.status === "proven"
     ? await implies(space, and(...space.elision), guard, options) : result.predicateAlwaysTrue;
-  // What a callback chose is any value, so a counterexample through it is not one (tet/docs/callback-handlers.md).
+  // What a callback chose is any value, so a counterexample through it is not one (docs/callback-handlers.md).
   const callback = runsCallback(input);
   for (const key of ["predicateMonotonicity", "invariantPreservation", "predicateAlwaysTrue", "predicateTrueForAllU32Inputs"] as const) {
     result[key] = callbackSafe(result[key], callback);
@@ -903,7 +903,7 @@ export async function verifyScopedPackage(classes: readonly GameModel[], options
         } else {
           await verifySingleWriter(game, input, result, catalog, options);
           if (replayed) {
-            result.preconditionStability = result.commutativity = unknown("A reaction in a game with a full root is a history operation applied once per timeline event, its guard inside its action; its stability is not checked (tet/docs/partial-root-games.md#open-questions)");
+            result.preconditionStability = result.commutativity = unknown("A reaction in a game with a full root is a history operation applied once per timeline event, its guard inside its action; its stability is not checked (docs/partial-root-games.md#open-questions)");
           }
         }
       } catch (error) {

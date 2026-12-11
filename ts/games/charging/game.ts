@@ -2,13 +2,13 @@ import {
   definePackage, deviceClass, local, neighborhood, environment, all, seconds, self, guards,
 } from "../authoring.js";
 
-// Neighbor bindings, stale reads, and entering and leaving (tet/docs/neighborhood-interactions.md), loosely after the original GhostBuster's chargers,
-// not a port of them (tet/docs/ghostbuster-game.md). A charger advertises whether it is open and how much charge a draw gives. A player docks when an
+// Neighbor bindings, stale reads, and entering and leaving (docs/neighborhood-interactions.md), loosely after the original GhostBuster's chargers,
+// not a port of them (docs/ghostbuster-game.md). A charger advertises whether it is open and how much charge a draw gives. A player docks when an
 // open charger comes near (`arrive`, counted on the base's `arrivals` LVar too) and undocks when it leaves (`depart`).
 // Its button draws charge from the nearest open charger heard in the last 10 s; another draws only from the charger it
 // last docked at, which a device id field keeps (`home`); a third notes the best level in reach, if every charger it
 // counts was heard in the last 10 s. A charger may name its warden, a device id it advertises in six bytes, which a
-// player copies from the charger it binds (`watch`). Its fields take every width (tet/docs/state-layout.md#widths): a
+// player copies from the charger it binds (`watch`). Its fields take every width (docs/state-layout.md#widths): a
 // u8, u16s, a u32 and device ids.
 export const base = deviceClass({
   name: "base", singleton: true,

@@ -17,7 +17,7 @@ namespace bricks::tet {
 
 /**
  * @brief A device's one journal: run control, the clock save and the game's records on one ring of a `Journal`
- * (`chronicler::Chronicler` on flash; see tet/docs/runtime.md#journal).
+ * (`chronicler::Chronicler` on flash; see docs/runtime.md#journal).
  *
  * Each run is a Chronicler session. Control records follow "the newest wins": an `S` (run start) or `K` (control)
  * supersedes every older `S`, `K` and `I`, a `T` (clock) every older `T`, so a superseded one may be overwritten and
@@ -27,7 +27,7 @@ namespace bricks::tet {
  * are any other kind byte; whether they may be overwritten is the game's `Records` policy (games with a partial root: never within a run; games with a full root: Bayou compaction). A record
  * of an earlier run may always be overwritten once this run's `S` is durable. Every append is `push_preserving` with
  * that one rule, so a full journal refuses the record and leaves flash unchanged. See
- * tet/docs/partial-root-games.md#storage-one-journal-per-device.
+ * docs/partial-root-games.md#storage-one-journal-per-device.
  */
 template <chronicler::Journal Log>
 class BasicDeviceJournal {

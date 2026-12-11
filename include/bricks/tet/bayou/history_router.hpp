@@ -24,7 +24,7 @@ namespace bricks::tet::bayou {
  * sends at most one packet per interval. Owner histories are the first sources; further traffic classes (relays,
  * publications, later interactions) attach as `TrafficClass` and share the same budget and packet
  * buffer. When both have something, histories and traffic classes take turns, so traffic for others never takes more
- * than every other packet from this resident's histories. See tet/docs/owner-replication.md and tet/docs/relays.md.
+ * than every other packet from this resident's histories. See docs/owner-replication.md and docs/relays.md.
  */
 class HistoryRouter {
   public:
@@ -40,7 +40,7 @@ class HistoryRouter {
      * @brief A history datagram a resident carries for another: one tag byte, then the original datagram.
      *
      * `Up` goes from an owner toward the root, `Down` from the root toward an owner. The inner datagram keeps its
-     * owner/class address; the original sender is implied by the direction. See tet/docs/relays.md.
+     * owner/class address; the original sender is implied by the direction. See docs/relays.md.
      */
     enum class Carried : std::uint8_t { Up = 0xb9, Down = 0xba };
     static constexpr std::size_t carried_header_bytes = 1;
@@ -57,7 +57,7 @@ class HistoryRouter {
     std::function<void(const std::vector<std::uint8_t>&)> send_nearby;
 
     /// Root: after each uplink frame of a resident, named by its MAC, the operations its history now holds in order,
-    /// and whether the frame repeated any it held already (its ack was lost). See tet/docs/radio.md#uplink.
+    /// and whether the frame repeated any it held already (its ack was lost). See docs/radio.md#uplink.
     std::function<void(DeviceId mac, std::uint32_t holds, bool duplicate)> on_uplink;
 
     /**
@@ -258,7 +258,7 @@ class HistoryRouter {
 
     /// The root hears each owner from the owner's resident; a resident hears its history only from the bound root. A
     /// carried datagram comes from a relaying resident and is taken as from the expected sender (see
-    /// tet/docs/relays.md). Returns whether the address is one of this resident's histories.
+    /// docs/relays.md). Returns whether the address is one of this resident's histories.
     template <class Now>
     bool route(std::uint64_t sender, LinkAddress address, std::span<const std::uint8_t> bytes, Now&& now,
                bool carried = false) {

@@ -1,6 +1,6 @@
 # Board-run game with a partial root
 
-The game of the step 10 board run (`tet/devices/semaphore/partial_bench_test.py`), which drives every
+The game of the step 10 board run (`devices/semaphore/partial_bench_test.py`), which drives every
 partial-root runtime path with the bench console's two buttons. On a `panel`, `tap` counts locally,
 adds to the `taps` LVar and sends the request `ring`; the root's `referee` counts it and
 pushes a timeline event `rang`, which every panel counts in `heard`. `light` toggles the neighborhood field

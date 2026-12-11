@@ -1,4 +1,4 @@
-// Classes linked to devices by hand (tet/docs/distribution.md#linking-by-hand), through the root's console over the
+// Classes linked to devices by hand (docs/distribution.md#linking-by-hand), through the root's console over the
 // Schwi radio, which loses a third of the frames: two devices that wait and are linked to different classes, a third
 // that declares its own; one unlinked while it is off, relinks, a blink, places and nicknames, reboots of devices and
 // root before and during the game, and a late device.
@@ -656,7 +656,7 @@ void params_relinked(Field& field) {
     require(library.contains(newest) && library.contains(played), "not what was played");
 }
 
-/// The organizer changes a runtime param (tet/docs/scoped-setup.md#runtime-params): before the start, during the game,
+/// The organizer changes a runtime param (docs/scoped-setup.md#runtime-params): before the start, during the game,
 /// while a device is out of reach and while the game is paused; a late device and reboots.
 void params_changed(Field& field) {
     require(field.console("params 1") == "TET OK params 3 hit 100 1 1000", "a runtime param of three");

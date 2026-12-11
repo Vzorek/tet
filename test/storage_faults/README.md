@@ -4,7 +4,7 @@ From the repository root, compile and run both harnesses on a Linux host with a
 C++20 compiler and a linker supporting `--wrap`.
 
 ```sh
-bash tet/test/storage_faults/run.sh
+bash test/storage_faults/run.sh
 ```
 
 Set `CXX` to choose another compiler. The runner builds both test binaries in a
@@ -24,12 +24,12 @@ Enable AddressSanitizer and UndefinedBehaviorSanitizer on a host with sanitizer
 runtimes installed.
 
 ```sh
-SANITIZE=1 bash tet/test/storage_faults/run.sh
+SANITIZE=1 bash test/storage_faults/run.sh
 ```
 
 In a ptrace-based sandbox, LeakSanitizer may terminate even when the tests pass.
 Disable leak detection there while retaining address and undefined behavior checks.
 
 ```sh
-ASAN_OPTIONS=detect_leaks=0 SANITIZE=1 bash tet/test/storage_faults/run.sh
+ASAN_OPTIONS=detect_leaks=0 SANITIZE=1 bash test/storage_faults/run.sh
 ```

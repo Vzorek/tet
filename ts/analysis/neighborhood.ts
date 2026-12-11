@@ -7,7 +7,7 @@ import type { DistanceThreshold, GameModel, NeighborhoodDeclaration } from "./ga
 /** Warning: a pair's leave time is under three of its neighbor class's advertisement periods, or names no interaction. */
 export const neighborhoodTimingCode = 1014;
 
-/** What the package records for one class, by class index; see tet/docs/neighborhood-interactions.md. */
+/** What the package records for one class, by class index; see docs/neighborhood-interactions.md. */
 export interface ClassNeighborhood {
   /** Set when another class hears this one: its advertisement period, and the values it advertises. */
   advertise?: { periodMs: number; values: AdvertisedValue[] };

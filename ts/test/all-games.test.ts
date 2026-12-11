@@ -22,7 +22,7 @@ async function projects(dir: string): Promise<string[]> {
 }
 
 // Every game under ts/games, plus a device adapter and a pausable package, builds to the bytes and the diagnostics
-// (category, code, position and message) recorded in test/fixtures/game-build-hashes.txt (tet/docs/game-build.md#tests).
+// (category, code, position and message) recorded in test/fixtures/game-build-hashes.txt (docs/game-build.md#tests).
 // A deliberate output change rewrites the list: run this test with TET_UPDATE_BUILD_HASHES=1 and commit the list with
 // the change that explains it.
 test("every game builds to its recorded bytes", async () => {

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-set(BRICKS ${CMAKE_CURRENT_LIST_DIR}/../../..)
-set(EXTRA_COMPONENT_DIRS "${BRICKS}/chronicler" "${BRICKS}/mjaculus")
+include(${CMAKE_CURRENT_LIST_DIR}/../bricks.cmake)
+bricks_components(chronicler disnet events mjaculus utility)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(semaphore)

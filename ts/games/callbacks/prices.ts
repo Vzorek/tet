@@ -1,5 +1,5 @@
 // Library code the callbacks of ../callbacks/game.ts use: the build bundles what a callback imports into its class's
-// logic (tet/docs/callback-handlers.md#library-code).
+// logic (docs/callback-handlers.md#library-code).
 export const PRICES = [5, 8, 13];
 
 /** The price of one `item`. */

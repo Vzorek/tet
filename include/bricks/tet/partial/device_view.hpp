@@ -14,7 +14,7 @@
 namespace bricks::tet::partial {
 
 /**
- * @brief A full root's view of one device (tet/docs/commitment-engine.md#the-view-of-a-device): the state it shows,
+ * @brief A full root's view of one device (docs/commitment-engine.md#the-view-of-a-device): the state it shows,
  * which the root publishes.
  *
  * `admit` takes the device's records in its order, as `LocalPlay` journals them, and replays each as `LocalPlay::open`

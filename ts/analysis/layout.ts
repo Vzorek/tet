@@ -3,13 +3,13 @@ import { deviceLimits } from "./device-limits.js";
 import { messageLayouts, ownComponents, targetSlots } from "./runtime-game.js";
 
 /**
- * A class's state as bytes (tet/docs/state-layout.md): each value has a fixed width, implied by its declared range,
+ * A class's state as bytes (docs/state-layout.md): each value has a fixed width, implied by its declared range,
  * and an offset in the class's packed state, in which devices keep it. The package carries widths
  * and offsets, and a device checks them against the budget when it loads a class.
  */
 export type Width = 1 | 2 | 4 | 6;
 
-/** The width of a device id (tet/docs/state-layout.md#device-ids-as-values). */
+/** The width of a device id (docs/state-layout.md#device-ids-as-values). */
 export const idWidth = 6;
 
 /** The largest device id, 48 bits. */
@@ -48,7 +48,7 @@ export function targetWidth(target: Target): 1 | 2 | 4 {
   return target.kind === "flag" ? 1 : target.kind === "max" ? numberWidth(target.max) : 4;
 }
 
-/** A container's bytes: its elements' bits, packed, the last byte padded with ones (tet/docs/state-layout.md#containers). */
+/** A container's bytes: its elements' bits, packed, the last byte padded with ones (docs/state-layout.md#containers). */
 export function containerBytes(container: Container): number {
   return Math.ceil(container.capacity * container.bits / 8);
 }

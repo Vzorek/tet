@@ -3,7 +3,7 @@ import {
   transaction, type CallbackOf, type CallbackApi,
 } from "../authoring.js";
 
-// JS callbacks on the partial-root runtime, using their whole api (tet/docs/callback-handlers.md#the-api); partial_js_tests'
+// JS callbacks on the partial-root runtime, using their whole api (docs/callback-handlers.md#the-api); partial_js_tests'
 // callbacks runs them on the runtime's mQuickJS.
 export const base = deviceClass({
   name: "base", singleton: true,

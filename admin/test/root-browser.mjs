@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-const packageBytes = Buffer.from((await readFile(new URL('../../tet/test/fixtures/package-golden.hex', import.meta.url), 'utf8')).trim(), 'hex');
+const packageBytes = Buffer.from((await readFile(new URL('../../test/fixtures/package-golden.hex', import.meta.url), 'utf8')).trim(), 'hex');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const browser = await chromium.launch({headless:true, executablePath:process.env.CHROMIUM_PATH});
 try {

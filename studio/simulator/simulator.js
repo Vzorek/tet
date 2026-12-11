@@ -1,5 +1,5 @@
 // Runs the admin's own page (admin/web) against a simulated game: answers what the page asks of the service, moves the
-// dots to where the players are, and adds speed, step and a device's screen and buttons. See tet/docs/simulator.md.
+// dots to where the players are, and adds speed, step and a device's screen and buttons. See docs/simulator.md.
 import { IsolatedWorker } from "./isolated.js";
 
 const $ = id => document.getElementById(id);

@@ -1,6 +1,6 @@
 import { definePackage, deviceClass, local, event, transaction, guards } from "../authoring.js";
 
-// The card trucks under a partial root (tet/docs/guests.md): a truck's unload sends a request to the office, which the
+// The card trucks under a partial root (docs/guests.md): a truck's unload sends a request to the office, which the
 // visited box's outbox carries as its own. A box that has served reports each truck that docks. A truck buys wares
 // from the box it visits, or haggles: the same trade, each side changing its own fields. A box that has served thrice
 // takes a truck's cargo for a ware.

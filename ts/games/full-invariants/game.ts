@@ -2,7 +2,7 @@ import {
   definePackage, deviceClass, local, global, invariant, total, exactlyOne, conserved,
 } from "../authoring.js";
 
-// Game invariants under a full root (tet/docs/neighborhood-interactions.md#game-invariants), for
+// Game invariants under a full root (docs/neighborhood-interactions.md#game-invariants), for
 // full_final_schwi_tests: a player's ectoplasm is local and its score global; one token goes round, taken and dropped,
 // that exactly one player should hold. The root warns when a player holds too much ectoplasm (per device), when the
 // players' scores add up past 4 (an aggregate), when the token is held by none or two (escrow), and when a player's

@@ -30,7 +30,7 @@ test('known stale guard can refresh; host adapter sends exact origin-relative co
 });
 test('real shared RootProxy Wasm verifies chunks, staging, object hash and presence without replay',async()=>{
   const {default:factory}=await import('../public/deployment-core/root.js');
-  const artifact=(await readFile(new URL('../../tet/test/fixtures/package-golden.hex',import.meta.url),'utf8')).trim();
+  const artifact=(await readFile(new URL('../../test/fixtures/package-golden.hex',import.meta.url),'utf8')).trim();
   const expected=createHash('sha256').update(Buffer.from(artifact,'hex')).digest('hex').slice(0,16);
   for(const scenario of ['success','leftover','wrong-hash','missing-object']) {
     let staged=scenario==='leftover'?5:0;

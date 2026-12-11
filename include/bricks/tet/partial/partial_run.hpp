@@ -84,28 +84,28 @@ inline TimelineEvents::DataBytes timeline_event_bytes(const bayou::SessionGame& 
  * (`0xc5`, `0xc6`) go to `LocalPlay` from a member that is the frame's sender, also while paused, and its
  * frames go out as their own airtime source; every poll gives up the transactions past their time.
  * A full journal stops the run with `Error::StorageFull`, a journal that no longer replays with `Error::Journal`. See
- * tet/docs/partial-root-games.md#class-split and tet/docs/neighborhood-interactions.md#the-transaction-protocol.
+ * docs/partial-root-games.md#class-split and docs/neighborhood-interactions.md#the-transaction-protocol.
  *
  * A game with a full root in the default mode runs here too
- * (tet/docs/neighborhood-interactions.md#proposal-every-event-to-the-root-local-state-final). A device sends every
+ * (docs/neighborhood-interactions.md#proposal-every-event-to-the-root-local-state-final). A device sends every
  * record but a `P` to the root through a `RecordUplink` in place of the outbox, which is also its journal's reclaiming
  * policy; the root keeps `RootViews` of every device, which `RootPlay` archives and replays. Publications
  * (`bayou::PublicationTraffic`) carry the root's committed global values of each device and of its own class, keyed by
  * each member's place in the register plus two: a device reads the singleton's with `observe.global`. Every device
- * relays others' records to the root and its acks back (`bayou::Relay`, tet/docs/relays.md). While the run is
+ * relays others' records to the root and its acks back (`bayou::Relay`, docs/relays.md). While the run is
  * paused the organizer may correct a device (`correct`): the root sends the correction (`0xc7`) until the device's `X`
  * record arrives, and a device applies one only while it knows the run is paused at the pause the correction names
- * (tet/docs/neighborhood-interactions.md#pause-corrections). The root checks the package's game invariants over every
+ * (docs/neighborhood-interactions.md#pause-corrections). The root checks the package's game invariants over every
  * device's actual state at most once a second after a change, warning of one two checks in a row find, and over a
  * correction's result before it is issued (`preview`): warnings, never refusals
- * (tet/docs/neighborhood-interactions.md#game-invariants).
+ * (docs/neighborhood-interactions.md#game-invariants).
  *
  * A game with shared values also spreads them (`shared::Gossip`): a device's are in its `LocalPlay`, the root's in its
- * `RootPlay` (tet/docs/shared-state.md#how-writes-spread).
+ * `RootPlay` (docs/shared-state.md#how-writes-spread).
  *
  * A device whose class hosts guest classes runs their visits (`visit`, `bayou::Host`): the guest's event is the
  * device's own, its requests go out through its outbox and, under a full root, its `V` record to the root, which keeps
- * the guest's views from it (tet/docs/guests.md).
+ * the guest's views from it (docs/guests.md).
  */
 template <chronicler::Journal Log> class BasicPartialRun final : public Run {
   public:

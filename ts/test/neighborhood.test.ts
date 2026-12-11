@@ -8,7 +8,7 @@ import { buildGame } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 import { partialGoldenSource } from "./partial-golden-source.js";
 
-// tet/docs/neighborhood-interactions.md: the build decides which classes advertise and which keep a neighbor table, and
+// docs/neighborhood-interactions.md: the build decides which classes advertise and which keep a neighbor table, and
 // each interaction's timing, and records them in the package.
 
 const adapter = `(function(n) { n.adapter(function() { return []; }); n.renderer(function() { return ""; }); })(__mjaculusModules["tet-bayou"]);\n`;

@@ -45,19 +45,19 @@ namespace bricks::tet::partial {
  * `Error::StorageFull` (`oversized`).
  * A request reuses one record and one buffer, so applying it allocates nothing unless it pushes a timeline event (its
  * data). A request of type 0 is a device's report of how its side of a transaction ended: journaled as a `Q` record
- * like any request, it runs no rule, as no class declares that type. See tet/docs/partial-root-games.md#4-root-runtime
- * and tet/docs/neighborhood-interactions.md#reports-to-the-root.
+ * like any request, it runs no rule, as no class declares that type. See docs/partial-root-games.md#4-root-runtime
+ * and docs/neighborhood-interactions.md#reports-to-the-root.
  *
  * A full root in the default mode plays its own class the same way and has no requests: a device's `0xc1` frame
  * carries its records instead, by upload number (`RecordUplink`). Each next one is journaled as a `D` record, then
  * applied to `views`, then acknowledged; boot replays the run from its start, `D` records through `views` in their
- * place among the root's own, and the root writes no `P` (tet/docs/neighborhood-interactions.md#restart). The
+ * place among the root's own, and the root writes no `P` (docs/neighborhood-interactions.md#restart). The
  * organizer's pause corrections (`correct`) are journaled as `X` records and sent by `corrections()` until the
- * device's own `X` record arrives (tet/docs/neighborhood-interactions.md#pause-corrections).
+ * device's own `X` record arrives (docs/neighborhood-interactions.md#pause-corrections).
  *
  * In a game with shared values it puts every write in order (`shared::Order`), each journaled as a `W` record before it
  * counts, at the time it counts for. What a root event changes is a write of the root's own, journaled after the event
- * (tet/docs/shared-state.md#the-roots-own-writes).
+ * (docs/shared-state.md#the-roots-own-writes).
  */
 template <chronicler::Journal Log> class BasicRootPlay final : public shared::Store {
   public:
@@ -242,7 +242,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     }
 
     /// Applies, once a second, the merges that apply by themselves, of events `settle_ms` ago
-    /// (tet/docs/shared-state.md#conditions-and-merges); also while paused, which is when the last events are heard of.
+    /// (docs/shared-state.md#conditions-and-merges); also while paused, which is when the last events are heard of.
     void settle(std::uint32_t session) {
         if (!m_order || m_full)
             return;
@@ -260,7 +260,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
 
     /**
      * The organizer's change of a runtime param to a value in its range that the timeline has room for (`Node::change`),
-     * also while paused (tet/docs/scoped-setup.md#runtime-params). Nothing changes if the journal is full.
+     * also while paused (docs/scoped-setup.md#runtime-params). Nothing changes if the journal is full.
      */
     Result change(const bayou::RuntimeParam& param, std::uint32_t value, bayou::DeviceTime time) {
         if (m_full)
@@ -909,7 +909,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
      * Writes a `P` record of the root's own play after every 256 records. Only a boot shortcut: one that finds no room
      * is skipped, and boot replays further back. One that outgrew a journal record stops the root (`oversized`, then
      * `Error::StorageFull`): a snapshot split across records is an open question
-     * (tet/docs/partial-root-games.md#open-questions).
+     * (docs/partial-root-games.md#open-questions).
      */
     void snapshot() {
         if (views || m_since < snapshot_records)

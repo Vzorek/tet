@@ -18,9 +18,9 @@ export type Field = FieldMetadata & {
   value: number;
   min?: number;
   max?: number;
-  /** `device`: a device id (tet/docs/state-layout.md#device-ids-as-values), compared only for equality. */
+  /** `device`: a device id (docs/state-layout.md#device-ids-as-values), compared only for equality. */
   codecKind?: "number" | "flag" | "counter" | "device";
-  /** A runtime param: a reaction the build makes sets it, and nothing else does (tet/docs/scoped-setup.md#runtime-params). */
+  /** A runtime param: a reaction the build makes sets it, and nothing else does (docs/scoped-setup.md#runtime-params). */
   runtime?: boolean;
   /**
    * A neighborhood field: whether a resident reads it over the radio, so its class's beacon carries it. The build
@@ -35,7 +35,7 @@ export type Field = FieldMetadata & {
 export type Target = FieldMetadata & {
   name: string; kind: "flag" | "counter" | "max" | "keyed"; min?: number; max?: number; key?: string;
 };
-/** The kinds of shared value (tet/docs/shared-state.md), in the order of the C++ `shared::Kind`. */
+/** The kinds of shared value (docs/shared-state.md), in the order of the C++ `shared::Kind`. */
 export const sharedKinds = ["Sum", "Max", "Min", "Flag", "Latest", "Bounded"] as const;
 /** What changes one, by its kind. */
 export const sharedOperations = {
@@ -44,7 +44,7 @@ export const sharedOperations = {
 /** A value many devices change, declared `global.<kind>` in the singleton class's state and kept within `min` and `max`. */
 export type SharedValue = { name: string; kind: typeof sharedKinds[number]; min: number; max: number; value: number };
 /**
- * A container field of a class's local state (tet/docs/state-layout.md#containers): `capacity` elements of `bits` bits,
+ * A container field of a class's local state (docs/state-layout.md#containers): `capacity` elements of `bits` bits,
  * numbers or device ids in `min`..`max`, packed from index 0; the all-ones pattern marks an empty slot. A ring drops its
  * oldest element, a stack refuses an append when full, an array is full from the start of `fill`.
  */
@@ -82,7 +82,7 @@ export type Predicate = {
   name: string;
   source: "field" | "target" | "time" | "due" | "atMost" | "capture" | "captureAtMost" | "lvar" | "absent" | "heard"
     | "equal" | "differs" | "container" | "callback" | "shared";
-  /** For `callback`, the 1-based index of the JS callback in `GameModel.callbacks` (tet/docs/callback-handlers.md). */
+  /** For `callback`, the 1-based index of the JS callback in `GameModel.callbacks` (docs/callback-handlers.md). */
   code: number; value: number;
   /** `inBits` / `notInBits`: bit `element` of the operand is 1 / 0 (0 for an element of 32 or more). */
   test?: "has" | "atLeast" | "atMost" | "is" | "isNot" | "inBits" | "notInBits";
@@ -127,14 +127,14 @@ export type Capture = {
 };
 /**
  * `start`: start transaction `code` with the neighbor whose owner id is capture `capture`, `args` its data in
- * capture-name order; the build moves it out of `apply` into `Operation.start` (tet/docs/neighborhood-interactions.md).
+ * capture-name order; the build moves it out of `apply` into `Operation.start` (docs/neighborhood-interactions.md).
  * `schedule`: field `code` becomes the event's recorded game time plus the operand, in ms (`value`, or param
  * `valueField`); fails past u32.
  * `contribute`: add the operand to LVar or local monotonic target `code` (raise a Flag, join a Max), at `slot` for a
  * KeyedCounter. `send`: send request `code` with `args` in capture-name order. `push`: push timeline event `code`.
  * `share`: change shared value `code` (1-based) by the operand, subtracting it if `subtract`.
  * `append`, `pop`, `clear` and `put` (element `index`): container `code` (1-based).
- * `callback`: run JS callback `code` (1-based in `GameModel.callbacks`; tet/docs/callback-handlers.md).
+ * `callback`: run JS callback `code` (1-based in `GameModel.callbacks`; docs/callback-handlers.md).
  */
 export type Action = {
   code: number;
@@ -154,7 +154,7 @@ export type Action = {
 export type Contribution = { code: number; value: number };
 /**
  * A JS callback a handler runs, as an action (`({ local, inputs }) => void`) or a guard (`=> boolean`), with the `parts`
- * of its one argument that it names, and the captures of them by path (tet/docs/callback-handlers.md). `node` is the function's source.
+ * of its one argument that it names, and the captures of them by path (docs/callback-handlers.md). `node` is the function's source.
  */
 export type Callback = {
   node: ts.Node; role: "action" | "predicate"; parts: CallbackPart[]; captures: { name: string; code: number; count: number; list?: boolean }[]; 
@@ -177,7 +177,7 @@ export const statePartNames = ["local", "neighborhood", "global", "params"] as c
 export const callbackPartNames = [...statePartNames, "inputs", "neighbor", "physical", "api"] as const;
 export type CallbackPart = typeof callbackPartNames[number];
 /**
- * One thing a callback's `api` may do (tet/docs/callback-handlers.md#the-api): `send` request or `push` timeline event `code`, with
+ * One thing a callback's `api` may do (docs/callback-handlers.md#the-api): `send` request or `push` timeline event `code`, with
  * `data` in capture-name order; `schedule`, or cancel, the event whose due time is scalar field `code`.
  */
 export type CallbackEffect =
@@ -195,7 +195,7 @@ export type Operation = {
   reconcile: Action[];
   /**
    * What the root may do later in the event's place under `remoteReconciliation: "never"`, and by whom, an index in
-   * `applications` (tet/docs/shared-state.md#conditions-and-merges).
+   * `applications` (docs/shared-state.md#conditions-and-merges).
    */
   merge?: { apply: Action[]; application: number };
   /** The tests of its postcondition, of shared values. */
@@ -235,7 +235,7 @@ export type Operation = {
  */
 export type RuleArm = { predicates: number[]; apply: Action[] };
 /**
- * A class's part in one transaction (tet/docs/neighborhood-interactions.md#transactions): its role, the failure mode,
+ * A class's part in one transaction (docs/neighborhood-interactions.md#transactions): its role, the failure mode,
  * the counterpart class (package class index), its own field of each leg in declaration order (0-based scalar field
  * index; `gives` when it is the leg's `from`), the transaction's data, and the rules it runs: the responder's `respond`
  * (always), the initiator's optional `settled` and `failed`.
@@ -270,7 +270,7 @@ export type Reaction = {
   timelineEvent: number; predicates: number[]; apply: Action[]; arms?: RuleArm[]; timed?: boolean; physical?: Capture[]; sourceNode?: ts.Node;
 };
 /**
- * Where a setup key's value comes from (tet/docs/distribution.md#setup): the device's or card's row, the setup's
+ * Where a setup key's value comes from (docs/distribution.md#setup): the device's or card's row, the setup's
  * game-wide values (`defineGameParams`), or the persistent name a device row matched, through the key's labels.
  */
 export type SetupSource = "row" | "game" | "identifier";
@@ -327,13 +327,13 @@ export interface PackageMetadata {
   allowPause?: boolean;
   pausedEvents?: "discard";
   /**
-   * Whether the root may reconcile local state (games with a full root; tet/docs/neighborhood-interactions.md#remote-reconciliation).
+   * Whether the root may reconcile local state (games with a full root; docs/neighborhood-interactions.md#remote-reconciliation).
    * Absent means `"never"`, the only setting of a game with a partial root.
    */
   remoteReconciliation?: RemoteReconciliation;
   /**
    * Partial or full, derived from the constructs the package uses unless definePackage declares `root`
-   * (tet/docs/partial-root-games.md#1-authoring-api). Until the partial-root runtime replaces solo mode, the package's root byte
+   * (docs/partial-root-games.md#1-authoring-api). Until the partial-root runtime replaces solo mode, the package's root byte
    * still follows `GameModel.requiredRoot`.
    */
   kind?: "partial" | "full";
@@ -374,7 +374,7 @@ export interface GameModel {
   reactions?: Reaction[];
   /** Its parts in transactions, by transaction code (games with a partial root). */
   transactions?: TransactionRole[];
-  /** The JS callbacks its handlers run, each use its own (tet/docs/callback-handlers.md). */
+  /** The JS callbacks its handlers run, each use its own (docs/callback-handlers.md). */
   callbacks?: Callback[];
   /** The callbacks bundled with what they use and lowered to ES5: calls `__tetRegister` with each distinct one. */
   callbackCode?: string;

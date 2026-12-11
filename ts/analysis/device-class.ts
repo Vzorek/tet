@@ -60,7 +60,7 @@ const guardKinds = ["elapsed", "ReadableU32Field.atLeast", "ReadableU32Field.atM
   "ContainerField.has", "ElementValue.is", "ElementValue.isNot", "ElementValue.inBits", "ElementValue.notInBits",
   "DeviceField.is", "DeviceField.isNot", "DeviceField.present", "DeviceField.absent",
   "LvarThreshold.atLeast", "SharedValue.atLeast", "SharedValue.atMost", "present", "absent", "Stale.heardWithin"];
-/** A container test by the predicate it calls (tet/docs/state-layout.md#containers). */
+/** A container test by the predicate it calls (docs/state-layout.md#containers). */
 const containerTests: Record<string, Predicate["test"]> = { "ContainerField.has": "has", "ReadableU32Field.atLeast": "atLeast",
   "ReadableU32Field.atMost": "atMost", "DeviceField.is": "is", "DeviceField.isNot": "isNot",
   "ElementValue.is": "is", "ElementValue.isNot": "isNot", "ElementValue.inBits": "inBits", "ElementValue.notInBits": "notInBits" };
@@ -84,21 +84,21 @@ export const frameSizeCode = 1013;
 
 /**
  * Error: a construct its game's `remoteReconciliation` does not allow, such as a merge action writing a local field
- * while local effects are final (tet/docs/neighborhood-interactions.md#remote-reconciliation).
+ * while local effects are final (docs/neighborhood-interactions.md#remote-reconciliation).
  */
 export const reconciliationCode = 1016;
-/** Error: an environment value under a full root in the default mode, where a shared value is meant (tet/docs/shared-state.md). */
+/** Error: an environment value under a full root in the default mode, where a shared value is meant (docs/shared-state.md). */
 export const sharedCode = 1021;
-/** Error: an onLeave event reads a field of the neighbor that left; it sees only its id (tet/docs/guests.md). */
+/** Error: an onLeave event reads a field of the neighbor that left; it sees only its id (docs/guests.md). */
 export const leaveReadCode = 1018;
 /**
- * A JS callback (tet/docs/callback-handlers.md): an error where one cannot be bundled or uses what a callback may not,
+ * A JS callback (docs/callback-handlers.md): an error where one cannot be bundled or uses what a callback may not,
  * and a warning on each handler that runs one, which the checker does not verify.
  */
 export const callbackCode = 1019;
-/** Information: the hosts the build found for a guest class (tet/docs/guests.md#programs-for-guests). */
+/** Information: the hosts the build found for a guest class (docs/guests.md#programs-for-guests). */
 export const guestHostsCode = 1022;
-/** Warning: two fields read one setup key with different ranges (tet/docs/scoped-setup.md). */
+/** Warning: two fields read one setup key with different ranges (docs/scoped-setup.md). */
 export const setupKeyCode = 1023;
 /** What the build says of a function given where a JS callback goes. */
 export const wrapCallback = "Give a JS callback, which runs on the devices, in run(): run(({ local }) => { … }).";
@@ -107,14 +107,14 @@ const reconciliations: readonly RemoteReconciliation[] = ["never", "always"];
 /** A construct the derivation weighs, with what to call it in a diagnostic. */
 /**
  * `local`: a construct `LocalPlay` runs, so a game with a full root has it too in the default mode, where its devices
- * play in `LocalPlay` (tet/docs/neighborhood-interactions.md#both-kinds-of-root); only `"always"` refuses it.
+ * play in `LocalPlay` (docs/neighborhood-interactions.md#both-kinds-of-root); only `"always"` refuses it.
  */
 type Construct = { node: ts.Node; what: string; why?: string; local?: boolean };
 /** Where a diagnostic points: a value of the definition, a call, or a source node. */
 type Where = Expr | Call | ts.Node | undefined;
 
 /**
- * The device classes a definition built (tet/docs/game-build.md#running-the-definition), as game models; undefined when
+ * The device classes a definition built (docs/game-build.md#running-the-definition), as game models; undefined when
  * no root file default-exports a package or device classes.
  */
 export function readDeviceClasses(
@@ -149,7 +149,7 @@ export function readDeviceClasses(
   }
 
   // Constructs a game with a partial root cannot have (the scope rule), and constructs only a game with a partial root has. Without a declared root
-  // the first decide the package's kind; see tet/docs/partial-root-games.md#scope-rule.
+  // the first decide the package's kind; see docs/partial-root-games.md#scope-rule.
   const fullOnly: Construct[] = [];
   const partialOnly: Construct[] = [];
   let declaredRoot: "partial" | "full" | undefined;
@@ -337,7 +337,7 @@ export function readDeviceClasses(
   const returnedOf = (call: Call): Expr => typeof call.args[1] !== "function" ? argOf(call, 1)!
     : { value: call.returned, at: { call, path: [{ arg: 1 }, { body: true }] } };
 
-  /** The function of `run(fn)`, a JS callback (tet/docs/callback-handlers.md); an unwrapped function is refused. */
+  /** The function of `run(fn)`, a JS callback (docs/callback-handlers.md); an unwrapped function is refused. */
   function callbackOf(input: Expr): Expr | undefined {
     const call = callIn(input.value, "run");
     if (typeof input.value === "function" || (call && (call.args.length !== 1 || typeof call.args[0] !== "function"))) {
@@ -606,7 +606,7 @@ export function readDeviceClasses(
   }
 
   // `export const game = defineGameParams({...})`: its fields join every class's params
-  // (tet/docs/distribution.md#setup).
+  // (docs/distribution.md#setup).
   const gameDefinitions = definition.trace.calls.filter(call => call.kind === "defineGameParams");
   if (gameDefinitions.length > 1) fail(gameDefinitions[1], "A package declares its game-wide values once.");
   const gameDefinition = gameDefinitions[0];
@@ -688,7 +688,7 @@ export function readDeviceClasses(
   }
 
   /**
-   * A param (tet/docs/scoped-setup.md#params): `setup.number`, `setup.Flag` or `setup.random.u32`, fixed when the run
+   * A param (docs/scoped-setup.md#params): `setup.number`, `setup.Flag` or `setup.random.u32`, fixed when the run
    * starts, or `runtime.number` or `runtime.Flag`, which the organizer may change during it.
    */
   function param(input: Expr, name: string): Pick<GameModel["fields"][number], "codecKind" | "min" | "max" | "value" | "initializer" | "runtime"> {
@@ -900,7 +900,7 @@ export function readDeviceClasses(
         }
         const scope = scopeName as FieldScope;
         if (factory === "device") {
-          // A device id (tet/docs/state-layout.md#device-ids-as-values): none at first, six bytes in the state.
+          // A device id (docs/state-layout.md#device-ids-as-values): none at first, six bytes in the state.
           if (scope === "environment") fail(codec, "Declare device id fields in a device class's state.");
           if (codec.args.length) fail(codec, "A device field takes no arguments: it holds none at first.");
           game.fields.push({ name, scope, section, initializer: { kind: "literal", value: 0 }, ownerClass: classInfo.code,
@@ -984,7 +984,7 @@ export function readDeviceClasses(
 
   /**
    * `global.Sum(initial?)`, or `global.Bounded|Max|Min|Latest({ min, max }, initial?)`: a shared value
-   * (tet/docs/shared-state.md), `declarable` in the singleton class's state. A Min starts at `max`, the others at `min`.
+   * (docs/shared-state.md), `declarable` in the singleton class's state. A Min starts at `max`, the others at `min`.
    */
   function sharedValue(codec: Call, name: string, kind: SharedValue["kind"], declarable: boolean): SharedValue {
     if (!declarable) fail(codec, "Declare shared values in the singleton class's state.");
@@ -1001,7 +1001,7 @@ export function readDeviceClasses(
   }
 
   /**
-   * `local.ring|stack(capacity, element)` or `local.array(size, element, fill?)` (tet/docs/state-layout.md#containers):
+   * `local.ring|stack(capacity, element)` or `local.array(size, element, fill?)` (docs/state-layout.md#containers):
    * an element is `local.device()`, 48 bits, or `{ min, max, bits }` of at most 32 bits, by default the fewest whose
    * all-ones pattern, the empty slot, lies above `max` (at most 32). A range that reaches the all-ones pattern is refused.
    */
@@ -1032,7 +1032,7 @@ export function readDeviceClasses(
   }
 
   /**
-   * A class's physical state, in name order (tet/docs/neighborhood-interactions.md#physical-state): what its poll
+   * A class's physical state, in name order (docs/neighborhood-interactions.md#physical-state): what its poll
    * function reports and its events may read, each value with a range like an event input's.
    */
   function physicalFields(input: Expr, definition: object, name: string, guest: boolean): PhysicalField[] {
@@ -1078,7 +1078,7 @@ export function readDeviceClasses(
     ...(expectedHours !== undefined ? { expectedHours } : {}),
   };
 
-  // Timing per interaction and distance thresholds per device type; see tet/docs/neighborhood-interactions.md.
+  // Timing per interaction and distance thresholds per device type; see docs/neighborhood-interactions.md.
   function neighborhoodDeclaration(): NeighborhoodDeclaration {
     const declared: NeighborhoodDeclaration = {
       advertiseEvery: defaultAdvertiseEvery, leaveAfter: defaultLeaveAfter, pairs: [], distance: [],
@@ -1404,7 +1404,7 @@ export function readDeviceClasses(
       if (code !== undefined && game.fields[code - 1].codecKind === "device") return code;
     }
 
-    /** A container of this class's state (tet/docs/state-layout.md#containers), 1-based. */
+    /** A container of this class's state (docs/state-layout.md#containers), 1-based. */
     function containerCode(value: unknown): number | undefined {
       const ref = fieldOf(value);
       if (ref?.cls !== definition || ref.section !== "state") return;
@@ -1963,7 +1963,7 @@ export function readDeviceClasses(
       return { value: 0, capture: slot.descriptor.code, element: 0 };
     }
 
-    // JS callbacks (tet/docs/callback-handlers.md). A guard callback stands among the guards as a call of kind "callback",
+    // JS callbacks (docs/callback-handlers.md). A guard callback stands among the guards as a call of kind "callback",
     // which only `predicates` reads.
     const callbackGuards = new Map<Call, Expr>();
     function callbackGuard(expression: Expr): Call {
@@ -1972,7 +1972,7 @@ export function readDeviceClasses(
       return call;
     }
     /**
-     * The parts of its argument a JS callback names (tet/docs/callback-handlers.md#the-parts-of-a-callback): they are
+     * The parts of its argument a JS callback names (docs/callback-handlers.md#the-parts-of-a-callback): they are
      * all it gets, so they are read from its signature, never from its body.
      */
     function callbackParts(node: ts.SignatureDeclaration, expression: Expr): CallbackPart[] {
@@ -2031,7 +2031,7 @@ export function readDeviceClasses(
       return { code: useCallback(expression, captures, "action", context, allowed), kind: "callback", value: 0 };
     }
     /**
-     * What the `api` a callback gets may do where it runs (tet/docs/callback-handlers.md#the-api): all the DSL could do
+     * What the `api` a callback gets may do where it runs (docs/callback-handlers.md#the-api): all the DSL could do
      * there. A callback that does not name it gets none, so its event records no game time for it.
      */
     function apiEffects(context: Context): CallbackEffect[] {
@@ -2342,7 +2342,7 @@ export function readDeviceClasses(
           return push({ source: kind === "DeviceField.is" ? "equal" : "differs", code, ...deviceId(argOf(guard, 0), captures) });
         }
         const guardOwner = ownerOf(guard);
-        // Equality of a number field of this class, as a device field's (tet/docs/state-layout.md).
+        // Equality of a number field of this class, as a device field's (docs/state-layout.md).
         if (kind === "ReadableU32Field.is" || kind === "ReadableU32Field.isNot") {
           const code = scalarCode(guardOwner.value);
           if (code === undefined) fail(guard, `${kind.slice("ReadableU32Field.".length)} tests a number field of this device class.`);
@@ -2387,7 +2387,7 @@ export function readDeviceClasses(
     let lowering = "";
 
     /**
-     * An inline transaction (tet/docs/neighborhood-interactions.md#transactions), started by the rule it is an action of
+     * An inline transaction (docs/neighborhood-interactions.md#transactions), started by the rule it is an action of
      * with the neighbor that rule binds. The request runs on a copy of the state and what it changes is held back until
      * the responder agrees. What the other rules read of this one (the neighbor's values; in the response, this
      * class's fields too) travels as data words.
@@ -2498,7 +2498,7 @@ export function readDeviceClasses(
         if (from.role === to.role) fail(item, "move is from one side's field to the other side's.");
         const room = Math.min(spread(from.field), spread(to.field));
         if (room < 1) fail(item, "The fields have no room to move a unit.");
-        // As much as fits: only a visit holds both sides' states to tell how much that is (tet/docs/guests.md).
+        // As much as fits: only a visit holds both sides' states to tell how much that is (docs/guests.md).
         if (upTo && !game.guest && !other.game.guest) fail(item, "moveUpTo moves as much as fits, which only a visit can tell: one side must be a guest class.");
         // Each has a word of its own, which then says what moved.
         const amount = upTo ? { amount: 0, upTo, datum: word(`upTo:${data.length}`, argOf(item, 2) ?? { value: room, at: { call: item, path: [] } }, true) }
@@ -2546,7 +2546,7 @@ export function readDeviceClasses(
     }
 
     /**
-     * Refuses a change that a half holding its changes back cannot hold (tet/docs/neighborhood-interactions.md#reservations):
+     * Refuses a change that a half holding its changes back cannot hold (docs/neighborhood-interactions.md#reservations):
      * only a number's or a counter's is a difference. A JS callback's is found when it runs.
      */
     function holdsBack(value: unknown, half: Call, seen = new Set<unknown>()): void {
@@ -2922,7 +2922,7 @@ export function readDeviceClasses(
       /**
        * The merge of an event of a game under `"never"`, which the root may run later in the event's place: only changes
        * of shared values by amounts that do not depend on anything else by then, of an event that does the same
-       * (tet/docs/shared-state.md#conditions-and-merges).
+       * (docs/shared-state.md#conditions-and-merges).
        */
       function judgedMerge(merge: Expr): NonNullable<Operation["merge"]> {
         const label = `event "${labelOf(name)}"`;
@@ -3130,7 +3130,7 @@ export function readDeviceClasses(
   markAdvertised(lowered);
 
   // The package's root byte follows its kind: a game with a partial root is built for the partial-root runtime (ABI 2) and a game with a full root asks
-  // for a full root (tet/docs/partial-root-games.md step 7).
+  // for a full root (docs/partial-root-games.md step 7).
   metadata.kind = classify();
   for (const game of lowered) game.requiredRoot = metadata.kind;
   if (metadata.kind === "full") reconciliationRules();
@@ -3228,7 +3228,7 @@ export function readDeviceClasses(
   }
 
   /**
-   * What a full root may reconcile (tet/docs/neighborhood-interactions.md#remote-reconciliation). Under `"never"` each
+   * What a full root may reconcile (docs/neighborhood-interactions.md#remote-reconciliation). Under `"never"` each
    * device is the only writer of its fields and the root judges only tests of shared values, whose merges change only
    * those (`judgedMerge`). Under `"always"` the root replays whole events,
    * local writes included, so every guarded event keeps its merge action, as before, but a tick or an encounter
@@ -3406,7 +3406,7 @@ function capitalized(text: string): string {
  * class's beacon, when a resident's event reads it bound, tests it in a binding's `where` or aggregates it. A guest
  * reads its host's fields during a visit from the host's own state, which needs no advertisement, so a field only
  * guests read, or nobody, is advertised nowhere, and so is every field of a guest, which a host reads from the card
- * (tet/docs/neighborhood-interactions.md#who-advertises-and-who-listens).
+ * (docs/neighborhood-interactions.md#who-advertises-and-who-listens).
  */
 export function markAdvertised(games: readonly GameModel[]): void {
   const radio = new Set<number>();

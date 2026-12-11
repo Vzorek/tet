@@ -13,8 +13,7 @@ cmake --build /tmp/bricks-admin-wasm -j4
 admin/android/gradlew -PwasmWebDir=/tmp/bricks-admin-wasm/web assembleDebug assembleDebugAndroidTest lintDebug
 ```
 
-`ANDROID_HOME` must point to the SDK. The wrapper reuses the repository's existing
-Gradle wrapper in `disnet/android`. The APK is
+`ANDROID_HOME` must point to the SDK. The APK is
 `admin/android/app/build/outputs/apk/debug/app-debug.apk`.
 
 Use an emulator first, then a real phone, always selecting the serial explicitly

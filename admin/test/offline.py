@@ -18,7 +18,7 @@ import tty
 from simulated_root import Root
 
 here = pathlib.Path(__file__).resolve().parent
-golden = bytes.fromhex((here.parents[1] / 'tet/test/fixtures/package-golden.hex').read_text().strip())
+golden = bytes.fromhex((here.parents[1] / 'test/fixtures/package-golden.hex').read_text().strip())
 
 class Files(http.server.SimpleHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'

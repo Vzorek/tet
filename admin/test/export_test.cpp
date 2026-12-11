@@ -120,7 +120,7 @@ int main(int argc, char** argv) {
         assert(r.status == 400 && !r.changed);
     }
 
-    // Device rows by persistent name, with a class, and the game's values (tet/docs/distribution.md#setup).
+    // Device rows by persistent name, with a class, and the game's values (docs/distribution.md#setup).
     auto named = execute("", "op=save-setup&revision=0&id=&name=A&game=demo&assignments=name%3DB+source+team%3D1%0A"
                              "020000000001&info=duty%3D2");
     assert(named.changed);

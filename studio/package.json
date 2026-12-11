@@ -6,6 +6,7 @@
   "scripts": {
     "predev": "node scripts/copy-assets.mjs",
     "dev": "vite --host 127.0.0.1",
+    "precheck": "python3 ../scripts/bricks.py checkout",
     "check": "tsc --noEmit",
     "build": "vite build",
     "test": "node --test --test-isolation=none test/*.test.mjs",

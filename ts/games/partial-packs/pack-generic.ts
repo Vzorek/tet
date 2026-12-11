@@ -2,7 +2,7 @@ import { defineAdapter, definePoll } from "../authoring.js";
 import type { pack } from "./game.js";
 
 // Device type "generic": a button per event, and the hardware's "button" and "battery" readings as the pack's trigger
-// and battery. The poll function shares no mutable variable with the adapter (tet/docs/neighborhood-interactions.md).
+// and battery. The poll function shares no mutable variable with the adapter (docs/neighborhood-interactions.md).
 defineAdapter<typeof pack>(game => ({
   on: {
     check: () => game.events.check(),

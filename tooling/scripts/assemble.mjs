@@ -13,7 +13,7 @@ await build({
   packages: "external",
 });
 await rm(new URL("dist/web", root), { recursive: true, force: true });
-await cp(new URL("../../studio/dist", root), new URL("dist/web", root), {
+await cp(new URL("../studio/dist", root), new URL("dist/web", root), {
   recursive: true,
 });
 await cp(
@@ -38,4 +38,3 @@ const html = await readFile(new URL("dist/web/index.html", root), "utf8");
 if (!html.includes("assets/"))
   throw Error("Build Studio before assembling TET tooling");
 
-await cp(new URL("../docs/local-tooling.md", root), new URL("dist/local-tooling.md", root));

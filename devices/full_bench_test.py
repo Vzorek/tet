@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Plays the full-bench game (tet/ts/games/full-bench) on four boards: an s3-root as the full root and three semaphores
-as two panels and a stall. Destroys what is on them. Results: tet/docs/devices.md#four-boards.
+"""Plays the full-bench game (ts/games/full-bench) on four boards: an s3-root as the full root and three semaphores
+as two panels and a stall. Destroys what is on them. Results: docs/devices.md#four-boards.
 
     benchd lease soc=esp32s3 psram=octal --slot a:soc=esp32c3 --slot b:soc=esp32c3 --slot c:soc=esp32c3 --ttl 15m \\
         -- python full_bench_test.py <part> <output dir> <s3-root build dir> <semaphore build dir> <package dir>

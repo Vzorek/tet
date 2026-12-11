@@ -22,7 +22,7 @@
 
 // Guests: cards of the `card-trucks` example visiting two box hosts, each event journaled by its host as its own, under
 // a full root (whose views keep every card) and a partial root (where a guest's requests go out through its host's
-// outbox). See tet/docs/guests.md.
+// outbox). See docs/guests.md.
 
 namespace tet = bricks::tet;
 namespace bayou = tet::bayou;
@@ -1040,7 +1040,7 @@ void done_ends_with_a_hard_error(Field& field) {
 /**
  * A guest class that does not load in its host's arena fails the run's opening on the host, which stops with a hard
  * error and keeps polling: the failed run left no airtime source or journal pointer to itself behind (it crashed the
- * host's next poll; tet/docs/guests.md#memory-and-timing). The truck's logic holds a large array as it loads.
+ * host's next poll; docs/guests.md#memory-and-timing). The truck's logic holds a large array as it loads.
  */
 void oversized_guest_class(const std::string& packages) {
     auto spec = tet::test::decode_spec(tet::test::read_package(packages, "trucks"));
@@ -1084,7 +1084,7 @@ void oversized_guest_class(const std::string& packages) {
 /**
  * A full root's view of a card starts at the state its first `V` carries: the root does not resolve a card's setup
  * row, and the routing game's truck, whose `colour` is the colour its row matched, has no initial state without one.
- * Its view was once built from that, which threw and marked the host broken (tet/docs/guests.md#root-view).
+ * Its view was once built from that, which threw and marked the host broken (docs/guests.md#root-view).
  */
 void card_view_starts_at_its_first_visit(const std::string& packages) {
     const auto bytes = tet::test::read_package(packages, "routing");
@@ -1144,7 +1144,7 @@ void host_memory(const std::string& packages) {
     std::cout << "host (build machine, " << sizeof(void*) * 8 << "-bit): Host " << sizeof(bayou::Host)
               << " B, resident with the truck class " << resident << " B, loading peak " << loading_peak
               << " B, in the box's arena of " << bayou::SessionGame::arena_bytes << " B; CardImage on the stack " << sizeof(bayou::CardImage) << " B\n";
-    // A hosted class takes no arena of its own (tet/docs/guests.md#memory-and-timing).
+    // A hosted class takes no arena of its own (docs/guests.md#memory-and-timing).
     require(resident < 24 * 1024);
 }
 

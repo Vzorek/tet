@@ -1,7 +1,7 @@
 // s3-root: an ESP32-S3 N16R8 that plays a device's part, or, chosen as root (`root 1`, kept in NVS), is a full root
-// (tet/docs/devices.md). Inputs, outputs and root commands go over the serial console (UART0), one command per line:
-// the console is the board's `Hardware` (tet/docs/runtime.md#hardware). Copied from the semaphore's main.cpp (the C3
-// bench console); the shared console is to move into tet/devices/common, until then a change to one belongs in both.
+// (docs/devices.md). Inputs, outputs and root commands go over the serial console (UART0), one command per line:
+// the console is the board's `Hardware` (docs/runtime.md#hardware). Copied from the semaphore's main.cpp (the C3
+// bench console); the shared console is to move into devices/common, until then a change to one belongs in both.
 #include "bricks/disnet/esp_now.hpp"
 #include "bricks/disnet/flood.hpp"
 #include "bricks/tet/bayou/root_services.hpp"
@@ -176,7 +176,7 @@ const esp_partition_t* find_partition(const char* label) {
 }
 
 /// A root journals the archive of every device's records in `tet_root_journal` where the partition table has one
-/// (tet/docs/neighborhood-interactions.md#storage-and-cost-on-the-root), else in
+/// (docs/neighborhood-interactions.md#storage-and-cost-on-the-root), else in
 /// the device's `tet_journal`. External flash or an SD card to hold it is not built.
 bricks::tet::NodeStorage storage(bool is_root) {
     const auto* root_journal =
@@ -189,7 +189,7 @@ bricks::tet::NodeStorage storage(bool is_root) {
 }
 
 /// Where `tet_archive` is mounted: a full root's owner-history archive, one `RootArchiveFile` per history, for games
-/// under remoteReconciliation "always" (tet/docs/devices.md#s3-root). A second store beside the journal.
+/// under remoteReconciliation "always" (docs/devices.md#s3-root). A second store beside the journal.
 constexpr const char* archive_path = "/archive";
 
 /// Code arenas a full root may load for the classes it replays: eight, in PSRAM.

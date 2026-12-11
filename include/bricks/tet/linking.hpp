@@ -16,7 +16,7 @@
 #include <utility>
 #include <vector>
 
-// Classes linked to devices by hand (tet/docs/distribution.md#linking-by-hand).
+// Classes linked to devices by hand (docs/distribution.md#linking-by-hand).
 namespace bricks::tet {
 
 /**

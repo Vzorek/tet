@@ -353,7 +353,7 @@ function placed() { return new Set(placements().map(p => p.device)); }
 
 /// Reads the workspace's names table for `game`, if it has one, and parses it: per class, each value's name and labels
 /// by the field code the root describes it with, which are params, and its events' names by their code; `shared` has those of the game's shared values
-/// (tet/docs/game-build.md#names-table).
+/// (docs/game-build.md#names-table).
 async function loadNames(game) {
   tableFor = game; table_ = null;
   if (!(workspace.state().names || []).includes(game)) return;
@@ -451,7 +451,7 @@ function whereabouts(device, fixed) {
   return { anchor: there.anchor, at: device.heard === null ? 0 : live.read.getTime() - device.heard, together: false };
 }
 /// How plainly what is so many milliseconds old shows, the same everywhere.
-const fading = [[300000, 1], [360000, 0.75], [600000, 0.5], [900000, 0.3], [Infinity, 0.15]];  // A silent device still says so every 3 to 4 minutes (tet/docs/radio.md#signs-of-life).
+const fading = [[300000, 1], [360000, 0.75], [600000, 0.5], [900000, 0.3], [Infinity, 0.15]];  // A silent device still says so every 3 to 4 minutes (docs/radio.md#signs-of-life).
 function fade(age) { return fading.find(([under]) => age < under || under === Infinity)[1]; }
 /// How long ago the root heard a device, as far as the page knows.
 function heardAge(device) { return bare(device) ? 0 : device.heard === null && device.kind === 'member' ? Infinity : (device.kind === 'member' ? device.heard : 0) + (Date.now() - live.read); }
@@ -603,7 +603,7 @@ function nameCell(device) {
 }
 /// The card on a device's reader, as long as the root says so, under its row; one without a class is no less at home there, as it gets that as the
 /// game begins.
-const guestMs = 150000, guestEveryMs = 60000;  // Its host says so again every minute, and the root forgets it after this (tet/docs/distribution.md).
+const guestMs = 150000, guestEveryMs = 60000;  // Its host says so again every minute, and the root forgets it after this (docs/distribution.md).
 function guestOf(device) {
   const guest = said(device.id)?.guest, age = guest ? guest.seen + Date.now() - roster.at : 0;
   return guest && age < guestMs ? { ...guest, age } : null;
@@ -1488,7 +1488,7 @@ export function t(key, values = {}) {
 export function heardText(text) { return (refusals[language] ?? []).reduce((out, [from, to]) => out.replace(from, to), text); }
 /// How dates and times are written: as the browser does, if that is in the language chosen.
 export function locale() { return navigator.language.startsWith(language) ? navigator.language : language; }
-/// A hard error of the root in plain words, if it is one that tet has (tet/include/bricks/tet/hardware.hpp).
+/// A hard error of the root in plain words, if it is one that tet has (include/bricks/tet/hardware.hpp).
 const errors = { none: 'noError', StorageFull: 'errorStorageFull', Journal: 'errorJournal', Clock: 'errorClock', Requests: 'errorRequests', Setup: 'errorSetup', Package: 'errorPackage', Memory: 'errorMemory', Logic: 'errorLogic', Internal: 'errorInternal' };
 export function errorText(error) { return Object.hasOwn(errors, error) ? t(errors[error]) : error; }
 const clock = date => date.toLocaleTimeString(locale());

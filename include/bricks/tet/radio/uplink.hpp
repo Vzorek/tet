@@ -23,14 +23,14 @@ namespace bricks::tet {
  * failed delivery, reported to the resident's Flood TTL. While the root is out of reach (`stream`), frames go out every
  * second and each continues after the last event sent, back to the oldest after the newest, so a resident passing by
  * collects the whole backlog. In a game with shared values it gives way to them (`give_way`). What an event is and what an acknowledgment marks are the game type's (`Events`). See
- * tet/docs/radio.md#uplink.
+ * docs/radio.md#uplink.
  */
 class Uplink final : public Airtime::Source {
   public:
     static constexpr std::uint64_t first_retry_ms = 1000;
     static constexpr std::uint64_t last_retry_ms = 8000;
 
-    // While giving way (tet/docs/shared-state.md#all-other-events).
+    // While giving way (docs/shared-state.md#all-other-events).
     static constexpr std::size_t slow_frame_bytes = 250; ///< A frame that costs one token of `Airtime`.
     static constexpr std::uint64_t slow_retry_ms = 5'000; ///< The first wait for an ack.
     static constexpr std::uint64_t fill_ms = 60'000;     ///< It waits this long to fill.

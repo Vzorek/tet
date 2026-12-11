@@ -13,7 +13,7 @@ namespace bricks::tet::shared {
  *
  * Of each device it has every write after the counter, without a gap, up to `heard`: first those held whole, which it
  * can hand over, then, from the moment `cap` are held whole, those combined into one effect per value
- * (tet/docs/shared-state.md#when-memory-runs-out-the-cap). The writes are in small blocks, so that growing needs no
+ * (docs/shared-state.md#when-memory-runs-out-the-cap). The writes are in small blocks, so that growing needs no
  * second copy of them.
  */
 class Held {

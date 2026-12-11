@@ -117,7 +117,7 @@ struct Resident {
     std::function<void(std::size_t)> on_objective_reached;
     std::uint64_t now = 0;
     std::uint64_t booted = 0;
-    // As on a device: a 576 KiB journal (tet/docs/runtime.md#journal).
+    // As on a device: a 576 KiB journal (docs/runtime.md#journal).
     esp_partition_t journal{144 * 4096}, first{32 * 4096}, second{32 * 4096};
     std::mt19937_64 random;
     Transport transport;

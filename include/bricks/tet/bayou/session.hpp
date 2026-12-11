@@ -16,7 +16,7 @@ using SessionLink = OwnerLink<device_limits::payload_bytes>;
 /**
  * Operation slots of an owner history. The journal admits an operation only while the compact checkpoint still fits
  * with it, counting real record sizes, so the checkpoint fills before the slots unless operations are tiny; the slots
- * cover at least the worst case. See tet/docs/runtime.md#device-limits.
+ * cover at least the worst case. See docs/runtime.md#device-limits.
  */
 inline constexpr std::size_t session_window = device_limits::window;
 inline constexpr std::size_t session_worst_case_operations =
@@ -33,7 +33,7 @@ using SessionReplica = Replica<SessionGame::State, SessionGame::Payload, device_
 /**
  * Operations one poll of a history may execute, commits and view rebuilding together. One execution measured 6–7 ms
  * on an ESP32-C3, so a poll stays near 40 ms, inside the board's 50 ms loop target. See
- * tet/docs/replication.md#cost-of-admission-and-commitment.
+ * docs/replication.md#cost-of-admission-and-commitment.
  */
 inline constexpr std::size_t execution_budget = 6;
 
@@ -75,10 +75,10 @@ class OwnerSession {
     virtual bool receive(std::uint32_t sender, TimePoint, std::span<const std::uint8_t>) = 0;
     virtual std::optional<LinkDatagram> poll(TimePoint, std::span<std::uint8_t>) = 0;
     /// Whether to stream operations ahead of the peer's acknowledgments, for relaying residents to carry; see
-    /// tet/docs/relays.md.
+    /// docs/relays.md.
     virtual void stream(bool) {}
 
-    // The uplink's side of the history (tet/docs/radio.md#uplink): a resident's own operations go to the root as uplink
+    // The uplink's side of the history (docs/radio.md#uplink): a resident's own operations go to the root as uplink
     // events, numbered by their sequence, instead of through the owner link.
 
     // The defaults are a history with no uplink side.
@@ -269,7 +269,7 @@ template <class Journal> class JournalSession : public OwnerSession {
      */
     /**
      * Appends `payload`, or of the arms of its branched event or tick from it on, the first the history takes, as a
-     * full root's encounters do (tet/docs/neighborhood-interactions.md#encounters): an arm it refuses is followed by
+     * full root's encounters do (docs/neighborhood-interactions.md#encounters): an arm it refuses is followed by
      * the next. The last arm's result when none is taken.
      */
     Result first_arm(SessionGame::Payload payload, TimePoint now, std::uint32_t game_time) {

@@ -1,4 +1,4 @@
-// Neighborhood interactions under a full root (tet/docs/neighborhood-interactions.md#both-kinds-of-root), through Node
+// Neighborhood interactions under a full root (docs/neighborhood-interactions.md#both-kinds-of-root), through Node
 // over the Schwi radio: the full-charging example, the charging and partial-packs walks, in the default mode. Packs walk
 // up to chargers and away, so chargers enter and leave by signal strength; a button binds the nearest open charger
 // heard lately and another surveys the best level in reach; ticks drain, recharge and fire by the trigger the poll
@@ -67,7 +67,7 @@ struct Resident {
     std::uint64_t skew;
     std::chrono::milliseconds booted{0};
     std::chrono::milliseconds now{0};
-    // As on a device: a 576 KiB journal (tet/docs/runtime.md#journal).
+    // As on a device: a 576 KiB journal (docs/runtime.md#journal).
     esp_partition_t journal{144 * 4096}, first{32 * 4096}, second{32 * 4096};
     std::mt19937_64 random;
     SchwiTransport transport;
@@ -407,7 +407,7 @@ void open(Field& field, bool merging) {
         field.set(i, "battery", 80);
     }
 
-    // A test knob: whether the pack's ticks merge (tet/docs/neighborhood-interactions.md#tick-merging); under "always"
+    // A test knob: whether the pack's ticks merge (docs/neighborhood-interactions.md#tick-merging); under "always"
     // they never do.
     if (!field.node(Pat).full())
         const_cast<tet::test::Node::PartialRun&>(field.run(Pat)).local()->merging = merging;
@@ -603,7 +603,7 @@ void measured_runs() {
 }
 
 /**
- * The organizer's live view over the root's console (tet/docs/console-library.md#live-views): every device with its
+ * The organizer's live view over the root's console (docs/console-library.md#live-views): every device with its
  * values, field descriptions, and the encounters the root admitted, which place Pat at charger A and then away.
  */
 void console_views() {
@@ -756,7 +756,7 @@ void encounter_log() {
 }
 
 /**
- * Ticks under remoteReconciliation "always" (full-ticks; tet/docs/neighborhood-interactions.md#remote-reconciliation):
+ * Ticks under remoteReconciliation "always" (full-ticks; docs/neighborhood-interactions.md#remote-reconciliation):
  * each firing is its own operation, replayed by the root in commit order. Pat fires out of the root's reach while the
  * root empties its charge in Pat's history: the firings after the empty are refused at commit and do nothing, and Pat
  * adopts the committed state.

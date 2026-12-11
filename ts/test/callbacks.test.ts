@@ -14,7 +14,7 @@ import { buildGame, runGameDefinition } from "../analysis/game-build.js";
 import { InvalidDefinition, type GameModel } from "../analysis/game-model.js";
 import { partialGameSource, runtimeGameSource } from "../analysis/runtime-game.js";
 
-// JS callbacks (tet/docs/callback-handlers.md): what the build refuses in a callback and the library code it bundles,
+// JS callbacks (docs/callback-handlers.md): what the build refuses in a callback and the library code it bundles,
 // and what the generated logic does with a callback's writes. bayou_js_tests' callbacks::run runs the callbacks example on
 // mQuickJS.
 

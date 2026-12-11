@@ -30,7 +30,7 @@
 namespace bricks::tet::bayou {
 
 /// A full root's payload's second byte: what the first is (an event's code or a timeline event's type) and what follows
-/// (tet/docs/state-layout.md#payloads).
+/// (docs/state-layout.md#payloads).
 enum class PayloadMark : std::uint8_t { Event, TimelineEvent };
 
 /**
@@ -44,7 +44,7 @@ struct DeviceTime {
     std::uint32_t session = 0; ///< The session clock in ms, which `E` and `C` records hold (`partial::LocalRecords`).
 };
 
-/// Who may see a field, as declared (`local`, `neighborhood`, `global`, `environment`). See tet/docs/scoped-setup.md.
+/// Who may see a field, as declared (`local`, `neighborhood`, `global`, `environment`). See docs/scoped-setup.md.
 enum class FieldScope : std::uint8_t { Local = 1, Neighborhood = 2, Global = 3, Environment = 4 };
 
 /// A field's numeric code (owner class × 65536 + field code), its declared scope and its declared range.
@@ -84,7 +84,7 @@ struct NeighborCondition {
  * far, as `partial::Distance`) whose advertised values pass every test of `where`.
  *
  * `binding` tells the class's bindings apart, so that a device can keep the neighbor a binding bound last while it is
- * among the nearest. See tet/docs/neighborhood-interactions.md#neighbor-bindings.
+ * among the nearest. See docs/neighborhood-interactions.md#neighbor-bindings.
  */
 struct NeighborQuery {
     std::uint32_t binding = 0;
@@ -99,7 +99,7 @@ struct NeighborQuery {
  * Codes are field codes (owner class × 65536 + field code); `slot` is a KeyedCounter's key value, else 0. What to
  * answer is the caller's: a device creating an event answers from what it has heard; one replaying a journaled event
  * answers LVar thresholds with the largest value, since a threshold that held stays true; a root replays the values
- * its record holds. See tet/docs/partial-root-games.md.
+ * its record holds. See docs/partial-root-games.md.
  */
 class Reads {
   public:
@@ -180,7 +180,7 @@ class Effects {
     /// widths; the event recorded `game_time`.
     virtual void start(std::uint32_t, DeviceId, std::span<const std::uint8_t>, std::uint32_t) {}
 
-    /// A device's event changes a shared value (tet/docs/shared-state.md).
+    /// A device's event changes a shared value (docs/shared-state.md).
     virtual void share(const shared::Part&) {}
 
     /// The rule's precondition, or postcondition, tests a shared value.
@@ -292,13 +292,13 @@ class JsEngine::Seat {
  * are firmware capacity limits, never game schemas. Only compiler-generated
  * deterministic handlers may be installed; this is not a verifier for arbitrary
  * JavaScript callbacks. Logic and device adapter register in two sealed phases; see
- * tet/docs/bayou-runtime.md#native-execution-boundary.
+ * docs/bayou-runtime.md#native-execution-boundary.
  *
  * The instance must outlive its applications and is serialized with their
  * replicas. An exception aborts an admission or commit before persistence; one during a rebuild of the view leaves
  * the rebuild where it was.
  *
- * A full root's payload (tet/docs/state-layout.md#payloads) is its bytes, in RAM as on the wire: a code byte and a mark
+ * A full root's payload (docs/state-layout.md#payloads) is its bytes, in RAM as on the wire: a code byte and a mark
  * byte (`PayloadMark`), then by mark an event's recorded values at their widths, its game time if timed and its
  * creation time if it records one; or a timeline event's u16 number, the code byte its type, for a class without a
  * reaction to it. The rest is zero.
@@ -307,7 +307,7 @@ template <std::size_t Fields = device_limits::fields, std::size_t Events = devic
           std::size_t Targets = device_limits::targets, std::size_t Captures = device_limits::captures>
 class JsGame final {
   public:
-    /// A class's state: its values at their widths and offsets (tet/docs/state-layout.md#packing).
+    /// A class's state: its values at their widths and offsets (docs/state-layout.md#packing).
     using State = std::array<std::uint8_t, device_limits::state_bytes>;
     using Payload = std::array<std::uint8_t, device_limits::payload_bytes>;
     // 24 KiB on the MCU. Host words are wider; this is an arena budget only,
@@ -482,7 +482,7 @@ class JsGame final {
         }
 
         m_phase = Phase::Sealed;
-        // Long enough for a JS callback's work on the slowest device (tet/docs/callback-handlers.md): past it, the logic
+        // Long enough for a JS callback's work on the slowest device (docs/callback-handlers.md): past it, the logic
         // fails as `Error::Logic` wherever it runs, never as a refused event on some devices only.
         m_seat.machine().setWatchdogTimeout(std::chrono::milliseconds(1000));
     }
@@ -533,7 +533,7 @@ class JsGame final {
     /**
      * Value `index` of `state`, whole at its width and offset: scalar field `index`, or past the fields own component
      * `index - field_count()`, the order in which frames name values, each at its width
-     * (tet/docs/state-layout.md#frames-and-cards).
+     * (docs/state-layout.md#frames-and-cards).
      */
     std::uint64_t value(const State& state, std::size_t index) const {
         return load_value(state, placement(index));
@@ -591,7 +591,7 @@ class JsGame final {
 
     /**
      * Bytes of the values a record of entry `entry` and `code` holds after its code (`Call::values`): its recorded
-     * inputs and reads, then its game time if timed (tet/docs/state-layout.md#records); for an entry the class does
+     * inputs and reads, then its game time if timed (docs/state-layout.md#records); for an entry the class does
      * not run, its data. Nothing for no such entry.
      */
     std::optional<std::size_t> record_bytes(Entry entry, std::uint32_t code) const {
@@ -702,7 +702,7 @@ class JsGame final {
         for (std::size_t i = 0; i < m_field_count; ++i)
             store_value(result, placement(i), setup_value(m_fields[i], setup, external));
 
-        // Containers start empty, an array full of its fill (tet/docs/state-layout.md#containers).
+        // Containers start empty, an array full of its fill (docs/state-layout.md#containers).
         for (const auto& layout : m_containers)
             container::clear(result, layout);
 
@@ -848,7 +848,7 @@ class JsGame final {
 
     /**
      * Write what the creating device records: its game time into a timed event, and, in a pausable game, which
-     * discards events made while paused, the session clock into every event. See tet/docs/runtime.md#paused-events.
+     * discards events made while paused, the session clock into every event. See docs/runtime.md#paused-events.
      */
     Payload record(Payload payload, std::uint32_t game_time, TimePoint session_time) const {
         payload = record_time(payload, game_time);
@@ -1366,7 +1366,7 @@ class JsGame final {
      * `reads`; requests, timeline events and LVar reads go to `effects` while the call runs (see `Effects`). A
      * contribution changes the class's own component words in `state`, so it is journaled with the record. All of the
      * action's writes apply or none; a write clamps to its field's bounds (`clamps`,
-     * tet/docs/commitment-engine.md#on-the-device).
+     * docs/commitment-engine.md#on-the-device).
      * @throws std::runtime_error If this is not a partial-root runtime class, or the logic throws or times out; `state`
      * is then unchanged.
      */
@@ -1395,7 +1395,7 @@ class JsGame final {
         ++m_logic_calls;
         const auto code = static_cast<std::uint32_t>(*index + 1);
         const auto guarded = phases == Phases::Both || phases == Phases::Guard;
-        // A guard that read a container past its size is false (tet/docs/state-layout.md#containers).
+        // A guard that read a container past its size is false (docs/state-layout.md#containers).
         if (guarded && (!handle(code, 0) || !m_valid))
             return Outcome::Refused;
 
@@ -1577,7 +1577,7 @@ class JsGame final {
     /**
      * Calls the logic's handler for entry `code` in `phase`. Whatever the logic throws, its time limit included, is the
      * hard error `Error::Logic`: every device runs the same logic on the same record and fails alike, so the game stops
-     * rather than some devices refusing an event others apply (tet/docs/callback-handlers.md).
+     * rather than some devices refusing an event others apply (docs/callback-handlers.md).
      */
     bool handle(std::uint32_t code, unsigned phase) {
         try {
@@ -1778,7 +1778,7 @@ class JsGame final {
 
     /**
      * Places `count` values of `definition` at the width and offset its `data` ends in
-     * (tet/docs/state-layout.md#packing); width 0 for one kept outside the state. Keeps the offset in `definition` and
+     * (docs/state-layout.md#packing); width 0 for one kept outside the state. Keeps the offset in `definition` and
      * returns the width.
      */
     std::uint32_t place(jac::Array data, Definition& definition, std::uint32_t count) {
@@ -1878,9 +1878,9 @@ class JsGame final {
             m_owner_scoped = owner;
         }));
         // field(definition), a scalar field; field([capacity, bits, min, max, fill, offset], kind), a container of
-        // ContainerKind `kind` after the scalar fields (tet/docs/state-layout.md#containers). Of a container only what
+        // ContainerKind `kind` after the scalar fields (docs/state-layout.md#containers). Of a container only what
         // keeps it within the state is checked: the build guarantees the rest. field([kind, initial, low, high], 3), the
-        // package's next shared value (tet/docs/shared-state.md), without an export of its own, as each takes room in
+        // package's next shared value (docs/shared-state.md), without an export of its own, as each takes room in
         // every engine.
         module.addExport("field", ff.newFunction([this](jac::Array data, jac::Value kind) {
             registration(Phase::Logic);
@@ -2366,12 +2366,12 @@ class JsGame final {
         // Shared value `code` (5, 6), which a precondition tests to be at least or at most `at`, if given. With other
         // `op`, container `code`'s size (0), element `at` (1), last element (2) or whether it holds `at` (3); past
         // its size a rule's read invalidates the rule (a guard is false, an action fails) and reads 0, a device
-        // adapter's reads undefined (tet/docs/state-layout.md#containers).
+        // adapter's reads undefined (docs/state-layout.md#containers).
         module.addExport("read", ff.newFunction([this](double code, jac::Value op, jac::Value at) {
             return field_read(m_before, code, op, at);
         }));
         // load(mode, callback), store(argument, mode, callback): the argument of JS callback `callback`, as plain objects,
-        // and what the callback left in it (tet/docs/callback-handlers.md).
+        // and what the callback left in it (docs/callback-handlers.md).
         module.addExport("load", ff.newFunction([this](double mode, double callback) {
             return callback_load(word(mode), word(callback));
         }));
@@ -2387,7 +2387,7 @@ class JsGame final {
         }));
         // Rules read only the time their event recorded, never a live clock, so replay cannot flip.
         module.addExport("eventTime", ff.newFunction([this] { return static_cast<double>(event_time()); }));
-        // Device ids that are not recorded (tet/docs/state-layout.md#device-ids-as-values): the device's own, and in a
+        // Device ids that are not recorded (docs/state-layout.md#device-ids-as-values): the device's own, and in a
         // transaction's rules the other side's; 6-byte ids, exact in a double.
         module.addExport("self", ff.newFunction([this] { return static_cast<double>(m_context.owner_identity); }));
         module.addExport("counterpart",
@@ -2398,7 +2398,7 @@ class JsGame final {
         }));
         // set(code, value), a scalar field. With `op`, container `code`: append `value` (0), pop (1), clear (2), or set
         // element `at` to `value` (3). Writes compose on the staged state in order; one that does not apply fails the
-        // action. Shared value `code` (tet/docs/shared-state.md): change it by `value` (4), or by as much down (5).
+        // action. Shared value `code` (docs/shared-state.md): change it by `value` (4), or by as much down (5).
         module.addExport("set", ff.newFunction([this](double code, double value, jac::Value op, jac::Value at) {
             const auto index = word(code);
             if (op.isUndefined())
@@ -2920,7 +2920,7 @@ class JsGame final {
      * A field of `from` (the state before the event, or as its writes left it): scalar field `code`, or with `op`
      * container `code`'s size (0), element `at` (1), last element (2) or whether it holds `at` (3). Past its size a
      * rule's read invalidates the rule (a guard is false, an action fails) and reads 0, a device adapter's reads
-     * undefined (tet/docs/state-layout.md#containers). Op 4: whether the rule is valid, which it then is again, for a
+     * undefined (docs/state-layout.md#containers). Op 4: whether the rule is valid, which it then is again, for a
      * guard that `runtime-game.ts` evaluates within an action. Op 5 or 7, in a test of at least or at most: shared value
      * `code` as the device shows it, or NaN in replay, which no comparison holds for. Op 6: field `code` as the rule's
      * actions so far left it. Op 8 or 9, a postcondition after the action: that shared value must be at least or at most
@@ -3963,7 +3963,7 @@ class JsGame final {
         m_seat.enter();
         if (phase == 0) {
             ++m_logic_calls;
-            // A guard that read a container past its size is false (tet/docs/state-layout.md#containers).
+            // A guard that read a container past its size is false (docs/state-layout.md#containers).
             if (!handle(payload[0], 0) || !m_valid)
                 return false;
         }

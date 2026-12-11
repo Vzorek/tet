@@ -83,10 +83,10 @@ export interface RuntimePackage {
   deviceTypes?: readonly DeviceTypeSettings[];
   /**
    * Every global and environment value, by code, with its width: publications carry a class's global values, and a
-   * history's environment components, as one block in this order (tet/docs/publications.md#frames).
+   * history's environment components, as one block in this order (docs/publications.md#frames).
    */
   published?: readonly { code: number; width: number }[];
-  /** The invariant bundle a full root runs over its views of every device (tet/docs/neighborhood-interactions.md#game-invariants). */
+  /** The invariant bundle a full root runs over its views of every device (docs/neighborhood-interactions.md#game-invariants). */
   invariants?: string;
 }
 
@@ -163,7 +163,7 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
   out.integer((game.allowPause ? 1 : 0) | reconciliation << 1, 1, "pause");
   out.integer(game.requiredRoot === "full" ? 1 : 0, 1, "root");
   // 1: runtime Bayou JS, never the legacy monotonic modification protocol. 2: the partial-root runtime's exports, which
-  // firmware before them refuses instead of misrunning (tet/docs/partial-root-games.md#6-deletions).
+  // firmware before them refuses instead of misrunning (docs/partial-root-games.md#6-deletions).
   out.integer(game.abi ?? 1, 1, "abi");
 
   const keys = [...game.keys].sort((a, b) => a.key - b.key);

@@ -1,7 +1,7 @@
 import { definePackage, deviceClass, run, local, event, type CallbackOf } from "../authoring.js";
 import { price, tax } from "./prices.js";
 
-// JS callbacks as actions and guards, with library code (tet/docs/callback-handlers.md); bayou_js_tests'
+// JS callbacks as actions and guards, with library code (docs/callback-handlers.md); bayou_js_tests'
 // callbacks::run runs them on the runtime's mQuickJS, and callbacks.test.ts checks what the build does with them.
 export const player = deviceClass({
   name: "player",

@@ -9,7 +9,7 @@
 #include <span>
 
 /**
- * The frames every game type sends between its residents and the root (tet/docs/radio.md): `0xc1` uplink, a resident's
+ * The frames every game type sends between its residents and the root (docs/radio.md): `0xc1` uplink, a resident's
  * unacknowledged events, and `0xc2` acks. Each fits one Disnet datagram; numbers are varints, as in the rest of tet.
  */
 namespace bricks::tet {

@@ -27,7 +27,7 @@ namespace bricks::tet::partial {
  * fixed-size blocks never move, so a new entry never copies the others. A fixed array of hash buckets chains entries
  * by (owner, slot), and each slot keeps its running sum, so neither a join nor a read scans the table. A failed
  * allocation throws `std::bad_alloc`, which stops the run with `Error::Memory`. See
- * tet/docs/partial-root-games.md#the-state-carrier-neighborhood-and-lvars-on-one-frame.
+ * docs/partial-root-games.md#the-state-carrier-neighborhood-and-lvars-on-one-frame.
  */
 class LvarTable {
   public:

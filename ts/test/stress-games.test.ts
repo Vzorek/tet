@@ -11,7 +11,7 @@ function reports(result: BuildResult): string {
   return result.diagnostics.map(diagnostic => formatDiagnostic(diagnostic)).join("");
 }
 
-// The stress games: large authored packages near the device limits (tet/ts/games/stress-games/README.md).
+// The stress games: large authored packages near the device limits (ts/games/stress-games/README.md).
 for (const name of ["survival", "territory", "quest"]) {
   test(`builds the ${name} workload, warning of its mutable guard`, async () => {
     const generated = await mkdtemp(join(tmpdir(), `tet-stress-${name}-`));

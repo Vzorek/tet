@@ -2,9 +2,9 @@ import ghostbusterPlayers from "../examples/ghostbuster/players.ts?raw";
 import ghostbusterScenario from "../examples/ghostbuster/scenario.json?raw";
 import type { Project } from "./project";
 
-/** GhostBuster with ten simulated players (tet/docs/simulator-example.md). */
+/** GhostBuster with ten simulated players (docs/simulator-example.md). */
 export function ghostbusterProject(): Project {
-  const sources = import.meta.glob("../../tet/ts/games/ghostbuster/*.ts", {
+  const sources = import.meta.glob("../../ts/games/ghostbuster/*.ts", {
     query: "?raw",
     import: "default",
     eager: true,

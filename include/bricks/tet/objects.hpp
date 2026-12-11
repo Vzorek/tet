@@ -26,7 +26,7 @@ enum class ObjectKind : std::uint8_t {
 
 /**
  * @brief A reusable lineup: a game, its game-wide values (`info`) and its rows. A row matches devices or cards by an
- * inherent identifier and gives them a class and values (tet/docs/distribution.md#setup): a device by its MAC or its
+ * inherent identifier and gives them a class and values (docs/distribution.md#setup): a device by its MAC or its
  * persistent name, a card by its UID or by its persistent page's colour and/or marking. A device that no row matches,
  * or whose row names no class, plays the class it declares; a card no row matches gets its host's default.
  *
@@ -60,7 +60,7 @@ struct Setup {
 
         std::uint8_t match = 0;
         std::uint64_t id = 0; ///< A device's MAC, or a card's id: its UID's six serial bytes.
-        std::string name{};   ///< A device's persistent name (tet/docs/device-linking.md).
+        std::string name{};   ///< A device's persistent name (docs/device-linking.md).
         std::uint8_t colour = 0;
         std::uint16_t marking = 0;
         std::string class_name{}; ///< Empty in a device row: the device plays the class it declares.
@@ -87,7 +87,7 @@ struct Setup {
 
     /**
      * @brief What the organizer says of one device: the class linked to it by hand, which the device reads, and its
-     * place and nickname, which only people do (tet/docs/distribution.md#linking-by-hand).
+     * place and nickname, which only people do (docs/distribution.md#linking-by-hand).
      */
     struct Device {
         std::uint64_t id = 0;              ///< Its MAC.

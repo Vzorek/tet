@@ -4,7 +4,7 @@ import {
 } from "../authoring.js";
 
 // A test game for transactions whose giving fields the holders' own rules also change
-// (tet/docs/neighborhood-interactions.md#the-transaction-protocol), used by partial_transaction_tests. A trader swaps 2
+// (docs/neighborhood-interactions.md#the-transaction-protocol), used by partial_transaction_tests. A trader swaps 2
 // coins for 1 of a stall's goods (`swap`, doubling) and sells 2 gold for 1 of its gems (`sell`, loss): legs both ways
 // in both modes. Each side's own events add to and take from the fields it gives, counting what they did, so a test
 // can count every unit; the trader's `drip` tick takes coins with a clamp while it leaks, its `pour` tick adds goods with

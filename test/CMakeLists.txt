@@ -6,10 +6,12 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+include(../cmake/bricks.cmake)
+
 # Storage tests use real Chronicler and the host NOR shim, without a JS VM.
-add_library(tet_chronicler_host STATIC ../../chronicler/chronicler.cpp)
-target_include_directories(tet_chronicler_host PUBLIC ../include ../../chronicler/include ../../events/include
-    ../../utility/include host_flash)
+add_library(tet_chronicler_host STATIC ${bricks_SOURCE_DIR}/chronicler/chronicler.cpp)
+target_include_directories(tet_chronicler_host PUBLIC ../include ${bricks_SOURCE_DIR}/chronicler/include ${bricks_SOURCE_DIR}/events/include
+    ${bricks_SOURCE_DIR}/utility/include ${bricks_SOURCE_DIR}/chronicler/host_flash)
 foreach(storage_test chronicler_preserving_tests device_journal_tests failure_log_tests bayou_journal_tests bayou_native_journal_tests bayou_setup_journal_tests bayou_root_archive_tests bayou_compact_journal_tests bayou_large_storage_tests)
     add_executable(${storage_test} ${storage_test}.cpp)
     target_link_libraries(${storage_test} PRIVATE tet_chronicler_host)
@@ -30,7 +32,7 @@ add_test(NAME package_tests COMMAND package_tests ${CMAKE_CURRENT_SOURCE_DIR}/fi
 
 foreach(host_test airtime_tests uplink_tests shared_tests shared_gossip_tests partial_carrier_tests bayou_replica_tests bayou_transport_tests bayou_setup_tests bayou_owner_link_tests bayou_evidence_tests bayou_compaction_tests bayou_large_review_tests)
     add_executable(${host_test} ${host_test}.cpp)
-    target_include_directories(${host_test} PRIVATE ../include ../../events/include ../../utility/include)
+    target_include_directories(${host_test} PRIVATE ../include ${bricks_SOURCE_DIR}/events/include ${bricks_SOURCE_DIR}/utility/include)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(${host_test} PRIVATE -Wall -Wextra -Wpedantic)
     endif()
@@ -63,17 +65,17 @@ endif()
 add_test(NAME network_levels_lvar_tests COMMAND network_levels_lvar_tests)
 
 if (NOT TARGET schwi)
-    add_subdirectory(../../schwi schwi_build)
+    add_subdirectory(${bricks_SOURCE_DIR}/schwi schwi_build)
 endif()
 add_executable(bayou_journal_schwi_tests bayou_journal_schwi_tests.cpp)
 target_include_directories(bayou_journal_schwi_tests PRIVATE
-    ../../disnet/include ../../disnet/test ../../utility/include)
+    ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
 target_link_libraries(bayou_journal_schwi_tests PRIVATE tet_chronicler_host schwi)
 add_test(NAME bayou_journal_schwi_tests COMMAND bayou_journal_schwi_tests)
 set_tests_properties(bayou_journal_schwi_tests PROPERTIES TIMEOUT 60)
 add_executable(run_control_schwi_tests run_control_schwi_tests.cpp)
 target_include_directories(run_control_schwi_tests PRIVATE
-    ../../disnet/include ../../disnet/test ../../utility/include)
+    ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
 target_link_libraries(run_control_schwi_tests PRIVATE tet_chronicler_host schwi)
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(run_control_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
@@ -82,7 +84,7 @@ add_test(NAME run_control_schwi_tests COMMAND run_control_schwi_tests)
 set_tests_properties(run_control_schwi_tests PROPERTIES TIMEOUT 120)
 add_executable(lvar_schwi_tests lvar_schwi_tests.cpp)
 target_include_directories(lvar_schwi_tests PRIVATE
-    ../include ../../disnet/include ../../disnet/test ../../utility/include)
+    ../include ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
 target_link_libraries(lvar_schwi_tests PRIVATE schwi)
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(lvar_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
@@ -92,7 +94,7 @@ set_tests_properties(lvar_schwi_tests PROPERTIES TIMEOUT 30)
 
 add_executable(mechanics_schwi_tests mechanics_schwi_tests.cpp)
 target_include_directories(mechanics_schwi_tests PRIVATE
-    ../include ../../disnet/include ../../disnet/test ../../utility/include)
+    ../include ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
 target_link_libraries(mechanics_schwi_tests PRIVATE schwi)
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(mechanics_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
@@ -103,8 +105,8 @@ set_tests_properties(mechanics_schwi_tests PROPERTIES TIMEOUT 30)
 option(TET_BUILD_RUNTIME_TESTS "Build real mJaculus/Chronicler/Schwi integration" ON)
 if (TET_BUILD_RUNTIME_TESTS)
     enable_language(C)
-    add_subdirectory(../../mjaculus mjaculus_build)
-    # Game packages are built by the TypeScript build (tet/docs/game-build.md).
+    add_subdirectory(${bricks_SOURCE_DIR}/mjaculus mjaculus_build)
+    # Game packages are built by the TypeScript build (docs/game-build.md).
     find_program(TET_NPM_EXECUTABLE npm REQUIRED)
     find_program(NODE_EXECUTABLE node REQUIRED)
     file(GLOB_RECURSE game_build_sources CONFIGURE_DEPENDS
@@ -118,9 +120,9 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_custom_target(game_build DEPENDS ${GAME_BUILD_STAMP})
 
     # Tet itself is header-only; only Chronicler needs compiling for the host.
-    add_library(tet_runtime STATIC ../../chronicler/chronicler.cpp)
-    target_include_directories(tet_runtime PUBLIC ../include ../../chronicler/include ../../events/include
-        ../../utility/include host_flash)
+    add_library(tet_runtime STATIC ${bricks_SOURCE_DIR}/chronicler/chronicler.cpp)
+    target_include_directories(tet_runtime PUBLIC ../include ${bricks_SOURCE_DIR}/chronicler/include ${bricks_SOURCE_DIR}/events/include
+        ${bricks_SOURCE_DIR}/utility/include ${bricks_SOURCE_DIR}/chronicler/host_flash)
     target_link_libraries(tet_runtime PUBLIC mjaculus::mjaculus)
     set(BAYOU_JS_DIR ${CMAKE_CURRENT_BINARY_DIR}/bayou_js)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/combat/game.js ${BAYOU_JS_DIR}/economy/game.js
@@ -228,7 +230,7 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/games/charging/game.ts ../ts/games/charging/player-generic.ts
             ../ts/games/charging/charger-generic.ts
         VERBATIM)
-    # GhostBuster, ported (tet/docs/ghostbuster-game.md).
+    # GhostBuster, ported (docs/ghostbuster-game.md).
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/ghostbuster/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/ghostbuster/tsconfig.json
@@ -275,7 +277,7 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/games/lights-score/game.ts ../ts/games/lights-score/house-generic.ts
             ../ts/games/lights-score/player-generic.ts ../ts/games/lights-score-paused/game.ts
         VERBATIM)
-    # Shared values under a full root (tet/docs/shared-state.md).
+    # Shared values under a full root (docs/shared-state.md).
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/raid-boss/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/raid-boss/tsconfig.json
@@ -310,14 +312,14 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/games/full-ticks/game.ts ../ts/games/full-ticks/base-generic.ts
             ../ts/games/full-ticks/charger-generic.ts ../ts/games/full-ticks/pack-generic.ts
         VERBATIM)
-    # The widths example: every width and device id guards on the runtime's JS (tet/docs/state-layout.md#widths).
+    # The widths example: every width and device id guards on the runtime's JS (docs/state-layout.md#widths).
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/widths/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/widths/tsconfig.json
             --out-dir ${BAYOU_JS_DIR}/widths
         DEPENDS game_build ${game_build_sources} ../ts/games/widths/tsconfig.json
         VERBATIM)
-    # The callbacks example: JS callbacks as actions and guards, with library code (tet/docs/callback-handlers.md).
+    # The callbacks example: JS callbacks as actions and guards, with library code (docs/callback-handlers.md).
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/callbacks/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/callbacks/tsconfig.json
@@ -456,7 +458,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_executable(node_relay_schwi_tests node_relay_schwi_tests.cpp)
     add_dependencies(node_relay_schwi_tests bayou_js_packages)
     target_include_directories(node_relay_schwi_tests PRIVATE
-        ../../disnet/include ../../disnet/test ../../utility/include)
+        ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
     target_link_libraries(node_relay_schwi_tests PRIVATE tet_runtime schwi)
     add_test(NAME node_relay_schwi_tests COMMAND node_relay_schwi_tests ${BAYOU_JS_DIR})
     set_tests_properties(node_relay_schwi_tests PROPERTIES TIMEOUT 300)
@@ -464,7 +466,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_executable(node_publication_schwi_tests node_publication_schwi_tests.cpp)
     add_dependencies(node_publication_schwi_tests bayou_js_packages)
     target_include_directories(node_publication_schwi_tests PRIVATE
-        ../../disnet/include ../../disnet/test ../../utility/include)
+        ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
     target_link_libraries(node_publication_schwi_tests PRIVATE tet_runtime schwi)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(node_publication_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
@@ -475,7 +477,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     # Games with a partial root through Node (PartialRun) on the golden package shared with the TypeScript build.
     add_executable(partial_run_schwi_tests partial_run_schwi_tests.cpp)
     target_include_directories(partial_run_schwi_tests PRIVATE
-        ../../disnet/include ../../disnet/test ../../utility/include)
+        ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
     target_link_libraries(partial_run_schwi_tests PRIVATE tet_runtime schwi)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(partial_run_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
@@ -488,7 +490,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_executable(charging_schwi_tests charging_schwi_tests.cpp)
     add_dependencies(charging_schwi_tests bayou_js_packages)
     target_include_directories(charging_schwi_tests PRIVATE
-        ../../disnet/include ../../disnet/test ../../utility/include)
+        ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
     target_link_libraries(charging_schwi_tests PRIVATE tet_runtime schwi)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(charging_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
@@ -500,7 +502,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_executable(ghostbuster_schwi_tests ghostbuster_schwi_tests.cpp)
     add_dependencies(ghostbuster_schwi_tests bayou_js_packages)
     target_include_directories(ghostbuster_schwi_tests PRIVATE
-        ../../disnet/include ../../disnet/test ../../utility/include)
+        ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
     target_link_libraries(ghostbuster_schwi_tests PRIVATE tet_runtime schwi)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(ghostbuster_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
@@ -508,11 +510,11 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_test(NAME ghostbuster_schwi_tests COMMAND ghostbuster_schwi_tests ${BAYOU_JS_DIR})
     set_tests_properties(ghostbuster_schwi_tests PROPERTIES TIMEOUT 600)
 
-    # The routing game through Node over the Schwi radio, in the default mode (tet/docs/routing-game.md).
+    # The routing game through Node over the Schwi radio, in the default mode (docs/routing-game.md).
     add_executable(routing_game_schwi_tests routing_game_schwi_tests.cpp)
     add_dependencies(routing_game_schwi_tests bayou_js_packages)
     target_include_directories(routing_game_schwi_tests PRIVATE
-        ../../disnet/include ../../disnet/test ../../utility/include)
+        ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
     target_link_libraries(routing_game_schwi_tests PRIVATE tet_runtime schwi)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(routing_game_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
@@ -520,7 +522,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_test(NAME routing_game_schwi_tests COMMAND routing_game_schwi_tests ${BAYOU_JS_DIR})
     set_tests_properties(routing_game_schwi_tests PROPERTIES TIMEOUT 900)
 
-    # The routing game's rg_box router adapter in the runtime, with the box's card workflow (tet/docs/rg-box.md).
+    # The routing game's rg_box router adapter in the runtime, with the box's card workflow (docs/rg-box.md).
     add_executable(routing_game_rg_box_tests routing_game_rg_box_tests.cpp)
     add_dependencies(routing_game_rg_box_tests bayou_js_packages)
     target_link_libraries(routing_game_rg_box_tests PRIVATE tet_runtime)
@@ -531,7 +533,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_executable(partial_packs_schwi_tests partial_packs_schwi_tests.cpp)
     add_dependencies(partial_packs_schwi_tests bayou_js_packages)
     target_include_directories(partial_packs_schwi_tests PRIVATE
-        ../../disnet/include ../../disnet/test ../../utility/include)
+        ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
     target_link_libraries(partial_packs_schwi_tests PRIVATE tet_runtime schwi)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(partial_packs_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
@@ -543,7 +545,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_executable(full_root_schwi_tests full_root_schwi_tests.cpp)
     add_dependencies(full_root_schwi_tests bayou_js_packages)
     target_include_directories(full_root_schwi_tests PRIVATE
-        ../../disnet/include ../../disnet/test ../../utility/include)
+        ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
     target_link_libraries(full_root_schwi_tests PRIVATE tet_runtime schwi)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(full_root_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
@@ -556,7 +558,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_executable(full_final_schwi_tests full_final_schwi_tests.cpp)
     add_dependencies(full_final_schwi_tests bayou_js_packages)
     target_include_directories(full_final_schwi_tests PRIVATE
-        ../../disnet/include ../../disnet/test ../../utility/include)
+        ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
     target_link_libraries(full_final_schwi_tests PRIVATE tet_runtime schwi)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(full_final_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
@@ -568,7 +570,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_executable(shared_schwi_tests shared_schwi_tests.cpp)
     add_dependencies(shared_schwi_tests bayou_js_packages)
     target_include_directories(shared_schwi_tests PRIVATE
-        ../../disnet/include ../../disnet/test ../../utility/include)
+        ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
     target_link_libraries(shared_schwi_tests PRIVATE tet_runtime schwi)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(shared_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
@@ -581,7 +583,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_executable(full_neighbor_schwi_tests full_neighbor_schwi_tests.cpp)
     add_dependencies(full_neighbor_schwi_tests bayou_js_packages)
     target_include_directories(full_neighbor_schwi_tests PRIVATE
-        ../../disnet/include ../../disnet/test ../../utility/include)
+        ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
     target_link_libraries(full_neighbor_schwi_tests PRIVATE tet_runtime schwi)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(full_neighbor_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
@@ -592,7 +594,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     # Not a test: a full root's console on a pseudo-terminal for trying the admin's live view (admin/docs/live-view.md).
     add_executable(live_console_demo live_console_demo.cpp)
     add_dependencies(live_console_demo bayou_js_packages)
-    target_include_directories(live_console_demo PRIVATE ../../disnet/include ../../disnet/test ../../utility/include)
+    target_include_directories(live_console_demo PRIVATE ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
     target_link_libraries(live_console_demo PRIVATE tet_runtime schwi)
 
     # The flag-race example (ts/games/flag-race) with six residents and a partial root; its congestion run with twenty
@@ -600,7 +602,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_executable(flag_race_schwi_tests flag_race_schwi_tests.cpp)
     add_dependencies(flag_race_schwi_tests bayou_js_packages)
     target_include_directories(flag_race_schwi_tests PRIVATE
-        ../../disnet/include ../../disnet/test ../../utility/include)
+        ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
     target_link_libraries(flag_race_schwi_tests PRIVATE tet_runtime schwi)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(flag_race_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
@@ -620,11 +622,11 @@ if (TET_BUILD_RUNTIME_TESTS)
         add_test(NAME flag_race_area_ns3_tests COMMAND flag_race_schwi_tests ${BAYOU_JS_DIR} area --ns3 2 adapted)
         set_tests_properties(flag_race_area_ns3_tests PROPERTIES TIMEOUT 3600)
 
-        # The shared-state measurements (tet/docs/research/2026-12-09-shared-state-measurements/README.md): minutes
+        # The shared-state measurements (docs/research/2026-12-09-shared-state-measurements/README.md): minutes
         # each, so only `ctest -C Measurements` runs them; run_all.sh there runs them with the seeds the doc reports.
         add_executable(shared_state_measurements shared_state_measurements.cpp)
         target_include_directories(shared_state_measurements PRIVATE
-            ../../disnet/include ../../disnet/test ../../utility/include)
+            ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
         target_link_libraries(shared_state_measurements PRIVATE tet_runtime schwi schwi_ns3)
         if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
             target_compile_options(shared_state_measurements PRIVATE -Wall -Wextra -Wpedantic)
@@ -637,7 +639,7 @@ if (TET_BUILD_RUNTIME_TESTS)
         add_executable(shared_field_measurements shared_field_measurements.cpp)
         add_dependencies(shared_field_measurements bayou_js_packages)
         target_include_directories(shared_field_measurements PRIVATE
-            ../../disnet/include ../../disnet/test ../../utility/include)
+            ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
         target_link_libraries(shared_field_measurements PRIVATE tet_runtime schwi schwi_ns3)
         if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
             target_compile_options(shared_field_measurements PRIVATE -Wall -Wextra -Wpedantic)
@@ -661,7 +663,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_executable(partial_run_journal_tests partial_run_schwi_tests.cpp)
     target_compile_definitions(partial_run_journal_tests PRIVATE TET_FORWARDING_JOURNAL)
     target_include_directories(partial_run_journal_tests PRIVATE
-        ../../disnet/include ../../disnet/test ../../utility/include)
+        ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
     target_link_libraries(partial_run_journal_tests PRIVATE tet_runtime schwi)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(partial_run_journal_tests PRIVATE -Wall -Wextra -Wpedantic)
@@ -673,7 +675,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_executable(node_clock_schwi_tests node_clock_schwi_tests.cpp)
     add_dependencies(node_clock_schwi_tests bayou_js_packages)
     target_include_directories(node_clock_schwi_tests PRIVATE
-        ../../disnet/include ../../disnet/test ../../utility/include)
+        ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
     target_link_libraries(node_clock_schwi_tests PRIVATE tet_runtime schwi)
     add_test(NAME node_clock_schwi_tests COMMAND node_clock_schwi_tests ${BAYOU_JS_DIR})
     set_tests_properties(node_clock_schwi_tests PROPERTIES TIMEOUT 300)
@@ -686,16 +688,16 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_executable(node_loading_schwi_tests node_loading_schwi_tests.cpp)
     add_dependencies(node_loading_schwi_tests bayou_js_packages)
     target_include_directories(node_loading_schwi_tests PRIVATE
-        ../../disnet/include ../../disnet/test ../../utility/include)
+        ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
     target_link_libraries(node_loading_schwi_tests PRIVATE tet_runtime schwi)
     add_test(NAME node_loading_schwi_tests COMMAND node_loading_schwi_tests ${BAYOU_JS_DIR})
     set_tests_properties(node_loading_schwi_tests PROPERTIES TIMEOUT 300)
 
-    # Classes linked to devices by hand, on the raid-boss example (tet/docs/distribution.md#linking-by-hand).
+    # Classes linked to devices by hand, on the raid-boss example (docs/distribution.md#linking-by-hand).
     add_executable(linking_schwi_tests linking_schwi_tests.cpp)
     add_dependencies(linking_schwi_tests bayou_js_packages)
     target_include_directories(linking_schwi_tests PRIVATE
-        ../../disnet/include ../../disnet/test ../../utility/include)
+        ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
     target_link_libraries(linking_schwi_tests PRIVATE tet_runtime schwi)
     add_test(NAME linking_schwi_tests COMMAND linking_schwi_tests ${BAYOU_JS_DIR}/raid-boss/package.bin)
 
@@ -725,6 +727,7 @@ endif()
 add_executable(rg_box_hardware_tests rg_box_hardware_tests.cpp)
 add_test(NAME rg_box_hardware_tests COMMAND rg_box_hardware_tests ${CMAKE_CURRENT_SOURCE_DIR}/../devices/rg_box/audio)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME bricks_commit COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/bricks.py check)
 add_test(NAME rg_box_audio_tests COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/rg_box_audio_tests.py ${CMAKE_CURRENT_SOURCE_DIR}/../devices/rg_box/audio)
 
@@ -738,5 +741,5 @@ if(TET_BUILD_RUNTIME_TESTS)
 endif()
 
 add_executable(rg_box_settings_tests rg_box_settings_tests.cpp)
-target_include_directories(rg_box_settings_tests PRIVATE rg_box_settings_shim ../include ../../events/include ../../utility/include)
+target_include_directories(rg_box_settings_tests PRIVATE rg_box_settings_shim ../include ${bricks_SOURCE_DIR}/events/include ${bricks_SOURCE_DIR}/utility/include)
 add_test(NAME rg_box_settings_tests COMMAND rg_box_settings_tests)

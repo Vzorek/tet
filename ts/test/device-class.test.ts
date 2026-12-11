@@ -203,7 +203,7 @@ test("frontend rejects unsupported initializers and cross-owner writes with sour
   }
 });
 
-// The library a definition runs against implements every value authoring.d.ts declares (tet/docs/game-build.md#running-the-definition).
+// The library a definition runs against implements every value authoring.d.ts declares (docs/game-build.md#running-the-definition).
 test("the authoring library implements every value of authoring.d.ts", async () => {
   const { createAuthoring } = await import("../analysis/authoring.js");
   const { api } = createAuthoring();

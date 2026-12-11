@@ -69,7 +69,7 @@ if not args.service:
     args.service = str(cache / 'build/admin-service')
 
 # TET's golden package under the name "routing": it installs and describes itself, but its code is not run here.
-golden = bytes.fromhex((admin.parent / 'tet/test/fixtures/package-golden.hex').read_text().strip())
+golden = bytes.fromhex((admin.parent / 'test/fixtures/package-golden.hex').read_text().strip())
 # Its classes player and root, a third after the root's likeness, so that there is something to choose from, and one for guests.
 def package(revision):
     count, root, end = golden.index(b'\6\0player') - 2, golden.index(b'\4\0root'), golden.index(b'R\3\0') + 1

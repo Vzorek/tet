@@ -3,16 +3,16 @@ barter warning GAME1015 ts/games/barter/game.ts:112:22 Timeline event "round" ma
 barter warning GAME1019 ts/games/barter/game.ts:97:16 Class trader's JS callbacks (6) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 barter/class-1.js 5d9cc999ad829f246a99de75b502ccd4886a1827b3413c7fd3f2c96f87337075
 barter/class-2.js c5cc2fa1d3e4247358a22e461e10f77c1b1e486217f06655f7ee41d626a9401b
-barter/class-3.js ef06d6542d52c258b59af471661a4be0343fc3ec34974c91df5267df4c09d805
+barter/class-3.js c825e08eea9670541d39ed907da5c7bf39cd971bfe42ca7767850812374e47b0
 barter/adapter-stall-generic.js 47d171ef0c05d4a61995e8bd909b4a15315b3ba204f59c30aa879857cf06bb80
 barter/adapter-trader-generic.js d4ea67962205db1fd65af0f35656faa8453e623ea18e1dd8abd17447847d10d7
-barter/package.bin 46327df6383714e2a5a812571f71e8d1661426f369b285e89bac0e2d51f60a4a
+barter/package.bin 4cc244337ce5f8c563e99413cc56f3d0e5afb6bee6d6d3f98586e0cf72d4abae
 callbacks warning GAME1003 ts/games/callbacks/game.ts:28:17 buy -> buyDependency: Precondition stability is unverified. A JS callback guard is not verified
 callbacks warning GAME1003 ts/games/callbacks/game.ts:35:45 bonus -> bonusDependency: Precondition stability is unverified. A JS callback is not verified
 callbacks warning GAME1003 ts/games/callbacks/game.ts:41:47 broken -> brokenDependency: Precondition stability is unverified. A JS callback is not verified
 callbacks warning GAME1019 ts/games/callbacks/game.ts:31:42 Class player's JS callbacks (4) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
-callbacks/class-1.js afc87c9b18494345868a76e6b5e9526736660f1cd5046d02e6d7a7a860fc8855
-callbacks/package.bin e185a3ce46e8fb6e5de577f5bfde9c86f58d94c4da7a195320ba61d031424012
+callbacks/class-1.js 2fba89ca3e68ff144cead428e2e1ea9822ca1db2128e26312f6c2da5d19428f0
+callbacks/package.bin d0040ea7d9fc1a232657e80eece7f5683a9ba6c4c4fe95144d62f30d55453fe7
 card-trucks-always message GAME1015 ts/games/card-trucks-always/game.ts:11:22 The timeline holds at least 170 timeline events of the widest type, "shift" (8 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
 card-trucks-always message GAME1022 ts/games/card-trucks-always/game.ts:30:25 Guest class "truck" is hosted by "box".
 card-trucks-always warning GAME1001 ts/games/card-trucks-always/game.ts:27:55 serve -> serveDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"0","s1":"0","s2":"999999","s3":"0","b0":"0","b1":"0","choice":"2"},"afterConcurrent":{"s0":"0","s1":"0","s2":"1000000","s3":"0","b0":"0","b1":"0","choice":"2"}}}
@@ -65,12 +65,12 @@ flag-race/adapter-referee-semaphore.js 1dc007125ae4585af1b4a5760c4ad41c49991c819
 flag-race/package.bin cfd3c6be049dac489a1bc6ee5cec373a5bfc4d23a7329471daa05369f160bf94
 full-bench warning GAME1019 ts/games/full-bench/game.ts:49:22 Class panel's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 full-bench/class-1.js 8adccb1976491646568f65a4920f195856adcbaf8c0006a078452b3a72c286b0
-full-bench/class-2.js b0b872903f36048af2367793114465672525fdfa00496ac89f4bdbf8dda21bda
+full-bench/class-2.js a88898dfebc3b5c603f863d9f3fa8646d2c1f19105e5ed80bba83245af0f1252
 full-bench/class-3.js c6093344619177312fc77eb031eca85089a1b65d2df5366dc5f1f9eee711e694
 full-bench/adapter-desk-s3-root.js 2b9341e4e25c7ec0b1d68576c73ec4e01ec79a8bc0c5c83d0c40c5632a22bae0
 full-bench/adapter-panel-semaphore.js 8331086d5241407365610f7aedba8bd844f62d408e34c848f93675c6e430903a
 full-bench/adapter-stall-semaphore.js 0818c55dacc06d8c746604bf424c4b5a3dd7c833f22dca9e4d0a27a7a8d21388
-full-bench/package.bin 129c49e9e8d86cd398e1f9d4dfb450eaac0cd72402bde788c17dff50c1d4e4ae
+full-bench/package.bin a51e08a8904a0aeedac9339958029a1a9d2df025181a6f71248d2e0c3253d31c
 full-charging message GAME1015 ts/games/full-charging/game.ts:28:22 The timeline holds at least 151 timeline events of the widest type, "storm" (9 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
 full-charging warning GAME1015 ts/games/full-charging/game.ts:28:22 Timeline event "storm" may be pushed an unbounded number of times in one run (after warn [game.ts:30] emit "storm", a later root input can emit "storm" again); once the timeline is full the root refuses further pushes and the game goes on without them.
 full-charging/class-1.js 1e5c83bc58794cd1b58600eefa7f7a7420737ffd4c285a21d8656b8df7ff5990
@@ -106,19 +106,19 @@ full-ticks/package.bin 394cf62f0c4635cc788b58762f1ad1938b986fe58a7d2e5c5a91c3dd8
 ghostbuster warning GAME1019 ts/games/ghostbuster/game.ts:120:32 Class artefact's JS callbacks (4) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 ghostbuster warning GAME1019 ts/games/ghostbuster/game.ts:159:30 Class portal's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 ghostbuster warning GAME1019 ts/games/ghostbuster/game.ts:87:28 Class pack's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
-ghostbuster/class-1.js a656164fca02d6c565d63336b68b70042144daa67349734c49cdd0c447886ba0
+ghostbuster/class-1.js 36d20884c410e6cba6d7421308b3c6af584a499ec0a763ffac69337a86b420f5
 ghostbuster/class-2.js 11c8a1eb08f6f1e3f2ac7f9c7b3bb6c1a905f2d824b3ca0961b0a6700cc5017b
 ghostbuster/class-3.js a51525056586c4b9c512081c324835a5536df4e7e435cecfebbcdb7e596137a5
 ghostbuster/class-4.js a7c81cfdea8b6fc4b8663a89b0b36773b80041874c6bbca502a40a859d8d7264
-ghostbuster/class-5.js 2d8f0e7c6cd63bac9e9769810d11eb7247674cc744f0c6fcffe5350b61f70cae
-ghostbuster/class-6.js ac3a7921312f4357eb09c5f3dbbefcef3f2e80dcca2e8e960e3aaafc513a1711
+ghostbuster/class-5.js 08a02a906425f2b9b2cbbb83aee1976d99e408becbb242921a38d8a4a74433b5
+ghostbuster/class-6.js 8ac012ee6a41d311afb4cc1c01fc84f8826104d296f9c5cb908b83c5d18be83e
 ghostbuster/adapter-artefact-generic.js accf367d7104987a64dab09e7cf16bcbf7d66527c20ae73408ba6c4af82cba5c
 ghostbuster/adapter-charger-generic.js 8ab8eb722985d6342d2f9876e48f232390002b1e4323cf7db6925c37569c8900
 ghostbuster/adapter-ghost-generic.js ef7da1437673482755b2d99269576ba2a1411cbff40ba4aa9f527584863dbceb
 ghostbuster/adapter-organizer-generic.js 1cc45bc0eb3aeed772e40b3e9c2b597f962f1fea0029276902ba70af5bb3add9
 ghostbuster/adapter-pack-generic.js 4e16eccabe57b1132d7c027cd87a95969f5882ba6cbc3684cf46ff17f0a99b2f
 ghostbuster/adapter-portal-generic.js 445cbef6ff77838411281ad41b095e9fa0de193e366e2758e40d07cf69dc53bb
-ghostbuster/package.bin d370bc74e7c89c7998ac47203aff948af7b4074c23da19ee5c876b80d1af3b06
+ghostbuster/package.bin 42c8ca968ef6d23c46cc56518cdc7cdbe5db890a69f60cbcc5ed3dce3a61bf47
 lights-score-paused/class-1.js 4b5d1116fbceaaa8c552b1edbb91970d7f2c000b7edb6d02e4b4041440698eeb
 lights-score-paused/class-2.js 3f6e8b38bdd609d7bbffca2914502ddacf476812712f7fa5d88cbf72c7ee6327
 lights-score-paused/adapter-house-generic.js 63302677ef1e7885cb9a7ac420cbf8d494d1a57adc9f5576246d46aeb2706231
@@ -149,10 +149,10 @@ partial-callbacks warning GAME1015 ts/games/partial-callbacks/game.ts:12:1 Timel
 partial-callbacks warning GAME1019 ts/games/partial-callbacks/game.ts:15:21 Class base's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 partial-callbacks warning GAME1019 ts/games/partial-callbacks/game.ts:58:38 Class player's JS callbacks (10) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 partial-callbacks warning GAME1019 ts/games/partial-callbacks/game.ts:63:17 Class stall's JS callbacks (2) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
-partial-callbacks/class-1.js d98fe3b82f5d90c8fadb42f1b01a7d492cd71cede6536d9e2b60aabaf6ea4eb4
-partial-callbacks/class-2.js 7ff49eaa69ba34c2ae6d0300b133003a6ccaf4175db76aaca13c1fcadd966fa9
-partial-callbacks/class-3.js 8328367a9cf7fd3cb8e16bdb4ea913b94d533b621daade2ca209f8c85a07ea8d
-partial-callbacks/package.bin 1851293cecc88ee1356384f200021fff5a1f62cdef55bcfd1d3b97c5e43c72f7
+partial-callbacks/class-1.js dac2e150e51aa1bccc3a0df42880d4056d151e6894441f5b57ce1dfe24677e5a
+partial-callbacks/class-2.js 65d48933a1432483adf04478a4cbd41749c759c010a5a3a2c5fc09c3e9a55ced
+partial-callbacks/class-3.js a17eb69fa25c930546c8104bf9213cf47cadb1444e595cd6c7e362cdddd6e8e7
+partial-callbacks/package.bin 5280e482344cefbe3bbebeca6d4a238706d342cbf1446315da948bccb28a240d
 partial-counter message GAME1010 ts/games/partial-counter/game.ts:8:1 This package is a game with a partial root: every construct is allowed under a partial root.
 partial-counter/class-1.js 9fe3e55c5adefb1ada0fd7b40b623fad90107120855e67f7a3f98e40f0a0e874
 partial-counter/adapter-player-generic.js 4a11c5b16d455495a4213aec3b2f747afc09637b3dfe030ecbbd8239ec614ab5

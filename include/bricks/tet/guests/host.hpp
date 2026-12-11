@@ -22,7 +22,7 @@ namespace bricks::tet::bayou {
  * game time; the host's `onEnter` for the guest's class (on the host's own play, `Own`), the guest's `onEnter` for the
  * host's class, and the class's device adapter and logic; a transaction between the two the host's play resolves
  * whole at once. It commits the card and only then hands the visit to the host's own play, which journals it as one
- * of its own: no later host reports it. See tet/docs/guests.md.
+ * of its own: no later host reports it. See docs/guests.md.
  */
 class Host {
   public:
@@ -253,7 +253,7 @@ class Host {
      * Load every guest class that `host_class` (a class index) may host, with its device adapter for `device_type`,
      * into `engine`, the JS engine of the host's own class, when the session loads: a visit then needs no flash read and
      * no load, which could fail at tap time. They load before the host's own class, the order that needs least arena
-     * (tet/docs/guests.md#memory-and-timing).
+     * (docs/guests.md#memory-and-timing).
      * @param run The run's tag on cards (`CardStore::run_tag`).
      * @param host This host's MAC, the device adapter's `host` argument.
      * @param setup The setup, kept by reference: its card rows give a provisioned card its class and values, beside

@@ -10,7 +10,7 @@ import { buildGame } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 import { partialGoldenSource } from "./partial-golden-source.js";
 
-// Step 4 of tet/docs/partial-root-games.md: a partial-root package that uses the partial-root runtime's constructs is emitted for it, with
+// Step 4 of docs/partial-root-games.md: a partial-root package that uses the partial-root runtime's constructs is emitted for it, with
 // execution ABI 2 and the generated exports `rule`, `on`, `observe`, `message`, `contribute`, `lvar`, `request` and
 // `pushTimelineEvent`. The golden package is shared with the C++ tests (`package_tests`, `partial_js_tests`), which decode it and run
 // its classes.

@@ -19,7 +19,7 @@ struct Due {
  *
  * They go in order of due time. A refused one lets the later ones have their turn; once none is left, the refused ones
  * are tried again when the state changes or a second of game time has passed. See
- * tet/docs/game-time.md#scheduled-events.
+ * docs/game-time.md#scheduled-events.
  */
 class ScheduledEvents {
   public:

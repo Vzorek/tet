@@ -624,7 +624,7 @@ void full_journal_stops_input() {
 }
 
 /// A device in a game that keeps time across a root's reboot, alone, as it hears registers
-/// (tet/docs/distribution.md#game-clock).
+/// (docs/distribution.md#game-clock).
 void later_clocks() {
     using bricks::tet::RegisterPacket;
 

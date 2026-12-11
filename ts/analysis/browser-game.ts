@@ -17,7 +17,7 @@ export interface BrowserDiagnostic {
   column?: number;
   start?: number;
   length?: number;
-  /** Where else it applies: the calls of the definition's helpers that led to it (tet/docs/game-build.md#running-the-definition). */
+  /** Where else it applies: the calls of the definition's helpers that led to it (docs/game-build.md#running-the-definition). */
   related?: BrowserDiagnostic[];
 }
 
@@ -43,7 +43,7 @@ export interface BrowserBuildResult {
   diagnostics: BrowserDiagnostic[];
   packageBytes?: Uint8Array;
   metadata?: RuntimePackage;
-  /** The names table's lines after its header (tet/docs/game-build.md#names-table). */
+  /** The names table's lines after its header (docs/game-build.md#names-table). */
   names?: string;
   verification?: CompileResult["verification"];
   rootVerification?: CompileResult["rootVerification"];
