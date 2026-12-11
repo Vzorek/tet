@@ -108,7 +108,7 @@ export const artefact = deviceClass({
     drainRate: local.number(setup.number({ min: 0, max: mostRate })),
     beams: local.number({ min: 0, max: mostRate }, 0),
     ghosts: local.number({ min: 0, max: mostRate }, 0),
-    counted: local.number({ min: 0, max: 1 }, 0), // among the charged
+    counted: local.number({ min: 0, max: 2 }, 0), // 1 among the charged, 2 having said that all are
   },
 });
 const a = artefact.state;
@@ -129,13 +129,14 @@ artefact.on("harder", a.drainRate.addClamped(1));
 artefact.on("softer", a.drainRate.subtract(1)).precondition(a.drainRate.atLeast(1));
 artefact.on("empty", a.charge.set(0)).precondition(a.charge.atLeast(1));
 // Phase 1: every artefact at its goal at the same time. Each says when it is and when it no longer is; once all of them
-// are, the charged ones unlock the portals.
+// are, the charged ones unlock the portals. Each says so
+// itself, rather than only the first: of two at once the second would be a conflict for the organizer.
 artefact.every(seconds(1), [charged.add(1), a.counted.set(1)])
   .precondition(all(a.counted.atMost(0), run(({ local, params }) => local.charge * 100 >= params.goal * params.capacity)));
 artefact.every(seconds(1), [charged.subtract(1), a.counted.set(0)])
   .precondition(all(a.counted.atLeast(1), run(({ local, params }) => local.charge * 100 < params.goal * params.capacity)));
-artefact.every(seconds(1), unlocked.max(1))
-  .precondition(all(a.counted.atLeast(1), charged.atLeast(game.params.artefacts), unlocked.atMost(0)));
+artefact.every(seconds(1), [unlocked.max(1), a.counted.set(2)])
+  .precondition(all(a.counted.is(1), charged.atLeast(game.params.artefacts)));
 
 export const portal = deviceClass({
   name: "portal",
@@ -148,7 +149,7 @@ export const portal = deviceClass({
     energy: local.number(setup.number({ min: 0, max: most })),
     boost: local.number({ min: 0, max: mostRate }, 0), // seconds of it left
     beams: local.number({ min: 0, max: mostRate }, 0),
-    counted: local.number({ min: 0, max: 1 }, 0), // among the closed
+    counted: local.number({ min: 0, max: 2 }, 0), // 1 among the closed, 2 having said that all are
     hue: local.number({ min: 0, max: 4 }, 0), // red, orange, yellow, green, blue
   },
 });
@@ -167,8 +168,8 @@ portal.on("next", o.hue.add(1)).precondition(all(open, o.hue.atMost(3)));
 portal.on("wrap", o.hue.set(0)).precondition(all(open, o.hue.atLeast(4)));
 // Phase 2: the players win when every portal is closed.
 portal.every(seconds(1), [closed.add(1), o.counted.set(1)]).precondition(all(o.counted.atMost(0), o.energy.atMost(0)));
-portal.every(seconds(1), won.max(1))
-  .precondition(all(o.counted.atLeast(1), closed.atLeast(game.params.portals), won.atMost(0)));
+portal.every(seconds(1), [won.max(1), o.counted.set(2)])
+  .precondition(all(o.counted.is(1), closed.atLeast(game.params.portals)));
 
 export default definePackage({
   root: "full",

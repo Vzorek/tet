@@ -85,8 +85,21 @@ self.onmessage = async ({ data: { id, method, args } }) => {
       case "load": {
         hex = args[0];
         scenario = validateScenario(args[1]);
-        const url = args[2];
-        module ??= await (await import(/* @vite-ignore */ url)).default();
+        // It can load nothing itself (simulator/isolated.js).
+        const { script, wasm } = args[2];
+        module ??= await (
+          await import(
+            /* @vite-ignore */ URL.createObjectURL(
+              new Blob([script], { type: "text/javascript" }),
+            )
+          )
+        ).default({
+          locateFile: (name: string) => name,
+          instantiateWasm: (imports: WebAssembly.Imports, done: Function) =>
+            WebAssembly.instantiate(wasm as ArrayBuffer, imports).then((it) =>
+              done(it.instance, it.module),
+            ),
+        });
         actions = structuredClone(scenario.actions ?? []).sort(
           (a: any, b: any) => a.time - b.time,
         );

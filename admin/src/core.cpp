@@ -491,8 +491,8 @@ void map_valid(const Map& map) {
 
 /**
  * A build's names table (`names.txt`, tet/docs/game-build.md#names-table): `TETNAMES1 SHA256` of its package, then
- * `class INDEX NAME`, `value INDEX CODE NAME`, `label INDEX CODE VALUE LABEL`, `event INDEX CODE NAME` and
- * `shared NUMBER NAME` lines. Returns the game's object id,
+ * `class INDEX NAME`, `value INDEX CODE NAME`, `param INDEX CODE KIND`, `label INDEX CODE VALUE LABEL`,
+ * `event INDEX CODE NAME` and `shared NUMBER NAME` lines. Returns the game's object id,
  * the digest's first 16 hex digits.
  */
 std::string names_game(std::string_view names) {
@@ -539,12 +539,12 @@ std::string names_game(std::string_view names) {
         }
 
         const auto kind = words[0];
-        const std::size_t expected = kind == "class" || kind == "shared"  ? 3
-                                     : kind == "value" || kind == "event" ? 4
-                                     : kind == "label"                    ? 5
-                                                                          : 0;
+        const std::size_t expected = kind == "class" || kind == "shared"                       ? 3
+                                     : kind == "value" || kind == "param" || kind == "event" ? 4
+                                     : kind == "label"                                       ? 5
+                                                                                             : 0;
         if (!expected || words.size() != expected)
-            throw std::runtime_error("A names table line is class, value, label, event or shared");
+            throw std::runtime_error("A names table line is class, value, param, label, event or shared");
 
         if (number(words[1]) > 255)
             throw std::runtime_error("A names table names at most 256 classes and shared values");

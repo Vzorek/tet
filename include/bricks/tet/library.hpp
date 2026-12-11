@@ -137,6 +137,11 @@ class Library {
         m_pinned = std::move(ids);
     }
 
+    /// Pins one more, until the next `pin`.
+    void keep(std::uint64_t id) {
+        m_pinned.insert(id);
+    }
+
     /**
      * @brief Note that a game is being used, or that a session's run was started.
      */

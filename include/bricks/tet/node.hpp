@@ -413,17 +413,22 @@ class Node {
         }
 
         if (reload) {
-            // The organizer's params count in the new run too.
+            // The organizer's params and shared values count in the new run too.
             m_now = local_ms;
             load();
             const auto kept = m_run ? params(local_ms) : std::vector<Param>{};
+            auto* order = m_partial && m_partial->root() ? m_partial->root()->order() : nullptr;
+            const auto shares = order ? order->changes() : std::vector<shared::Part>{};
             const auto id = make_session(saved, setup, decode_session(m_library.read(session)).game, local_ms);
 
             try {
                 for (const auto& param : kept)
                     change(param.name, param.value, local_ms);
+
+                for (const auto& part : shares)
+                    change(std::span(&part, 1), local_ms);
             } catch (const std::exception& error) {
-                throw std::runtime_error(std::string("linked, but the params are not set again: ") + error.what());
+                throw std::runtime_error(std::string("linked, but not all that you changed is set again: ") + error.what());
             }
 
             return id;
@@ -1231,6 +1236,10 @@ class Node {
             throw std::runtime_error("game requires a full root");
 
         require_none(root_problems(index, setup));
+
+        // Storing the session does not drop its own game to make room. `follow_register` pins anew.
+        m_library.keep(game);
+        m_followed.reset();
 
         // Environment start values are resolved once, here, so that every device starts from the same ones.
         const auto nonce = m_random();

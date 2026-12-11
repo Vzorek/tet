@@ -84,7 +84,7 @@ class RootConsole {
         std::optional<std::string> out, refusal;
         std::string lines; // What it prints before its answer.
         const auto print = [&](const char* format, auto... values) {
-            char text[256];
+            char text[4096]; // A conflict may name every shared value.
             std::snprintf(text, sizeof text, format, values...);
             lines += text;
         };

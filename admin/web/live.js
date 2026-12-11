@@ -1,6 +1,7 @@
 // The map screen's devices (docs/live-view.md): the state of every device of the root's run, named by the game build's
 // names table, in the Devices sidebar, where classes are linked to them; and the playing field, a map of the setup's, where the organizer
 // places static devices and the others are drawn beside the placed device they last met.
+const simulated = globalThis.tetSimulator;
 const $ = id => document.getElementById(id);
 const onlineMs = 60000, newMs = 20000; // Heard within the one is here, joined within the other is new.
 const imageBytes = 32768;    // The workspace keeps a background image of at most 32 KiB.
@@ -237,7 +238,9 @@ async function readLive() {
 
 /// Whether the root's live view says nothing of a device: it waits for a class, joins, or is only known from the setup.
 const bare = device => !['root', 'member', 'guest'].includes(device.kind);
-function heardLately(device) { return !['member', 'waiting'].includes(device.kind) || (device.heard !== null && device.heard < onlineMs); }
+function heardLately(device, within = onlineMs) { return !['member', 'waiting'].includes(device.kind) || (device.heard !== null && device.heard < within); }
+/// Whether a device is there, as far as anyone knows: one with nothing to record is quiet for that long.
+function isThere(device) { return heardLately(device, fading[0][0]); }
 /// The devices that need a look, shown in the bar; '' when none does.
 function trouble() {
   const broken = live.devices.filter(d => d.broken).map(d => shortName(d.id));
@@ -344,7 +347,7 @@ function found(device) {
 function placed() { return new Set(placements().map(p => p.device)); }
 
 /// Reads the workspace's names table for `game`, if it has one, and parses it: per class, each value's name and labels
-/// by the field code the root describes it with, and its events' names by their code; `shared` has those of the game's shared values
+/// by the field code the root describes it with, which are params, and its events' names by their code; `shared` has those of the game's shared values
 /// (tet/docs/game-build.md#names-table).
 async function loadNames(game) {
   tableFor = game; table_ = null;
@@ -355,10 +358,11 @@ async function loadNames(game) {
 
 export function parseNames(text) {
   const classes = Object.assign(new Map(), { shared: new Map() });
-  const of = index => { if (!classes.has(index)) classes.set(index, { names: new Map(), labels: new Map(), events: new Map() }); return classes.get(index); };
+  const of = index => { if (!classes.has(index)) classes.set(index, { names: new Map(), labels: new Map(), events: new Map(), params: new Set() }); return classes.get(index); };
   for (const line of text.split('\n').slice(1)) {
     const words = line.replace(/\r$/, '').split(' ');
     if (words[0] === 'value') of(Number(words[1])).names.set(Number(words[2]), words[3]);
+    if (words[0] === 'param') of(Number(words[1])).params.add(Number(words[2]));
     if (words[0] === 'event') of(Number(words[1])).events.set(Number(words[2]), words[3]);
     if (words[0] === 'shared') classes.shared.set(Number(words[1]), words[2]);
     if (words[0] === 'label') {
@@ -442,7 +446,7 @@ function whereabouts(device, fixed) {
   return { anchor: there.anchor, at: device.heard === null ? 0 : live.read.getTime() - device.heard, together: false };
 }
 /// How plainly what is so many milliseconds old shows, the same everywhere.
-const fading = [[60000, 1], [120000, 0.75], [300000, 0.5], [600000, 0.3], [Infinity, 0.15]];
+const fading = [[300000, 1], [360000, 0.75], [600000, 0.5], [900000, 0.3], [Infinity, 0.15]];  // A silent device still says so every 3 to 4 minutes (tet/docs/radio.md#signs-of-life).
 function fade(age) { return fading.find(([under]) => age < under || under === Infinity)[1]; }
 /// How long ago the root heard a device, as far as the page knows.
 function heardAge(device) { return bare(device) ? 0 : device.heard === null && device.kind === 'member' ? Infinity : (device.kind === 'member' ? device.heard : 0) + (Date.now() - live.read); }
@@ -482,11 +486,8 @@ function shown(value, labels) {
   return BigInt(value) > 0xffffffffn ? BigInt(value).toString(16).padStart(12, '0') : value;
 }
 
-/// Whether a value is a parameter: set before the game, or by the organizer, and not by play.
-function isParameter(device, i) {
-  const field = live.classes[device.class]?.fields[i];
-  return !!field && (field.scope === 'environment' || !!labels?.classes[device.class]?.params?.includes(field.code));
-}
+/// Whether a value is a parameter, by the names table: set before the game, or by the organizer, and not by play.
+function isParameter(device, i) { return !!table_?.get(device.class)?.params.has(live.classes[device.class]?.fields[i]?.code); }
 /// Whether all the devices of a class, where there are several, have the same value, so that it tells nothing of this one.
 function isCommon(device, i) {
   const all = live.devices.filter(d => d.class === device.class);
@@ -539,7 +540,7 @@ function list(quietly = false) {
     $('live-status').className = 'hint';
     showLinking(shown);
   }
-  const groups = new Map(), low = d => heardLately(d) ? 0 : 1;
+  const groups = new Map(), low = d => isThere(d) ? 0 : 1;
   const late = d => !set && isNew(d) && heardLately(d), groupOf = d => d.broken ? ':broken' : late(d) ? ':new' : d.kind === 'waiting' ? ':waiting' : ['planned', 'known'].includes(d.kind) ? ':absent' : className(d.class), titles = { ':broken': t('needsLook'), ':waiting': t('waiting'), ':absent': t('notHereYet'), ':new': t('new') };
   const rank = d => d.broken ? 0 : late(d) ? 0.5 : d.kind === 'waiting' ? 1 : ['planned', 'known'].includes(d.kind) ? 4 : d.kind === 'root' ? 3 : 2;
   const left = new Map(shown.filter(found).map(d => [keyOf(d), d]));
@@ -581,7 +582,7 @@ function list(quietly = false) {
   else if (run && !current() && !status.bad) body.prepend(element('li', t('reading'), { className: 'empty' }));
   else if (!here.length && o && !status.bad) body.prepend(element('li', t(run ? 'switchOn' : 'nobodyYet'), { className: 'empty', title: t('switchOnTitle') }));
   if (set) { $('live-count').textContent = shown.filter(d => d.kind !== 'root').length; $('live-count').title = ''; }
-  else { const heard = here.filter(heardLately).length;
+  else { const heard = here.filter(isThere).length;
   $('live-count').textContent = heard < here.length ? `${heard}/${here.length}` : here.length;
   $('live-count').title = heard < here.length ? t('heardOf', { n: heard, all: here.length }) : t('allHeard'); }
   $('add-guest').title = t(set && cardsLocked() ? cardsLocked() : 'addGuest'); $('add-guest').setAttribute('aria-disabled', !!cardsLocked());
@@ -611,7 +612,7 @@ function deviceOf(key) {
 function guestRow(guest, set) {
   const row = element('li', '', { className: 'guest' }), line = element(set ? 'div' : 'button', '', set ? {} : { className: 'plain pick' }), device = cardOf(guest);
   line.append(badge({ ...guest, uid: guest.id }), element('span', set ? guest.class : nickOf(guest.id) || (device.class === '' ? '' : className(device.class))));
-  line.style.opacity = device.broken ? 1 : fade(Math.max(0, guest.age - guestEveryMs));
+  line.style.opacity = device.broken ? 1 : fade(guest.age - 2 * guestEveryMs + fading[0][0]);
   if (!set) {
     line.append(element('small', [device.broken && t('needsLook'), valuesText(device, true)].filter(Boolean).join(' · ')));
     line.dataset.at = 'pick ' + guest.id; line.setAttribute('aria-label', [nameOf(device), markerText({ ...guest, uid: guest.id })].join(', ')); line.onclick = () => { workspace.showMap(); openBox(guest.id, true); };
@@ -960,12 +961,15 @@ function fillBox(key, box) {
   box.more.hidden = !box.pinned;
   set(box.place, [heardLately(device) ? '' : stateOf(device), whereText(device)].filter(Boolean).join(' · '));
   box.where.hidden = !box.place.textContent;
+  simulated?.fill(device, box);
   if (box.x !== undefined) moveBox(box, box.x, box.y);
 }
 
 const unsentPlace = id => unsent.get('place ' + id)?.change.map;
-/// The devices placed on the map shown: what the setup on the root says, and where this page could not yet tell it, which is marked.
+/// The devices placed on the map shown: what the setup on the root says, and where this page could not yet tell it, which is marked; or where
+/// they are in a simulated game (docs/live-view.md#a-simulated-game).
 function placements() {
+  if (simulated) return simulated.placements();
   const name = currentMap()?.name;
   return name ? (known()?.list ?? []).filter(d => d.map === cut(name)).map(d => ({ device: d.id, x: d.x, y: d.y })).filter(d => !unsentPlace(d.device)).concat([...unsent.values()].filter(its => its.change.map === cut(name)).map(({ id, change }) => ({ device: id, x: change.x, y: change.y }))) : [];
 }
@@ -1199,7 +1203,7 @@ function slotAt(n) {
 }
 /// Moves the dots from where they were, so that the eye can follow.
 function slide(before) {
-  if (globalThis.matchMedia?.('(prefers-reduced-motion:reduce)').matches) return;
+  if (simulated || globalThis.matchMedia?.('(prefers-reduced-motion:reduce)').matches) return;
   for (const item of $('map-field').children) {
     const was = before.get(item.dataset.at), now = { left: item.style.left, top: item.style.top };
     if (was && (was.left !== now.left || was.top !== now.top)) item.animate?.([was, now], { duration: 700, easing: 'ease-in-out' });
@@ -1221,7 +1225,7 @@ function draw(quietly = false) {
   const short = dotNames([...drawn.values()]);
   for (const p of list) {
     const device = drawn.get(p.device);
-    if (device) put(dot(device, 'static' + (unsentPlace(p.device) ? ' unsent' : ''), short.get(p.device)), p.x / 100, p.y / 100);
+    if (device) put(dot(device, (p.kind ?? 'static') + (unsentPlace(p.device) ? ' unsent' : ''), short.get(p.device)), p.x / 100, p.y / 100);
   }
   // The rest sit in rings around the fixed device they last met; where that makes a crowd, eight of them do until it is asked for.
   const fixed = new Set(list.map(p => p.device)), around = new Map(), waiting = [], kept = new Map();
@@ -1363,7 +1367,7 @@ export const texts = { en: {
   lineDevices: 'Devices, line {n}: ', lineCards: 'Cards, line {n}: ', notCard: '“{word}” is not a card: start with uid=, colour= or marking=.', notDevice: '“{word}” is not a device: its address has 12 digits 0-9 and a-f, or write name= and its name.', needsClass: 'say what the card plays in the game, as in “{word} truck”.', notValue: '“{word}” is not a value: write key=number, after the class if there is one.', already: '“{word}” is already on line {n}.',
   // The devices.
   find: 'Find', findTitle: 'Name, address or value', device: 'device', classN: 'class {n}', fieldN: 'field {n}', valueN: 'value {n}', notHereYet: 'Not here yet', nobodyMatches: 'Nobody matches “{typed}”.', nobodyYet: 'Nobody yet.', nobodyYetSetting: 'Nobody yet. Devices show here once they join.', reading: 'Reading…', switchOn: 'Switch a device on: it joins by itself.', switchOnTitle: 'Within radio reach of the root, or of a device that has joined. One that says “unassigned” has not been told what it plays.',
-  heardOf: '{n} of {all} heard from in the last minute', allHeard: 'All heard from in the last minute', onMap: '■ On the map', notJoined: 'Not joined yet', new: 'new', dragHint: 'Drag onto the map what stays there.', notHeard: 'Not heard', heardAgo: 'Heard {ago} ago',
+  heardOf: '{n} of {all} heard from in the last 4 minutes', allHeard: 'All heard from in the last 4 minutes', onMap: '■ On the map', notJoined: 'Not joined yet', new: 'new', dragHint: 'Drag onto the map what stays there.', notHeard: 'Not heard', heardAgo: 'Heard {ago} ago',
   stoppedBy: 'Stopped: {error}.', missed: { one: '{n} meeting missed: places may be wrong.', other: '{n} meetings missed: places may be wrong.' }, unnamed: 'Values have no names: add the names file.', readAt: 'Read {time}.', asItWas: 'As it was at {time}', asOf: 'As of {time}.', cannotWatch: 'This game cannot be watched.', cannotWatchWhy: 'Only a full root running the partial-root runtime keeps views of every device. A partial root keeps none, nor does a full root of a game under remoteReconciliation "always".',
   nickname: 'Nickname', nicknameTitle: 'Nickname, in this browser and for this run', gone: 'No longer in the game.', lostTrack: 'Lost track of it: restart it, or else replace it.', placeUnknown: 'Place not known', withOne: 'With {name}', withSince: 'With {name}, {since}', lastSeen: 'Last seen at {name}, {since} ago', lastSeenOnce: 'Last seen at {name}, some time ago',
   // The map.
@@ -1411,7 +1415,7 @@ export const texts = { en: {
   namesSize: 'Soubor s názvy má nejvýš 16 KiB.', pictureDetailed: 'Obrázek je moc podrobný, nevejde se.', pictureUnread: 'Obrázek nejde přečíst: {error}', mapDeleted: 'Tuhle mapu smazal někdo na jiné stránce.',
   lineDevices: 'Zařízení, řádek {n}: ', lineCards: 'Karty, řádek {n}: ', notCard: '„{word}“ není karta: začněte uid=, colour= nebo marking=.', notDevice: '„{word}“ není zařízení: adresa má 12 znaků 0-9 a a-f, nebo napište name= a jeho jméno.', needsClass: 'napište, co karta ve hře hraje, třeba „{word} truck“.', notValue: '„{word}“ není hodnota: pište klíč=číslo, až za druhem, pokud tam je.', already: '„{word}“ už je na řádku {n}.',
   find: 'Hledat', findTitle: 'Jméno, adresa nebo hodnota', device: 'zařízení', classN: 'druh {n}', fieldN: 'údaj {n}', valueN: 'hodnota {n}', notHereYet: 'Ještě tu nejsou', nobodyMatches: 'Nikdo neodpovídá „{typed}“.', nobodyYet: 'Zatím nikdo.', nobodyYetSetting: 'Zatím nikdo. Zařízení se tu objeví, až se připojí.', reading: 'Čtu…', switchOn: 'Zapněte zařízení, připojí se samo.', switchOnTitle: 'V dosahu ústředny nebo zařízení, které už je ve hře. Pokud hlásí „unassigned“, neví, co má hrát.',
-  heardOf: 'Za poslední minutu se ozvalo {n} z {all}', allHeard: 'Za poslední minutu se ozvala všechna', onMap: '■ Na mapě', notJoined: 'Ještě se nepřipojilo', new: 'nové', dragHint: 'Přetáhněte na mapu to, co stojí na místě.', notHeard: 'Neozvalo se', heardAgo: 'Ozvalo se před {ago}',
+  heardOf: 'Za poslední 4 minuty se ozvalo {n} z {all}', allHeard: 'Za poslední 4 minuty se ozvala všechna', onMap: '■ Na mapě', notJoined: 'Ještě se nepřipojilo', new: 'nové', dragHint: 'Přetáhněte na mapu to, co stojí na místě.', notHeard: 'Neozvalo se', heardAgo: 'Ozvalo se před {ago}',
   stoppedBy: 'Zastaveno: {error}.', missed: { one: 'Chybí {n} setkání: místa nemusí sedět.', few: 'Chybí {n} setkání: místa nemusí sedět.', other: 'Chybí {n} setkání: místa nemusí sedět.' }, unnamed: 'Hodnoty nemají názvy: přidejte soubor s názvy.', readAt: 'Načteno {time}.', asItWas: 'Stav v {time}', asOf: 'Stav v {time}.', cannotWatch: 'Tahle hra se nedá sledovat.', cannotWatchWhy: 'Přehled o všech zařízeních má jen úplný root s partial-root runtime. Částečný root ho nemá, stejně jako úplný root u hry s remoteReconciliation "always".',
   nickname: 'Přezdívka', nicknameTitle: 'Přezdívka, v tomto prohlížeči a pro toto kolo', gone: 'Už není ve hře.', lostTrack: 'Nejde dál sledovat: restartujte ho, nebo ho vyměňte.', placeUnknown: 'Neví se, kde je', withOne: 'U {name}', withSince: 'U {name}, {since}', lastSeen: 'Naposled u {name}, před {since}', lastSeenOnce: 'Naposled u {name}, už je to nějakou dobu',
   board: 'Mapa hřiště', zoomIn: 'Přiblížit', zoomOut: 'Oddálit', wholeMap: 'Celá mapa', addPicture: 'Přidat obrázek mapy', trayTitle: 'Zatím nepotkala nic, co je na mapě. Kliknutím ukážete všechna.', noPlaceYet: 'Zatím bez místa · {n}', mapKey: 'Čtverec: stojí na místě. Kolečko: u toho, co naposled potkalo, tím bledší, čím je to déle.', hidden: { one: '{n} skryté.', few: '{n} skrytá.', other: '{n} skrytých.' }, showOnMap: 'Ukázat na mapě', showOneOnMap: 'Ukázat na mapě: {name}', fewer: 'Méně', showFewerBy: 'Ukázat méně u {name}', showAllBy: 'Ukázat všech {n} u {name}', clickWhere: 'Klikněte, kde stojí {name}', placingTitle: 'Nebo posuňte mapu šipkami a stiskněte Enter. Delete ho z mapy sundá.', playingField: 'Hřiště',

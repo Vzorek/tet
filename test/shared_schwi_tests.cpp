@@ -966,6 +966,9 @@ void ahead(Field& field) {
         field.pass(1000ms);
 
     require(field.agreed(West) && field.node(Root).partial()->root()->order()->conflicts() == before, "in time");
+
+    const auto& root = *field.node(Root).partial();
+    require(root.views()->device(mac(West))->written == root.root()->order()->counted(mac(West)), "its records tell what it wrote last");
 }
 
 /// What a device showed at `local`.

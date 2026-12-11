@@ -1,3 +1,4 @@
+import { openStarter } from "./starter.mjs";
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
@@ -6,7 +7,7 @@ const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];
 page.on('pageerror',e=>errors.push(e.message));
 try {
  await page.goto(process.env.STUDIO_URL||'http://127.0.0.1:5190');
- await page.locator('#files [role=treeitem]').first().waitFor();
+ await openStarter(page);
  const download=page.waitForEvent('download');await page.locator('#export-project').click();
  const project=JSON.parse(await readFile(await (await download).path(),'utf8'));
  project.name='Definition diagnostics test';
@@ -20,7 +21,7 @@ try {
  await page.locator('#import-project').setInputFiles({name:'definition-fault.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(project))});
  await page.waitForFunction(()=>document.querySelector('#project-name').textContent==='Definition diagnostics test');
  await page.locator('#build').click();
- await page.waitForFunction(()=>/build problem|Package:|Error/.test(document.querySelector('#diagnostics').textContent),{},{timeout:120000});
+ await page.waitForFunction(()=>/problem\(s\)|Package:|Error/.test(document.querySelector('#diagnostics').textContent),{},{timeout:120000});
  assert.doesNotMatch(await page.locator('#diagnostics').innerText(),/Package:/);
  const rows=await page.locator('#build-problems button').allInnerTexts();
  const located=rows.filter(r=>/must be a literal integer/.test(r));

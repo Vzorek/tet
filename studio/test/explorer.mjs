@@ -1,3 +1,4 @@
+import { openStarter } from "./starter.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 const { chromium } = await import(
@@ -40,6 +41,7 @@ async function saved() {
 }
 try {
   await page.goto(process.env.STUDIO_URL || "http://127.0.0.1:5187");
+  await openStarter(page);
   await item("game.ts").waitFor();
   await explorer
     .getByRole("button", { name: "New Folder...", exact: true })
@@ -97,7 +99,6 @@ try {
   await item("helpers").waitFor();
   assert.ok((await snapshot()).directories.includes("helpers"));
   // Project replacement must clear old open buffers and folders, not resurrect them on autosave.
-  page.once("dialog", (dialog) => dialog.accept());
   await page.locator("#example").click();
   await item("helpers").waitFor({ state: "hidden" });
   await saved();

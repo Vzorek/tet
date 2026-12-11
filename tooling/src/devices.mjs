@@ -1,6 +1,6 @@
 import { SerialPort } from "serialport";
 import { Readable, Writable } from "node:stream";
-import { SerialLines, DeploymentController } from "../dist/shared.mjs";
+import { rootOver, DeploymentController } from "../dist/shared.mjs";
 export const devices = () => SerialPort.list();
 export async function openDevice(
   path,
@@ -20,30 +20,14 @@ export async function openDevice(
           : resolve(),
       ),
   };
-  const lines = new SerialLines(streams, log);
   try {
     const { default: factory } =
       await import("../dist/web/deployment-core/root.js");
-    const module = await factory({
-      rootExchange: (command) => lines.exchange(command),
-      print: log,
-      printErr: log,
-    });
-    return new DeploymentController({
-      execute: async (form) =>
-        JSON.parse(
-          await module.ccall(
-            "deployment_execute",
-            "string",
-            ["string"],
-            [form],
-            { async: true },
-          ),
-        ),
-      close: () => lines.close(),
-    });
+    return new DeploymentController(
+      await rootOver(factory, async () => streams, log),
+    );
   } catch (e) {
-    await lines.close();
+    await streams.close();
     throw e;
   }
 }

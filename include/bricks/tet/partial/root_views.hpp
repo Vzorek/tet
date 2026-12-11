@@ -95,6 +95,7 @@ class RootViews {
         std::unique_ptr<DeviceView> view{};
         std::unique_ptr<Values> values{}; ///< None for a guest.
         std::uint32_t admitted = 0;       ///< For a guest, the card's event number its view shows.
+        std::uint16_t written = 0;        ///< The number of its last write to shared values, by these.
         std::string broken{};             ///< Why a record of it no longer applied; its later records are not applied.
     };
 
@@ -205,8 +206,8 @@ class RootViews {
     EncounterLog m_encounters;
 
     /// Logs an applied record that is an encounter: an `onEnter` or `onLeave` event, whose first value is the
-    /// neighbor's 6-byte id, little endian, or a visit, the card meeting its host.
-    void met(const Device& device, const DeviceRecord& record) {
+    /// neighbor's 6-byte id, little endian, or a visit, the card meeting its host. Notes what it wrote.
+    void met(Device& device, const DeviceRecord& record) {
         if (record.record.empty())
             return;
 
@@ -220,6 +221,7 @@ class RootViews {
 
         const auto& game = class_game(device.class_index);
         const auto event = LocalRecords::event(record.record, game);
+        device.written = std::max(device.written, event.write.value_or(0));
 
         for (const auto& trigger : game.triggers()) {
             if (trigger.code != event.code || event.values.size() < device_id_bytes)

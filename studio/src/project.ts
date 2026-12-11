@@ -147,6 +147,9 @@ export function exampleProject(): Project {
       ),
       "game.ts": `import { definePackage, deviceClass, local } from "./authoring.js";
 
+// The organizer's device.
+export const base = deviceClass({ name: "base", singleton: true, state: {} });
+
 export const player = deviceClass({
   name: "player",
   state: { discoveries: local.number({ min: 0, max: 100000 }, 0) },
@@ -154,10 +157,38 @@ export const player = deviceClass({
 player.on("discover", player.state.discoveries.add(1)).precondition(player.state.discoveries.atMost(99999));
 
 export default definePackage({
-  root: "partial",
-  classes: [player],
-  adapters: { player: { generic: "./player-generic.ts" } },
+  root: "full",
+  classes: [base, player],
+  adapters: {
+    base: { generic: "./base-generic.ts" },
+    player: { generic: "./player-generic.ts" },
+  },
 });
+`,
+      "base-generic.ts": `import { defineAdapter } from "./authoring.js";
+import type { base } from "./game.js";
+
+defineAdapter<typeof base>(() => ({
+  on: {},
+  render: paused => (paused ? "Paused" : "Playing"),
+}));
+`,
+      "players.ts": `import type { Players } from "./schwi.js";
+
+export default {
+  // Walks from place to place, and presses the button at each.
+  explorer: {
+    objectives: {
+      tree: { position: { x: 20, y: 15 }, dwellSeconds: { min: 3, max: 8 } },
+      rock: { position: { x: 60, y: 20 }, dwellSeconds: { min: 3, max: 8 } },
+      pond: { position: { x: 40, y: 45 }, dwellSeconds: { min: 3, max: 8 } },
+    },
+    speed: { min: 1, max: 2 },
+    onObjectiveReached(player) {
+      player.press("discover");
+    },
+  },
+} satisfies Players;
 `,
       "player-generic.ts": `import { defineAdapter } from "./authoring.js";
 import type { player } from "./game.js";
@@ -177,9 +208,9 @@ defineAdapter<typeof player>(game => ({
           range: 35,
           deliveryDelayMs: 2,
           devices: [
-            { name: "Root", className: "", x: 0, y: 0 },
-            { name: "Red player", className: "player", x: 15, y: 0 },
-            { name: "Blue player", className: "player", x: 25, y: 15 },
+            { name: "Root", className: "base", x: 10, y: 10 },
+            { name: "Red player", className: "player", player: "explorer", x: 15, y: 10 },
+            { name: "Blue player", className: "player", player: "explorer", x: 25, y: 25 },
           ],
           actions: [
             { time: 3000, type: "command", name: "start" },

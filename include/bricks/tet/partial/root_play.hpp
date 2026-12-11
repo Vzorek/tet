@@ -849,10 +849,12 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         const auto application = m_game.merge(record.code);
         const auto merges = application && m_game.execute(state, call, context(m_owner, m_events), reads, merge, Game::Phases::Merge) ==
                                                Game::Outcome::Applied;
-        const auto write = m_staged.parts.empty() ? 0 : m_order->counted(m_owner) + 1;
+        const auto last = m_order->counted(m_owner);
+        const auto write = m_staged.parts.empty() ? 0 : last + 1;
         check({.device = m_owner,
                .when = record.made + 1,
                .write = static_cast<std::uint16_t>(write),
+               .last = last,
                .code = record.code,
                .application = application.value_or(shared::Application::ManualHighSeverity),
                .merges = merges},
@@ -1118,7 +1120,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     /// The tests that the record just admitted made, and if it is an event what its merge would change.
     void check(const DeviceRecord& record, const RootViews::Device& device) {
         const auto& game = *views->loaded(device.class_index);
-        shared::Order::Event event{.device = record.device};
+        shared::Order::Event event{.device = record.device, .last = device.written};
         std::optional<std::vector<shared::Part>> merge;
 
         if (record.record[0] == LocalRecords::event_kind) {

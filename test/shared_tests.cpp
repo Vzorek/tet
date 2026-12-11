@@ -901,10 +901,15 @@ void conflicts_come_and_go() {
     both.check({.device = east, .when = at(1, 1), .write = 0, .code = 1}, {Operation::AtLeast, 0, 100});
     require(both.conflicts() == 1, "an event, not its tests");
 
-    // An event that wrote nothing comes after what its device wrote in the same millisecond.
-    tell(both, write(0xbb0000000004, 1, at(5), 700));
-    both.check({.device = 0xbb0000000004, .when = at(5), .write = 0, .code = 1}, {Operation::AtLeast, 0, 1});
-    require(both.conflicts() == 1, "after the heal");
+    // An event that wrote nothing comes between what its device wrote before and after it in the same millisecond.
+    constexpr DeviceId south = 0xbb0000000004;
+    tell(both, write(south, 1, at(5), 700));
+    tell(both, write(south, 2, at(5), -700));
+    both.check({.device = south, .when = at(5), .last = 1, .code = 1}, {Operation::AtLeast, 0, 700});
+    require(both.conflicts() == 1, "after the heal, before the hit");
+    both.check({.device = south, .when = at(5), .code = 2}, {Operation::AtMost, 0, 0});
+    both.check({.device = south, .when = at(5), .last = 2, .code = 3}, {Operation::AtMost, 0, 0});
+    require(both.conflicts() == 1, "before the one, after the other");
 }
 
 /// An event that tests the bar, changes it, and has a merge.
@@ -991,7 +996,21 @@ void merges() {
     manual.settle(at(9));
     require(value(manual) == 0 && manual.conflicts(ManualHighSeverity) == 1 && manual.conflicts(ManualLowSeverity) == 1, "both wait");
     number = manual.number();
+    // What the fix would make of the value, as the console lists it; it follows what is heard later.
+    const auto fixes = [&] {
+        std::vector<std::int32_t> out;
+        manual.list([&](DeviceId, const shared::Entry&, const std::vector<std::int32_t>& fixed) { out.push_back(fixed.empty() ? -1 : fixed[0]); });
+        return out;
+    };
+    require(fixes() == std::vector{0, 5}, "of each");
+    tell(manual, write(0xcc0000000005, 1, at(8), 990));
+    require(fixes() == std::vector{990, 995} && manual.number() > number, "by as much");
+    tell(manual, write(0xcc0000000005, 2, at(8), 9));
+    require(fixes() == std::vector{999, 1000}, "within its range");
+    tell(manual, write(0xcc0000000005, 3, at(8), -999));
+    number = manual.number();
     require(manual.decide(east, at(3), Apply) && manual.number() > number, "applied");
+    require(fixes() == std::vector{-1}, "and is listed as that");
     require(value(manual) == 0 && state(manual, east) == "merged" && state(manual, 0xbb0000000004).empty(), "so the next hits it");
     require(!manual.decide(east, at(3), Apply) && !manual.decide(0xbb0000000004, at(4), Apply), "once");
     tell(manual, write(west, 2, at(1), 100));

@@ -91,7 +91,7 @@ try {
     const hp = page.locator('#param-list form', {hasText:'value 0'}).locator('input');
     for (const [act, said] of [[async () => { await hp.fill('40'); await hp.press('Enter'); }, '0 → 40.'], [() => page.locator('#notice-undo').click(), '40 → 0.']]) { await act(); await page.locator('#notice', {hasText:'value 0: ' + said}).waitFor(); }
     // Not once somebody else has set one.
-    await hp.fill('30'); await hp.press('Enter'); await page.locator('#notice-undo').waitFor();
+    await hp.fill('30'); await hp.press('Enter'); await page.locator('#notice', {hasText:'value 0: 0 → 30.'}).waitFor(); await page.locator('#notice-undo').waitFor();
     await page.evaluate(async () => {
       const ask = async fields => (await fetch('/api/root', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Bricks-Admin': '1' }, body: new URLSearchParams(fields) })).json();
       const { observed, shared } = await ask({ op: 'shared' }), { mac, session, run, seq, running } = observed;
@@ -112,7 +112,7 @@ try {
       await bell.waitFor(); await page.locator('#toggle-panel').click(); await bell.click();
       const small = await listed.locator('small').allInnerTexts(), what = /^\d+ s ago · value 0: needed at least 1 then, is 0 now( · |$)/;
       assert.equal(small[0], ''); for (const text of small.slice(1)) assert.match(text, what);
-      assert.deepEqual(await listed.evaluateAll(rows => rows.map(row => row.innerText.match(/^(Fix|Keep)$/gm)?.length ?? 0)), [2, 2, 1, 2]); // All alike; serious; small, without a fix; settles itself.
+      assert.deepEqual(await listed.evaluateAll(rows => rows.map(row => row.innerText.match(/^(Fix|Keep)$/gm)?.length ?? 0)), [2, 2, 1, 2, 2]); // All alike; serious, twice in a moment; small, without a fix; two that settle themselves, of one moment.
       assert.match(small[1], /Fix: the game’s own remedy for “event 3”/);
       // What is kept waits for half a minute, here less, before it is sent; until then it can be undone in its place, where nothing moves.
       const sent = []; page.on('request', r => /op=conflict/.test(r.postData() ?? '') && sent.push(new URLSearchParams(r.postData()).get('answer')));

@@ -43,6 +43,7 @@ const gameKey = () => observedRoot && ['mac', 'session', 'run', 'running', 'erro
 function ask(anchor, question, act, loss = '', no = t('cancel')) {
   asked?.end(false);
   notice('');
+  if (globalThis.tetSimulator) return Promise.resolve(true);  // Nobody is really playing.
   return new Promise(resolve => {
     const box = make('div', '', { className: 'ask' }), yes = button(act, () => end(true), '');
     const outside = e => { if (!box.contains(e.target)) end(false); };
@@ -533,6 +534,7 @@ function showBar() {
   tool('tool-new', 'restart', t('newRun'), back || (!o ? t('whyNotConnected') : !hasRun() || !loadedHere() ? t('whyNothing') : going() ? t('whyPause') : !error && !played() ? t('whyNotStarted') : ''), hint('new'));
   tool('switch', preparing() ? 'eye' : 'wrench', t(preparing() ? hasRun() ? 'backToGame' : 'doneSettingUp' : hasRun() ? 'setUpNext' : 'setUpGame'), '', hint('switch') || (preparing() && loadedWell() && !played() ? ' next' : ''));
   $('switch').href = preparing() ? '#map' : '#prepare';
+  globalThis.tetSimulator?.bar();
   $('bar-trouble').hidden = !o || !(trouble || error); say('bar-trouble', error ? errorText(o.error) : trouble);
   showBell();
   $('bar-trouble').title = t(error ? 'stoppedItself' : 'needsLook');
@@ -658,6 +660,8 @@ async function readShared() {
   catch (error) { if (error.uncertain) throw error; /* a root or a service from before there were any */ }
   if (mark !== rootMark) return;
   if (found || sharedFor !== runKey()) shared = found;
+  // The same event twice in a millisecond is one to decide.
+  if (found) found.conflicts = [...new Map(found.conflicts.map(c => [conflictKey(c), c])).values()];
   sharedFor = runKey(); showParams(); showConflicts(); checkUndo();
 }
 /// Reads anew what is about to be changed, or says that it cannot.
@@ -719,7 +723,7 @@ async function share(slot, change, amount, run = runKey(), after = '') {
   notice([t('valueSet', { name, was, now }), result.warnings && t('warned')].filter(Boolean).join(' '), false, result.warnings?.join('\n'), { name: t('undo'), still: () => run === runKey() && shared?.change === own, act: () => share(slot, 'add', was - now, run, own) });
 }
 /// The bell in the bar, and what it tells of in the panel (docs/organizer-menu.md#to-decide).
-const conflictKey = c => `${c.device} ${c.time}`;
+const conflictKey = c => `${c.device} ${c.time} ${c.event}`;
 function undecided() { return (shared?.conflicts ?? []).filter(c => c.state === 'open' && !keeping.has(conflictKey(c))); }
 function showBell() {
   const ring = observedRoot && sharedFor === runKey() ? undecided().filter(c => c.severity !== 'auto') : [], bell = $('bar-bell'), label = t('conflictsN', { n: ring.length });
@@ -883,7 +887,7 @@ async function refresh() {
     if (mark === rootMark) { observe(null); missing ||= 'read'; notice(error.message, true, error.detail); }
   } finally { refreshing = false; }
 }
-setInterval(refresh, 5000);
+setInterval(refresh, globalThis.tetSimulator?.refreshMs ?? 5000);
 document.addEventListener('visibilitychange', refresh);
 function chooseSession() { uploadedSetup = null; failed = null; rootButtons(); }
 $('root-draft').onchange = () => { picked = true; chooseSession(); renderMap(); };

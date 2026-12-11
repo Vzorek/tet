@@ -1,3 +1,5 @@
+import type { BuildDiagnostic } from "./diagnostics";
+
 /** Scenario JSON shared by persistent authoring and simulator replay. */
 export interface ScenarioDevice {
   [key: string]: unknown;
@@ -79,7 +81,7 @@ export function validateScenario(value: unknown): Scenario {
     s.devices.length > 32
   )
     throw new Error("Scenario requires 1–32 devices");
-  number(s.duration, 1, 60000, "Duration", true);
+  number(s.duration, 1, 86400000, "Duration", true);
   optional(s, "seed", 0, 4294967295, true);
   optional(s, "range", Number.MIN_VALUE, 1000000);
   optional(s, "pollMs", 10, 1000, true);
@@ -136,4 +138,50 @@ export function removeScenarioDevice(s: Scenario, index: number): Scenario {
         : a,
     );
   return validateScenario(next);
+}
+
+/** What in scenario.json does not fit its game: `values` are those of each class. */
+export function scenarioMistakes(
+  text: string,
+  values: ReadonlyMap<string, readonly string[]>,
+): BuildDiagnostic[] {
+  const { devices } = validateScenario(JSON.parse(text)),
+    out: BuildDiagnostic[] = [],
+    names = new Set<string>();
+  const list = (all: Iterable<string>) => [...all].join(", ") || "none";
+  let from = 0;
+  for (const { name, className, values: own } of devices) {
+    // Where the device stands in the text, by its name, which follows those before it.
+    const named = name ? text.indexOf(JSON.stringify(name), from) : -1;
+    if (named >= 0) from = named + 1;
+    const mistake = (word: string, message: string) => {
+      const found = text.indexOf(JSON.stringify(word), Math.max(0, from - 1)),
+        before = text.slice(0, Math.max(0, found)).split("\n");
+      out.push({
+        file: "scenario.json",
+        line: before.length,
+        column: before.at(-1)!.length + 1,
+        length: JSON.stringify(word).length,
+        severity: "error",
+        code: "",
+        message,
+      });
+    };
+    if (name && names.has(name))
+      mistake(name, `Two devices are called "${name}"; give each its own name.`);
+    if (name) names.add(name);
+    if (className && !values.has(className))
+      mistake(
+        className,
+        `The game has no class "${className}"; it has ${list(values.keys())}.`,
+      );
+    else if (className)
+      for (const key of Object.keys(own ?? {}))
+        if (!values.get(className)!.includes(key))
+          mistake(
+            key,
+            `The class "${className}" has no value "${key}"; it has ${list(values.get(className)!)}.`,
+          );
+  }
+  return out;
 }

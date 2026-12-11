@@ -1,5 +1,6 @@
-import { mkdir, copyFile } from "node:fs/promises";
+import { mkdir, copyFile, rm, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { build } from "vite";
 const root = new URL("../", import.meta.url);
 await mkdir(new URL("public/compiler/", root), { recursive: true });
 for (const [source, target] of [
@@ -16,6 +17,37 @@ for (const [source, target] of [
     ),
     new URL("public/compiler/" + target, root),
   );
+// The simulated game is the admin's own page (tet/docs/simulator.md), so that it changes with it.
+const page = new URL("public/simulator/", root), admin = new URL("../admin/web/", root);
+await rm(page, { recursive: true, force: true });
+await mkdir(page, { recursive: true });
+for (const name of ["app.js", "live.js", "style.css"])
+  await copyFile(new URL(name, admin), new URL(name, page));
+for (const name of ["isolated.js", "simulator.js", "simulator.css"])
+  await copyFile(new URL("simulator/" + name, root), new URL(name, page));
+// What runs a project's code is one script each, as it runs where it can load nothing (simulator/isolated.js).
+for (const [entry, outDir, name] of [
+  ["simulator/worker.js", "public/simulator/", "worker.js"],
+  ["src/simulation.worker.ts", "public/simulator/", "trace.js"],
+  ["src/compiler.worker.ts", "public/compiler/", "compiler.js"],
+])
+  await build({
+    configFile: false, root: fileURLToPath(root), publicDir: false, logLevel: "warn",
+    build: {
+      target: "es2022", outDir, emptyOutDir: false, copyPublicDir: false, chunkSizeWarningLimit: 1e5,
+      lib: { entry, formats: ["iife"], name: "isolated", fileName: () => name },
+    },
+  });
+let html = await readFile(new URL("index.html", admin), "utf8");
+for (const [from, to] of [
+  ['<script type="module" src="./app.js"></script>', '<script type="module" src="./simulator.js"></script>'],
+  ['<link rel="stylesheet" href="./style.css">', '<link rel="stylesheet" href="./style.css"><link rel="stylesheet" href="./simulator.css">'],
+]) {
+  if (!html.includes(from))
+    throw new Error("The admin's page no longer has " + from);
+  html = html.replace(from, to);
+}
+await writeFile(new URL("index.html", page), html);
 console.log(
   "Compiler assets copied to " +
     fileURLToPath(new URL("public/compiler/", root)),

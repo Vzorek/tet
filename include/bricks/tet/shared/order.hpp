@@ -52,6 +52,7 @@ class Order {
         DeviceId device = 0;
         std::uint32_t when = 0;
         std::uint16_t write = 0; ///< The number of what it wrote, or 0.
+        std::uint16_t last = 0;  ///< The number of the device's last write before it.
         std::uint8_t code = 0;
         Application application = Application::ManualHighSeverity;
         bool merges = false; ///< It has a merge.
@@ -68,11 +69,13 @@ class Order {
         if (!index)
             return;
 
-        Entry entry{event.when, part.amount, event.write ? event.write : Entry::no_write, *index, event.code, part.slot,
-                    part.operation};
-        entry.application = event.merges ? event.application : Application::ManualHighSeverity;
+        // What wrote nothing comes before the device's next write.
+        const auto number = event.write ? event.write : static_cast<std::uint16_t>(std::min(event.last + 1, 0xffff));
+        Entry entry{event.when, part.amount, number, *index, event.code, part.slot,
+                    part.operation, event.merges ? event.application : Application::ManualHighSeverity};
         entry.merges = event.merges;
         entry.merge = !tests(part.operation);
+        entry.alone = !event.write;
         m_entries.push_back(entry);
 
         // It may be merged at once, without a write that says so.
@@ -88,6 +91,37 @@ class Order {
             if (entry.open || entry.merged)
                 report(m_devices.id(entry.device), entry);
         }
+    }
+
+    /// As `conflicts`, for the console: `report(device, entry, fixed)` also has the values there would be now with its
+    /// merge applied, or none. How much each would
+    /// change is worked out once, while it stays open.
+    template <class Report> void list(Report&& report) {
+        std::vector<Fix> fixes;
+
+        conflicts([&](DeviceId device, const Entry& entry) {
+            std::vector<std::int32_t> fixed;
+
+            if (entry.open && entry.merges && entry.whole) {
+                const auto known = std::ranges::find_if(m_fixes, [&](const Fix& fix) {
+                    return fix.when == entry.when && fix.device == entry.device && fix.event == entry.event;
+                });
+                fixes.push_back(known != m_fixes.end() ? *known : Fix{entry.when, entry.device, entry.event, {}});
+                auto& changes = fixes.back().changes;
+
+                if (known == m_fixes.end()) {
+                    for (const auto& value : preview(device, entry.when))
+                        changes.push_back(std::int64_t{value.value} - m_values[changes.size()].value);
+                }
+
+                for (std::size_t i = 0; i < changes.size(); ++i)
+                    fixed.push_back(Effect{changes[i], m_slots[i].low, m_slots[i].high}.apply(m_values[i].value));
+            }
+
+            report(device, entry, fixed);
+        });
+
+        m_fixes = std::move(fixes);
     }
 
     /// How many events are conflicts, undecided, of `application`.
@@ -203,6 +237,20 @@ class Order {
         return m_values;
     }
 
+    /// What gives a new run the values of this one.
+    std::vector<Part> changes() {
+        std::vector<Part> out;
+
+        for (const auto& value : values()) {
+            const auto slot = static_cast<std::uint8_t>(&value - m_values.data());
+
+            if (value.value != m_slots[slot].initial)
+                out.push_back({Operation::Set, slot, value.value});
+        }
+
+        return out;
+    }
+
     /// How many writes are counted, and how often merges came or went.
     std::uint32_t number() const {
         return m_number;
@@ -223,6 +271,14 @@ class Order {
 
   private:
     static constexpr std::uint32_t minute_ms = 60'000;
+
+    /// How much the merge of a conflict would change each value, as last worked out.
+    struct Fix {
+        std::uint32_t when = 0;
+        std::uint8_t device = 0;
+        std::uint8_t event = 0;
+        std::vector<std::int64_t> changes;
+    };
 
     /// The last write counted of a device, and how many were counted in all by then.
     struct Counted {
@@ -264,7 +320,7 @@ class Order {
 
             const auto end = std::find_if(at, m_entries.end(), [&](const Entry& entry) {
                 return entry.when != at->when || entry.device != at->device || entry.number != at->number ||
-                       (entry.number == Entry::no_write && entry.event != at->event);
+                       entry.alone != at->alone || (entry.alone && entry.event != at->event);
             });
             happen(values, at, end);
             at = end;
@@ -313,7 +369,7 @@ class Order {
 
         // What it wrote must be here to be judged by, or taken back: it may be heard later, or count at another time (a
         // wrong clock's).
-        const auto whole = first->number == Entry::no_write || std::any_of(changes, end, [](const Entry& entry) { return !entry.merge; });
+        const auto whole = first->alone || std::any_of(changes, end, [](const Entry& entry) { return !entry.merge; });
 
         // The values as its own changes leave them, which its postcondition tests.
         std::vector<Value> left;
@@ -380,6 +436,7 @@ class Order {
     std::uint32_t m_number = 0;           ///< See `number`.
     std::uint32_t m_settled = 0;          ///< Up to then, merges apply by themselves.
     std::array<std::size_t, 3> m_open{};  ///< Conflicts, by `Application`.
+    std::vector<Fix> m_fixes;             ///< Of the conflicts last listed.
     std::vector<Entry> m_entries;         ///< In the order things happened, then those not replayed yet as they came.
     std::size_t m_replayed = 0;
     std::vector<std::uint32_t> m_minutes; ///< The minutes with a write.

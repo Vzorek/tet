@@ -1,3 +1,4 @@
+import { openStarter } from "./starter.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 const { chromium } = await import(
@@ -34,7 +35,7 @@ async function build() {
       (!document.querySelector("#build").disabled &&
         !document
           .querySelector("#diagnostics")
-          .textContent.startsWith("Open the example")),
+          .textContent.startsWith("Press Run")),
     {},
     { timeout: 120000 },
   );
@@ -67,16 +68,14 @@ async function run() {
   await widget.getByRole("button", { name: "Pause", exact: true }).click();
   assert.equal(await widget.locator(".error").innerText(), "");
   await seek(6000);
-  if (!(await page.locator("#simulation-controls").getAttribute("open")))
-    await page
-      .locator("#simulation-controls")
-      .evaluate((el) => (el.open = true));
   await page.locator("#input-device").selectOption("1");
 }
 try {
   await page.goto(url);
   await page.locator("#files [role=treeitem]").first().waitFor();
   assert.equal(await page.evaluate(() => crossOriginIsolated), true);
+  await openStarter(page);
+  await page.locator("#trace-panel > summary").click();
   console.log("Page loaded");
   await build();
   console.log("Compiled");
@@ -209,6 +208,7 @@ try {
   assert.match(edited.files["game.ts"], /discoveries.add\(2\)/);
   await page.reload();
   await page.locator("#files [role=treeitem]").first().waitFor();
+  await page.locator("#trace-panel > summary").click();
   const restored = JSON.parse((await download("export-project")).toString());
   assert.equal(restored.files["game.ts"], edited.files["game.ts"]);
   await build();

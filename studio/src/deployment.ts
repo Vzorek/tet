@@ -1,3 +1,4 @@
+import { openSerial, rootOver } from "../../admin/offline/root-link.js";
 /** Device control uses the same RootProxy protocol implementation as the organizer. */
 export interface Observed {
   mac: string;
@@ -20,121 +21,8 @@ export interface RootTransport {
   execute(form: string): Promise<{ status: number; body: RootReply }>;
   close(): Promise<void>;
 }
-interface SerialPortLike {
-  readable: ReadableStream<Uint8Array> | null;
-  writable: WritableStream<Uint8Array> | null;
-  open(options: { baudRate: number; flowControl: string }): Promise<void>;
-  close(): Promise<void>;
-}
 interface SerialChooser {
-  requestPort(): Promise<SerialPortLike>;
-}
-const protocol = /^(TET STATUS |TET OK |TET ERROR )/;
-export class SerialLines {
-  private reader: ReadableStreamDefaultReader<Uint8Array>;
-  private writer: WritableStreamDefaultWriter<Uint8Array>;
-  private pending = "";
-  private waiting?: {
-    verb: string;
-    resolve: (s: string) => void;
-    reject: (e: Error) => void;
-  };
-  private failed?: Error;
-  private pump: Promise<void>;
-  private closed = false;
-  constructor(
-    private port: SerialPortLike,
-    private log: (line: string) => void,
-    private deadline = 4000,
-  ) {
-    if (!port.readable || !port.writable)
-      throw new Error("Serial port has no byte streams");
-    this.reader = port.readable.getReader();
-    this.writer = port.writable.getWriter();
-    this.pump = this.read();
-  }
-  private fail(error: Error) {
-    this.failed = error;
-    this.waiting?.reject(error);
-    this.waiting = undefined;
-  }
-  private async read() {
-    const decoder = new TextDecoder();
-    try {
-      while (!this.closed) {
-        const { value, done } = await this.reader.read();
-        if (done) throw new Error("Root disconnected");
-        this.pending += decoder.decode(value, { stream: true });
-        for (;;) {
-          const end = this.pending.indexOf("\n");
-          if (end < 0) break;
-          if (end > 8192) throw new Error("Root console line exceeds 8 KiB");
-          const line = this.pending.slice(0, end).replace(/\r$/, "");
-          this.pending = this.pending.slice(end + 1);
-          this.log(line);
-          if (!protocol.test(line)) continue;
-          const waiter = this.waiting;
-          if (
-            !waiter ||
-            !(
-              (waiter.verb === "status" && line.startsWith("TET STATUS ")) ||
-              line.startsWith("TET OK " + waiter.verb + " ") ||
-              line.startsWith("TET ERROR " + waiter.verb + ":")
-            )
-          )
-            throw new Error(
-              "Unexpected root response; inspect before reconnecting",
-            );
-          this.waiting = undefined;
-          waiter.resolve(line);
-        }
-        if (this.pending.length > 8192)
-          throw new Error("Root console line exceeds 8 KiB");
-      }
-    } catch (e) {
-      if (!this.closed)
-        this.fail(e instanceof Error ? e : new Error(String(e)));
-    }
-  }
-  async exchange(command: string): Promise<string> {
-    if (this.failed) throw this.failed;
-    if (this.waiting || this.closed) throw new Error("Console unavailable");
-    let timer: ReturnType<typeof setTimeout>;
-    const reply = new Promise<string>((resolve, reject) => {
-      this.waiting = { verb: command.split(" ")[0], resolve, reject };
-    });
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        const error = new Error("Root exchange timed out");
-        this.fail(error);
-        reject(error);
-      }, this.deadline);
-    });
-    // Bound the completed write and reply together, including an early reply
-    // arriving before the browser has finished its underlying write.
-    const write = this.writer.write(new TextEncoder().encode(command + "\n"));
-    try {
-      return await Promise.race([
-        Promise.all([write, reply]).then(([, line]) => line),
-        timeout,
-      ]);
-    } catch (e) {
-      this.fail(e instanceof Error ? e : new Error(String(e)));
-      throw e;
-    } finally {
-      clearTimeout(timer!);
-    }
-  }
-  async close() {
-    this.closed = true;
-    this.fail(new Error("Console closed"));
-    await this.reader.cancel().catch(() => {});
-    await this.pump;
-    this.reader.releaseLock();
-    await this.writer.abort().catch(() => {});
-    this.writer.releaseLock();
-    await this.port.close();
-  }
+  requestPort(): Promise<unknown>;
 }
 export class ProxyTransport implements RootTransport {
   async execute(form: string) {
@@ -154,44 +42,17 @@ export class ProxyTransport implements RootTransport {
   }
   async close() {}
 }
-type BridgeModule = {
-  ccall(
-    name: string,
-    result: string,
-    types: string[],
-    args: string[],
-    options: { async: boolean },
-  ): Promise<string>;
-};
 export async function serialTransport(
-  port: SerialPortLike,
+  port: unknown,
   log: (line: string) => void,
 ): Promise<RootTransport> {
-  let lines: SerialLines | undefined;
+  const streams = await openSerial(port);
   try {
-    await port.open({ baudRate: 115200, flowControl: "none" });
-    lines = new SerialLines(port, log);
     const base = new URL("deployment-core/root.js", document.baseURI).href;
     const { default: factory } = await import(/* @vite-ignore */ base);
-    const module: BridgeModule = await factory({
-      rootExchange: (command: string) => lines!.exchange(command),
-    });
-    return {
-      execute: async (form) =>
-        JSON.parse(
-          await module.ccall(
-            "deployment_execute",
-            "string",
-            ["string"],
-            [form],
-            { async: true },
-          ),
-        ),
-      close: () => lines!.close(),
-    };
+    return await rootOver(factory, async () => streams, log);
   } catch (e) {
-    if (lines) await lines.close().catch(() => {});
-    else await port.close().catch(() => {});
+    await streams.close().catch(() => {});
     throw e;
   }
 }

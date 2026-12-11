@@ -1,6 +1,7 @@
 node_modules/
 dist/
 public/wasm/
+public/simulator/
 public/compiler/
 build-wasm/
 !scripts/build-wasm.mjs

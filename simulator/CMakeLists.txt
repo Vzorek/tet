@@ -10,13 +10,17 @@ add_library(tet_simulator_engine STATIC engine.cpp ../../chronicler/chronicler.c
 target_include_directories(tet_simulator_engine PUBLIC . ../include ../test ../test/host_flash
     ../../chronicler/include ../../events/include ../../utility/include ../../disnet/include ../../disnet/test)
 target_link_libraries(tet_simulator_engine PUBLIC mjaculus::mjaculus schwi)
+# The simulated radio does not flicker, so near means near at once.
+target_compile_definitions(tet_simulator_engine PUBLIC TET_SIGNAL_SMOOTHING=1)
 target_compile_options(tet_simulator_engine PRIVATE -Wall -Wextra -Wpedantic)
 
 if(EMSCRIPTEN)
     # Node handles real exceptions from malformed packages and device failures.
     target_compile_options(tet_simulator_engine PUBLIC -fexceptions)
     target_compile_options(mjaculus PUBLIC -fexceptions)
-    add_executable(tet_simulator bindings.cpp)
+    # The admin's core too, for its page to show a simulated game.
+    add_executable(tet_simulator bindings.cpp ../../admin/src/core.cpp ../../admin/src/root.cpp)
+    target_include_directories(tet_simulator PRIVATE ../../admin/include)
     target_link_libraries(tet_simulator PRIVATE tet_simulator_engine)
     target_link_options(tet_simulator PRIVATE --bind -fexceptions
         "-sDISABLE_EXCEPTION_CATCHING=0" "-sMODULARIZE=1" "-sEXPORT_ES6=1"

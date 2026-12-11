@@ -74,7 +74,7 @@ std::string round_trip(const std::vector<std::uint8_t>& package, const std::stri
     contains(engine.export_trace(), "\"kind\":\"PacketDelivered\"");
     rejects([&] { engine.advance_to(51999); });
     rejects([&] { engine.advance_to(std::numeric_limits<double>::quiet_NaN()); });
-    rejects([&] { engine.advance_to(60001); });
+    rejects([&] { engine.advance_to(24.0 * 3600 * 1000 + 1); });
     rejects([&] { engine.dispatch(64, "pick"); });
     rejects([&] { engine.move(1, std::numeric_limits<double>::infinity(), 0); });
     rejects([&] { engine.command("unknown"); });
@@ -86,6 +86,35 @@ std::string round_trip(const std::vector<std::uint8_t>& package, const std::stri
     }
 
     return engine.export_trace();
+}
+
+void movement(const std::vector<std::uint8_t>& package) {
+    using namespace std::chrono_literals;
+    auto plan = scenario();
+    plan.touch = 2;
+    plan.near = 5;
+    Engine engine(package, plan);
+    std::size_t reached = 0;
+    engine.start_objective_movement(1,
+                                    {.objectives = {{.position = {10, 0}, .dwell_seconds = {}, .transitions = {{.target = 1}}},
+                                                    {.position = {20, 0}}},
+                                     .speed = {1, 1}},
+                                    [&](std::size_t objective) { reached = objective; });
+    engine.power(3, false);
+    engine.advance_to(4000);
+    contains(engine.read_frame(), "\"objective\":1,\"travelling\":true,\"taken\":false");
+    contains(engine.read_frame(), "\"status\":\"Off\"");
+    require(!engine.console("status").find("TET STATUS ") && !engine.console("what").find("TET ERROR what:"),
+            "the root's console answers");
+    engine.take_over(1, true);
+    engine.move(1, 18, 0);
+    engine.power(3, true);
+    engine.advance_to(8000);
+    contains(engine.read_frame(), "\"x\":18,\"y\":0");
+    contains(engine.read_frame(), "\"taken\":true");
+    engine.take_over(1, false);
+    engine.advance_to(15000);
+    require(reached == 1 && engine.read_frame().find("\"status\":\"Off\"") == std::string::npos, "it arrives");
 }
 
 void full_root(const std::vector<std::uint8_t>& package) {
@@ -150,6 +179,7 @@ int main(int argc, char** argv) {
 
     require(whole.read_frame() == split.read_frame() && whole.export_trace() == split.export_trace(),
             "advanceTo chunk size must not change rendering, device state or network scheduling");
+    movement(package);
     require(round_trip(package, argc >= 3 ? argv[2] : "") == round_trip(package),
             "same seed and actions must produce identical Schwi trace");
     rejects([] { Engine::decode_hex("G0"); });

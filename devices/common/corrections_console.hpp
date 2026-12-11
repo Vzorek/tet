@@ -153,15 +153,14 @@ std::uint64_t conflicts(Node& node, bricks::tet::Words& in, std::uint64_t now, P
         const auto session = node.device().session_time(now);
         constexpr const char* severities[] = {"auto", "high", "low"};
 
-        order->conflicts([&](bricks::tet::DeviceId id, const shared::Entry& entry) {
+        order->list([&](bricks::tet::DeviceId id, const shared::Entry& entry, const std::vector<std::int32_t>& fixed) {
             // What its merge, once applied, would make of the values that would change.
             std::string fix;
-            const auto fixed = entry.open && entry.merges ? order->preview(id, entry.when) : std::vector<shared::Value>{};
             const auto now = order->values();
 
             for (std::size_t slot = 0; slot < fixed.size(); ++slot) {
-                if (fixed[slot].value != now[slot].value)
-                    fix += (fix.empty() ? "" : ",") + std::to_string(slot) + ":" + std::to_string(fixed[slot].value);
+                if (fixed[slot] != now[slot].value)
+                    fix += (fix.empty() ? "" : ",") + std::to_string(slot) + ":" + std::to_string(fixed[slot]);
             }
 
             if (fix.empty())

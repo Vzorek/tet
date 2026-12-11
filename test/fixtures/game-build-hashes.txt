@@ -96,21 +96,21 @@ full-ticks/adapter-charger-generic.js 7fe3891cdc1f4e04397e2c48a3a6228c3c57bdea82
 full-ticks/adapter-pack-generic.js b199b0a7e97d78ce0134b9de9c0eeccc822a52e1bb6d101c31ad0071f819bec4
 full-ticks/package.bin 394cf62f0c4635cc788b58762f1ad1938b986fe58a7d2e5c5a91c3dd8df001c4
 ghostbuster warning GAME1019 ts/games/ghostbuster/game.ts:120:32 Class artefact's JS callbacks (4) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
-ghostbuster warning GAME1019 ts/games/ghostbuster/game.ts:158:30 Class portal's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
+ghostbuster warning GAME1019 ts/games/ghostbuster/game.ts:159:30 Class portal's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 ghostbuster warning GAME1019 ts/games/ghostbuster/game.ts:87:28 Class pack's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
-ghostbuster/class-1.js c3e9475c751c329bf06734f2a47d52b40f2fdd6fc7eb02cfaf65c1657c5a8a33
+ghostbuster/class-1.js a656164fca02d6c565d63336b68b70042144daa67349734c49cdd0c447886ba0
 ghostbuster/class-2.js 11c8a1eb08f6f1e3f2ac7f9c7b3bb6c1a905f2d824b3ca0961b0a6700cc5017b
 ghostbuster/class-3.js a51525056586c4b9c512081c324835a5536df4e7e435cecfebbcdb7e596137a5
 ghostbuster/class-4.js a7c81cfdea8b6fc4b8663a89b0b36773b80041874c6bbca502a40a859d8d7264
 ghostbuster/class-5.js 2d8f0e7c6cd63bac9e9769810d11eb7247674cc744f0c6fcffe5350b61f70cae
-ghostbuster/class-6.js 3f33392e836ca4f717363c6fd930f6d29b0f79a393635927242e06b4ca3bfdce
+ghostbuster/class-6.js ac3a7921312f4357eb09c5f3dbbefcef3f2e80dcca2e8e960e3aaafc513a1711
 ghostbuster/adapter-artefact-generic.js accf367d7104987a64dab09e7cf16bcbf7d66527c20ae73408ba6c4af82cba5c
 ghostbuster/adapter-charger-generic.js 8ab8eb722985d6342d2f9876e48f232390002b1e4323cf7db6925c37569c8900
 ghostbuster/adapter-ghost-generic.js ef7da1437673482755b2d99269576ba2a1411cbff40ba4aa9f527584863dbceb
 ghostbuster/adapter-organizer-generic.js 1cc45bc0eb3aeed772e40b3e9c2b597f962f1fea0029276902ba70af5bb3add9
 ghostbuster/adapter-pack-generic.js 4e16eccabe57b1132d7c027cd87a95969f5882ba6cbc3684cf46ff17f0a99b2f
 ghostbuster/adapter-portal-generic.js 445cbef6ff77838411281ad41b095e9fa0de193e366e2758e40d07cf69dc53bb
-ghostbuster/package.bin e99efe6cb97c73df0062d4a291e2cae3d3206dc74b696f6c05739c8c0b909bbc
+ghostbuster/package.bin d370bc74e7c89c7998ac47203aff948af7b4074c23da19ee5c876b80d1af3b06
 lights-score-paused/class-1.js 4b5d1116fbceaaa8c552b1edbb91970d7f2c000b7edb6d02e4b4041440698eeb
 lights-score-paused/class-2.js 3f6e8b38bdd609d7bbffca2914502ddacf476812712f7fa5d88cbf72c7ee6327
 lights-score-paused/adapter-house-generic.js 63302677ef1e7885cb9a7ac420cbf8d494d1a57adc9f5576246d46aeb2706231

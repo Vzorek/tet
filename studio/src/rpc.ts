@@ -1,3 +1,11 @@
+/** A Worker, or an IsolatedWorker. */
+interface AnyWorker {
+  onmessage: ((event: MessageEvent) => any) | null;
+  onerror: ((event: ErrorEvent) => any) | null;
+  postMessage(data: unknown): void;
+  terminate(): void;
+}
+
 export class WorkerClient {
   private seq = 0;
   private stopped?: Error;
@@ -10,7 +18,7 @@ export class WorkerClient {
     }
   >();
   constructor(
-    private worker: Worker,
+    private worker: AnyWorker,
     private timeout = 120000,
   ) {
     worker.onmessage = ({ data }) => {

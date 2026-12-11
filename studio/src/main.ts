@@ -4,16 +4,22 @@ import { mountProjectLibrary } from "./projects-ui";
 import { mountScenarioEditor } from "./scenario-editor";
 import {
   normalizeDiagnostic,
+  type BuildDiagnostic,
   renderBuildDiagnostics,
   runtimeProblems,
 } from "./diagnostics";
 import { mountDeployment } from "./deployment";
 import "./deployment.css";
+import { playGame } from "./play";
 import { createWorkbench } from "./workbench";
 import { Simulator } from "../../schwi/web/src/core";
 import { mountVisualizer } from "../../schwi/web/src/visualizer";
 import { WorkerClient } from "./rpc";
-import { exampleProject, validateProject, type Project } from "./project";
+import { ghostbusterProject } from "./ghostbuster";
+import { validateProject, type Project } from "./project";
+import { scenarioMistakes } from "./scenario";
+import { IsolatedWorker } from "../simulator/isolated.js";
+import { buttonsOf, valuesOf } from "../simulator/game.js";
 import "./style.css";
 const el = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -30,10 +36,11 @@ const download = (name: string, data: BlobPart, type = "application/json") => {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
-let project: Project = exampleProject(),
+let project: Project = ghostbusterProject(),
   compiler: WorkerClient | undefined,
   simWorker: WorkerClient | undefined,
   packageBytes: Uint8Array | undefined,
+  fieldNames = "",
   builtSources = "",
   builtName = "studio-game",
   selected = 0,
@@ -96,13 +103,15 @@ const workbench = await createWorkbench(
 function sources() {
   return JSON.stringify(
     Object.fromEntries(
-      Object.entries(project.files).filter(([p]) => p !== "scenario.json"),
+      Object.entries(project.files).filter(
+        ([p]) => p !== "scenario.json" && p !== "players.ts",
+      ),
     ),
   );
 }
 function controls() {
   deployment?.update();
-  button("build").disabled = busy || switching;
+  for (const id of ["build", "play"]) button(id).disabled = busy || switching;
   button("show-projects").disabled = !!disk || busy || switching;
   button("example").disabled = !!disk || busy || switching;
   el<HTMLInputElement>("import-project").disabled = !!disk || busy || switching;
@@ -149,20 +158,17 @@ function makeSimulator() {
   let worker: WorkerClient | undefined;
   const instance = new Simulator<any, any, any>({
     async load(input) {
-      const next = new WorkerClient(
-        new Worker(new URL("./simulation.worker.ts", import.meta.url), {
-          type: "module",
-        }),
-        30000,
-      );
+      const [code, script, wasm] = await Promise.all([
+        text("simulator/trace.js"),
+        text("wasm/tet_simulator.js"),
+        bytes("wasm/tet_simulator.wasm"),
+      ]);
+      const next = new WorkerClient(new IsolatedWorker(code), 30000);
       try {
         const frame = await next.call("load", [
           input.hex,
           input.scenario,
-          new URL(
-            "wasm/tet_simulator.js",
-            new URL(import.meta.env.BASE_URL, location.href),
-          ).href,
+          { script, wasm },
         ]);
         worker?.dispose();
         worker = next;
@@ -272,7 +278,66 @@ el<HTMLSelectElement>("input-device").onchange = () => {
   selected = Number(el<HTMLSelectElement>("input-device").value);
   showDevice();
 };
-button("build").onclick = async () => {
+/** What the compiler needs, as its worker can load nothing (simulator/isolated.js). */
+let assets: Promise<CompilerAssets> | undefined;
+interface CompilerAssets {
+  script: string;
+  engine: string;
+  engineWasm: ArrayBuffer;
+  esbuildWasm: ArrayBuffer;
+  z3Script: string;
+  z3Wasm: ArrayBuffer;
+}
+async function get(name: string) {
+  const reply = await fetch(
+    new URL(name, new URL(import.meta.env.BASE_URL, location.href)),
+  );
+  if (!reply.ok) throw new Error(`Cannot load ${name}: ${reply.status}`);
+  return reply;
+}
+function text(name: string) {
+  return get(name).then((reply) => reply.text());
+}
+function bytes(name: string) {
+  return get(name).then((reply) => reply.arrayBuffer());
+}
+function compilerAssets() {
+  return (assets ??= Promise.all([
+    text("compiler/compiler.js"),
+    text("wasm/tet_simulator.js"),
+    bytes("wasm/tet_simulator.wasm"),
+    bytes("compiler/esbuild.wasm"),
+    text("compiler/z3-built.js"),
+    bytes("compiler/z3-built.wasm"),
+  ]).then(
+    ([script, engine, engineWasm, esbuildWasm, z3Script, z3Wasm]) => ({
+      script,
+      engine,
+      engineWasm,
+      esbuildWasm,
+      z3Script,
+      z3Wasm,
+    }),
+    (error) => {
+      assets = undefined;
+      throw error;
+    },
+  ));
+}
+async function showProblems(diagnostics: BuildDiagnostic[]) {
+  if (diagnostics.length)
+    el("diagnostics").textContent =
+      `${diagnostics.length} problem(s). Select one to open its source.`;
+  renderBuildDiagnostics(
+    el("build-problems"),
+    diagnostics,
+    project.files,
+    workbench.openFile,
+    (e) => status(String(e), true),
+  );
+  await workbench.setDiagnostics(diagnostics);
+}
+async function build() {
   if (busy) return;
   busy = true;
   controls();
@@ -285,34 +350,19 @@ button("build").onclick = async () => {
     const snapshot = structuredClone(project.files),
       source = sources();
     compiler?.dispose();
-    compiler = new WorkerClient(
-      new Worker(new URL("./compiler.worker.ts", import.meta.url), {
-        type: "module",
-      }),
-    );
-    const r = await compiler.call("build", [
-      snapshot,
-      new URL("compiler/", new URL(import.meta.env.BASE_URL, location.href))
-        .href,
-    ]);
+    const { script, ...assets } = await compilerAssets();
+    compiler = new WorkerClient(new IsolatedWorker(script));
+    const r = await compiler.call("build", [snapshot, assets]);
     const diagnostics = (r.diagnostics ?? []).map(normalizeDiagnostic);
-    el("diagnostics").textContent = diagnostics.length
-      ? `${diagnostics.length} build problem(s). Select a problem to open its source.`
-      : "Build and verification completed.";
-    renderBuildDiagnostics(
-      el("build-problems"),
-      diagnostics,
-      project.files,
-      workbench.openFile,
-      (e) => status(String(e), true),
-    );
-    await workbench.setDiagnostics(diagnostics);
+    el("diagnostics").textContent = "Build and verification completed.";
+    await showProblems(diagnostics);
     // Revalidate edits made while the compiler worker was running.
     project = await workbench.flush();
     if (r.packageBytes) {
       packageBytes = new Uint8Array(r.packageBytes);
       builtName = r.metadata?.name ?? "studio-game";
       builtSources = source;
+      fieldNames = r.names ?? "";
       scenarioEditor?.setClasses(
         (r.metadata?.classes ?? []).map((c: any) => c.name),
       );
@@ -332,7 +382,77 @@ button("build").onclick = async () => {
     busy = false;
     controls();
   }
-};
+}
+button("build").onclick = () => void build();
+/** Plays the project with its simulated players, building it first if it changed. */
+async function play() {
+  if (busy || switching) return;
+  status("");
+  el("diagnostics").textContent = "";
+  await showProblems([]);
+  project = await workbench.flush();
+  if (!packageBytes || builtSources !== sources()) await build();
+  if (!packageBytes || builtSources !== sources()) return;
+  try {
+    await scenarioEditor?.flush();
+    project = await workbench.flush();
+    const bytes = packageBytes,
+      values = valuesOf(fieldNames),
+      buttons = buttonsOf(project.files),
+      source = project.files["players.ts"];
+    const players = source
+      ? await compiler!.call("players", [
+          source,
+          {
+            values: [...new Set([...values.values()].flat())],
+            buttons: [
+              ...new Set(
+                Object.values(buttons).flatMap((b) => [...b.held, ...b.pressed]),
+              ),
+            ],
+          },
+        ])
+      : { diagnostics: [], code: "", lines: [] };
+    const mistakes = [
+      ...scenarioMistakes(project.files["scenario.json"], values),
+      ...players.diagnostics.map(normalizeDiagnostic),
+    ];
+    await showProblems(mistakes);
+    if (mistakes.some((item) => item.severity === "error")) {
+      status("The game cannot be played yet. See the problems.", true);
+      return;
+    }
+    const game = {
+      name: project.name,
+      hex: hexOf(bytes),
+      names:
+        "TETNAMES1 " +
+        hexOf(
+          new Uint8Array(
+            await crypto.subtle.digest("SHA-256", bytes.slice().buffer),
+          ),
+        ) +
+        "\n" +
+        fieldNames,
+      buttons,
+      scenario: JSON.parse(project.files["scenario.json"]),
+      players: players.code,
+      lines: players.lines,
+    };
+    const problem = await playGame(game);
+    if (problem) {
+      el("diagnostics").textContent = problem;
+      status(problem, true);
+    }
+  } catch (e) {
+    el("diagnostics").textContent = String(e);
+    status(String(e), true);
+  }
+}
+button("play").onclick = () => void play();
+function hexOf(bytes: Uint8Array) {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
 button("run").onclick = async () => {
   if (busy) return;
   busy = true;
@@ -429,16 +549,24 @@ el<HTMLInputElement>("import-project").onchange = async (e) => {
     el<HTMLInputElement>("import-project").value = "";
   }
 };
+// The example as it was, beside whatever else is open: as made before, or made anew.
 button("example").onclick = async () => {
-  if (confirm("Replace the current project with the example?")) {
-    packageBytes = undefined;
-    try {
-      if (storageBlocked)
-        await activateProject(await library.recover(exampleProject()));
-      else await install(exampleProject());
-    } catch (e) {
-      status(String(e), true);
+  try {
+    const example = ghostbusterProject();
+    if (storageBlocked) {
+      await activateProject(await library.recover(example));
+      return;
     }
+    const made = (await library.list()).find(
+      (p) => p.name === example.name && !p.archived,
+    );
+    if (made && made.id === projectId) return;
+    await flushAndSave();
+    await activateProject(
+      made ? await library.read(made.id) : await library.create(example),
+    );
+  } catch (e) {
+    status(String(e), true);
   }
 };
 async function flushAndSave() {
@@ -493,7 +621,7 @@ async function activateProject(record: StoredProject) {
     el<HTMLSelectElement>("input-device").replaceChildren();
     await workbench.setDiagnostics([]);
     el("build-problems").replaceChildren();
-    el("diagnostics").textContent = "Open the example, then Build game.";
+    el("diagnostics").textContent = "Press Run to play the game.";
     el("project-name").textContent = project.name;
     el("dirty").textContent = "Source changed";
     scenarioEditor?.setClasses([]);

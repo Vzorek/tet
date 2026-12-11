@@ -1,3 +1,4 @@
+import { openStarter } from "./starter.mjs";
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -11,6 +12,7 @@ async function change(input,value){await input.fill(value);await input.press('Ta
 try{
  await page.goto(process.env.STUDIO_URL||'http://127.0.0.1:5187');
  await page.locator('#files').getByRole('treeitem',{name:'game.ts',exact:true}).waitFor();
+ await openStarter(page);
  await page.locator('#scenario-panel summary').click();
  const initial=await scenario();
  await panel.getByRole('button',{name:'Add device',exact:true}).click();await saved();

@@ -553,7 +553,8 @@ std::string conflicts(RootConsole& console) {
     std::string out;
     std::size_t open = 0;
     for (const auto& words : listed(lines, "CONFLICT")) {
-        if (words.size() != 12 || words[0].size() != 12)
+        // One from before conflicts told of their fix has a word less.
+        if (words.size() < 11 || words.size() > 12 || words[0].size() != 12)
             throw malformed;
 
         out += std::string(out.empty() ? "" : ",") + "{\"device\":" + quote(hex(number(words[0], 16), 12));
@@ -565,7 +566,7 @@ std::string conflicts(RootConsole& console) {
                ",\"bound\":" + std::to_string(shared_number(words[7])) +
                ",\"severity\":" + one_of(words[8], {"auto", "high", "low"}) +
                ",\"merge\":" + (one_of(words[9], {"merge", "none"}) == "\"merge\"" ? "true" : "false") +
-               ",\"state\":" + one_of(words[10], {"open", "merged", "unneeded"}) + ",\"fix\":" + fix(words[11]) + "}";
+               ",\"state\":" + one_of(words[10], {"open", "merged", "unneeded"}) + ",\"fix\":" + fix(words.size() > 11 ? words[11] : "-") + "}";
         open += words[10] == "open";
     }
 
@@ -878,47 +879,15 @@ std::string live(RootConsole& root, std::uint64_t since, std::chrono::millisecon
  * guest, from the package index. Field names are not in the package: the page reads them from the workspace's names
  * table for this game id (docs/live-view.md#where-the-names-come-from).
  */
-/**
- * The codes of a class's params, as JSON. The root's `fields` does not tell them from state, but the code tet builds does:
- * a field's definition is twelve numbers, the seventh its code and the ninth 1 for a param (`definition` in
- * tet/ts/analysis/runtime-game.ts). Code of any other shape has none.
- */
-std::string param_codes(std::string_view logic) {
-    constexpr std::string_view call = ".field([";
-    std::string out;
-
-    for (auto at = logic.find(call); at != std::string_view::npos; at = logic.find(call, at)) {
-        at += call.size();
-        const auto end = logic.find("])", at);
-
-        if (end == std::string_view::npos)
-            break;
-
-        const auto words = split(std::string(logic.substr(at, end - at)), ',');
-
-        if (words.size() != 12 || words[8] != "1" || words[6].empty() || words[6].size() > 10 ||
-            words[6].find_first_not_of("0123456789") != std::string::npos)
-            continue;
-
-        out += (out.empty() ? "" : ",") + std::string(words[6]);
-    }
-
-    return "[" + out + "]";
-}
-
 std::string labels(RootConsole& console, const Status& observed) {
     const auto session = tet::decode_session(read_object(console, number(observed.session, 16)));
     const auto bytes = read_object(console, session.game);
     const auto index = tet::decode_package_index(bytes);
     std::string out = "{\"game\":" + quote(hex(session.game)) + ",\"name\":" + quote(index.name) +
                       ",\"revision\":" + std::to_string(index.revision) + ",\"classes\":[";
-    for (std::size_t i = 0; i < index.classes.size(); ++i) {
-        const auto code = index.logic_range(i);
-        const auto logic = std::span(bytes).subspan(code.offset, code.size);
+    for (std::size_t i = 0; i < index.classes.size(); ++i)
         out += (i ? "," : "") + std::string("{\"name\":") + quote(index.classes[i].name) +
-               ",\"guest\":" + (index.classes[i].guest ? "true" : "false") + ",\"params\":" +
-               param_codes({reinterpret_cast<const char*>(logic.data()), logic.size()}) + "}";
-    }
+               ",\"guest\":" + (index.classes[i].guest ? "true" : "false") + "}";
 
     return out + "]}";
 }

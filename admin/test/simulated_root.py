@@ -319,8 +319,10 @@ class Root:
         if words:
             found = [c for c in self.conflicts if f"{c['device']:012x} {c['time']}" == ' '.join(words[1:])]
             if not found or (words[0] == 'apply' and not (found[0]['merge'] and found[0]['state'] == 'open')): return ['TET ERROR conflicts: there is no such conflict to decide']
-            if words[0] == 'apply': found[0]['state'] = 'merged'
-            else: self.conflicts.remove(found[0])
+            # Two of one moment are decided as one.
+            for c in found:
+                if words[0] == 'apply': c['state'] = 'merged'
+                else: self.conflicts.remove(c)
             self.seq += 1
         else:
             for c in self.conflicts:

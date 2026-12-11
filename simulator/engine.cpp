@@ -3,22 +3,24 @@
 #include "bricks/tet/bayou/root_services.hpp"
 #include "bricks/schwi/visualization.hpp"
 #include "support/recording_hardware.hpp"
+#include "support/root_console.hpp"
 #include "support/schwi_common.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cctype>
+#include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <iomanip>
-#include <set>
+#include <map>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 
 namespace bricks::tet::simulator {
 namespace {
 using namespace std::chrono_literals;
-namespace schwi = bricks::schwi;
 using Node = tet::test::Node;
 using Router = tet::test::Router;
 using Transport = tet::test::SchwiTransport;
@@ -93,45 +95,86 @@ struct Act {
     std::function<void(schwi::Context&)> run;
 };
 
+/// Signal strength as a radio reports it: whole dBm.
+std::optional<std::int8_t> dbm(double rssi) {
+    if (std::isnan(rssi))
+        return std::nullopt;
+
+    return static_cast<std::int8_t>(std::clamp(std::lround(rssi), -128l, 127l));
+}
+
 struct Resident {
+    /// What is lost when the device is switched off; its flash stays.
+    struct Powered {
+        Router router;
+        std::unique_ptr<Node> node;
+    };
+
     DeviceConfig config;
+    std::size_t index;
+    std::filesystem::path archive;
+    std::optional<schwi::MovementHandle> movement;
+    std::function<void(std::size_t)> on_objective_reached;
     std::uint64_t now = 0;
-    esp_partition_t journal{32 * 4096}, first{32 * 4096}, second{32 * 4096};
+    std::uint64_t booted = 0;
+    // As on a device: a 576 KiB journal (tet/docs/runtime.md#journal).
+    esp_partition_t journal{144 * 4096}, first{32 * 4096}, second{32 * 4096};
     std::mt19937_64 random;
     Transport transport;
-    Router router;
-    std::unique_ptr<Node> node;
+    std::unique_ptr<Powered> powered;
     std::size_t frames = 0;
 
-    Resident(DeviceConfig device, std::size_t index, std::uint32_t seed, std::filesystem::path archive,
-             const std::vector<std::uint64_t>& macs)
-        : config(std::move(device)), random((std::uint64_t{seed} << 32) + index),
-          transport(Address{static_cast<std::uint8_t>(index + 1)}),
-          router(transport, Router::Config{.ttl = tet::fixed_flood_ttl}) {
+    Resident(DeviceConfig device, std::size_t index, std::uint32_t seed, std::filesystem::path archive)
+        : config(std::move(device)), index(index), archive(std::move(archive)), random((std::uint64_t{seed} << 32) + index),
+          transport(Address{static_cast<std::uint8_t>(index + 1)}) {}
+
+    Node* node() const {
+        return powered ? powered->node.get() : nullptr;
+    }
+
+    /// The device's own clock.
+    std::uint64_t local() const {
+        return now - booted;
+    }
+
+    /// `mac_of` gives a device's MAC by its index.
+    void switch_on(std::function<std::uint64_t(std::size_t)> mac_of) {
+        booted = now;
         Node::RootServices services;
+
         if (index == 0)
             services =
-                bayou::file_root_services(std::move(archive), {.class_arena_bytes = bayou::SessionGame::arena_bytes,
-                                                               .total_arena_bytes = (PackageIndex::max_classes + 1) *
-                                                                                    bayou::SessionGame::arena_bytes});
+                bayou::file_root_services(archive, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
+                                                    .total_arena_bytes = (PackageIndex::max_classes + 1) *
+                                                                         bayou::SessionGame::arena_bytes});
 
-        node = std::make_unique<Node>(
+        powered.reset(new Powered{.router = Router(transport, Router::Config{.ttl = tet::fixed_flood_ttl}), .node = {}});
+        powered->node = std::make_unique<Node>(
             Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, config.mac,
-            config.device_type, config.class_name, Router::max_payload_size, index == 0, [this] { return random(); }, RootType::Full,
-            std::move(services));
-        node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
+            config.device_type, config.class_name, Router::max_payload_size, index == 0,
+            [this] { return random(); }, RootType::Full, std::move(services));
+        auto& node = *powered->node;
+
+        node.send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             ++frames;
-            router.send(packet(bytes), ttl);
+            powered->router.send(packet(bytes), ttl);
         };
-        node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
+        node.send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
             ++frames;
-            router.send(packet(bytes), 0);
+            powered->router.send(packet(bytes), 0);
         };
-        transport.register_callback([this](Packet received) { router.handle_packet(std::move(received)); });
-        router.register_callback([this, macs](Packet received) {
-            if (received.source.value > 0 && received.source.value <= macs.size())
-                node->receive(macs[received.source.value - 1], received.payload, now);
+        transport.register_callback([this](Packet received) {
+            if (powered)
+                powered->router.handle_packet(std::move(received));
         });
+        powered->router.register_callback([this, mac_of = std::move(mac_of)](Packet received) {
+            if (received.source.value > 0)
+                powered->node->receive(mac_of(received.source.value - 1), received.payload, local(), received.rssi);
+        });
+    }
+
+    void switch_off() {
+        powered.reset();
     }
 
     static Packet packet(const std::vector<std::uint8_t>& bytes) {
@@ -143,6 +186,19 @@ struct Resident {
         transport.bind(context);
     }
 };
+
+/// A state's fields and own LVar components as JSON: `[[code,value],...]`, in `Game::value` order.
+std::string fields_json(const bayou::SessionGame& game, const bayou::SessionGame::State& state) {
+    std::string out = "[";
+
+    for (std::size_t i = 0; i < game.field_count() + game.component_count(); ++i) {
+        const auto code = i < game.field_count() ? game.field(i).code : game.component(i - game.field_count()).code;
+        out += (i ? ",[" : "[") + std::to_string(code) + "," + std::to_string(game.value(state, i)) + "]";
+    }
+
+    return out + "]";
+}
+
 struct State {
     std::unique_ptr<Resident> resident;
 };
@@ -151,90 +207,74 @@ schwi::Config radio_config(const Scenario& scenario) {
     if (!std::isfinite(scenario.range) || scenario.range <= 0 || scenario.range > 1'000'000)
         throw std::invalid_argument("range must be in (0,1000000]");
 
+    if (scenario.near != 0 && !(scenario.touch > 0 && scenario.touch < scenario.near && scenario.near < 1'000'000))
+        throw std::invalid_argument("near must be more than touch, and touch more than 0");
+
     if (scenario.delivery_delay_ms > 1000)
         throw std::invalid_argument("deliveryDelayMs must be at most 1000");
 
-    return {.radio = {.rssi_from_distance = [](double distance) { return -30.0 - distance; },
-                      .reachability_threshold = -30.0 - scenario.range,
+    // -90 dBm where reach ends, so that a game's `near` (-70 dBm) is two thirds of it.
+    auto rssi = [range = scenario.range](double distance) { return -30.0 - 60.0 * distance / range; };
+
+    // Tet's thresholds at the given distances, and beyond them never out of reach.
+    const auto placed = [touch = scenario.touch, near = scenario.near](double distance) {
+        return distance <= touch  ? std::lerp(-30.0, -50.0, distance / touch)
+               : distance <= near ? std::lerp(-50.0, -70.0, (distance - touch) / (near - touch))
+                                  : std::lerp(-70.0, -85.0, std::min(1.0, (distance - near) / near));
+    };
+
+    return {.radio = {.rssi_from_distance = scenario.near > 0 ? std::function<double(double)>(placed) : rssi,
+                      .reachability_threshold = -90.0,
                       .delivery_delay = std::chrono::milliseconds{scenario.delivery_delay_ms}},
-            .seed = scenario.seed};
+            .seed = scenario.seed,
+            .record = scenario.record ? schwi::Config::Record::Ram : schwi::Config::Record::Off};
 }
 } // namespace
 
 struct Engine::Impl {
+    using TypeHandle = decltype(std::declval<schwi::Simulation&>().add_device_class(
+        std::declval<std::function<State()>>(),
+        schwi::on<Act>(std::declval<std::function<void(schwi::Context&, State&, const Act&)>>()),
+        schwi::on<schwi::PacketReceived>(
+            std::declval<std::function<void(schwi::Context&, State&, const schwi::PacketReceived&)>>()),
+        schwi::on<schwi::ObjectiveReached>(
+            std::declval<std::function<void(schwi::Context&, State&, const schwi::ObjectiveReached&)>>())));
+
+    static constexpr std::size_t max_devices = 64;
+    /// The longest a game is simulated: a day.
+    static constexpr std::uint64_t max_ms = 24 * 3600 * 1000;
+
+    std::vector<std::uint8_t> package;
     Scenario scenario;
+    PackageIndex index;
     schwi::Simulation sim;
     ArchiveDirectory archive;
     std::vector<schwi::TypedDeviceHandle<State>> devices;
+    std::vector<std::uint64_t> macs;
+    tet::test::RootConsole console{[this](auto run) { act(0, std::move(run)); }};
     std::uint64_t setup = 0;
     std::uint64_t now = 0;
     std::uint64_t next_poll = 0;
+    std::unique_ptr<Resident> added; ///< The device being added, for the type's factory.
+    TypeHandle type;
 
-    Impl(std::vector<std::uint8_t> package, Scenario config)
-        : scenario(std::move(config)), sim(radio_config(scenario)) {
-        if (scenario.devices.empty() || scenario.devices.size() > 64)
+    Impl(std::vector<std::uint8_t> bytes, Scenario config)
+        : package(std::move(bytes)), scenario(std::move(config)), index(decode_package_index(package)),
+          sim(radio_config(scenario)), type(device_type()) {
+        if (scenario.devices.empty() || scenario.devices.size() > max_devices)
             throw std::invalid_argument("a scenario needs 1 to 64 devices");
 
         if (scenario.poll_ms < 10 || scenario.poll_ms > 1000)
             throw std::invalid_argument("pollMs must be between 10 and 1000");
 
-        const auto index = decode_package_index(package);
-        std::set<std::uint64_t> unique;
-        std::vector<std::uint64_t> macs;
-        Setup plan{.name = "Browser simulation", .revision = 1, .game = index.name};
-        for (std::size_t i = 0; i < scenario.devices.size(); ++i) {
-            auto& device = scenario.devices[i];
-            coordinate(device.x);
-            coordinate(device.y);
-            if (!device.mac)
-                device.mac = 0x020000000000ULL + i;
-
-            if (device.mac > 0xffffffffffffULL || !unique.insert(device.mac).second)
-                throw std::invalid_argument("device MACs must be unique 48-bit values");
-
-            if (device.name.empty())
-                device.name = i == 0 ? "Root" : "Device " + std::to_string(i);
-
-            macs.push_back(device.mac);
-            // A device declares its class itself (`DeviceConfig::class_name`, given to its node); its row holds its
-            // values.
-            Setup::Row entry{.match = Setup::Row::mac_match, .id = device.mac};
-            for (const auto& [name, value] : device.values) {
-                const auto key = std::find_if(index.keys.begin(), index.keys.end(),
-                                              [&](const auto& key) { return key.name == name; });
-                if (key == index.keys.end())
-                    throw std::invalid_argument("unknown setup key: " + name);
-
-                entry.values.push_back({.key = key->key, .value = value});
-            }
-
-            if (!entry.values.empty())
-                plan.rows.push_back(std::move(entry));
-        }
-
-        const auto type = sim.add_device_class(
-            [this, macs, i = std::size_t{0}]() mutable {
-                const auto n = i++;
-                return State{std::make_unique<Resident>(scenario.devices[n], n, scenario.seed, archive.path, macs)};
-            },
-            schwi::on<Act>([](schwi::Context& ctx, State& state, const Act& act) {
-                state.resident->bind(ctx);
-                act.run(ctx);
-            }),
-            schwi::on<schwi::PacketReceived>(
-                [](schwi::Context& ctx, State& state, const schwi::PacketReceived& packet) {
-                    state.resident->bind(ctx);
-                    state.resident->transport.handle_radio_receive(packet.payload);
-                }));
-        for (std::size_t i = 0; i < scenario.devices.size(); ++i) {
-            devices.push_back(sim.add_device(type));
-            sim.set_position(devices.back(), {.x = scenario.devices[i].x, .y = scenario.devices[i].y});
-            resident(i).node->library().put(package);
-        }
-
-        setup = resident(0).node->library().put(encode(plan));
-        act(0, [&] { resident(0).node->create_session(setup, now); });
         next_poll = scenario.poll_ms;
+
+        for (const auto& device : scenario.devices)
+            add_device(device);
+
+        if (scenario.session)
+            create_session();
+
         schedule_poll();
         tick();
     }
@@ -242,7 +282,97 @@ struct Engine::Impl {
     ~Impl() {
         // Close full-root history files before removing their private transient directory.
         for (std::size_t i = 0; i < devices.size(); ++i)
-            resident(i).node.reset();
+            resident(i).switch_off();
+    }
+
+    TypeHandle device_type() {
+        return sim.add_device_class(
+            std::function<State()>([this] { return State{std::move(added)}; }),
+            schwi::on<Act>(std::function<void(schwi::Context&, State&, const Act&)>(
+                [](schwi::Context& ctx, State& state, const Act& act) {
+                    state.resident->bind(ctx);
+                    act.run(ctx);
+                })),
+            schwi::on<schwi::PacketReceived>(
+                std::function<void(schwi::Context&, State&, const schwi::PacketReceived&)>(
+                    [](schwi::Context& ctx, State& state, const schwi::PacketReceived& packet) {
+                        state.resident->bind(ctx);
+
+                        if (state.resident->powered)
+                            state.resident->transport.handle_radio_receive(packet.payload, dbm(packet.rssi));
+                    })),
+            schwi::on<schwi::ObjectiveReached>(
+                std::function<void(schwi::Context&, State&, const schwi::ObjectiveReached&)>(
+                    [](schwi::Context&, State& state, const schwi::ObjectiveReached& reached) {
+                        if (const auto& called = state.resident->on_objective_reached)
+                            called(reached.objective);
+                    })));
+    }
+
+    std::size_t add_device(DeviceConfig device) {
+        const auto i = devices.size();
+        coordinate(device.x);
+        coordinate(device.y);
+
+        if (i == max_devices)
+            throw std::invalid_argument("a scenario needs 1 to 64 devices");
+
+        if (!device.mac)
+            device.mac = 0x020000000000ULL + i;
+
+        if (device.mac > 0xffffffffffffULL || std::ranges::find(macs, device.mac) != macs.end())
+            throw std::invalid_argument("device MACs must be unique 48-bit values");
+
+        if (device.name.empty())
+            device.name = i == 0 ? "Root" : "Device " + std::to_string(i);
+
+        added = std::make_unique<Resident>(device, i, scenario.seed, archive.path);
+        macs.push_back(device.mac);
+        devices.push_back(sim.add_device(type));
+        sim.set_position(devices.back(), {.x = device.x, .y = device.y});
+        auto& resident = this->resident(i);
+        resident.now = now;
+
+        // Every device has the game from the start: its transfer over the radio is not simulated.
+        resident.switch_on([this](std::size_t from) { return macs.at(from); });
+        resident.node()->library().put(package);
+
+        if (!device.on)
+            resident.switch_off();
+
+        return i;
+    }
+
+    Setup::Value value(const std::string& name, std::uint32_t value) const {
+        const auto key = std::ranges::find(index.keys, name, [](const auto& key) { return key.name; });
+
+        if (key == index.keys.end())
+            throw std::invalid_argument("unknown setup key: " + name);
+
+        return {.key = key->key, .value = value};
+    }
+
+    void create_session() {
+        Setup plan{.name = "Browser simulation", .revision = 1, .game = index.name};
+
+        for (const auto& [name, number] : scenario.values)
+            plan.info.push_back(value(name, number));
+
+        // A device declares its class itself (`DeviceConfig::class_name`, given to its node); its row holds its values.
+        for (std::size_t i = 0; i < devices.size(); ++i) {
+            const auto& device = resident(i).config;
+            Setup::Row entry{.match = Setup::Row::mac_match, .id = device.mac};
+
+            for (const auto& [name, number] : device.values)
+                entry.values.push_back(value(name, number));
+
+            if (!entry.values.empty())
+                plan.rows.push_back(std::move(entry));
+        }
+
+        setup = node(0).library().put(encode(plan));
+        act(0, [&](Node& root, std::uint64_t local) { root.create_session(setup, local); });
+        tick();
     }
 
     Resident& resident(std::size_t i) {
@@ -256,22 +386,42 @@ struct Engine::Impl {
         return const_cast<Impl*>(this)->resident(i);
     }
 
-    void act(std::size_t i, std::function<void()> run) {
-        resident(i);
-        sim.at(std::chrono::milliseconds{now}, devices[i], Act{[run = std::move(run)](auto&) { run(); }});
+    Node& node(std::size_t i) {
+        auto* node = resident(i).node();
+
+        if (!node)
+            throw std::runtime_error(resident(i).config.name + " is switched off");
+
+        return *node;
+    }
+
+    void act(std::size_t i, std::function<void(Node&, std::uint64_t local)> run) {
+        node(i);
+        sim.at(std::chrono::milliseconds{now}, devices[i],
+               Act{[this, i, run = std::move(run)](auto&) { run(node(i), resident(i).local()); }});
         sim.run_until(schwi::Simulation::TimePoint{std::chrono::milliseconds{now}});
     }
 
     void schedule_poll() {
         // Queue one group ahead, so external advanceTo chunk sizes cannot change trace IDs.
         for (std::size_t i = 0; i < devices.size(); ++i)
-            sim.at(std::chrono::milliseconds{next_poll}, devices[i],
-                   Act{[this, i](auto&) { resident(i).node->poll(next_poll); }});
+            sim.at(std::chrono::milliseconds{next_poll}, devices[i], Act{[this, i](auto&) {
+                       auto& device = resident(i);
+
+                       if (auto* node = device.node())
+                           node->poll(device.local());
+                   }});
     }
 
+    /// Each device's render tick. A tick without any change is what hardware does most, and costs little.
     void tick() {
-        for (std::size_t i = 0; i < devices.size(); ++i)
-            resident(i).node->tick(now);
+        for (std::size_t i = 0; i < devices.size(); ++i) {
+            auto& device = resident(i);
+            device.now = now;
+
+            if (auto* node = device.node())
+                node->tick(device.local());
+        }
     }
 };
 
@@ -281,8 +431,8 @@ Engine::~Engine() = default;
 
 void Engine::advance_to(double ms) {
     auto& engine = *m_impl;
-    if (!std::isfinite(ms) || ms < engine.now || ms > 60'000 || std::floor(ms) != ms)
-        throw std::invalid_argument("advanceTo needs integer milliseconds between the current time and 60000");
+    if (!std::isfinite(ms) || ms < engine.now || ms > Impl::max_ms || std::floor(ms) != ms)
+        throw std::invalid_argument("advanceTo needs integer milliseconds between the current time and a day");
     const auto target = static_cast<std::uint64_t>(ms);
     while (engine.next_poll <= target) {
         engine.now = engine.next_poll;
@@ -296,41 +446,82 @@ void Engine::advance_to(double ms) {
     engine.now = target;
 }
 
+void Engine::power(std::size_t device, bool on) {
+    auto& engine = *m_impl;
+    auto& resident = engine.resident(device);
+
+    if (on == static_cast<bool>(resident.powered))
+        return;
+
+    resident.now = engine.now;
+
+    if (on) {
+        resident.switch_on([&engine](std::size_t from) { return engine.macs.at(from); });
+    } else {
+        resident.switch_off();
+
+        if (resident.movement)
+            resident.movement->pause();
+    }
+}
+
 bool Engine::dispatch(std::size_t device, const std::string& input) {
     if (input.empty() || input.size() > 256)
         throw std::invalid_argument("input names need 1 to 256 bytes");
 
     bool accepted = false;
-    m_impl->act(device, [&] { accepted = m_impl->resident(device).node->input(input, m_impl->now); });
+    m_impl->act(device, [&](Node& node, std::uint64_t local) { accepted = node.input(input, local); });
     m_impl->tick();
     return accepted;
+}
+
+void Engine::reading(std::size_t device, const std::string& name, std::int32_t value) {
+    m_impl->node(device).hardware().set(name, value);
 }
 
 void Engine::move(std::size_t device, double x, double y) {
     coordinate(x);
     coordinate(y);
-    auto& resident = m_impl->resident(device);
     m_impl->sim.set_position(m_impl->devices[device], {.x = x, .y = y});
-    resident.config.x = x;
-    resident.config.y = y;
+}
+
+void Engine::start_objective_movement(std::size_t device, schwi::ObjectiveMovement movement,
+                                      std::function<void(std::size_t objective)> on_objective_reached) {
+    auto& engine = *m_impl;
+    auto& resident = engine.resident(device);
+
+    if (resident.movement)
+        resident.movement->stop();
+
+    resident.on_objective_reached = std::move(on_objective_reached);
+    resident.movement = schwi::start_objective_movement(engine.sim, engine.devices[device], std::move(movement),
+                                                        std::chrono::milliseconds{Impl::max_ms - engine.now + 1});
+}
+
+void Engine::take_over(std::size_t device, bool taken) {
+    if (auto& movement = m_impl->resident(device).movement)
+        taken ? movement->pause() : movement->resume();
 }
 
 void Engine::command(const std::string& name) {
     if (name != "create" && name != "start" && name != "pause")
         throw std::invalid_argument("command must be create, start or pause");
 
-    m_impl->act(0, [&] {
-        auto& root = *m_impl->resident(0).node;
+    m_impl->act(0, [&](Node& root, std::uint64_t local) {
         if (name == "create")
-            root.create_session(m_impl->setup, m_impl->now);
+            root.create_session(m_impl->setup, local);
 
         if (name == "start")
-            root.start(m_impl->now);
+            root.start(local);
 
         if (name == "pause")
-            root.pause(m_impl->now);
+            root.pause(local);
     });
     m_impl->tick();
+}
+
+std::string Engine::console(const std::string& line) {
+    return m_impl->console.answer(m_impl->node(0), m_impl->macs[0], m_impl->resident(0).local(), line);
 }
 
 std::string Engine::read_frame() const {
@@ -342,18 +533,37 @@ std::string Engine::read_frame() const {
             out << ',';
 
         const auto& resident = engine.resident(i);
-        auto& node = *resident.node;
-        const auto& hardware = node.hardware();
+        const auto at = engine.sim.position(engine.devices[i]);
         out << "{\"index\":" << i << ",\"mac\":" << quote(mac_string(resident.config.mac))
             << ",\"name\":" << quote(resident.config.name) << ",\"className\":" << quote(resident.config.class_name)
-            << ",\"x\":" << resident.config.x << ",\"y\":" << resident.config.y
-            << ",\"status\":" << quote(status_name(node.status())) << ",\"problem\":" << quote(node.problem())
+            << ",\"deviceType\":" << quote(resident.config.device_type) << ",\"x\":" << at.x << ",\"y\":" << at.y
+            << ",\"on\":" << (resident.powered ? "true" : "false");
+
+        if (resident.movement) {
+            const auto& status = resident.movement->status();
+            out << ",\"objective\":" << status.objective << ",\"travelling\":" << (status.travelling ? "true" : "false")
+                << ",\"taken\":" << (status.paused ? "true" : "false");
+        }
+
+        auto* const powered = resident.node();
+
+        if (!powered) {
+            out << ",\"status\":\"Off\",\"problem\":\"\",\"active\":false,\"error\":null,\"shown\":null,\"renders\":0,"
+                   "\"inputsAccepted\":0,\"framesSent\":"
+                << resident.frames << ",\"state\":[],\"fields\":[],\"classIndex\":null}";
+            continue;
+        }
+
+        auto& node = *powered;
+        const auto& hardware = node.hardware();
+        out << ",\"status\":" << quote(status_name(node.status())) << ",\"problem\":" << quote(node.problem())
             << ",\"active\":" << (node.device().active() ? "true" : "false")
             << ",\"error\":" << (node.error() ? quote(std::string(tet::name(*node.error()))) : "null")
             << ",\"shown\":" << (hardware._shown ? quote(*hardware._shown) : "null")
             << ",\"renders\":" << hardware._renders << ",\"inputsAccepted\":" << node._events
             << ",\"framesSent\":" << resident.frames;
         const bayou::SessionGame::State* state = nullptr;
+        std::string fields = "[]", class_index = "null";
         if (const auto* partial = node.partial()) {
             if (const auto* root = partial->root()) {
                 state = &root->state();
@@ -362,18 +572,27 @@ std::string Engine::read_frame() const {
                 state = &local->state();
                 out << ",\"timelineEvents\":" << local->timeline_events();
             }
+
+            if (state && partial->game()) {
+                fields = fields_json(*partial->game(), *state);
+                class_index = std::to_string(partial->class_index());
+            }
         } else {
             // A history's owner is the device's position among the register's members, plus two; the root is 1.
-            const auto owner = i == 0 ? 1u : tet::test::owner_of(engine.resident(0).node->device().state(), resident.config.mac);
-            if (const auto* history = node.owner(owner); history && history->valid())
+            auto* control = engine.resident(0).node();
+            const auto owner = i == 0      ? 1u
+                               : control ? tet::test::owner_of(control->device().state(), resident.config.mac)
+                                         : 0u;
+
+            if (const auto* history = owner ? node.owner(owner) : nullptr; history && history->valid())
                 state = &history->last_view();
 
             if (const auto* full = node.full(); full && full->root())
                 state = &full->root()->state();
         }
 
-        out << ",\"state\":[";
-        if (state)
+        out << ",\"fields\":" << fields << ",\"classIndex\":" << class_index << ",\"state\":[";
+        if (state && engine.scenario.record)
             for (std::size_t word = 0; word < state->size(); ++word) {
                 if (word)
                     out << ',';

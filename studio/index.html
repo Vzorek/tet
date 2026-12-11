@@ -2,6 +2,8 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!-- A project's comments, which the editor shows, may name images: none from elsewhere. -->
+    <meta http-equiv="Content-Security-Policy" content="img-src 'self' data: blob:" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>TET Studio</title>
   </head>
@@ -10,8 +12,8 @@
       <a class="brand" href="./">TET <strong>Studio</strong></a
       ><span id="project-name"></span
       ><button id="show-projects">Projects</button
+      ><button id="play" title="Plays the game with simulated players">▶ Run</button
       ><button id="build">Build game</button
-      ><button id="run" disabled>Run simulation</button
       ><button id="export-package" disabled>Export package</button>
     </header>
     <main>
@@ -25,7 +27,7 @@
               type="file"
               accept=".json,application/json"
               hidden /></label
-          ><button id="example">Restore example</button>
+          ><button id="example">Open the example</button>
           <p id="storage-status" role="status"></p>
         </div>
       </aside>
@@ -37,19 +39,21 @@
         <section class="diagnostics">
           <h2>Build &amp; verification</h2>
           <pre id="diagnostics" role="status">
-Open the example, then Build game.</pre
+Press Run to play the game.</pre
           >
           <div id="build-problems" aria-label="Build problems"></div>
         </section>
       </section>
       <section class="simulation">
-        <div id="simulator"></div>
         <details id="scenario-panel" class="studio-controls">
           <summary>Scenario editor</summary>
           <div id="scenario-editor"></div>
         </details>
-        <details id="simulation-controls" class="studio-controls">
-          <summary>Simulation controls</summary>
+        <details id="trace-panel" class="studio-controls">
+          <summary>Record a trace</summary>
+          <button id="run" disabled>Load the built game</button>
+        <div id="simulator"></div>
+        <section id="simulation-controls">
           <h2>Device input</h2>
           <label>Device<select id="input-device"></select></label
           ><label>Event<input id="input-event" value="claim" /></label
@@ -61,18 +65,19 @@ Open the example, then Build game.</pre
             Use <code>scenario.json</code> to assign classes, setup values and
             movement. Drag devices in Edit positions to record movements.
           </p>
-        </details>
-        <details id="deployment-panel" class="studio-controls">
-          <summary>Deploy &amp; monitor devices</summary>
-          <div id="deployment"></div>
-        </details>
+        </section>
         <section class="inspect">
           <h2>Device output</h2>
           <div id="runtime-problems" aria-label="Runtime problems"></div>
           <pre id="device-output">Select a device on the map.</pre>
         </section>
+        </details>
+        <details id="deployment-panel" class="studio-controls">
+          <summary>Deploy &amp; monitor devices</summary>
+          <div id="deployment"></div>
+        </details>
         <p id="status" role="status">
-          Simulation runs locally in your browser.
+          
         </p>
       </section>
     </main>

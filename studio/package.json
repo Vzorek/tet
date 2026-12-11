@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "predev": "node scripts/copy-assets.mjs",
     "dev": "vite --host 127.0.0.1",
     "check": "tsc --noEmit",
     "build": "vite build",
@@ -12,6 +13,7 @@
     "build:wasm": "node scripts/build-wasm.mjs",
     "prebuild": "node scripts/copy-assets.mjs",
     "test:browser": "node test/browser.mjs",
+    "test:simulator": "node scripts/test-simulator.mjs",
     "test:explorer": "node test/explorer.mjs",
     "build:deployment": "node scripts/build-deployment.mjs",
     "test:projects": "node test/project-library.mjs && node test/projects-browser.mjs",

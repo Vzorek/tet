@@ -41,6 +41,7 @@ import TsWorker from "@codingame/monaco-vscode-standalone-typescript-language-fe
 import JsonWorker from "@codingame/monaco-vscode-standalone-json-language-features/worker?worker";
 import TextmateWorker from "@codingame/monaco-vscode-textmate-service-override/worker?worker";
 import authoring from "../../tet/ts/games/authoring.d.ts?raw";
+import schwi from "../simulator/schwi.d.ts?raw";
 import verification from "../../tet/ts/verification/model.ts?raw";
 import type { BuildDiagnostic } from "./diagnostics";
 import { validateProject, type Project } from "./project";
@@ -183,6 +184,10 @@ export async function createWorkbench(
   tsLanguage.typescriptDefaults.addExtraLib(
     authoring,
     "file:///project/authoring.d.ts",
+  );
+  tsLanguage.typescriptDefaults.addExtraLib(
+    schwi,
+    "file:///project/schwi.d.ts",
   );
   tsLanguage.typescriptDefaults.addExtraLib(
     verification,

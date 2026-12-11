@@ -19,9 +19,8 @@ npm --prefix studio run build
 npm --prefix studio run dev
 ```
 
-Open the development server's localhost URL. Build the example, Run simulation,
-then use the time slider or Play. Its scenario starts the game at three seconds.
-Select a player and send `discover` to exercise its adapter and rendered output.
+Open the development server's localhost URL. Press **▶ Run**: the example plays, with
+[simulated players](../tet/docs/simulator-example.md).
 Use Projects to create, duplicate or archive games. Expand Scenario editor to
 edit devices, setup values and timed actions on the authoring map. Build problems
 open their source locations. Expand Deploy & monitor devices to connect a host
@@ -42,6 +41,7 @@ npm --prefix studio run check
 npm --prefix studio test
 # With the development server running; supply installed Playwright/Chromium paths if needed:
 npm --prefix studio run test:browser
+npm --prefix studio run test:simulator # Starts its own; on the built Studio.
 npm --prefix studio run test:explorer
 npm --prefix studio run test:projects
 npm --prefix studio run test:scenario

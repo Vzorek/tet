@@ -205,7 +205,7 @@ while True:
             reply = 'TET OK data ' + format(len(data),'x')
         elif command == 'put': reply = 'TET OK put ' + hashlib.sha256(data).hexdigest()[:16]
         elif command.startswith('has '): reply = 'TET OK has 1'
-        else: reply = 'TET ERROR unknown'
+        else: reply = 'TET ERROR ' + command.split()[0] + ': unknown command'
         os.write(master, (reply+'\\r\\n').encode())
 `,
       ],

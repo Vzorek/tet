@@ -630,13 +630,16 @@ void params_relinked(Field& field) {
             "the same value costs nothing");
     field.console("link altar " + field.text(One));
     require(field.becomes(One, "joined altar"), "joined");
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) {
+        n.change(std::array{tet::shared::Part{.operation = tet::shared::Operation::Set, .slot = 0, .amount = 777}}, local);
+    });
     const auto run = field.run();
     field.console("link shrine " + field.text(One));
     require(field.run() != run && field.console("params 1") == "TET OK params 3 hit 10 1 1000", "a new run, the value");
     require(field.becomes(One, "joined shrine"), "and again");
     field.start();
     field.pass(3000ms);
-    require(field.plays(Own, "hit") && field.shows(Own, "boss=990"), "played with");
+    require(field.plays(Own, "hit") && field.shows(Own, "boss=767"), "played with, and the boss's points");
 
     auto& library = field.node(Root).library();
     const auto played = field.node(Root).device().state().session;

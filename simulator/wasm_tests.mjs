@@ -52,7 +52,7 @@ function play() {
     }
     assert.throws(()=>sim.advanceTo(51999));
     assert.throws(()=>sim.advanceTo(NaN));
-    assert.throws(()=>sim.advanceTo(60001), /60000/);
+    assert.throws(()=>sim.advanceTo(24*3600*1000+1), /a day/);
     assert.throws(()=>sim.dispatch(64,'pick'));
     assert.throws(()=>sim.move(1,Infinity,0));
     assert.throws(()=>sim.command('unknown'));
@@ -69,13 +69,13 @@ if (process.argv[3]) {
 for (const patch of [{devices:[]}, {pollMs:-1}, {range:-1}, {loss:0.1}])
   assert.throws(()=>new module.TetSimulator(hex,JSON.stringify({...scenario,...patch})));
 // A device declares its class itself, so a second device of the root's singleton class is a valid scenario:
-// its own node refuses the setup, as a physical device would, instead of the scenario being rejected.
+// its own node takes no class, as a physical device would, instead of the scenario being rejected.
 {
   const sim = new module.TetSimulator(hex, JSON.stringify({...scenario, devices:[...scenario.devices, scenario.devices[0]]}));
   try {
     sim.advanceTo(3000);
     const extra = JSON.parse(sim.readFrame()).devices[4];
-    assert.equal(extra.status, 'Invalid');
+    assert.equal(extra.status, 'Unassigned');
     assert.match(extra.problem, /singleton class referee must be played by the root/);
   } finally { sim.delete(); }
 }

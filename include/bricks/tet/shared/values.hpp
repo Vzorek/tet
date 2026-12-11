@@ -232,17 +232,15 @@ struct Confirmation {
 /// One part of a write, as tables keep it: a write's parts are neighbours. The root's also holds the tests of the event
 /// that made it and the changes of that event's merge (`Order::check`), under the same number.
 struct Entry {
-    static constexpr std::uint16_t no_write = 0xffff; ///< The number of an event that wrote nothing.
-
     std::uint32_t when = 0;
     std::int32_t amount = 0;
-    std::uint16_t number = 0;
-    std::uint8_t device = 0; ///< Its index.
+    std::uint16_t number = 0; ///< Of an event that wrote nothing (`alone`), that of its device's next write.
+    std::uint8_t device = 0;  ///< Its index.
     std::uint8_t event = 0;
     std::uint8_t slot = 0;
     Operation operation = Operation::Add;
     // The rest is a test's, but for `merge`.
-    Application application = Application::ManualHighSeverity;
+    Application application : 2;
     bool merges : 1 = false;    ///< Its event has a merge.
     bool failed : 1 = false;    ///< The first test of its event that does not hold there.
     bool dismissed : 1 = false; ///< The organizer lets its event stand,
@@ -251,6 +249,7 @@ struct Entry {
     bool merged : 1 = false;    ///< The first test of an event whose merge took its place.
     bool merge : 1 = false;     ///< A change of a merge.
     bool whole : 1 = false;     ///< What its event wrote is here, if anything.
+    bool alone : 1 = false;     ///< Its event wrote nothing.
 
     /// An event's tests come before what it wrote.
     std::uint8_t phase() const {
@@ -258,7 +257,7 @@ struct Entry {
     }
 
     static Entry of(std::uint8_t device, const Write& write, const Part& part) {
-        return {write.when, part.amount, write.number, device, write.event, part.slot, part.operation};
+        return {write.when, part.amount, write.number, device, write.event, part.slot, part.operation, {}};
     }
 };
 
@@ -289,8 +288,8 @@ class DeviceTable {
         return m_ids[index];
     }
 
-    /// The order things happened: by time, at the same moment by the devices' ids, one device's by number, and what
-    /// wrote nothing by event.
+    /// The order things happened: by time, at the same moment by the devices' ids, one device's by number, what
+    /// wrote nothing first and by event.
     auto order() const {
         return [this](const auto& a, const auto& b) {
             return before(moment(a), moment(b));
@@ -302,6 +301,7 @@ class DeviceTable {
         std::uint32_t when = 0;
         std::uint16_t number = 0;
         std::uint8_t device = 0;
+        std::uint8_t wrote = 0;
         std::uint8_t event = 0;
         std::uint8_t phase = 0;
     };
@@ -310,7 +310,8 @@ class DeviceTable {
         Moment out{.when = item.when, .number = item.number, .device = item.device};
 
         if constexpr (requires { item.phase(); }) {
-            out.event = item.number == Entry::no_write ? item.event : 0;
+            out.wrote = !item.alone;
+            out.event = item.alone ? item.event : 0;
             out.phase = item.phase();
         }
 
@@ -319,8 +320,8 @@ class DeviceTable {
 
     /// Once, not in every sort: it saves kilobytes of flash.
     [[gnu::noinline]] bool before(Moment a, Moment b) const {
-        return std::tuple(a.when, id(a.device), a.number, a.event, a.phase) <
-               std::tuple(b.when, id(b.device), b.number, b.event, b.phase);
+        return std::tuple(a.when, id(a.device), a.number, a.wrote, a.event, a.phase) <
+               std::tuple(b.when, id(b.device), b.number, b.wrote, b.event, b.phase);
     }
 
     std::vector<PackedId> m_ids;

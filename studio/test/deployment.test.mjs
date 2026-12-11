@@ -3,30 +3,20 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import ts from 'typescript';
-const source = await readFile(new URL('../src/deployment.ts', import.meta.url), 'utf8');
+const link = new URL('../../admin/offline/root-link.js', import.meta.url).href;
+const source = (await readFile(new URL('../src/deployment.ts', import.meta.url), 'utf8')).replace('../../admin/offline/root-link.js', link);
+const {rootOver} = await import(link);
 const js = ts.transpileModule(source, {compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022}}).outputText;
-const {SerialLines, DeploymentController, ProxyTransport} = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'));
+const {DeploymentController, ProxyTransport} = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'));
 const observed = {mac:'aabbccddeeff',session:'0000000000000000',run:'0000000000000000',seq:'0',running:'0',error:'none'};
 function port(reply) {
   let input; let written=''; const commands=[];
   return {commands, readable:new ReadableStream({start(c){input=c;}}), writable:new WritableStream({write(bytes){
     written += new TextDecoder().decode(bytes);
     if(written.endsWith('\n')) {const command=written.trimEnd(); written='';commands.push(command); const response=reply(command);
-      if(response) for(const fragment of response.match(/.{1,7}|\n/g)) input.enqueue(new TextEncoder().encode(fragment));}
+      if(response) for(const fragment of response.match(/[^]{1,7}/g)) input.enqueue(new TextEncoder().encode(fragment));}
   }}), close:async()=>{}, open:async()=>{}};
 }
-test('serial accepts fragmented CRLF and logs, rejects unexpected replies and deadline',async()=>{
-  const logs=[];const p=port(()=> 'boot log\r\nTET STATUS root=1\r\n'); const lines=new SerialLines(p,l=>logs.push(l),100);
-  assert.equal(await lines.exchange('status'),'TET STATUS root=1');assert.equal(logs[0],'boot log');await lines.close();
-  for(const response of ['TET OK put 1\n', null]) {const l=new SerialLines(port(()=>response),()=>{},15);await assert.rejects(l.exchange('status'));await assert.rejects(l.exchange('status'));await l.close();}
-});
-test('serial deadline includes a blocked write even after an early reply',async()=>{
-  let input, finishWrite;
-  const p={readable:new ReadableStream({start(c){input=c;}}),writable:new WritableStream({write(){input.enqueue(new TextEncoder().encode('TET STATUS root=1\n'));return new Promise(resolve=>{finishWrite=resolve;});}}),close:async()=>{}};
-  const lines=new SerialLines(p,()=>{},15);
-  await assert.rejects(lines.exchange('status'),/timed out/);
-  finishWrite();await lines.close();
-});
 test('controller clears stale guards and quarantines unknown outcomes without retry',async()=>{
   const calls=[];const controller=new DeploymentController({close:async()=>{},execute:async form=>{calls.push(form); if(calls.length===1)return {status:200,body:{observed}};throw Error('lost reply');}});
   await controller.request('status');await assert.rejects(controller.request('install-package',new Uint8Array([1,2])));
@@ -46,14 +36,14 @@ test('real shared RootProxy Wasm verifies chunks, staging, object hash and prese
     let staged=scenario==='leftover'?5:0;
     const p=port(command=>{
       if(command==='status')return 'log coexistence\nTET STATUS root=1 mac=aabbccddeeff session=0 run=0 seq=0 running=0 error=none\r\n';
+      if(command.startsWith('sync'))return `TET ERROR ${command}: unknown command\n`; // The new connection's first.
+      if(command==='drop')return 'TET ERROR drop: unknown command\n'; // An older root, which keeps what was left over.
       if(command.startsWith('data ')){staged+=(command.length-5)/2;return `TET OK data ${staged.toString(16)}\n`;}
       if(command==='put')return `TET OK put ${scenario==='wrong-hash'?'0000000000000001':expected}\n`;
       if(command.startsWith('has '))return `TET OK has ${scenario==='missing-object'?'0':'1'}\n`;
       throw Error(command);
     });
-    const lines=new SerialLines(p,()=>{});const module=await factory({rootExchange:command=>lines.exchange(command)});
-    const execute=async form=>JSON.parse(await module.ccall('deployment_execute','string',['string'],[form],{async:true}));
-    const c=new DeploymentController({execute,close:()=>lines.close()});await c.request('status');
+    const c=new DeploymentController(await rootOver(factory,async()=>p));await c.request('status');
     if(scenario!=='success'){await assert.rejects(c.request('install-package',Buffer.from(artifact,'hex')));assert.equal(c.uncertain,true);if(scenario==='leftover')assert.equal(p.commands.includes('put'),false);const count=p.commands.length;await assert.rejects(c.request('status'));assert.equal(p.commands.length,count);}
     else{const r=await c.request('install-package',Buffer.from(artifact,'hex'));assert.equal(r.object,expected);assert.ok(p.commands.filter(c=>c.startsWith('data ')).length>1);assert.ok(p.commands.includes('has '+expected));}
     await c.close();

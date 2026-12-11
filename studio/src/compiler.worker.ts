@@ -2,6 +2,7 @@ import {
   initializeBrowserCompiler,
   buildBrowserGame,
 } from "../../tet/ts/analysis/browser-game";
+import { compilePlayers } from "./check-players";
 import authoring from "../../tet/ts/games/authoring.d.ts?raw";
 import model from "../../tet/ts/verification/model.ts?raw";
 const raw = import.meta.glob("../node_modules/typescript/lib/lib.*.d.ts", {
@@ -20,13 +21,14 @@ let ready: Promise<void> | undefined;
 let engine: Promise<any> | undefined;
 self.onmessage = async ({ data: { id, method, args } }) => {
   try {
+    if (method === "players") {
+      self.postMessage({ id, result: compilePlayers(args[0], libraries, args[1]) });
+      return;
+    }
     if (method !== "build") throw new Error("Unknown compiler request");
-    const base = args[1];
-    ready ??= initializeBrowserCompiler({
-      esbuildWasmURL: base + "esbuild.wasm",
-      z3ScriptURL: base + "z3-built.js",
-      z3WasmURL: base + "z3-built.wasm",
-    });
+    // This worker runs the project's code, so it can load nothing itself (simulator/isolated.js).
+    const assets = args[1];
+    ready ??= initializeBrowserCompiler(assets);
     await ready;
     const files = {
       ...args[0],
@@ -47,8 +49,19 @@ self.onmessage = async ({ data: { id, method, args } }) => {
         "game.build.json needs a name (letters, numbers, - or _) and a revision from 1 to 4294967295",
       );
     engine ??= import(
-      /* @vite-ignore */ new URL("../wasm/tet_simulator.js", base).href
-    ).then((module) => module.default());
+      /* @vite-ignore */ URL.createObjectURL(
+        new Blob([assets.engine], { type: "text/javascript" }),
+      )
+    ).then((module) => 
+      module.default({
+        locateFile: (name: string) => name,
+        instantiateWasm: (imports: WebAssembly.Imports, done: Function) =>
+          WebAssembly.instantiate(
+            assets.engineWasm as ArrayBuffer,
+            imports,
+          ).then((it) => done(it.instance, it.module)),
+      }),
+    );
     const loader = await engine;
     const result = await buildBrowserGame(files, {
       libraries,

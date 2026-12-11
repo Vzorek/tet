@@ -48,7 +48,7 @@ globalThis.fetch = async (_url, request) => {
   asked.push(fields);
   if (fields.op === 'devices') return { ok: true, json: async () => ({ observed: seen.observed, devices: roster }) };
   const reply = fields.op === 'labels'
-    ? { status: 200, body: { labels: { game: '00000000000000aa', name: 'charging', revision: 1, classes: [{ name: 'charger' }, { name: 'pack', params: [131075] }, { name: 'card', guest: true }] } } }
+    ? { status: 200, body: { labels: { game: '00000000000000aa', name: 'charging', revision: 1, classes: [{ name: 'charger' }, { name: 'pack' }, { name: 'card', guest: true }] } } }
     : replies.shift()(Number(fields.since));
   return { ok: reply.status === 200, json: async () => reply.body };
 };
@@ -70,9 +70,9 @@ let seen = null, preparing = false;
 const roster = { setup: 'aa', started: false, classes: { badge: ['pack', 'charger'], lamp: ['charger'] }, list: [
   told(A, 'joined', { class: 'charger', map: 'Forest', x: 2500, y: 5000 }), told(B, 'joined', { class: 'charger', map: 'Forest', x: 7500, y: 5000 }), told(pat, 'joined', { class: 'pack' }),
   told(waits, 'waiting') ] };
-const { eventName, initLive, sharedName, withoutClass } = await import('../web/live.js');
+const { eventName, initLive, parseNames, sharedName, withoutClass } = await import('../web/live.js');
 // Two maps; the page shows the first. The workspace has the names table of game aa.
-const names = 'TETNAMES1 00000000000000aa' + 'b'.repeat(48) + '\nclass 1 pack\nvalue 1 131073 charge\nvalue 1 131074 team\nvalue 1 131075 reach\n' +
+const names = 'TETNAMES1 00000000000000aa' + 'b'.repeat(48) + '\nclass 1 pack\nvalue 1 131073 charge\nvalue 1 131074 team\nvalue 1 131075 reach\nparam 1 131075 setup\n' +
   'label 1 131074 1 Blue team\nshared 0 boss_hp\nevent 1 2 drink_a_potion\n';
 const workspace = {
   revision: 1, names: [],
@@ -351,6 +351,7 @@ assert.match(rowOf(pat).children[0].children[0].title, /charge=9 .*team=Blue tea
 assert.deepEqual(state(), { charge: 9, team: 'Blue team (1)' });
 const fold = box('Q7').children[2].children[2];
 assert.deepEqual([fold.hidden, !!fold.open, fold.children[0].textContent, JSON.parse(fold.children[1].textContent)], [false, false, 'Parameters', { reach: 40 }]);
+assert.deepEqual(parseNames(names.replace(/param.*\n/, '')).get(1).params, new Set()); // An older table has none, so every value shows.
 assert.ok(box('A').children[2].children[2].hidden);
 devices.pop(); classes[1].fields = kept; Object.assign(devices[2], { values: ['9', '1'] });
 
@@ -378,16 +379,22 @@ planned = [];
 // Devices join, move and go silent while the page watches. Who comes later is marked as new; one that met a device that is by a pinned
 // one is drawn there too, also after it left; one not heard from sinks in the list and nothing calls it an error.
 const late = '0200000000b1', silent = '020000000004';
-devices.push(device(silent, 1, 'member', 125000), device(late, 1));
+devices.push(device(silent, 1, 'member', 300000), device(late, 1));
 replies = [live('0000000000000008', [meet(1, B, 'enter'), { number: 2, device: late, neighbor: pat, kind: 'enter', made: 0 }])];
 await poll();
 const isNew = id => rowOf(id).children[0].children[0].children[1].children.some(c => c.tag === 'em');
 assert.deepEqual([isNew(late), isNew(pat)], [true, false]);
 assert.deepEqual(near().filter(m => m.id === late).map(m => m.left), ['75%']);
 assert.deepEqual([$('live-status').textContent.replace(/^Read .*/, ''), $('live-count').textContent], ['', '4/5']);
-assert.equal(rowOf(silent).children[0].children[0].children[1].children[0].textContent, '2 min');
+assert.equal(rowOf(silent).children[0].children[0].children[1].children[0].textContent, '5 min');
 const packs = rows().filter(row => / 0\d{3}| 00b1/.test(row.children[0].children[0].children[1].textContent) && row.children[0].children[0].children[1].textContent.startsWith('pack'));
 assert.equal(packs.at(-1), rowOf(silent));
+// One that is only quiet, with nothing to record, is there: it counts and keeps its place.
+devices.at(-2).heard = 230000; devices[2].heard = 250000; replies = [live('0000000000000008', [], { newest: 2, oldest: 1 })];
+await poll();
+assert.equal($('live-count').textContent, '4/5');
+assert.ok(rows().indexOf(rowOf(silent)) < rows().indexOf(rowOf(pat)));
+devices.at(-2).heard = 300000; devices[2].heard = 1000;
 assert.equal(group(':new').textContent, 'new · 1'); assert.equal(rows()[0], rowOf(late));
 replies = [live('0000000000000008', [meet(3, B, 'leave'), { number: 4, device: late, neighbor: pat, kind: 'leave', made: 0 }, meet(5, A, 'enter')])];
 await poll();
@@ -415,12 +422,12 @@ assert.match(box('pack 00b1').children[2].children[1].children[0].textContent, /
 // What is old shows fainter: a dot by how old its place is, a row by when the device was heard, its name always readable. Not an error.
 const seen_ = id => [$('map-field').children.find(c => c.dataset.at === 'dot ' + id)?.style.opacity, ...rowOf(id).children[0].children[0].children.slice(0, 2).map(c => c.style.opacity)];
 const ages = [];
-for (const heard of [50000, 70000, 130000, 310000, 610000]) {
+for (const heard of [130000, 230000, 250000, 370000, 610000, 910000]) {
   devices.at(-2).heard = heard; replies = [live('0000000000000009', [], { newest: 7, oldest: 1 })];
   await poll();
   ages.push(seen_(late)[1]);
 }
-assert.deepEqual(ages, [1, 0.75, 0.5, 0.3, 0.15]);
+assert.deepEqual(ages, [1, 1, 0.75, 0.5, 0.3, 0.15]);
 assert.deepEqual(seen_(late), [1, 0.15, 0.7]); // Its place is from just now, when one by A met it.
 devices.at(-2).broken = true; replies = [live('0000000000000009', [], { newest: 7, oldest: 1 })];
 await poll();
