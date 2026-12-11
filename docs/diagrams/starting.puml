@@ -1,0 +1,24 @@
+@startuml
+!include style.iuml
+actor "Organizer" as O
+participant "Root" as R
+participant "Device A" as A
+participant "Device B" as B
+== 1. Beside the root, one device after another ==
+O --> A : brings it, switched on
+R -> A : setup
+R -> A : game, in pieces
+R -> A : its class
+rnote over A $good : confirmed:\nready
+rnote over B $good : then the same\nfor this one
+== 2. To their places ==
+O --> A : to its place, left on
+O --> B : to its place, switched off
+== 3. The game starts ==
+O --> R : start
+R -> A : timeline:\nthis setup, started
+rnote over A $good : plays
+O --> B : switches it on
+A -> B : timeline:\nthis setup, started
+rnote over B $good : plays
+@enduml

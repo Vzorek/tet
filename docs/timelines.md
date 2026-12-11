@@ -36,6 +36,14 @@ What the root commands is in the *register*, which has a number. Neighbors tell 
 
 ![Device B is switched off. The root sends register 8, a start, to device A. Later B is switched on and sends its register, 7. A sees that its 8 is newer and sends it to B, which then plays.](diagrams/catch-up.svg)
 
+## Starting a game
+
+NOTE: not built yet; today it works as in [Runs](runs.md#joining).
+
+Beside the root, each device gets all that it needs to play. The start then goes from device to device, so one switched on late gets it from a neighbor. Dashed is what the organizer does.
+
+![Beside the root, the organizer switches on device A, which gets the setup, the game and its class; then device B the same. The organizer takes both to their places, B switched off. The organizer starts the game: the root sends A the timeline, and A plays. When B is switched on, A sends it the timeline, and B plays.](diagrams/starting.svg)
+
 ## See
 
 - [Radio](radio.md): what is in each message.
