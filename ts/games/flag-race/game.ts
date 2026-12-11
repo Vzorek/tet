@@ -50,6 +50,6 @@ player.on(bonus, [player.state.bonuses.add(1), player.state.last.set(bonus.data.
 
 export default definePackage({ classes: [referee, player], root: "partial",
   adapters: {
-    player: { generic: "./player-generic.ts", semaphore: "./player-console.ts" },
+    player: { generic: "./player-generic.ts", semaphore: "./player-console.ts", logic2: "./player-logic2.ts" },
     referee: { generic: "./referee-generic.ts", semaphore: "./referee-console.ts" },
   } });

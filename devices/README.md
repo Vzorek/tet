@@ -12,6 +12,7 @@ device folders' bench scripts. What each device is:
 | --- | --- | --- |
 | `semaphore` | [`semaphore/`](semaphore/) | ESP32-C3 bench console: ESP-NOW radio, line console over USB Serial/JTAG, a partial root or a resident |
 | `rg_box` | [`rg_box/`](rg_box/) | Original routing-system ESP32 box: 320×240 display, touch buttons, MFRC522 reader, DAC speaker and UART console; a partial root or resident ([interaction layer](../docs/devices.md)) |
+| `logic2` | [`logic2/`](logic2/) | RoboticsBrno's Logic v2.0 and v2.1 (ESP32-S3): its ten buttons and two LED strips, console over UART0; a partial root or a resident |
 | `s3-root` | [`s3-root/`](s3-root/) | ESP32-S3 N16R8 (16 MiB flash, 8 MiB PSRAM): the same console over UART0, a full root when chosen as root (with a LittleFS history archive), else a resident |
 
 `idf.py build` makes images for the bench, with little radio power. Images for games also take

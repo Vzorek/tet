@@ -28,6 +28,7 @@ A tap makes the player's event `jump`. The game then decides whether it may happ
 
 - **`rg_box`**: `primary`, `secondary` and `back`, its buttons on the screen; `tick`, once a second.
 - **`semaphore`**, **`s3-root`**: `tap` and `light`, for now only from the [console](console.md).
+- **`logic2`**: `left_up`, `left_down`, `left_left`, `left_right`, `left_enter`, and the same with `right_`.
 - **`generic`**: any name. Each becomes a button in the simulator.
 
 ### `game.events.<event>([<value>, ...])`
@@ -72,6 +73,19 @@ render: paused => JSON.stringify({
 
 A text that is too long shows as `Display format error`. So does JSON over 4096 bytes.
 
+### The Logic board
+
+A `logic2` shows one colour on each of its two LED strips. Return JSON with the colours as `#rrggbb`:
+
+```
+render: paused => JSON.stringify({ status: paused ? "#000000" : "#00ff00", display: "#ff0000" })
+```
+
+- **`status`**: the 5 LEDs on top.
+- **`display`**: the 10×10.
+
+A strip left out is dark. So are both for plain text. Anything else in the JSON, or a colour in another form, makes both dark. Single LEDs cannot be set.
+
 ## Readings
 
 What a button or sensor says at the moment, such as "held down". Declare it in the class:
@@ -98,6 +112,7 @@ definePoll<typeof pack>((now, hardware) => ({ trigger: hardware.read("button") >
 
 - **`rg_box`**: `card` is 1 while a card lies on the reader, `audio` while it plays.
 - **`semaphore`**, **`s3-root`**: `button` and `battery`, set from the console.
+- **`logic2`**: each button by its event's name, 1 while it is held.
 - **`generic`**: any name. Each becomes a button in the simulator, 1 while held.
 
 ## JavaScript in rules

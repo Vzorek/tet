@@ -75,10 +75,11 @@ Acts as if the hardware made the event. Result: 1 if the game took it.
 
 - `semaphore`, `s3-root`: `tap`, `light`.
 - `rg_box`: also `primary`, `secondary`, `back`, `tick`.
+- `logic2`: its buttons, `left_up` to `right_enter`; not `tap` or `light`.
 
 ### `set <reading> <value>`
 
-Sets a reading that the game can ask for: `button` (0 at first) or `battery` (100). The value is decimal. Not on `rg_box`.
+Sets a reading that the game can ask for: `button` (0 at first) or `battery` (100). The value is decimal. Not on `rg_box` or `logic2`.
 
 ### `restart`
 
