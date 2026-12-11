@@ -37,7 +37,7 @@ Prints one line, `TET STATUS <field>=<value> ...`, and no `TET OK`. Numbers are 
 - **`items`**: objects in the library.
 - **`received`**, **`overflowed`**: packets heard; packets lost because too many came at once.
 - **`sent`**: packets sent, `<kind>:<count>,...`, the kind (first byte) hexadecimal.
-- **`ttl`**: how many times a flooded packet is repeated at most.
+- **`ttl`**: how many hops a flooded packet travels at most.
 - **`heap`**, **`minheap`**, **`block`**, **`stack`**: bytes free: now, the least ever, in the largest block, the least ever on the main task's stack.
 - **`loop_us`**: longest pass of the main loop since the last `status`, in µs.
 - **`uptime`**: ms since boot.

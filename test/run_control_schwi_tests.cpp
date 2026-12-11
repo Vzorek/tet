@@ -88,7 +88,7 @@ struct Resident {
         };
         airtime->send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
             ++nearby;
-            send(bytes, 0);
+            send(bytes, 1);
         };
         booted = now;
         clock_at.reset();

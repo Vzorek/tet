@@ -7,8 +7,13 @@
 
 namespace bricks::tet {
 
-/// The TTL of every frame sent by Flood while no run adapts it.
-inline constexpr std::uint8_t fixed_flood_ttl = 2;
+/// The TTL of a frame to neighbours only: Flood's TTL counts hops, so 1 reaches the neighbours and nobody repeats it.
+inline constexpr std::uint8_t nearby_ttl = 1;
+
+/// The TTL of every frame sent by Flood while no run adapts it: the hops it travels. 3 keeps the reach it had when Flood's
+/// TTL counted repeats and this was 2: in a crowd, the third rebroadcast makes up for frames lost to collisions
+/// (linking_schwi_tests' relinked params arrive within 3 s only so).
+inline constexpr std::uint8_t fixed_flood_ttl = 3;
 
 /// How `FloodTtl` adapts. It starts at 10, rises on failed deliveries and drops now and then.
 struct FloodTtlConfig {

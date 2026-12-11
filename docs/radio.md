@@ -22,7 +22,7 @@ Games get at least one message in four.
 
 ## How far
 
-A flooded message goes through so many devices as its number, the *TTL*, says. While a game is on it starts at 10. Otherwise it is 2. It grows by 2, up to 16, when messages do not arrive, and falls by 1 each minute when they do (`radio/flood_ttl.hpp`). `ttl=` in `status` shows it.
+A flooded message travels so many hops as its number, the *TTL*, says: with 1 only the neighbors hear it and nobody passes it on, with 2 their neighbors too. Messages to neighbors only go with 1. While a game is on the TTL of the others starts at 10. Otherwise it is 3. It grows by 2, up to 16, when messages do not arrive, and falls by 1 each minute when they do (`radio/flood_ttl.hpp`). `ttl=` in `status` shows it.
 
 ## Games and runs
 

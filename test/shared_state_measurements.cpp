@@ -414,7 +414,7 @@ struct Device {
         router->register_callback([this](Packet packet) { receive(packet); });
         transport.register_callback([this](Packet packet) { router->handle_packet(packet); });
         airtime.send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) { router->send(packet(bytes), ttl); };
-        airtime.send_nearby = [this](const std::vector<std::uint8_t>& bytes) { router->send(packet(bytes), 0); };
+        airtime.send_nearby = [this](const std::vector<std::uint8_t>& bytes) { router->send(packet(bytes), 1); };
         airtime.flood().adapt(true);
 
         if (options.carrier) {

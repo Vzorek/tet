@@ -74,7 +74,7 @@ struct Resident {
             if (bytes[0] == tet::Replicator::chunk_magic)
                 ++chunks_sent;
 
-            router->send(packet(bytes), 0);
+            router->send(packet(bytes), 1);
         };
         router->register_callback(
             [this](Packet received) { node->receive(mac(received.source.value - 1u), received.payload, local()); });

@@ -611,15 +611,15 @@ if (TET_BUILD_RUNTIME_TESTS)
     set_tests_properties(flag_race_schwi_tests PROPERTIES TIMEOUT 600)
     add_test(NAME flag_race_congestion_tests COMMAND flag_race_schwi_tests ${BAYOU_JS_DIR} congestion)
     set_tests_properties(flag_race_congestion_tests PROPERTIES TIMEOUT 1200)
-    # Fifty devices over 11 hops: with the fixed Flood TTL of 2, with the TTL each resident adapts from 10, and from 2.
-    add_test(NAME flag_race_area_tests COMMAND flag_race_schwi_tests ${BAYOU_JS_DIR} area 2 adapted adapted/2)
+    # Fifty devices over 11 hops: with the fixed Flood TTL of 3, with the TTL each resident adapts from 10, and from 2.
+    add_test(NAME flag_race_area_tests COMMAND flag_race_schwi_tests ${BAYOU_JS_DIR} area 3 adapted adapted/2)
     set_tests_properties(flag_race_area_tests PROPERTIES TIMEOUT 1200)
     # The same on ns-3's ESP-NOW MAC and PHY, with collisions: configure with -DSCHWI_WITH_NS3=ON and ns-3 3.44 on
     # CMAKE_PREFIX_PATH (Schwi's README, in bricks).
     if (TARGET schwi_ns3)
         target_link_libraries(flag_race_schwi_tests PRIVATE schwi_ns3)
         target_compile_definitions(flag_race_schwi_tests PRIVATE TET_SCHWI_NS3)
-        add_test(NAME flag_race_area_ns3_tests COMMAND flag_race_schwi_tests ${BAYOU_JS_DIR} area --ns3 2 adapted)
+        add_test(NAME flag_race_area_ns3_tests COMMAND flag_race_schwi_tests ${BAYOU_JS_DIR} area --ns3 3 adapted)
         set_tests_properties(flag_race_area_ns3_tests PROPERTIES TIMEOUT 3600)
 
         # The shared-state measurements: minutes
