@@ -64,7 +64,7 @@ int main() {
     const std::string image(65536, 'f');
     const auto save_image = [&](const std::string& map) {
         return store.transact("op=save-map&revision=" + revision(store) +
-                              "&id=" + map + "&name=Field&placements=020000000001+5000+5000&image=" + image + "&image-type=image%2Fjpeg");
+                              "&id=" + map + "&name=Field&image=" + image + "&image-type=image%2Fjpeg");
     };
     assert(save_image("").status == 200);
 
@@ -98,7 +98,7 @@ int main() {
 
     // Measure one transaction alone: the command is built before the count starts.
     const auto command = "op=save-map&revision=" + revision(store) +
-                         "&id=map-1&name=Field&placements=020000000001+100+100&image=" + image + "&image-type=image%2Fjpeg";
+                         "&id=map-1&name=Field&image=" + image + "&image-type=image%2Fjpeg";
     const auto before = live;
     peak = live;
     auto saved = store.transact(command);

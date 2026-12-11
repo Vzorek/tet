@@ -8,6 +8,7 @@
 #include <cctype>
 #include <map>
 #include <set>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 
@@ -397,6 +398,7 @@ struct Reader {
     bool cards = false;   ///< From BADMIN05: setups have card rows.
     bool info = false;    ///< From BADMIN06: setups have game values.
     bool map = false;     ///< From BADMIN07: the workspace ends with its maps and names tables.
+    bool placements = false; ///< BADMIN07: maps have placements, which are in the setups on the root now.
     std::uint32_t n() {
         if (bytes.size() < 4)
             throw std::runtime_error("Truncated workspace");
@@ -455,9 +457,18 @@ void association_valid(const Association& a) {
         identity(*id, 16);
 }
 
-constexpr std::size_t max_placements = 64;
+std::vector<std::uint8_t> unhex(std::string_view text) {
+    if (text.size() % 2)
+        throw std::runtime_error("Invalid hexadecimal value");
+
+    std::vector<std::uint8_t> out;
+    for (std::size_t i = 0; i < text.size(); i += 2)
+        out.push_back(digit(text[i]) * 16 + digit(text[i + 1]));
+
+    return out;
+}
+
 constexpr std::size_t max_image_bytes = 32768;
-constexpr std::uint32_t field_extent = 10000;
 
 /// The background image's media types: what a browser shows in an `<img>`, raster only (no scripts in SVG).
 bool image_type(std::string_view type) {
@@ -473,19 +484,6 @@ void map_valid(const Map& map) {
         throw std::runtime_error("Invalid map id");
 
     text(map.name);
-    if (map.placements.size() > max_placements)
-        throw std::runtime_error("At most 64 placed devices");
-
-    std::set<std::string> devices;
-    for (const auto& placement : map.placements) {
-        identity(placement.device, 12);
-        if (placement.x > field_extent || placement.y > field_extent)
-            throw std::runtime_error("A placement lies outside the field");
-
-        if (!devices.insert(placement.device).second)
-            throw std::runtime_error("A device is placed twice");
-    }
-
     if (map.image.size() > max_image_bytes || map.image.empty() != map.image_type.empty() ||
         (!map.image.empty() && !image_type(map.image_type)))
         throw std::runtime_error("Background image must be PNG, JPEG or WebP of at most 32 KiB");
@@ -568,27 +566,8 @@ std::string names_game(std::string_view names) {
     return game;
 }
 
-/// Placement rows, `ID X Y` per line, X and Y in ten-thousandths of the field; blank lines are ignored.
-std::vector<Placement> placements(std::string_view rows) {
-    std::vector<Placement> out;
-    std::istringstream in{std::string(rows)};
-    for (std::string line; std::getline(in, line);) {
-        std::istringstream row(line);
-        std::string device, x, y, extra;
-        if (!(row >> device))
-            continue;
-
-        if (!(row >> x >> y) || row >> extra)
-            throw std::runtime_error("A placement row is ID X Y");
-
-        out.push_back({device, number(x), number(y)});
-    }
-
-    return out;
-}
-
 std::string pack(const State& state) {
-    std::string raw = "BADMIN07";
+    std::string raw = "BADMIN08";
     put(raw, state.revision);
     put(raw, state.next_id);
     put(raw, static_cast<std::uint32_t>(state.setups.size()));
@@ -615,13 +594,6 @@ std::string pack(const State& state) {
     for (const auto& map : state.maps) {
         put(raw, map.id);
         put(raw, map.name);
-        put(raw, static_cast<std::uint32_t>(map.placements.size()));
-        for (const auto& placement : map.placements) {
-            put(raw, placement.device);
-            put(raw, placement.x);
-            put(raw, placement.y);
-        }
-
         put(raw, map.image_type);
         put(raw, map.image);
     }
@@ -659,7 +631,7 @@ State unpack(std::string_view snapshot) {
 
     const auto format = raw.substr(0, std::min<std::size_t>(raw.size(), 8));
     const auto version = format.starts_with("BADMIN0") ? format.back() - '0' : 0;
-    if (raw.size() < 24 || version < 1 || version > 7)
+    if (raw.size() < 24 || version < 1 || version > 8)
         throw std::runtime_error("Unsupported workspace format");
 
     Reader check{std::string_view(raw).substr(raw.size() - 4)};
@@ -671,7 +643,8 @@ State unpack(std::string_view snapshot) {
              version < 4,
              version >= 5,
              version >= 6,
-             version >= 7};
+             version >= 7,
+             version == 7};
     state.revision = r.n();
     state.next_id = r.n();
     auto count = r.n();
@@ -719,17 +692,13 @@ State unpack(std::string_view snapshot) {
 
         std::set<std::string> map_ids;
         while (maps--) {
-            Map map{r.str(), r.str(), {}, {}, {}};
-            auto placed = r.n();
-            if (placed > max_placements)
-                throw std::runtime_error("Too many placed devices");
-
-            while (placed--) {
-                Placement placement{r.str(), 0, 0};
-                placement.x = r.n();
-                placement.y = r.n();
-                map.placements.push_back(placement);
-            }
+            Map map{r.str(), r.str(), {}, {}};
+            if (r.placements)
+                for (auto placed = r.n(); placed; --placed) {
+                    r.str();
+                    r.n();
+                    r.n();
+                }
 
             map.image_type = r.str();
             map.image = r.str(max_image_bytes);
@@ -803,15 +772,8 @@ std::string json(const State& state) {
     out += "],\"maps\":[";
     for (std::size_t m = 0; m < state.maps.size(); ++m) {
         const auto& map = state.maps[m];
-        out += (m ? "," : "") + std::string("{\"id\":") + quote(map.id) + ",\"name\":" + quote(map.name) +
-               ",\"placements\":[";
-        for (std::size_t i = 0; i < map.placements.size(); ++i) {
-            const auto& placement = map.placements[i];
-            out += (i ? "," : "") + std::string("{\"device\":") + quote(placement.device) +
-                   ",\"x\":" + std::to_string(placement.x) + ",\"y\":" + std::to_string(placement.y) + "}";
-        }
-
-        out += "],\"image\":";
+        out += (m ? "," : "") + std::string("{\"id\":") + quote(map.id) + ",\"name\":" + quote(map.name);
+        out += ",\"image\":";
         out += map.image.empty() ? "null"
                                  : "{\"type\":" + quote(map.image_type) +
                                        ",\"size\":" + std::to_string(map.image.size()) + "}";
@@ -948,7 +910,8 @@ Result execute(std::string_view snapshot, std::string_view command) {
                 *it = s;
             }
         } else if (op == "record-session") {
-            if (f.size() != 6)
+            // `instead`: the session that this one, which has not been played either, takes the place of.
+            if (f.size() != 7u + f.contains("instead"))
                 throw std::runtime_error("Unexpected association fields");
 
             auto it = std::find_if(state.sessions.begin(), state.sessions.end(),
@@ -960,17 +923,18 @@ Result execute(std::string_view snapshot, std::string_view command) {
             if (encoded.empty() || encoded.size() > 4096 || encoded.size() % 2)
                 throw std::runtime_error("Invalid session artifact");
 
-            std::vector<std::uint8_t> bytes;
-            for (std::size_t i = 0; i < encoded.size(); i += 2)
-                bytes.push_back(digit(encoded[i]) * 16 + digit(encoded[i + 1]));
-
+            const auto bytes = unhex(encoded), setup = unhex(f.at("content"));
             const auto runtime = bricks::tet::decode_session(bytes);
-            auto frozen_hex = artifact(it->setup);
-            std::vector<std::uint8_t> frozen;
-            for (std::size_t i = 0; i < frozen_hex.size(); i += 2)
-                frozen.push_back(digit(frozen_hex[i]) * 16 + digit(frozen_hex[i + 1]));
 
-            if (runtime.setup != bricks::tet::object_id(frozen) || object_hex(runtime.root, 12) != f.at("root"))
+            // Linking a class makes a revision of the setup on the root, which differs in what it says of devices.
+            const auto rules = [](std::span<const std::uint8_t> encoded_setup) {
+                auto out = bricks::tet::decode_setup(encoded_setup);
+                out.revision = 0;
+                out.devices.clear();
+                return out;
+            };
+            if (runtime.setup != bricks::tet::object_id(setup) || rules(setup) != rules(unhex(artifact(it->setup))) ||
+                object_hex(runtime.root, 12) != f.at("root"))
                 throw std::runtime_error("Runtime session does not match the draft setup and observed root");
 
             Association a{f.at("root"), object_hex(bricks::tet::object_id(bytes)), f.at("run"),
@@ -982,6 +946,11 @@ Result execute(std::string_view snapshot, std::string_view command) {
                     return result;
                 }
 
+            if (f.contains("instead"))
+                std::erase_if(it->associations, [&](const auto& old) {
+                    return old.root == a.root && old.session == f.at("instead");
+                });
+
             if (it->associations.size() == 16)
                 throw std::runtime_error("Draft runtime history limit reached");
 
@@ -991,7 +960,7 @@ Result execute(std::string_view snapshot, std::string_view command) {
             // `image-type`.
             const auto& image = f.at("image");
             const bool replace = image != "keep" && image != "none";
-            if (f.size() != (replace ? 7u : 6u))
+            if (f.size() != (replace ? 6u : 5u))
                 throw std::runtime_error("Unexpected fields");
 
             auto existing = std::find_if(state.maps.begin(), state.maps.end(),
@@ -1002,9 +971,8 @@ Result execute(std::string_view snapshot, std::string_view command) {
             if (f.at("id").empty() && state.maps.size() == max_maps)
                 throw std::runtime_error("Map limit reached");
 
-            Map map = f.at("id").empty() ? Map{"map-" + std::to_string(state.next_id), "", {}, {}, {}} : *existing;
+            Map map = f.at("id").empty() ? Map{"map-" + std::to_string(state.next_id), "", {}, {}} : *existing;
             map.name = f.at("name");
-            map.placements = placements(f.at("placements"));
             if (image == "none")
                 map.image_type = map.image = "";
 
@@ -1046,6 +1014,31 @@ Result execute(std::string_view snapshot, std::string_view command) {
                 throw std::runtime_error("Names table limit reached");
             else
                 state.names.push_back(std::move(names));
+        } else if (op == "update-session") {
+            // Takes the setup it was made from as that is now.
+            if (f.size() != 3)
+                throw std::runtime_error("Unexpected fields");
+
+            const auto it = std::find_if(state.sessions.begin(), state.sessions.end(),
+                                         [&](const auto& s) { return s.id == f.at("id"); });
+            if (it == state.sessions.end())
+                throw std::runtime_error("Unknown draft");
+
+            const auto now = std::find_if(state.setups.begin(), state.setups.end(),
+                                          [&](const auto& s) { return s.id == it->setup.id; });
+            if (now == state.setups.end())
+                throw std::runtime_error("Unknown setup");
+
+            it->setup = *now;
+        } else if (op == "delete-session") {
+            // One that was played is history.
+            if (f.size() != 3)
+                throw std::runtime_error("Unexpected fields");
+
+            const auto removed = std::erase_if(
+                state.sessions, [&](const auto& s) { return s.id == f.at("id") && s.associations.empty(); });
+            if (!removed)
+                throw std::runtime_error("Select a session without runs");
         } else if (op == "create-session") {
             if (f.size() != 5 || state.sessions.size() == 32)
                 throw std::runtime_error("Invalid fields or session limit reached");

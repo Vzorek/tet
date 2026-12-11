@@ -150,9 +150,111 @@ with service() as (root, request, port):
 with service() as (root, request, port):
     data = artifact(request)
     root.staging = b'left over from previous writer'
-    code, body = request({'op':'upload', **observation(request), 'artifact':data})
-    assert code == 503 and body['uncertain']
-    assert 'put' not in root.commands
+    assert request({'op':'upload', **observation(request), 'artifact':data})[0] == 200
+
+with service() as (root, request, port):
+    # Classes linked by hand, and what the setup on the root says of the devices.
+    root.classes, root.types = ['root', 'router', 'truck'], {'semaphore': ['router', 'truck'], 'reader': ['truck']}
+    data = artifact(request)
+    setup = request({'op':'upload', **observation(request), 'artifact':data})[1]['object']
+    assert request({'op':'devices'})[0] == 409  # No session.
+    first = request({'op':'create', **observation(request), 'setup':setup})[1]['runtime']
+    assert first['content'] == data
+    a, b = '0200000000a1', '0200000000b2'
+    for mac, kind in ((a, 'semaphore'), (b, 'reader')): root.waiting[int(mac, 16)] = dict(type=kind, name='box-3', at=time.monotonic())
+    def ask(op, **fields): return request({'op':op, **observation(request), **fields})
+    def listed():
+        code, body = request({'op':'devices'})
+        assert code == 200, body
+        return {d['id']: d for d in body['devices']['list']}, body['devices']
+    devices, body = listed()
+    assert (devices[a]['state'], devices[a]['class'], devices[a]['name'], body['setup'], body['started']) == ('waiting', '', 'box-3', setup, False), body
+    assert body['classes'] == {'semaphore': ['router', 'truck'], 'reader': ['truck']}
+    # Nothing but classes and addresses reaches the console.
+    identity = observation(request)
+    before = len(root.commands)
+    for op, fields in (('link', dict(devices=a)), ('link', {'class':'a b', 'devices':a}), ('link', {'class':'truck\nstart', 'devices':a}), ('link', {'class':'', 'devices':a}),
+                       ('link', {'class':'truck', 'devices':'a1'}), ('blink', dict(devices='-')), ('unlink', dict(devices='_'.join([a] * 65))), ('blink', {'class':'truck', 'devices':a}),
+                       ('place', dict(devices=a)), ('place', dict(devices=a + '.-.1.1')), ('place', dict(devices=a + '.6d.10001.1')), ('place', dict(devices=f"{a}.{'6d' * 33}.1.1")),
+                       ('nickname', dict(devices=a + '.6d.1.1')), ('nickname', dict(devices=a + '.zz'))):
+        assert request({'op':op, **identity, **fields})[0] == 400, (op, fields)
+    assert len(root.commands) == before
+    # One refused links none; neither does one sent on an old status.
+    assert ask('link', **{'class':'router', 'devices':f'{a}_{b}'}) [0] == 409
+    assert request({'op':'link', **dict(observation(request), seq='77'), 'class':'truck', 'devices':a})[0] == 409
+    assert listed()[0][a]['state'] == 'waiting'
+    # Those that wait are told, and the session stays; the places and the nickname stay with the links.
+    assert 'runtime' not in ask('link', **{'class':'truck', 'devices':f'{a}_{b}'})[1]
+    assert {d['state'] for d in listed()[0].values()} == {'linked'}
+    assert ask('place', devices=f'{a}.{"Les".encode().hex()}.2500.10000_0200000000c3.6d.1.2')[0] == 200
+    assert ask('nickname', devices=f'{a}.{"Bára".encode().hex()}')[0] == 200
+    devices, body = listed()
+    assert [devices[a][k] for k in ('class', 'map', 'x', 'y', 'nickname')] == ['truck', 'Les', 2500, 10000, 'Bára'], devices
+    assert devices['0200000000c3']['state'] == 'known' and body['setup'] != setup
+    # Said again, it makes no revision; taken back, a device that nothing more is said of goes.
+    assert ask('place', devices='0200000000c3.6d.1.2')[0] == 200 and listed()[1]['setup'] == body['setup']
+    assert ask('place', devices='0200000000c3.-')[0] == 200 and '0200000000c3' not in listed()[0]
+    assert ask('blink', devices=a)[0] == 200 and root.blinked == [int(a, 16)]
+    # Once it has joined, another class reloads the game: a new session, of that revision of the setup.
+    root.joining = {int(a, 16): 0}
+    assert listed()[0][a]['state'] == 'joined'
+    code, moved = ask('link', **{'class':'router', 'devices':a})
+    assert code == 200 and moved['runtime']['id'] == moved['observed']['session'] == moved['object'] != first['id'], moved
+    assert moved['runtime']['setup'] == listed()[1]['setup'] and listed()[0][a]['nickname'] == 'Bára'
+    # Not after the start, when others can still be linked.
+    assert ask('start')[0] == 200
+    code, body = ask('unlink', devices=a)
+    assert code == 409 and 'the game has started' in body['error']
+    assert ask('unlink', devices=b)[0] == 200 and listed()[0][b]['class'] == ''
+    assert ask('place', devices=f'{a}.-')[0] == 200
+    # The setup is sent again with other values: the root goes by these, and keeps what was said of the devices.
+    assert ask('pause')[0] == 200
+    changed = request(dict(op='save-setup',revision=1,id='',name='Test',game='test',assignments='020000000001 key1=5'), '/api/workspace')[1]['state']
+    other = request(dict(op='export-setup',revision=changed['revision'],id=changed['setups'][1]['id']), '/api/workspace')[1]['artifact']
+    uploaded = ask('upload', artifact=other)[1]['object']
+    assert ask('create', setup=uploaded)[0] == 200
+    devices, body = listed()
+    assert body['setup'] == uploaded and devices[a]['nickname'] == 'Bára'
+    now = root.objects[int(body['setup'], 16)].hex()
+    # Sent once more as it is, it is already there. Another game's, of the same name, is left as it is.
+    count = root.commands.count('put')
+    assert ask('upload', artifact=other)[1]['object'] == uploaded and root.commands.count('put') == count
+    stranger = request(dict(op='save-setup',revision=2,id='',name='Test',game='tost',assignments=''), '/api/workspace')[1]['state']
+    stranger = request(dict(op='export-setup',revision=stranger['revision'],id=stranger['setups'][2]['id']), '/api/workspace')[1]['artifact']
+    assert ask('upload', artifact=stranger)[1]['object'] == hashlib.sha256(bytes.fromhex(stranger)).hexdigest()[:16]
+    # What is on a device's reader.
+    root.guests[int(a, 16)] = {'id': 0x0a0b0c0d0e0f, 'class': 'truck', 'colour': 2, 'marking': 0x11, 'at': time.monotonic()}
+    root.guests[int(b, 16)] = {'id': 0x0a0b0c0d0e10, 'at': time.monotonic()}
+    devices, _ = listed()
+    guest = devices[a]['guest']
+    assert guest.pop('seen') < 5000 and guest == {'id': '0a0b0c0d0e0f', 'class': 'truck', 'colour': 2, 'marking': 17}, devices
+    assert [devices[b]['guest'][k] for k in ('class', 'colour', 'marking')] == ['', None, None]
+    root.guest_words = False
+    assert 'guest' not in listed()[0][a]
+    # A setup that was loaded is made ready again while another is: the root has a newer one, whose places and nicknames are kept.
+    assert ask('nickname', devices=f'{a}.{"Eva".encode().hex()}')[0] == 200
+    assert ask('create', setup=ask('upload', artifact=stranger)[1]['object'])[0] == 200
+    again = ask('upload', artifact=data)[1]['object']
+    code, body = ask('create', setup=again)
+    assert code == 200, body
+    devices, body = listed()
+    assert devices[a]['nickname'] == 'Eva' and body['setup'] != again, devices
+    # What a device says of itself is only text, and cannot put the console out of step.
+    for name, code in (('"\\<b>', 200), ('two words', 409)):
+        root.waiting[7] = dict(type=';start', name=name, at=time.monotonic())
+        assert request({'op':'devices'})[0] == code
+        assert request({'op':'status'})[0] == 200
+    assert not any(';start' in c for c in root.commands)
+    assert now[22:].startswith(other[22:-2]), (now, other)  # All after its revision, up to the devices.
+
+with service() as (root, request, port):
+    # A root from before linking: uploads and runs work, only linking does not.
+    root.old_console = True
+    uploaded = request({'op':'upload', **observation(request), 'artifact':artifact(request)})
+    assert uploaded[0] == 200
+    assert request({'op':'create', **observation(request), 'setup':uploaded[1]['object']})[0] == 200
+    code, body = request({'op':'devices'})
+    assert code == 409 and not body['uncertain'], body
 
 with service() as (root, request, port):
     # An unsolicited hard-error line is a diagnostic: the next exchange still gets its own reply.
@@ -270,5 +372,5 @@ if '--browser' in sys.argv:
     with service() as (root, request, port):
         env = dict(os.environ, ADMIN_URL=f'http://127.0.0.1:{port}')
         subprocess.run(['node', str(pathlib.Path(__file__).with_name('root-browser.mjs'))], env=env, check=True)
-        assert sum(c.startswith('create ') for c in root.commands) == 4  # Two runs per mode; one that could not be linked is never made again.
+        assert sum(c.startswith('create ') for c in root.commands) == 8  # Four runs per mode; one that could not be linked, or whose answer was lost, is never made again.
 print('Root proxy: package inspection/install/limits, upload hash, noisy serial, controls, stale guards, lost/late replies, staging contamination and origin rejection passed')

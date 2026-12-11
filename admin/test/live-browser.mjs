@@ -1,6 +1,7 @@
 // The live view in Chromium against a service whose root is tet's live_console_demo (docs/live-view.md#validation):
 // the devices' state with field names, placing both chargers by dragging them onto the map, a dot's box of state, a background image,
-// a pack drawn beside the charger it met, and the map surviving a reload. Field names come from the game build's names
+// a pack drawn beside the charger it met, and the map surviving a reload and
+// coming to a browser that never saw it, from the setup on the root. Field names come from the game build's names
 // table, uploaded on the page. Needs ADMIN_URL with an empty workspace and NAMES_FILE, the demo's
 // bayou_js/full-charging/names.txt.
 import assert from 'node:assert/strict';
@@ -28,9 +29,9 @@ try {
   await page.goto(process.env.ADMIN_URL + '/?mode=service');
   await page.locator('body[data-ready]').waitFor();
   await page.locator('#live-devices li').nth(4).waitFor();
-  // Without the build's names table the values are numbered; with it they are named.
+  // Without the build's names table the list leaves the values out; with it they are named.
   assert.match(await page.locator('#live-status').innerText(), /Values have no names/);
-  assert.match(await page.locator('#live-devices').innerText(), /field 0=\d+/);
+  assert.doesNotMatch(await page.locator('#live-devices').innerText(), /field 0=/);
   await page.locator('#switch').click();
   await page.locator('#names-file').setInputFiles(process.env.NAMES_FILE);
   await page.getByText('Names file saved.', { exact: true }).waitFor();
@@ -42,14 +43,16 @@ try {
   const field = page.locator('#map-field'), board = await page.locator('#board').boundingBox();
   const prepare = async on => { await on.locator('#switch').click(); await on.locator('#bar.setting').waitFor(); };
   const back = async on => { await on.locator('#switch').click(); await on.locator('#bar.setting').waitFor({ state: 'detached' }); };
+  // A device is found by the end of its id, as it is called by its type while setting up and by its class while the game runs.
   // Both chargers are placed while setting up, one dragged from the list and one by the keyboard: the first placement creates a map.
   await prepare(page);
-  const row = name => page.locator('#live-devices .pick', { hasText: name }), still = name => page.locator(`#map-field .dot.static[aria-label^="${name}"]`);
-  await row('charger 0001').dragTo(page.locator('#board'), { targetPosition: { x: 200, y: 250 } });
-  await still('charger 0001').waitFor();
-  await row('charger 0002').focus(); await page.keyboard.press('Enter'); await page.keyboard.press('ArrowLeft'); await page.keyboard.press('Enter');
-  await still('charger 0002').waitFor();
-  await row('charger 0002').getByText('On the map').waitFor();
+  const row = name => page.locator('#live-devices .pick', { hasText: name }), still = name => page.locator(`#map-field .dot.static[aria-label*="${name}"]`);
+  await row('0001').dragTo(page.locator('#board'), { targetPosition: { x: 200, y: 250 } });
+  await still('0001').waitFor();
+  // The next can be placed while the first is on its way to the root.
+  await row('0002').focus(); await page.keyboard.press('Enter'); await page.keyboard.press('ArrowLeft'); await page.keyboard.press('Enter');
+  await still('0002').waitFor();
+  await row('0002').getByText('On the map').waitFor();
   await page.locator('#map-image').setInputFiles({ name: 'field.png', mimeType: 'image/png', buffer: png(64, 48) });
   await page.waitForFunction(() => document.getElementById('map-field').style.backgroundImage.startsWith('url('));
   // A dot is dragged elsewhere on the map, and back to the list.
@@ -58,15 +61,15 @@ try {
     await page.mouse.move(from.x + 22, from.y + 22); await page.mouse.down();
     await page.mouse.move(x, y, { steps: 8 }); await page.mouse.up();
   };
-  await drag('charger 0002', board.x + 400, board.y + 300);
-  await page.waitForFunction(([x, y]) => { const r = document.querySelector('.dot.static[aria-label^="charger 0002"]')?.getBoundingClientRect(); return r && Math.abs(r.x + 22 - x) < 3 && Math.abs(r.y + 22 - y) < 3; }, [board.x + 400, board.y + 300]);
-  await drag('charger 0002', 120, 400);
-  await still('charger 0002').waitFor({ state: 'detached' });
-  await row('charger 0002').getByText('On the map').waitFor({ state: 'detached' });
-  await row('charger 0002').dragTo(page.locator('#board'), { targetPosition: { x: 400, y: 300 } });
-  await still('charger 0002').waitFor();
+  await drag('0002', board.x + 400, board.y + 300);
+  await page.waitForFunction(([x, y]) => { const r = document.querySelector('.dot.static[aria-label*="0002"]')?.getBoundingClientRect(); return r && Math.abs(r.x + 22 - x) < 3 && Math.abs(r.y + 22 - y) < 3; }, [board.x + 400, board.y + 300]);
+  await drag('0002', 120, 400);
+  await still('0002').waitFor({ state: 'detached' });
+  await row('0002').getByText('On the map').waitFor({ state: 'detached' });
+  await row('0002').dragTo(page.locator('#board'), { targetPosition: { x: 400, y: 300 } });
+  await still('0002').waitFor();
   await back(page);
-  const pulled = page.locator('.dot.static[aria-label^="charger 0001"]'), was = await pulled.boundingBox(), style = await pulled.getAttribute('style');
+  const pulled = page.locator('.dot.static[aria-label*="0001"]'), was = await pulled.boundingBox(), style = await pulled.getAttribute('style');
   await page.mouse.move(was.x + 22, was.y + 22); await page.mouse.down();
   await page.mouse.move(was.x + 62, was.y + 52, { steps: 6 }); await page.mouse.up();
   const now = await pulled.boundingBox();
@@ -76,7 +79,7 @@ try {
   await page.locator('#zoom-home').click();
 
   // Hovering a dot shows its state as JSON, leaving hides it; a click keeps it, up to date, until closed.
-  const dot = page.locator('.dot.static[aria-label^="charger 0001"]');
+  const dot = page.locator('.dot.static[aria-label*="0001"]');
   await page.waitForFunction(() => !document.querySelector('.dot:disabled'));
   await dot.hover(); await page.locator('.box').waitFor();
   await page.mouse.move(board.x + 5, board.y + 5); await page.locator('.box').waitFor({ state: 'detached' });
@@ -113,11 +116,30 @@ try {
   const other = await page.context().newPage();
   other.on('dialog', dialog => dialog.accept());
   await other.goto(page.url()); await other.locator('#bar.running').waitFor();
-  const put = async (on, name, x) => { await on.locator('#live-devices .pick', { hasText: name }).dragTo(on.locator('#board'), { targetPosition: { x, y: 250 } }); await on.locator(`.dot.static[aria-label^="${name}"]`).waitFor(); };
+  const put = async (on, name, x) => { await on.locator('#live-devices .pick', { hasText: name }).dragTo(on.locator('#board'), { targetPosition: { x, y: 250 } }); await on.locator(`.dot.static[aria-label*="${name}"]`).waitFor(); };
   await prepare(page); await prepare(other);
-  await put(page, 'pack 0003', 150); await put(other, 'pack 0004', 200);
-  await other.locator('.dot.static[aria-label^="pack 0003"]').waitFor();
+  await put(page, '0003', 150); await put(other, '0004', 200);
+  await other.locator('.dot.static[aria-label*="0003"]').waitFor();
   await other.close();
+  // A browser that never saw the game gets the places and the map's name from the root; and a nickname given while setting up, which the
+  // one given in a browser while the game runs goes before. The classes of devices that play are locked.
+  assert.ok(await page.locator('#live-devices li', { hasText: '0001' }).locator('select').isDisabled());
+  assert.equal(await page.locator('#live-devices li', { hasText: '0001' }).locator('select').inputValue(), 'charger');
+  await page.locator('#live-devices li', { hasText: '0001' }).getByRole('button', { name: 'Nickname' }).click();
+  await page.locator('.renaming input').fill('Bára'); await page.keyboard.press('Enter');
+  await row('Bára').waitFor();
+  const fresh = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage();
+  fresh.on('pageerror', e => errors.push(e.message));
+  await fresh.route('**/api/workspace', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ status: 200, state: { revision: 0, setups: [], sessions: [], maps: [], names: [] } }) }));
+  await fresh.goto(process.env.ADMIN_URL + '/?mode=service');
+  await fresh.locator('.dot.static[aria-label^="Bára"]').waitFor();
+  assert.equal(await fresh.locator('.dot.static').count(), 4);
+  assert.equal(await fresh.locator('#map-choice option:checked').textContent(), 'Playing field');
+  await fresh.locator('#live-devices .pick', { hasText: 'Bára' }).click();
+  await fresh.locator('.box').getByRole('button', { name: 'Nickname' }).click();
+  await fresh.locator('.renaming input').fill('Cíl'); await fresh.keyboard.press('Enter');
+  await fresh.locator('#live-devices .pick', { hasText: 'Cíl' }).waitFor();
+  await row('Bára').waitFor();
   assert.deepEqual(errors, []);
 } finally { await browser.close(); }
 console.log('Live view: state with names, placing chargers, background image, packs beside chargers, reload passed');

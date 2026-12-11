@@ -11,6 +11,7 @@ try {
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     await page.goto(url + '/?mode=' + mode + '#prepare');
     await page.locator('body[data-ready]').waitFor();
+    await page.locator('#new-setup').click();
     await page.locator('#setup-form [name=name]').fill('Forest ' + mode);
     await page.locator('#setup-form [name=game]').fill('woodland-v1');
     await page.locator('#device-rows summary').click();
@@ -38,7 +39,6 @@ try {
     await page.locator('#session-form [name=name]').fill('Morning round');
     await page.locator('#session-form button').click();
     await page.locator('#notice', {hasText:/^Prepared/}).waitFor();
-    await page.locator('#switch').click();
     assert.match(await page.locator('#session-list').innerText(),/Morning round/);
     await page.locator('#setup-list').getByRole('button',{name:'Edit setup',exact:true}).first().click();
     await page.locator('#setup-form [name=name]').fill('Edited setup');

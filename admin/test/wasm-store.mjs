@@ -22,7 +22,7 @@ const run = command => {
 const revision = () => run('op=list').state.revision;
 
 const image = 'ff'.repeat(32768);
-const saveImage = id => run(`op=save-map&revision=${revision()}&id=${id}&name=Field&placements=020000000001+5000+5000&image=${image}&image-type=image%2Fjpeg`);
+const saveImage = id => run(`op=save-map&revision=${revision()}&id=${id}&name=Field&image=${image}&image-type=image%2Fjpeg`);
 assert.equal(saveImage('').status, 200);
 
 // 32 devices with long rows: just under the 4096-byte assignment limit per setup.

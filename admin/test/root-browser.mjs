@@ -11,6 +11,9 @@ try {
     page.on('dialog', dialog => dialog.accept());
     await page.goto(process.env.ADMIN_URL + '/?mode=' + mode + '#prepare');
     await page.locator('body[data-ready]').waitFor();
+    // It opens on the map, with nothing over it.
+    assert.equal(await page.locator('#setup-form').isVisible(), false);
+    await page.locator('#new-setup').click();
     await page.locator('#setup-form [name=name]').fill('Root test');
     await page.locator('#setup-form [name=game]').fill('test');
     await page.getByRole('button', {name:'Save setup',exact:true}).click();
@@ -22,8 +25,10 @@ try {
     await page.locator('#tool-connect.on').waitFor(); // Connected by itself, as the page opened.
     // Making it ready takes the setup, goes to the map and puts it on the root, as far as that goes: the root does not have the game.
     await page.locator('#session-form button').click();
+    if (mode === 'service') await agree(); // The root holds the first mode's run.
     await page.getByText(/does not have the game “test”/).first().waitFor();
-    assert.match(await page.locator('#tool-ready.bad').getAttribute('title'), /does not have the game “test”/);
+    await page.locator('#switch').click();
+    await page.locator('#tool-ready.bad[title*="does not have the game “test”"]').waitFor();
 
     await page.locator('#switch').click();
     // A 'G' kind byte with no name: packages carry no format version, so a malformed one is refused as malformed.
@@ -35,20 +40,18 @@ try {
     assert.match(await page.locator('#package-name').innerText(), /golden, revision 7/);
     await page.locator('#install-package').click(); await agree();
     await page.getByText('Game installed.').waitFor();
-    await page.locator('#refresh-catalog').click();
-    await page.locator('#game-catalog').getByText('golden', {exact:true}).waitFor();
-    await page.locator('#use-package-name').click();
-    assert.equal(await page.locator('#setup-form [name=game]').inputValue(), 'golden');
-    await page.locator('#setup-form [name=name]').fill('Golden test');
-    await page.getByRole('button', {name:'Save setup',exact:true}).click();
-    await page.locator('#notice', {hasText:/^Saved/}).waitFor();
-    await page.locator('#close-setup').click();
-    await page.locator('#session-form [name=name]').fill('Golden round');
-    await page.locator('#session-form button').click();
+    // A game on the root is made ready by one click, with a setup of its own that holds no values.
+    await page.locator('#game-catalog').getByRole('button', {name:/golden/}).click();
     // In the second mode the root holds the first one's run.
-    await page.locator('.ask, #tool-play.next').first().waitFor();
-    if (await page.locator('.ask', {hasText:'All its progress is lost.'}).isVisible()) await agree();
+    if (mode === 'service') await page.locator('.ask', {hasText:'All its progress is lost.'}).getByRole('button', {name:'Replace'}).click();
     await page.getByText(/^Ready: golden/).waitFor();
+    assert.match(await page.locator('#setup-list').innerText(), /golden, revision 7/);
+    await page.locator('#session-form [name=name]').fill('Golden round');
+    await page.locator('#session-form [name=setup]').selectOption({label:'golden'});
+    await page.locator('#session-form button').click(); await agree();
+    await page.locator('#bar-game', {hasText:'Golden round is ready'}).waitFor();
+    await page.getByText(/^Ready: golden/).waitFor();
+    await page.locator('#switch.next').click();
     await page.locator('#bar.paused #bar-run', {hasText:'Ready'}).waitFor();
     assert.equal(await page.locator('#root-draft option:checked').innerText(), 'Golden round');
     // It asks in a popover: Escape leaves the game as it is, Enter agrees.
@@ -70,6 +73,22 @@ try {
     await off('#tool-ready'); await off('#tool-new');
     await page.locator('#tool-play').click(); await agree();
     await page.locator('#bar.paused #bar-run', {hasText:'Paused'}).waitFor();
+    // Cancelling makes, chooses and sends nothing. What was prepared and not played can be deleted.
+    const sends = []; page.on('request', r => /api.root/.test(r.url()) && !/op=(status|live|labels|catalog|devices)/.test(r.postData()) && sends.push(r.postData()));
+    const prepared = () => page.locator('#root-draft option').allInnerTexts(), were = await prepared(), was = await page.locator('#root-draft').inputValue();
+    await page.locator('#switch').click();
+    await page.locator('#session-form [name=name]').fill('Cancelled round');
+    for (const press of [page.locator('#session-form button'), page.locator('#session-list').getByRole('button', {name:'Make ready',exact:true}).last()]) {
+      await press.click();
+      await page.locator('.ask', {hasText:'All its progress is lost.'}).getByRole('button', {name:'Cancel'}).click();
+      assert.deepEqual(await prepared(), were); assert.equal(await page.locator('#root-draft').inputValue(), was);
+    }
+    assert.deepEqual(sends, []);
+    await page.locator('#session-list').getByRole('button', {name:'Delete'}).first().click(); await agree();
+    await page.locator('#notice', {hasText:/^Saved/}).waitFor();
+    assert.equal((await prepared()).length, were.length - 1);
+    assert.equal(await page.locator('#root-draft').inputValue(), was);
+    await page.locator('#switch').click();
     // The root changes behind the page: the guard refuses, nothing is started, and connecting again goes on.
     await page.route('**/api/root', async route => {
       const body = new URLSearchParams(route.request().postData());
@@ -79,7 +98,7 @@ try {
     });
     await page.locator('#tool-play').click(); await agree();
     await page.getByText(/The root changed since the page last read it, so nothing was sent/).waitFor();
-    await page.unroute('**/api/root', {behavior:'ignoreErrors'});
+    await page.unrouteAll({behavior:'ignoreErrors'});
     await page.locator('#bar.paused').waitFor(); // It looked again by itself.
     assert.match(await page.locator('#bar-run').innerText(), /Paused/i);
     if (mode === 'service') {
@@ -112,10 +131,31 @@ try {
     await page.getByText('Linked.', {exact:true}).waitFor();
     await page.reload();
     await page.locator('body[data-ready]').waitFor();
-    assert.equal((await page.locator('#session-list').textContent()).match(/Run \w+ of session/g).length, 2);
+    assert.equal((await page.locator('#session-list').textContent()).match(/Run \w+ of session/g).length, 3);
     // The reloaded page has read the root again by itself: the new run, not started yet, so there is no rematch of it.
     await page.locator('#bar.paused #bar-run', {hasText:'Ready'}).waitFor();
     await off('#tool-new');
+    // The answer to creating a run is lost. The page comes back by itself, sends nothing again, and says what the root has: that very run.
+    await page.locator('#tool-play').click(); await agree();
+    await page.locator('#bar.running').waitFor();
+    await page.locator('#tool-play').click(); await agree();
+    await page.locator('#bar.paused').waitFor();
+    let creates = 0, down = true;
+    await page.route('**/api/root', async route => {
+      if (!/op=create/.test(route.request().postData())) return down && creates ? route.abort() : route.continue();
+      ++creates; await route.fetch(); await route.abort();
+    });
+    await page.locator('#tool-new').click(); await agree();
+    await page.locator('#bar-run', {hasText:'Not connected'}).waitFor();
+    await page.locator('#switch').click();
+    await page.locator('#bar-game', {hasText:'Not connected'}).waitFor();
+    down = false;
+    await page.locator('#notice', {hasText:/^Connected again\. Golden round is ready/}).waitFor({timeout:40000});
+    await page.locator('#switch').click();
+    await page.locator('#bar.paused #bar-run', {hasText:'Ready'}).waitFor();
+    assert.equal(creates, 1); await off('#tool-ready');
+    assert.equal((await page.locator('#session-list').textContent()).match(/Run \w+ of session/g).length, 4);
+    await page.unrouteAll({behavior:'ignoreErrors'});
     // Without an answer it knows nothing, and offers nothing that changes the root.
     await page.route('**/api/root', route => route.abort());
     await page.reload();

@@ -24,17 +24,10 @@ struct Session {
     Setup setup;
     std::vector<Association> associations;
 };
-/// A static device the organizer placed on the playing field: its 12-hex-digit id and its place, each coordinate in
-/// ten-thousandths of the field's width and height from its top left (admin/docs/live-view.md#where-the-map-is-kept).
-struct Placement {
-    std::string device;
-    std::uint32_t x = 0, y = 0;
-};
-/// A playing field: placed devices and an optional background image (its media type and bytes). A map is its own
-/// object, usable with any setup (admin/docs/live-view.md#where-the-map-is-kept).
+/// A playing field: an optional background image (its media type and bytes). Which devices stand where on the map of
+/// that name is in a setup on the root (admin/docs/live-view.md#where-the-map-is-kept).
 struct Map {
     std::string id, name;
-    std::vector<Placement> placements;
     std::string image_type, image;
 };
 /// The field names of one game build, as the build's `names.txt` gives them, kept for the game's object id (16 hex
