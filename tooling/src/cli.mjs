@@ -1,13 +1,18 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { resolve, join } from "node:path";
-import { mkdir, writeFile, lstat } from "node:fs/promises";
+import { mkdir, readFile, writeFile, lstat } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { Workspace, initProject } from "./workspace.mjs";
 import { runProject } from "./operations.mjs";
-const usage = `TET 0.1.0 — local game development
+import { report } from "./report.mjs";
+const { version } = JSON.parse(
+  await readFile(new URL("../package.json", import.meta.url), "utf8"),
+);
+const usage = `TET ${version} — local game development
 Usage: tet <command> [directory] [options]
-  init <directory>       Create an example game in a new directory
+  init <directory>       Create an example game in a new or empty directory
+  docs [page]            Print a page of the manual, or the list of them
   studio [directory]     Serve Studio and open a browser (--no-open)
   build [directory]      Verify and write .tet/game.tet
   test [directory]       Build and run scenario.json; write .tet/trace.json
@@ -15,13 +20,14 @@ Usage: tet <command> [directory] [options]
   devices                List serial devices as JSON
   deploy [directory] --port <device>  Build and install through RootProxy
   monitor --port <device>            Stream serial output
-Options: --json, --listen <port> (Studio only), --no-open, --help
+Options: --json, --listen <port> (Studio only), --no-open, --help, --version
 Node.js 24+ is required. No hosted service or agent credentials are needed.\n`;
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
       help: { type: "boolean" },
+      version: { type: "boolean" },
       json: { type: "boolean" },
       "no-open": { type: "boolean" },
       listen: { type: "string" },
@@ -29,8 +35,16 @@ async function main() {
     },
   });
   const [command, directory, ...extra] = positionals;
+  if (values.version) {
+    process.stdout.write(version + "\n");
+    return;
+  }
   if (values.help || !command) {
     process.stdout.write(usage);
+    return;
+  }
+  if (command === "docs") {
+    process.stdout.write(await (await import("./docs.mjs")).docsPage(directory));
     return;
   }
   if (extra.length) throw Error("Too many arguments");
@@ -42,7 +56,14 @@ async function main() {
     );
   if (command === "init") {
     if (!directory) throw Error("Provide a new directory");
-    output(await initProject(root));
+    const made = await initProject(root);
+    if (values.json) output(made);
+    else
+      process.stdout.write(
+        `Made a game in ${root}\n` +
+          `Agents: read ${join(root, "AGENTS.md")} first.\n` +
+          `See it: tet studio${root === process.cwd() ? "" : " " + JSON.stringify(directory)}\n`,
+      );
     return;
   }
   if (command === "devices") {
@@ -135,9 +156,18 @@ async function main() {
       await controller.close();
     }
   }
-  output({ ...result, packageBytes: undefined });
+  output(
+    command === "test"
+      ? report(result)
+      : { ...result, packageBytes: undefined },
+  );
   if (!result.ok) process.exitCode = 1;
 }
+// Whoever reads the output may stop early, as `head` does.
+process.stdout.on("error", (e) => {
+  if (e.code !== "EPIPE") throw e;
+  process.exit();
+});
 main().catch((e) => {
   process.stderr.write(String(e.message ?? e) + "\n");
   process.exitCode = 1;

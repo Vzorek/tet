@@ -1,6 +1,6 @@
 # The `tet` command
 
-`tet` makes, tests and installs games from a terminal. The usual way is [Studio](tutorial.md), in a browser. `tet` is for your own editor, for scripts, and for AI agents.
+`tet` makes, tests and installs games from a terminal. AI agents make games with it, and it opens [Studio](tutorial.md), where you see them.
 
 ```sh
 tet init my-game
@@ -13,26 +13,19 @@ Without a folder, a command takes the current one.
 
 ## Install
 
-With Node.js 24 or newer, CMake and Emscripten, in a checkout of this repository:
+With [Node.js](https://nodejs.org) 24 or newer:
 
 ```sh
-npm ci --prefix ts
-npm ci --prefix studio
-npm --prefix studio run build:wasm
-npm --prefix studio run build:deployment
-npm --prefix studio run build
-npm --prefix tooling ci
-(cd tooling && npm pack)
-npm install -g ./tooling/tet-tooling-0.1.0.tgz
+npm install -g https://github.com/Vzorek/tet/releases/latest/download/tet.tgz
 ```
 
-The `.tgz` can be installed on other computers with only Node.js. Installing needs the internet; `tet` itself does not.
+The same again installs a newer version. Installing needs the internet; `tet` itself does not. To build it yourself, see [development](development.md#the-tet-command).
 
 ## Commands
 
 ### `tet init <folder>`
 
-Makes a project with the example game.
+Makes a project with the example game, in a new or empty folder. The game gets the name of the folder.
 
 ### `tet studio [folder]`
 
@@ -56,7 +49,11 @@ Builds the game, plays the `actions` of `scenario.json`, and checks `expectation
 ]
 ```
 
-The time is in ms; `pause`, and `move` with `x` and `y`, work too. Writes what happened to `.tet/trace.json`.
+The time is in ms; `pause`, and `move` with `x` and `y`, work too. It says which actions were accepted, what changed on the screens, and how the devices are at the end. All that happened, with the radio messages, is in `.tet/trace.json`.
+
+### `tet docs [<page>]`
+
+Prints a page of this manual, such as `tet docs rules`, or the list of them.
 
 ### `tet devices`
 
@@ -81,6 +78,7 @@ The result is JSON; with `--json`, on one line. A build or test that fails ends 
 - **`game.ts`**: the game, with other `.ts` files it imports.
 - **`players.ts`**, **`scenario.json`**: [simulated players](tutorial.md#more-about-the-simulator). `scenario.json` is needed.
 - **`game.build.json`**: `{ "name": "campfire", "revision": 2 }`.
+- **`AGENTS.md`**, **`CLAUDE.md`**, **`.mcp.json`**: what an [AI agent](#ai-agents) reads.
 - **`expectations.json`**: what `tet test` checks. Delete or replace the one that `tet init` made for its example.
 
 ### `expectations.json`
@@ -97,17 +95,9 @@ The result is JSON; with `--json`, on one line. A build or test that fails ends 
 
 ## AI agents
 
-Point the agent's MCP client at the project:
+Start the agent in the folder of the game. Its `AGENTS.md` tells it how to make a game; add your own wishes there. The agent edits the files and runs `tet`.
 
-```json
-{
-  "mcpServers": {
-    "tet": { "command": "tet", "args": ["mcp", "/path/to/my-game"] }
-  }
-}
-```
-
-The agent can read and write the project's files, build, and run the scenario. It has no tool for devices or other files.
+`.mcp.json` also gives it `tet` as an MCP server, with tools to read and write the project, build it, run the scenario and read this manual. For an agent that keeps its settings elsewhere, the command is `tet mcp <folder>`.
 
 NOTE: building a game runs its code on your computer, so let only an agent that you trust do it.
 

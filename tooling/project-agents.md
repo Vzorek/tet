@@ -1,0 +1,55 @@
+# {{title}}
+
+A game for Tet: an outdoor game on small devices, which players carry or put in places. Devices notice by radio who is near, and share the state of the game. The game is written in TypeScript. The `tet` command checks it, plays it in a simulator, and builds it for devices.
+
+These are instructions for the agent that makes the game. The person you work for may know nothing of Tet or of programming: speak about the game, not the code.
+
+## How to work
+
+1. **Ask about the game first**, in one short message, with a guess for each that they can accept:
+   - the players: how many, how old, in teams or not
+   - the place and the time: how large, how long
+   - the devices: what each player carries, what stands in one place; their buttons, screens, card readers
+   - how it is won, and how it ends
+2. **Write the rules** into `RULES.md`: one page, in the players' words, no code. Show them, and go on when the person agrees.
+3. **Read the manual**: `tet docs rules`, `tet docs state` and `tet docs screens`, before the first line of code. This is a language of its own; do not guess it.
+4. **Take small steps.** Add one rule, then `tet build`, then `tet test`. Begin with the fewest that can be played.
+5. **Show it.** Run `tet studio` in the background, which opens the game in a browser, and say: press **▶ Run**. Ask what was fun, and change the game.
+
+When the rules change, change `RULES.md` too.
+
+## Files
+
+The project begins as a small example; replace all of it.
+
+| File | What |
+| --- | --- |
+| `game.ts` | the rules: the classes of devices, and what happens when |
+| `<class>-generic.ts` | a class's buttons and screen in the simulator. For a real device, a file for its type too, such as `-rg_box` |
+| `scenario.json` | the devices that play, where they stand, and the `actions` of `tet test` |
+| `players.ts` | the simulated players, who play in Studio |
+| `expectations.json` | what must be true after `tet test` |
+| `game.build.json` | the name and number of the game |
+| `authoring.d.ts` | every function of the language, with comments: search it, do not read it whole |
+
+Leave `authoring.d.ts`, `schwi.d.ts` and `verification/` as they are.
+
+## Commands
+
+- **`tet build`**: checks the game. Read `diagnostics`; `tet docs errors` explains them.
+- **`tet test`**: builds it, plays the `actions`, and says which were accepted, what `changes` showed on the screens, and how the `devices` are at the end. Nothing happens until the action `start`. An input that is not accepted has a name that the screen's `on` lacks, or its rule refused it. `tet docs tet` has all of `scenario.json`'s actions and `expectations.json`.
+- **`tet docs [page]`**: the manual of this version of Tet, offline.
+- **`tet studio --no-open`**: prints the address and runs until it is stopped.
+
+The MCP server `tet` can build, test and read the manual too. Edit the files directly.
+
+## What to know
+
+- Rules run once, when the game is built, to describe it. So `if`, `&&` and `+` cannot look at state: use `.precondition()`, `guards()`, `all()` and `.add()`.
+- A game has one `singleton` class, the organizer's device. It is near nobody, so what stands in the field needs a class of its own.
+- Say `root: "full"`, unless you know why not.
+- Devices know who is near (`touch`, `near`, `far`), not where they are. No GPS, no internet, no phones.
+- Numbers are whole, and not below 0. They stop at their limits.
+- What an adapter's `render` shows is all that you see in `tet test`: show what you want to check.
+- Devices of one class that meet: only one of the two runs the rule, and they cannot trade. `tet docs rules` says more.
+- A build that passes does not say the game is fun, or that it works outdoors. Say what you tried, and where.

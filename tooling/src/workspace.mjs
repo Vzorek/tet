@@ -57,9 +57,58 @@ export async function readProject(root) {
   };
 }
 export async function initProject(root) {
-  // mkdir without recursive deliberately refuses any existing destination.
-  await mkdir(root);
+  try {
+    await mkdir(root);
+  } catch (e) {
+    if (e.code !== "EEXIST") throw e;
+    // An agent often starts in an empty folder, with settings of its own or a .git in it.
+    const there = (await readdir(root)).filter(
+      (name) => !name.startsWith(".") || name === ".mcp.json",
+    );
+    if (there.length)
+      throw Error(`EEXIST: ${root} is not empty; it has ${there[0]}`);
+  }
   const project = exampleProject();
+  const title = basename(root);
+  project.files["game.build.json"] = JSON.stringify(
+    {
+      name:
+        title
+          .normalize("NFD")
+          .replace(/\p{M}/gu, "")
+          .replace(/[^-a-zA-Z0-9_]+/g, "-")
+          .replace(/^-+|-+$/g, "")
+          .slice(0, 64) || "game",
+      revision: 1,
+    },
+    null,
+    2,
+  );
+  // What an agent reads when it begins to work here.
+  const agents = await readFile(
+    new URL("../dist/project-agents.md", import.meta.url),
+    "utf8",
+  );
+  project.files["AGENTS.md"] = agents.replace("{{title}}", () => title);
+  project.files["CLAUDE.md"] = "@AGENTS.md\n";
+  project.files[".mcp.json"] =
+    JSON.stringify(
+      {
+        mcpServers: {
+          tet:
+            // npm's commands are .cmd files on Windows, which only a shell can start.
+            process.platform === "win32"
+              ? { command: "cmd", args: ["/c", "tet", "mcp"] }
+              : { command: "tet", args: ["mcp"] },
+        },
+      },
+      null,
+      2,
+    ) + "\n";
+  project.files["schwi.d.ts"] = await readFile(
+    new URL("../dist/schwi.d.ts", import.meta.url),
+    "utf8",
+  );
   // Keep the installed SDK visible to ordinary editors and agents as well as Studio.
   project.files["authoring.d.ts"] = (
     await readFile(new URL("../dist/authoring.d.ts", import.meta.url), "utf8")
@@ -79,7 +128,8 @@ export async function initProject(root) {
         types: [],
         lib: ["ES2022"],
       },
-      files: ["game.ts"],
+      // Device adapters are checked each on its own.
+      include: ["game.ts", "players.ts"],
     },
     null,
     2,

@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile, symlink, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, writeFile, symlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { Workspace, initProject } from "../src/workspace.mjs";
 import { runProject } from "../src/operations.mjs";
@@ -134,6 +134,7 @@ test("MCP SDK client can initialize, edit and test a bound project", async (t) =
   const tools = await client.listTools();
   assert.deepEqual(tools.tools.map((t) => t.name).sort(), [
     "build",
+    "docs",
     "read_project",
     "run_scenario",
     "write_project",
@@ -154,9 +155,55 @@ test("MCP SDK client can initialize, edit and test a bound project", async (t) =
   const run = await client.callTool({ name: "run_scenario", arguments: {} });
   assert.equal(run.isError, false);
   assert.equal(
-    JSON.parse(run.content[0].text).frame.devices[1].shown,
+    JSON.parse(run.content[0].text).devices[1].shown,
     "Playing · Discoveries: 1",
   );
+  const page = await client.callTool({
+    name: "docs",
+    arguments: { page: "rules" },
+  });
+  assert.match(page.content[0].text, /^# Rules/);
+});
+test("a new game is named after its folder, and tells an agent how to work", async (t) => {
+  const ws = await fixture(t);
+  const base = join(ws.root, "..", "Kouzelný les");
+  await mkdir(join(base, ".git"), { recursive: true });
+  await initProject(base);
+  const read = (name) => readFile(join(base, name), "utf8");
+  assert.equal(JSON.parse(await read("game.build.json")).name, "Kouzelny-les");
+  assert.match(await read("AGENTS.md"), /^# Kouzelný les\n/);
+  assert.equal(await read("CLAUDE.md"), "@AGENTS.md\n");
+  assert.ok(JSON.parse(await read(".mcp.json")).mcpServers.tet);
+  assert.equal(
+    (await runProject((await new Workspace(base).read()).project)).ok,
+    true,
+  );
+  // Nothing is written into a folder that holds something.
+  const taken = join(ws.root, "..", "taken");
+  await mkdir(taken);
+  await writeFile(join(taken, "thesis.txt"), "");
+  await assert.rejects(initProject(taken), /EEXIST/);
+  assert.deepEqual(await readdir(taken), ["thesis.txt"]);
+});
+test("CLI prints the manual, also to one who stops reading", async () => {
+  const cli = resolve("src/cli.mjs");
+  const { stdout } = await exec(process.execPath, [cli, "docs"]);
+  for (const [, page] of stdout.matchAll(/\]\((\w[\w-]*)\.md\)/g))
+    assert.match(
+      (await exec(process.execPath, [cli, "docs", page])).stdout,
+      /^# /,
+    );
+  await assert.rejects(exec(process.execPath, [cli, "docs", "nothing"]), (e) =>
+    /no page "nothing"/.test(e.stderr),
+  );
+  const reader = spawn(process.execPath, [cli, "docs", "console"], {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  reader.stdout.destroy();
+  let errors = "";
+  reader.stderr.on("data", (text) => (errors += text));
+  await new Promise((done) => reader.on("close", done));
+  assert.equal(errors, "");
 });
 test("CLI returns failing exit status and writes successful artifacts", async (t) => {
   const ws = await fixture(t);
@@ -179,7 +226,6 @@ test(
   "Node serial adapter installs through real RootProxy over a simulated PTY",
   { skip: process.platform !== "linux" },
   async (t) => {
-    const { spawn } = await import("node:child_process");
     const { createInterface } = await import("node:readline");
     const { openDevice } = await import("../src/devices.mjs");
     const python = spawn(

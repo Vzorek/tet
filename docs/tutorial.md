@@ -2,7 +2,9 @@
 
 Players bring wood to a campfire, to keep it burning. In half an hour you have it running in the simulator.
 
-You need to know a little TypeScript. Start Studio with the [`tet` tool](tet.md):
+This is for those who want to write a game by hand, and know a little TypeScript. Otherwise let an [AI agent](README.md#making-a-game) write it.
+
+[Install `tet`](tet.md#install) and start Studio:
 
 ```
 tet init campfire
@@ -183,7 +185,7 @@ NOTE: give the game `root: "full"`. With a partial root the simulator shows the 
 
 1. [Put Tet on the devices](devices.md#building).
 2. Give each class a file for your type of device, next to `generic`: [screens](screens.md).
-3. In `game.build.json`, name the game `campfire`. Press **Export package**, and [run the game](admin.md) from the admin page.
+3. Press **Export package**, and [run the game](admin.md) from the admin page.
 
 ## See
 

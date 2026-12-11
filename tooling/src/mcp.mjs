@@ -2,6 +2,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { runProject } from "./operations.mjs";
+import { docsPage } from "./docs.mjs";
+import { report } from "./report.mjs";
 export async function startMcp(workspace) {
   const server = new McpServer({ name: "tet", version: "0.1.0" });
   let queue = Promise.resolve();
@@ -65,13 +67,31 @@ export async function startMcp(workspace) {
   );
   tool(
     "run_scenario",
-    "Build the current source and run scenario.json through the real runtime. Returns final device state, action acceptance and trace.",
+    "Build the current source and run scenario.json through the real runtime. Simulated players do not play. Returns whether each action was accepted, what changed on the screens and when, and the devices at the end.",
     {},
     async () => {
       const r = await runProject((await workspace.read()).project, {
         simulate: true,
       });
-      return { ...r, packageBytes: undefined };
+      return report(r);
+    },
+  );
+  server.registerTool(
+    "docs",
+    {
+      description:
+        "The manual of TET: the index, or one page, such as rules, state, screens or errors. Read rules before writing a game.",
+      inputSchema: { page: z.string().optional() },
+    },
+    async ({ page }) => {
+      try {
+        return { content: [{ type: "text", text: await docsPage(page) }] };
+      } catch (e) {
+        return {
+          content: [{ type: "text", text: String(e.message ?? e) }],
+          isError: true,
+        };
+      }
     },
   );
   await server.connect(new StdioServerTransport());

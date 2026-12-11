@@ -58,19 +58,35 @@ export async function simulate(bytes, value) {
   });
   const hex = Buffer.from(bytes).toString("hex");
   const engine = new module.TetSimulator(hex, JSON.stringify(scenario));
-  const actions = [];
+  const actions = [],
+    changes = [],
+    shown = [];
+  // Passes time until `end`, noting each second, or rarer in a long one, what has changed on the screens.
+  const step = Math.max(1000, Math.ceil(scenario.duration / 1000));
+  let now = 0;
+  const advance = (end) => {
+    while (now < end) {
+      now = Math.min(end, now - (now % step) + step);
+      engine.advanceTo(now);
+      for (const d of JSON.parse(engine.readFrame()).devices) {
+        if (shown[d.index] === d.shown) continue;
+        shown[d.index] = d.shown;
+        changes.push({ time: now, device: d.name, shown: d.shown });
+      }
+    }
+  };
   try {
     for (const a of [...(scenario.actions ?? [])].sort(
       (a, b) => a.time - b.time,
     )) {
-      engine.advanceTo(a.time);
+      advance(a.time);
       let accepted;
       if (a.type === "input") accepted = engine.dispatch(a.device, a.name);
       else if (a.type === "move") engine.move(a.device, a.x, a.y);
       else engine.command(a.name);
       actions.push({ ...a, ...(accepted === undefined ? {} : { accepted }) });
     }
-    engine.advanceTo(scenario.duration);
+    advance(scenario.duration);
     const frame = JSON.parse(engine.readFrame());
     const failures = frame.devices
       .filter((d) => d.error || d.problem)
@@ -80,6 +96,7 @@ export async function simulate(bytes, value) {
       failures,
       frame,
       actions,
+      changes,
       trace: JSON.parse(engine.exportTrace()),
     };
   } finally {

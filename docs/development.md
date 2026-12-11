@@ -34,6 +34,14 @@ CMake fetches what else it needs: bricks, and mQuickJS, which runs JavaScript on
 - **`admin/`**: the [admin page](admin-internals.md) and its hosts.
 - **`test/`**: the tests of the runtime.
 
+## The `tet` command
+
+```sh
+node scripts/package.mjs
+```
+
+Builds `build/tet.tgz`, which `npm install -g build/tet.tgz` installs. `--again` takes the packages and WebAssembly of the last time. A release on GitHub holds the file under this name, `tet.tgz`. The [manual](README.md) is in it.
+
 ## Bricks
 
 Tet uses components of [bricks](https://github.com/haberturdeur/bricks), at the commit in `bricks.commit`. Builds fetch it by themselves.

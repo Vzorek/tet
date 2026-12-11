@@ -1,53 +1,12 @@
-# TET tooling
+# The `tet` command
 
-One Node.js package for local TET development. Requires Node.js 24 or newer.
-The package is currently built locally; it has not been published to npm.
-
-From the repository, after installing the Studio and compiler dependencies and
-building their WASM assets:
+Makes, tests and installs games. [How to install and use it](../docs/tet.md).
 
 ```sh
-npm --prefix studio run build
-npm --prefix tooling ci
-(cd tooling && npm pack)
-npm install -g ./tooling/tet-tooling-0.1.0.tgz
+node scripts/package.mjs   # in the folder above: builds build/tet.tgz
+npm --prefix tooling test  # after that
 ```
 
-The tarball includes Studio, the compiler adapter, simulator WASM and RootProxy
-WASM. Consumers need Node.js; they do not need this repository, Emscripten or a
-C++ compiler. npm installs the runtime dependencies, including serial bindings.
-The installed package runs offline after installation.
+The package holds all it needs: Studio, the compiler, the simulator and the manual. Whoever installs it needs only Node.js.
 
-```sh
-tet init my-game
-tet studio my-game
-tet build my-game
-tet test my-game
-tet devices
-tet deploy my-game --port /dev/ttyUSB0
-tet monitor --port /dev/ttyUSB0
-```
-
-Omit the directory to use the current directory. `--json` produces compact JSON;
-builds/tests return a nonzero exit code on failure. `studio --no-open` prints the
-local URL without opening a browser; `--listen 5187` selects a fixed port.
-Ctrl+C stops the preview server. No service is installed in the background.
-
-Configure a local MCP client to launch the installed executable:
-
-```json
-{
-  "mcpServers": {
-    "tet": {
-      "command": "tet",
-      "args": ["mcp", "/absolute/path/to/my-game"]
-    }
-  }
-}
-```
-
-If the client cannot find globally installed npm executables, use its absolute
-path or launch `node` with the absolute path to this package's `src/cli.mjs`.
-The agent retains its own authentication; TET does not use provider credentials.
-
-See [the `tet` command](../docs/tet.md).
+[`project-agents.md`](project-agents.md) is the `AGENTS.md` that `tet init` writes into a new game.

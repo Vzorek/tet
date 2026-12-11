@@ -36,7 +36,12 @@ export function checkExpectations(frame, actions, value) {
     if (Object.hasOwn(e, "device") && !Object.hasOwn(e, "equals"))
       throw Error("Assertion requires equals");
     if (!isDeepStrictEqual(actual, expected))
-      failures.push({ assertion: index, expected, actual });
+      failures.push({
+        file: "expectations.json",
+        assertion: index,
+        expected,
+        actual,
+      });
   }
   return failures;
 }
