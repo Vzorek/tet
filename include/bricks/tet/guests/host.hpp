@@ -42,6 +42,7 @@ class Host {
         std::uint32_t class_id = 0;
         DeviceId card_id = 0;
         std::uint32_t number = 0; ///< Card event number of the last committed run.
+        bool event_applied = false; ///< The event itself applied, not only what else a visit runs (`onEnter`).
         bool event_refused = false; ///< The event's guard or bound failed, or what it sent did not fit the host.
         bool journaled = false; ///< The host's play journaled the committed visit.
         CardImage::Slot slot{}; ///< The state the card holds after the visit.
@@ -336,7 +337,7 @@ class Host {
                     .slot = next,
                     .run = m_run};
 
-        if (!run(guest, image, input, time, timeline, turn, own, result.event_refused))
+        if (!run(guest, image, input, time, timeline, turn, own, result))
             return result;
 
         next.revision = image.slot.revision + 1;
@@ -542,10 +543,10 @@ class Host {
     /**
      * Runs the visit against the guest's state: the timeline events it missed, in order at their game times;
      * the host's `onEnter` for the guest's class; the guest's `onEnter` for the host's (`arrive`); then the device
-     * adapter and the event, `refused` if it was. True if anything applied.
+     * adapter and the event, of which `result` says whether it applied or was refused. True if anything applied.
      */
     bool run(Guest& guest, const CardImage& image, const std::string& input, DeviceTime time, const Timeline& timeline,
-             const Own::Turn& turn, Own& own, bool& refused) {
+             const Own::Turn& turn, Own& own, Visit& result) {
         auto& game = guest.game;
         auto& next = guest.slot;
         std::uint32_t position = 0;
@@ -585,11 +586,11 @@ class Host {
         } catch (const HardError&) {
             throw; // An arm's logic failed, not its poll.
         } catch (const std::runtime_error&) {
-            refused = true;
+            result.event_refused = true;
         }
 
-        if (call && !apply(guest, *call, own))
-            refused = true;
+        if (call)
+            (apply(guest, *call, own) ? result.event_applied : result.event_refused) = true;
 
         return entered || next.events != image.slot.events || next.timeline != image.slot.timeline;
     }

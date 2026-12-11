@@ -1,3 +1,4 @@
+#include "../devices/rg_box/card_workflow.hpp"
 #include "bricks/tet/console_linking.hpp"
 #include "bricks/tet/bayou/root_services.hpp"
 #include "bricks/tet/device_journal.hpp"
@@ -446,14 +447,22 @@ void card_moves_between_hosts(Field& field) {
     // without an event.
     const auto docked = box(field.b(), Box::docked);
     visit = field.visit(field.b(), card, "unload");
-    require(visit.outcome == Outcome::Committed && visit.event_refused && visit.number == 3);
+    require(visit.outcome == Outcome::Committed && visit.event_refused && !visit.event_applied && visit.number == 3);
     require(at(visit.slot.state, Truck::delivered) == 2 && box(field.b(), Box::docked) == docked + 1);
     visit = field.visit(field.b(), card, "");
-    require(visit.outcome == Outcome::Committed && !visit.event_refused && visit.number == 3);
+    require(visit.outcome == Outcome::Committed && !visit.event_refused && !visit.event_applied && visit.number == 3);
 
-    visit = field.visit(field.b(), card, "inspect");
-    require(visit.outcome == Outcome::Committed && visit.number == 4 && at(visit.slot.state, Truck::inspections) == 1);
-    require(box(field.b(), Box::docked) == docked + 3);
+    // A plan (devices/rg_box/card_workflow.hpp) so goes on to the next of a step's events, and does that one once.
+    std::vector<std::string> tried;
+    tet::rg_box::visit_card(tet::rg_box::CardPlan{{{"unload", "inspect"}, 1}}, [&](const std::string& input) {
+        tried.push_back(input);
+        visit = field.visit(field.b(), card, input);
+        return tet::rg_box::card_result(visit);
+    });
+    require(tried.size() == 2 && visit.event_applied && visit.number == 4 &&
+            at(visit.slot.state, Truck::inspections) == 1);
+
+    require(box(field.b(), Box::docked) == docked + 4);
 
     // A's `V` of event 3 may reach the root before B's of event 2, which it then ignores.
     field.settle();
@@ -1457,6 +1466,7 @@ void guests_under_always(Field& field) {
 
     // A plain tap whose dock A refuses writes nothing; its end renders `guestDone` at the next tick.
     auto& reader = field.a().hardware();
+    field.a().tick(field._now); // The last visit's.
     reader._guest = tet::GuestType::Card;
     require(field.visit(field.a(), card, "").outcome == Outcome::NoEvent);
     field.a().tick(field._now);

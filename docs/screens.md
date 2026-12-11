@@ -67,7 +67,7 @@ render: paused => JSON.stringify({
 - **`buttons`**: `primary`, `secondary` and `back`, from left to right. One without a label is hidden. A label has at most 24 bytes.
 - **`popup`**: a panel over the others, with its own title, body and buttons. It stays until a render has none.
 - **`sound`**: `{ cue: "points", id: "won" }`, played once, until the cue or the id changes. Cues: `accept`, `beep`, `drop`, `error`, `points`.
-- **`card`**: what a card on the reader does, step by step, by the box's names of events, which the card's `on` takes. `[{ try: ["primary"] }, { try: ["secondary"], repeat: 3 }]` makes `primary`, then `secondary` up to three times. A step takes the first of its events that the game allows. Without `card`, the card's event is `tap`; with `[]`, cards are ignored.
+- **`card`**: what a card on the reader does, step by step, by the names in the card's `on`. `[{ try: ["primary"] }, { try: ["secondary"], repeat: 3 }]` makes `primary`, then `secondary` up to three times. A step takes the first of its events that the game allows. Without `card`, the card's event is `tap`; with `[]`, cards are ignored.
 - **`status`**: the bar on top: `label` (12 bytes) in place of the device's name, `countdownSeconds` in place of the clock.
 
 A text that is too long shows as `Display format error`. So does JSON over 4096 bytes.

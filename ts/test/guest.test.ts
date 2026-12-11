@@ -39,7 +39,7 @@ test("a guest class's card layout matches the shared golden bytes", async () => 
   assert.equal(bytes.toString("hex"), (await readFile(golden, "utf8")).trim());
 });
 
-async function build(source: string) {
+async function build(source: string, files: Record<string, string> = {}) {
   const dir = await mkdtemp(join(tmpdir(), "tet-guest-"));
   try {
     await writeFile(join(dir, "package.json"), '{"type":"module"}');
@@ -48,6 +48,7 @@ async function build(source: string) {
       include: ["game.ts"],
     }));
     await writeFile(join(dir, "game.ts"), imports + source);
+    for (const [name, text] of Object.entries(files)) await writeFile(join(dir, name), text);
     const output = join(dir, "out");
     const result = await buildGame(join(dir, "tsconfig.json"), output, { resourceLimit: 0 });
     const report = result.diagnostics.map(item => formatDiagnostic(item)).join("");
@@ -118,6 +119,19 @@ test("a class meets its guests only on device types that host cards", async () =
     assert.doesNotMatch((await build(source)).report, /cannot visit/);
   }
   assert.match((await build(on("semaphore", `, deviceTypes: { semaphore: { hosts: ["wifi"] } }`))).report, /not assignable|hosts "nfc"/);
+});
+
+test("a guest's device adapter names the events of its host's screen, a host's those of the device", async () => {
+  const source = truck(cargo, `truck.on("load", truck.state.cargo.add(1)); truck.on("unload", truck.state.cargo.subtract(1));`)
+    .replace("classes: [box, truck]", `classes: [box, truck],
+      adapters: { box: { rg_box: "./box.ts" }, truck: { rg_box: "./truck.ts" } }`);
+  const adapter = (on: string, card = "") => `import { defineAdapter } from ${JSON.stringify(authoring)};
+defineAdapter<any>(game => ({ on: { ${on} }, render: () => JSON.stringify({ rg_box: 1, title: ""${card} }) }));\n`;
+  const plan = `, card: [{ try: ["unload", "load"] }]`, load = `load: () => game.events.load(), unload: () => game.events.unload()`;
+  const good = await build(source, { "box.ts": adapter("", plan), "truck.ts": adapter(load) });
+  assert.ok(good.bytes, good.report);
+  const bad = await build(source, { "box.ts": adapter("load: () => {}", plan), "truck.ts": adapter(load) });
+  assert.match(bad.report, /Device adapter box:rg_box: this device type has no hardware event "load"/);
 });
 
 test("a device class's name is unique in its game, listed or not", async () => {

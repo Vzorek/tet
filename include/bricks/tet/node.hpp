@@ -767,7 +767,12 @@ class Node {
         if (result.class_id != 0 && result.outcome != Outcome::Rejected)
             m_card.class_index = static_cast<std::uint8_t>(result.class_id - 1);
 
-        m_visited = Guest{.type = GuestType::Card, .id = result.id(), .refused = result.refused()};
+        // Visits between two renders are one to the renderer, refused only if all of them were.
+        const auto applied = result.outcome == Outcome::NoEvent && m_done && m_visited && m_visited->id == result.id() &&
+                             m_visited->refused.empty();
+        m_visited = Guest{.type = GuestType::Card,
+                          .id = result.id(),
+                          .refused = applied ? std::string_view{} : result.refused()};
 
         m_done = result.outcome != Outcome::NotCommitted && result.outcome != Outcome::Ambiguous;
         return result;

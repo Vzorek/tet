@@ -169,24 +169,23 @@ int main(int argc, char** argv) {
 
     // A truck at the box, through the firmware's card workflow and the screen's default plan: one `tap` visit. What
     // the card's onEnter did, the box shows and cues once the visit is done.
-    const auto tap = [&](tet::test::Node& router, tet::test::FakeCard& truck) {
-        bayou::CardImage::Slot slot{};
+    const auto tap = [&](tet::test::Node& router, tet::test::FakeCard& truck,
+                         const tet::rg_box::CardPlan& plan = tet::rg_box::Screen{}.card) {
+        std::optional<bayou::CardImage::Slot> slot;
         router.hardware()._guest = tet::GuestType::Card;
-        const auto outcome = tet::rg_box::visit_card(tet::rg_box::Screen{}.card, [&](const std::string& input) {
+        tet::rg_box::visit_card(plan, [&](const std::string& input) {
             const auto result = router.visit(truck, input, now);
             router.poll(now);
 
-            if (result.outcome == Outcome::Committed) {
+            if (result.outcome == Outcome::Committed)
                 slot = result.slot;
-                return tet::rg_box::CardResult::Applied;
-            }
 
-            return result.outcome == Outcome::NoEvent ? tet::rg_box::CardResult::Skipped : tet::rg_box::CardResult::Stop;
+            return tet::rg_box::card_result(result);
         });
         const auto screen = shown(router);
         router.hardware()._guest.reset();
         run(now + 200);
-        return std::pair{outcome.applied ? std::optional(slot) : std::nullopt, screen};
+        return std::pair{slot, screen};
     };
     const auto [first, delivered] = tap(box, card);
     require(first && first->state[load] == 2, "a first visit loads the box's two units");
@@ -206,7 +205,8 @@ int main(int argc, char** argv) {
     // The second card starts at C; B has no link from C, so at B it crashes: the box says so and asks for the error
     // cue, the win shown or not. Crashed, it is refused there: the box says that too and asks for the drop cue.
     require(tap(c, second).first.has_value(), "a first visit at C");
-    const auto [wreck, crash] = tap(box, second);
+    // A plan of two visits, the second of which is refused, shows what the first did.
+    const auto [wreck, crash] = tap(box, second, {{{"tap"}, 1}, {{"tap"}, 1}});
     require(wreck && wreck->state[intact] == 0, "a hop over no link crashes the truck");
     require(crash.find("Crashed") != std::string::npos && crash.find("\"cue\":\"error\"") != std::string::npos,
             "the box shows the crash and asks for the error cue");

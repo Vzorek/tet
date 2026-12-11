@@ -16,6 +16,16 @@ using CardPlan = std::vector<CardStep>;
 enum class CardResult { Applied, Skipped, Stop };
 struct CardOutcome { bool applied = false; bool stopped = false; };
 
+/// What a visit (`bayou::Host::Visit`) is to a plan: one whose event did not apply is skipped, whatever else it did.
+template <class Visit> CardResult card_result(const Visit& visit) {
+    using Outcome = typename Visit::Outcome;
+
+    if (visit.outcome == Outcome::Committed)
+        return visit.event_applied ? CardResult::Applied : CardResult::Skipped;
+
+    return visit.outcome == Outcome::NoEvent ? CardResult::Skipped : CardResult::Stop;
+}
+
 // Each step tries alternatives until one applies. A repeated step stops on the
 // first all-refused round. Transport/commit uncertainty always stops the plan.
 template <class Visit> CardOutcome visit_card(const CardPlan& plan, Visit&& visit) {

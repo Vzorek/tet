@@ -90,7 +90,7 @@ The host's `render` hears about the card on its reader:
 render(paused, now, reason, guestType, guestId, guestRefused)
 ```
 
-- **`reason`**: `"guestDone"` when the visit is over and the card may go. Only then is it sure.
+- **`reason`**: `"guestDone"` when all its visits are over and the card may go. Only then is it sure.
 - **`guestType`**: `"card"` while one is there.
 - **`guestId`**: its number, once it is accepted.
 - **`guestRefused`**: why it was refused:

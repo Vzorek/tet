@@ -689,15 +689,11 @@ class Console {
             }
 
             console_hardware->poll_cards([&](auto& card, const std::string& input) {
-                using Outcome = bricks::tet::bayou::Host::Visit::Outcome;
-                using Result = bricks::tet::rg_box::CardResult;
                 const auto result = node.visit(card, input, now_ms());
-                // Settle a previous guest event before the next one reads host state.
+                // Settle a previous guest event before the next one reads host state. The screen follows once the plan is
+                // done: only then may the card go.
                 node.poll(now_ms());
-                node.tick(now_ms());
-                if (result.outcome == Outcome::Committed) return Result::Applied;
-                if (result.outcome == Outcome::NoEvent) return Result::Skipped;
-                return Result::Stop;
+                return bricks::tet::rg_box::card_result(result);
             });
 
             if (allocation_failed.exchange(false))

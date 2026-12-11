@@ -33,9 +33,10 @@ export interface AdapterTables {
    */
   lvars: Record<string, [number, number]>;
   environment: Record<string, [number, number]>;
-  /** Shared values by name -> [slot, 5] (docs/state.md), in a class that shows them (`sharedHere`). */
+  /** Shared values by name -> [slot, 5] (docs/state.md), which a guest shows none of. */
   global: Record<string, [number, number]>;
-  sharedHere: boolean;
+  /** Its device adapters run on its hosts, whose screens name a card's events (docs/screens.md). */
+  guest: boolean;
   /** Its scheduled events by name -> the field of their due time. */
   scheduled: Record<string, number>;
   /** Physical field names in index order: what the poll function returns. */
@@ -64,8 +65,7 @@ export interface BundledAdapter {
 export function adapterTables(game: GameModel): AdapterTables {
   const tables: AdapterTables = {
     className: game.classInfo?.name ?? "game", events: {}, params: {}, state: {}, lvars: {}, environment: {}, global: {},
-    // A guest never shows one.
-    sharedHere: !game.guest,
+    guest: game.guest !== undefined,
     scheduled: {}, physical: (game.physical ?? []).map(field => field.name),
   };
   const later = new Set(game.operations.map(operation => operation.next));
@@ -86,7 +86,7 @@ export function adapterTables(game: GameModel): AdapterTables {
     if (target.kind !== "flag" && target.kind !== "counter") continue;
     tables[target.scope === "environment" ? "environment" : "lvars"][target.name] = [index, target.kind === "flag" ? 4 : 3];
   }
-  if (tables.sharedHere) {
+  if (!tables.guest) {
     for (const [index, { name }] of (game.package?.shared ?? []).entries()) tables.global[name] = [index, 5];
   }
   return tables;
@@ -224,7 +224,8 @@ export async function bundleAdapters(
       report(`Device adapter ${label} does not lower to ES5: ${syntax.join(", ")}.`, entry.node);
       continue;
     }
-    const probe = await platform.probe(code, options.probeTimeoutMs ?? 1000, deviceEvents(entry.deviceType));
+    // A guest's events are those that its host's screen names.
+    const probe = await platform.probe(code, options.probeTimeoutMs ?? 1000, tables.guest ? undefined : deviceEvents(entry.deviceType));
     if (probe) {
       report(`Device adapter ${label}: ${probe}`, entry.node);
       continue;
@@ -352,8 +353,9 @@ function eventUses(
   };
   const checkShared = (access: ts.Node, name: string): void => {
     if (name in tables.global) return;
-    result.push(adapterDiagnostic(tables.sharedHere ? `The game has no shared value "${name}".`
-      : `Class "${tables.className}" does not show shared value "${name}": a guest knows none.`, access));
+    result.push(adapterDiagnostic(tables.guest
+      ? `Class "${tables.className}" does not show shared value "${name}": a guest knows none.`
+      : `The game has no shared value "${name}".`, access));
   };
   const visit = (node: ts.Node): void => {
     const [from, name] = ts.isPropertyAccessExpression(node) ? [node.expression, node.name.text]
