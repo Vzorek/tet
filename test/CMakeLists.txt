@@ -7,6 +7,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(../cmake/bricks.cmake)
+# Tet's headers send through disnet's network concept.
+include_directories(${bricks_SOURCE_DIR}/disnet/include)
 
 # Storage tests use real Chronicler and the host NOR shim, without a JS VM.
 add_library(tet_chronicler_host STATIC ${bricks_SOURCE_DIR}/chronicler/chronicler.cpp)

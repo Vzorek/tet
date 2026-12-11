@@ -155,13 +155,11 @@ struct Resident {
             [this] { return random(); }, RootType::Full, std::move(services));
         auto& node = *powered->node;
 
-        node.send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
+        node.send = [this](const bricks::disnet::mesh::SendOptions& options, std::span<const std::uint8_t> payload) {
             ++frames;
-            powered->router.send(packet(bytes), ttl);
-        };
-        node.send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
-            ++frames;
-            powered->router.send(packet(bytes), tet::nearby_ttl);
+            powered->router.send(packet({payload.begin(), payload.end()}),
+                                 options.kind == bricks::disnet::mesh::Kind::Neighborhood ? 1 : options.ttl);
+            return bricks::disnet::mesh::SendResult::Queued;
         };
         transport.register_callback([this](Packet received) {
             if (powered)

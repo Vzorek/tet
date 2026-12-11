@@ -6,6 +6,10 @@ dependencies:
     git: https://github.com/haberturdeur/bricks.git
     path: chronicler
     version: c027d42217f1fbde6acb9df48f6a08392882fe62
+  disnet:
+    git: https://github.com/haberturdeur/bricks.git
+    path: disnet
+    version: c027d42217f1fbde6acb9df48f6a08392882fe62
   events:
     git: https://github.com/haberturdeur/bricks.git
     path: events

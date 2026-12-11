@@ -738,11 +738,16 @@ void correction_frames() {
     std::size_t session_frames = 0;
     airtime.attach(session, tet::Airtime::Priority::Session);
     airtime.attach(corrections, tet::Airtime::Priority::Corrections);
-    airtime.send = [&](const std::vector<std::uint8_t>& bytes, std::uint8_t) {
-        if (const auto frame = partial::CorrectionFrame::read(bytes))
-            frames.push_back(*frame);
+    airtime.send = [&](const bricks::disnet::mesh::SendOptions& options, std::span<const std::uint8_t> payload) {
+        const std::vector<std::uint8_t> bytes(payload.begin(), payload.end());
+        if (options.kind == bricks::disnet::mesh::Kind::Neighborhood) {
+            ++session_frames;
+        } else {
+            if (const auto frame = partial::CorrectionFrame::read(bytes))
+                frames.push_back(*frame);
+        }
+        return bricks::disnet::mesh::SendResult::Queued;
     };
-    airtime.send_nearby = [&](const std::vector<std::uint8_t>&) { ++session_frames; };
 
     for (std::uint64_t now = 0; now <= 20'000; now += 10)
         airtime.poll(now);

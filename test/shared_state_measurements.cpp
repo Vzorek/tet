@@ -413,8 +413,17 @@ struct Device {
         router = std::make_unique<Flood>(transport, Flood::Config{.ttl = tet::fixed_flood_ttl});
         router->register_callback([this](Packet packet) { receive(packet); });
         transport.register_callback([this](Packet packet) { router->handle_packet(packet); });
-        airtime.send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) { router->send(packet(bytes), ttl); };
-        airtime.send_nearby = [this](const std::vector<std::uint8_t>& bytes) { router->send(packet(bytes), 1); };
+        airtime.send = [this](const bricks::disnet::mesh::SendOptions& options, std::span<const std::uint8_t> payload) {
+            const std::vector<std::uint8_t> bytes(payload.begin(), payload.end());
+            [[maybe_unused]] const std::uint8_t ttl =
+                options.kind == bricks::disnet::mesh::Kind::Neighborhood ? 1 : options.ttl;
+            if (options.kind == bricks::disnet::mesh::Kind::Neighborhood) {
+                router->send(packet(bytes), 1);
+            } else {
+                router->send(packet(bytes), ttl);
+            }
+            return bricks::disnet::mesh::SendResult::Queued;
+        };
         airtime.flood().adapt(true);
 
         if (options.carrier) {

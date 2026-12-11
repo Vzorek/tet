@@ -85,9 +85,10 @@ class Node {
 
     using RootServices = RootSessionServices;
 
-    /// Broadcasts a packet by Flood with a TTL (`Airtime::flood`), or to neighbours only; may be empty.
-    std::function<void(const std::vector<std::uint8_t>&, std::uint8_t ttl)> send;
-    std::function<void(const std::vector<std::uint8_t>&)> send_nearby;
+    /// Hands a frame to the network (`disnet::mesh::Network::send`), with its kind, TTL and priority; may be empty.
+    std::function<disnet::mesh::SendResult(const disnet::mesh::SendOptions&, std::span<const std::uint8_t>)> send;
+    /// Whether the network takes the next frame (`disnet::mesh::Network::writable`); empty: always.
+    std::function<bool()> writable;
 
     /// Told when a hard error stops a run, with the run and why, e.g. to keep it in the `FailureLog`; may be empty.
     std::function<void(Error, std::uint64_t run, std::string_view problem)> on_failure;
@@ -129,14 +130,10 @@ class Node {
         if (!m_services.commitment.select)
             throw std::runtime_error("commitment policy requires a selector");
 
-        m_airtime.send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
-            if (send)
-                send(bytes, ttl);
+        m_airtime.send = [this](const disnet::mesh::SendOptions& options, std::span<const std::uint8_t> bytes) {
+            return send ? send(options, bytes) : disnet::mesh::SendResult::Queued;
         };
-        m_airtime.send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
-            if (send_nearby)
-                send_nearby(bytes);
-        };
+        m_airtime.writable = [this] { return !writable || writable(); };
         m_airtime.attach(m_device.commands(), Airtime::Priority::Command);
         m_airtime.attach(m_device.neighbours(), Airtime::Priority::Register);
         m_airtime.attach(m_replicator, Airtime::Priority::Transfer);
@@ -623,6 +620,16 @@ class Node {
             ++_events;
 
         return applied;
+    }
+
+    /// A message the network received, at its arrival time on the local clock.
+    void receive(const disnet::mesh::Received& message) {
+        DeviceId sender = 0;
+
+        for (const auto byte : std::span(message.id.origin.data(), device_id_bytes))
+            sender = sender << 8 | byte;
+
+        receive(sender, message.payload, message.received_at_ms, message.rssi);
     }
 
     /**

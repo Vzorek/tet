@@ -12,6 +12,7 @@
 #include "support/fake_card.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
+#include "bricks/tet/radio/flood_adapter.hpp"
 #include "support/schwi_common.hpp"
 
 #include <algorithm>
@@ -145,10 +146,7 @@ struct Resident {
         if (index != Root)
             node->set_identifier(std::string(1, static_cast<char>('A' + index - 1)));
 
-        node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
-            router->send(packet(bytes), ttl);
-        };
-        node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { router->send(packet(bytes), 1); };
+        node->send = bricks::tet::flood_sender(*router);
         router->register_callback([this](Packet received) {
             node->receive(mac(received.source.value - 1u), received.payload, local(), received.rssi);
         });

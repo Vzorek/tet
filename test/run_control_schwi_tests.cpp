@@ -82,13 +82,19 @@ struct Resident {
         airtime = std::make_unique<Airtime>(Router::max_payload_size);
         airtime->attach(device->commands(), Airtime::Priority::Command);
         airtime->attach(device->neighbours(), Airtime::Priority::Register);
-        airtime->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
-            ++pushed;
-            send(bytes, ttl);
-        };
-        airtime->send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
-            ++nearby;
-            send(bytes, 1);
+        airtime->send = [this](const bricks::disnet::mesh::SendOptions& options,
+                               std::span<const std::uint8_t> payload) {
+            const std::vector<std::uint8_t> bytes(payload.begin(), payload.end());
+            [[maybe_unused]] const std::uint8_t ttl =
+                options.kind == bricks::disnet::mesh::Kind::Neighborhood ? 1 : options.ttl;
+            if (options.kind == bricks::disnet::mesh::Kind::Neighborhood) {
+                ++nearby;
+                send(bytes, 1);
+            } else {
+                ++pushed;
+                send(bytes, ttl);
+            }
+            return bricks::disnet::mesh::SendResult::Queued;
         };
         booted = now;
         clock_at.reset();

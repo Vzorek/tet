@@ -7,6 +7,7 @@
 #include "../devices/common/corrections_console.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
+#include "bricks/tet/radio/flood_adapter.hpp"
 #include "support/schwi_common.hpp"
 
 #include <algorithm>
@@ -70,10 +71,7 @@ struct Resident {
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
             mac(index), "generic", classes[index], Router::max_payload_size, index == Root,
             [this] { return random(); }, tet::RootType::Full);
-        node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
-            router->send(packet(bytes), ttl);
-        };
-        node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { router->send(packet(bytes), 1); };
+        node->send = bricks::tet::flood_sender(*router);
         router->register_callback(
             [this](Packet received) { node->receive(mac(received.source.value - 1u), received.payload, local()); });
     }

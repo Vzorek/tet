@@ -2,6 +2,7 @@
 // NVS), once it joins. Inputs, outputs and root commands go over the serial console, one command per line: the
 // console is the board's `Hardware` (docs/porting.md), the first one, for the bench.
 #include "bricks/disnet/esp_now.hpp"
+#include "bricks/tet/radio/flood_adapter.hpp"
 #include "bricks/disnet/flood.hpp"
 #include "bricks/tet/console_library.hpp"
 #include "bricks/tet/console_linking.hpp"
@@ -695,15 +696,13 @@ class Console {
                                               load_class(), Router::max_payload_size, is_root, random_u64);
     auto& node = *owned;
 
-    const auto send = [&](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
+    node.send = bricks::tet::flood_sender(router, [](std::span<const std::uint8_t> bytes) {
         if (reach.isolated)
-            return;
+            return false;
 
         ++stats.sent[bytes[0]];
-        router.send({.source = {}, .target = Transport::broadcast_address(), .source_seq = 0, .payload = bytes}, ttl);
-    };
-    node.send = send;
-    node.send_nearby = [&](const std::vector<std::uint8_t>& bytes) { send(bytes, bricks::tet::nearby_ttl); };
+        return true;
+    });
     node.on_failure = [](bricks::tet::Error error, std::uint64_t run, std::string_view problem) {
         failures().record(error, run, static_cast<std::uint32_t>(now_ms()), problem);
     };

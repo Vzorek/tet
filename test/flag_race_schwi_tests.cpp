@@ -195,17 +195,22 @@ struct Resident {
             Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
             "generic", index == root ? "referee" : "player", Flood::max_payload_size, index == root,
             [this] { return random(); });
-        node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
-            require(bytes.size() <= Flood::max_payload_size, "every packet must fit the transport");
-            ++sent[bytes[0]];
-            ++frames;
-            router->send(packet(bytes), flood_ttl && bytes[0] != tet::JoinFrame::tag ? flood_ttl : ttl);
-        };
-        node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
-            require(bytes.size() <= Flood::max_payload_size, "every packet must fit the transport");
-            ++sent[bytes[0]];
-            ++frames;
-            router->send(packet(bytes), 1);
+        node->send = [this](const bricks::disnet::mesh::SendOptions& options, std::span<const std::uint8_t> payload) {
+            const std::vector<std::uint8_t> bytes(payload.begin(), payload.end());
+            [[maybe_unused]] const std::uint8_t ttl =
+                options.kind == bricks::disnet::mesh::Kind::Neighborhood ? 1 : options.ttl;
+            if (options.kind == bricks::disnet::mesh::Kind::Neighborhood) {
+                require(bytes.size() <= Flood::max_payload_size, "every packet must fit the transport");
+                ++sent[bytes[0]];
+                ++frames;
+                router->send(packet(bytes), 1);
+            } else {
+                require(bytes.size() <= Flood::max_payload_size, "every packet must fit the transport");
+                ++sent[bytes[0]];
+                ++frames;
+                router->send(packet(bytes), flood_ttl && bytes[0] != tet::JoinFrame::tag ? flood_ttl : ttl);
+            }
+            return bricks::disnet::mesh::SendResult::Queued;
         };
         router->register_callback([this](Packet received) {
             node->receive(mac(received.source.value - 1u), received.payload, local(), received.rssi);

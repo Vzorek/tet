@@ -3,6 +3,7 @@
 // NVS), once it joins. Inputs, outputs and root commands remain available over UART0. BoxHardware connects the native
 // display and touch to the same runtime hardware boundary (docs/devices.md).
 #include "bricks/disnet/esp_now.hpp"
+#include "bricks/tet/radio/flood_adapter.hpp"
 #include "bricks/disnet/flood.hpp"
 #include "bricks/tet/console_library.hpp"
 #include "bricks/tet/console_linking.hpp"
@@ -631,15 +632,13 @@ class Console {
     auto& node = *owned;
     node.set_identifier(console_hardware->identifier());
 
-    const auto send = [&](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
+    node.send = bricks::tet::flood_sender(router, [](std::span<const std::uint8_t> bytes) {
         if (reach.isolated)
-            return;
+            return false;
 
         ++stats.sent[bytes[0]];
-        router.send({.source = {}, .target = Transport::broadcast_address(), .source_seq = 0, .payload = bytes}, ttl);
-    };
-    node.send = send;
-    node.send_nearby = [&](const std::vector<std::uint8_t>& bytes) { send(bytes, bricks::tet::nearby_ttl); };
+        return true;
+    });
     node.on_failure = [](bricks::tet::Error error, std::uint64_t run, std::string_view problem) {
         failures().record(error, run, static_cast<std::uint32_t>(now_ms()), problem);
     };

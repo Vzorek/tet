@@ -3,6 +3,7 @@
 // the console is the board's `Hardware` (docs/porting.md). Copied from the semaphore's main.cpp (the C3
 // bench console); the shared console is to move into devices/common, until then a change to one belongs in both.
 #include "bricks/disnet/esp_now.hpp"
+#include "bricks/tet/radio/flood_adapter.hpp"
 #include "bricks/disnet/flood.hpp"
 #include "bricks/tet/bayou/root_services.hpp"
 #include "bricks/tet/console_library.hpp"
@@ -791,15 +792,13 @@ class Console {
                                bricks::tet::bayou::file_root_services(archive_path, archive_memory));
     auto& node = *owned;
 
-    const auto send = [&](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
+    node.send = bricks::tet::flood_sender(router, [](std::span<const std::uint8_t> bytes) {
         if (reach.isolated)
-            return;
+            return false;
 
         ++stats.sent[bytes[0]];
-        router.send({.source = {}, .target = Transport::broadcast_address(), .source_seq = 0, .payload = bytes}, ttl);
-    };
-    node.send = send;
-    node.send_nearby = [&](const std::vector<std::uint8_t>& bytes) { send(bytes, bricks::tet::nearby_ttl); };
+        return true;
+    });
     node.on_failure = [](bricks::tet::Error error, std::uint64_t run, std::string_view problem) {
         failures().record(error, run, static_cast<std::uint32_t>(now_ms()), problem);
     };

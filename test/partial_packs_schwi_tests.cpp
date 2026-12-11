@@ -78,13 +78,18 @@ struct Resident {
         node = std::make_unique<Node>(
             Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
             "generic", classes[index], Router::max_payload_size, index == Root, [this] { return random(); });
-        node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
-            count(bytes);
-            router->send(packet(bytes), ttl);
-        };
-        node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
-            count(bytes);
-            router->send(packet(bytes), 1);
+        node->send = [this](const bricks::disnet::mesh::SendOptions& options, std::span<const std::uint8_t> payload) {
+            const std::vector<std::uint8_t> bytes(payload.begin(), payload.end());
+            [[maybe_unused]] const std::uint8_t ttl =
+                options.kind == bricks::disnet::mesh::Kind::Neighborhood ? 1 : options.ttl;
+            if (options.kind == bricks::disnet::mesh::Kind::Neighborhood) {
+                count(bytes);
+                router->send(packet(bytes), 1);
+            } else {
+                count(bytes);
+                router->send(packet(bytes), ttl);
+            }
+            return bricks::disnet::mesh::SendResult::Queued;
         };
         router->register_callback([this](Packet received) {
             node->receive(mac(received.source.value - 1u), received.payload, local(), received.rssi);

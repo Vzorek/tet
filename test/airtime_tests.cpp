@@ -46,6 +46,10 @@ class Queue final : public Airtime::Source {
         m_remaining += frames;
     }
 
+    std::size_t left() const {
+        return m_remaining;
+    }
+
   private:
     std::uint8_t m_tag;
     std::size_t m_remaining;
@@ -91,18 +95,22 @@ struct Resident {
     Airtime airtime{bricks::tet::bayou::link_datagram_bytes};
     std::vector<std::uint8_t> sent;
     std::vector<bool> flooded;
-    std::vector<std::uint8_t> ttls; ///< The TTL of each frame sent by Flood.
+    std::vector<std::uint8_t> ttls; ///< The TTL of each frame flooded or sent toward the root.
+    std::vector<bricks::disnet::mesh::SendOptions> options;
+    bool writable = true;
 
     Resident() {
-        airtime.send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
-            sent.push_back(bytes.at(0));
-            flooded.push_back(true);
-            ttls.push_back(ttl);
+        airtime.send = [this](const bricks::disnet::mesh::SendOptions& options, std::span<const std::uint8_t> payload) {
+            sent.push_back(payload[0]);
+            flooded.push_back(options.kind != bricks::disnet::mesh::Kind::Neighborhood);
+            this->options.push_back(options);
+
+            if (options.kind != bricks::disnet::mesh::Kind::Neighborhood)
+                ttls.push_back(options.ttl);
+
+            return bricks::disnet::mesh::SendResult::Queued;
         };
-        airtime.send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
-            sent.push_back(bytes.at(0));
-            flooded.push_back(false);
-        };
+        airtime.writable = [this] { return writable; };
     }
 
     /// Polls every 20 ms, as the firmware loop does, from `from_ms` up to `to_ms`.
@@ -190,7 +198,56 @@ void flood_ttl_adapts() {
     resident.airtime.attach(request, Priority::Requests);
     resident.airtime.flood().adapt(true);
     resident.airtime.poll(0);
-    require(resident.ttls == std::vector<std::uint8_t>{10}, "Airtime sends by Flood with the adapting TTL");
+    require(resident.ttls == std::vector<std::uint8_t>{10}, "Airtime sends with the adapting TTL");
+}
+
+/// However it is configured, a flooded frame or one toward the root never goes with TTL 1, which would reach the
+/// neighbours only.
+void flood_ttl_is_at_least_two() {
+    using bricks::tet::FloodTtl;
+    FloodTtl flood({.start = 1, .min = 0, .max = 1});
+    flood.adapt(true);
+    require(flood.ttl() == 2, "the start is raised to 2");
+
+    for (std::uint64_t now = 0; now <= 10 * 60'000; now += 1000)
+        flood.poll(now);
+
+    require(flood.ttl() == 2, "it never drops below 2");
+    flood.configure({.start = 1, .min = 1, .max = 16});
+    flood.adapt(true);
+    require(flood.ttl() == 2, "nor after configuring it again");
+}
+
+/// Uplink frames go toward the root, others flooded or to the neighbours; each with its source's priority, the root's
+/// commands the most urgent.
+void kinds_and_priorities() {
+    using bricks::disnet::mesh::Kind;
+    Resident resident;
+    Queue command('c', 1, false);
+    Queue request('r', 1, false);
+    Queue session('s', 1);
+    resident.airtime.attach(command, Priority::Command);
+    resident.airtime.attach(request, Priority::Requests);
+    resident.airtime.attach(session, Priority::Session);
+    resident.airtime.poll(0);
+    require(resident.sent == std::vector<std::uint8_t>{'c', 'r', 's'}, "all three go");
+    require(resident.options[0].kind == Kind::Flood && resident.options[0].priority == 0, "commands flood, first");
+    require(resident.options[1].kind == Kind::Root && resident.options[1].ttl >= 2, "requests go toward the root");
+    require(resident.options[2].kind == Kind::Neighborhood && resident.options[2].ttl == 1, "sessions to neighbours");
+    require(resident.options[1].priority < resident.options[2].priority, "in the order of their sources");
+}
+
+/// While the network takes no frame, no source is asked, so none loses one.
+void waits_while_not_writable() {
+    Resident resident;
+    Queue session('s', 4);
+    resident.airtime.attach(session, Priority::Session);
+    resident.writable = false;
+    resident.run(0, 1000);
+    require(resident.sent.empty() && session.left() == 4, "nothing is asked for");
+    resident.writable = true;
+    resident.airtime.poll(1020);
+    require(!resident.sent.empty(), "then they go");
 }
 
 /// A token pays for 250 bytes: a full datagram costs six, so such frames go out at 4/6 a second, the bucket going
@@ -306,5 +363,8 @@ int main() {
     transfer_takes_what_is_left();
     detach_and_slots();
     flood_ttl_adapts();
+    flood_ttl_is_at_least_two();
+    kinds_and_priorities();
+    waits_while_not_writable();
     std::cout << "Airtime tests passed\n";
 }

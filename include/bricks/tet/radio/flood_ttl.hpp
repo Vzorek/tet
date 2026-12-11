@@ -7,8 +7,8 @@
 
 namespace bricks::tet {
 
-/// The TTL of a frame to neighbours only: Flood's TTL counts hops, so 1 reaches the neighbours and nobody repeats it.
-inline constexpr std::uint8_t nearby_ttl = 1;
+/// The least TTL of a flooded frame or one toward the root: 1 would reach the neighbours only.
+inline constexpr std::uint8_t min_flood_ttl = 2;
 
 /// The TTL of every frame sent by Flood while no run adapts it: the hops it travels. 3 keeps the reach it had when Flood's
 /// TTL counted repeats and this was 2: in a crowd, the third rebroadcast makes up for frames lost to collisions
@@ -40,7 +40,7 @@ class FloodTtl {
     std::size_t _raised = 0;  ///< Times the TTL went up, for diagnostics and tests.
     std::size_t _lowered = 0; ///< Times it went down.
 
-    explicit FloodTtl(Config config = {}) : m_config(config), m_ttl(config.start) {}
+    explicit FloodTtl(Config config = {}) : m_config(bounded(config)), m_ttl(m_config.start) {}
 
     /// The TTL for the next frame sent by Flood.
     std::uint8_t ttl() const {
@@ -53,7 +53,7 @@ class FloodTtl {
 
     /// Takes effect at the next `adapt`.
     void configure(Config config) {
-        m_config = config;
+        m_config = bounded(config);
     }
 
     /// Starts adapting from `Config::start`, or stops and goes back to `fixed_flood_ttl`.
@@ -92,6 +92,14 @@ class FloodTtl {
     }
 
   private:
+    /// Never below `min_flood_ttl`, whatever the configuration says.
+    static Config bounded(Config config) {
+        config.min = std::max(config.min, min_flood_ttl);
+        config.max = std::max(config.max, config.min);
+        config.start = std::clamp(config.start, config.min, config.max);
+        return config;
+    }
+
     Config m_config;
     bool m_adapting = false;
     std::uint8_t m_ttl;
