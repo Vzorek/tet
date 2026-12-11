@@ -31,10 +31,10 @@ try {
     await more(page,'Forest','Export');
     const download = await downloadPromise;
     const exported = await readFile(await download.path());
-    // A setup is 'S' then its u16 little-endian length-prefixed name; objects carry no format version byte.
+    // A setup is 'S', its u16 number, then its u16 little-endian length-prefixed name; objects carry no format version byte.
     const name = 'Forest ' + mode;
-    assert.equal(exported[0], 83); assert.equal(exported.readUInt16LE(1), name.length);
-    assert.equal(exported.subarray(3, 3 + name.length).toString(), name);
+    assert.equal(exported[0], 83); assert.equal(exported.readUInt16LE(3), name.length);
+    assert.equal(exported.subarray(5, 5 + name.length).toString(), name);
     await page.reload(); await page.locator('body[data-ready]').waitFor();
     assert.match(await page.locator('#setup-list').innerText(),/Forest/);
     await more(page,'Forest','Under another name');
@@ -60,17 +60,28 @@ try {
     await late.locator('#setup-form [name=name]').fill('Late edit');
     await page.locator('#setup-form [name=name]').fill('Elsewhere');
     await page.getByRole('button',{name:'Save setup',exact:true}).click();
-    await page.getByText('Elsewhere',{exact:true}).first().waitFor();
+    await page.locator('#setup-list .row strong',{hasText:/· Elsewhere$/}).first().waitFor();
     await late.locator('#setup-form [name=name]').fill('Late edit, more');
     await late.getByRole('button',{name:'Save setup',exact:true}).click();
     await late.locator('#notice.error').waitFor();
     await late.reload(); await late.getByText(/unsaved setup is back/).waitFor(); await late.locator('body[data-ready]').waitFor();
     await late.getByRole('button',{name:'Save setup',exact:true}).click();
     await late.locator('#notice',{hasText:/^Saved/}).waitFor();
-    const names = await late.locator('#setup-list .row strong').allInnerTexts();
+    // A row shows its setup's number, then its name.
+    const names = (await late.locator('#setup-list .row strong').allInnerTexts()).map(text => text.replace(/^\d+ · /, ''));
     assert.ok(names.includes('Elsewhere') && names.includes('Late edit, more (copy)'), names.join());
     await late.close();
     await page.reload(); await page.locator('body[data-ready]').waitFor();
+
+    // A setup file of tet build opens in the form, where its values may change before it is saved.
+    const built = { number: 7, name: 'Chain ' + mode, game: 'routing-game', values: 'duty=1', devices: 'name=A source', cards: 'colour=2 truck' };
+    await page.locator('#setup-file').setInputFiles({ name: '7.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(built)) });
+    assert.equal(await page.locator('#setup-form [name=number]').inputValue(), '7');
+    assert.equal(await page.locator('[name=cards]').inputValue(), 'colour=2 truck');
+    await page.locator('#setup-form [name=info]').fill('duty=2');
+    await page.getByRole('button',{name:'Save setup',exact:true}).click();
+    await page.locator('#notice',{hasText:/^Saved/}).waitFor();
+    assert.match(await page.locator('#setup-list').innerText(),/7 · Chain/);
 
     if (mode === 'browser') {
       const other = await context.newPage(); await other.goto(url+'/?mode=browser#prepare');
@@ -82,7 +93,7 @@ try {
       await other.getByRole('button',{name:'Save setup',exact:true}).click();
       // It was about to save on top of an old state: it reads that again, and nothing of either is lost.
       await other.locator('#notice',{hasText:/^Saved/}).waitFor();
-      const both = await other.locator('#setup-list .row strong').allInnerTexts();
+      const both = (await other.locator('#setup-list .row strong').allInnerTexts()).map(text => text.replace(/^\d+ · /, ''));
       assert.ok(both.includes('Second') && both.includes('Conflicting'), both.join());
       await other.close();
       // A storage abort must not be reported as a save.

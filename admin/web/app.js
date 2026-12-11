@@ -438,6 +438,22 @@ $('session-setup').onchange = nameSession;
 $('close-session').onclick = () => { $('session-form').hidden = true; };
 try { sessionName.value = sessionStorage.getItem('bricks-session-name') ?? ''; } catch { /* none */ }
 $('new-setup').onclick = () => edit(null);
+/// A setup file that `tet build` wrote (docs/setups.md): it opens in the form, over the setup of its number if there is one, to change and save.
+$('setup-file').onchange = async () => {
+  const file = $('setup-file').files[0];
+  $('setup-file').value = '';
+  if (!file) return;
+  let made;
+  try { made = JSON.parse(await file.text()); } catch { made = null; }
+  const text = key => typeof made?.[key] === 'string' ? made[key] : '';
+  if (!Number.isInteger(made?.number) || !text('name') || !text('game')) { notice(t('notSetupFile'), true); return; }
+  location.hash = 'prepare';
+  edit(state.setups.find(s => s.number === made.number) ?? null);
+  const fields = { name: text('name'), number: made.number, game: text('game'), info: text('values'), assignments: text('devices'), cards: text('cards') };
+  for (const [key, value] of Object.entries(fields)) setupForm.elements[key].value = value;
+  $('device-rows').open = !!fields.assignments; $('card-rows').open = !!fields.cards;
+  rowCounts(); changed(true);
+};
 /// Live view answers are status too: the bar shows them, unless a command was sent since `mark`.
 const pollLive = initLive({
   usb, execute, read, state: () => state, busy: () => busy, notice, said: () => said, mark: () => rootMark,
@@ -1089,7 +1105,7 @@ async function readGames() {
     observe(result.observed); render();
   } catch (error) { if (error.uncertain && mark === rootMark) { observe(null); missing ||= 'read'; notice(error.message, true, error.detail); } }
 }
-$('game-more').onclick = e => menu(e.currentTarget, [['again', t('listGames'), readCatalog], ['tag', t('namesFile'), () => $('names-file').click()],
+$('game-more').onclick = e => menu(e.currentTarget, [['file', t('loadSetup'), () => $('setup-file').click()], ['again', t('listGames'), readCatalog], ['tag', t('namesFile'), () => $('names-file').click()],
   ...(inBrowser && !window.BricksDownloads ? [['save', t('saveAll'), saveAll], ['upload', t('loadAll'), loadAll]] : [])]);
 /// The whole workspace as a file, to take it to another browser; what that has is replaced.
 async function saveAll() {
