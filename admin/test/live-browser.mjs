@@ -32,17 +32,17 @@ try {
   // Without the build's names table the list leaves the values out; with it they are named.
   assert.match(await page.locator('#live-status').innerText(), /Values have no names/);
   assert.doesNotMatch(await page.locator('#live-devices').innerText(), /field 0=/);
-  await page.locator('#switch').click();
+  await page.locator('#switch a:not([aria-current])').click();
   await page.locator('#names-file').setInputFiles(process.env.NAMES_FILE);
   await page.getByText('Names file saved.', { exact: true }).waitFor();
-  await page.locator('#switch').click();
+  await page.locator('#switch a:not([aria-current])').click();
   await page.waitForFunction(() => /station=\w+/.test(document.getElementById('live-devices').innerText));
   assert.match(await page.locator('#live-devices').innerText(), /generic 0003[\s\S]*station=\w+/);
 
   // The game's map only shows: pulling at a dot pans it.
   const field = page.locator('#map-field'), board = await page.locator('#board').boundingBox();
-  const prepare = async on => { await on.locator('#switch').click(); await on.locator('#bar.setting').waitFor(); };
-  const back = async on => { await on.locator('#switch').click(); await on.locator('#bar.setting').waitFor({ state: 'detached' }); };
+  const prepare = async on => { await on.locator('#switch a:not([aria-current])').click(); await on.locator('#bar.setting').waitFor(); };
+  const back = async on => { await on.locator('#switch a:not([aria-current])').click(); await on.locator('#bar.setting').waitFor({ state: 'detached' }); };
   // A device is found by the end of its id, whichever way it is named.
   // Both chargers are placed while setting up, one dragged from the list and one by the keyboard: the first placement creates a map.
   await prepare(page);
@@ -152,6 +152,33 @@ try {
   await fresh.locator('.renaming input').fill('Cíl'); await fresh.keyboard.press('Enter');
   await fresh.locator('#live-devices .pick', { hasText: 'Cíl' }).waitFor();
   await row('Bára').waitFor();
+  // A sidebar's edge is dragged; its width stays after a reload, and a double click puts it back.
+  const wide = async id => Math.round((await fresh.locator(id).boundingBox()).width), pull = async (grip, by) => {
+    const at = await fresh.locator(grip).boundingBox();
+    await fresh.mouse.move(at.x + 4, at.y + 100); await fresh.mouse.down(); await fresh.mouse.move(at.x + 4 + by, at.y + 100, { steps: 4 }); await fresh.mouse.up();
+  };
+  await pull('#grip-devices', 80); assert.equal(await wide('#devices'), 380);
+  if (!await fresh.locator('#panel').isVisible()) await fresh.locator('#toggle-panel').click();
+  await pull('#grip-panel', -60); assert.equal(await wide('#panel'), 410);
+  await fresh.locator('#grip-panel').focus(); await fresh.keyboard.press('ArrowRight'); assert.equal(await wide('#panel'), 390);
+  await fresh.reload(); await fresh.locator('.dot.static[aria-label^="B"]').first().waitFor();
+  assert.deepEqual([await wide('#devices'), await wide('#panel')], [380, 390]);
+  await pull('#grip-devices', 2000); assert.equal(await wide('#devices'), Math.round(await fresh.evaluate(() => innerWidth) * 0.45));
+  for (const [grip, id, usual] of [['#grip-devices', '#devices', 300], ['#grip-panel', '#panel', 350]]) { await fresh.locator(grip).dblclick(); assert.equal(await wide(id), usual); }
+  await fresh.waitForTimeout(300); // The map follows the sidebars.
+  // Scrolling moves the map along both axes; Ctrl zooms it about the mouse.
+  const view = () => fresh.evaluate(() => { const { e, f, a } = new DOMMatrix(document.getElementById('map-field').style.transform); return [e, f, a]; });
+  const middle = await fresh.locator('#board').boundingBox(), from = await view();
+  await fresh.mouse.move(middle.x + middle.width / 2, middle.y + middle.height / 2);
+  await fresh.mouse.wheel(120, 120);
+  await fresh.waitForFunction(was => new DOMMatrix(document.getElementById('map-field').style.transform).e !== was, from[0]);
+  const scrolled = await view();
+  const step = scrolled.map((value, i) => Math.round(value - from[i]));
+  assert.ok(step[0] < 0 && step[0] === step[1] && step[2] === 0, step);
+  await fresh.keyboard.down('Shift'); await fresh.mouse.wheel(0, -120); await fresh.keyboard.up('Shift');
+  await fresh.waitForFunction(was => Math.round(new DOMMatrix(document.getElementById('map-field').style.transform).e) === Math.round(was), from[0]);
+  await fresh.keyboard.down('Control'); await fresh.mouse.wheel(0, -100); await fresh.keyboard.up('Control');
+  await fresh.waitForFunction(was => new DOMMatrix(document.getElementById('map-field').style.transform).a > was * 1.2, from[2]);
   assert.deepEqual(errors, []);
 } finally { await browser.close(); }
 console.log('Live view: state with names, placing chargers, background image, packs beside chargers, reload passed');

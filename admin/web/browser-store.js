@@ -33,6 +33,25 @@ export async function openBrowserStore() {
         };
       });
     },
+    /// The whole workspace as text.
+    read() {
+      return new Promise((resolve, reject) => {
+        const read = db.transaction('workspace').objectStore('workspace').get('state');
+        read.onsuccess = () => resolve(read.result ?? '');
+        read.onerror = () => reject(read.error);
+      });
+    },
+    /// Takes such a text in place of what there is, if the core can read it.
+    replace(snapshot) {
+      return new Promise((resolve, reject) => {
+        const { status, error } = snapshot ? JSON.parse(execute(core, snapshot, 'op=list')) : { error: 'Empty' };
+        if (status !== 200) throw new Error(error);
+        const tx = db.transaction('workspace', 'readwrite', { durability: 'strict' });
+        tx.objectStore('workspace').put(snapshot, 'state');
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+      });
+    },
     close() { db.close(); },
   };
 }

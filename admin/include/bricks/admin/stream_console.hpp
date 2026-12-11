@@ -14,6 +14,8 @@ class StreamConsole final : public RootConsole {
     std::string exchange(std::string_view command) override;
     std::string listing(std::string_view command, std::vector<std::string>& lines) override;
     void resync() override;
+    /// Passes over whatever is still to come of older answers, on the transport as it is.
+    void sync();
 
   private:
     /// With `skip_strays`, answers to anything else are passed over rather than refused.

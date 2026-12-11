@@ -31,10 +31,18 @@ emcmake cmake -S admin -B /tmp/bricks-admin-wasm
 cmake --build /tmp/bricks-admin-wasm -j 4
 ```
 
-Serve `/tmp/bricks-admin-wasm/web` through any static HTTP server and open
-`/?mode=browser`. Browser mode needs no application server for editing/saving.
-To preview both modes on one origin, give the native service that Wasm web directory
-as its second argument. Browser and service workspaces are intentionally separate.
+This also makes `/tmp/bricks-admin-wasm/static`: the [page that needs no service](docs/platform-hosting.md#offline), for
+any web host with https, which works offline with the root at the computer's USB. To try it on this computer,
+open `http://localhost:8080` in Chrome, Edge or Firefox after
+
+```sh
+python3 -m http.server 8080 --bind 127.0.0.1 --directory /tmp/bricks-admin-wasm/static
+```
+
+and test it with `python3 admin/test/offline.py /tmp/bricks-admin-wasm/static` and `node admin/test/usb.mjs /tmp/bricks-admin-wasm/static`.
+
+To have both modes on one origin, give the native service `/tmp/bricks-admin-wasm/web`
+as its second argument and open `/?mode=browser` or `/?mode=service`. Browser and service workspaces are intentionally separate.
 No automatic mode fallback hides a storage failure.
 
 Run the browser checks against a fresh service workspace with both sets of assets:
@@ -57,7 +65,7 @@ Install Playwright/Chromium in your test environment. `PLAYWRIGHT_MODULE` and
 Wasm/IndexedDB and HTTP/file modes, not mocked domain logic. The build copies web
 assets at CMake configure time: rerun configuration after editing web files.
 
-Admin 0.21.3, like 0.17.0, reads BADMIN01 through BADMIN07 workspaces and writes BADMIN08, which has the live view's maps without device placements (now in the setup on the root) and
+Admin 0.22.1, like 0.17.0, reads BADMIN01 through BADMIN07 workspaces and writes BADMIN08, which has the live view's maps without device placements (now in the setup on the root) and
 names tables, on the next save; older admin binaries cannot read it, so upgrade all writers together. The
 [workspace doc](docs/workspace.md#current-workflow) describes the setup rows and the format history. Draft seeds are planning metadata; TET’s root still
 chooses the actual session nonce. Exports require root validation before deployment.

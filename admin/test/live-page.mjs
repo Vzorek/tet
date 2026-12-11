@@ -390,7 +390,7 @@ assert.equal(rowOf(silent).children[0].children[0].children[1].children[0].textC
 const packs = rows().filter(row => / 0\d{3}| 00b1/.test(row.children[0].children[0].children[1].textContent) && row.children[0].children[0].children[1].textContent.startsWith('pack'));
 assert.equal(packs.at(-1), rowOf(silent));
 // One that is only quiet, with nothing to record, is there: it counts and keeps its place.
-devices.at(-2).heard = 230000; devices[2].heard = 250000; replies = [live('0000000000000008', [], { newest: 2, oldest: 1 })];
+devices.at(-2).heard = 230000; devices[2].heard = 310000; replies = [live('0000000000000008', [], { newest: 2, oldest: 1 })];
 await poll();
 assert.equal($('live-count').textContent, '4/5');
 assert.ok(rows().indexOf(rowOf(silent)) < rows().indexOf(rowOf(pat)));
@@ -422,7 +422,7 @@ assert.match(box('pack 00b1').children[2].children[1].children[0].textContent, /
 // What is old shows fainter: a dot by how old its place is, a row by when the device was heard, its name always readable. Not an error.
 const seen_ = id => [$('map-field').children.find(c => c.dataset.at === 'dot ' + id)?.style.opacity, ...rowOf(id).children[0].children[0].children.slice(0, 2).map(c => c.style.opacity)];
 const ages = [];
-for (const heard of [130000, 230000, 250000, 370000, 610000, 910000]) {
+for (const heard of [130000, 230000, 310000, 370000, 610000, 910000]) {
   devices.at(-2).heard = heard; replies = [live('0000000000000009', [], { newest: 7, oldest: 1 })];
   await poll();
   ages.push(seen_(late)[1]);

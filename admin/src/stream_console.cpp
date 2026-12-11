@@ -15,19 +15,22 @@ void StreamConsole::resync() {
     if (reopen_)
         reopen_();
 
+    try {
+        sync();
+    } catch (const std::exception&) {
+        // It may have been glued to the end of a command that was cut off.
+        sync();
+    }
+}
+
+void StreamConsole::sync() {
     pending_.clear();
     // A root answers its commands in order, and answers a verb it does not know with that verb. So once it has answered
     // one that was never asked before, nothing older is still to come.
     if (!syncs_)
         syncs_ = std::random_device{}();
 
-    const auto ask_new_verb = [this] { ask("sync" + std::to_string(++syncs_), true); };
-    try {
-        ask_new_verb();
-    } catch (const std::exception&) {
-        // It may have been glued to the end of a command that was cut off.
-        ask_new_verb();
-    }
+    ask("sync" + std::to_string(++syncs_), true);
 }
 
 std::string StreamConsole::ask(std::string_view command, bool skip_strays, std::vector<std::string>* lines) {

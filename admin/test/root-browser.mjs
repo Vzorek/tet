@@ -29,10 +29,10 @@ try {
     await page.locator('#session-form [type=submit]').click();
     if (mode === 'service') await agree(); // The root holds the first mode's run.
     await page.getByText(/does not have the game “test”/).first().waitFor();
-    await page.locator('#switch').click();
+    await page.locator('#switch a:not([aria-current])').click();
     await page.locator('#tool-ready.bad[title*="does not have the game “test”"]').waitFor();
 
-    await page.locator('#switch').click();
+    await page.locator('#switch a:not([aria-current])').click();
     // A 'G' kind byte with no name: packages carry no format version, so a malformed one is refused as malformed.
     await page.locator('#package-file').setInputFiles({name:'invalid.tet', mimeType:'application/octet-stream', buffer:Buffer.from([71,3])});
     await page.getByText(/truncated Tet data/).waitFor();
@@ -53,7 +53,7 @@ try {
     await page.locator('#session-form [type=submit]').click(); await agree();
     await page.locator('#bar-game', {hasText:'Golden round is ready'}).waitFor();
     await page.getByText(/^Ready: golden/).waitFor();
-    await page.locator('#switch.next').click();
+    await page.locator('#switch .next').click();
     await page.locator('#bar.paused #bar-run', {hasText:'Ready'}).waitFor();
     assert.equal(await page.locator('#root-draft option:checked').innerText(), 'Golden round');
     // A value changed before the start leaves it ready, also for a browser that knows nothing of that change.
@@ -137,7 +137,7 @@ try {
     }
     await page.locator('#toggle-panel').click();
     // Setting up the next game leaves the running one alone, up to pressing Make ready.
-    await page.locator('#switch').click();
+    await page.locator('#switch a:not([aria-current])').click();
     await page.locator('#bar.setting', {hasText:/Golden round is running/}).waitFor();
     await page.locator('#setup-list').getByRole('button', {name:'Make ready',exact:true}).first().click();
     await page.locator('#notice', {hasText:/Prepared\. Golden round goes on/}).waitFor();
@@ -145,9 +145,9 @@ try {
     // Pausing works from here too, and asks; starting does not.
     await page.locator('#tool-play').click(); await agree();
     await page.locator('#bar-game', {hasText:'Golden round is paused'}).waitFor(); await off('#tool-play');
-    await page.locator('#switch').click(); await page.locator('#tool-play').click(); await agree(); await page.locator('#bar.running').waitFor();
-    await page.locator('#switch').click(); await page.locator('#bar.setting').waitFor();
-    await page.locator('#switch').click();
+    await page.locator('#switch a:not([aria-current])').click(); await page.locator('#tool-play').click(); await agree(); await page.locator('#bar.running').waitFor();
+    await page.locator('#switch a:not([aria-current])').click(); await page.locator('#bar.setting').waitFor();
+    await page.locator('#switch a:not([aria-current])').click();
     await page.locator('#bar.running', {hasText:'Running'}).waitFor();
     assert.equal(await page.locator('#install-package').isDisabled(), true);
     await off('#tool-ready'); await off('#tool-new');
@@ -156,7 +156,7 @@ try {
     // Cancelling makes, chooses and sends nothing. What was prepared and not played can be deleted.
     const sends = []; page.on('request', r => /api.root/.test(r.url()) && !/op=(status|live|labels|catalog|devices|params|shared)/.test(r.postData()) && sends.push(r.postData()));
     const prepared = () => page.locator('#root-draft option').allInnerTexts(), were = await prepared(), was = await page.locator('#root-draft').inputValue();
-    await page.locator('#switch').click();
+    await page.locator('#switch a:not([aria-current])').click();
     await more('Root test', 'Under another name');
     await page.locator('#session-form [name=name]').fill('Cancelled round');
     for (const press of [() => page.locator('#session-form [type=submit]').click(), () => more('Root test', 'Make ready again')]) {
@@ -169,7 +169,7 @@ try {
     await page.locator('#notice', {hasText:/^Saved/}).waitFor();
     assert.equal((await prepared()).length, were.length - 1);
     assert.equal(await page.locator('#root-draft').inputValue(), was);
-    await page.locator('#switch').click();
+    await page.locator('#switch a:not([aria-current])').click();
     // The root changes behind the page: the guard refuses, nothing is started, and connecting again goes on.
     await page.route('**/api/root', async route => {
       const body = new URLSearchParams(route.request().postData());
@@ -228,11 +228,11 @@ try {
     });
     await page.locator('#tool-new').click(); await agree();
     await page.locator('#bar-run', {hasText:'Not connected'}).waitFor();
-    await page.locator('#switch').click();
+    await page.locator('#switch a:not([aria-current])').click();
     await page.locator('#bar-game', {hasText:'Not connected'}).waitFor();
     down = false;
     await page.locator('#notice', {hasText:/^Connected again\. Golden round is ready/}).waitFor({timeout:40000});
-    await page.locator('#switch').click();
+    await page.locator('#switch a:not([aria-current])').click();
     await page.locator('#bar.paused #bar-run', {hasText:'Ready'}).waitFor();
     assert.equal(creates, 1); await off('#tool-ready');
     assert.equal(await runs(), 4);

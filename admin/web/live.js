@@ -129,7 +129,12 @@ function choose(id) {
 /// Whether the map being set up is the one the running game shows.
 function sharedMap() { return workspace.preparing() && workspace.observed()?.running === '1' && !!mapId && remembered(allMaps(), false) === mapId; }
 
-/// One request to the root's service. An error's message is for the organizer; its `detail` is what the service said,
+/// Why there is no root, and what to do about it.
+export function noRootText() {
+  const usb = workspace?.usb;
+  return t(!usb ? globalThis.BricksDownloads ? 'noRootUsb' : 'noRoot' : usb.lack === 'secure' ? 'notSecure' : usb.lack ? 'noUsb' : 'plugIn');
+}
+/// One request to the root's service, or to the root itself at this computer's USB. An error's message is for the organizer; its `detail` is what the service said,
 /// and `uncertain` that nothing is known of the root any more.
 /// A request has two minutes if it may move a whole package or setup, else 20 s: longer than the service takes itself.
 export async function askRoot(fields) {
@@ -137,10 +142,10 @@ export async function askRoot(fields) {
   const read = ['status', 'live', 'devices', 'params', 'shared', 'labels', 'catalog', 'session', 'inspect-package'].includes(fields.op), quick = ['status', 'live', 'devices', 'params', 'param', 'shared', 'share', 'conflict', 'blink', 'start', 'pause'].includes(fields.op);
   const perhaps = read ? '' : ' ' + t('perhaps');
   try {
-    response = await fetch('/api/root', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Bricks-Admin': '1' }, body: new URLSearchParams(fields), signal: AbortSignal.timeout(quick ? 20000 : 120000) });
+    response = await (workspace?.usb?.request ?? fetch)('/api/root', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Bricks-Admin': '1' }, body: new URLSearchParams(fields), signal: AbortSignal.timeout(quick ? 20000 : 120000) });
     result = await response.json();
   } catch (error) {
-    throw Object.assign(new Error(t('noAnswer') + perhaps), { detail: error.message, uncertain: true });
+    throw Object.assign(new Error(t(workspace?.usb ? 'noAnswerUsb' : 'noAnswer') + perhaps), { detail: error.message, uncertain: true });
   }
   if (response.ok) return result;
   const detail = result.error || 'Root request failed';
@@ -148,9 +153,9 @@ export async function askRoot(fields) {
   const usb = globalThis.BricksDownloads;
   const plain = refused && fields.op === 'create' && /\b(older|newer|newest)\b/.test(refused) ? t('olderSetup')
     : refused && !result.uncertain ? t('refused', { why: refused.split('; ').map(heardText).join('; ') })
-    : result.uncertain ? t(usb ? 'unclearUsb' : 'unclear') + perhaps
+    : result.uncertain ? t(workspace?.usb?.taken() ? 'portTaken' : usb ? 'unclearUsb' : 'unclear') + perhaps
     : /changed/.test(detail) ? t('rootChanged')
-    : /No root console/.test(detail) ? t(usb ? 'noRootUsb' : 'noRoot')
+    : /No root console/.test(detail) ? noRootText()
     : /No session loaded/.test(detail) ? t('noGameLoaded')
     : heardText(detail);
   throw Object.assign(new Error(plain), { detail, uncertain: !!result.uncertain });
@@ -512,6 +517,7 @@ export const icons = {
   list: svg('M4 6h16M4 12h16M4 18h16'), menu: svg('M5 4h14v16H5zM14 4v16'), close: svg('M6 6l12 12M18 6L6 18'), plus: svg('M12 5v14M5 12h14'), minus: svg('M5 12h14'), home: svg('M4 11l8-7 8 7M6 10v10h12V10'),
   bell: svg('M6 17v-6a6 6 0 0112 0v6l2 2H4zM10 22h4'), help: svg('M9 9a3 3 0 116 0c0 2-3 2.5-3 4.500M12 17.500v.5M12 2a10 10 0 100 20 10 10 0 000-20'), more: svg('M5 12h.1M12 12h.1M19 12h.1'), plug: svg('M9 3v5M15 3v5M6 8h12v3a6 6 0 01-12 0zM12 17v4'), tick: svg('M5 13l4 4L19 7'), ready: svg('M6 21V4h12l-3 4 3 4H6'), restart: svg('M6 5v14M19 5L9 12l10 7z'), upload: svg('M12 16V4M7 9l5-5 5 5M4 20h16'),
   play: svg('M7 4l13 8-13 8z'), pause: svg('M8 5v14M16 5v14'), again: svg('M4 12a8 8 0 108-8H6M10 8L6 4l4-4'), wrench: svg('M14 7a4 4 0 015-5l-2 3 2 2 3-2a4 4 0 01-5 5L8 19a2 2 0 01-3-3z'), pen: svg('M4 20l1-5L16 4l4 4L9 19zM13 7l4 4'),
+  kept: svg('M7 19h10a4 4 0 000-8 6 6 0 00-11.500-1A4.500 4.500 0 007 19zM9 14l2 2 4-4'), notKept: svg('M7 19h10a4 4 0 000-8 6 6 0 00-11.500-1A4.500 4.500 0 007 19zM4 4l16 16'),
   copy: svg('M9 9h11v11H9zM15 9V4H4v11h5'), save: svg('M12 4v12M7 11l5 5 5-5M4 20h16'), file: svg('M6 3h8l5 5v13H6zM14 3v5h5M12 18v-6M9.500 14.500L12 12l2.500 2.500'), tag: svg('M3 12V4h8l9 9-8 8zM7.500 8h.1'), bin: svg('M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13'),
   picture: svg('M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 5M15 9h.1'), noPicture: svg('M3 5h18v14H3zM4 3l16 18'),
   sun: svg('M12 8a4 4 0 100 8 4 4 0 000-8M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6L19 19M5 19l1.4-1.4M17.6 6.4L19 5'), moon: svg('M20 14A8 8 0 1110 4a7 7 0 0010 10z'), half: svg('M12 3a9 9 0 100 18 9 9 0 000-18M12 3v18M12 7h7M12 11h9M12 15h8'),
@@ -1059,6 +1065,9 @@ function zoom(by, x = $('board').clientWidth / 2, y = $('board').clientHeight / 
   at.x = x - (x - at.x) * real; at.y = y - (y - at.y) * real; at.k = k; at.fitted = false;
   show(); nameDots();
 }
+/// How far a scroll moves the map. A notch of a mouse's wheel, which browsers tell as 120 whatever distance they make of it, along one
+/// axis or the other, moves it 100 px along either. A touchpad's 120 is 40 px and moves it as far as the fingers.
+const notched = (px, told) => told && Math.abs(Math.abs(told) - 3 * Math.abs(px)) > 2 ? -told / 120 * 100 : px;
 function initBoard() {
   const board = $('board'), fingers = new Map();
   try { const kept = JSON.parse(sessionStorage.getItem(viewKey)); if (kept) { [at.x, at.y, at.k] = kept; at.fitted = false; show(); } } catch { /* none */ }
@@ -1076,9 +1085,19 @@ function initBoard() {
   // What nothing new is read of goes on fading.
   setInterval(() => { if (live && Date.now() - live.read > 6000) { list(true); draw(true); } else for (const [key, box] of boxes) fillBox(key, box); }, 5000);
   board.addEventListener('wheel', e => {
-    if (e.target.closest('#bottom,.box')) return;
-    const box = board.getBoundingClientRect();
-    e.preventDefault(); zoom(Math.exp(-e.deltaY / 500), e.clientX - box.left, e.clientY - box.top);
+    const zooms = e.ctrlKey || e.metaKey, unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? room().h : 1;
+    if (!zooms && e.target.closest('#bottom,.box')) return;
+    e.preventDefault();
+    let x = e.deltaX * unit, y = e.deltaY * unit;
+    if (zooms) {
+      // Fingers pinching a touchpad come as Ctrl and small steps.
+      const box = board.getBoundingClientRect();
+      zoom(Math.exp(-y / (Math.abs(y) < 50 ? 100 : 500)), e.clientX - box.left, e.clientY - box.top);
+      return;
+    }
+    [x, y] = [notched(x, e.wheelDeltaX), notched(y, e.wheelDeltaY)];
+    if (e.shiftKey && !x) [x, y] = [y, 0];
+    at.x -= x; at.y -= y; at.fitted = false; show();
   }, { passive: false });
   board.onpointerdown = e => {
     // Devices are not dragged but where they are placed: pulling at one moves the map.
@@ -1341,7 +1360,7 @@ export const texts = { en: {
   settingUp: 'Setting up', connectingNow: 'Connecting…', notConnected: 'Not connected', noGameYet: 'No game yet', stopped: 'Stopped', running: 'Running', paused: 'Paused', isReady: 'Ready',
   oneStopped: '{name} stopped', oneRunning: '{name} is running', onePaused: '{name} is paused', oneReady: '{name} is ready', oneThere: '{name} is on the root', again: 'Connected again.', notRepeated: 'The last command was not repeated.', old: '{n} s old',
   connected: 'Connected. Check again', connecting: 'Connecting', connect: 'Connect to the root', makeReady: 'Make ready', start: 'Start', resume: 'Resume', pause: 'Pause', newRun: 'New run',
-  backToGame: 'Back to the game', doneSettingUp: 'Done setting up', setUpNext: 'Set up the next game', setUpGame: 'Set up a game',
+  gripTitle: 'Drag to make it wider or narrower. Double-click: back to the usual width.', switchTitle: 'Prepare or game', sidePrepare: 'Prepare', sideGame: 'Game', backToGame: 'Back to the game', doneSettingUp: 'Done setting up', setUpNext: 'Set up the next game', setUpGame: 'Set up a game',
   whyBack: 'go back to the game first', whySetUp: 'set up a game first', whyRunning: 'a game is running', whyReady: 'it is ready', whyNotConnected: 'not connected', whyNoGame: 'make a game ready first', whyStopped: 'it has stopped: make a new run', whyNothing: 'nothing to play again', whyPause: 'pause the game first', whyNotStarted: 'this one has not started yet',
   stoppedItself: 'The game has stopped by itself. Make a new run to play on.', needsLook: 'Needs a look', errorIs: 'Error: {error}', noError: 'none', errorStorageFull: 'Storage is full', errorJournal: 'Its record of the game is damaged', errorClock: 'The game ran too long', errorRequests: 'Too many exchanges', errorSetup: 'Its setup does not fit the game', errorPackage: 'The game cannot be loaded', errorMemory: 'Out of memory', errorLogic: 'A fault in the game itself', errorInternal: 'A fault inside the root', brokenMany: { one: '{n} device', other: '{n} devices' },
   // What it asks.
@@ -1362,6 +1381,9 @@ export const texts = { en: {
   outdated: 'This setup was changed elsewhere since you began. Yours is now a copy: press Save setup to keep it.', otherPage: 'Another page changed this just now. Try again.', failed: 'Operation failed', serviceSilent: 'The organizer’s service does not answer. See that it runs.', stillHere: 'What you typed is still here.', cannotOpen: 'Cannot open workspace: {error}',
   packageSize: 'A game file is at most 64 KiB and not empty.', packageUnread: 'Cannot read the game file: {error}', installPerhaps: 'It is not certain that it was installed. Do not install it again before looking at the games on the root.', runNotSaved: 'The run is on the root but could not be saved here.', runNotSavedDo: 'Do not make it ready again: reload the page, then link it under Details, Technical.',
   perhaps: 'The last command may or may not have worked, and was not repeated: look before trying again.', noAnswer: 'No answer from the service that talks to the root. See that it runs.', refused: 'The root refused: {why}.', unclear: 'The root did not answer clearly. Check its cable: it connects by itself.', unclearUsb: 'The root did not answer clearly. Check its cable, then press “USB root” in the app.',
+  plugIn: 'Plug the root in, then press the plug and choose it.', noUsb: 'This browser cannot reach a root over USB: open the page in another, or a newer one.', notSecure: 'The browser lets a page reach a root over USB only at an https:// address: open it there.',
+  noAnswerUsb: 'The root did not answer. Press the plug; if that does not help, open the page again.', portTaken: 'The root is there, but does not open. Another page or program may be using it: close that.', otherRoot: 'This is another root than before!', worksOffline: 'Works offline', notOffline: 'Does not work offline yet',
+  saveAll: 'Save everything to a file', loadAll: 'Load everything from a file', loadAllQ: 'Replace everything here by what is in the file?', loadAllLoses: 'All setups, games and maps of this browser are lost.', notEverything: 'This file does not hold everything: it is damaged, or of another kind.',
   rootChanged: 'The root changed since the page last read it, so nothing was sent. Look before trying again.', noRoot: 'This service has no root. Plug the root in, stop the service, and start it again naming the root’s port, for example /dev/ttyACM0.', noRootUsb: 'No root is connected. Plug it in, then press “USB root” in the app.', noGameLoaded: 'No game is on the root yet. Press Make ready.',
   namesSize: 'A names file is at most 16 KiB.', pictureDetailed: 'The picture is too detailed to fit.', pictureUnread: 'Cannot read the picture: {error}', mapDeleted: 'Another page deleted this map.',
   lineDevices: 'Devices, line {n}: ', lineCards: 'Cards, line {n}: ', notCard: '“{word}” is not a card: start with uid=, colour= or marking=.', notDevice: '“{word}” is not a device: its address has 12 digits 0-9 and a-f, or write name= and its name.', needsClass: 'say what the card plays in the game, as in “{word} truck”.', notValue: '“{word}” is not a value: write key=number, after the class if there is one.', already: '“{word}” is already on line {n}.',
@@ -1371,7 +1393,7 @@ export const texts = { en: {
   stoppedBy: 'Stopped: {error}.', missed: { one: '{n} meeting missed: places may be wrong.', other: '{n} meetings missed: places may be wrong.' }, unnamed: 'Values have no names: add the names file.', readAt: 'Read {time}.', asItWas: 'As it was at {time}', asOf: 'As of {time}.', cannotWatch: 'This game cannot be watched.', cannotWatchWhy: 'Only a full root running the partial-root runtime keeps views of every device. A partial root keeps none, nor does a full root of a game under remoteReconciliation "always".',
   nickname: 'Nickname', nicknameTitle: 'Nickname, in this browser and for this run', gone: 'No longer in the game.', lostTrack: 'Lost track of it: restart it, or else replace it.', placeUnknown: 'Place not known', withOne: 'With {name}', withSince: 'With {name}, {since}', lastSeen: 'Last seen at {name}, {since} ago', lastSeenOnce: 'Last seen at {name}, some time ago',
   // The map.
-  board: 'Map of the playing field', zoomIn: 'Zoom in', zoomOut: 'Zoom out', wholeMap: 'Show the whole map', addPicture: 'Add a map picture', trayTitle: 'They have met nothing on the map yet. Click to show all.', noPlaceYet: 'No place yet · {n}', mapKey: 'Square: stays there. Round: by the one it last met, fainter the longer ago.', hidden: { one: '{n} hidden.', other: '{n} hidden.' }, showOnMap: 'Show on the map', showOneOnMap: 'Show on the map: {name}', fewer: 'Fewer', showFewerBy: 'Show fewer by {name}', showAllBy: 'Show all {n} by {name}', clickWhere: 'Click where {name} stands', placingTitle: 'Or move the map with the arrows and press Enter. Delete takes it off.', playingField: 'Playing field',
+  board: 'Map of the playing field', zoomIn: 'Zoom in (Ctrl + scroll)', zoomOut: 'Zoom out (Ctrl + scroll)', wholeMap: 'Show the whole map', addPicture: 'Add a map picture', trayTitle: 'They have met nothing on the map yet. Click to show all.', noPlaceYet: 'No place yet · {n}', mapKey: 'Square: stays there. Round: by the one it last met, fainter the longer ago.', hidden: { one: '{n} hidden.', other: '{n} hidden.' }, showOnMap: 'Show on the map', showOneOnMap: 'Show on the map: {name}', fewer: 'Fewer', showFewerBy: 'Show fewer by {name}', showAllBy: 'Show all {n} by {name}', clickWhere: 'Click where {name} stands', placingTitle: 'Or move the map with the arrows and press Enter. Delete takes it off.', playingField: 'Playing field',
   // Setting up.
   listGames: 'Read the games on the root again', installFile: 'Install a game from a file', namesFile: 'Names file of the game (names.txt): shows values by name', installRoot: 'Install on the root', noGames: 'No games on this root yet: install one from its file.', revision: 'Revision {n}', nameRevision: '{name}, revision {n}',
   newSetup: 'New setup', editSetup: 'Edit setup', saveSetup: 'Save setup', saveSetupTitle: 'Nothing is sent to devices', copyOf: '{name} (copy)', setupName: 'Setup name', setupNameAs: 'Saturday woodland game', gameName: 'Game name', gameNameAs: 'The game’s name on the root', gameValues: 'Game values', deviceRows: 'Devices with their own values', deviceRow: 'One device per line', cardRows: 'Cards with their own values', cardRow: 'Cards, one row per line',
@@ -1394,7 +1416,7 @@ export const texts = { en: {
   settingUp: 'Příprava', connectingNow: 'Připojuji…', notConnected: 'Nepřipojeno', noGameYet: 'Zatím bez hry', stopped: 'Zastaveno', running: 'Běží', paused: 'Pauza', isReady: 'Připraveno',
   oneStopped: '{name}: zastaveno', oneRunning: '{name}: běží', onePaused: '{name}: pauza', oneReady: '{name}: připraveno', oneThere: '{name}: v ústředně', again: 'Znovu připojeno.', notRepeated: 'Poslední příkaz se znovu neposlal.', old: '{n} s staré',
   connected: 'Připojeno. Ověřit znovu', connecting: 'Připojuji', connect: 'Připojit ústřednu', makeReady: 'Připravit ke hře', start: 'Spustit', resume: 'Pokračovat', pause: 'Pozastavit', newRun: 'Nové kolo',
-  backToGame: 'Zpátky ke hře', doneSettingUp: 'Hotovo', setUpNext: 'Připravit další hru', setUpGame: 'Připravit hru',
+  gripTitle: 'Tažením rozšíříte nebo zúžíte. Dvojklik: zpět na běžnou šířku.', switchTitle: 'Příprava nebo hra', sidePrepare: 'Příprava', sideGame: 'Hra', backToGame: 'Zpátky ke hře', doneSettingUp: 'Hotovo', setUpNext: 'Připravit další hru', setUpGame: 'Připravit hru',
   whyBack: 'nejdřív se vraťte ke hře', whySetUp: 'nejdřív připravte hru', whyRunning: 'nějaká hra běží', whyReady: 'už je připravená', whyNotConnected: 'ústředna není připojená', whyNoGame: 'nejdřív připravte hru', whyStopped: 'hra se zastavila, založte nové kolo', whyNothing: 'není co hrát znovu', whyPause: 'nejdřív hru pozastavte', whyNotStarted: 'tohle kolo ještě nezačalo',
   stoppedItself: 'Hra se sama zastavila. Dál se dá hrát v novém kole.', needsLook: 'Potřebuje pomoc', errorIs: 'Chyba: {error}', noError: 'žádná', errorStorageFull: 'Úložiště je plné', errorJournal: 'Záznam hry je poškozený', errorClock: 'Hra trvá moc dlouho', errorRequests: 'Příliš mnoho výměn', errorSetup: 'Příprava nesedí ke hře', errorPackage: 'Hra nejde načíst', errorMemory: 'Došla paměť', errorLogic: 'Chyba ve hře samotné', errorInternal: 'Chyba uvnitř ústředny', brokenMany: { one: '{n} zařízení', few: '{n} zařízení', other: '{n} zařízení' },
   startQ: 'Spustit: {name}?', resumeQ: 'Pokračovat: {name}?', pauseQ: 'Pozastavit: {name}?', newRunQ: 'Nové kolo: {name}?', replaceQ: 'Nahradit: {name}?', replace: 'Nahradit', installQ: 'Nahrát {name}, verzi {n}?', install: 'Nahrát',
@@ -1411,6 +1433,9 @@ export const texts = { en: {
   outdated: 'Tuhle přípravu mezitím někdo změnil jinde. Z vaší je teď kopie. Uložte ji, ať o ni nepřijdete.', otherPage: 'Právě to někdo změnil na jiné stránce. Zkuste to znovu.', failed: 'Nepovedlo se to', serviceSilent: 'Program organizátora neodpovídá. Podívejte se, jestli běží.', stillHere: 'Co jste napsali, tu zůstalo.', cannotOpen: 'Data nejdou otevřít: {error}',
   packageSize: 'Soubor s hrou má nejvýš 64 KiB a není prázdný.', packageUnread: 'Soubor s hrou nejde přečíst: {error}', installPerhaps: 'Není jisté, jestli se hra nahrála. Nenahrávejte ji znovu, dokud se nepodíváte na hry v ústředně.', runNotSaved: 'Kolo je v ústředně, ale nepovedlo se ho tady uložit.', runNotSavedDo: 'Nepřipravujte hru znovu: načtěte stránku znovu a kolo propojte v Podrobnostech, Technické.',
   perhaps: 'Poslední příkaz možná prošel a možná ne. Znovu se neposlal: než to zkusíte, podívejte se.', noAnswer: 'Program, který mluví s ústřednou, neodpovídá. Podívejte se, jestli běží.', refused: 'Ústředna to odmítla: {why}.', unclear: 'Ústředna neodpověděla srozumitelně. Zkontrolujte kabel, připojí se sama.', unclearUsb: 'Ústředna neodpověděla srozumitelně. Zkontrolujte kabel, a v aplikaci stiskněte „USB root“.',
+  plugIn: 'Zapojte ústřednu, pak stiskněte zástrčku a vyberte ji.', noUsb: 'Tento prohlížeč se k ústředně přes USB nedostane: otevřete stránku v jiném nebo v novějším.', notSecure: 'Prohlížeč pustí stránku k ústředně přes USB jen na adrese https://: otevřete ji tam.',
+  noAnswerUsb: 'Ústředna neodpověděla. Stiskněte zástrčku; když to nepomůže, otevřete stránku znovu.', portTaken: 'Ústředna je zapojená, ale nejde otevřít. Možná ji používá jiná stránka nebo program: zavřete je.', otherRoot: 'Tohle je jiná ústředna než předtím!', worksOffline: 'Funguje i bez internetu', notOffline: 'Bez internetu zatím nefunguje',
+  saveAll: 'Uložit všechno do souboru', loadAll: 'Načíst všechno ze souboru', loadAllQ: 'Nahradit všechno tady tím, co je v souboru?', loadAllLoses: 'Všechny přípravy, hry a mapy v tomto prohlížeči se ztratí.', notEverything: 'V tomto souboru není všechno: je poškozený, nebo jiného druhu.',
   rootChanged: 'V ústředně se mezitím něco změnilo, takže se nic neposlalo. Podívejte se, než to zkusíte znovu.', noRoot: 'Program nemá ústřednu. Zapojte ji, program ukončete a spusťte ho znovu s jejím portem, třeba /dev/ttyACM0.', noRootUsb: 'Ústředna není připojená. Zapojte ji a v aplikaci stiskněte „USB root“.', noGameLoaded: 'V ústředně ještě není hra. Připravte ji.',
   namesSize: 'Soubor s názvy má nejvýš 16 KiB.', pictureDetailed: 'Obrázek je moc podrobný, nevejde se.', pictureUnread: 'Obrázek nejde přečíst: {error}', mapDeleted: 'Tuhle mapu smazal někdo na jiné stránce.',
   lineDevices: 'Zařízení, řádek {n}: ', lineCards: 'Karty, řádek {n}: ', notCard: '„{word}“ není karta: začněte uid=, colour= nebo marking=.', notDevice: '„{word}“ není zařízení: adresa má 12 znaků 0-9 a a-f, nebo napište name= a jeho jméno.', needsClass: 'napište, co karta ve hře hraje, třeba „{word} truck“.', notValue: '„{word}“ není hodnota: pište klíč=číslo, až za druhem, pokud tam je.', already: '„{word}“ už je na řádku {n}.',
@@ -1418,7 +1443,7 @@ export const texts = { en: {
   heardOf: 'Za poslední 4 minuty se ozvalo {n} z {all}', allHeard: 'Za poslední 4 minuty se ozvala všechna', onMap: '■ Na mapě', notJoined: 'Ještě se nepřipojilo', new: 'nové', dragHint: 'Přetáhněte na mapu to, co stojí na místě.', notHeard: 'Neozvalo se', heardAgo: 'Ozvalo se před {ago}',
   stoppedBy: 'Zastaveno: {error}.', missed: { one: 'Chybí {n} setkání: místa nemusí sedět.', few: 'Chybí {n} setkání: místa nemusí sedět.', other: 'Chybí {n} setkání: místa nemusí sedět.' }, unnamed: 'Hodnoty nemají názvy: přidejte soubor s názvy.', readAt: 'Načteno {time}.', asItWas: 'Stav v {time}', asOf: 'Stav v {time}.', cannotWatch: 'Tahle hra se nedá sledovat.', cannotWatchWhy: 'Přehled o všech zařízeních má jen úplný root s partial-root runtime. Částečný root ho nemá, stejně jako úplný root u hry s remoteReconciliation "always".',
   nickname: 'Přezdívka', nicknameTitle: 'Přezdívka, v tomto prohlížeči a pro toto kolo', gone: 'Už není ve hře.', lostTrack: 'Nejde dál sledovat: restartujte ho, nebo ho vyměňte.', placeUnknown: 'Neví se, kde je', withOne: 'U {name}', withSince: 'U {name}, {since}', lastSeen: 'Naposled u {name}, před {since}', lastSeenOnce: 'Naposled u {name}, už je to nějakou dobu',
-  board: 'Mapa hřiště', zoomIn: 'Přiblížit', zoomOut: 'Oddálit', wholeMap: 'Celá mapa', addPicture: 'Přidat obrázek mapy', trayTitle: 'Zatím nepotkala nic, co je na mapě. Kliknutím ukážete všechna.', noPlaceYet: 'Zatím bez místa · {n}', mapKey: 'Čtverec: stojí na místě. Kolečko: u toho, co naposled potkalo, tím bledší, čím je to déle.', hidden: { one: '{n} skryté.', few: '{n} skrytá.', other: '{n} skrytých.' }, showOnMap: 'Ukázat na mapě', showOneOnMap: 'Ukázat na mapě: {name}', fewer: 'Méně', showFewerBy: 'Ukázat méně u {name}', showAllBy: 'Ukázat všech {n} u {name}', clickWhere: 'Klikněte, kde stojí {name}', placingTitle: 'Nebo posuňte mapu šipkami a stiskněte Enter. Delete ho z mapy sundá.', playingField: 'Hřiště',
+  board: 'Mapa hřiště', zoomIn: 'Přiblížit (Ctrl + kolečko)', zoomOut: 'Oddálit (Ctrl + kolečko)', wholeMap: 'Celá mapa', addPicture: 'Přidat obrázek mapy', trayTitle: 'Zatím nepotkala nic, co je na mapě. Kliknutím ukážete všechna.', noPlaceYet: 'Zatím bez místa · {n}', mapKey: 'Čtverec: stojí na místě. Kolečko: u toho, co naposled potkalo, tím bledší, čím je to déle.', hidden: { one: '{n} skryté.', few: '{n} skrytá.', other: '{n} skrytých.' }, showOnMap: 'Ukázat na mapě', showOneOnMap: 'Ukázat na mapě: {name}', fewer: 'Méně', showFewerBy: 'Ukázat méně u {name}', showAllBy: 'Ukázat všech {n} u {name}', clickWhere: 'Klikněte, kde stojí {name}', placingTitle: 'Nebo posuňte mapu šipkami a stiskněte Enter. Delete ho z mapy sundá.', playingField: 'Hřiště',
   listGames: 'Načíst hry v ústředně znovu', installFile: 'Nahrát hru ze souboru', namesFile: 'Soubor s názvy (names.txt): hodnoty se ukážou s názvy', installRoot: 'Nahrát do ústředny', noGames: 'V ústředně zatím nejsou hry: nahrajte nějakou ze souboru.', revision: 'Verze {n}', nameRevision: '{name}, verze {n}',
   newSetup: 'Nová příprava', editSetup: 'Upravit přípravu', saveSetup: 'Uložit přípravu', saveSetupTitle: 'Do zařízení se nic neposílá', copyOf: '{name} (kopie)', setupName: 'Název přípravy', setupNameAs: 'Sobotní hra v lese', gameName: 'Název hry', gameNameAs: 'Jak se hra jmenuje v ústředně', gameValues: 'Hodnoty hry', deviceRows: 'Zařízení s vlastními hodnotami', deviceRow: 'Jedno zařízení na řádek', cardRows: 'Karty s vlastními hodnotami', cardRow: 'Karty, jeden zápis na řádek',
   howTo: 'Jak se to píše', howValues: 'Hodnoty hry jsou nepovinné dvojice klíč=číslo (celá čísla), které čte každé zařízení a každá karta.', howDevice: 'Zařízení je jeho adresa o 12 znacích, nebo name= a jméno, které si drží (1 až 12 písmen, číslic, - nebo _). Pak druh, pokud nemá hrát ten, který hlásí samo. Pak dvojice klíč=číslo. Řádek s adresou má přednost před řádkem se jménem. Nejvýš 32 zařízení.', howCard: 'Karta je uid= a 12 znaků, nebo colour= a případně marking= ze štítku. Pak vždycky, co hraje, třeba truck. Pak dvojice klíč=číslo. Platí první řádek, který sedí, uid= před ostatními. Nejvýš 32 řádků.', howCheck: 'Jestli příprava sedí ke hře, ověří ústředna při zakládání kola.',

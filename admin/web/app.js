@@ -1,5 +1,7 @@
-import { ago, askRoot, errorText, eventName, heardText, icons, initLive, language, locale, neverStarted, openTrouble, renderMap, renewing, sharedName, shortName, t, texts, translate, withoutClass } from './live.js';
-const mode = new URLSearchParams(location.search).get('mode') === 'service' ? 'service' : 'browser';
+import { ago, askRoot, errorText, eventName, heardText, icons, initLive, language, locale, neverStarted, noRootText, openTrouble, renderMap, renewing, sharedName, shortName, t, texts, translate, withoutClass } from './live.js';
+/// In a page built to work without a service, the root is at this computer's USB (docs/platform-hosting.md#offline).
+const usb = 'offline' in document.documentElement.dataset ? await import('./usb.js') : null;
+const mode = !usb && new URLSearchParams(location.search).get('mode') === 'service' ? 'service' : 'browser';
 const $ = id => document.getElementById(id);
 let observedRoot = null, checkedAt = '', asking = false, rootMark = 0, playing = null, trouble = '';
 let readAt = 0, seenAs = '', picked = false, agreed = '', listedFor = '';
@@ -143,6 +145,24 @@ for (const item of document.querySelectorAll('[data-close]')) item.onclick = () 
 /// The sidebars as they were left on this browser: first, the devices and not the details. Where the screen is narrow, none.
 function layout() { sideShown('devices', !narrow.matches && kept.get('bricks-side-devices') !== 'closed'); sideShown('panel', !narrow.matches && kept.get('bricks-side-panel') === 'open'); }
 narrow.addEventListener('change', layout);
+/// A sidebar's edge can be dragged, or moved with the arrow keys; double-clicked, it goes back. Its width is kept on this browser.
+for (const [name, way] of [['devices', 1], ['panel', -1]]) {
+  const grip = $('grip-' + name), key = 'bricks-width-' + name, property = `--${name}-width`;
+  const set = width => { document.documentElement.style.setProperty(property, width + 'px'); };
+  const fit = width => Math.round(Math.max(220, Math.min(innerWidth * 0.45, width)));
+  const width = () => $(name).getBoundingClientRect().width;
+  const keep = () => kept.set(key, Math.round(width()));
+  if (Number(kept.get(key)) > 0) set(Number(kept.get(key)));
+  let from = null;
+  grip.onpointerdown = e => { if (e.button) return; e.preventDefault(); from = { x: e.clientX, width: width() }; grip.setPointerCapture(e.pointerId); };
+  grip.onpointermove = e => { if (from) set(fit(from.width + way * (e.clientX - from.x))); };
+  grip.onpointerup = grip.onpointercancel = e => { if (from && e.clientX !== from.x) keep(); from = null; };
+  grip.ondblclick = () => { document.documentElement.style.removeProperty(property); kept.set(key, ''); };
+  grip.onkeydown = e => {
+    const step = { ArrowLeft: -20, ArrowRight: 20 }[e.key];
+    if (step) { e.preventDefault(); set(fit(width() + way * step)); keep(); }
+  };
+}
 
 /// The revision of the setup being edited, as it was when its editing began.
 let base = 0;
@@ -318,12 +338,15 @@ async function exportSetup(op, id) {
   const result = await execute({ op, id, revision: state.revision });
   if (!result) return;
   const bytes = Uint8Array.from(result.artifact.match(/../g), hex => parseInt(hex, 16));
+  download(bytes, id + '.tet-setup');
+}
+function download(bytes, name) {
   if (window.BricksDownloads) {
-    window.BricksDownloads.save(id + '.tet-setup', btoa(Array.from(bytes, b => String.fromCharCode(b)).join('')));
+    window.BricksDownloads.save(name, btoa(Array.from(bytes, b => String.fromCharCode(b)).join('')));
     notice(t('chooseWhere')); return;
   }
   const url = URL.createObjectURL(new Blob([bytes], {type:'application/octet-stream'}));
-  const link = document.createElement('a'); link.href = url; link.download = id + '.tet-setup';
+  const link = document.createElement('a'); link.href = url; link.download = name;
   document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 /// Where a setup the core refused is wrong, for its owner to find the line; '' leaves it to the core's own words.
@@ -415,7 +438,7 @@ try { sessionName.value = sessionStorage.getItem('bricks-session-name') ?? ''; }
 $('new-setup').onclick = () => edit(null);
 /// Live view answers are status too: the bar shows them, unless a command was sent since `mark`.
 const pollLive = initLive({
-  execute, read, state: () => state, busy: () => busy, notice, said: () => said, mark: () => rootMark,
+  usb, execute, read, state: () => state, busy: () => busy, notice, said: () => said, mark: () => rootMark,
   // `devices` is what is wrong with the run's devices, if anything.
   observe(observed, mark, game, devices = '') { if (mark === rootMark) { if (!observed) missing ||= 'read'; if (game) playing = { session: observed.session, game }; observe(observed); trouble = devices; showBar(); } },
   observed: () => observedRoot, command: rootCommand, link: linkDevices, free, cards, saveCards, sentCards, putBackCards, planned, preparing, showMap: () => { if (!preparing()) location.hash = 'map'; if (narrow.matches) for (const name of ['devices', 'panel']) sideShown(name, false); },
@@ -437,6 +460,7 @@ function rowsOf(setup) {
 const inBrowser = mode === 'browser';
 for (const [id, key] of [['mode-label', inBrowser ? 'browserData' : 'serviceData'], ['storage-detail', inBrowser ? 'inBrowser' : 'inService'], ['switch-mode', inBrowser ? 'toService' : 'toBrowser']]) $(id).dataset.t = key;
 $('switch-mode').href = '?mode=' + (mode === 'browser' ? 'service' : 'browser');
+$('switch-mode').hidden = !!usb;
 
 /// The session of this workspace whose recorded run is the one on the root, if any.
 function loadedSession() {
@@ -511,6 +535,12 @@ function tool(id, icon, label, why = '', look = '') {
   item.setAttribute('aria-label', label + (why ? `: ${why}` : '')); item.setAttribute('aria-disabled', !!why);
   item.className = 'icon ' + look;
 }
+/// Shows one side of the switch: the page is on it, or it says what going there is for.
+function sideOf(item, here, label, next) {
+  if (here) item.setAttribute('aria-current', 'page'); else item.removeAttribute('aria-current');
+  item.title = here ? '' : `${label} (${keys.switch.toUpperCase()})`;
+  item.className = next && !here ? 'next' : '';
+}
 const keys = { 'tool-connect': 'c', 'tool-ready': 'u', 'tool-play': 'p', 'tool-new': 'n', switch: 's' };
 function showBar() {
   if (loadedSession()) lastLoaded = loadedSession().id;
@@ -532,8 +562,9 @@ function showBar() {
   $('tool-ready').dataset.step = working ? `${steps.indexOf(working) + 1}/${steps.length}` : '';
   tool('tool-play', going() ? 'pause' : 'play', t(going() ? 'pause' : played() && !error ? 'resume' : 'start'), going() ? '' : back || (!o ? t('whyNotConnected') : !hasRun() ? t('whyNoGame') : error ? t('whyStopped') : ''), hint('play'));
   tool('tool-new', 'restart', t('newRun'), back || (!o ? t('whyNotConnected') : !hasRun() || !loadedHere() ? t('whyNothing') : going() ? t('whyPause') : !error && !played() ? t('whyNotStarted') : ''), hint('new'));
-  tool('switch', preparing() ? 'eye' : 'wrench', t(preparing() ? hasRun() ? 'backToGame' : 'doneSettingUp' : hasRun() ? 'setUpNext' : 'setUpGame'), '', hint('switch') || (preparing() && loadedWell() && !played() ? ' next' : ''));
-  $('switch').href = preparing() ? '#map' : '#prepare';
+  const [prepare, game] = $('switch').children;
+  sideOf(prepare, preparing(), t(hasRun() ? 'setUpNext' : 'setUpGame'), hint('switch'));
+  sideOf(game, !preparing(), t(hasRun() ? 'backToGame' : 'doneSettingUp'), preparing() && loadedWell() && !played());
   globalThis.tetSimulator?.bar();
   $('bar-trouble').hidden = !o || !(trouble || error); say('bar-trouble', error ? errorText(o.error) : trouble);
   showBell();
@@ -551,6 +582,8 @@ function observe(observed) {
   observedRoot = observed;
   if (changedRun) trouble = '';
   if (observed) {
+    if (rootMac && rootMac !== observed.mac) otherRoot = true;
+    rootMac = observed.mac;
     readAt = Date.now();
     checkedAt = new Date().toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     neverStarted();  // It is told of every start.
@@ -816,7 +849,7 @@ function keep(list) {
 }
 function whatOf([c, ...more]) { return more.length ? `${eventName(c.class, c.event)} · ${more.length + 1}` : `${shortName(c.device)} · ${eventName(c.class, c.event)}`; }
 /// Reads the root's status without a word: as the page opens, after the root refused something, and now and then while it is not connected.
-let retryAt = 0, retryIn = 0, missing = '';
+let retryAt = 0, retryIn = 0, missing = '', rootMac = '', otherRoot = false;
 async function look(quietly = false) {
   const mark = rootMark;
   if (!quietly) { asking = true; showBar(); }
@@ -833,22 +866,29 @@ async function back() {
   if (busy) return;
   if (hasRun() && !loadedSession()) { listedFor = observedRoot.session; await execute({ op: 'list' }, true); }
   await takeUp();
-  if (!missing || !observedRoot) return;
+  const other = otherRoot;
+  otherRoot = false;
+  if (!(missing || other) || !observedRoot) return;
   const lost = missing === 'command';
   missing = '';
   const now = !hasRun() ? t('noGameYet') + '.' : t(stopped() ? 'oneStopped' : going() ? 'oneRunning' : played() ? 'onePaused' : 'oneReady', { name: runName() }) + '.';
-  notice(t('again') + ' ' + now + (lost ? ' ' + t('notRepeated') : ''));
+  notice(t(other ? 'otherRoot' : 'again') + ' ' + now + (lost ? ' ' + t('notRepeated') : ''), other);
 }
 /// The bar's tools, by a click or a letter. One that cannot be used now says why.
 const acts = {
-  'tool-connect': async () => { if (await rootCommand('status')) { await back(); refresh(); } }, 'tool-ready': runSteps, 'tool-new': runSteps,
-  'tool-play': () => (going() ? pauseRun() : startRun()), switch: () => { location.hash = preparing() ? 'map' : 'prepare'; },
+  'tool-connect': async () => {
+    if (usb && !observedRoot && !await usb.choose()) { notice(noRootText(), true); return; }
+    if (await rootCommand('status')) { await back(); refresh(); }
+  }, 'tool-ready': runSteps, 'tool-new': runSteps,
+  'tool-play': () => (going() ? pauseRun() : startRun()),
 };
 for (const [id, act] of Object.entries(acts)) $(id).onclick = e => {
   e.preventDefault();
-  if (busy && id !== 'switch') return;
+  if (busy) return;
   if ($(id).getAttribute('aria-disabled') === 'true') notice($(id).getAttribute('aria-label') + '.'); else act();
 };
+// A side goes there; the letter, which clicks the switch itself, to the other.
+$('switch').onclick = e => { if (!e.target.closest('a')) location.hash = preparing() ? 'map' : 'prepare'; };
 document.addEventListener('keydown', e => {
   if (asked || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input,textarea,select')) return;
   const id = Object.keys(keys).find(id => keys[id] === e.key.toLowerCase());
@@ -1047,8 +1087,29 @@ async function readGames() {
     observe(result.observed); render();
   } catch (error) { if (error.uncertain && mark === rootMark) { observe(null); missing ||= 'read'; notice(error.message, true, error.detail); } }
 }
-$('game-more').onclick = e => menu(e.currentTarget, [['again', t('listGames'), readCatalog], ['tag', t('namesFile'), () => $('names-file').click()]]);
+$('game-more').onclick = e => menu(e.currentTarget, [['again', t('listGames'), readCatalog], ['tag', t('namesFile'), () => $('names-file').click()],
+  ...(inBrowser && !window.BricksDownloads ? [['save', t('saveAll'), saveAll], ['upload', t('loadAll'), loadAll]] : [])]);
+/// The whole workspace as a file, to take it to another browser; what that has is replaced.
+async function saveAll() {
+  try { download(new TextEncoder().encode(await store.read()), `tet-${new Date().toLocaleDateString('sv')}.tet-all`); notice(t('exported')); } catch (error) { notice(heardText(error.message), true); }
+}
+function loadAll(anchor) {
+  const file = make('input', '', { type: 'file' });
+  file.onchange = async () => {
+    const text = (await file.files[0].text()).trim();
+    if (state.revision && !await ask(anchor, t('loadAllQ'), t('replace'), t('loadAllLoses'))) return;
+    try { await store.replace(text); location.reload(); } catch (error) { notice(t('notEverything'), true, error.message); }
+  };
+  file.click();
+}
 
+/// Shows among the map's tools whether the page was kept, so that it works without a network.
+async function showKept() {
+  const is = !!(await navigator.serviceWorker?.getRegistration())?.active, title = is ? 'worksOffline' : 'notOffline';
+  if (!$('kept')) $('zoom').append(make('button', '', { id: 'kept', onclick: e => notice(e.currentTarget.title + '.') }));
+  Object.assign($('kept'), { className: is ? 'icon' : 'icon not', innerHTML: icons[is ? 'kept' : 'notKept'], title: t(title) });
+  $('kept').dataset.title = title; $('kept').setAttribute('aria-label', t(title));
+}
 /// Shows everything in the language chosen. What was last said, in another, goes.
 $('language').onclick = () => {
   asked?.end(false);
@@ -1079,5 +1140,13 @@ try {
   view();
   if (unsaved) setupForm.scrollIntoView();
   look();
+  if (usb) {
+    addEventListener('click', () => navigator.storage?.persist?.(), { once: true });  // Firefox asks the person.
+    showKept();
+    navigator.serviceWorker?.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
+    navigator.serviceWorker?.ready.then(showKept);
+    usb.watch(() => { retryAt = 0; refresh(); });
+    if (usb.lack) notice(noRootText(), true);
+  }
   document.body.dataset.ready = '';
 } catch (error) { notice(t('cannotOpen', { error: heardText(error.message) }), true); }

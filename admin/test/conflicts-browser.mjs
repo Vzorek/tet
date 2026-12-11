@@ -12,10 +12,10 @@ try {
   await page.goto(process.env.ADMIN_URL + '/?mode=service');
   await page.locator('body[data-ready]').waitFor();
   await page.locator('#live-devices li').nth(4).waitFor();
-  await page.locator('#switch').click();
+  await page.locator('#switch a:not([aria-current])').click();
   await page.locator('#names-file').setInputFiles(process.env.NAMES_FILE);
   await page.getByText('Names file saved.', { exact: true }).waitFor();
-  await page.locator('#switch').click();
+  await page.locator('#switch a:not([aria-current])').click();
 
   // Listed: the revival of a boss that lived is serious, the nursing of one that was not badly hurt is small, and the
   // mending has settled itself, for which the bell does not ring.
