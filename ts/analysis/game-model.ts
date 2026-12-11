@@ -93,7 +93,7 @@ export type Predicate = {
   self?: boolean;
   counterpart?: boolean;
   slot?: Operand;
-  /** Of a shared value's: whether it is the rule's precondition, not a branch's test. */
+  /** Of a shared value's: whether it is of the rule's conditions, not a branch's test. */
   condition?: boolean;
 };
 /**
@@ -198,6 +198,8 @@ export type Operation = {
    * `applications` (tet/docs/shared-state.md#conditions-and-merges).
    */
   merge?: { apply: Action[]; application: number };
+  /** The tests of its postcondition, of shared values. */
+  post?: number[];
   /** A merge action that branches: its arms, `reconcile` then empty. */
   reconcileArms?: RuleArm[];
   contribution?: Contribution;

@@ -75,7 +75,7 @@ function diagnosticAt(node: ts.Node, message: string,
 export function unwrappedCallbacks(program: ts.Program, authoringFiles: readonly string[]): ts.Diagnostic[] {
   const checker = program.getTypeChecker();
   const authoring = new Set(authoringFiles.map(file => resolve(file)));
-  const takers = new Set(["on", "every", "precondition", "request", "response", "error", "all", "when", "else"]);
+  const takers = new Set(["on", "every", "precondition", "postcondition", "request", "response", "error", "all", "when", "else"]);
   const deviceParts = new Set<string>(callbackPartNames.filter(part => part !== "params" && part !== "physical"));
   const found: ts.Node[] = [];
   const given = (input: ts.Expression, encounter: boolean): void => {

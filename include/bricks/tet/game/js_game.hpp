@@ -183,7 +183,7 @@ class Effects {
     /// A device's event changes a shared value (tet/docs/shared-state.md).
     virtual void share(const shared::Part&) {}
 
-    /// The rule's precondition tests a shared value.
+    /// The rule's precondition, or postcondition, tests a shared value.
     virtual void test(const shared::Part&) {}
 
     /// In replay, event `code` follows, which a device made at session clock `made`.
@@ -1392,6 +1392,7 @@ class JsGame final {
         m_context = context;
         m_reads = &reads;
         m_effects = &effects;
+        m_shares.clear();
         m_valid = true;
         m_seat.enter();
         ++m_logic_calls;
@@ -1689,6 +1690,7 @@ class JsGame final {
     std::span<const std::uint8_t> m_values{}; ///< Its recorded values, after its code (and mark).
     const Reads* m_reads = nullptr;           ///< Set only while a partial-root runtime record runs.
     Effects* m_effects = nullptr;
+    std::vector<shared::Part> m_shares; ///< What the running rule changed of shared values.
     ExecutionContext m_context{};
     std::optional<std::uint32_t> m_game_time; ///< Set only while the `adapter` or `renderer` export runs.
     const Sensors* m_sensors = nullptr;       ///< Set only while the poll function runs.
@@ -2923,7 +2925,8 @@ class JsGame final {
      * undefined (tet/docs/state-layout.md#containers). Op 4: whether the rule is valid, which it then is again, for a
      * guard that `runtime-game.ts` evaluates within an action. Op 5 or 7, in a test of at least or at most: shared value
      * `code` as the device shows it, or NaN in replay, which no comparison holds for. Op 6: field `code` as the rule's
-     * actions so far left it.
+     * actions so far left it. Op 8 or 9, a postcondition after the action: that shared value must be at least or at most
+     * `at` as the rule's changes leave it, or the rule is invalid.
      */
     jac::Value field_read(const State* from, double code, jac::Value op, jac::Value at) {
         const auto context = m_seat.machine().context();
@@ -2943,16 +2946,31 @@ class JsGame final {
             return jac::Value::from(context, static_cast<double>(load_value(*m_state, placement(index))));
         }
 
-        if (const auto kind = word(op.to<double>()); kind == 5 || kind == 7) {
+        if (const auto kind = word(op.to<double>()); kind == 5 || kind >= 7) {
+            const auto least = kind == 5 || kind == 8, after = kind >= 8;
             // The values are whole numbers, a bound need not be.
-            const auto bound = at.isUndefined() ? 0.0 : kind == 5 ? std::ceil(at.to<double>()) : std::floor(at.to<double>());
+            const auto bound = at.isUndefined() ? 0.0 : least ? std::ceil(at.to<double>()) : std::floor(at.to<double>());
 
             if (m_effects && !at.isUndefined())
-                m_effects->test({.operation = kind == 5 ? shared::Operation::AtLeast : shared::Operation::AtMost,
+                m_effects->test({.operation = after ? least ? shared::Operation::AtLeastAfter : shared::Operation::AtMostAfter
+                                              : least ? shared::Operation::AtLeast
+                                                      : shared::Operation::AtMost,
                                  .slot = static_cast<std::uint8_t>(index),
                                  .amount = static_cast<std::int32_t>(std::clamp(bound, -0x1p31, 0x1p31 - 1))});
 
-            return jac::Value::from(context, shown(index).value_or(std::numeric_limits<double>::quiet_NaN()));
+            auto value = shown(index);
+
+            if (after && value) {
+                for (const auto& part : m_shares) {
+                    if (part.slot == index)
+                        value = shared::Effect::of(m_shared[index], part.operation, part.amount)
+                                    .apply(static_cast<std::int32_t>(*value));
+                }
+
+                m_valid = m_valid && (least ? *value >= bound : *value <= bound);
+            }
+
+            return jac::Value::from(context, value.value_or(std::numeric_limits<double>::quiet_NaN()));
         }
 
         if (!from || index >= m_containers.size())
@@ -3819,9 +3837,10 @@ class JsGame final {
             throw std::runtime_error("a shared value changes only in an event's action");
 
         const auto change = static_cast<std::int32_t>(std::min<std::uint32_t>(word(amount), 0x7fffffffu));
-        m_effects->share({.operation = shared::operation(m_shared[slot].kind),
-                          .slot = static_cast<std::uint8_t>(slot),
-                          .amount = subtract ? -change : change});
+        m_shares.push_back({.operation = shared::operation(m_shared[slot].kind),
+                            .slot = static_cast<std::uint8_t>(slot),
+                            .amount = subtract ? -change : change});
+        m_effects->share(m_shares.back());
     }
 
     /// The running partial-root runtime LVar `target`, and its slot index; outside one, or for a bad slot, it throws.

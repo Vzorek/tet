@@ -164,7 +164,40 @@ root.on("r", ${hit}).precondition(${test}, v.sum.add(2), "manualHighSeverity");`
     [`a.on("e", ${hit}).precondition(${test}, undefined, "auto");`, /An application says who applies the merge: there is none/],
     [`a.on("e", ${hit}).precondition(${test}, ${hit}, "sometimes" as "auto");`, /The application of a merge is "auto", "manualHighSeverity", "manualLowSeverity"/],
     [`a.every(seconds(5), ${hit}).precondition(${test}, ${hit});`, /A merge is not built for ticks, reactions and request rules: only an event has one/],
-    [`a.on("e", ${hit}).postcondition(${test}, ${hit});`, /postcondition is not built yet/],
+  ] as const) await refused(hp, events, message);
+});
+
+test("a postcondition tests shared values after the action; it has the merge of a precondition, and its refusals", async () => {
+  const test = "v.hp.atLeast(1)", hit = "v.hp.subtract(5)";
+  const { errors, a, root } = await build(`${hp}, sum: global.Sum()`, `
+const hit = a.input("hit", { amount: event.u32(0, 10) });
+a.on(hit, v.hp.subtract(hit.amount)).precondition(a.state.n.atLeast(1)).postcondition(all(${test}, v.sum.atMost(hit.amount)), v.sum.add(hit.amount), "auto");
+a.on("low", guards().when(v.hp.atLeast(9), ${hit}).else(v.sum.add(1))).precondition(v.sum.atMost(3)).postcondition(${test});
+a.every(seconds(5), ${hit}).postcondition(${test});
+root.on("r", ${hit}).postcondition(${test}, [], "manualLowSeverity");`);
+  assert.deepEqual(errors, []);
+  // After the action, whose guard does not hold it.
+  assert.match(a, /n\.set\(0, n\.capture\(1, 0\), 5\);\s+n\.read\(0, 8, 1\);\s+n\.read\(1, 9, n\.capture\(1, 0\)\);\s+return true;/);
+  assert.equal(a.match(/n\.read\(0, 8, 1\);/g)!.length, 4, "each arm's and the tick's too");
+  assert.deepEqual([...a.matchAll(/api\.merge\((.*)\);/g)].map(item => item[1]!.split(", ")[2]), ["0"]);
+  assert.match(root, /n\.read\(0, 8, 1\);/);
+  assert.match(root, /api\.merge\(1, 2, 2\);/);
+
+  const own = "a.state.n.add(1)", t = `const t = root.timelineEvent("t", {}); root.on("e", t.send({}));`;
+  for (const [events, message] of [
+    [`a.on("e", ${hit}).postcondition(a.state.n.atLeast(1));`, /The postcondition of event "e" tests more than shared values/],
+    [`a.on("e", ${hit}).postcondition(all(${test}, run(() => true)));`, /The postcondition of event "e" tests more than shared values/],
+    [`a.on("e", ${hit}).postcondition(v.hp.atLeast(a.state.n));`, /A bound in the postcondition of event "e" is the a's own state/],
+    [`a.on("e", [${hit}, ${own}]).postcondition(${test}, ${hit});`, /The action of event "e" also changes the a's own state, which a merge cannot take back yet/],
+    [`a.on("e", ${hit}).postcondition(${test}, ${own});`, /The merge of event "e" changes the a's own state/],
+    [`a.on("e", ${hit}).postcondition(${test}, undefined, "auto");`, /An application says who applies the merge: there is none/],
+    [`a.on("e", ${hit}).postcondition(${test}).postcondition(${test});`, /A rule has one postcondition/],
+    [`a.on("e", ${hit}).precondition(${test}, []).postcondition(${test}, []);`, /A rule has one merge/],
+    [`a.on("e", ${hit}).precondition(${test}).postcondition(${test}, []);`, /The merge of event "e" would not say which condition failed/],
+    [`a.on("e", ${hit}).precondition(${test}, []).postcondition(${test});`, /The merge of event "e" would not say which condition failed/],
+    [`a.on("e", ${hit}).precondition(a.state.n.atLeast(1), []).postcondition(${test});`, /The merge of event "e" would never run/],
+    [`a.every(seconds(5), ${hit}).postcondition(${test}, ${hit});`, /A merge is not built for ticks/],
+    [`${t} a.on(t, ${own}).postcondition(${test});`, /A postcondition is not built for reactions and request rules/],
   ] as const) await refused(hp, events, message);
 });
 

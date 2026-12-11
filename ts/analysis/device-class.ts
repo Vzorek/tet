@@ -301,6 +301,8 @@ export function readDeviceClasses(
   const requestRules = new Map<Call, Call>();
   /** The `precondition` of each `on` and `every`, the guard of its event. */
   const preconditions = new Map<Call, Call>();
+  /** The `postcondition` of each. */
+  const postconditions = new Map<Call, Call>();
   // `host.provisions(guest)` calls; card-layout.ts checks them once every class is known.
   const provisionCalls: Call[] = [];
   // `cls.invariant(name, check)` calls; invariants.ts reads them with the package's `invariants`.
@@ -517,12 +519,14 @@ export function readDeviceClasses(
 
   /** `.precondition(test, merge?, application?)` and `.postcondition(...)` of `on` and `every`. */
   function registerCondition(call: Call): void {
-    const post = call.kind === "Rule.postcondition";
-    const method = post ? "postcondition" : "precondition";
+    const [method, conditions, other] = call.kind === "Rule.postcondition" ? ["postcondition", postconditions, preconditions] as const
+      : ["precondition", preconditions, postconditions] as const;
     if (call.args.length < 1 || call.args.length > 3) fail(call, `${method} takes a condition, and optionally a merge and an application.`);
-    if (post) fail(call, "postcondition is not built yet: use precondition, which is tested when the event is made.");
     const rule = callOf(call.owner)!;
     const what = callOf(rule.args[0])?.kind;
+    if (method === "postcondition" && (what === "DeviceClass.request" || what === "DeviceClass.timelineEvent")) {
+      fail(call, "A postcondition is not built for reactions and request rules: only events and ticks have one.");
+    }
     if (call.args.length > 1 && (rule.kind === "DeviceClass.every" || what === "DeviceClass.request" || what === "DeviceClass.timelineEvent")) {
       fail(argOf(call, 1), "A merge is not built for ticks, reactions and request rules: only an event has one.");
     }
@@ -534,8 +538,11 @@ export function readDeviceClasses(
     if (application && reconciliation === "always") {
       fail(application, 'Under remoteReconciliation: "always" the root applies every merge itself: leave its application out.');
     }
-    if (preconditions.has(rule)) fail(call, "A rule has one precondition: put its conditions in all(...).");
-    preconditions.set(rule, call);
+    if (conditions.has(rule)) fail(call, `A rule has one ${method}: put its conditions in all(...).`);
+    if (call.args.length > 1 && (other.get(rule)?.args.length ?? 0) > 1) {
+      fail(argOf(call, 1), "A rule has one merge, of its precondition or its postcondition.");
+    }
+    conditions.set(rule, call);
   }
 
   // Each class the definition makes, also one its package does not list, has a name of its own.
@@ -2666,7 +2673,7 @@ export function readDeviceClasses(
     // every(period, action, options?): the runtime makes it every period.
     // on and every: .precondition(guard, merge?); the merge, when present, makes the package full.
     function shape(event: Call, name: string): {
-      captures?: Expr; dependency?: Expr; action: Expr; merge?: Expr;
+      captures?: Expr; dependency?: Expr; post?: Expr; action: Expr; merge?: Expr; applier?: Expr;
       encounter?: "enter" | "leave"; tick?: { period: Expr; options?: Expr };
       /** A branched event's arm: its conditions, its actions and its place among the event's arms. */
       arm?: { conditions: readonly Condition[]; actions: readonly Expr[]; index: number; node?: Expr };
@@ -2681,8 +2688,10 @@ export function readDeviceClasses(
         // The call itself stands for its binding (`neighborBinding`); its action is what its callback returned.
         return { action: returnedOf(event), encounter: kind === "DeviceClass.onEnter" ? "enter" : "leave", arm };
       }
-      const condition = preconditions.get(event);
-      const conditions = { dependency: condition && argOf(condition, 0), merge: condition && argOf(condition, 1) };
+      const condition = preconditions.get(event), after = postconditions.get(event);
+      const merging = after && argOf(after, 1) ? after : condition;
+      const conditions = { dependency: condition && argOf(condition, 0), post: after && argOf(after, 0),
+        merge: merging && argOf(merging, 1), applier: merging && argOf(merging, 2) };
       if (kind === "DeviceClass.every") {
         return { ...conditions, action: argOf(event, 1)!, tick: { period: argOf(event, 0)!, options: argOf(event, 2) }, arm };
       }
@@ -2804,7 +2813,7 @@ export function readDeviceClasses(
     for (const name of names) {
       lowering = eventOf(name);
       const event = events.get(name)!;
-      const { captures: inputNode, action, merge, encounter, tick: tickNode, arm } = shapes.get(name)!;
+      const { captures: inputNode, post, action, merge, applier, encounter, tick: tickNode, arm } = shapes.get(name)!;
       const drawNode = drawn.get(name);
       if (inputNode && drawNode) fail(drawNode, "An event with an input draws from it: put the random.u32 among the input's values.");
       const capturesNode = inputNode ?? drawNode;
@@ -2825,7 +2834,7 @@ export function readDeviceClasses(
         if (start) fail(start, "onLeave sees only the neighbor's id: start a transaction with it in onEnter.", leaveReadCode);
       }
       const tick = tickNode && tickTiming(name, event, tickNode);
-      if (!capturesNode && !encounter && !dependency && !merge && !arm && !tickNode) {
+      if (!capturesNode && !encounter && !dependency && !merge && !post && !arm && !tickNode) {
         const stable = stableContribution(action);
         if (stable) {
           game.operations.push({ name, predicate: 0, apply: [], reconcile: [], contribution: stable, sourceNode: nodeOf(event) });
@@ -2857,6 +2866,15 @@ export function readDeviceClasses(
       const { guards, conditions } = dependencies.get(name) ?? { guards: [], conditions: undefined };
       const due = dueFields.get(eventOf(name));
       const predicateCodes = predicates(guards, captures, eventContext, `${name}Dependency`, due, undefined, conditions);
+      const postGuards = post ? readGuards(post) : [];
+      const postCodes = predicates(postGuards, captures, eventContext, `${name}Postcondition`, undefined, undefined, new Set(postGuards));
+      if (post && postCodes.some(code => game.predicates[code - 1].source !== "shared")) {
+        fail(post, `The postcondition of event "${labelOf(name)}" tests more than shared values, which is not supported yet.`);
+      }
+      if (post && postCodes.some(code => ownState(game.predicates[code - 1]))) {
+        fail(post, `A bound in the postcondition of event "${labelOf(name)}" is the ${game.classInfo!.name}'s own state, which the event may ` +
+          "change: use a number, a param or an input of the event.");
+      }
       // A scheduled event consumes its pending time before its own actions, which may schedule it again.
       // The merge leaves it: a replay that fails the guard must not drop a time scheduled since.
       const authored = actions(call => readAction(call, captures, eventContext),
@@ -2894,6 +2912,10 @@ export function readDeviceClasses(
         mergeArms.some(item => item.predicates.some(code => ["time", "heard"].includes(game.predicates[code - 1].source))) ||
         starts.length > 0 || usesApi([...apply, ...reconcile, ...mergeArms.flatMap(item => item.apply)],
           [...predicateCodes, ...mergeArms.flatMap(item => item.predicates)]);
+      /** Whether an amount is the device's own state. */
+      function ownState(item: Action | Predicate) {
+        return (item as Operand).container || item.valueField && game.fields[item.valueField - 1].section !== "params";
+      }
       /**
        * The merge of an event of a game under `"never"`, which the root may run later in the event's place: only changes
        * of shared values by amounts that do not depend on anything else by then, of an event that does the same
@@ -2901,8 +2923,12 @@ export function readDeviceClasses(
        */
       function judgedMerge(merge: Expr): NonNullable<Operation["merge"]> {
         const label = `event "${labelOf(name)}"`;
-        const application = literalOf(argOf(preconditions.get(event)!, 2)) as Application | undefined;
-        if (!predicateCodes.some(code => game.predicates[code - 1].source === "shared" && game.predicates[code - 1].condition)) {
+        const application = literalOf(applier) as Application | undefined;
+        const tested = predicateCodes.some(code => game.predicates[code - 1].source === "shared" && game.predicates[code - 1].condition);
+        if (tested && postCodes.length) {
+          fail(merge, `The merge of ${label} would not say which condition failed: with a merge, test shared values in the precondition or the postcondition.`);
+        }
+        if (!tested && (postconditions.get(event)?.args.length ?? 0) < 2) {
           fail(merge, `The merge of ${label} would never run: only tests of shared values are checked again later, and its precondition has none.`);
         }
         // What an action that is no change of a shared value is, in plain words.
@@ -2922,7 +2948,7 @@ export function readDeviceClasses(
         const does = other(apply);
         if (does) fail(merge, `The merge of ${label} ${does}, which is not supported yet: a merge changes only shared values.`);
         if (apply.length > maxSharedParts) fail(merge, `The merge of ${label} changes shared values at most ${maxSharedParts} times.`);
-        if (apply.some(item => (item as Operand).container || item.valueField && game.fields[item.valueField - 1].section !== "params")) {
+        if (apply.some(ownState)) {
           fail(merge, `An amount in the merge of ${label} is the ${game.classInfo!.name}'s own state, which may be different by then: ` +
             "use a number, a param or an input of the event.");
         }
@@ -2944,6 +2970,7 @@ export function readDeviceClasses(
         reconcile,
         ...(mergeArms.length ? { reconcileArms: mergeArms } : {}),
         ...(judgement ? { merge: judgement } : {}),
+        ...(postCodes.length ? { post: postCodes } : {}),
         captures: capturesNode || captures.slots.size ? [...captures.slots.values()].map(slot => slot.descriptor) : undefined,
         rejectOnSubmit: true,
         ...(timed ? { timed } : {}),

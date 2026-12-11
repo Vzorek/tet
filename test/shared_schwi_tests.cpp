@@ -882,6 +882,33 @@ void merges(Field& field) {
     require(field.show({Root, West, Wing, East, Late}, 650) && state().empty(), "and taken back");
 }
 
+/// Wing spares a boss that by then had fewer hit points than it knew: that would have killed it, so it is taken back.
+void spares(Field& field) {
+    const auto change = [&](tet::shared::Operation operation, int amount) {
+        field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
+            n.change(std::vector<tet::shared::Part>{{operation, 0, amount}}, local);
+        });
+    };
+    change(tet::shared::Operation::Set, 350);
+    require(field.show({Root, West, Wing, East, Late}, 350), "a hurt boss");
+    field.place(Wing, 1000);
+    change(tet::shared::Operation::Add, -150);
+    field.pass(1000ms);
+    field.inputs(Wing, "spare", 2);
+    require(field.hp(Wing) == 150, "spared twice, by what it knows");
+    field.place(Wing, 0);
+    require(field.show({Root, Wing}, 0), "killed by the second");
+    field.restart(Root);
+
+    for (int waited = 0; waited < 200 && field.hp(Root) != 100; ++waited)
+        field.pass(1000ms);
+
+    require(field.show({Root, West, Wing, East, Late}, 100), "which is taken back, the first is not");
+    field.restart(Wing);
+    field.restart(Root);
+    require(field.show({Root, West, Wing, East, Late}, 100), "for good");
+}
+
 /// A host's visit, as the root hears of it, is no conflict of the event before it.
 void visit(Field& field) {
     field.act(Root, [](tet::test::Node& n, std::uint64_t local) {
@@ -1117,6 +1144,7 @@ int main(int argc, char** argv) {
     go_between(field, true);
     ahead(field);
     merges(field);
+    spares(field);
     switched_on(field);
     visit(field);
 

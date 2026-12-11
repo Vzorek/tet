@@ -26,7 +26,7 @@ class DeviceView {
     using Game = bayou::SessionGame;
     using State = Game::State;
 
-    /// A test of a shared value that an event's precondition made, and which event that was.
+    /// A test of a shared value that an event's condition made, and which event that was.
     struct Test {
         std::uint32_t made = 0;
         std::uint8_t event = 0;

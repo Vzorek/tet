@@ -726,7 +726,7 @@ test("the full-charging example builds under a full root: bindings, encounters, 
 test("what on, input and the conditions after them cannot do is refused", async () => {
   const add = "player.state.charge.add(1)", guard = "player.state.charge.atMost(9)";
   for (const [body, message] of [
-    [`player.on("e", ${add}).postcondition(${guard});`, /postcondition is not built yet/],
+    [`player.on("e", ${add}).postcondition(${guard});`, /The postcondition of event "e" tests more than shared values, which is not supported yet/],
     [`player.on("e", ${add}).precondition(${guard}, ${add}, "auto");`, /The merge of event "e" would never run: only tests of shared values are checked again later/],
     [`player.every(1000, ${add}).precondition(${guard}, ${add});`, /A merge is not built for ticks, reactions and request rules/],
     [`player.on("e", ${add}).precondition(${guard}).precondition(${guard});`, /A rule has one precondition/],

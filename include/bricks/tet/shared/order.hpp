@@ -58,7 +58,7 @@ class Order {
     };
 
     /**
-     * Adds to `event` a test of shared values that its precondition made, or a change that its merge would make. From
+     * Adds to `event` a test of shared values that its condition made, or a change that its merge would make. From
      * then on it is a conflict while a test does not hold where it happened, and if the merge applies, its changes
      * take the place of what the event wrote.
      */
@@ -310,11 +310,27 @@ class Order {
     /// One event happens, all its entries: its changes, or its merge's if that applies.
     void happen(std::vector<Value>& values, Entries first, Entries end) {
         const auto changes = std::find_if(first, end, [](const Entry& entry) { return !tests(entry.operation); });
-        const auto failed = std::find_if(first, changes, [&](const Entry& test) { return fails(values, test); });
-        bool merged = false;
 
-        // What it wrote must be here to be taken back: it may be heard later, or count at another time (a wrong clock's).
+        // What it wrote must be here to be judged by, or taken back: it may be heard later, or count at another time (a
+        // wrong clock's).
         const auto whole = first->number == Entry::no_write || std::any_of(changes, end, [](const Entry& entry) { return !entry.merge; });
+
+        // The values as its own changes leave them, which its postcondition tests.
+        std::vector<Value> left;
+
+        if (whole && std::any_of(first, changes, [](const Entry& test) { return after(test.operation); })) {
+            left = values;
+
+            for (auto at = changes; at != end; ++at) {
+                if (!at->merge)
+                    apply(left, *at);
+            }
+        }
+
+        const auto failed = std::find_if(first, changes, [&](const Entry& test) {
+            return fails(after(test.operation) ? left : values, test);
+        });
+        bool merged = false;
 
         if (first != changes) {
             const auto itself = failed != changes && !first->dismissed && first->application == Application::Auto && first->when <= m_settled;
@@ -342,7 +358,7 @@ class Order {
             return false;
 
         const auto value = values[test.slot].value;
-        return test.operation == Operation::AtLeast ? value < test.amount : value > test.amount;
+        return at_least(test.operation) ? value < test.amount : value > test.amount;
     }
 
     void apply(std::vector<Value>& values, const Entry& entry) {

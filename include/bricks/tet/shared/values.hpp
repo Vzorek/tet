@@ -37,12 +37,23 @@ struct Value {
     bool operator==(const Value&) const = default;
 };
 
-/// `AtLeast` and `AtMost` change nothing and are in no write: they are tests of an event's precondition.
-enum class Operation : std::uint8_t { Add, Raise, Lower, Set, AtLeast, AtMost };
+/// The last four change nothing and are in no write: they are tests of an event's precondition, or, after its own
+/// changes, of its postcondition.
+enum class Operation : std::uint8_t { Add, Raise, Lower, Set, AtLeast, AtMost, AtLeastAfter, AtMostAfter };
 
 /// Whether it is a test, not a change.
 constexpr bool tests(Operation operation) {
     return operation > Operation::Set;
+}
+
+/// Whether it is a test that comes after its event's own changes.
+constexpr bool after(Operation operation) {
+    return operation >= Operation::AtLeastAfter;
+}
+
+/// Whether it is a test of at least, not at most.
+constexpr bool at_least(Operation operation) {
+    return operation == Operation::AtLeast || operation == Operation::AtLeastAfter;
 }
 
 /// What an event of a device writes to a value of `kind`; the organizer may also set or add to any.
@@ -71,7 +82,7 @@ enum class Application : std::uint8_t { Auto, ManualHighSeverity, ManualLowSever
 /// by themselves do up to a time (`Order::settle`). Values are journaled.
 enum class Decision : std::uint8_t { Dismiss, Apply, Settle };
 
-/// One change of a write, or one test of a precondition.
+/// One change of a write, or one test of a condition.
 struct Part {
     Operation operation = Operation::Add;
     std::uint8_t slot = 0; ///< The shared value's.
@@ -100,6 +111,8 @@ struct Effect {
             return {0, bound, bound};
         case Operation::AtLeast:
         case Operation::AtMost:
+        case Operation::AtLeastAfter:
+        case Operation::AtMostAfter:
             break;
         }
 

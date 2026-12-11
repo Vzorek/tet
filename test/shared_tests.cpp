@@ -1049,6 +1049,20 @@ void merges() {
 
     apart.settle(at(5));
     require(value(apart) == 30 && state(apart, east) == "mergedmerged", "both merged");
+
+    // A postcondition: what the hit left. Another hit in its millisecond, of a higher device, comes later.
+    Order left(bar);
+    auto spare = hit_at(east, 1, at(3), 30, Auto);
+    spare.test.operation = Operation::AtLeastAfter;
+    check(left, spare);
+    left.settle(at(4));
+    require(value(left) == 800 && left.conflicts() == 0, "not judged before its write is heard");
+    tell(left, write(west, 1, at(2), 1));
+    tell(left, write(0xbb0000000004, 1, at(3), -100));
+    hear(left, spare);
+    require(value(left) == 0 && left.conflicts() == 0, "one left");
+    tell(left, write(west, 2, at(2, 30), -1));
+    require(value(left) == 730 && state(left, east) == "merged", "none left: it was never hit");
 }
 
 /// Writes, records, settling and the organizer's decisions, in any order. The values are always those of going through
@@ -1068,7 +1082,7 @@ void merges_at_random() {
                 const bool merges = random() % 4;
                 events.push_back({.event = {.device = device, .when = when, .write = number, .code = 1,
                                             .application = static_cast<shared::Application>(random() % 3), .merges = merges},
-                                  .test = {low ? Operation::AtLeast : Operation::AtMost, 0, static_cast<std::int32_t>(random() % 1000)},
+                                  .test = {static_cast<Operation>((low ? 4 : 5) + random() % 2 * 2), 0, static_cast<std::int32_t>(random() % 1000)},
                                   .change = static_cast<std::int32_t>(random() % 800) - 400,
                                   .merge = merges && random() % 3 ? std::optional(static_cast<std::int32_t>(random() % 800) - 400) : std::nullopt});
 
@@ -1101,7 +1115,9 @@ void merges_at_random() {
 
             for (const auto* made : in) {
                 const auto& [event, test, change, merge, counted, checked] = *made;
-                const auto fails = checked && (test.operation == Operation::AtLeast ? value < test.amount : value > test.amount);
+                const auto after = shared::after(test.operation);
+                const auto tested = after ? std::clamp(value + *change, 0, 1000) : value;
+                const auto fails = checked && (counted || !after) && (shared::at_least(test.operation) ? tested < test.amount : tested > test.amount);
                 const auto& ruling = ruled[{event.device, event.when}];
                 const auto itself = fails && !ruling.dismissed && event.application == shared::Application::Auto && event.when <= settled;
                 const auto merged = checked && counted && event.merges && (ruling.applied || itself);

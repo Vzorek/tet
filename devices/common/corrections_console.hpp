@@ -118,7 +118,7 @@ template <class Node> std::uint64_t share(Node& node, bricks::tet::Words& in, st
 }
 
 /**
- * `conflicts`: one line for each event whose precondition did not hold where it happened (its format is in
+ * `conflicts`: one line for each event whose condition did not hold where it happened (its format is in
  * tet/docs/shared-state.md#the-console-of-the-root); `conflicts apply|dismiss <mac> <time>` decides about one. Answers
  * how many are undecided.
  */
@@ -171,7 +171,7 @@ template <class Node> std::uint64_t conflicts(Node& node, bricks::tet::Words& in
                    static_cast<unsigned long>(session > entry.when ? session - entry.when : 0),
                    static_cast<unsigned>(of ? of->class_index : run->class_index()), static_cast<unsigned>(entry.event),
                    static_cast<unsigned>(entry.slot),
-                   entry.operation == shared::Operation::AtLeast ? "atLeast" : "atMost",
+                   shared::at_least(entry.operation) ? "atLeast" : "atMost",
                    static_cast<long>(entry.amount), severities[static_cast<std::size_t>(entry.application)],
                    entry.merges ? "merge" : "none",
                    !entry.merged ? "open" : entry.failed ? "merged" : "unneeded", fix.c_str());

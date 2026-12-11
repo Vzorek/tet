@@ -151,6 +151,24 @@ void hitting(const Package& package) {
     require(altar.hit(80) == R::Applied && altar.play.shared()->write(own, 4)->when == 300, "it goes on from there");
 }
 
+/// A hit that is to leave the boss alive is refused if it would not, with all it would have changed.
+void sparing(const Package& package) {
+    esp_partition_t flash(32 * 4096);
+    {
+        Altar altar(package, flash, true);
+        const auto spare = [&](std::uint32_t session) {
+            return altar.play.input("spare", {.now = session, .game = session, .session = session});
+        };
+        require(altar.play.shared()->hold(change(other, 1, 50, -799)) && spare(100) == R::Applied && altar.hp() == 101, "spared");
+        require(spare(200) == R::Applied && altar.hp() == 1, "by one");
+        require(spare(300) == R::Refused && altar.hp() == 1 && altar.kinds() == Bytes{'E', 'W', 'E', 'W'}, "not killed");
+        require(altar.play.shared()->hold(change(other, 2, 350, 99)) && spare(400) == R::Refused && altar.hp() == 100, "just not");
+    }
+
+    Altar altar(package, flash, false);
+    require(altar.hp() == 800 && altar.kinds() == Bytes{'E', 'W', 'E', 'W'}, "replay does not ask again");
+}
+
 /// Power lost at each write of a hit: after the restart the hit never happened, or its write is there, once.
 void power_cuts(const Package& package) {
     std::size_t none = 0, whole = 0, mended = 0;
@@ -467,6 +485,7 @@ int main(int argc, char** argv) {
 
     gated.row = package.row;
     hitting(package);
+    sparing(package);
     power_cuts(package);
     snapshots(package);
     reflashed(package);

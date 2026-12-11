@@ -23,6 +23,8 @@ boss.on("revive", boss.state.hp.add(1000)).precondition(boss.state.hp.atMost(0),
 
 export const altar = deviceClass({ name: "altar", state: { hits: local.number({ min: 0, max: 60_000 }, 0) } });
 altar.on("hit", [boss.state.hp.subtract(game.params.hit), altar.state.hits.add(1)]).precondition(boss.state.hp.atLeast(1));
+// A careful hit, which is to leave the boss alive: it does not happen if it would kill it, and is taken back if it did.
+altar.on("spare", boss.state.hp.subtract(game.params.hit)).postcondition(boss.state.hp.atLeast(1), [], "auto");
 export const shrine = deviceClass({ name: "shrine", state: { heals: local.number({ min: 0, max: 60_000 }, 0) } });
 shrine.on("heal", [boss.state.hp.add(game.params.heal), shrine.state.heals.add(1)]);
 // Heals for a boss that is badly hurt. If it turns out that it was not, the game takes back a mending, and the organizer may

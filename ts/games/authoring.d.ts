@@ -1210,7 +1210,10 @@ export interface Rule<S extends CodecMap, I extends ParamMap, E> {
    * Without an `application`, `"manualHighSeverity"`.
    */
   precondition(test: Guard<CallbackPredicate<S, I, E>>, merge?: Handler<Callback<S, I, E>>, application?: Application): Rule<S, I, E>;
-  /** Not built yet: the build refuses it. What must hold after the event. */
+  /**
+   * What must hold of shared values right after the event's own changes: otherwise it does not happen. The rest is as a
+   * precondition's. A rule with both has a merge for one, whose other then tests no shared value.
+   */
   postcondition(test: Guard<CallbackPredicate<S, I, E>>, merge?: Handler<Callback<S, I, E>>, application?: Application): Rule<S, I, E>;
 }
 declare const timerBrand: unique symbol;

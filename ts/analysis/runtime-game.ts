@@ -261,7 +261,7 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     }
     if (timedEntry) lines.push(`  api.recordTime(${entry});`);
   };
-  const entries: { guards: Predicate[]; apply: Action[]; start?: Operation["start"]; mode?: number }[] = [];
+  const entries: { guards: Predicate[]; apply: Action[]; start?: Operation["start"]; mode?: number; post?: Predicate[] }[] = [];
   const guardsOf = (rule: RuleArm) => rule.predicates.map(index => game.predicates[index - 1]);
   /** A rule's handler entry, the last registered; a branched one's arms are handler codes after every entry's. */
   const branched: { entry: number; arms: RuleArm[]; mode: number }[] = [];
@@ -284,6 +284,7 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
       lines.push(`  api.param(${entry}, ${JSON.stringify(operation.param.name)}, ${operation.param.timelineEvent}, ${operation.param.value});`);
     }
     entries.push({ guards: operationPredicates(game, operation), apply: [...contribution, ...operation.apply],
+      ...(operation.post ? { post: operation.post.map(index => game.predicates[index - 1]) } : {}),
       ...(operation.start ? { start: operation.start } : {}) });
   }
   for (const rule of rules) {
@@ -328,6 +329,8 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     const mode = entry.mode ?? 0;
     lines.push(`      if (phase === 0) return ${entry.guards.map(item => partialGuard(item, game, mode)).join(' && ') || 'true'};`);
     for (const action of entry.apply) lines.push(`      ${partialStatement(action, game, mode)}`);
+    // A postcondition, on the shared values as the action leaves them.
+    for (const test of entry.post ?? []) lines.push(`      n.read(${test.code - 1}, ${test.test === "atMost" ? 9 : 8}, ${operand(test)});`);
     // The transaction's legs move natively, after the action; its data follow in capture-name order. A field among them is
     // as the rule left it, which is what the request reads too (n.read(field, 6)).
     if (entry.start) {
