@@ -134,12 +134,13 @@ class Library {
     }
 
     /**
-     * @brief Note that a game is being used.
+     * @brief Note that a game is being used, or that a session's run was started.
      */
     void touch(std::uint64_t id) {
         const auto* item = find(id);
 
-        if (!item || item->kind != ObjectKind::Game || m_used.back() == id)
+        if (!item || item->kind == ObjectKind::Setup || (!m_used.empty() && m_used.back() == id) ||
+            (item->kind == ObjectKind::Session && started(id)))
             return;
 
         check_fault();
@@ -154,7 +155,7 @@ class Library {
     }
 
     /**
-     * @brief Store an object. Setups that nothing uses (`unused_setup`) and games may be dropped to make space.
+     * @brief Store an object. What nothing needs (`unused`) and games may be dropped to make space.
      * @return Its id.
      * @throws std::runtime_error If it is malformed or does not fit.
      */
@@ -185,14 +186,41 @@ class Library {
      * @brief Id of the newest version of a game.
      */
     std::optional<std::uint64_t> newest_game(const std::string& name) const {
-        return newest(ObjectKind::Game, name);
+        return newest(name);
     }
 
     /**
-     * @brief Id of the current revision of a setup.
+     * @brief Id of the newest revision of setup `name` of game `game`; of two with one revision, the higher id.
      */
-    std::optional<std::uint64_t> newest_setup(const std::string& name) const {
-        return newest(ObjectKind::Setup, name);
+    std::optional<std::uint64_t> newest_setup(const std::string& name, const std::string& game) const {
+        std::optional<std::pair<std::uint32_t, std::uint64_t>> best;
+
+        each_setup([&](std::uint64_t id, const Setup& setup) {
+            const std::pair candidate{setup.revision, id};
+
+            if (setup.name == name && setup.game == game && (!best || candidate > *best))
+                best = candidate;
+        });
+
+        return best ? std::optional(best->second) : std::nullopt;
+    }
+
+    /// Every stored setup, but one this firmware does not read.
+    template <class Visit> void each_setup(Visit visit) const {
+        for (const auto& item : m_items) {
+            if (item.kind != ObjectKind::Setup)
+                continue;
+
+            std::optional<Setup> setup;
+
+            try {
+                setup = decode_setup(read(item.id));
+            } catch (const std::runtime_error&) {
+                continue;
+            }
+
+            visit(item.id, *setup);
+        }
     }
 
   private:
@@ -209,7 +237,7 @@ class Library {
     std::unique_ptr<chronicler::Chronicler> m_log;
     std::unique_ptr<Journal> m_journal;
     std::vector<Item> m_items;
-    std::vector<std::uint64_t> m_used; ///< Games, least recently used first.
+    std::vector<std::uint64_t> m_used; ///< Games and the sessions that were started, least recently used first.
     std::set<std::uint64_t> m_pinned;
     std::size_t m_free = 0; ///< Bytes certain to fit.
     bool m_faulted = false; ///< A compaction failed; the old half takes over at the next boot.
@@ -377,25 +405,39 @@ class Library {
         update_free();
     }
 
-    /// Whether `item` is a setup with a newer revision, not pinned, that no stored session uses.
-    bool unused_setup(const Item& item) const {
-        if (item.kind != ObjectKind::Setup || m_pinned.contains(item.id) ||
-            newest_setup(decode_setup(read(item.id)).name) == item.id)
-            return false;
-
-        return std::none_of(m_items.begin(), m_items.end(), [&](const Item& other) {
-            return other.kind == ObjectKind::Session && decode_session(read(other.id)).setup == item.id;
-        });
+    bool started(std::uint64_t session) const {
+        return std::find(m_used.begin(), m_used.end(), session) != m_used.end();
     }
 
-    /// Choose what to keep so that `added` more bytes fit, dropping unused setups, then games by last use.
+    /// Whether nothing needs `item`, a session or a setup: a session that was never started; a setup with a newer
+    /// revision that no other session uses; or one that this firmware does not read. What is pinned is needed.
+    bool unused(const Item& item) const {
+        if (item.kind == ObjectKind::Game || m_pinned.contains(item.id))
+            return false;
+
+        try {
+            if (item.kind == ObjectKind::Session)
+                return !started(item.id);
+
+            const auto setup = decode_setup(read(item.id));
+            return newest_setup(setup.name, setup.game) != item.id &&
+                   std::none_of(m_items.begin(), m_items.end(), [&](const Item& other) {
+                       return other.kind == ObjectKind::Session && !unused(other) &&
+                              decode_session(read(other.id)).setup == item.id;
+                   });
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+    }
+
+    /// Choose what to keep so that `added` more bytes fit, dropping what is unused, then games by last use.
     /// @throws std::runtime_error If that is impossible. Nothing is changed then.
     std::vector<Item> choose_kept(std::size_t added, std::size_t capacity) const {
         auto kept = m_items;
         auto total = live_size() + added;
 
         std::erase_if(kept, [&](const Item& item) {
-            if (!unused_setup(item))
+            if (!unused(item))
                 return false;
 
             total -= stored_size(item.size);
@@ -408,7 +450,7 @@ class Library {
 
             const auto it = std::find_if(kept.begin(), kept.end(), [&](const Item& i) { return i.id == id; });
 
-            if (it == kept.end() || m_pinned.contains(id))
+            if (it == kept.end() || it->kind != ObjectKind::Game || m_pinned.contains(id))
                 continue;
 
             total -= stored_size(it->size);
@@ -485,12 +527,12 @@ class Library {
         return out;
     }
 
-    /// Games and setups both begin with kind, str16 name and u32 revision; only that prefix is read.
-    std::optional<std::uint64_t> newest(ObjectKind kind, const std::string& name) const {
+    /// A game begins with kind, str16 name and u32 revision; only that prefix is read.
+    std::optional<std::uint64_t> newest(const std::string& name) const {
         std::optional<std::pair<std::uint32_t, std::uint64_t>> best;
 
         for (const auto& item : m_items) {
-            if (item.kind != kind)
+            if (item.kind != ObjectKind::Game)
                 continue;
 
             const auto head = read(item.id, 0, 3);

@@ -15,4 +15,17 @@ inline bool valid_device_identifier(std::string_view value) {
     return true; // Empty clears the alias; an unconfigured device cannot match a link.
 }
 
+/// A device type heard over the radio, which a root's console prints as one word.
+inline bool valid_device_type(std::string_view value) {
+    if (value.size() > 64)
+        return false;
+
+    for (const char c : value) {
+        if (c <= ' ' || c > '~')
+            return false;
+    }
+
+    return true;
+}
+
 } // namespace bricks::tet

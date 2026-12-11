@@ -254,10 +254,13 @@ function callbackSafe(result: VerificationResult, callback: boolean): Verificati
   } : result;
 }
 
+/** A param that stays as it is for the whole run. */
+const isConstant = (field: GameModel["fields"][number]) => field.section === "params" && !field.runtime;
+
 /** The class's scalar state; params are immutable, so they never grow. */
 function stateVars(game: GameModel, space: Space, prefix = "s"): Expr[] {
   return game.fields.map((item, index) =>
-    space.int(`${prefix}${index}`, item.min ?? 0, item.max ?? wordMax, [0, wordMax], item.section !== "params"));
+    space.int(`${prefix}${index}`, item.min ?? 0, item.max ?? wordMax, [0, wordMax], !isConstant(item)));
 }
 
 /**
@@ -537,7 +540,7 @@ function actionsOf(game: GameModel, items: readonly Action[], values: Map<string
       continue;
     }
     const index = item.code - 1;
-    if (!state[index] || game.fields[index].section === "params") throw new Unsupported("Unknown or immutable action target");
+    if (!state[index] || isConstant(game.fields[index])) throw new Unsupported("Unknown or immutable action target");
     const value = operand(item, initial, values);
     const before = state[index];
     switch (item.kind) {
@@ -704,7 +707,7 @@ export function scopedModel(game: GameModel, operation: Operation, catalog: Cata
   };
   const order = and(scope(invariant, "left"), scope(invariant, "right"), ...Object.keys(fields).map(name => {
     const index = name.startsWith("s") ? Number(name.slice(1)) : -1;
-    const immutable = index < 0 || game.fields[index].section === "params";
+    const immutable = index < 0 || isConstant(game.fields[index]);
     return bin(immutable ? "eq" : "le", { kind: "field", name, scope: "left" }, { kind: "field", name, scope: "right" });
   }));
   const model: SemanticModel = { fields, invariant, order, transitions };

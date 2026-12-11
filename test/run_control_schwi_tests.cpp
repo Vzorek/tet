@@ -685,6 +685,71 @@ void later_clocks() {
     std::swap(state, last);
     hear(5000);
     require(resident.clock()._synchronized && clock() == 5000, "only by the new one's");
+
+    // A newer command without the time; one who does not know it does not know the time.
+    last = state;
+    ++state.seq;
+    hear(0);
+    require(!resident.clock()._synchronized, "a newer command makes it unsure");
+    std::swap(state, last);
+    hear(6000);
+    require(!resident.clock()._synchronized, "which an older one does not change");
+    std::swap(state, last);
+    hear(6000);
+    require(resident.clock()._synchronized, "but the same one does");
+}
+
+/// A device that plays no part passes a later clock on too.
+void passed_on() {
+    using bricks::tet::RegisterPacket;
+
+    esp_partition_t journal{8 * 4096};
+    std::mt19937_64 random{4};
+    Device resident(&journal, 0x200, Router::max_payload_size, false, [&] { return random(); }, [](std::uint64_t) {});
+    const bricks::tet::Register state{.seq = 1, .session = session, .run = 1, .root = 0x100, .timeline = {}};
+    std::uint64_t now = 1000;
+    resident.receive(bricks::tet::encode(RegisterPacket{.state = state, .time = 50'000, .latest = 90'000}), now, 0x100);
+    std::vector<std::uint8_t> bytes(Router::max_payload_size);
+    std::optional<RegisterPacket> said;
+
+    for (; now < 5000 && !said; now += 10) {
+        resident.poll(now);
+
+        if (const auto frame = resident.neighbours().poll(now, bytes))
+            said = bricks::tet::decode_register_packet(std::span(bytes).first(frame->bytes));
+    }
+
+    require(said && said->time < 60'000 && said->latest >= 90'000, "by its own clock, with the later one");
+}
+
+/// A device that played on for longer than a game lasts reboots, and the root comes back with a new command: its clock
+/// holds.
+void too_far_ahead() {
+    using bricks::tet::RegisterPacket;
+
+    constexpr std::uint64_t hour = 3'600'000;
+    esp_partition_t journal{8 * 4096};
+    std::mt19937_64 random{4};
+    bricks::tet::Register state{.seq = 1, .session = session, .run = 1, .root = 0x100, .timeline = {}};
+    state.timeline.toggle(hour);
+
+    const auto boot = [&] {
+        auto out = std::make_unique<Device>(&journal, 0x200, Router::max_payload_size, false, [&] { return random(); },
+                                            [](std::uint64_t) {});
+        out->resume_clock(true);
+        return out;
+    };
+    auto resident = boot();
+    resident->receive(bricks::tet::encode(RegisterPacket{.state = state, .time = 14 * hour, .latest = 0}), 1000, 0x100);
+
+    for (std::uint64_t now = 1000; now < 30'000; now += 10)
+        resident->poll(now);
+
+    resident = boot();
+    require(resident->clock().now(0) > 14 * hour, "it goes on from what it saved");
+    ++state.seq;
+    resident->receive(bricks::tet::encode(RegisterPacket{.state = state, .time = 2 * hour, .latest = 2 * hour}), 1000, 0x100);
+    require(resident->clock()._synchronized && resident->clock().now(1000) == 2 * hour, "it takes the root's time");
 }
 
 } // namespace
@@ -696,6 +761,8 @@ int main() {
     timeline_cap();
     control_and_clock_survive_restart();
     later_clocks();
+    passed_on();
+    too_far_ahead();
     full_journal_stops_input();
 
     // The Trickle state, clock forwarding and the device journal's bookkeeping (its newest control and clock) are a

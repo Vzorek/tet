@@ -141,6 +141,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         m_full_root = index->required_root == RootType::Full;
         m_device.resume_clock(m_full_root);
         m_setup = setup;
+        m_setup.devices.clear();
         m_keys = index->keys;
 
         for (const auto& type : index->classes)
@@ -215,6 +216,15 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         }
 
         return m_root && m_root->input(hardware_event, time(local_ms)) == RootPlay::Result::Applied;
+    }
+
+    std::span<const bayou::RuntimeParam> runtime_params() const override {
+        return m_root ? m_game->params() : std::span<const bayou::RuntimeParam>{};
+    }
+
+    bool change(const bayou::RuntimeParam& param, std::uint32_t value, std::uint64_t local_ms) override {
+        m_now = local_ms;
+        return m_root && m_root->change(param, value, time(local_ms)) == RootPlay::Result::Applied;
     }
 
     void receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms,
@@ -300,6 +310,9 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         // Transactions go on while paused, so a pause strands nothing; game time stands still then.
         if (m_local)
             m_local->expire(time(local_ms));
+
+        if (m_root)
+            m_root->settle(time(local_ms).session);
 
         if (!m_device.active())
             return;

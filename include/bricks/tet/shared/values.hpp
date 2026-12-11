@@ -237,6 +237,7 @@ struct Entry {
     bool open : 1 = false;      ///< `failed`, and the event stands, undecided.
     bool merged : 1 = false;    ///< The first test of an event whose merge took its place.
     bool merge : 1 = false;     ///< A change of a merge.
+    bool whole : 1 = false;     ///< What its event wrote is here, if anything.
 
     /// An event's tests come before what it wrote.
     std::uint8_t phase() const {

@@ -184,16 +184,18 @@ void unassigned_devices_need_no_game(const Packages& packages) {
 void invalid_assignments_do_not_run(const Packages& packages) {
     const auto game = tet::object_id(packages.partial);
     const auto check = [&](const std::string& class_name, std::vector<tet::Setup::Value> values,
-                           const std::string& device_type, const std::string& problem) {
+                           const std::string& device_type, const std::string& problem, bool linked) {
         Resident resident(player_mac, device_type, class_name);
         resident.put(packages.partial);
         const auto setup = resident.put(tet::encode(lineup(
-            packages.partial_name, 1, {{.match = tet::Setup::Row::mac_match, .id = player_mac, .values = values}})));
+            packages.partial_name, 1, {{.match = tet::Setup::Row::mac_match, .id = player_mac,
+                                        .class_name = linked ? class_name : "", .values = values}})));
         const auto session =
             resident.put(tet::encode(tet::Session{.nonce = 1, .game = game, .setup = setup, .root = root_mac}));
         resident.follow(1, session, 1, 0, false);
 
-        require(resident.node->status() == Status::Invalid, "a device that cannot join with its class is invalid");
+        require(resident.node->status() == (linked ? Status::Invalid : Status::Unassigned),
+                "a device that cannot join with the class it was given is invalid, with its own one it waits");
         require(resident.node->problem() == problem, "with the reason");
         require(resident.node->owner(2) == nullptr && !resident.node->render(0), "and instantiates no game");
 
@@ -211,23 +213,30 @@ void invalid_assignments_do_not_run(const Packages& packages) {
                  0, false);
     require(ghost.node->status() == Status::Unassigned, "a device with a class the game does not have is unassigned");
 
-    // It said so at once, and does after 10, 20, 40 and from then on every 60 seconds.
+    // It says so within 4 seconds, and after 10, 20, 40 and from then on every 60 seconds, each up to 4 more.
     std::vector<std::uint64_t> said;
     std::uint64_t now = 0;
     ghost.node->send = [&](const std::vector<std::uint8_t>& bytes, std::uint8_t) {
         const auto frame = tet::JoinFrame::read(bytes);
 
         if (frame && frame->class_index == tet::JoinFrame::no_class && frame->type == "generic")
-            said.push_back(now / 10'000);
+            said.push_back(now / 1000);
     };
 
     for (; now <= 200'000; now += 100)
         ghost.node->poll(now);
 
-    require(said == std::vector<std::uint64_t>{1, 3, 7, 13, 19}, "it says so ever less often");
+    const std::vector<std::uint64_t> due{0, 10, 30, 70, 130, 190};
+    require(said.size() >= 5 && said.size() <= 6 && said[0] < 5, "it says so ever less often");
 
-    check("player", {}, "door", "class player has no device adapter for door");
-    check("player", {{.key = 9, .value = 1}}, "generic", "class player does not take setup key 9 from its row");
+    for (std::size_t i = 0; i < said.size(); ++i)
+        require(said[i] >= due[i] && said[i] <= due[i] + 4 * (i + 1), "and not at the same time as others");
+
+    for (const bool linked : {true, false}) {
+        check("player", {}, "door", "class player has no device adapter for door", linked);
+        check("player", {{.key = 9, .value = 1}}, "generic", "class player does not take setup key 9 from its row",
+              linked);
+    }
 }
 
 void missing_objects_are_retried(const Packages& packages) {

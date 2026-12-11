@@ -5,6 +5,7 @@
 #include "bricks/disnet/flood.hpp"
 #include "bricks/tet/console_library.hpp"
 #include "bricks/tet/console_linking.hpp"
+#include "bricks/tet/console_params.hpp"
 #include "bricks/tet/console_views.hpp"
 #include "bricks/tet/failure_log.hpp"
 #include "bricks/tet/node.hpp"
@@ -227,14 +228,14 @@ bool load_is_root() {
     return value != 0;
 }
 
-/// The class this device declares when it joins a run; empty: none.
-std::string load_class() {
+/// A text kept in NVS; empty: none.
+std::string load_text(const char* key) {
     nvs_handle_t nvs;
-    char text[64] = "";
+    char text[256] = "";
     std::size_t size = sizeof(text);
 
     if (nvs_open("tet", NVS_READONLY, &nvs) == ESP_OK) {
-        if (nvs_get_str(nvs, "class", text, &size) != ESP_OK)
+        if (nvs_get_str(nvs, key, text, &size) != ESP_OK)
             text[0] = 0;
 
         nvs_close(nvs);
@@ -243,10 +244,19 @@ std::string load_class() {
     return text;
 }
 
-void store_class(const std::string& name) {
+/// The class the organizer linked to this device, else the one it declares (`class`); empty: none.
+std::string load_class() {
+    const auto linked = load_text("linked");
+    return linked.empty() ? load_text("class") : linked;
+}
+
+void store_text(const char* key, const std::string& name) {
+    if (load_text(key) == name)
+        return;
+
     nvs_handle_t nvs;
     ESP_ERROR_CHECK(nvs_open("tet", NVS_READWRITE, &nvs));
-    ESP_ERROR_CHECK(nvs_set_str(nvs, "class", name.c_str()));
+    ESP_ERROR_CHECK(nvs_set_str(nvs, key, name.c_str()));
     ESP_ERROR_CHECK(nvs_commit(nvs));
     nvs_close(nvs);
 }
@@ -526,6 +536,11 @@ class Console {
             return;
         }
 
+        if (auto reply = bricks::tet::params_command(m_node, m_line, now_ms())) {
+            printf("%s\n", reply->c_str());
+            return;
+        }
+
         if (name == "status") {
             print_status(m_node, m_is_root);
             return;
@@ -593,11 +608,12 @@ class Console {
             std::string class_name;
             in >> class_name;
 
-            // load_class reads at most 63 bytes back.
-            if (class_name.size() > 63)
-                throw std::runtime_error("class name over 63 bytes");
+            // load_text reads at most 255 bytes back.
+            if (class_name.size() > 255)
+                throw std::runtime_error("class name over 255 bytes");
 
-            store_class(class_name);
+            store_text("linked", "");
+            store_text("class", class_name);
         } else if (name == "label") {
             // `label <colour> <marking>` labels each card the reader reads next; `label off` ends it.
             std::string colour;
@@ -684,7 +700,10 @@ class Console {
     node.on_failure = [](bricks::tet::Error error, std::uint64_t run, std::string_view problem) {
         failures().record(error, run, static_cast<std::uint32_t>(now_ms()), problem);
     };
-    node.on_link = [](const std::string& class_name) { store_class(class_name); };
+    node.on_link = [](const std::string& class_name) {
+        store_text("linked", class_name);
+        return load_class();
+    };
     Leds leds(leds_pin);
     node.on_blink = [&leds] {
         leds.start(now_ms());

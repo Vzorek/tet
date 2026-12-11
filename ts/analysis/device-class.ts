@@ -252,7 +252,7 @@ export function readDeviceClasses(
     ["elapsed", 1],
     ["DeviceClass.timer", 1], ["Timer.start", 1], ["Timer.cancel", 0], ["DeviceClass.provisions", 1], ["physical.number", 1], ["physical.Flag", 0],
     ["random.u32", 2], ["random.list", 2], ["random.capture", 1], ["CapturedList.at", 1],
-    ["event.u32", 2], ["event.list", 2], ["DeviceClass.input", 2], ["DeviceClass.request", 2],
+    ["event.u32", 2], ["event.list", 2], ["runtime.number", 2], ["runtime.Flag", 1], ["DeviceClass.input", 2], ["DeviceClass.request", 2],
     ["ReadableU32Field.atLeast", 1], ["U32Field.add", 1], ["U32Field.subtract", 1], ["U32Field.set", 1],
     ["U32Field.subtractClamped", 1], ["U32Field.addClamped", 1], ["FlagField.raise", 0], ["GCounterField.add", 1],
     ["ReadableU32Field.atMost", 1], ["ReadableU32Field.is", 1], ["ReadableU32Field.isNot", 1], ["ObservedValue.atLeast", 1],
@@ -563,10 +563,6 @@ export function readDeviceClasses(
       if (call.args.length !== 1) fail(call, "deviceClass takes one object: its name, its options and its fields.");
       continue;
     }
-    if (kind.startsWith("runtime.")) {
-      fail(call, `${kind} is not built yet: a param that a timeline event changes is a later stage. Use ${kind.replace("runtime", "setup")}, ` +
-        "fixed when the run starts, or literal.number, fixed at build.");
-    }
     const arity = arities.get(kind);
     if (arity !== undefined && call.args.length !== arity) fail(call, `${kind} requires ${arity} arguments.`);
   }
@@ -684,12 +680,27 @@ export function readDeviceClasses(
     return callIn(given[0]?.value, "setup.fromIdentifier") ? { range, identifier: given[0] } : { range, labels: given[0] };
   }
 
-  /** A param (tet/docs/scoped-setup.md#params): `setup.number`, `setup.Flag` or `setup.random.u32`, fixed when the run starts. */
-  function param(input: Expr, name: string): Pick<GameModel["fields"][number], "codecKind" | "min" | "max" | "value" | "initializer"> {
+  /**
+   * A param (tet/docs/scoped-setup.md#params): `setup.number`, `setup.Flag` or `setup.random.u32`, fixed when the run
+   * starts, or `runtime.number` or `runtime.Flag`, which the organizer may change during it.
+   */
+  function param(input: Expr, name: string): Pick<GameModel["fields"][number], "codecKind" | "min" | "max" | "value" | "initializer" | "runtime"> {
     const call = callIn(input.value);
+    if (call?.kind === "runtime.Flag") {
+      const value = literalOf(argOf(call, 0));
+      if (typeof value !== "boolean") fail(call, "runtime.Flag starts at a literal true or false.");
+      return { codecKind: "flag", min: 0, max: 1, value: Number(value), initializer: { kind: "literal", value: Number(value) }, runtime: true };
+    }
+    if (call?.kind === "runtime.number") {
+      const limits = properties(argOf(call, 0), ["min", "max"], "runtime number bounds");
+      const min = u32(limits.get("min"), "runtime number minimum");
+      const max = u32(limits.get("max"), "runtime number maximum", min);
+      const value = u32(argOf(call, 1), "runtime number's value at the start", min, max);
+      return { codecKind: "number", min, max, value, initializer: { kind: "literal", value }, runtime: true };
+    }
     if (!call || !["setup.number", "setup.Flag", "setup.random.u32"].includes(call.kind)) {
       fail(input, "A param is setup.number(range) or setup.Flag(), fixed when the run starts, setup.random.u32(min, max), drawn then, " +
-        "or literal.number(n), fixed at build.");
+        "runtime.number(range, value), which the organizer may change, or literal.number(n), fixed at build.");
     }
     const flag = call.kind === "setup.Flag";
     const random = call.kind === "setup.random.u32" && u32(argOf(call, 0), "setup random minimum");
@@ -802,7 +813,14 @@ export function readDeviceClasses(
       fail(call, "Declare requests and timeline events on the singleton class, which the root plays.");
     }
   }
-  const rootDefinition = timelineEventCalls.length || requestCalls.length ? singletonClass : undefined;
+  const runtimeCall = definition.trace.calls.find(call => call.kind.startsWith("runtime."));
+  if (runtimeCall && !singletonClass) {
+    fail(runtimeCall, "A game with runtime params has a singleton class, which the root plays: the organizer changes them there.");
+  }
+  const rootDefinition = timelineEventCalls.length || requestCalls.length || runtimeCall ? singletonClass : undefined;
+  type RuntimeParam = { call: Call; min: number; max: number; value: number; fields: { game: GameModel; code: number }[] };
+  /** The runtime params by the name the organizer knows them by: `x` of the game, or `class.x` of one class. */
+  const runtimeParams = new Map<string, RuntimeParam>();
   for (const call of reactionCalls) {
     if (call.owner === rootDefinition) fail(call, "Reactions belong to non-root classes; the root class acts in its request rules.");
   }
@@ -840,9 +858,21 @@ export function readDeviceClasses(
         gameField = section === "params" && gameCodecs.get(name) === input;
         identifier(input, name, section === "params" ? "param name" : "state field name");
         if (section === "params") {
+          const runtimeParam = callIn(input.value)?.kind.startsWith("runtime.");
+          if (runtimeParam && guest) {
+            // A guest hears no timeline: a game-wide one is the other classes' only.
+            if (gameField) continue;
+            fail(input, "A guest class has no runtime params: a card hears no change.");
+          }
           if (typeof input.value === "number") (game.literals ??= []).push({ name, value: u32(input, "literal param") });
           else game.fields.push({ ...param(input, name), name, scope: "local", section, ownerClass: classInfo.code, fieldCode: ++fieldCode });
           if (game.fields.length > maxEntries) fail(input, `At most ${maxEntries} scalar fields are supported per class.`);
+          if (runtimeParam) {
+            const label = gameField ? name : `${classInfo.name}.${name}`;
+            const { min, max, value } = game.fields[game.fields.length - 1];
+            if (!runtimeParams.has(label)) runtimeParams.set(label, { call: callIn(input.value)!, min: min!, max: max!, value, fields: [] });
+            runtimeParams.get(label)!.fields.push({ game, code: game.fields.length });
+          }
           continue;
         }
         const codec = callIn(input.value);
@@ -1249,7 +1279,11 @@ export function readDeviceClasses(
   }
 
   // Timeline event and request types are package-wide, coded by name from 1.
-  const timelineEvents = timelineEventCalls.map(call => {
+  // The organizer's change of a runtime param is one too, by a name no author may give.
+  const paramEvents = [...runtimeParams].map(([label, { call, min, max }]) => ({ call, timelineEvent: {
+    name: `param ${label}`, code: 0, data: [{ name: "value", code: 1, min, max, count: 1, payloadWord: 1 }], once: false, param: true,
+    sourceNode: nodeOf(call) } as RootTimelineEvent }));
+  const timelineEvents = [...paramEvents, ...timelineEventCalls.map(call => {
     const name = nameOf(argOf(call, 0), "timeline event name");
     const captures = dataCaptures(argOf(call, 1), "timeline event data");
     let once = false;
@@ -1260,7 +1294,7 @@ export function readDeviceClasses(
       once = literal === true;
     }
     return { call, timelineEvent: { name, code: 0, data: captures, once, sourceNode: nodeOf(call) } as RootTimelineEvent };
-  }).sort((a, b) => a.timelineEvent.name < b.timelineEvent.name ? -1 : 1);
+  })].sort((a, b) => a.timelineEvent.name < b.timelineEvent.name ? -1 : 1);
   timelineEvents.forEach((item, index) => {
     if (index && timelineEvents[index - 1].timelineEvent.name === item.timelineEvent.name) {
       fail(item.call, `Duplicate timeline event "${item.timelineEvent.name}".`);
@@ -1993,7 +2027,7 @@ export function readDeviceClasses(
     function apiEffects(context: Context): CallbackEffect[] {
       const effects: CallbackEffect[] = [];
       if (onRoot(context)) {
-        effects.push(...timelineEvents.map(({ timelineEvent: { name, code, data } }) => ({ kind: "push" as const, name, code, data })));
+        effects.push(...timelineEvents.filter(item => !item.timelineEvent.param).map(({ timelineEvent: { name, code, data } }) => ({ kind: "push" as const, name, code, data })));
       } else if (context !== "transaction") {
         // Only a package with a partial root declares requests.
         effects.push(...requests.map(({ name, code, captures: data }) => ({ kind: "send" as const, name, code, data })));
@@ -2892,6 +2926,11 @@ export function readDeviceClasses(
           fail(merge, `An amount in the merge of ${label} is the ${game.classInfo!.name}'s own state, which may be different by then: ` +
             "use a number, a param or an input of the event.");
         }
+        const drawn = new Set([...captures?.slots.values() ?? []].map(slot => slot.descriptor)
+          .filter(item => !item.observe && item.payloadWord === undefined).map(item => item.code));
+        if (apply.some(item => drawn.has((item as Operand).capture ?? 0))) {
+          fail(merge, `An amount in the merge of ${label} is a random draw, which is not recorded: use a number, a param or an input of the event.`);
+        }
         return { apply, application: applications.indexOf(application ?? "manualHighSeverity") };
       }
 
@@ -2991,7 +3030,7 @@ export function readDeviceClasses(
           // What is held back, by the half's changes and its legs.
           const held = label === "Request" || response && tx.legs.responder.some(leg => leg.gives);
           const changed = new Set([...apply.filter(item => writes.includes(item.kind)).map(item => item.code - 1),
-            ...apply.filter(item => item.kind === "contribute").map(item => `lvar ${item.code}`), ...tx.legs[role].map(leg => leg.field)]);
+            ...apply.filter(item => item.kind === "contribute").map(item => `lvar ${item.code} ${JSON.stringify(item.slot)}`), ...tx.legs[role].map(leg => leg.field)]);
           if (held && changed.size > maxTransactionChanges) {
             fail(action, `A transaction's half changes at most ${maxTransactionChanges} values; this one changes ${changed.size}.`);
           }
@@ -3044,6 +3083,7 @@ export function readDeviceClasses(
     parts();
     return game;
   });
+  for (const [label, param] of runtimeParams) changeParam(label, param);
 
   // One owner per relationship: the class whose onEnter, onLeave or tick binds another owns their
   // relationship, so the other binds it back in none of them; a class meeting its own class runs both sides.
@@ -3112,6 +3152,25 @@ export function readDeviceClasses(
     ts.DiagnosticCategory.Warning);
   }
   return lowered;
+
+  /**
+   * What the build writes for a runtime param: the root's event for the organizer's change, which sets the root class's
+   * own copy and pushes the timeline event, and each other class's reaction to it, which sets that class's.
+   */
+  function changeParam(label: string, { call, value, fields }: RuntimeParam): void {
+    const { code, data } = timelineEvents.find(item => item.timelineEvent.name === `param ${label}`)!.timelineEvent;
+    const sourceNode = nodeOf(call);
+    const set = (field: number) => ({ kind: "set" as const, code: field, value: 0, capture: 1 });
+    const own = fields.find(({ game }) => game === root!.game);
+    root!.game.operations.push({
+      name: `param ${label}`, key: `param ${label}`, predicate: 0, sourceNode, captures: data, reconcile: [], rejectOnSubmit: true,
+      apply: [...own ? [set(own.code)] : [], { kind: "push", code, value: 0, args: [{ value: 0, capture: 1 }] }],
+      param: { name: label, value, timelineEvent: code },
+    });
+    for (const { game, code: field } of fields) {
+      if (game !== root!.game) (game.reactions ??= []).push({ timelineEvent: code, predicates: [], apply: [set(field)], sourceNode });
+    }
+  }
 
   /**
    * One onEnter and one onLeave per binding, as the runtime groups their arms (`Interactions::add`): the class met, its

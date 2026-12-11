@@ -932,6 +932,21 @@ class JsGame final {
         return made(code, state, game_time, &forced);
     }
 
+    /// The root class's runtime params, those of every class of the game.
+    std::span<const RuntimeParam> params() const {
+        return m_params;
+    }
+
+    /// The root class's event that changes `param` to `value`, or nothing if it is out of its range.
+    std::optional<Call> change(const RuntimeParam& param, std::uint32_t value, RecordBytes out) const {
+        if (value < param.bounds.min || value > param.bounds.max)
+            return std::nullopt;
+
+        const auto width = value_width(param.bounds.max);
+        store_value(out, {.width = width}, value);
+        return Call{.code = param.event, .values = out.first(width)};
+    }
+
     /// The first scheduled event after `after` that is due at this game time.
     std::optional<Due> due(const State& state, std::uint32_t game_time, Due after = {}) const {
         std::optional<Due> out;
@@ -1630,6 +1645,7 @@ class JsGame final {
     std::optional<jac::Value> m_adapter;
     std::optional<jac::Value> m_renderer_self; ///< The `this` of the device adapter's functions.
     std::optional<jac::Value> m_hardware; ///< What the poll function reads.
+    std::vector<RuntimeParam> m_params;
     std::vector<std::pair<std::string, std::uint32_t>> m_scheduled; ///< Scheduled events by name: their due field.
     std::vector<std::string> m_physical_names; ///< The physical fields it gives, in index order.
     std::optional<jac::Function> m_poller; ///< The device adapter's poll function, if it has one.
@@ -2275,6 +2291,22 @@ class JsGame final {
 
             operation.due_field = static_cast<std::uint16_t>(field);
         }));
+        // The root class's last event is the organizer's change of a runtime param, which pushes timeline event `type`:
+        // param(event, name, type, start).
+        module.addExport("param", ff.newFunction([this](double event, std::string name, double type, double start) {
+            registration(Phase::Logic);
+            const auto inputs = m_entry_count ? captures(m_events[m_entry_count - 1]) : std::span<const RandomCapture>{};
+
+            if (m_abi != partial_abi || word(event) != m_entry_count || inputs.size() != 1 || !inputs[0].recorded ||
+                inputs[0].count != 1 || word(type) == 0 || word(type) > 0xff)
+                throw std::runtime_error("invalid runtime param");
+
+            m_params.push_back({.name = std::move(name),
+                                .event = static_cast<std::uint8_t>(m_entry_count),
+                                .type = static_cast<std::uint8_t>(word(type)),
+                                .start = word(start),
+                                .bounds = {.min = inputs[0].min, .max = word(static_cast<double>(inputs[0].max))}});
+        }));
         // install(handler, callbacks): the table of the class's JS callbacks, if it has any (`m_callbacks`).
         module.addExport("install", ff.newFunction([this](jac::Function handler, jac::Value callbacks) {
             registration(Phase::Logic);
@@ -2373,6 +2405,9 @@ class JsGame final {
                 return set(index, id(value));
 
             const auto kind = word(op.to<double>());
+
+            if (kind == 6)
+                return set(index, id(value), true);
 
             if (kind >= 4)
                 return share(index, value, kind == 5);
@@ -2886,8 +2921,9 @@ class JsGame final {
      * container `code`'s size (0), element `at` (1), last element (2) or whether it holds `at` (3). Past its size a
      * rule's read invalidates the rule (a guard is false, an action fails) and reads 0, a device adapter's reads
      * undefined (tet/docs/state-layout.md#containers). Op 4: whether the rule is valid, which it then is again, for a
-     * guard that `runtime-game.ts` evaluates within an action. Op 5: shared value `code` as the device shows it, or NaN
-     * in replay, which no comparison holds for.
+     * guard that `runtime-game.ts` evaluates within an action. Op 5 or 7, in a test of at least or at most: shared value
+     * `code` as the device shows it, or NaN in replay, which no comparison holds for. Op 6: field `code` as the rule's
+     * actions so far left it.
      */
     jac::Value field_read(const State* from, double code, jac::Value op, jac::Value at) {
         const auto context = m_seat.machine().context();
@@ -2899,7 +2935,15 @@ class JsGame final {
             return jac::Value::from(context, static_cast<double>(load_value(*from, placement(index))));
         }
 
-        if (const auto kind = word(op.to<double>()); kind >= 5) {
+        // What the rule's actions so far left in the field.
+        if (word(op.to<double>()) == 6) {
+            if (!m_state || index >= m_field_count)
+                throw std::runtime_error("field read outside invocation or bounds");
+
+            return jac::Value::from(context, static_cast<double>(load_value(*m_state, placement(index))));
+        }
+
+        if (const auto kind = word(op.to<double>()); kind == 5 || kind == 7) {
             // The values are whole numbers, a bound need not be.
             const auto bound = at.isUndefined() ? 0.0 : kind == 5 ? std::ceil(at.to<double>()) : std::floor(at.to<double>());
 
@@ -3704,8 +3748,9 @@ class JsGame final {
         return index < m_context.incoming.size() ? m_context.incoming[index] : 0;
     }
 
-    void set(std::uint32_t index, std::uint64_t value) {
-        if (!m_mutable || !m_state || index >= m_field_count || m_fields[index].readonly)
+    /// `param`: the change of a runtime param, which nothing else writes.
+    void set(std::uint32_t index, std::uint64_t value, bool param = false) {
+        if (!m_mutable || !m_state || index >= m_field_count || m_fields[index].readonly != param)
             throw std::runtime_error("field mutation outside action or immutable info");
 
         // A write clamps to its field's bounds.

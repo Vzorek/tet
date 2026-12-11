@@ -280,6 +280,9 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     // The stable form (an unguarded Flag raise or GCounter add) is an ordinary contribution here: there is no ledger.
     const contribution: Action[] = operation.contribution
       ? [{ code: operation.contribution.code, kind: "contribute", value: operation.contribution.value }] : [];
+    if (operation.param) {
+      lines.push(`  api.param(${entry}, ${JSON.stringify(operation.param.name)}, ${operation.param.timelineEvent}, ${operation.param.value});`);
+    }
     entries.push({ guards: operationPredicates(game, operation), apply: [...contribution, ...operation.apply],
       ...(operation.start ? { start: operation.start } : {}) });
   }
@@ -382,7 +385,7 @@ function partialGuard(predicate: Predicate, game: GameModel, mode = 0): string {
     case "lvar": return `n.lvar(${predicate.code - 1}, ${slotOperand(predicate.slot)}) >= ${operand(predicate)}`;
     // Not that it fails: in replay it reads NaN, and a guard that held still does.
     // With the bound, one that a precondition makes: the root checks it again.
-    case "shared": return `!(n.read(${predicate.code - 1}, ${predicate.test === "atMost" ? 6 : 5}${predicate.condition ? `, ${operand(predicate)}` : ""}) ${predicate.test === "atMost" ? ">" : "<"} ${operand(predicate)})`;
+    case "shared": return `!(n.read(${predicate.code - 1}, ${predicate.test === "atMost" ? 7 : 5}${predicate.condition ? `, ${operand(predicate)}` : ""}) ${predicate.test === "atMost" ? ">" : "<"} ${operand(predicate)})`;
     case "target": throw Error("a ledger threshold has no partial-root runtime form");
     // A read past the container's size makes the native side refuse the guard, whatever the comparison gives.
     case "container": return predicate.test === "has" ? `n.read(${predicate.code - 1}, 3, ${operand(predicate)})`
@@ -544,6 +547,8 @@ function statement(action: Action, game: GameModel, mode = 0): string {
   // The runtime's add fails the action past u32, so a schedule beyond the clock never takes effect.
   if (action.kind === "schedule") return `n.set(${action.code - 1}, n.eventTime()); n.add(${action.code - 1}, ${operand(action)});`;
   if (containerActions.includes(action.kind)) return partialStatement(action, game, mode);
+  // A runtime param: set(field, value, 6).
+  if (action.kind === "set" && game.fields[action.code - 1].runtime) return `n.set(${action.code - 1}, ${operand(action)}, 6);`;
   return `n.${action.kind}(${action.code - 1}, ${operand(action)});`;
 }
 

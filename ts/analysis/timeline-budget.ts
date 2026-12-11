@@ -15,7 +15,8 @@ export const timelineCode = 1015;
  * error (GAME1013, `frameProblems`). The bound is `once`'s analysis: proven at most once, or unbounded.
  */
 export function timelineDiagnostics(game: GameModel, root: ScopedRootVerification | undefined): ts.Diagnostic[] {
-  const notes = game.package?.timelineEvents ?? [];
+  // The organizer's changes of runtime params are few, and refused when the timeline is full.
+  const notes = (game.package?.timelineEvents ?? []).filter(item => !item.param);
   if (notes.length === 0) return [];
   const out: ts.Diagnostic[] = [];
   const report = (node: ts.Node | undefined, category: ts.DiagnosticCategory, messageText: string) => out.push({

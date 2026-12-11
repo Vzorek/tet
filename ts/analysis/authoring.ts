@@ -217,7 +217,7 @@ export function createAuthoring(): Authoring {
     // A neighborhood field of the class an encounter meets is the neighbor's, heard at a time (device-class.ts).
     const heard: Methods = section === "state" && scope === "neighborhood" ? { heardWithin: "Stale.heardWithin" } : {};
     const own = (item: Ref, methods: Methods) => handle(item, { ...u32Reads, ...u32Writes, ...heard, ...methods });
-    if (section !== "state") return own(ref, section === "params" && kindOf(codec) === "setup.Flag" ? {} : u32Reads);
+    if (section !== "state") return own(ref, section === "params" && ["setup.Flag", "runtime.Flag"].includes(kindOf(codec) ?? "") ? {} : u32Reads);
     const environment = scope === "environment";
     if (scope === "global" && factory in sharedMethods) return handle(ref, { ...sharedReads, ...sharedMethods[factory] });
     switch (factory) {
@@ -434,7 +434,6 @@ export function createAuthoring(): Authoring {
       random: codec("setup.random", ["u32"]),
     },
     literal: { number: literalNumber },
-    // Refused by the reader: a param that a timeline event changes is a later stage.
     runtime: codec("runtime", ["number", "Flag"]),
     local: codec("local", [...scoped, "ring", "stack", "array"]),
     neighborhood: codec("neighborhood", scoped),

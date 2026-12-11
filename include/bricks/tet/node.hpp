@@ -92,9 +92,9 @@ class Node {
     /// Told when a hard error stops a run, with the run and why, e.g. to keep it in the `FailureLog`; may be empty.
     std::function<void(Error, std::uint64_t run, std::string_view problem)> on_failure;
 
-    /// Told the class the organizer linked to this device, or an empty one when unlinked, to keep as the class it
-    /// declares at the next boot; may be empty.
-    std::function<void(const std::string& class_name)> on_link;
+    /// Told the class the organizer linked to this device, to keep it in place of the one it declares, also at the next
+    /// boot; or an empty one when unlinked, to forget it. Returns the class the device is left with. May be empty.
+    std::function<std::string(const std::string& class_name)> on_link;
 
     /// Told to show the organizer which device this is, for a few seconds; may be empty.
     std::function<void()> on_blink;
@@ -142,6 +142,10 @@ class Node {
         m_airtime.attach(m_replicator, Airtime::Priority::Transfer);
         m_airtime.attach(m_is_root ? static_cast<Airtime::Source&>(m_link_sender) : m_joiner,
                          Airtime::Priority::Requests);
+
+        if (!m_is_root)
+            m_airtime.attach(m_guest_sender, Airtime::Priority::Requests);
+
         bind(static_cast<const typename H::Events*>(nullptr));
     }
 
@@ -178,7 +182,8 @@ class Node {
     /**
      * @brief Root: create a session of a setup with the newest version of its game, and load it paused.
      * @return The session id.
-     * @throws std::runtime_error If the setup or its game is not stored, or the setup is invalid for the game.
+     * @throws std::runtime_error If the setup or its game is not stored, the setup has a newer revision here, or it is
+     * invalid for the game.
      */
     std::uint64_t create_session(std::uint64_t setup_id, std::uint64_t local_ms) {
         if (!m_is_root)
@@ -190,24 +195,13 @@ class Node {
         if (!game)
             throw std::runtime_error("game " + setup.game + " is not in the library");
 
-        const auto index = decode_package_index(m_library.package_source(*game));
+        // Else it would play without the links and places made since.
+        if (const auto newest = m_library.newest_setup(setup.name, setup.game); newest && *newest != setup_id)
+            throw std::runtime_error("setup " + setup.name + " is not the newest here: revision " +
+                                     std::to_string(newest_revision(setup)) + " is " +
+                                     detail::hex_number(*newest, 16));
 
-        if (!can_host(index))
-            throw std::runtime_error("game requires a full root");
-
-        require_none(root_problems(index, setup));
-
-        // Environment start values are resolved once, here, so that every device starts from the same ones.
-        const auto nonce = m_random();
-        const auto id =
-            m_library.put(encode(Session{.nonce = nonce,
-                                         .game = *game,
-                                         .setup = setup_id,
-                                         .root = m_mac,
-                                         .root_type = m_root_capability,
-                                         .environment = resolve_environment(index, own_row(setup), nonce)}));
-        load_session(id, local_ms);
-        return id;
+        return make_session(setup_id, setup, *game, local_ms);
     }
 
     /**
@@ -268,17 +262,20 @@ class Node {
         return m_device.state().timeline.boundaries() != 0;
     }
 
-    /// Root: the current revision of the loaded session's setup, whose devices section it goes by.
+    /// The run if it was first started, else 0: cards are initialized from then on.
+    std::uint64_t started_run() const {
+        const auto& control = m_device.state();
+        return control.seq != 0 && control.timeline.boundaries() != 0 ? control.run : 0;
+    }
+
+    /// Root: the setup whose devices section the loaded session goes by (`current`).
     std::uint64_t current_setup_id() const {
-        require_run();
-        const auto session = decode_session(m_library.read(m_device.state().session));
-        const auto name = decode_setup(m_library.read(session.setup)).name;
-        return m_library.newest_setup(name).value_or(session.setup);
+        return current().id;
     }
 
     /// Root: the classes of the loaded game an organizer may link to a device of that type (none: of any).
     std::vector<std::string> linkable_classes(const std::optional<std::string>& device_type) const {
-        const auto index = run_index();
+        const auto& index = current().index;
         std::vector<std::string> out;
 
         for (const auto& type : index.classes) {
@@ -296,9 +293,7 @@ class Node {
      */
     std::vector<ListedDevice> listed_devices() const {
         using State = ListedDevice::State;
-        require_run();
-        const auto index = run_index();
-        const auto setup = decode_setup(m_library.read(current_setup_id()));
+        const auto& [session, version, setup_id, setup, index] = current();
         std::set<DeviceId> ids;
 
         for (const auto& member : m_device.state().members)
@@ -336,6 +331,18 @@ class Node {
                 device.state = State::Waiting;
             }
 
+            const auto guest = m_guests.find(id);
+
+            if (guest != m_guests.end() && guest->second.frame.run == static_cast<std::uint32_t>(m_device.state().run) &&
+                m_now < guest->second.at_ms + GuestSender::forgotten_ms) {
+                const auto& frame = guest->second.frame;
+                device.guest = ListedDevice::Guest{
+                    .id = frame.card,
+                    .class_name = frame.class_index < index.classes.size() ? index.classes[frame.class_index].name : "",
+                    .label = frame.label,
+                    .heard_ms = guest->second.at_ms};
+            }
+
             out.push_back(std::move(device));
         }
 
@@ -351,8 +358,7 @@ class Node {
      */
     std::uint64_t link(std::span<const DeviceId> devices, const std::string& class_name, std::uint64_t local_ms) {
         const auto was_started = started();
-        const auto index = run_index();
-        auto setup = decode_setup(m_library.read(current_setup_id()));
+        auto [session, version, saved, setup, index] = current();
         const auto before = setup.devices;
 
         if (!class_name.empty() && !linkable(index, class_name))
@@ -368,13 +374,13 @@ class Node {
             const auto known = std::ranges::find(listed, id, &ListedDevice::id);
 
             if (known == listed.end())
-                throw std::runtime_error("device " + mac_text(id) + " is not known");
+                throw std::runtime_error("device " + detail::hex_number(id, 12) + " is not known");
 
             const bool joined = known->state == ListedDevice::State::Joined;
             const bool changes = joined && known->class_name != class_name;
 
             if (changes && was_started)
-                throw std::runtime_error("device " + mac_text(id) + " plays already: the game has started");
+                throw std::runtime_error("device " + detail::hex_number(id, 12) + " plays already: the game has started");
 
             if (!class_name.empty()) {
                 const auto row = setup.device_row(id, known->name);
@@ -396,20 +402,18 @@ class Node {
             at->link = class_name;
         }
 
-        auto saved = current_setup_id();
-
         if (setup.devices != before) {
-            ++setup.revision;
+            setup.revision = newest_revision(setup) + 1;
 
             // What would refuse the new session does so before anything is saved.
             if (reload)
-                require_none(check_setup(setup));
+                require_none(root_problems(index, setup));
 
             saved = m_library.put(encode(setup));
         }
 
         if (reload)
-            return create_session(saved, local_ms);
+            return make_session(saved, setup, decode_session(m_library.read(session)).game, local_ms);
 
         for (const auto id : devices) {
             if (!m_device.state().member(id))
@@ -482,6 +486,56 @@ class Node {
             throw std::invalid_argument("no game with a full root is loaded");
 
         return m_partial->change(parts, local_ms);
+    }
+
+    /// A runtime param of the loaded game as the organizer sees it.
+    struct Param {
+        std::string name;
+        std::uint32_t value = 0;
+        bayou::FieldBounds bounds{};
+    };
+
+    /**
+     * @brief Root: the loaded game's runtime params and their values (tet/docs/scoped-setup.md#runtime-params).
+     * @throws std::runtime_error If no session is loaded or this device is not the root.
+     */
+    std::vector<Param> params(std::uint64_t local_ms) {
+        std::vector<Param> out;
+
+        for (const auto& param : runtime_params(local_ms)) {
+            out.push_back({.name = param.name, .value = param.start, .bounds = param.bounds});
+
+            for (const auto& entry : m_device.state().timeline._entries) {
+                if (entry.type == param.type)
+                    out.back().value = static_cast<std::uint32_t>(bayou::load_value(
+                        entry.args, {.width = static_cast<std::uint8_t>(std::min<std::size_t>(entry.args.size(), 4))}));
+            }
+        }
+
+        return out;
+    }
+
+    /**
+     * @brief Root: the organizer's change of the runtime param named `name`, at any time of the run.
+     * @throws std::runtime_error If no session is loaded, the game has no such param, `value` is out of its range, or
+     * the timeline or the journal is full. Nothing is changed then.
+     */
+    void change(const std::string& name, std::uint32_t value, std::uint64_t local_ms) {
+        for (const auto& param : runtime_params(local_ms)) {
+            if (param.name != name)
+                continue;
+
+            if (value < param.bounds.min || value > param.bounds.max)
+                throw std::runtime_error(name + " is from " + std::to_string(param.bounds.min) + " through " +
+                                         std::to_string(param.bounds.max));
+
+            if (!m_run->change(param, value, local_ms))
+                throw std::runtime_error("the run's timeline or the root's journal is full");
+
+            return;
+        }
+
+        throw std::runtime_error("the game has no runtime param " + name);
     }
 
     /**
@@ -577,6 +631,17 @@ class Node {
             return;
         }
 
+        if (!bytes.empty() && bytes[0] == GuestFrame::tag) {
+            if (const auto frame = GuestFrame::read(bytes); frame && m_is_root && m_device.state().member(sender)) {
+                if (frame->card == 0)
+                    m_guests.erase(sender);
+                else
+                    m_guests[sender] = {.frame = *frame, .at_ms = local_ms};
+            }
+
+            return;
+        }
+
         if (!bytes.empty() && (bytes[0] == detail::register_magic || bytes[0] == MembersPacket::magic)) {
             m_device.receive(bytes, local_ms, sender);
             heard(sender, local_ms);
@@ -597,6 +662,13 @@ class Node {
         m_device.poll(local_ms);
         load();
 
+        // A session once started is kept for good (`Library::unused`).
+        if (const auto& control = m_device.state(); control.session != m_started && control.timeline.boundaries() != 0 &&
+                                                    m_library.contains(control.session)) {
+            m_started = control.session;
+            guard([&] { m_library.touch(control.session); });
+        }
+
         if (m_device.full() && !m_error && m_run)
             fail(Error::StorageFull, m_device._error);
 
@@ -612,6 +684,11 @@ class Node {
         if (m_run && !m_hardware.guest())
             guard([&] { m_run->left(local_ms); });
 
+        if (!m_hardware.guest())
+            m_card = {};
+
+        m_card.run = static_cast<std::uint32_t>(m_device.state().run);
+        m_guest_sender.now(m_card, local_ms);
         m_airtime.poll(local_ms);
     }
 
@@ -641,6 +718,14 @@ class Node {
      * instead, and no game runs. Both runs host guests (`Run::visit`). See tet/docs/guests.md.
      */
     bayou::Host::Visit visit(bayou::CardSession& card, const std::string& input, std::uint64_t local_ms) {
+        const auto id = bayou::CardStore::id(card).value_or(0);
+
+        // For the organizer, which card is here; its persistent page is read once.
+        if (m_card.card != id) {
+            m_card = {.run = m_card.run, .card = id};
+            bayou::CardStore::read_label(card, m_card.label);
+        }
+
         auto result = m_label ? write_label(card) : bayou::Host::Visit{};
 
         if (!m_label) {
@@ -651,6 +736,10 @@ class Node {
         }
 
         using Outcome = bayou::Host::Visit::Outcome;
+
+        if (result.class_id != 0 && result.outcome != Outcome::Rejected)
+            m_card.class_index = static_cast<std::uint8_t>(result.class_id - 1);
+
         m_visited = Guest{.type = GuestType::Card, .id = result.id(), .refused = result.refused()};
 
         m_done = result.outcome != Outcome::NotCommitted && result.outcome != Outcome::Ambiguous;
@@ -850,6 +939,7 @@ class Node {
         static constexpr std::size_t max_tries = 30;
         static constexpr std::uint64_t first_wait_ms = 10'000;
         static constexpr std::uint64_t longest_wait_ms = 60'000;
+        static constexpr std::uint64_t spread_ms = 4000;
 
         explicit Joiner(Node& node) : m_node(node) {}
 
@@ -857,10 +947,14 @@ class Node {
             const auto& control = m_node.m_device.state();
 
             if (m_node.status() == Status::Unassigned) {
+                // Those that begin to wait at once, for a new session, speak one after another.
+                if (std::exchange(m_begins, false))
+                    m_next = local_ms + m_node.m_random() % spread_ms;
+
                 if (local_ms < m_next)
                     return std::nullopt;
 
-                m_next = local_ms + m_wait_ms;
+                m_next = local_ms + m_wait_ms + m_node.m_random() % spread_ms;
                 m_wait_ms = std::min(2 * m_wait_ms, longest_wait_ms);
                 return frame(JoinFrame::no_class, Member::no_row, output);
             }
@@ -888,7 +982,7 @@ class Node {
 
         /// Waits for a class from now on.
         void wait() {
-            m_next = 0;
+            m_begins = true;
             m_wait_ms = first_wait_ms;
         }
 
@@ -902,6 +996,7 @@ class Node {
         Member m_member{};
         std::uint64_t m_next = 0;
         std::size_t m_tries = 0;
+        bool m_begins = false; ///< It has not said yet that it waits.
         std::uint64_t m_wait_ms = first_wait_ms;
 
         Airtime::Frame frame(std::uint8_t class_index, std::uint8_t row, std::span<std::uint8_t> output) const {
@@ -917,12 +1012,28 @@ class Node {
         }
     };
 
+    /// The loaded session's setup as it is now: the session's, or its newest revision that differs in nothing but the
+    /// devices section, as `link` makes; with the session's game.
+    struct Current {
+        std::uint64_t session = 0;
+        std::uint64_t version = 0; ///< The library's.
+        std::uint64_t id = 0;
+        Setup setup;
+        PackageIndex index;
+    };
+
     /// What the root heard from a device that joined or waits.
     struct Heard {
         std::string type;
         std::string name;
         std::uint64_t at_ms = 0;
         std::uint64_t waiting_run = 0; ///< The run it last waited in, or 0.
+    };
+
+    /// The card on a device's reader as the root heard.
+    struct HeardGuest {
+        GuestFrame frame;
+        std::uint64_t at_ms = 0;
     };
 
     H& m_hardware;
@@ -965,7 +1076,12 @@ class Node {
     Airtime m_airtime;
     Joiner m_joiner{*this};
     LinkSender m_link_sender;
+    GuestSender m_guest_sender;
+    GuestFrame m_card{}; ///< The card on this device's reader, as visits read it.
+    std::map<DeviceId, HeardGuest> m_guests; ///< Root: by host, of members only.
     std::map<DeviceId, Heard> m_heard;
+    mutable std::optional<Current> m_current;
+    std::uint64_t m_started = 0; ///< The session last noted as started in the library.
     // Declared last so it is destroyed first: the run borrows the library, the device, its journal and the airtime.
     std::unique_ptr<Run> m_run;
     FullRun* m_full = nullptr;       ///< m_run, for what only Bayou runs offer.
@@ -1052,16 +1168,69 @@ class Node {
             throw std::runtime_error("no session is loaded");
     }
 
-    PackageIndex run_index() const {
+    /// Root: the loaded run's; nothing before its game is here.
+    std::span<const bayou::RuntimeParam> runtime_params(std::uint64_t local_ms) {
         require_run();
-        return decode_package_index(
-            m_library.package_source(decode_session(m_library.read(m_device.state().session)).game));
+        m_now = local_ms;
+        load();
+        return m_run ? m_run->runtime_params() : std::span<const bayou::RuntimeParam>{};
     }
 
-    static std::string mac_text(DeviceId id) {
-        char text[17];
-        std::snprintf(text, sizeof(text), "%012llx", static_cast<unsigned long long>(id));
-        return text;
+    /// The newest revision of `setup`'s name and game.
+    std::uint32_t newest_revision(const Setup& setup) const {
+        const auto id = m_library.newest_setup(setup.name, setup.game);
+        return id ? decode_setup(m_library.read(*id)).revision : setup.revision;
+    }
+
+    /// Root: creates and loads a session of `setup`, stored as `setup_id`, with `game`.
+    std::uint64_t make_session(std::uint64_t setup_id, const Setup& setup, std::uint64_t game, std::uint64_t local_ms) {
+        const auto index = decode_package_index(m_library.package_source(game));
+
+        if (!can_host(index))
+            throw std::runtime_error("game requires a full root");
+
+        require_none(root_problems(index, setup));
+
+        // Environment start values are resolved once, here, so that every device starts from the same ones.
+        const auto nonce = m_random();
+        const auto id =
+            m_library.put(encode(Session{.nonce = nonce,
+                                         .game = game,
+                                         .setup = setup_id,
+                                         .root = m_mac,
+                                         .root_type = m_root_capability,
+                                         .environment = resolve_environment(index, own_row(setup), nonce)}));
+        load_session(id, local_ms);
+        return id;
+    }
+
+    /// Root: worked out once, until the session or the library changes, as the organizer's list asks at every line.
+    const Current& current() const {
+        require_run();
+        const auto session_id = m_device.state().session;
+
+        if (m_current && m_current->session == session_id && m_current->version == m_library._version)
+            return *m_current;
+
+        m_current.reset();
+        const auto session = decode_session(m_library.read(session_id));
+        Current out{.session = session_id,
+                    .version = m_library._version,
+                    .id = session.setup,
+                    .setup = decode_setup(m_library.read(session.setup)),
+                    .index = decode_package_index(m_library.package_source(session.game))};
+
+        m_library.each_setup([&](std::uint64_t id, Setup& setup) {
+            const auto& own = out.setup;
+
+            if (std::pair(setup.revision, id) > std::pair(own.revision, out.id) && setup.name == own.name &&
+                setup.game == own.game && setup.info == own.info && setup.rows == own.rows) {
+                out.id = id;
+                out.setup = std::move(setup);
+            }
+        });
+
+        return m_current.emplace(std::move(out));
     }
 
     /// Root: a device's type, persistent name and when it was heard, from its joins, else from its advertisements.
@@ -1099,7 +1268,8 @@ class Node {
 
         load();
 
-        if (m_linked == frame.class_name)
+        // Told again after the root did not list it, it tries again.
+        if (m_linked == frame.class_name && m_error != Error::Setup)
             return;
 
         m_linked = frame.class_name;
@@ -1116,15 +1286,10 @@ class Node {
             settle(Status::Waiting, "");
     }
 
-    /// The class linked to this device is its own from now on, also after a reboot.
+    /// The class linked to this device is its own from now on, also after a reboot; unlinked, the one it declares.
     void keep_class(const std::string& class_name) {
-        if (m_class_name == class_name)
-            return;
-
-        m_class_name = class_name;
-
-        if (on_link)
-            on_link(class_name);
+        if (class_name.empty() || m_class_name != class_name)
+            m_class_name = on_link ? on_link(class_name) : class_name;
     }
 
     /// The class this device plays by this setup: the one the root told it in this run, else the one the setup links
@@ -1270,6 +1435,10 @@ class Node {
         if (control.run != m_run_id)
             switch_run(control.run);
 
+        // The root listed it before it was off, and it boots into an older word: the list counts.
+        if (m_status == Status::Unassigned && control.member(m_mac))
+            settle(Status::Waiting, "");
+
         // A stored id never changes content: only a missing object, or this device being listed, is worth another
         // attempt.
         const std::pair attempt_key{m_library._version, control.member(m_mac) != nullptr};
@@ -1294,11 +1463,11 @@ class Node {
 
     /// The old run's histories go first; they wrote to the journal's previous session, which a new run released.
     void switch_run(std::uint64_t run) {
+        m_card.class_index = GuestFrame::no_class;
         unload();
         m_run_id = run;
         m_attempted.reset();
         m_linked.reset();
-        m_link_sender.clear();
         m_status = Status::Waiting;
         m_problem.clear();
         m_error.reset();
@@ -1338,9 +1507,7 @@ class Node {
         if (m_library.contains(id))
             return true;
 
-        char text[17];
-        std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(id));
-        m_problem = std::string("waiting for ") + kind + " " + text;
+        m_problem = std::string("waiting for ") + kind + " " + detail::hex_number(id, 16);
         return false;
     }
 
@@ -1400,13 +1567,10 @@ class Node {
             m_heard[frame.id] = {.type = frame.type, .name = frame.name, .at_ms = local_ms, .waiting_run = waits};
         }
 
-        const auto session = decode_session(m_library.read(control.session));
-        const auto index = decode_package_index(m_library.package_source(session.game));
-        const auto setup = decode_setup(m_library.read(session.setup));
+        const auto& [session, version, setup_id, setup, index] = current();
 
         if (!control.member(frame.id)) {
-            const auto current = decode_setup(m_library.read(current_setup_id()));
-            const auto* said = current.device(frame.id);
+            const auto* said = setup.device(frame.id);
             const auto* link = said && said->link ? &*said->link : nullptr;
             const auto its_class =
                 frame.class_index < index.classes.size() ? index.classes[frame.class_index].name : std::string{};
@@ -1429,10 +1593,11 @@ class Node {
 
     /// A device without a class in this game waits for the organizer to link one, and meanwhile relays and passes
     /// publications on for the others in a full-root session.
-    void wait_for_class(const Register& control, const Session& session, const Setup& setup) {
+    void wait_for_class(const Register& control, const Session& session, const Setup& setup,
+                        std::string problem = "unassigned") {
         open_run(control, session, setup, nullptr);
         m_joiner.wait();
-        settle(Status::Unassigned, "unassigned");
+        settle(Status::Unassigned, std::move(problem));
     }
 
     /// Session, then setup, then game: a device that has no class stops before it needs the game.
@@ -1496,7 +1661,15 @@ class Node {
             }
 
             if (const auto problem = own_problems(index, setup, session.root); !problem.empty()) {
-                fail(Error::Setup, problem);
+                const auto* said = setup.device(m_mac);
+                const auto* row = own_row(setup);
+
+                // One that nobody gave it here it only has of another game, or of another time.
+                if (m_linked || (said && said->link) || (row && !row->class_name.empty()))
+                    fail(Error::Setup, problem);
+                else
+                    wait_for_class(control, session, setup, problem);
+
                 return;
             }
 

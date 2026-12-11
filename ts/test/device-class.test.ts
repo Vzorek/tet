@@ -15,7 +15,7 @@ async function lower(source: string) {
   const dir = await mkdtemp(join(tmpdir(), "tet-device-class-"));
   try {
     const file = join(dir, "game.mts");
-    const imports = "definePackage, deviceClass, literal, runtime, local, neighborhood, global, environment, setup, event, random, type ReadableU32Field, type U32Field";
+    const imports = "defineGameParams, definePackage, deviceClass, literal, runtime, local, neighborhood, global, environment, setup, event, random, type ReadableU32Field, type U32Field";
     await writeFile(file, `import { ${imports} } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};\n${source}`);
     const program = ts.createProgram([file], {
       strict: true, module: ts.ModuleKind.NodeNext, target: ts.ScriptTarget.ES2022,
@@ -109,6 +109,37 @@ test("a param the build fixes is a number anywhere, and a field may start from a
   assert.deepEqual(player.package!.keys.map(item => [item.name, item.min, item.max]).sort(), [["level", 2, 5], ["wait", 0, 9]]);
 });
 
+test("a runtime param is set by the organizer's event on the root and a reaction in each other class", async () => {
+  const games = await lower(`
+    const game = defineGameParams({ hit: runtime.number({ min: 1, max: 1000 }, 50), open: runtime.Flag(true) });
+    const boss = deviceClass({ name: "boss", singleton: true, state: { hp: local.number(0) } });
+    const altar = deviceClass({ name: "altar", params: { rest: runtime.number({ min: 0, max: 9 }, 3) }, state: { hits: local.number(0) } });
+    const card = deviceClass({ name: "card", guest: true });
+    altar.onEnter(card, () => altar.state.hits.add(1));
+    altar.on("hit", altar.state.hits.add(game.params.hit)).precondition(altar.state.hits.atMost(altar.params.rest));
+    boss.on("revive", boss.state.hp.set(game.params.hit));
+    export default definePackage({ root: "full", classes: [boss, altar, card] });
+  `);
+  const [boss, altar, card] = ["boss", "altar", "card"].map(name => games.find(game => game.classInfo?.name === name)!);
+  assert.deepEqual(altar.package!.timelineEvents!.map(item => [item.name, item.code, item.data[0].min, item.data[0].max]),
+    [["param altar.rest", 1, 0, 9], ["param hit", 2, 1, 1000], ["param open", 3, 0, 1]]);
+  const params = altar.fields.filter(item => item.section === "params").map(item => [item.name, item.value]);
+  assert.deepEqual(params, [["hit", 50], ["open", 1], ["rest", 3]]);
+  assert.deepEqual(altar.reactions!.map(item => [item.timelineEvent, item.apply[0].code, item.apply[0].kind]),
+    [[2, 1, "set"], [3, 2, "set"], [1, 3, "set"]]);
+  assert.deepEqual(boss.operations.filter(item => item.param).map(item => [item.param, item.apply.map(action => action.kind)]), [
+    [{ name: "hit", value: 50, timelineEvent: 2 }, ["set", "push"]],
+    [{ name: "open", value: 1, timelineEvent: 3 }, ["set", "push"]],
+    [{ name: "altar.rest", value: 3, timelineEvent: 1 }, ["push"]],
+  ]);
+  assert.deepEqual([card.fields, card.reactions], [[], undefined]);
+
+  // It is no number the build knows, so no limit of a field.
+  await assert.rejects(lower(`const max = runtime.number({ min: 0, max: 9 }, 1);
+    export default deviceClass({ name: "root", singleton: true, params: { max }, state: { n: local.number({ min: 0, max }) } });`),
+  /'min' does not exist/);
+});
+
 test("frontend rejects unsupported initializers and cross-owner writes with source diagnostics", async () => {
   const invalidCases = [
     [`export default deviceClass({
@@ -119,8 +150,15 @@ test("frontend rejects unsupported initializers and cross-owner writes with sour
       name: "root", singleton: true,
       params: { flag: environment.Flag() as never }, state: {}
     });`, /A param is setup.number/],
-    [`export default deviceClass({ name: "player", params: { n: runtime.number({ min: 0, max: 9 }) } });`,
-      /runtime.number is not built yet/],
+    [`export default deviceClass({ name: "player", params: { n: runtime.number({ min: 0, max: 9 }, 5) } });`,
+      /A game with runtime params has a singleton class/],
+    [`const root = deviceClass({ name: "root", singleton: true, params: { n: runtime.number({ min: 0, max: 9 }, 10) } });
+      export default definePackage({ root: "full", classes: [root] });`, /value at the start must be a literal integer from 0 through 9/],
+    [`const root = deviceClass({ name: "root", singleton: true });
+      const card = deviceClass({ name: "card", guest: true, params: { n: runtime.number({ min: 0, max: 9 }, 1) } });
+      const host = deviceClass({ name: "host", state: { seen: local.number() } });
+      host.onEnter(card, () => host.state.seen.add(1));
+      export default definePackage({ root: "full", classes: [root, host, card] });`, /a card hears no change/],
     [`export default deviceClass({ name: "player", params: { n: literal.number(1.5) } });`, /literal.number takes a whole number/],
     [`export default deviceClass({ name: "player", state: { n: local.number({ min: 0, max: 5 }, setup.number({ min: 0, max: 9 })) } });`,
       /A field's setup value lies within its own range, 0 through 5/],
@@ -157,7 +195,7 @@ test("frontend rejects unsupported initializers and cross-owner writes with sour
   ] as const;
   for (const [source, expected] of invalidCases) {
     await assert.rejects(lower(source), error => {
-      assert.ok(error instanceof InvalidDefinition);
+      assert.ok(error instanceof InvalidDefinition, String((error as Error).stack));
       assert.match(error.message, expected);
       assert.ok(error.node.getStart() >= 0);
       return true;

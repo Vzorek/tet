@@ -360,6 +360,7 @@ inline Setup decode_setup(std::span<const std::uint8_t> bytes) {
     }
 
     const auto devices = in.get(1);
+    out.devices.reserve(static_cast<std::size_t>(devices));
 
     for (std::uint64_t i = 0; i < devices; ++i) {
         Setup::Device device{.id = in.get(6)};

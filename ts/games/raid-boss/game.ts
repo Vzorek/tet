@@ -1,12 +1,17 @@
-import { definePackage, defineGameParams, deviceClass, global, local, setup } from "../authoring.js";
+import { definePackage, defineGameParams, deviceClass, global, local, runtime, setup } from "../authoring.js";
 
 // A raid boss: one boss's hit points, shown on every altar. One team hits it at altars, the other heals it at shrines,
 // and neither can take them past 0 or 1000, so a heal of an unhurt boss is wasted (tet/docs/shared-state.md).
 
-/** What one hit and one heal do, in hit points. */
+/**
+ * What one hit and one heal do, in hit points; how many a badly hurt boss has at most, and what is left of a nursing that was
+ * not called for. The organizer may change all but the heals during the game.
+ */
 const game = defineGameParams({
-  hit: setup.number({ min: 1, max: 1000 }),
+  hit: runtime.number({ min: 1, max: 1000 }, 100),
   heal: setup.number({ min: 1, max: 1000 }),
+  hurt: runtime.number({ min: 0, max: 1000 }, 500),
+  drop: runtime.number({ min: 0, max: 1000 }, 1),
 });
 
 export const boss = deviceClass({ name: "boss", singleton: true, state: { hp: global.Bounded({ min: 0, max: 1000 }, 1000) } });
@@ -21,9 +26,9 @@ altar.on("hit", [boss.state.hp.subtract(game.params.hit), altar.state.hits.add(1
 export const shrine = deviceClass({ name: "shrine", state: { heals: local.number({ min: 0, max: 60_000 }, 0) } });
 shrine.on("heal", [boss.state.hp.add(game.params.heal), shrine.state.heals.add(1)]);
 // Heals for a boss that is badly hurt. If it turns out that it was not, the game takes back a mending, and the organizer may
-// make a nursing a drop in the bucket.
-shrine.on("mend", boss.state.hp.add(game.params.heal)).precondition(boss.state.hp.atMost(500), [], "auto");
-shrine.on("nurse", boss.state.hp.add(game.params.heal)).precondition(boss.state.hp.atMost(500), boss.state.hp.add(1), "manualLowSeverity");
+// leave a drop of a nursing.
+shrine.on("mend", boss.state.hp.add(game.params.heal)).precondition(boss.state.hp.atMost(game.params.hurt), [], "auto");
+shrine.on("nurse", boss.state.hp.add(game.params.heal)).precondition(boss.state.hp.atMost(game.params.hurt), boss.state.hp.add(game.params.drop), "manualLowSeverity");
 
 export default definePackage({
   root: "full",

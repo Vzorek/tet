@@ -31,7 +31,7 @@ constexpr const char* gated_adapter = R"((function () {
     api.adapter(function () { return game.global.hp.get() > 500 ? game.events.hit() : undefined; }, {});
     api.renderer(function () { return ""; }, {});
 })();)";
-constexpr std::size_t hits = 2; ///< The altar's state field, after its two setup values.
+constexpr std::size_t hits = 4; ///< The altar's state field, after the four params.
 
 void require(bool ok, const char* what, std::source_location where = std::source_location::current()) {
     if (!ok) {

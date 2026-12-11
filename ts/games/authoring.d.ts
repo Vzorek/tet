@@ -328,10 +328,14 @@ export declare namespace literal {
    */
   function number(n: number): number;
 }
-/** Not built: a param that a timeline event changes during the run. The build refuses it. */
+/**
+ * Params the organizer may change during the run, from the console (tet/docs/scoped-setup.md#runtime-params); they start
+ * at `value`. A change reaches every device as a timeline event, so all rules after it see the new value. The game then
+ * has a singleton class, which the root plays.
+ */
 export declare namespace runtime {
-  function number(range: NumberRange): SetupValue<number>;
-  function Flag(): SetupValue<boolean>;
+  function number(range: NumberRange, value: number): SetupValue<number>;
+  function Flag(value: boolean): SetupValue<boolean>;
 }
 export declare namespace setup {
   /**
@@ -598,7 +602,8 @@ export type StateHandles<S extends CodecMap> = {
 };
 /**
  * What a class's or game's params may be: `setup.number` or `setup.Flag`, fixed when the run starts; `setup.random.u32`,
- * drawn then; or a number, `literal.number(n)`, fixed at build.
+ * drawn then; `runtime.number` or `runtime.Flag`, which the organizer may change during it; or a number,
+ * `literal.number(n)`, fixed at build.
  */
 export type ParamMap = Readonly<Record<string, SetupValue<number> | SetupValue<boolean> | number>>;
 export type ParamHandles<I extends ParamMap> = {

@@ -3,9 +3,9 @@
 #include "bricks/tet/linking.hpp"
 #include "bricks/tet/words.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
-#include <cstdio>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -15,12 +15,6 @@
 namespace bricks::tet {
 
 namespace detail {
-
-inline std::string hex_number(std::uint64_t value, int digits = 1) {
-    char text[17];
-    std::snprintf(text, sizeof(text), "%0*llx", digits, static_cast<unsigned long long>(value));
-    return text;
-}
 
 inline std::uint64_t read_hex_number(const std::string& word) {
     std::uint64_t out = 0;
@@ -78,11 +72,21 @@ std::optional<std::string> linking_command(Node& node, std::string_view command,
         const auto heard = device.heard_ms && *device.heard_ms <= now_ms
                                ? detail::hex_number(now_ms - *device.heard_ms)
                                : std::string("-");
+        std::string guest = "- - - - -";
+
+        if (const auto& card = device.guest) {
+            const auto label = card->label ? detail::hex_number(card->label->colour) + " " +
+                                                 detail::hex_number(card->label->marking)
+                                           : std::string("- -");
+            guest = detail::hex_number(card->id, 12) + " " + word_or_dash(card->class_name) + " " + label + " " +
+                    detail::hex_number(now_ms - std::min(now_ms, card->heard_ms));
+        }
+
         return answer(head + detail::hex_number(device.id, 12) + " " + std::string(name(device.state)) + " " +
                       word_or_dash(device.class_name) + " " + word_or_dash(device.type) + " " + heard + " " +
                       word_or_dash(device.name) + " " + detail::hex_text(place.map) + " " +
                       detail::hex_number(place.x) + " " + detail::hex_number(place.y) + " " +
-                      detail::hex_text(device.nickname));
+                      detail::hex_text(device.nickname) + " " + guest);
     }
 
     if (verb == "classes") {

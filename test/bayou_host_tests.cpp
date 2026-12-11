@@ -1,3 +1,4 @@
+#include "bricks/tet/console_linking.hpp"
 #include "bricks/tet/bayou/root_services.hpp"
 #include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/guests/host.hpp"
@@ -10,6 +11,10 @@
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
+#include <iterator>
+#include <sstream>
+#include <string>
+#include <vector>
 #include <memory>
 #include <new>
 #include <numeric>
@@ -529,7 +534,9 @@ void card_leaves_during_every_write(Field& field) {
     // A host outside the run provisions and reads cards, running nothing.
     const auto reader = host_a(field._bytes, field._index, field.run_tag());
     Lost lost;
-    const auto read = [&](FakeCard& card) { return reader->visit(card, "", {.now = field._now}, false, lost, {}); };
+    const auto read = [&](FakeCard& card) {
+        return reader->visit(card, "", {.now = field._now}, false, lost, field.root().device().state().timeline);
+    };
 
     for (std::size_t step = 0; step < writes; ++step) {
         for (const auto how : {FakeCard::Leave::Before, FakeCard::Leave::Landed, FakeCard::Leave::Torn}) {
@@ -799,7 +806,9 @@ void transactions_within_a_visit(Field& field) {
 void transaction_torn_at_every_write(Field& field) {
     const auto reader = host_a(field._bytes, field._index, field.run_tag());
     Lost lost;
-    const auto read = [&](FakeCard& card) { return reader->visit(card, "", {.now = field._now}, false, lost, {}); };
+    const auto read = [&](FakeCard& card) {
+        return reader->visit(card, "", {.now = field._now}, false, lost, field.root().device().state().timeline);
+    };
     std::uint16_t serial = 1300;
 
     for (std::size_t step = 0; step < 10; ++step) {
@@ -853,6 +862,90 @@ void labelling(Field& field) {
  * The renderer learns of the card on the reader as plain arguments: the type while the hardware reports one, the card id
  * once a visit read it, or why the visit refused it; nothing once the card is gone. The box's renderer shows them.
  */
+/// What the root's console says of the card on box A's reader: its id, class, colour, marking and whether it was heard.
+std::string guest_at_a(Field& field) {
+    for (int at = 0; at < 4; ++at) {
+        std::istringstream line(*tet::linking_command(field.root(), "devices " + std::to_string(at), field._now));
+        std::vector<std::string> words{std::istream_iterator<std::string>(line), {}};
+
+        if (words.size() == 21 && words[6] == tet::detail::hex_number(a_mac, 12)) {
+            const auto age = words[20] == "-" ? "-" : tet::detail::read_hex_number(words[20]) < 70'000 ? "now" : "old";
+            return words[16] + " " + words[17] + " " + words[18] + " " + words[19] + " " + age;
+        }
+    }
+
+    return "not listed";
+}
+
+/// The root hears which card lies on a box's reader, also before the start, when no card is initialized.
+void guest_on_a_host(Field& field) {
+    auto& reader = field.a().hardware();
+    FakeCard card(700);
+    const auto id = tet::detail::hex_number(card.id(), 12);
+    require(bayou::CardStore::write_label(card, {.colour = 2, .marking = 17}) == Status::Ok);
+    const auto labelled = card._writes;
+    field.new_session();
+    require(guest_at_a(field) == "- - - - -");
+
+    reader._guest = tet::GuestType::Card;
+    require(field.visit(field.a(), card, "load").outcome == Outcome::NoEvent && card._writes == labelled);
+    field.run(field._now + 3000);
+    require(guest_at_a(field) == id + " - 2 11 now");
+
+    // Started, it is.
+    field.root().start(field._now);
+    field.run(field._now + 2000);
+    require(field.a().started_run() == field.root().device().state().run);
+    require(field.visit(field.a(), card, "load").outcome == Outcome::Committed);
+    field.run(field._now + 3000);
+    require(guest_at_a(field) == id + " truck 2 11 now");
+
+    // It stays for minutes; the next card has no label.
+    field.run(field._now + 300'000);
+    require(guest_at_a(field) == id + " truck 2 11 now");
+    FakeCard other(701);
+    require(field.visit(field.a(), other, "load").outcome == Outcome::Committed);
+    field.run(field._now + 3000);
+    require(guest_at_a(field) == tet::detail::hex_number(other.id(), 12) + " truck - - now");
+
+    // In a pause a card of this run reads as before.
+    field.root().device().pause(field._now);
+    field.run(field._now + 2000);
+    require(field.visit(field.a(), card, "load").outcome == Outcome::NoEvent);
+    field.run(field._now + 3000);
+    require(guest_at_a(field) == id + " truck 2 11 now");
+    field.root().start(field._now);
+
+    reader._guest.reset();
+    field.run(field._now + 3000);
+    require(guest_at_a(field) == "- - - - -");
+
+    // A tap is too short to tell.
+    reader._guest = tet::GuestType::Card;
+    field.visit(field.a(), card, "load");
+    field.run(field._now + 1000);
+    reader._guest.reset();
+
+    for (int i = 0; i < 50; ++i) {
+        field.run(field._now + 100);
+        require(guest_at_a(field) == "- - - - -");
+    }
+
+    // A box that is off with a card on it: forgotten.
+    reader._guest = tet::GuestType::Card;
+    field.visit(field.a(), card, "load");
+    field.run(field._now + 3000);
+    require(guest_at_a(field) == id + " truck 2 11 now");
+
+    for (const auto until = field._now + tet::GuestSender::forgotten_ms + 60'000; field._now < until;
+         field._now += 1000)
+        field.root().poll(field._now);
+
+    require(guest_at_a(field) == "- - - - -");
+    reader._guest.reset();
+    field.run(field._now + 5000);
+}
+
 void rendering_a_visit(Field& field) {
     auto& host = field.a();
     auto& reader = host.hardware();
@@ -1431,6 +1524,7 @@ int main(int argc, char** argv) {
         precedence(field);
         refusals(field);
         labelling(field);
+        guest_on_a_host(field);
         rendering_a_visit(field);
         done_ends_with_a_hard_error(field);
         missed_timeline_events(field);

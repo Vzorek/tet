@@ -1,12 +1,20 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdio>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace bricks::tet::detail {
+
+/// `value` in hexadecimal, at least `digits` long.
+inline std::string hex_number(std::uint64_t value, int digits = 1) {
+    char text[17];
+    std::snprintf(text, sizeof(text), "%0*llx", digits, static_cast<unsigned long long>(value));
+    return text;
+}
 
 /**
  * @brief Append an unsigned integer, little endian.

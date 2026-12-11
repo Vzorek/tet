@@ -47,6 +47,7 @@ class CardReader {
         return version != 0 && version != 0xff;
     }
     bool present() const { return m_presence.present(); }
+    void again() { m_presence.again(); }
 
     template <class Visit> std::optional<CardOutcome> poll(const CardPlan& plan, Visit&& visit) {
         const auto now = static_cast<std::uint64_t>(esp_timer_get_time() / 1000);

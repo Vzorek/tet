@@ -33,6 +33,16 @@ class Run {
     /// A hardware input; whether it became an event. Whether input is taken while paused is the run's to decide.
     virtual bool input(const std::string& hardware_event, std::uint64_t local_ms) = 0;
 
+    /// Root: the game's runtime params.
+    virtual std::span<const bayou::RuntimeParam> runtime_params() const {
+        return {};
+    }
+
+    /// Root: the organizer's change of one; whether the timeline and the journal took it.
+    virtual bool change(const bayou::RuntimeParam&, std::uint32_t, std::uint64_t) {
+        return false;
+    }
+
     /// A frame that is neither run control nor cache traffic. Sender is the original transport sender; `rssi` its
     /// signal strength in dBm, if measured on a frame straight from the sender.
     virtual void receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms,

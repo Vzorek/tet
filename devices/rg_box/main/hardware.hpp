@@ -74,6 +74,9 @@ class BoxHardware {
 
     void update_shell(ShellState state, std::uint64_t now) { m_display.update_shell(std::move(state), now); }
 
+    /// The card on the reader, if any, is visited again.
+    void card_again() { m_cards.again(); }
+
     template <class Visit> void poll_cards(Visit&& visit) {
         // Snapshot: render callbacks during a visit may replace the visible screen.
         const auto plan = m_display.settings_open() ? CardPlan{} : m_display.screen().card;

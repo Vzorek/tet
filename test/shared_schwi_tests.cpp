@@ -4,12 +4,15 @@
 // everyone converges on the root's value after a device's reboot, the root's, a late joiner, a pause and a long
 // scramble, with no write lost or counted twice; the root's own event changes the value too; events whose condition did
 // not hold when they happened are listed.
+#include "../devices/common/corrections_console.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 #include "support/schwi_common.hpp"
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -23,6 +26,7 @@ namespace {
 
 namespace tet = bricks::tet;
 using namespace tet::test;
+using namespace std::string_literals;
 
 enum : std::size_t { Root, West, Wing, East, Late, Count };
 
@@ -256,7 +260,7 @@ void two_groups(Field& field) {
 
     field.place(East, 0);
     require(field.show({Root, East}, 1000), "one heal is wasted on a whole boss");
-    field.pass(10'000ms); // Until East has heard so too.
+    field.pass(20'000ms); // Until East has heard so too.
 
     // East comes west, and brings the hits home alone.
     field.place(East, 1000);
@@ -374,6 +378,7 @@ void alone(Field& field) {
     require(field.hp(West) == 800, "soon answered");
     field.inputs(West, "hit", 3);
     require(field.show({Root, West}, 500), "three more hits");
+    field.pass(10'000ms); // the root's clock resumed up to that much ahead
     field.inputs(East, "heal", 4);
     require(field.show({East}, 1000), "two wasted, as the healer sees it");
 
@@ -718,6 +723,12 @@ void conflicts(Field& field) {
     std::uint32_t when = 0;
     order().conflicts([&](tet::DeviceId, const tet::shared::Entry& entry) { when = entry.when; });
     field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
+        n.decide(mac(Root), when, tet::shared::Decision::Apply, local);
+    });
+    require(field.show({Root, West, Wing, East}, 200) && lines() == Lines{{Root, 1}}, "its merge takes the revival back");
+    field.restart(Root);
+    require(field.show({Root, West, Wing, East}, 200), "for good");
+    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
         n.decide(mac(Root), when, tet::shared::Decision::Dismiss, local);
         bool refused = false;
 
@@ -734,6 +745,29 @@ void conflicts(Field& field) {
     require(lines().empty() && field.show({Root, West, Wing, East}, 1000), "for good");
 }
 
+/// What the root's console answers to `conflicts` and `line`, and prints.
+std::string conflicts_console(Field& field, const std::string& line) {
+    std::string out;
+    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
+        char* printed = nullptr;
+        std::size_t size = 0;
+        auto* const console = std::exchange(stdout, open_memstream(&printed, &size));
+        std::string answer;
+
+        try {
+            tet::Words words(line);
+            answer = std::to_string(corrections_console::conflicts(n, words, local));
+        } catch (const std::exception& error) {
+            answer = error.what();
+        }
+
+        std::fclose(std::exchange(stdout, console));
+        out = printed + answer;
+        std::free(printed);
+    });
+    return out;
+}
+
 /// East mends and nurses a boss that the organizer had healed already. What was not called for is undone, once and
 /// everywhere, also where the root reboots in between and where devices are away; a hit heard still later calls for it.
 void merges(Field& field) {
@@ -746,7 +780,7 @@ void merges(Field& field) {
         field.pass(1000ms);
     };
     std::uint32_t start = 0;
-    std::uint32_t nursed = 0;
+    std::uint32_t mended = 0, nursed = 0;
 
     // What became of East's events, by their numbers.
     const auto state = [&] {
@@ -757,8 +791,7 @@ void merges(Field& field) {
 
             out += std::to_string(entry.event) + (!entry.merged ? " open " : entry.failed ? " merged " : " unneeded ");
 
-            if (entry.event == 3)
-                nursed = entry.when;
+            (entry.event == 2 ? mended : nursed) = entry.when;
         });
         return out;
     };
@@ -771,10 +804,6 @@ void merges(Field& field) {
 
         return state() == expected;
     };
-    const auto decide = [&](tet::shared::Decision decision) {
-        field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.decide(mac(East), nursed, decision, local); });
-    };
-
     field.act(Root, [&](tet::test::Node&, std::uint64_t local) { start = field.node(Root).device().session_time(local); });
     change(Operation::Set, 450);
     require(field.show({Root, West, Wing, East, Late}, 450), "the boss at 450");
@@ -797,7 +826,14 @@ void merges(Field& field) {
     field.restart(Root);
     require(reach("2 open ") && field.hp(Root) == 650, "a conflict");
     require(order().conflicts(tet::shared::Application::Auto) == 1, "of the game's own");
+
+    // The organizer pauses to end the game; what the game merges by itself it still does, after two minutes.
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.pause(local); });
     require(reach("2 merged "), "which it merges");
+    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
+        require(n.device().session_time(local) >= mended + 120'000, "two minutes later");
+        n.start(local);
+    });
     require(field.show({Root, West, East}, 550), "everywhere");
     const auto number = order().number();
     field.restart(Root);
@@ -820,16 +856,71 @@ void merges(Field& field) {
     field.pass(2000ms);
     field.place(East, 0);
     require(reach("3 open ") && field.show({Root, West, East}, 650), "a conflict");
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.change("drop", 7, local); });
+    field.pass(10'000ms);
     require(order().conflicts(tet::shared::Application::ManualLowSeverity) == 1, "which is not warned of");
-    decide(tet::shared::Decision::Apply);
+    const auto event = "020000000004 " + std::to_string(nursed);
+    const auto list = conflicts_console(field, "");
+    const auto at = list.find("TET CONFLICT " + event + " ");
+    const auto tail = " 2 3 0 atMost 500 low merge open\n";
+    require(at != std::string::npos && list.find(tail, at) < list.find('\n', at), "the console lists it");
+    require(conflicts_console(field, "apply 020000000004 1").starts_with("no conflict"), "it is told apart by its time");
+
+    for (const auto& odd : {"apply xyz 5"s, "apply"s, "undo "s + event, "apply "s + event + " 5", "apply 02000000000x "s + std::to_string(nursed)})
+        require(conflicts_console(field, odd).starts_with("conflicts takes"), "what makes no sense is refused");
+
+    require(state() == "3 open ", "and changes nothing");
+    const auto open = order().conflicts();
+    require(conflicts_console(field, "apply " + event) == std::to_string(open - 1), "applied by hand");
     field.restart(Root);
-    require(field.show({Root, West, East}, 551) && state() == "3 merged ", "applied");
+    require(field.show({Root, West, East}, 551) && state() == "3 merged ", "applied, by the param as it was when East nursed");
     field.restart(East);
     field.place(Wing, 0);
     require(field.show({Root, West, Wing, East}, 551), "once");
-    decide(tet::shared::Decision::Dismiss);
+    require(conflicts_console(field, "dismiss " + event) == std::to_string(open - 1), "dismissed");
     field.restart(Root);
     require(field.show({Root, West, Wing, East, Late}, 650) && state().empty(), "and taken back");
+}
+
+/// A host's visit, as the root hears of it, is no conflict of the event before it.
+void visit(Field& field) {
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) {
+        n.change(std::vector<tet::shared::Part>{{tet::shared::Operation::Set, 0, 100}}, local);
+    });
+    require(field.show({Root, West}, 100), "a boss of 100");
+    field.pass(2000ms);
+    field.inputs(West, "hit", 1);
+
+    for (int waited = 0; waited < 180 && !field.agreed(West); ++waited)
+        field.pass(1000ms);
+
+    auto& run = *field.node(Root).partial();
+    const auto before = run.root()->order()->conflicts();
+    const auto& device = *run.views()->device(mac(West));
+    const std::vector<std::uint8_t> state(run.views()->loaded(device.class_index)->state_bytes());
+    tet::partial::LocalRecords::Bytes bytes;
+    const auto record = tet::partial::LocalRecords::encode(
+        tet::partial::LocalRecords::Visit{.card = 0x030000000099,
+                                          .class_index = static_cast<std::uint8_t>(device.class_index),
+                                          .number = 1,
+                                          .state = state},
+        bytes);
+    const auto admitted = device.admitted;
+    std::vector<std::uint8_t> frame(400);
+    bricks::tet::bayou::detail::PacketWriter out(frame);
+    out.byte(0xc1);
+    out.number(static_cast<std::uint32_t>(field.node(Root).device().state().run));
+    out.value(mac(West), 6);
+    out.number(admitted + 1);
+    out.byte(1);
+    out.number(static_cast<std::uint32_t>(record.size()));
+
+    for (const auto byte : record)
+        out.byte(byte);
+
+    frame.resize(out.size());
+    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.receive(mac(West), frame, local); });
+    require(device.admitted == admitted + 1 && run.root()->order()->conflicts() == before, "it made no test");
 }
 
 /// A device whose clock is a little ahead of the root's kills the boss: that is no conflict.
@@ -1027,6 +1118,7 @@ int main(int argc, char** argv) {
     ahead(field);
     merges(field);
     switched_on(field);
+    visit(field);
 
     for (unsigned seed = 1; seed <= 6; ++seed)
         clocks(package, seed);

@@ -265,6 +265,15 @@ ghost.on("scare", transaction({ onPart: "doubling" }).move(ghost.state.soul, pac
     [["ghost.scare", 1, "initiator", 3]]);
 });
 
+test("each slot of a keyed counter that a half adds to is one of the values it changes", async () => {
+  const keyed = async (slots: number) => (await read(game(buy(`
+    .request([${Array.from({ length: slots }, (_, slot) => `base.state.teams.add(${slot}, 1)`).join(", ")}])`))
+    .replace("total: environment.GCounter(),", 'total: environment.GCounter(), teams: environment.KeyedCounter("team"),')
+    .replace('name: "pack",', 'name: "pack", params: { team: setup.number({ min: 0, max: 9 }) },'))).errors;
+  assert.deepEqual(await keyed(6), []);
+  assert.deepEqual(await keyed(7), ["A transaction's half changes at most 8 values; this one changes 9."]);
+});
+
 test("the build refuses transactions outside the rules", async () => {
   const on = (chain: string, condition = "shop", options = `onPart: "loss"`) =>
     `pack.on("buy", transaction({ ${options} })${chain}).precondition(${condition});`;

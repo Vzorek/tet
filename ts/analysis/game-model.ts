@@ -20,6 +20,8 @@ export type Field = FieldMetadata & {
   max?: number;
   /** `device`: a device id (tet/docs/state-layout.md#device-ids-as-values), compared only for equality. */
   codecKind?: "number" | "flag" | "counter" | "device";
+  /** A runtime param: a reaction the build makes sets it, and nothing else does (tet/docs/scoped-setup.md#runtime-params). */
+  runtime?: boolean;
   /**
    * A neighborhood field: whether a resident reads it over the radio, so its class's beacon carries it. The build
    * decides it from the reads (`markAdvertised`); a field only guests read is advertised nowhere.
@@ -215,6 +217,8 @@ export type Operation = {
   event?: string;
   /** An arm of a branched event or tick: the code of its next arm, tried when its guard does not hold. */
   next?: number;
+  /** The root's event for the organizer's change of runtime param `name`, which starts at `value`; pushes `timelineEvent`. */
+  param?: { name: string; value: number; timelineEvent: number };
   /** A tick: made by the runtime every `period` ms of game time; a merged run of it spans at most `maxMerge` ms. */
   tick?: { period: number; maxMerge: number };
   /**
@@ -248,7 +252,11 @@ export type TransactionRole = {
 /** A physical field of a class, by its index in name order: `min` through `max` (a Flag 0 through 1). */
 export type PhysicalField = { name: string; codecKind: "number" | "flag"; min: number; max: number };
 /** A timeline event type of the root class. Codes are package-wide, by name. */
-export type RootTimelineEvent = { name: string; code: number; data: Capture[]; once: boolean; sourceNode?: ts.Node };
+export type RootTimelineEvent = {
+  name: string; code: number; data: Capture[]; once: boolean; sourceNode?: ts.Node;
+  /** The organizer's change of a runtime param, not the game's. */
+  param?: boolean;
+};
 /** A request type of the root class and the rule the root runs for it. Codes are package-wide, by name. */
 export type RootRequest = {
   name: string; code: number; captures: Capture[]; predicates: number[]; apply: Action[]; arms?: RuleArm[]; sourceNode?: ts.Node;

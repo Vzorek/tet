@@ -487,12 +487,15 @@ class BasicDevice {
     /**
      * A register of this run came; `is_new` if with a command not known yet. The whole rule is
      * tet/docs/distribution.md#game-clock: a device has the time once someone who has it has told it since the latest
-     * command. A clock later than its own it only passes on, for the root to move there.
+     * command. A clock later than its own it only passes on, for the root to move there; that also one without a part does.
      */
     void hear_clock(const RegisterPacket& packet, std::uint64_t local_ms, bool is_new) {
         if (!m_resumes) {
             if (packet.time != 0 && (is_new || !m_clock._synchronized))
                 m_clock.set(packet.time, local_ms);
+
+            if (GameClock::ahead(packet.latest, m_clock.now(local_ms)) && packet.latest > latest(local_ms))
+                m_later = static_cast<std::int64_t>(packet.latest) - static_cast<std::int64_t>(local_ms);
 
             return;
         }
@@ -510,8 +513,11 @@ class BasicDevice {
         if (is_new)
             m_clock._synchronized = false;
 
-        if (!m_clock._synchronized && packet.time != 0 && !GameClock::ahead(own, packet.time))
+        if (!m_clock._synchronized && packet.time != 0 && !GameClock::ahead(own, packet.time)) {
+            // What it knew to have passed is not believed if it is too far ahead.
+            m_clock._earliest = std::min(m_clock._earliest, packet.time);
             m_clock.set(packet.time, local_ms);
+        }
     }
 
     /// A game never runs on across a restart of the root. The pause takes effect at the boot or, if the
@@ -684,7 +690,7 @@ class BasicDevice {
     }
 
     std::vector<std::uint8_t> register_packet(std::uint64_t local_ms) const {
-        return encode(RegisterPacket{.state = m_register, .time = m_clock.stamp(local_ms), .latest = m_resumes ? latest(local_ms) : 0});
+        return encode(RegisterPacket{.state = m_register, .time = m_clock.stamp(local_ms), .latest = m_resumes || m_later ? latest(local_ms) : 0});
     }
 
     std::vector<std::uint8_t> members_packet() const {

@@ -1,8 +1,9 @@
 // A full root's console on a pseudo-terminal, for trying the organizer's live view (admin/docs/live-view.md) without
 // boards: the full-charging example runs through Node over the Schwi radio in real time, a base root, two chargers and
 // two packs, and the packs keep walking from one charger to the other. The root's console answers `status`, the
-// library's read-only queries (`games`, `read`), the views' (`device`, `fields`, `encounters`) and `start`/`pause`,
-// as the firmware does, so the admin service can open the printed terminal as its root serial path.
+// library's read-only queries (`games`, `read`), the views' (`device`, `fields`, `encounters`), linking's (`devices`,
+// `link`, `unlink`, `blink`), an upload's (`drop`, `data`, `put`, `has`), `create`, `load` and `start`/`pause`, as the
+// firmware does, so the admin service can open the printed terminal as its root serial path.
 //
 //   live_console_demo <bayou-js-dir> [link]
 //
@@ -10,6 +11,8 @@
 // new terminal, as the admin makes its terminal exclusive. Not a test: nothing is checked.
 #include "bricks/tet/bayou/root_services.hpp"
 #include "bricks/tet/console_library.hpp"
+#include "bricks/tet/console_linking.hpp"
+#include "bricks/tet/console_params.hpp"
 #include "bricks/tet/console_views.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
@@ -170,8 +173,8 @@ struct Field {
     }
 };
 
-/// The root's answer to one console line, as the firmware gives it.
-std::string answer(Field& field, const std::string& line) {
+/// The root's answer to one console line, as the firmware gives it; `upload` is what `data` brought so far.
+std::string answer(Field& field, std::vector<std::uint8_t>& upload, const std::string& line) {
     auto& root = field.node(Root);
     const auto local = field.local(Root);
     const auto verb = line.substr(0, line.find(' '));
@@ -193,12 +196,55 @@ std::string answer(Field& field, const std::string& line) {
         if (auto reply = tet::views_query(root.partial(), mac(Root), line, local))
             return *reply;
 
-        if (verb == "start" || verb == "pause") {
-            field.act(Root, [&](tet::test::Node& n, std::uint64_t at) { verb == "start" ? n.start(at) : n.pause(at); });
-            return "TET OK " + verb + " 0";
+        const auto hex = line.substr(std::min(line.size(), verb.size() + 1));
+        const auto id = [&] { return tet::detail::read_hex_number(hex); };
+        const auto done = [&](std::uint64_t result) { return "TET OK " + verb + " " + tet::detail::hex_number(result); };
+
+        if (verb == "drop") {
+            upload.clear();
+            return done(0);
         }
 
-        throw std::runtime_error("unknown command");
+        if (verb == "data") {
+            for (std::size_t i = 0; i + 1 < hex.size(); i += 2)
+                upload.push_back(static_cast<std::uint8_t>(tet::detail::read_hex_number(hex.substr(i, 2))));
+
+            return done(upload.size());
+        }
+
+        if (verb == "put")
+            return done(root.library().put(std::exchange(upload, {})));
+
+        if (verb == "has")
+            return done(root.library().contains(id()));
+
+        // What may send does so in the simulation, through which a refusal does not pass.
+        std::optional<std::string> reply, refusal;
+        field.act(Root, [&](tet::test::Node& n, std::uint64_t at) {
+            try {
+                if (verb == "create") {
+                    reply = done(n.create_session(id(), at));
+                } else if (verb == "load") {
+                    n.load_session(id(), at);
+                    reply = done(0);
+                } else if (verb == "start" || verb == "pause") {
+                    verb == "start" ? n.start(at) : n.pause(at);
+                    reply = done(0);
+                } else {
+                    reply = tet::linking_command(n, line, at);
+
+                    if (!reply)
+                        reply = tet::params_command(n, line, at);
+                }
+            } catch (const std::runtime_error& error) {
+                refusal = error.what();
+            }
+        });
+
+        if (!reply)
+            throw std::runtime_error(refusal.value_or("unknown command"));
+
+        return *reply;
     } catch (const std::exception& error) {
         return "TET ERROR " + verb + ": " + error.what();
     }
@@ -253,6 +299,7 @@ int main(int argc, char** argv) {
 
     const std::string link = argc == 3 ? argv[2] : "";
     int terminal = open_terminal(link);
+    std::vector<std::uint8_t> upload;
     Field field(read_package(argv[1], "full-charging"));
     field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.create_session(field.setup, local); });
     field.pass(3000ms);
@@ -293,7 +340,7 @@ int main(int argc, char** argv) {
             if (line.empty())
                 continue;
 
-            const auto reply = answer(field, line) + "\r\n";
+            const auto reply = answer(field, upload, line) + "\r\n";
             for (std::size_t sent = 0; sent < reply.size();) {
                 const auto written = write(terminal, reply.data() + sent, reply.size() - sent);
                 if (written > 0)

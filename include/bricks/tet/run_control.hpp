@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bricks/tet/device_identifier.hpp"
 #include "bricks/tet/codec.hpp"
 #include "bricks/tet/device_id.hpp"
 #include "bricks/tet/wire.hpp"
@@ -541,7 +542,9 @@ struct JoinFrame {
             out.row = static_cast<std::uint8_t>(in.get(1));
             out.type = in.get_string(1);
             out.name = in.get_string(1);
-            return out.id != 0 && in.remaining() == 0 ? std::optional(std::move(out)) : std::nullopt;
+            const auto valid =
+                out.id != 0 && in.remaining() == 0 && valid_device_type(out.type) && valid_device_identifier(out.name);
+            return valid ? std::optional(std::move(out)) : std::nullopt;
         } catch (const std::runtime_error&) {
             return std::nullopt;
         }

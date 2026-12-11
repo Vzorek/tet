@@ -138,6 +138,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         m_interactions.reset();
         m_merge.reset();
         m_book.open(initiators);
+        m_event_waits = false;
         recover();
         publish();
     }
@@ -244,10 +245,12 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         for (const auto& candidate : m_candidates) {
             m_staged.reset();
             candidate.sent.pass(m_staged);
+            // One time for both, as in `play`.
+            const auto made = std::max(m_written_at, candidate.made);
             const LocalRecords::Event event{
-                .code = candidate.code, .values = candidate.values, .made = candidate.made, .write = linked()};
+                .code = candidate.code, .values = candidate.values, .made = made, .write = linked()};
             m_staged.write.event = candidate.code;
-            m_staged.write.when = candidate.made;
+            m_staged.write.when = made;
 
             if (m_full || (candidate.code && !journal(LocalRecords::encode(event, bytes))))
                 return false;
@@ -437,12 +440,13 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         const auto values = react(candidate, type, data, time.game, reads);
 
         // One that only what an open transaction holds back keeps from reacting waits until it ends.
-        if (!values && !m_book.escrows().empty() && reacts(type, data, time.game, reads))
-            return Result::Full;
+        const bool held = !values && !m_book.escrows().empty() && reacts(type, data, time.game, reads);
 
         // A reaction whose requests find the outbox full waits with its timeline event, so replay meets the same
         // outcome.
-        if (!room(m_staged.count))
+        m_event_waits = held || !spare_room(m_staged.count);
+
+        if (m_event_waits)
             return Result::Full;
 
         LocalRecords::Bytes bytes;
@@ -584,9 +588,10 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
      * An offer from neighbor `offer.sender`, of class `initiator_class`, heard at `time` (step 2 of
      * tet/docs/neighborhood-interactions.md#the-transaction-protocol). One for another device, of a type this class
      * does not respond to, or from another class is ignored. A duplicate gets the stored answer, an older one stale; a
-     * new initiator that finds the responder table full, or an offer that finds no room in the outbox for its report,
-     * gets no answer, and the initiator sends it again. Otherwise it is accepted or refused (late, by the rule's guard
-     * or action tried on a copy, without the funds for this side's legs or room for the initiator's). A part that ends
+     * new initiator that finds the responder table full, or an offer that finds no room in the outbox for its report or
+     * a timeline event waiting, gets no answer, and the initiator sends it again. Otherwise it is accepted or refused
+     * (late, by the rule's guard or action tried on a copy, without the funds for this side's legs or room for the
+     * initiator's). A part that ends
      * there (refused, or accepted without legs to give) journals its ending, which applies it, and then owes its
      * answer; an accept that gives journals its held mark, keeps an escrow in RAM that reserves its legs and room for
      * the initiator's, applies nothing until its ending and sends its
@@ -607,7 +612,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                                                               : Kind::Refuse;
             m_book.owe({.counterpart = initiator, .sequence = offer.sequence, .kind = kind});
             return Result::Ignored;
-        } else if ((!last && !m_book.room(time.game)) || !room(1)) {
+        } else if ((!last && !m_book.room(time.game)) || !spare_room(1) || m_event_waits) {
             return Result::Ignored;
         }
 
@@ -912,6 +917,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     std::uint32_t m_made = 0;               ///< The session clock at the open run's first period.
     Transactions m_book;              ///< Escrows, closed and resolved transactions, answers owed.
     Reserve m_reserve;                ///< What a rule run sees reserved (`context`).
+    bool m_event_waits = false;       ///< The next timeline event waits for the open transactions: none is added.
 
     /**
      * Whether what a run of a visit sent fits after what the visit holds: valid requests that, with the ending of the
@@ -927,7 +933,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         sent.pass(m_staged);
         const auto valid = !m_full && !m_staged.overflow && sent.starts.size() <= 1;
         m_staged.reset();
-        return valid && room(count);
+        return valid && spare_room(count);
     }
 
     /// This device's state after the visit's records so far.
@@ -1141,6 +1147,11 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         return m_outbox.requests().size() + requests <= Outbox::capacity;
     }
 
+    /// Whether `requests` more fit beside the report that each open transaction will end in.
+    bool spare_room(std::size_t requests) const {
+        return requests == 0 || room(requests + m_book.escrows().size());
+    }
+
     /**
      * Runs the class's reaction to a timeline event with data `data`, if any, on `candidate`; it polls for the physical
      * values it reads, and what it sends is in `m_staged`. Returns the values the `L` record holds if the reaction
@@ -1202,8 +1213,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         if (m_game.execute(candidate, call, context(), reads, m_staged) != Game::Outcome::Applied || m_staged.overflow)
             return Result::Refused;
 
-        // The transaction it starts ends in a report, which needs room too.
-        if (!room(m_staged.count + (m_staged.started ? 1 : 0)))
+        // The transaction it starts ends in a report, which needs room too; none starts while a timeline event waits.
+        if (!spare_room(m_staged.count + (m_staged.started ? 1 : 0)) || (m_staged.started && m_event_waits))
             return Result::Full;
 
         m_staged.write.event = static_cast<std::uint8_t>(call.code);

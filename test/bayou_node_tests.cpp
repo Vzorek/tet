@@ -120,7 +120,7 @@ void environment_is_shared(const std::string& packages, const std::filesystem::p
     require(root.check_setup(setup_id).empty());
 
     auto wrong = setup;
-    wrong.revision = 2;
+    wrong.name = "wrong";
     wrong.rows[0].values.clear();
     std::string refused;
     try {

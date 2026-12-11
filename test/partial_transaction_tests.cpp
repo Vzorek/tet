@@ -2090,6 +2090,7 @@ void held_back(const Loader& load) {
         require(b.trader.out(Coins) == 2, "2 coins held");
         const auto round = [&] { return b.trader.play->timeline_event(1, 1, {}, b.world.time()); };
         require(round() == Play::Result::Full && b.trader[Coins] == 10, "the round waits");
+        require(b.world.press(b.trader, "swap") == Play::Result::Full, "and no transaction starts meanwhile");
         const partial::Correction::Write write{.code = (Trader + 1) << 16 | (Coins + 1), .value = 1};
         partial::Correction correction{.device = b.trader.owner, .number = 1};
         correction.writes = {write};
@@ -2098,6 +2099,17 @@ void held_back(const Loader& load) {
         b.world.run(give_up_ms + 1000);
         require(b.trader[Coins] == 0 && b.trader[Refusals] == 1, "the transaction takes what is left");
         require(round() == Play::Result::Applied && b.trader[Coins] == 0, "then the round begins");
+        require(b.world.press(b.trader, "pay") == Play::Result::Applied, "and transactions start again");
+    }
+    { // Every open transaction keeps room in the outbox for the report it ends in.
+        Barter b(load);
+
+        for (int i = 0; i < 62; ++i)
+            b.trader.outbox->push(0, {});
+
+        b.press(b.trader, "vend");
+        b.press(b.trader, "ward");
+        require(b.world.press(b.trader, "swap") == Play::Result::Full, "two fit, a third does not");
     }
 
     for (const auto reboots : {false, true}) {

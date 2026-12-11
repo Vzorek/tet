@@ -10,6 +10,7 @@
 #include <limits>
 #include <optional>
 #include <span>
+#include <string>
 
 namespace bricks::tet::bayou {
 
@@ -55,6 +56,15 @@ using FieldValue = std::uint32_t;
 struct FieldBounds {
     FieldValue min = 0;
     FieldValue max = std::numeric_limits<FieldValue>::max();
+};
+
+/// A param the organizer may change during a run (tet/docs/scoped-setup.md#runtime-params), as the root class gives it.
+struct RuntimeParam {
+    std::string name;
+    std::uint8_t event = 0; ///< The root class's event that changes it, its only input the value.
+    std::uint8_t type = 0;  ///< The timeline event it pushes, its only data the value.
+    FieldValue start = 0;   ///< Its value until a first change.
+    FieldBounds bounds{};
 };
 
 /**

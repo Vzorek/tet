@@ -1,5 +1,6 @@
 // Packages, setups and sessions, setup validation and environment start values. No JS engine:
 // node_loading_tests and bayou_node_tests run these packages.
+#include "bricks/tet/linking.hpp"
 #include "bricks/tet/library.hpp"
 #include "bricks/tet/setup_validation.hpp"
 #include "support/runtime_packages.hpp"
@@ -390,8 +391,71 @@ void library_ranges() {
     require(library.newest_game("golden") == newer, "the newest revision, by header only");
 }
 
-/// Every link by hand makes a revision of the setup: many times more of them than fit.
-void setup_revisions_never_fill_the_library() {
+/// A setup whose devices section breaks a rule, and link frames that do not read.
+void check_linking_formats() {
+    const auto refused = [](const Setup& setup) {
+        try {
+            return encode(setup).empty();
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+    };
+    Setup setup{.name = "s", .revision = 1, .game = "golden", .devices = {{.id = 1, .link = "player"}}};
+    require(!refused(setup), "a link");
+    setup.devices[0].place = Setup::Place{.map = std::string(300, 'm')};
+    require(refused(setup), "a map's name is at most 255 bytes");
+
+    const auto bytes = LinkFrame{.run = 1, .id = 2, .what = LinkFrame::What::Link, .class_name = "player"}.encode();
+    require(LinkFrame::read(bytes).has_value(), "a frame");
+
+    for (std::size_t size = 0; size < bytes.size(); ++size)
+        require(!LinkFrame::read(std::span(bytes).first(size)), "cut short");
+
+    auto wrong = bytes;
+    wrong.push_back(0);
+    require(!LinkFrame::read(wrong), "longer");
+    wrong = bytes;
+    wrong[1 + 4 + device_id_bytes] = 3;
+    require(!LinkFrame::read(wrong), "of an unknown kind");
+
+    const JoinFrame join{.run = 1, .id = 2, .class_index = 0, .type = "generic", .name = "box-3"};
+    const auto joins = join.encode();
+    require(JoinFrame::read(joins).has_value(), "a join");
+
+    for (std::size_t size = 0; size < joins.size(); ++size)
+        require(!JoinFrame::read(std::span(joins).first(size)), "cut short");
+
+    auto longer = joins;
+    longer.push_back(0);
+    require(!JoinFrame::read(longer), "longer");
+
+    for (const auto& name : {"a b", "a\n", "thirteen-long"}) {
+        auto bad = join;
+        bad.name = name;
+        require(!JoinFrame::read(bad.encode()), "no name");
+    }
+
+    for (const auto& type : {std::string("a b"), std::string("\x7f"), std::string(65, 'x')}) {
+        auto bad = join;
+        bad.type = type;
+        require(!JoinFrame::read(bad.encode()), "no type");
+    }
+
+    auto nobody = join;
+    nobody.id = 0;
+    require(!JoinFrame::read(nobody.encode()), "from nobody");
+
+    const GuestFrame guest{.run = 1, .card = 2, .class_index = 3, .label = bayou::CardLabel{.colour = 4, .marking = 5}};
+    const auto guests = guest.encode();
+    require(GuestFrame::read(guests) == guest, "a guest");
+
+    for (std::size_t size = 0; size < guests.size(); ++size)
+        require(!GuestFrame::read(std::span(guests).first(size)), "cut short");
+}
+
+/// Every link by hand makes a revision of the setup, and every relink before the start a session of it: many times more
+/// than fit. One setup is of an older format, which this firmware does not read.
+void links_never_fill_the_library() {
     esp_partition_t first(8 * 4096), second(8 * 4096);
     Library library(&first, &second);
     const auto game = library.put(test::encode_package(golden_spec()));
@@ -399,16 +463,20 @@ void setup_revisions_never_fill_the_library() {
     Setup setup{.name = "s", .revision = 1, .game = "golden", .devices = {{.id = 1, .link = "player"}}};
     const auto played = library.put(encode(setup));
     const auto session = library.put(encode(Session{.nonce = 1, .game = game, .setup = played, .root = 1}));
-    const auto other = library.put(encode(Setup{.name = "other", .revision = 1, .game = "golden"}));
-    std::uint64_t newest = 0;
+    library.touch(session);
+    const auto other = library.put(encode(Setup{.name = "s", .revision = 1, .game = "other"}));
+    std::uint64_t newest = 0, last = 0;
 
-    for (setup.revision = 2; setup.revision < 1000; ++setup.revision)
+    for (setup.revision = 2; setup.revision < 1000; ++setup.revision) {
         newest = library.put(encode(setup));
+        last = library.put(encode(Session{.nonce = setup.revision, .game = game, .setup = newest, .root = 1}));
+        library.pin({last, newest, game});
+    }
 
-    require(library.newest_setup("s") == newest, "the newest revision is kept");
+    require(library.newest_setup("s", "golden") == newest && library.contains(last), "the newest is kept");
     require(library.contains(game) && library.contains(session) && library.contains(played),
-            "and what a session uses, and the game");
-    require(library.contains(other), "and another setup's only revision");
+            "and what a session that was started uses");
+    require(library.contains(other), "and another game's only revision");
 }
 
 void setups_and_sessions() {
@@ -622,7 +690,8 @@ int main(int argc, char** argv) {
     malformed_packages();
     index_read_cost();
     library_ranges();
-    setup_revisions_never_fill_the_library();
+    links_never_fill_the_library();
+    check_linking_formats();
     setups_and_sessions();
     setup_validation();
     environment_start_values();

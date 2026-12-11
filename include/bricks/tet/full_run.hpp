@@ -120,6 +120,15 @@ class FullRun final : public Run {
         return m_local->input(hardware_event, time, device_time(local_ms));
     }
 
+    std::span<const bayou::RuntimeParam> runtime_params() const override {
+        return m_root ? m_game->params() : std::span<const bayou::RuntimeParam>{};
+    }
+
+    bool change(const bayou::RuntimeParam& param, std::uint32_t value, std::uint64_t local_ms) override {
+        m_now = local_ms;
+        return m_root && m_root->change(param, value, device_time(local_ms)) == partial::RootPlay::Result::Applied;
+    }
+
     /// An advertisement (`0xc0`) goes to the neighbor table with its signal strength; the rest to the router.
     void receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms,
                  std::optional<std::int8_t> rssi) override {
@@ -756,6 +765,7 @@ class FullRun final : public Run {
             throw std::runtime_error("root requires a durable owner-history provider");
 
         m_setup = setup;
+        m_setup->devices.clear();
         load_games(session, control, index);
         m_keys = index.keys;
         m_package = session.game;

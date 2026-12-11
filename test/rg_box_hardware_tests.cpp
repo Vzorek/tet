@@ -46,6 +46,8 @@ int main(int argc, char** argv) {
         require(!presence.observe(std::nullopt));
     require(!presence.present());
     require(presence.observe(b));
+    presence.again(); // A run starts: the card that lies there is visited once more.
+    require(presence.observe(b) && presence.present() && !presence.observe(b));
 
     std::array<std::uint8_t, 8> version{0, 4, 4, 2, 1, 0, 0x0f, 3};
     require(ntag_pages(version.data(), version.size()) == 45);

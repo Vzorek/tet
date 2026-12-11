@@ -154,14 +154,14 @@ void stores_and_reads() {
 void newest_versions() {
     Flash flash;
     auto library = flash.open();
-    require(!library->newest_game("beacon") && !library->newest_setup("evening"), "nothing stored");
+    require(!library->newest_game("beacon") && !library->newest_setup("evening", "beacon"), "nothing stored");
     library->put(beacon(3));
     library->put(beacon(9));
     library->put(beacon(5));
     library->put(encode(lineup(2)));
     library->put(encode(lineup(1)));
     require(library->newest_game("beacon") == object_id(beacon(9)), "highest game revision");
-    require(library->newest_setup("evening") == object_id(encode(lineup(2))), "highest setup revision");
+    require(library->newest_setup("evening", "beacon") == object_id(encode(lineup(2))), "highest setup revision");
 }
 
 void games_are_a_cache() {
@@ -169,6 +169,7 @@ void games_are_a_cache() {
     auto library = flash.open();
     const auto setup = library->put(encode(lineup(1)));
     const auto session = library->put(encode(Session{.nonce = 1, .game = 2, .setup = 3, .root = 4}));
+    library->touch(session);
     const auto pinned = library->put(beacon(200));
     library->pin({pinned});
     const auto favourite = library->put(beacon(201));
@@ -183,7 +184,7 @@ void games_are_a_cache() {
             library->pin({pinned});
         }
 
-        require(library->contains(setup) && library->contains(session), "setups and sessions stay");
+        require(library->contains(setup) && library->contains(session), "setups and sessions that were started stay");
         require(library->contains(pinned), "the current game stays");
         require(library->contains(favourite), "a recently used game stays");
     }
@@ -230,7 +231,7 @@ void a_full_library_refuses() {
         const auto before = library->items().size();
 
         try {
-            library->put(encode(Session{.nonce = i, .game = 2, .setup = 3, .root = 4}));
+            library->touch(library->put(encode(Session{.nonce = i, .game = 2, .setup = 3, .root = 4})));
         } catch (const std::runtime_error&) {
             full = true;
             require(library->items().size() == before, "a refused object changes nothing");

@@ -242,9 +242,14 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     }
 
     /// Applies, once a second, the merges that apply by themselves, of events `settle_ms` ago
-    /// (tet/docs/shared-state.md#conditions-and-merges).
-    void settle() {
-        if (!m_order || m_full || m_session < std::max(settle_ms, m_settled + settle_ms + 1000))
+    /// (tet/docs/shared-state.md#conditions-and-merges); also while paused, which is when the last events are heard of.
+    void settle(std::uint32_t session) {
+        if (!m_order || m_full)
+            return;
+
+        m_session = std::max(m_session, session);
+
+        if (m_session < std::max(settle_ms, m_settled + settle_ms + 1000))
             return;
 
         m_settled = m_session - settle_ms;
@@ -253,14 +258,29 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
             m_order->settle(m_settled);
     }
 
+    /**
+     * The organizer's change of a runtime param, also while paused (tet/docs/scoped-setup.md#runtime-params): nothing
+     * changes if the value is out of its range (`Refused`), or the timeline or the journal is full.
+     */
+    Result change(const bayou::RuntimeParam& param, std::uint32_t value, bayou::DeviceTime time) {
+        const auto call = m_game.change(param, value, m_values);
+
+        if (!call)
+            return Result::Refused;
+
+        if (m_full || (fits && !fits({.type = param.type, .data = {call->values.begin(), call->values.end()}})))
+            return Result::Full;
+
+        m_session = std::max(m_session, time.session);
+        return event_record(*call);
+    }
+
     /// The root class's scheduled event due at this game time whose turn it is (`ScheduledEvents`), if any.
     Result due(bayou::DeviceTime time) {
         if (m_full)
             return Result::Full;
 
         m_session = std::max(m_session, time.session);
-        settle();
-
         const auto due = m_scheduled.next(m_game, m_state, time.game, m_changes);
         if (!due)
             return Result::Ignored;
@@ -446,10 +466,13 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     /**
      * The organizer's decision about the conflicts of the event `device` made at session clock `when`: it stands, or its
      * merge takes its place.
-     * @throws std::invalid_argument If there are none, or it has no merge to apply.
+     * @throws std::invalid_argument If there are none, or it has no merge to apply, or not yet.
      * @throws std::runtime_error If the journal is full.
      */
     void decide(DeviceId device, std::uint32_t when, shared::Decision decision) {
+        if (m_order && decision == shared::Decision::Apply && m_order->unheard(device, when))
+            throw std::invalid_argument("what that event changed is not heard yet, or counted at another time: try later, or dismiss it");
+
         if (!m_order || !m_order->decide(device, when, decision))
             throw std::invalid_argument("no conflict of that device and time, or no merge of it");
 
@@ -1089,7 +1112,8 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
 
         const auto* device = views->device(record.device);
 
-        if (m_order && device->broken.empty() && !device->view->tests().empty())
+        // A visit made no test, so those there are the record's before it.
+        if (m_order && device->broken.empty() && record.record[0] != LocalRecords::visit_kind && !device->view->tests().empty())
             check(record, *device);
 
         if (const auto correction = Correction::decode(record.record))

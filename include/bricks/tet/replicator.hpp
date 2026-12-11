@@ -57,7 +57,7 @@ class Replicator final : public Airtime::Source {
     /**
      * @param mac Identity of this device.
      * @param limit Largest packet the transport can carry; the same on all devices.
-     * @param is_root A root keeps every object it hears of, other devices only what they need.
+     * @param is_root A root keeps every game it hears of, and any device what it needs.
      * @param random Source of random numbers, for jitter.
      */
     Replicator(Library& library, std::uint64_t mac, std::string device_type, std::size_t limit, bool is_root,
@@ -244,7 +244,7 @@ class Replicator final : public Airtime::Source {
         const bool is_root = in.get(1) != 0;
         auto identifier = in.get_string(1);
 
-        if (!valid_device_identifier(identifier))
+        if (!valid_device_identifier(identifier) || !valid_device_type(device_type))
             return;
 
         const auto count = in.get(1);
@@ -258,11 +258,11 @@ class Replicator final : public Airtime::Source {
                        .identifier = std::move(identifier)};
 
         for (std::uint64_t i = 0; i < count; ++i) {
-            in.get(1); // Its kind.
+            const auto game = in.get(1) == static_cast<std::uint8_t>(ObjectKind::Game);
             const auto id = in.get(8);
             const bool room = m_offers.size() < s_max_offers || m_offers.contains(id);
 
-            if (m_is_root && room && !m_library.contains(id) && !m_rejected.contains(id))
+            if (m_is_root && game && room && !m_library.contains(id) && !m_rejected.contains(id))
                 m_offers[id] = now;
         }
     }

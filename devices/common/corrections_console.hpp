@@ -4,10 +4,12 @@
 #include "bricks/tet/partial/invariants.hpp"
 #include "bricks/tet/words.hpp"
 
+#include <charconv>
 #include <cstdint>
 #include <cstdio>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <vector>
 
 /// A root's console commands for the organizer's pause corrections
@@ -125,12 +127,17 @@ template <class Node> std::uint64_t conflicts(Node& node, bricks::tet::Words& in
     std::string verb, device;
 
     if (in >> verb) {
+        bricks::tet::DeviceId id = 0;
         std::uint32_t when = 0;
+        std::string more;
+        in >> device >> when;
+        const auto* end = device.data() + device.size();
+        const auto [at, error] = std::from_chars(device.data(), end, id, 16);
 
-        if ((verb != "apply" && verb != "dismiss") || !(in >> device >> when))
+        if ((verb != "apply" && verb != "dismiss") || !in || error != std::errc{} || at != end || in >> more)
             throw std::runtime_error("conflicts takes nothing, or apply or dismiss, a device and a time");
 
-        node.decide(std::stoull(device, nullptr, 16), when,
+        node.decide(id, when,
                     verb == "apply" ? shared::Decision::Apply : shared::Decision::Dismiss, now);
     }
 

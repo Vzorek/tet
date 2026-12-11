@@ -974,6 +974,7 @@ void merges() {
     check(halves, late);
     halves.settle(at(4));
     require(value(halves) == 0 && state(halves, east) == "open", "not before the write is heard");
+    require(halves.unheard(east, at(3)) && !halves.decide(east, at(3), Apply), "nor by hand");
     hear(halves, late);
     require(value(halves) == 30 && state(halves, east) == "merged", "then at once");
 

@@ -287,7 +287,7 @@ class Host {
 
     /**
      * One visit in the run of `timeline`. `input` names the host's hardware event for the card's device adapter.
-     * `active` false runs nothing and writes nothing but a provisioning. Whatever applied is committed: the missed
+     * `active` false runs nothing and writes nothing but a provisioning, and before the run's first start not that. Whatever applied is committed: the missed
      * timeline events and both `onEnter`s also without an event, or before a refused one.
      */
     Visit visit(CardSession& card, const std::string& input, DeviceTime time, bool active, Own& own,
@@ -299,7 +299,8 @@ class Host {
         const auto turn = own.begin(time);
         Visit result;
         CardImage::Header header;
-        auto* hosted = m_classes.empty() ? nullptr : open(card, header, result, timeline.game_events());
+        auto* hosted = m_classes.empty() ? nullptr : open(card, header, result, timeline.game_events(),
+                                                         active || timeline.boundaries() != 0);
 
         if (!hosted)
             return result;
@@ -452,11 +453,12 @@ class Host {
     }
 
     /**
-     * The class of the card under its header of this run; a card that has none is provisioned first with the class
-     * and values of its first matching row or this host's default. None, with `result` saying why, if the card cannot
+     * The class of the card under its header of this run; a card that has none is provisioned first, if it
+     * `provisions`, with the class and values of its first matching row or this host's default. None, with `result` saying why, if the card cannot
      * be used here.
      */
-    Hosted* open(CardSession& card, CardImage::Header& header, Visit& result, std::uint32_t timeline) {
+    Hosted* open(CardSession& card, CardImage::Header& header, Visit& result, std::uint32_t timeline,
+                 bool provisions) {
         const auto reject = [&](CardStore::Status status) -> Hosted* {
             result.outcome = Visit::Outcome::Rejected;
             result.card = status;
@@ -492,6 +494,11 @@ class Host {
         if (current) {
             header = *found;
             return hosted;
+        }
+
+        if (!provisions) {
+            result.outcome = Visit::Outcome::NoEvent;
+            return nullptr;
         }
 
         const auto values = m_setup ? tet::setup_entries(m_index.keys, *m_setup, matched) : std::vector<SetupEntry>{};

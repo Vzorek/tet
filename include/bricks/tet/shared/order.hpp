@@ -102,6 +102,16 @@ class Order {
         return m_open[0] + m_open[1] + m_open[2];
     }
 
+    /// Whether `device`'s event at session clock `when` is a conflict with a merge, but what it wrote is not there.
+    bool unheard(DeviceId device, std::uint32_t when) {
+        values();
+
+        const auto index = m_devices.find(device);
+        return std::any_of(first_at(when), m_entries.end(), [&](const Entry& entry) {
+            return index && entry.when == when && entry.device == *index && entry.merges && entry.open && !entry.whole;
+        });
+    }
+
     /// The organizer's decision about `device`'s event at session clock `when`; false if it is no conflict nor merged, or
     /// has no merge to apply.
     bool decide(DeviceId device, std::uint32_t when, Decision decision) {
@@ -116,7 +126,7 @@ class Order {
         const auto end = std::find_if(first, m_entries.end(), [&](const Entry& entry) { return entry.when != when; });
 
         if (std::none_of(first, end, [&](const Entry& entry) {
-                return its(entry) && (apply ? entry.failed && !entry.merged : entry.open || entry.merged);
+                return its(entry) && (apply ? entry.failed && entry.whole && !entry.merged : entry.open || entry.merged);
             }))
             return false;
 
@@ -277,16 +287,18 @@ class Order {
         const auto failed = std::find_if(first, changes, [&](const Entry& test) { return fails(values, test); });
         bool merged = false;
 
+        // What it wrote must be here to be taken back: it may be heard later, or count at another time (a wrong clock's).
+        const auto whole = first->number == Entry::no_write || std::any_of(changes, end, [](const Entry& entry) { return !entry.merge; });
+
         if (first != changes) {
             const auto itself = failed != changes && !first->dismissed && first->application == Application::Auto && first->when <= m_settled;
-            // What it wrote must be here to be taken back: it may be heard later, or count at another time (a wrong clock's).
-            const auto whole = first->number == Entry::no_write || std::any_of(changes, end, [](const Entry& entry) { return !entry.merge; });
             merged = first->merges && whole && (first->applied || itself);
         }
 
         for (auto at = first; at != changes; ++at) {
             auto& open = m_open[static_cast<std::size_t>(at->application)];
             open -= at->open;
+            at->whole = whole;
             at->failed = at == failed;
             at->open = at == failed && !at->dismissed && !merged;
             at->merged = merged && at == (failed != changes ? failed : first);

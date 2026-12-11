@@ -19,15 +19,19 @@ class CardPresence {
             return false;
         }
         m_misses = 0;
-        if (m_uid == uid)
+        if (m_uid == uid && !m_again)
             return false;
+        m_again = false;
         m_uid = std::move(uid);
         return true;
     }
+    /// The next card seen counts as just come, also one that lies there already.
+    void again() { m_again = true; }
     bool present() const { return m_uid.has_value(); }
   private:
     std::optional<Uid> m_uid;
     unsigned m_misses = 0;
+    bool m_again = false;
 };
 
 // GET_VERSION response without CRC, limited to NXP NTAG21x models TET supports.

@@ -19,7 +19,7 @@ async function build(values: string, events: string, options = "", view?: string
     await writeFile(join(dir, "tsconfig.json"), JSON.stringify({
       compilerOptions: { strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true }, include: ["game.ts"],
     }));
-    await writeFile(join(dir, "game.ts"), `import { all, definePackage, conserved, deviceClass, environment, event, global, guards, invariant, local, literal, match, neighborhood, observe, run, seconds, total, transaction } from ${
+    await writeFile(join(dir, "game.ts"), `import { all, definePackage, conserved, deviceClass, environment, event, global, guards, invariant, local, literal, match, neighborhood, observe, random, run, seconds, total, transaction } from ${
       JSON.stringify(authoring)};
 export const root = deviceClass({ name: "root", singleton: true, state: { ${values} } });
 export const a = deviceClass({ name: "a", state: { n: local.number({ min: 0, max: 100 }, 0), open: neighborhood.number({ min: 0, max: 1 }, 1) } });
@@ -62,9 +62,9 @@ a.every(seconds(5), v.hp.subtract(1)).precondition(v.hp.atLeast(1));`);
     assert.ok(a.includes(line) && root.includes(line), line);
   }
 
-  for (const line of ["!(n.read(0, 5, 1) < 1) && !(n.read(3, 6, n.read(0)) > n.read(0))", "n.set(0, n.capture(1, 0), 5);", "n.set(0, 3, 4);",
+  for (const line of ["!(n.read(0, 5, 1) < 1) && !(n.read(3, 7, n.read(0)) > n.read(0))", "n.set(0, n.capture(1, 0), 5);", "n.set(0, 3, 4);",
     "n.set(3, n.read(0), 4);", "n.set(4, 7, 4);", "n.set(2, 2, 4);", "n.set(1, 5, 4);",
-    "!(n.read(0, 5) < 500)", "!(n.read(0, 6) > 499)"]) assert.ok(a.includes(line), `${line}\n${a}`);
+    "!(n.read(0, 5) < 500)", "!(n.read(0, 7) > 499)"]) assert.ok(a.includes(line), `${line}\n${a}`);
 
   assert.doesNotMatch(a, /contribute/);
 });
@@ -84,7 +84,7 @@ test("only the singleton class declares one, and only events use it, the root's 
   await refused(hp, 'const t = root.timelineEvent("t", {}); root.on("e", t.send({})); a.on(t, a.state.n.add(1)).precondition(v.hp.atLeast(1));', only);
   const { errors, root } = await build(hp, 'const t = root.timelineEvent("t", {}); root.on("e", [v.hp.add(9), t.send({})]).precondition(v.hp.atMost(0));');
   assert.deepEqual(errors, []);
-  for (const line of ["!(n.read(0, 6, 0) > 0)", "n.set(0, 9, 4);"]) assert.ok(root.includes(line), root);
+  for (const line of ["!(n.read(0, 7, 0) > 0)", "n.set(0, 9, 4);"]) assert.ok(root.includes(line), root);
 });
 
 test("an event changes shared values at most four times", async () => {
@@ -159,6 +159,8 @@ root.on("r", ${hit}).precondition(${test}, v.sum.add(2), "manualHighSeverity");`
     [`a.on("e", ${hit}).precondition(${test}, guards().when(v.hp.atLeast(2), ${hit}));`, /The merge of event "e" branches/],
     [`a.on("e", ${hit}).precondition(a.state.n.atLeast(1), ${hit});`, /The merge of event "e" would never run: only tests of shared values are checked/],
     [`a.on("e", ${hit}).precondition(${test}, [${Array(5).fill(hit).join(", ")}]);`, /The merge of event "e" changes shared values at most 4 times/],
+    [`const draw = random.capture({ roll: random.u32(1, 6) }); a.on("e", v.hp.subtract(draw.roll)).precondition(${test}, v.hp.subtract(draw.roll));`,
+      /An amount in the merge of event "e" is a random draw, which is not recorded/],
     [`a.on("e", ${hit}).precondition(${test}, undefined, "auto");`, /An application says who applies the merge: there is none/],
     [`a.on("e", ${hit}).precondition(${test}, ${hit}, "sometimes" as "auto");`, /The application of a merge is "auto", "manualHighSeverity", "manualLowSeverity"/],
     [`a.every(seconds(5), ${hit}).precondition(${test}, ${hit});`, /A merge is not built for ticks, reactions and request rules: only an event has one/],
