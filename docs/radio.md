@@ -1,6 +1,6 @@
 # Radio
 
-Every message that devices send each other. They use ESP-NOW, on one channel, without encryption. A message is at most 1447 bytes, and all are sent to everyone in reach; *flooded* ones are passed on by whoever hears them.
+Every message that devices send each other. They use ESP-NOW, on one channel, without encryption, and the mesh of bricks' `disnet` (`mesh.hpp`). A message is at most 1447 bytes, and all are sent to everyone in reach; all but those to neighbors are passed on by whoever hears them.
 
 Numbers are little endian. The tables say what is in a message; the bytes are in `radio/frames.hpp`, `partial/frames.hpp`, `shared/gossip.hpp`, `run_control.hpp` and `linking.hpp`.
 
@@ -20,9 +20,11 @@ A device sends at most four messages a second (`airtime.hpp`), where a long one 
 
 Games get at least one message in four.
 
+A device passes on others' messages in the same order. When it holds too many, it drops the least important. It never drops its own: they wait until there is room.
+
 ## How far
 
-A flooded message travels so many hops as its number, the *TTL*, says: with 1 only the neighbors hear it and nobody passes it on, with 2 their neighbors too. Messages to neighbors only go with 1. While a game is on the TTL of the others starts at 10. Otherwise it is 3. It grows by 2, up to 16, when messages do not arrive, and falls by 1 each minute when they do (`radio/flood_ttl.hpp`). `ttl=` in `status` shows it.
+A message goes to the neighbors, to everyone (*flooded*), or toward the root, which travels as a flooded one but never with a TTL below 2. Only those in reach hear a message to the neighbors, and nobody passes it on. The others travel so many hops as their number, the *TTL*, says: with 2 the neighbors' neighbors hear them too. While a game is on the TTL starts at 10. Otherwise it is 3. It grows by 2, up to 16, when messages do not arrive, and falls by 1 each minute when they do, never below 2 (`radio/flood_ttl.hpp`). `ttl=` in `status` shows it.
 
 ## Games and runs
 
@@ -33,16 +35,16 @@ A flooded message travels so many hops as its number, the *TTL*, says: with 1 on
 | `'K'` piece | of what, its size, the number, the bytes | to neighbors, when asked |
 | `'R'` register | see [runs](runs.md#the-register) | flooded by the root, then to neighbors |
 | `'M'` members | run, then each one's id, class and setup row | the same |
-| `0xc3` join | run, id, class, setup row, device type, name | flooded |
+| `0xc3` join | run, id, class, setup row, device type, name | to the root |
 | `0xcb` link | run, id, what to do: a class, none, or blink | flooded by the root |
-| `0xcc` card | run, the card's id, class and label | flooded by its host |
+| `0xcc` card | run, the card's id, class and label | to the root, by its host |
 
 ## Play
 
 | Message | Contains | Sent |
 | --- | --- | --- |
 | `0xc0` state | run, sender, the environment's values, the sender's neighborhood values | to neighbors, as often as the game says and when a value changes |
-| `0xc1` events | run, id, number of the first, then each with its length | flooded to the root |
+| `0xc1` events | run, id, number of the first, then each with its length | to the root |
 | `0xc2` acknowledgement | run, then each device's id and its last event that the root has | flooded by the root |
 | `0xc5` offer | run, sender, kind of transaction, to whom, its number, when it ends, data | to neighbors |
 | `0xc6` answer | run, sender, and for each offer: yes, no or finished | to neighbors |
