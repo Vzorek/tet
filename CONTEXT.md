@@ -65,7 +65,12 @@ _Avoid_: item
 
 **Network**:
 An abstract mesh network of _devices_, not necessarily built on a single network
-technology.
+technology. Games rely on two properties of it:
+
+- **Near on the network means near in the world**: devices that hear each other
+  directly are close together.
+- **Its reach is in metres**: one _hop_ spans metres, not kilometres, as it is what a
+  _neighborhood_ is measured by.
 
 **Resident**:
 A _device_ with its own radio: it can reach other residents, and the _root_, itself.
@@ -209,16 +214,20 @@ What the _game_'s _root_ pushes into the _timeline_ for every _device_ to react 
 its arguments. A full _timeline_ refuses it and the _game_ goes on.
 _Avoid_: notification, notice
 
+**Timeline event request**:
+A _device_ asking a _partial root_ for a _timeline event_. The root decides by the rules
+of the _game_ whether it happens. "Request" for short.
+_Avoid_: notification request
+
 **Root**:
 The one _device_ of a _run_ that referees it: it controls the run and keeps what the
 _game_ must agree on. It implements an implicit root _device class_. _Partial root_ and
 _full root_ are its two kinds.
 
 **Partial root**:
-A _root_ that answers _devices_' requests; devices act alone and send it requests. It
+A _root_ that answers _timeline event requests_; devices otherwise act alone. It
 keeps only its own _device state_, which it publishes, and the _environmental state_ every
 device joins, and no view of other devices.
-Only a game with a partial root has requests.
 Say "a game with a partial root".
 _Avoid_: mini root, mini game
 
@@ -226,7 +235,7 @@ _Avoid_: mini root, mini game
 A _root_ that archives and orders every _device_'s history, keeps an _actual view_ of
 each device's state and publishes their global fields from it. Each device is the only
 writer of its own state. It also checks the _game invariants_ and sends the
-_organizer_'s _corrections_. A game with a full root has no requests
+_organizer_'s _corrections_. A game with a full root has no _timeline event requests_
 ([full root](docs/full-root.md)).
 Say "a game with a full root".
 _Avoid_: full game
