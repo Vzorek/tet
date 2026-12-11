@@ -245,10 +245,16 @@ A _full root_'s copy of one _device_'s state as the device holds it, rebuilt fro
 device's records in its order. It is what the root publishes.
 
 **Correction**:
-The _organizer_'s change to one _device_'s state, sent by a _full root_: the only way
-anything but the device's own events changes its state. It is sent and applied only while
-the _run_ is paused ([full root](docs/full-root.md#corrections)).
-_Avoid_: reconciliation (for this)
+A change to a _device_'s own state that does not come from the device's own events. Only
+a _full root_ sends corrections. The _designer_ chooses between two kinds of game:
+
+- **Paused corrections only**: the _organizer_ makes every correction, and it is sent and
+  applied only while the _run_ is paused ([full root](docs/full-root.md#corrections)). The
+  default: `"never"` in the code.
+- **Live corrections**: the _root_ itself also makes them, at any time: it takes back an
+  event that turns out not to have been possible. `"always"` in the code.
+
+_Avoid_: reconciliation; "always" and "never" in prose
 
 **Game invariant**:
 A named condition on _device state_ the _designer_ declares, checked by the _root_; a
