@@ -12,9 +12,9 @@ Everybody in reach hears the same frame, and nobody confirms it. A neighbor that
 
 ## Flooded
 
-Each device passes the message on with a TTL one less, until it comes with 0. A device that hears it again ignores it.
+The TTL says how many hops a message may still go. Each device that passes it on sends it with one less, and one that gets it with 1 keeps it. A device that hears it again ignores it.
 
-![Devices A to E are in a row. A sends with TTL 2. It comes to B with 2, which passes it on with 1; to C with 1, which passes it on with 0; to D with 0, where it stops. E hears nothing.](diagrams/flood.svg)
+![A sends with TTL 2. B passes it on with TTL 1. C keeps it. D hears nothing.](diagrams/flood.svg)
 
 ## Reliably
 
