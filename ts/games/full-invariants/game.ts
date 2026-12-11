@@ -1,6 +1,4 @@
-import {
-  definePackage, deviceClass, local, global, invariant, total, exactlyOne, conserved,
-} from "../authoring.js";
+import { definePackage, deviceClass, invariant, total, exactlyOne, conserved, number } from "../authoring.js";
 
 // Game invariants under a full root (docs/rules.md), for
 // full_final_schwi_tests: a player's ectoplasm is local and its score global; one token goes round, taken and dropped,
@@ -10,26 +8,30 @@ import {
 // four other fields a player has eight, for the check at scale (`invariants_at_scale`).
 export const house = deviceClass({
   name: "house", singleton: true,
-  state: { lights: global.number({ min: 0, max: 1 }, 1) },
+  state: { global: { lights: number({ min: 0, max: 1 }, 1) } },
 });
 
 export const player = deviceClass({
   name: "player",
   state: {
-    ecto: local.number({ min: 0, max: 100 }, 0),
-    token: local.number({ min: 0, max: 1 }, 0),
-    score: global.number({ min: 0, max: 1000 }, 0),
-    gems: local.number({ min: 0, max: 9 }, 2),
-    keys: local.number({ min: 0, max: 9 }, 0),
-    lives: local.number({ min: 0, max: 9 }, 3),
-    rank: global.number({ min: 0, max: 9 }, 0),
-    team: local.number({ min: 0, max: 9 }, 1),
+    local: {
+      ecto: number({ min: 0, max: 100 }, 0),
+      token: number({ min: 0, max: 1 }, 0),
+      gems: number({ min: 0, max: 9 }, 2),
+      keys: number({ min: 0, max: 9 }, 0),
+      lives: number({ min: 0, max: 9 }, 3),
+      team: number({ min: 0, max: 9 }, 1),
+    },
+    global: {
+      score: number({ min: 0, max: 1000 }, 0),
+      rank: number({ min: 0, max: 9 }, 0),
+    },
   },
 });
 
-player.on("bust", [player.state.ecto.add(1), player.state.score.add(1)]).precondition(player.state.ecto.atMost(99));
-player.on("take", player.state.token.set(1)).precondition(player.state.token.atMost(0));
-player.on("drop", player.state.token.set(0)).precondition(player.state.token.atLeast(1));
+player.on("bust", [player.state.local.ecto.add(1), player.state.global.score.add(1)]).precondition(player.state.local.ecto.atMost(99));
+player.on("take", player.state.local.token.set(1)).precondition(player.state.local.token.atMost(0));
+player.on("drop", player.state.local.token.set(0)).precondition(player.state.local.token.atLeast(1));
 player.invariant("ectoplasm at most 3", state => state.ecto <= 3);
 
 export default definePackage({
@@ -39,9 +41,9 @@ export default definePackage({
   classes: [house, player],
   adapters: { player: { generic: "./player-generic.ts" } },
   invariants: [
-    invariant("one token", exactlyOne(player.state.token)),
-    invariant("score in play", total(player.state.score).atMost(4)),
-    invariant("gems conserved", conserved(player.state.gems)),
+    invariant("one token", exactlyOne(player.state.local.token)),
+    invariant("score in play", total(player.state.global.score).atMost(4)),
+    invariant("gems conserved", conserved(player.state.local.gems)),
     invariant("score follows ectoplasm", game => game.player.every(({ state }) => state.score <= state.ecto)),
   ],
 });

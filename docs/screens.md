@@ -82,10 +82,10 @@ export const base = deviceClass({ name: "base", singleton: true });
 export const pack = deviceClass({
   name: "pack",
   physical: { trigger: physical.Flag() },
-  state: { power: local.number({ min: 0, max: 100 }, 100), parts: local.number({ min: 0, max: 20 }, 0) },
+  state: { local: { power: number({ min: 0, max: 100 }, 100), parts: number({ min: 0, max: 20 }, 0) } },
 });
 
-pack.every(seconds(1), pack.state.power.subtract(1)).precondition(pack.physical.trigger.atLeast(1));
+pack.every(seconds(1), pack.state.local.power.subtract(1)).precondition(pack.physical.trigger.atLeast(1));
 ```
 
 Then fill it in the device adapter:

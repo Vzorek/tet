@@ -25,9 +25,9 @@ async function scratch<T>(source: string, body: (project: string, dir: string) =
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
-const header = `import { deviceClass, setup, local, event, all, sequence, guards, seconds, definePackage } from AUTHORING;
-const player = deviceClass({ name: "player", state: { rings: local.number({ min: 0, max: 9 }, 0) } });
-const ring = player.state.rings.add(1);
+const header = `import { deviceClass, setup, event, all, sequence, guards, seconds, definePackage, GCounter, number } from AUTHORING;
+const player = deviceClass({ name: "player", state: { local: { rings: number({ min: 0, max: 9 }, 0) } } });
+const ring = player.state.local.rings.add(1);
 `;
 const footer = `export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });\n`;
 
@@ -130,22 +130,22 @@ test("the scalar model: a due guard is unstable, a schedule overflows past u32, 
 
 test("timers are checked at build time", async () => {
   assert.equal(await buildErrors(`const alarm = player.timer("ring");
-player.on("arm", alarm.start(seconds(5))).precondition(player.state.rings.atLeast(0), ring);
-player.on(alarm, ring).precondition(player.state.rings.atLeast(0), ring);
+player.on("arm", alarm.start(seconds(5))).precondition(player.state.local.rings.atLeast(0), ring);
+player.on(alarm, ring).precondition(player.state.local.rings.atLeast(0), ring);
 `), "");
   assert.match(await buildErrors(`player.on(player.timer("ring"), ring);\n`),
     /Nothing starts the timer "ring": no event or reaction has ring\.start\(ms\)/);
   // One whose rule branches, and one that is only cancelled.
-  assert.match(await buildErrors(`player.on(player.timer("ring"), guards().when(player.state.rings.atLeast(1), ring).else(ring));\n`),
+  assert.match(await buildErrors(`player.on(player.timer("ring"), guards().when(player.state.local.rings.atLeast(1), ring).else(ring));\n`),
     /Nothing starts the timer "ring"/);
   assert.match(await buildErrors(`const alarm = player.timer("ring");
 player.on("off", alarm.cancel());
 player.on(alarm, ring);\n`), /Nothing starts the timer "ring"/);
   assert.match(await buildErrors(`player.on("arm", [ring, player.timer("ring").start(seconds(5))]);\n`),
     /Nothing uses the timer "ring": say what it does/);
-  await scratch(`${header}const other = deviceClass({ name: "other", state: { n: local.number({ min: 0, max: 9 }, 0) } });
+  await scratch(`${header}const other = deviceClass({ name: "other", state: { local: { n: number({ min: 0, max: 9 }, 0) } } });
 const alarm = other.timer("ring");
-other.on(alarm, other.state.n.set(1));
+other.on(alarm, other.state.local.n.set(1));
 other.on("own", alarm.start(seconds(5)));
 player.on("arm", [ring, alarm.start(seconds(5))]);
 ${footer.replace("[player]", "[other, player]")}`, async (project, dir) => assert.match(
@@ -159,11 +159,11 @@ player.on(alarm, ring);
   const timed = (min: number, delay: string) => `const timer = deviceClass({
   name: "timer",
   params: { wait: setup.number({ min: ${min}, max: 60000 }) },
-  state: { rings: local.number({ min: 0, max: 9 }, 0) },
+  state: { local: { rings: number({ min: 0, max: 9 }, 0) } },
 });
 const ring = timer.timer("ring");
-timer.on("arm", ring.start(${delay})).precondition(timer.state.rings.atLeast(0));
-timer.on(ring, timer.state.rings.add(1));
+timer.on("arm", ring.start(${delay})).precondition(timer.state.local.rings.atLeast(0));
+timer.on(ring, timer.state.local.rings.add(1));
 export default definePackage({ root: "full", classes: [timer] });
 `;
   await scratch(`${imports}${timed(1000, "timer.params.wait")}`, async (project, dir) => {
@@ -173,15 +173,15 @@ export default definePackage({ root: "full", classes: [timer] });
     assert.match(logic, /n\.set\(2, n\.eventTime\(\)\); n\.add\(2, n\.read\(0\)\);/);
   });
   for (const [min, delay, error] of [[999, "timer.params.wait", /at least 1000 ms: declare the param's min so/],
-    [1000, "timer.state.rings", /A timer's delay is a literal or a param of this class/]] as const) {
+    [1000, "timer.state.local.rings", /A timer's delay is a literal or a param of this class/]] as const) {
     await scratch(`${imports}${timed(min, delay)}`, async (project, dir) => {
       assert.match(errors((await buildGame(project, join(dir, "out"))).diagnostics).join("\n"), error);
     });
   }
   // A self-scheduling event and a cancel build.
   await scratch(`${header}const tick = player.timer("tick");
-player.on(tick, sequence(ring, tick.start(seconds(1)))).precondition(player.state.rings.atLeast(0), ring);
-player.on("stop", tick.cancel()).precondition(player.state.rings.atLeast(0), ring);
+player.on(tick, sequence(ring, tick.start(seconds(1)))).precondition(player.state.local.rings.atLeast(0), ring);
+player.on("stop", tick.cancel()).precondition(player.state.local.rings.atLeast(0), ring);
 ${footer}`, async (project, dir) => {
     const runtime = await buildGame(project, join(dir, "runtime"));
     assert.deepEqual(errors(runtime.diagnostics), []);
@@ -198,11 +198,11 @@ test("a pausable package records each event's creation time, refuses stable even
   assert.match(deviceLimitProblems(game, true)[0].message, /full takes 97 B as a payload; a device accepts at most 96 B/);
 
   // The counter is global, so the game has a full root.
-  const counted = `import { deviceClass, local, global, definePackage } from AUTHORING;
-const player = deviceClass({ name: "player", state: { n: global.number({ min: 0, max: 9 }, 0), seen: local.GCounter() } });
-player.on("add", player.state.n.add(1)).precondition(player.state.n.atLeast(0));
+  const counted = `import { deviceClass, definePackage, GCounter, number } from AUTHORING;
+const player = deviceClass({ name: "player", state: { local: { seen: GCounter() }, global: { n: number({ min: 0, max: 9 }, 0) } } });
+player.on("add", player.state.global.n.add(1)).precondition(player.state.global.n.atLeast(0));
 `;
-  const stable = `${counted}player.on("see", player.state.seen.add(1));
+  const stable = `${counted}player.on("see", player.state.local.seen.add(1));
 `;
   // magic, u16 name length, name, u32 revision, then the pause byte.
   const pauseByte = (bytes: Buffer) => bytes[1 + 2 + bytes.readUInt16LE(1) + 4];

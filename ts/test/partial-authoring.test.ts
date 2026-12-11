@@ -15,8 +15,7 @@ import { formatDiagnostic, loadProject } from "../analysis/project.js";
 // See docs/rules.md: the authoring API, partial/full derivation, the scope rule and the one-frame
 // size check.
 const authoring = fileURLToPath(new URL("../../games/authoring.d.ts", import.meta.url));
-const imports = `import { definePackage, deviceClass, local, neighborhood, global, environment, event, observe, setup,
-  all, sequence } from ${JSON.stringify(fileURLToPath(new URL("../../games/authoring.js", import.meta.url)))};\n`;
+const imports = `import { definePackage, deviceClass, event, observe, setup, all, sequence, Flag, GCounter, KeyedCounter, Max, number } from ${JSON.stringify(fileURLToPath(new URL("../../games/authoring.js", import.meta.url)))};\n`;
 
 async function scratch<T>(source: string, body: (project: string, dir: string) => Promise<T>): Promise<T> {
   const dir = await mkdtemp(join(tmpdir(), "tet-partial-authoring-"));
@@ -57,7 +56,8 @@ async function model(source: string): Promise<GameModel[]> {
 
 const errors = (found: readonly Found[]) => found.filter(item => item.category === ts.DiagnosticCategory.Error);
 const player = `const player = deviceClass({ name: "player", state: {
-  health: local.number({ min: 0, max: 100 }, 100), lit: neighborhood.number({ min: 0, max: 1 }, 0),
+  local: { health: number({ min: 0, max: 100 }, 100) },
+  neighborhood: { lit: number({ min: 0, max: 1 }, 0) },
 } });
 `;
 
@@ -66,29 +66,29 @@ const flagRace = `const teams = { values: { red: 0, blue: 1 } } as const;
 export const referee = deviceClass({
   name: "referee", singleton: true,
   state: {
-    open: local.number({ min: 0, max: 1 }, 1),
-    points: environment.KeyedCounter("team", teams),
+    local: { open: number({ min: 0, max: 1 }, 1) },
+    environment: { points: KeyedCounter("team", teams) },
   },
 });
 export const won = referee.timelineEvent("won", { team: event.u32(0, 1) }, { once: true });
 export const claim = referee.request("claim", { team: event.u32(0, 1) });
-referee.on(claim, sequence(referee.state.open.set(0), won.send({ team: claim.data.team })))
-  .precondition(all(referee.state.open.atLeast(1), referee.state.points.at(claim.data.team).atLeast(10)));
+referee.on(claim, sequence(referee.state.local.open.set(0), won.send({ team: claim.data.team })))
+  .precondition(all(referee.state.local.open.atLeast(1), referee.state.environment.points.at(claim.data.team).atLeast(10)));
 export const player = deviceClass({
   name: "player",
   params: { team: setup.number({ min: 0, max: 1 }, teams) },
   state: {
-    carrying: neighborhood.number({ min: 0, max: 1 }, 0),
-    finished: local.number({ min: 0, max: 1 }, 0),
+    local: { finished: number({ min: 0, max: 1 }, 0) },
+    neighborhood: { carrying: number({ min: 0, max: 1 }, 0) },
   },
 });
-player.on("pick", player.state.carrying.set(1));
-const near = player.input("score", { lit: player.far.sum(player.state.carrying) });
-player.on(near, referee.state.points.add(player.params.team, 1))
-  .precondition(all(near.lit.atLeast(1), player.state.finished.atMost(0)));
+player.on("pick", player.state.neighborhood.carrying.set(1));
+const near = player.input("score", { lit: player.far.sum(player.state.neighborhood.carrying) });
+player.on(near, referee.state.environment.points.add(player.params.team, 1))
+  .precondition(all(near.lit.atLeast(1), player.state.local.finished.atMost(0)));
 player.on("claim", claim.send({ team: player.params.team }))
-  .precondition(referee.state.points.at(player.params.team).atLeast(10));
-player.on(won, player.state.finished.set(1));
+  .precondition(referee.state.environment.points.at(player.params.team).atLeast(10));
+player.on(won, player.state.local.finished.set(1));
 `;
 
 test("the spec's example reads as a game with a partial root with a root class, a request, a timeline event and a reaction", async () => {
@@ -129,12 +129,12 @@ test("the spec's example reads as a game with a partial root with a root class, 
 });
 
 test("a recorded read lowers to one payload word after the inputs; an LVar threshold to none", async () => {
-  const games = await model(`const root = deviceClass({ name: "root", singleton: true, state: { alarms: environment.GCounter(),
-  best: environment.Max({ min: 0, max: 300 }) } });
-${player}const seen = player.input("watch", { alarms: observe.environment(root.state.alarms), amount: event.u32(1, 5),
-  loudest: player.far.max(player.state.lit) });
-player.on(seen, player.state.health.set(seen.amount))
-  .precondition(all(seen.loudest.atLeast(1), root.state.best.atLeast(200)));
+  const games = await model(`const root = deviceClass({ name: "root", singleton: true, state: { environment: { alarms: GCounter(),
+  best: Max({ min: 0, max: 300 }) } } });
+${player}const seen = player.input("watch", { alarms: observe.environment(root.state.environment.alarms), amount: event.u32(1, 5),
+  loudest: player.far.max(player.state.neighborhood.lit) });
+player.on(seen, player.state.local.health.set(seen.amount))
+  .precondition(all(seen.loudest.atLeast(1), root.state.environment.best.atLeast(200)));
 export default definePackage({ classes: [root, player] });
 `);
   const game = games.find(item => item.classInfo?.name === "player")!;
@@ -151,8 +151,8 @@ export default definePackage({ classes: [root, player] });
 });
 
 test("without root the build derives the kind and says which, naming the first full-root construct", async () => {
-  const partial = await build(`${player}player.on("hit", player.state.health.subtract(1))
-    .precondition(player.state.health.atLeast(1));
+  const partial = await build(`${player}player.on("hit", player.state.local.health.subtract(1))
+    .precondition(player.state.local.health.atLeast(1));
 export default definePackage({ classes: [player] });\n`);
   const [info] = partial.found.filter(item => item.code === 1010);
   assert.equal(info.category, ts.DiagnosticCategory.Message);
@@ -160,29 +160,29 @@ export default definePackage({ classes: [player] });\n`);
   assert.deepEqual(errors(partial.found), []);
   assert.match(partial.formatted, /message GAME1010: This package is a game with a partial root/);
 
-  const full = await build(`const other = deviceClass({ name: "other", state: { score: global.number(0) } });
-${player}player.on("hit", player.state.health.subtract(1))
-  .precondition(player.state.health.atLeast(1), player.state.health.subtract(1));
+  const full = await build(`const other = deviceClass({ name: "other", state: { global: { score: number(0) } } });
+${player}player.on("hit", player.state.local.health.subtract(1))
+  .precondition(player.state.local.health.atLeast(1), player.state.local.health.subtract(1));
 export default definePackage({ remoteReconciliation: "always", classes: [other, player] });\n`);
   const [derived] = full.found.filter(item => item.code === 1010);
   assert.match(derived.text, /a game with a full root: it has global field "score"/);
-  assert.equal(derived.at, "global.number(0)");
+  assert.equal(derived.at, "number(0)");
   assert.deepEqual(errors(full.found), []);
 
   // Partial-root-only constructs in a game derived to need a full root are errors, naming what made it full.
-  const mixed = await build(`${player}player.on("hit", player.state.health.subtract(1))
-    .precondition(player.state.health.atLeast(1), player.state.health.subtract(1));
-player.on("heal", player.state.health.add(1));
+  const mixed = await build(`${player}player.on("hit", player.state.local.health.subtract(1))
+    .precondition(player.state.local.health.atLeast(1), player.state.local.health.subtract(1));
+player.on("heal", player.state.local.health.add(1));
 export default definePackage({ remoteReconciliation: "always", classes: [player] });\n`);
   assert.deepEqual(errors(mixed.found).map(item => [item.at, item.text]), [[
-    'player.on("heal", player.state.health.add(1))',
+    'player.on("heal", player.state.local.health.add(1))',
     'Event "heal" without a merge action needs remoteReconciliation: "never" or a game with a partial root: under remoteReconciliation: "always" the root replays whole events, and a refused one needs a merge action.',
   ]]);
 
   // Declared roots print no derivation.
   for (const root of ["partial", "full"]) {
-    const declared = await build(`${player}player.on("hit", player.state.health.subtract(1))
-      .precondition(player.state.health.atLeast(1), player.state.health.subtract(1));
+    const declared = await build(`${player}player.on("hit", player.state.local.health.subtract(1))
+      .precondition(player.state.local.health.atLeast(1), player.state.local.health.subtract(1));
 export default definePackage({ root: "${root}"${root === "full" ? ', remoteReconciliation: "always"' : ""}, classes: [player] });\n`);
     assert.equal(declared.found.filter(item => item.code === 1010).length, 0, root);
   }
@@ -190,16 +190,16 @@ export default definePackage({ root: "${root}"${root === "full" ? ', remoteRecon
 
 test("root: \"partial\" refuses each full-root construct at the construct (GAME1011)", async () => {
   const refusals: [string, string, string][] = [
-    ["global field", `const other = deviceClass({ name: "other", state: { score: global.number(0) } });
-export default definePackage({ root: "partial", classes: [other] });`, "global.number(0)"],
-    ["merge action", `${player}player.on("hit", player.state.health.subtract(1))
-      .precondition(player.state.health.atLeast(1), player.state.health.subtractClamped(1));
-export default definePackage({ root: "partial", classes: [player] });`, "player.state.health.subtractClamped(1)"],
+    ["global field", `const other = deviceClass({ name: "other", state: { global: { score: number(0) } } });
+export default definePackage({ root: "partial", classes: [other] });`, "number(0)"],
+    ["merge action", `${player}player.on("hit", player.state.local.health.subtract(1))
+      .precondition(player.state.local.health.atLeast(1), player.state.local.health.subtractClamped(1));
+export default definePackage({ root: "partial", classes: [player] });`, "player.state.local.health.subtractClamped(1)"],
     ["allowPause", `${player}export default definePackage({ root: "partial", allowPause: true, pausedEvents: "discard", classes: [player] });`, "true"],
     ["pausedEvents", `${player}export default definePackage({ root: "partial", allowPause: true, pausedEvents: "discard", classes: [player] });`, '"discard"'],
-    ["root neighborhood field", `const root = deviceClass({ name: "root", singleton: true, state: { open: local.number(1), here: neighborhood.number(0) } });
+    ["root neighborhood field", `const root = deviceClass({ name: "root", singleton: true, state: { local: { open: number(1) }, neighborhood: { here: number(0) } } });
 export const done = root.timelineEvent("done", {});
-${player}export default definePackage({ root: "partial", classes: [root, player] });`, "neighborhood.number(0)"],
+${player}export default definePackage({ root: "partial", classes: [root, player] });`, "number(0)"],
   ];
   for (const [label, source, at] of refusals) {
     const out = await build(source + "\n");
@@ -213,13 +213,13 @@ ${player}export default definePackage({ root: "partial", classes: [root, player]
 });
 
 test("reads and writes of another class's fields are refused in any game (GAME1011)", async () => {
-  const other = `const other = deviceClass({ name: "other", state: { score: local.number({ min: 0, max: 9 }, 0) } });\n`;
+  const other = `const other = deviceClass({ name: "other", state: { local: { score: number({ min: 0, max: 9 }, 0) } } });\n`;
   for (const [source, at, text] of [
-    [`player.on("peek", player.state.health.set(1)).precondition(other.state.score.atLeast(1));`,
-      "other.state.score.atLeast(1)", /reads another class's fields only through its neighbors, observe or an LVar threshold/],
-    [`player.on("poke", other.state.score.set(1));`, "other.state.score.set(1)",
+    [`player.on("peek", player.state.local.health.set(1)).precondition(other.state.local.score.atLeast(1));`,
+      "other.state.local.score.atLeast(1)", /reads another class's fields only through its neighbors, observe or an LVar threshold/],
+    [`player.on("poke", other.state.local.score.set(1));`, "other.state.local.score.set(1)",
       /changes another class's fields only by contributing to an LVar or sending a request/],
-    [`player.on("copy", player.state.health.set(other.state.score));`, "other.state.score",
+    [`player.on("copy", player.state.local.health.set(other.state.local.score));`, "other.state.local.score",
       /reads another class's fields/],
   ] as const) {
     for (const root of ["partial", "full"]) {
@@ -234,58 +234,62 @@ test("reads and writes of another class's fields are refused in any game (GAME10
 
 test("atMost and LVar thresholds stay where one writer or growth makes them last", async () => {
   // atMost: a device's own field, in games with a partial or a full root alike; a game with a full root runs it since step 8.
-  const full = await build(`${player}player.on("low", player.state.health.add(1))
-    .precondition(player.state.health.atMost(5), player.state.health.add(1));
+  const full = await build(`${player}player.on("low", player.state.local.health.add(1))
+    .precondition(player.state.local.health.atMost(5), player.state.local.health.add(1));
 export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });\n`);
   assert.deepEqual(errors(full.found).map(item => item.text), []);
   // An LVar threshold in a device event of a game with a full root stays partial-root only.
-  const threshold = await build(`const root = deviceClass({ name: "root", singleton: true, state: { alarms: environment.GCounter() } });
-${player}player.on("alarmed", player.state.health.set(1))
-  .precondition(root.state.alarms.atLeast(3), player.state.health.set(1));
+  const threshold = await build(`const root = deviceClass({ name: "root", singleton: true, state: { environment: { alarms: GCounter() } } });
+${player}player.on("alarmed", player.state.local.health.set(1))
+  .precondition(root.state.environment.alarms.atLeast(3), player.state.local.health.set(1));
 export default definePackage({ root: "full", remoteReconciliation: "always", classes: [root, player] });\n`);
   assert.match(errors(threshold.found).map(item => item.text).join("\n"),
     /An LVar threshold guard needs a game with a partial root or remoteReconciliation: "never"; this package declares root: "full" and remoteReconciliation: "always"/);
   // An LVar read stays the partial root's: no game with a full root runs one yet.
-  const read = await build(`const root = deviceClass({ name: "root", singleton: true, state: { alarms: environment.GCounter() } });
-${player}const seen = player.input("watch", { alarms: observe.environment(root.state.alarms) });
-player.on(seen, player.state.health.set(seen.alarms)).precondition(player.state.health.atLeast(0));
+  const read = await build(`const root = deviceClass({ name: "root", singleton: true, state: { environment: { alarms: GCounter() } } });
+${player}const seen = player.input("watch", { alarms: observe.environment(root.state.environment.alarms) });
+player.on(seen, player.state.local.health.set(seen.alarms)).precondition(player.state.local.health.atLeast(0));
 export default definePackage({ root: "full", classes: [root, player] });\n`);
   assert.match(errors(read.found).map(item => item.text).join("\n"), /Observe.environment needs a game with a partial root/);
   // LVar reads are atLeast only: the type has no atMost.
-  const upper = await build(`const root = deviceClass({ name: "root", singleton: true, state: { alarms: environment.GCounter() } });
-${player}player.on("calm", player.state.health.set(1)).precondition(root.state.alarms.atMost(3));
+  const upper = await build(`const root = deviceClass({ name: "root", singleton: true, state: { environment: { alarms: GCounter() } } });
+${player}player.on("calm", player.state.local.health.set(1)).precondition(root.state.environment.alarms.atMost(3));
 export default definePackage({ classes: [root, player] });\n`);
   assert.match(errors(upper.found).map(item => item.text).join("\n"), /Property 'atMost' does not exist/);
   // A KeyedCounter slot on a device is a literal or the param of its key.
   const slot = await build(`const teams = { values: { red: 0, blue: 1 } } as const;
-const root = deviceClass({ name: "root", singleton: true, state: { points: environment.KeyedCounter("team", teams) } });
+const root = deviceClass({ name: "root", singleton: true, state: { environment: { points: KeyedCounter("team", teams) } } });
 const player = deviceClass({
   name: "player",
   params: { team: setup.number({ min: 0, max: 1 }, teams) },
-  state: { health: local.number({ min: 0, max: 1 }, 0) },
+  state: { local: { health: number({ min: 0, max: 1 }, 0) } },
 });
-player.on("score", root.state.points.add(player.state.health, 1));
+player.on("score", root.state.environment.points.add(player.state.local.health, 1));
 export default definePackage({ classes: [root, player] });\n`);
   assert.match(errors(slot.found).map(item => item.text).join("\n"),
     /A slot of KeyedCounter "points" is a literal from 0 through 1 or a setup param named "team"\./);
 });
 
 test("the observe API is typed by scope", async () => {
-  const header = `const root = deviceClass({ name: "root", singleton: true, state: { alarms: environment.GCounter() } });
+  const header = `const root = deviceClass({ name: "root", singleton: true, state: { environment: { alarms: GCounter() } } });
 const p = deviceClass({ name: "p", state: {
-  beacon: neighborhood.number({ min: 2, max: 9 }, 2), lit: neighborhood.Flag(), mine: local.number({ min: 0, max: 100 }, 0),
+  local: { mine: number({ min: 0, max: 100 }, 0) },
+  neighborhood: {
+    beacon: number({ min: 2, max: 9 }, 2),
+    lit: Flag(),
+  },
 } });
 `;
-  const good = await build(`${header}const seen = p.input("watch", { loudest: p.far.max(p.state.beacon),
-  lit: p.far.sum(p.state.lit), alarms: observe.environment(root.state.alarms) });
-p.on(seen, p.state.mine.add(seen.lit)).precondition(seen.alarms.atLeast(seen.loudest));
+  const good = await build(`${header}const seen = p.input("watch", { loudest: p.far.max(p.state.neighborhood.beacon),
+  lit: p.far.sum(p.state.neighborhood.lit), alarms: observe.environment(root.state.environment.alarms) });
+p.on(seen, p.state.local.mine.add(seen.lit)).precondition(seen.alarms.atLeast(seen.loudest));
 export default definePackage({ classes: [root, p] });\n`);
   // It reads, and a partial-root package with it builds for the partial-root runtime (package ABI 2).
   assert.deepEqual(errors(good.found).map(item => item.text), []);
-  for (const wrong of ["p.far.sum(p.state.mine)", "observe.environment(p.state.lit)",
-    "p.far.max(root.state.alarms)"]) {
+  for (const wrong of ["p.far.sum(p.state.local.mine)", "observe.environment(p.state.neighborhood.lit)",
+    "p.far.max(root.state.environment.alarms)"]) {
     const out = await build(`${header}const seen = p.input("watch", { x: ${wrong} });
-p.on(seen, p.state.mine.add(1)).precondition(seen.x.atLeast(1));
+p.on(seen, p.state.local.mine.add(1)).precondition(seen.x.atLeast(1));
 export default definePackage({ classes: [root, p] });\n`);
     assert.match(errors(out.found).map(item => item.text).join("\n"), /not assignable/, wrong);
   }
@@ -296,22 +300,22 @@ test("frame sizes are checked from declared ranges, with exact bytes (GAME1013)"
     [1, 1, 2, 2, 3, 3, 4, 4, 5, 5]);
   // A class's beacon: an index byte and a worst-case value per neighborhood field. A class has at most 32 scalar
   // fields, 19 + 32 × 6 = 211 bytes, so a beacon always fits the datagram.
-  const fields = Array.from({ length: 32 }, (_, i) => `n${i}: neighborhood.number(0)`).join(", ");
-  const beacon = await build(`const crowd = deviceClass({ name: "crowd", state: { ${fields} } });
+  const fields = Array.from({ length: 32 }, (_, i) => `n${i}: number(0)`).join(", ");
+  const beacon = await build(`const crowd = deviceClass({ name: "crowd", state: { neighborhood: { ${fields} } } });
 export default definePackage({ classes: [crowd] });\n`);
   assert.deepEqual(errors(beacon.found).map(item => item.text), []);
 
   // Request and timeline event data are event inputs, lists included, limited by the frame alone: at their widths 290
   // u32 values take 1,160 bytes, which fit.
-  const request = await build(`const root = deviceClass({ name: "root", singleton: true, state: { open: local.number(1) } });
+  const request = await build(`const root = deviceClass({ name: "root", singleton: true, state: { local: { open: number(1) } } });
 export const told = root.timelineEvent("told", { big: event.list(290, event.u32(0, 4294967295)) });
 export const ask = root.request("ask", { big: event.list(290, event.u32(0, 4294967295)) });
-root.on(ask, root.state.open.set(0));
+root.on(ask, root.state.local.open.set(0));
 ${player}export default definePackage({ classes: [root, player] });\n`);
   assert.deepEqual(errors(request.found).filter(item => item.code === 1013 || item.code === 1005), []);
   // Past 32 names, as long as the frame holds them.
   const names = Array.from({ length: 40 }, (_, i) => `d${i}: event.u32(0, 1)`).join(", ");
-  const many = await build(`const root = deviceClass({ name: "root", singleton: true, state: { open: local.number(1) } });
+  const many = await build(`const root = deviceClass({ name: "root", singleton: true, state: { local: { open: number(1) } } });
 export const told = root.timelineEvent("told", { ${names} });
 ${player}export default definePackage({ classes: [root, player] });\n`);
   assert.deepEqual(errors(many.found).filter(item => item.code !== 1003), []);
@@ -379,31 +383,31 @@ test("requests, timeline events and reactions are declared where the spec puts t
     [`${player}export const done = player.timelineEvent("done", {});`, /Declare requests and timeline events on the singleton/],
     // A request type exists only with its root rule: on the root class, with an action.
     [`${player}export const req = player.request("req", { n: event.u32(0, 3) });
-player.on(req, player.state.health.set(0));
+player.on(req, player.state.local.health.set(0));
 player.on("x", req.send({ n: 1 }));`, /Declare requests and timeline events on the singleton/],
-    [`const root = deviceClass({ name: "root", singleton: true, state: { open: local.number(1) } });
+    [`const root = deviceClass({ name: "root", singleton: true, state: { local: { open: number(1) } } });
 export const req = root.request("req", { n: event.u32(0, 3) });
 ${player}player.on("x", req.send({ n: 1 }));`, /Request "req" has no rule/],
-    [`const root = deviceClass({ name: "root", singleton: true, state: { open: local.number(1) } });
+    [`const root = deviceClass({ name: "root", singleton: true, state: { local: { open: number(1) } } });
 export const done = root.timelineEvent("done", {});
-${player}root.on("x", root.state.open.set(0)).precondition(root.state.open.atLeast(0), root.state.open.set(0));`,
+${player}root.on("x", root.state.local.open.set(0)).precondition(root.state.local.open.atLeast(0), root.state.local.open.set(0));`,
     /The merge of event "x" would never run/],
-    [`const root = deviceClass({ name: "root", singleton: true, state: { open: local.number(1) } });
+    [`const root = deviceClass({ name: "root", singleton: true, state: { local: { open: number(1) } } });
 export const done = root.timelineEvent("done", {});
 export const req = root.request("req", { n: event.u32(0, 3) });
-root.on(req, root.state.open.set(0));
+root.on(req, root.state.local.open.set(0));
 ${player}root.on("x", req.send({ n: 1 }));`, /Events and reactions of non-root classes send requests; the root class does not/],
-    [`const root = deviceClass({ name: "root", singleton: true, state: { open: local.number(1) } });
+    [`const root = deviceClass({ name: "root", singleton: true, state: { local: { open: number(1) } } });
 export const done = root.timelineEvent("done", { n: event.u32(0, 3) });
 ${player}export const req = root.request("req", { n: event.u32(0, 3) });
 root.on(req, sequence(done.send({ n: req.data.n }), done.send({ n: 1 })));`,
     /sends at most one timeline event per rule/],
-    [`const root = deviceClass({ name: "root", singleton: true, state: { open: local.number(1) } });
+    [`const root = deviceClass({ name: "root", singleton: true, state: { local: { open: number(1) } } });
 export const done = root.timelineEvent("done", {});
 ${player}player.on("x", done.send({}));`, /Only the root class's events and request rules send timeline events/],
-    [`const root = deviceClass({ name: "root", singleton: true, state: { open: local.number(1), alarms: environment.GCounter() } });
+    [`const root = deviceClass({ name: "root", singleton: true, state: { local: { open: number(1) }, environment: { alarms: GCounter() } } });
 export const done = root.timelineEvent("done", {});
-${player}player.on(done, player.state.health.set(1)).precondition(root.state.alarms.atLeast(1));`, /A reaction's guard cannot test an LVar/],
+${player}player.on(done, player.state.local.health.set(1)).precondition(root.state.environment.alarms.atLeast(1));`, /A reaction's guard cannot test an LVar/],
   ];
   for (const [source, message] of refused) {
     const out = await build(`${source}\nexport default definePackage({ classes: [${source.includes('"root"') ? "root, " : ""}player] });\n`);
@@ -415,15 +419,16 @@ test("the root class's own events are ordinary events that may push a timeline e
   for (const root of ["partial", "full"]) {
     const games = await model(`const teams = { values: { red: 0, blue: 1 } } as const;
 const referee = deviceClass({ name: "referee", singleton: true, state: {
-  open: local.number({ min: 0, max: 1 }, 1), points: environment.GCounter(),
+  local: { open: number({ min: 0, max: 1 }, 1) },
+  environment: { points: GCounter() },
 } });
 export const won = referee.timelineEvent("won", { team: event.u32(0, 1), board: event.list(2, event.u32(0, 9)) }, { once: true });
 const pressed = referee.input("award", { team: event.u32(0, 1) });
 referee.on(pressed,
-  sequence(referee.state.open.set(0), referee.state.points.add(1), won.send({ team: pressed.team, board: [1, pressed.team] })))
-  .precondition(all(referee.state.open.atMost(1), referee.state.points.atLeast(3)));
+  sequence(referee.state.local.open.set(0), referee.state.environment.points.add(1), won.send({ team: pressed.team, board: [1, pressed.team] })))
+  .precondition(all(referee.state.local.open.atMost(1), referee.state.environment.points.atLeast(3)));
 ${player}const seen = won.data;
-player.on(won, player.state.health.set(seen.board.at(1))).precondition(player.state.health.atLeast(seen.team));
+player.on(won, player.state.local.health.set(seen.board.at(1))).precondition(player.state.local.health.atLeast(seen.team));
 export default definePackage({ root: "${root}", classes: [referee, player] });
 `);
     const referee = games.find(item => item.classInfo?.name === "referee")!;
@@ -440,12 +445,12 @@ export default definePackage({ root: "${root}", classes: [referee, player] });
 });
 
 test("a reaction may schedule a later event from the game time recorded with the timeline event", async () => {
-  const games = await model(`const root = deviceClass({ name: "root", singleton: true, state: { open: local.number(1) } });
+  const games = await model(`const root = deviceClass({ name: "root", singleton: true, state: { local: { open: number(1) } } });
 export const done = root.timelineEvent("done", {});
 export const req = root.request("req", { n: event.u32(0, 3) });
-root.on(req, sequence(root.state.open.set(0), done.send({})));
+root.on(req, sequence(root.state.local.open.set(0), done.send({})));
 ${player}const later = player.timer("later");
-player.on(later, player.state.health.set(0));
+player.on(later, player.state.local.health.set(0));
 player.on(done, later.start(1000));
 export default definePackage({ classes: [root, player] });
 `);
@@ -481,11 +486,11 @@ test("the build reports the timeline's room and warns of overuse (GAME1015)", as
     "(8 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them."]]);
 
   // A timeline event every claim may push has no bound: a warning at it.
-  const root = `const root = deviceClass({ name: "root", singleton: true, state: { n: local.number({ min: 0, max: 1000 }, 0) } });
+  const root = `const root = deviceClass({ name: "root", singleton: true, state: { local: { n: number({ min: 0, max: 1000 }, 0) } } });
 `;
   const every = await build(`${root}export const scored = root.timelineEvent("scored", { v: event.u32(0, 4294967295) });
 export const req = root.request("req", { v: event.u32(0, 4294967295) });
-root.on(req, sequence(root.state.n.add(1), scored.send({ v: req.data.v })));
+root.on(req, sequence(root.state.local.n.add(1), scored.send({ v: req.data.v })));
 ${player}export default definePackage({ classes: [root, player] });\n`);
   const unbounded = timeline(every.found);
   assert.equal(unbounded.length, 2);
@@ -499,9 +504,9 @@ ${player}export default definePackage({ classes: [root, player] });\n`);
   const wide = await build(`${root}export const big = root.timelineEvent("big", { l: ${list(200)} }, { once: true });
 export const huge = root.timelineEvent("huge", { l: ${list(200)} }, { once: true });
 export const a = root.request("a", { l: ${list(200)} });
-root.on(a, sequence(root.state.n.set(1), big.send({ l: a.data.l }))).precondition(root.state.n.atMost(0));
+root.on(a, sequence(root.state.local.n.set(1), big.send({ l: a.data.l }))).precondition(root.state.local.n.atMost(0));
 export const b = root.request("b", { l: ${list(200)} });
-root.on(b, sequence(root.state.n.set(1), huge.send({ l: b.data.l }))).precondition(root.state.n.atMost(0));
+root.on(b, sequence(root.state.local.n.set(1), huge.send({ l: b.data.l }))).precondition(root.state.local.n.atMost(0));
 ${player}export default definePackage({ classes: [root, player] });\n`);
   assert.deepEqual(errors(wide.found).map(item => item.text), []);
   assert.deepEqual(timeline(wide.found), [

@@ -20,8 +20,8 @@ async function withProject(run: (build: (source: string, name: string) => Return
     }));
     await run(async (source, name) => {
       await writeFile(join(temp, "game.ts"), `
-        import { definePackage, deviceClass, event, random, local } from ${JSON.stringify(authoring)};
-        const player = deviceClass({ name: "player", state: { health: local.number(100) } });
+        import { definePackage, deviceClass, event, random, number } from ${JSON.stringify(authoring)};
+        const player = deviceClass({ name: "player", state: { local: { health: number(100) } } });
         ${source}
         export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });
       `);
@@ -36,8 +36,8 @@ test("an event's code and mark bytes and recorded values fit a device's payload 
   await withProject(async build => {
     const source = (count: number) => `
       const inputs = player.input("set", { values: event.list(${count}, event.u32(0, 4294967295)) });
-      const set = player.state.health.set(inputs.values.at(0));
-      player.on(inputs, set).precondition(player.state.health.atLeast(0), set);
+      const set = player.state.local.health.set(inputs.values.at(0));
+      player.on(inputs, set).precondition(player.state.local.health.atLeast(0), set);
     `;
     const atLimit = await build(source(23), "accepted");
     assert.equal(atLimit.files.length, 2, atLimit.diagnostics.map(diagnostic => formatDiagnostic(diagnostic)).join(""));

@@ -19,10 +19,14 @@ async function build(source: string) {
       strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true,
     }, include: ["game.ts"] }));
     await writeFile(join(dir, "game.ts"), `
-      import { definePackage, deviceClass, local, global, event, observe, all, seconds } from ${JSON.stringify(authoring)};
-      export const house = deviceClass({ name: "house", singleton: true, state: { lights: global.number({ min: 0, max: 1 }, 1) } });
+      import { definePackage, deviceClass, event, observe, all, seconds, number } from ${JSON.stringify(authoring)};
+      export const house = deviceClass({ name: "house", singleton: true, state: { global: { lights: number({ min: 0, max: 1 }, 1) } } });
       export const player = deviceClass({ name: "player", state: {
-        ecto: local.number({ min: 0, max: 100 }, 0), score: global.number(0), late: global.number(0),
+        local: { ecto: number({ min: 0, max: 100 }, 0) },
+        global: {
+          score: number(0),
+          late: number(0),
+        },
       } });
       ${source}
     `);
@@ -40,18 +44,18 @@ async function build(source: string) {
 // magic, u16 name length, name, u32 revision, then the pause byte.
 const pauseByte = (bytes: Buffer) => bytes[1 + 2 + bytes.readUInt16LE(1) + 4];
 
-const bust = `player.on("bust", sequence(player.state.ecto.add(1), player.state.score.add(1)))
-  .precondition(player.state.ecto.atMost(99), MERGE);`;
+const bust = `player.on("bust", sequence(player.state.local.ecto.add(1), player.state.global.score.add(1)))
+  .precondition(player.state.local.ecto.atMost(99), MERGE);`;
 
 test("under never, the default, an event without a test of a shared value takes no merge action", async () => {
-  const plain = await build(`player.on("plain", player.state.ecto.subtract(1))
-    .precondition(player.state.ecto.atLeast(1));
+  const plain = await build(`player.on("plain", player.state.local.ecto.subtract(1))
+    .precondition(player.state.local.ecto.atLeast(1));
     export default definePackage({ root: "full", classes: [house, player] });`);
   assert.equal(plain.errors, "");
   assert.equal(pauseByte(plain.bytes!), 0);
 
   const merged = await build(`import { sequence } from ${JSON.stringify(authoring)};
-    ${bust.replace("MERGE", "player.state.late.add(1)")}
+    ${bust.replace("MERGE", "player.state.global.late.add(1)")}
     export default definePackage({ root: "full", classes: [house, player] });`);
   assert.match(merged.errors, /GAME1003: The merge of event "bust" would never run: only tests of shared values are checked again later/);
   assert.equal(merged.bytes, undefined);
@@ -59,20 +63,20 @@ test("under never, the default, an event without a test of a shared value takes 
 
 test("always is the old rule: whole events, local merges, every guarded event needs a merge action", async () => {
   const always = await build(`import { sequence } from ${JSON.stringify(authoring)};
-    ${bust.replace("MERGE", "player.state.ecto.subtract(1)")}
+    ${bust.replace("MERGE", "player.state.local.ecto.subtract(1)")}
     export default definePackage({ root: "full", remoteReconciliation: "always", classes: [house, player] });`);
   assert.equal(always.errors, "");
   assert.equal(pauseByte(always.bytes!), 2 << 1);
 
-  const unmerged = await build(`player.on("plain", player.state.ecto.subtract(1))
-    .precondition(player.state.ecto.atLeast(1));
+  const unmerged = await build(`player.on("plain", player.state.local.ecto.subtract(1))
+    .precondition(player.state.local.ecto.atLeast(1));
     export default definePackage({ root: "full", remoteReconciliation: "always", classes: [house, player] });`);
   assert.match(unmerged.errors, /GAME1003: Event "plain" without a merge action needs remoteReconciliation: "never"/);
 });
 
 test("ticks under always need no merge action: a refused firing does nothing", async () => {
-  const ticks = await build(`player.every(seconds(1), player.state.ecto.subtract(1))
-    .precondition(player.state.ecto.atLeast(1));
+  const ticks = await build(`player.every(seconds(1), player.state.local.ecto.subtract(1))
+    .precondition(player.state.local.ecto.atLeast(1));
     export default definePackage({ root: "full", remoteReconciliation: "always", classes: [house, player] });`);
   assert.equal(ticks.errors, "");
   // The firing's apply branch, then an empty reconcile branch, whatever the generated layout.
@@ -81,8 +85,8 @@ test("ticks under always need no merge action: a refused firing does nothing", a
 
 test("encounters under always take no merge action: a refused one does nothing", async () => {
   const met = await build(`import { guards } from ${JSON.stringify(authoring)};
-    player.onEnter(player, self => guards().when(self.state.ecto.atMost(99), self.state.ecto.add(1)));
-    player.onLeave(player, self => self.state.ecto.add(1));
+    player.onEnter(player, self => guards().when(self.state.local.ecto.atMost(99), self.state.local.ecto.add(1)));
+    player.onLeave(player, self => self.state.local.ecto.add(1));
     export default definePackage({ root: "full", remoteReconciliation: "always", classes: [house, player] });`);
   assert.equal(met.errors, "");
   assert.ok(met.logic.replace(/\s+/g, "").includes("n.add(0,1);}else{}"));
@@ -101,8 +105,8 @@ test("duringPause is refused; a partial root takes only never", async () => {
 
 test("observe.global records a singleton's value and the owner's game time at publishing", async () => {
   const read = await build(`import { sequence } from ${JSON.stringify(authoring)};
-    const seen = player.input("bust", { lights: observe.global(house.state.lights) });
-    player.on(seen, sequence(player.state.ecto.add(1), player.state.score.add(1)))
+    const seen = player.input("bust", { lights: observe.global(house.state.global.lights) });
+    player.on(seen, sequence(player.state.local.ecto.add(1), player.state.global.score.add(1)))
       .precondition(all(seen.lights.atLeast(1), seen.lights.heardWithin(seconds(60))));
     export default definePackage({ root: "full", classes: [house, player] });`);
   assert.equal(read.errors, "");
@@ -110,13 +114,13 @@ test("observe.global records a singleton's value and the owner's game time at pu
   assert.match(read.logic, /api\.observe\(1, 1, 0, 1, 8, 65537, 0, 0\);\n\s*api\.observe\(1, 2, 0, 4294967295, 6, 0, 0, 1\);\n\s*api\.recordTime\(1\);/);
   assert.match(read.logic, /return n\.capture\(1, 0\) >= 1 && n\.eventTime\(\) <= n\.capture\(2, 0\) \+ 60000;/);
 
-  const own = await build(`const seen = player.input("look", { score: observe.global(player.state.score) });
-    player.on(seen, player.state.ecto.add(1)).precondition(seen.score.atLeast(1));
+  const own = await build(`const seen = player.input("look", { score: observe.global(player.state.global.score) });
+    player.on(seen, player.state.local.ecto.add(1)).precondition(seen.score.atLeast(1));
     export default definePackage({ root: "full", classes: [house, player] });`);
   assert.match(own.errors, /observe\.global reads a global field of the singleton class/);
 
-  const partial = await build(`const seen = player.input("look", { lights: observe.global(house.state.lights) });
-    player.on(seen, player.state.ecto.add(1)).precondition(seen.lights.atLeast(1));
+  const partial = await build(`const seen = player.input("look", { lights: observe.global(house.state.global.lights) });
+    player.on(seen, player.state.local.ecto.add(1)).precondition(seen.lights.atLeast(1));
     export default definePackage({ root: "partial", classes: [house, player] });`);
   assert.match(partial.errors, /GAME1011/);
 });

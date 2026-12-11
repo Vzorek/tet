@@ -145,16 +145,16 @@ export function exampleProject(): Project {
         null,
         2,
       ),
-      "game.ts": `import { definePackage, deviceClass, local } from "./authoring.js";
+      "game.ts": `import { definePackage, deviceClass, number } from "./authoring.js";
 
 // The organizer's device.
 export const base = deviceClass({ name: "base", singleton: true, state: {} });
 
 export const player = deviceClass({
   name: "player",
-  state: { discoveries: local.number({ min: 0, max: 100000 }, 0) },
+  state: { local: { discoveries: number({ min: 0, max: 100000 }, 0) } },
 });
-player.on("discover", player.state.discoveries.add(1)).precondition(player.state.discoveries.atMost(99999));
+player.on("discover", player.state.local.discoveries.add(1)).precondition(player.state.local.discoveries.atMost(99999));
 
 export default definePackage({
   root: "full",

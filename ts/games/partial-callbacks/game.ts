@@ -1,13 +1,13 @@
 import {
-  definePackage, deviceClass, literal, run, local, neighborhood, environment, event, all, seconds,
-  transaction, type CallbackOf, type CallbackApi,
+  definePackage, deviceClass, literal, run, event, all, seconds, transaction, type CallbackOf,
+  type CallbackApi, Flag, GCounter, device, number,
 } from "../authoring.js";
 
 // JS callbacks on the partial-root runtime, using their whole api (docs/screens.md); partial_js_tests'
 // callbacks runs them on the runtime's mQuickJS.
 export const base = deviceClass({
   name: "base", singleton: true,
-  state: { claims: local.number({ min: 0, max: 1000 }, 0), found: environment.Flag(), total: environment.GCounter() },
+  state: { local: { claims: number({ min: 0, max: 1000 }, 0) }, environment: { found: Flag(), total: GCounter() } },
 });
 base.timelineEvent("announce", { amount: event.u32(0, 50) });
 // The root's rule for a request: a callback that sends a timeline event, only past a threshold.
@@ -20,16 +20,16 @@ base.on(claims, run(({ local, inputs, api }) => {
 
 export const stall = deviceClass({
   name: "stall",
-  state: { open: neighborhood.number({ min: 0, max: 1 }, 1), till: local.number({ min: 0, max: 100 }, 0) },
+  state: { local: { till: number({ min: 0, max: 100 }, 0) }, neighborhood: { open: number({ min: 0, max: 1 }, 1) } },
 });
 export const player = deviceClass({
   name: "player",
   params: { spare: literal.number(10) },
-  state: {
-    gold: local.number({ min: 0, max: 50 }, 20),
-    alarms: local.number({ min: 0, max: 9 }, 0),
-    partner: local.device(),
-  },
+  state: { local: {
+    gold: number({ min: 0, max: 50 }, 20),
+    alarms: number({ min: 0, max: 9 }, 0),
+    partner: device(),
+  } },
 });
 const stand = stall.near;
 const points = { amount: event.u32(0, 200) };
@@ -62,7 +62,7 @@ player.on("buy", transaction({ onPart: "loss", giveUpAfter: seconds(30) })
   .request(run(({ local, params }) => local.gold > params.spare), run(({ local }) => { local.gold -= 5; }))
   .response(run(({ neighborhood }) => neighborhood.open > 0), run(({ local }) => { local.till += 5; }))
   .error(run(({ local, api }) => { local.partner = api.counterpart; })))
-  .precondition(all(stand, player.state.gold.atLeast(5)));
+  .precondition(all(stand, player.state.local.gold.atLeast(5)));
 // What the neighbor advertises, the device's own id and the event's game time.
 player.on("look", run(({ local, neighbor, api }) => {
   if (neighbor.state.open && neighbor.id !== api.self) local.alarms = api.time / 1000;

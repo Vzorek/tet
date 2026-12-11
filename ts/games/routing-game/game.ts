@@ -1,5 +1,7 @@
-import { all, definePackage, defineGameParams, deviceClass, event, global, guards, local, match,
-  neighborhood, setup, transaction } from "../authoring.js";
+import {
+  all, definePackage, defineGameParams, deviceClass, event, guards, match, setup, transaction, GCounter,
+  Max, number, ring,
+} from "../authoring.js";
 
 /*
  * The routing game ("Build a Rocket") from the outdoor game: routers
@@ -35,40 +37,64 @@ export const game = defineGameParams({ duty: setup.number({ min: 0, max: 15 }) }
 
 // The root's class: a game with a full root in the default mode needs its root to play one. Its one field is the win,
 // a shared value that the sink sets and every router shows, as the original's `GameWasWon` broadcast.
-export const organizer = deviceClass({ name: "organizer", singleton: true, state: { won: global.Max({ min: 0, max: 1 }, 0) } });
-const won = organizer.state.won;
+export const organizer = deviceClass({ name: "organizer", singleton: true, state: { global: { won: Max({ min: 0, max: 1 }, 0) } } });
+const won = organizer.state.global.won;
 
 // What every router has. Its letter, from its name, and its links, a bit per linked router (bit 0 for A; a link works
 // both ways, so both routers list it), are neighborhood state that only a visiting truck reads, so the build advertises
 // neither over the radio. Completed runs (`executions_complete`) only grow: an unbounded counter. It becomes
 // `monotonic.counter({}, 0)` once the monotonic scope is built.
-const id = neighborhood.number({ min: 0, max: 25 }, setup.fromIdentifier("letter", letters));
-const links = neighborhood.number(setup.number({ min: 0, max: 0x3ff_ffff }));
-const busy = local.number({ min: 0, max: 1 }, 0);
-const completed = global.GCounter(0);
+const id = number({ min: 0, max: 25 }, setup.fromIdentifier("letter", letters));
+const links = number(setup.number({ min: 0, max: 0x3ff_ffff }));
+const busy = number({ min: 0, max: 1 }, 0);
+const completed = GCounter(0);
 // Crashes here, one per truck that crashed, which the box's crash cue reads: a visit's state shows the router only so.
-const crashes = local.number({ min: 0, max: 65_535 }, 0);
+const crashes = number({ min: 0, max: 65_535 }, 0);
 // The process's duration in ms (the round's seconds × 1000), storage capacity of each colour, which the router shows
 // and the original never enforces, and the units of each input and of the output per run.
 const duration = setup.number({ min: 1000, max: 3_600_000 });
 const capacity = setup.number({ min: 0, max: most });
-const stock = local.number({ min: 0, max: most }, 0);
+const stock = number({ min: 0, max: most }, 0);
 
 export const source = deviceClass({
   name: "source",
   params: { duration, capacity, outAmount: setup.number({ min: 0, max: most }) },
-  state: { id, links, busy, completed, crashes, stockOut: stock,
-    out: neighborhood.number(setup.number({ min: 1, max: 9 }, colours)) },
+  state: {
+    local: {
+      busy,
+      crashes,
+      stockOut: stock,
+    },
+    neighborhood: {
+      id,
+      links,
+      out: number(setup.number({ min: 1, max: 9 }, colours)),
+    },
+    global: { completed },
+  },
 });
 export const factory = deviceClass({
   name: "factory",
   params: { duration, capacity, in1Amount: setup.number({ min: 0, max: most }),
     in2Amount: setup.number({ min: 0, max: most }),
     outAmount: setup.number({ min: 0, max: most }) },
-  state: { id, links, busy, completed, crashes, stock1: stock, stock2: stock, stockOut: stock,
-    in1: neighborhood.number(setup.number({ min: 1, max: 9 }, colours)),
-    in2: neighborhood.number(setup.number({ min: 0, max: 9 }, slots)),
-    out: neighborhood.number(setup.number({ min: 1, max: 9 }, colours)) },
+  state: {
+    local: {
+      busy,
+      crashes,
+      stock1: stock,
+      stock2: stock,
+      stockOut: stock,
+    },
+    neighborhood: {
+      id,
+      links,
+      in1: number(setup.number({ min: 1, max: 9 }, colours)),
+      in2: number(setup.number({ min: 0, max: 9 }, slots)),
+      out: number(setup.number({ min: 1, max: 9 }, colours)),
+    },
+    global: { completed },
+  },
 });
 // The goal.
 export const sink = deviceClass({
@@ -76,42 +102,55 @@ export const sink = deviceClass({
   params: { duration, in1Amount: setup.number({ min: 0, max: most }),
     in2Amount: setup.number({ min: 0, max: most }),
     in3Amount: setup.number({ min: 0, max: most }) },
-  state: { id, links, busy, completed, crashes, stock1: stock, stock2: stock, stock3: stock,
-    in1: neighborhood.number(setup.number({ min: 1, max: 9 }, colours)),
-    in2: neighborhood.number(setup.number({ min: 0, max: 9 }, slots)),
-    in3: neighborhood.number(setup.number({ min: 0, max: 9 }, slots)) },
+  state: {
+    local: {
+      busy,
+      crashes,
+      stock1: stock,
+      stock2: stock,
+      stock3: stock,
+    },
+    neighborhood: {
+      id,
+      links,
+      in1: number(setup.number({ min: 1, max: 9 }, colours)),
+      in2: number(setup.number({ min: 0, max: 9 }, slots)),
+      in3: number(setup.number({ min: 0, max: 9 }, slots)),
+    },
+    global: { completed },
+  },
 });
 
 // The process starts when it is not running and storage holds its inputs (`handle_tick`), consuming them; a source has
 // none, so only `busy` guards it. It finishes `duration` after the game time its start recorded: `start` schedules
 // `finish`, which the router then makes itself, and whose guard replay checks (docs/rules.md).
 const sourceDone = source.timer("finish");
-source.on("start", [source.state.busy.set(1), sourceDone.start(source.params.duration)])
-  .precondition(source.state.busy.atMost(0));
-source.on(sourceDone, [source.state.busy.set(0),
-  source.state.completed.add(1), source.state.stockOut.add(source.params.outAmount)])
-  .precondition(source.state.busy.atLeast(1));
+source.on("start", [source.state.local.busy.set(1), sourceDone.start(source.params.duration)])
+  .precondition(source.state.local.busy.atMost(0));
+source.on(sourceDone, [source.state.local.busy.set(0),
+  source.state.global.completed.add(1), source.state.local.stockOut.add(source.params.outAmount)])
+  .precondition(source.state.local.busy.atLeast(1));
 
 const f = factory.state;
 const factoryDone = factory.timer("finish");
-factory.on("start", [f.busy.set(1), f.stock1.subtract(factory.params.in1Amount),
-  f.stock2.subtract(factory.params.in2Amount), factoryDone.start(factory.params.duration)])
-  .precondition(all(f.busy.atMost(0), f.stock1.atLeast(factory.params.in1Amount),
-  f.stock2.atLeast(factory.params.in2Amount)));
-factory.on(factoryDone, [f.busy.set(0), f.completed.add(1),
-  f.stockOut.add(factory.params.outAmount)])
-  .precondition(f.busy.atLeast(1));
+factory.on("start", [f.local.busy.set(1), f.local.stock1.subtract(factory.params.in1Amount),
+  f.local.stock2.subtract(factory.params.in2Amount), factoryDone.start(factory.params.duration)])
+  .precondition(all(f.local.busy.atMost(0), f.local.stock1.atLeast(factory.params.in1Amount),
+  f.local.stock2.atLeast(factory.params.in2Amount)));
+factory.on(factoryDone, [f.local.busy.set(0), f.global.completed.add(1),
+  f.local.stockOut.add(factory.params.outAmount)])
+  .precondition(f.local.busy.atLeast(1));
 
 // The sink's completion wins the round, as the rules word it: it raises the organizer's Flag, which spreads from
 // neighbor to neighbor to every router, however far from the sink or the root, and each router shows it.
 const s = sink.state;
 const sinkDone = sink.timer("finish");
-sink.on("start", [s.busy.set(1),
-  s.stock1.subtract(sink.params.in1Amount), s.stock2.subtract(sink.params.in2Amount), s.stock3.subtract(sink.params.in3Amount),
+sink.on("start", [s.local.busy.set(1),
+  s.local.stock1.subtract(sink.params.in1Amount), s.local.stock2.subtract(sink.params.in2Amount), s.local.stock3.subtract(sink.params.in3Amount),
   sinkDone.start(sink.params.duration)])
-  .precondition(all(s.busy.atMost(0), s.stock1.atLeast(sink.params.in1Amount),
-  s.stock2.atLeast(sink.params.in2Amount), s.stock3.atLeast(sink.params.in3Amount)));
-sink.on(sinkDone, [s.busy.set(0), s.completed.add(1), won.max(1)]).precondition(s.busy.atLeast(1));
+  .precondition(all(s.local.busy.atMost(0), s.local.stock1.atLeast(sink.params.in1Amount),
+  s.local.stock2.atLeast(sink.params.in2Amount), s.local.stock3.atLeast(sink.params.in3Amount)));
+sink.on(sinkDone, [s.local.busy.set(0), s.global.completed.add(1), won.max(1)]).precondition(s.local.busy.atLeast(1));
 
 /*
  * A truck: its colour, the one its setup row matched the card by (not read from the card itself), a load, whether it is intact and its last eight routers. The
@@ -121,29 +160,29 @@ sink.on(sinkDone, [s.busy.set(0), s.completed.add(1), won.max(1)]).precondition(
 export const truck = deviceClass({
   name: "truck", guest: true,
   params: { colour: setup.number({ min: 1, max: 9 }, setup.fromIdentifier("colour", colours)) },
-  state: {
-    load: local.number({ min: 0, max: 6 }, 0),
-    intact: local.number({ min: 0, max: 1 }, 1),
-    visits: local.ring(8, { max: 25 }),
-  },
+  state: { local: {
+    load: number({ min: 0, max: 6 }, 0),
+    intact: number({ min: 0, max: 1 }, 1),
+    visits: ring(8, { max: 25 }),
+  } },
 });
 
 // The cargo of a visit, one transaction with the router: the whole load into the storage of the input that takes its
 // colour, or as much as fits from the output's storage, up to the truck's capacity.
 const cargo = () => transaction({ onPart: "loss" });
-const { load: aboard } = truck.state;
-const loadSource = cargo().moveUpTo(source.state.stockOut, aboard);
-const unload1Factory = cargo().moveUpTo(aboard, f.stock1);
-const unload2Factory = cargo().moveUpTo(aboard, f.stock2);
-const loadFactory = cargo().moveUpTo(f.stockOut, aboard);
-const unload1Sink = cargo().moveUpTo(aboard, s.stock1);
-const unload2Sink = cargo().moveUpTo(aboard, s.stock2);
-const unload3Sink = cargo().moveUpTo(aboard, s.stock3);
+const { load: aboard } = truck.state.local;
+const loadSource = cargo().moveUpTo(source.state.local.stockOut, aboard);
+const unload1Factory = cargo().moveUpTo(aboard, f.local.stock1);
+const unload2Factory = cargo().moveUpTo(aboard, f.local.stock2);
+const loadFactory = cargo().moveUpTo(f.local.stockOut, aboard);
+const unload1Sink = cargo().moveUpTo(aboard, s.local.stock1);
+const unload2Sink = cargo().moveUpTo(aboard, s.local.stock2);
+const unload3Sink = cargo().moveUpTo(aboard, s.local.stock3);
 
 // A crash, one transaction too: the truck's intactness for one of the router's crashes, which the router shows.
-const crashSource = cargo().move(truck.state.intact, source.state.crashes, 1);
-const crashFactory = cargo().move(truck.state.intact, f.crashes, 1);
-const crashSink = cargo().move(truck.state.intact, s.crashes, 1);
+const crashSource = cargo().move(truck.state.local.intact, source.state.local.crashes, 1);
+const crashFactory = cargo().move(truck.state.local.intact, f.local.crashes, 1);
+const crashSink = cargo().move(truck.state.local.intact, s.local.crashes, 1);
 
 /*
  * A visit, decided by the truck in the rules' order: its one `enter` at each router class (a paused run refuses the
@@ -157,36 +196,36 @@ const crashSink = cargo().move(truck.state.intact, s.crashes, 1);
  * A first visit, whose log is empty, is neither a crash nor a tap again, as reading past an empty ring fails a
  * condition. The hop does not test the links: the crash before it already did.
  */
-const fresh = truck.state.intact.atLeast(1);
-const last = truck.state.visits.last();
-const pay = truck.state.load.subtractClamped(game.params.duty);
-const carries = truck.state.load.atLeast(1);
+const fresh = truck.state.local.intact.atLeast(1);
+const last = truck.state.local.visits.last();
+const pay = truck.state.local.load.subtractClamped(game.params.duty);
+const carries = truck.state.local.load.atLeast(1);
 
 truck.onEnter(source, (self, router) => guards()
   .when(all(fresh, last.isNot(router.state.id), last.notInBits(router.state.links)), crashSource)
-  .when(all(fresh, last.is(router.state.id)), [self.state.visits.append(router.state.id),
+  .when(all(fresh, last.is(router.state.id)), [self.state.local.visits.append(router.state.id),
     match(self.params.colour).when(router.state.out, loadSource).else([])])
-  .when(fresh, [self.state.visits.append(router.state.id), pay,
+  .when(fresh, [self.state.local.visits.append(router.state.id), pay,
     match(self.params.colour).when(router.state.out, loadSource).else([])]));
 
 truck.onEnter(factory, (self, router) => guards()
   .when(all(fresh, last.isNot(router.state.id), last.notInBits(router.state.links)), crashFactory)
-  .when(all(fresh, last.is(router.state.id)), [self.state.visits.append(router.state.id), match(self.params.colour)
+  .when(all(fresh, last.is(router.state.id)), [self.state.local.visits.append(router.state.id), match(self.params.colour)
     .when(router.state.in1, guards().when(carries, unload1Factory))
     .when(router.state.in2, guards().when(carries, unload2Factory))
     .when(router.state.out, loadFactory).else([])])
-  .when(fresh, [self.state.visits.append(router.state.id), pay, match(self.params.colour)
+  .when(fresh, [self.state.local.visits.append(router.state.id), pay, match(self.params.colour)
     .when(router.state.in1, guards().when(carries, unload1Factory))
     .when(router.state.in2, guards().when(carries, unload2Factory))
     .when(router.state.out, loadFactory).else([])]));
 
 truck.onEnter(sink, (self, router) => guards()
   .when(all(fresh, last.isNot(router.state.id), last.notInBits(router.state.links)), crashSink)
-  .when(all(fresh, last.is(router.state.id)), [self.state.visits.append(router.state.id), match(self.params.colour)
+  .when(all(fresh, last.is(router.state.id)), [self.state.local.visits.append(router.state.id), match(self.params.colour)
     .when(router.state.in1, unload1Sink)
     .when(router.state.in2, unload2Sink)
     .when(router.state.in3, unload3Sink).else([])])
-  .when(fresh, [self.state.visits.append(router.state.id), pay, match(self.params.colour)
+  .when(fresh, [self.state.local.visits.append(router.state.id), pay, match(self.params.colour)
     .when(router.state.in1, unload1Sink)
     .when(router.state.in2, unload2Sink)
     .when(router.state.in3, unload3Sink).else([])]));

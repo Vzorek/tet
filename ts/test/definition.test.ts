@@ -15,8 +15,8 @@ const libraries = Object.fromEntries(await Promise.all((await readdir(libDirecto
 const authoring = await readFile(join(source, "games/authoring.d.ts"), "utf8");
 const model = await readFile(join(source, "verification/model.ts"), "utf8");
 
-const head = `import { definePackage, deviceClass, guards, local } from "./authoring.js";
-export const p = deviceClass({ name: "p", state: { a: local.number({ min: 0, max: 100 }, 0), b: local.number({ min: 0, max: 100 }, 0) } });
+const head = `import { definePackage, deviceClass, guards, Flag, number } from "./authoring.js";
+export const p = deviceClass({ name: "p", state: { local: { a: number({ min: 0, max: 100 }, 0), b: number({ min: 0, max: 100 }, 0) } } });
 `;
 const tail = `\nexport default definePackage({ root: "partial", classes: [p] });\n`;
 
@@ -45,19 +45,19 @@ async function builds(game: string, files: Record<string, string> = {}) {
 
 test("&&, || and ?? between framework values are refused wherever they are written", async () => {
   const cases = {
-    "a guard": `p.on("e", p.state.a.add(1)).precondition(p.state.a.atMost(9) && p.state.b.atMost(5));`,
-    "a const": `const g = p.state.a.atMost(9) && p.state.b.atMost(5);\np.on("e", p.state.a.add(1)).precondition(g);`,
-    "a helper": `function g() { return p.state.a.atMost(9) || p.state.b.atMost(5); }\np.on("e", p.state.a.add(1)).precondition(g());`,
-    "an action": `p.on("e", p.state.a.add(1) && p.state.b.add(1)).precondition(p.state.a.atMost(9));`,
-    "a callback": `[1].forEach(() => p.on("e", p.state.a.add(1) ?? p.state.b.add(1)).precondition(p.state.a.atMost(9)));`,
-    "a guards arm": `p.on("e", guards().when(p.state.a.atMost(9) && p.state.b.atMost(5), p.state.a.add(1)).else([]));`,
-    "an encounter's callback": `p.onEnter(p, self => guards().when(p.state.a.atMost(9) && p.state.b.atMost(5), self.state.a.add(1)));`,
-    "an arm's action": `p.onLeave(p.near, self => guards().else(p.state.a.add(1) || p.state.b.add(1)));`,
+    "a guard": `p.on("e", p.state.local.a.add(1)).precondition(p.state.local.a.atMost(9) && p.state.local.b.atMost(5));`,
+    "a const": `const g = p.state.local.a.atMost(9) && p.state.local.b.atMost(5);\np.on("e", p.state.local.a.add(1)).precondition(g);`,
+    "a helper": `function g() { return p.state.local.a.atMost(9) || p.state.local.b.atMost(5); }\np.on("e", p.state.local.a.add(1)).precondition(g());`,
+    "an action": `p.on("e", p.state.local.a.add(1) && p.state.local.b.add(1)).precondition(p.state.local.a.atMost(9));`,
+    "a callback": `[1].forEach(() => p.on("e", p.state.local.a.add(1) ?? p.state.local.b.add(1)).precondition(p.state.local.a.atMost(9)));`,
+    "a guards arm": `p.on("e", guards().when(p.state.local.a.atMost(9) && p.state.local.b.atMost(5), p.state.local.a.add(1)).else([]));`,
+    "an encounter's callback": `p.onEnter(p, self => guards().when(p.state.local.a.atMost(9) && p.state.local.b.atMost(5), self.state.local.a.add(1)));`,
+    "an arm's action": `p.onLeave(p.near, self => guards().else(p.state.local.a.add(1) || p.state.local.b.add(1)));`,
   };
   for (const [where, body] of Object.entries(cases)) {
     const error = await refused(head + body + tail);
     assert.equal(error.message, "Device classes support only static expressions.", where);
-    assert.match(error.text, /^p\.state\.a\.\w+\(\d\) (&&|\|\||\?\?) p\.state\.b\.\w+\(\d\)$/, where);
+    assert.match(error.text, /^p\.state\.local\.a\.\w+\(\d\) (&&|\|\||\?\?) p\.state\.local\.b\.\w+\(\d\)$/, where);
   }
 });
 
@@ -65,31 +65,31 @@ const decided = "A condition on game state is decided on the device, but this is
   "definition: use guards or match.";
 
 test("JavaScript deciding on a framework value is refused wherever it is written", async () => {
-  const then = "self.state.a.add(1)", otherwise = "self.state.b.add(1)";
+  const then = "self.state.local.a.add(1)", otherwise = "self.state.local.b.add(1)";
   // The author's code, and what is refused in it.
   const cases: [string, string][] = [
-    [`p.onEnter(q, self => { if (self.state.f) return []; return ${then}; });`, "self.state.f"],
+    [`p.onEnter(q, self => { if (self.state.local.f) return []; return ${then}; });`, "self.state.local.f"],
     [`p.onEnter(q, (self, other) => other.state.open ? ${then} : ${otherwise});`, "other.state.open"],
-    [`p.onEnter(q, self => !self.state.f ? ${then} : ${otherwise});`, "!self.state.f"],
+    [`p.onEnter(q, self => !self.state.local.f ? ${then} : ${otherwise});`, "!self.state.local.f"],
     [`p.onEnter(q, (self, other) => other.id === self.id ? ${then} : ${otherwise});`, "other.id === self.id"],
     [`p.onEnter(q, (self, other) => self.id < other.id ? ${then} : ${otherwise});`, "self.id < other.id"],
-    [`p.onEnter(q, self => self.state.a === self.state.b ? ${then} : ${otherwise});`, "self.state.a === self.state.b"],
-    [`p.onEnter(q, self => { switch (self.state.a) { default: return ${then}; } });`, "self.state.a"],
-    [`p.onEnter(q, self => { switch (1 as any) { case self.state.a: return ${then}; default: return ${otherwise}; } });`, "self.state.a"],
+    [`p.onEnter(q, self => self.state.local.a === self.state.local.b ? ${then} : ${otherwise});`, "self.state.local.a === self.state.local.b"],
+    [`p.onEnter(q, self => { switch (self.state.local.a) { default: return ${then}; } });`, "self.state.local.a"],
+    [`p.onEnter(q, self => { switch (1 as any) { case self.state.local.a: return ${then}; default: return ${otherwise}; } });`, "self.state.local.a"],
     [`p.onEnter(q, (self, other) => { const full = other.state.open.atLeast(3); if (full) return guards().when(full, ${then}); return ${otherwise}; });`, "full"],
-    [`const low = p.state.a.atMost(2);\np.on("x", p.state.a.add(1)).precondition(low);\np.onEnter(q, self => !low ? ${then} : ${otherwise});`, "!low"],
+    [`const low = p.state.local.a.atMost(2);\np.on("x", p.state.local.a.add(1)).precondition(low);\np.onEnter(q, self => !low ? ${then} : ${otherwise});`, "!low"],
     [`p.onEnter(q, (self, other) => other === (q as any) ? ${then} : ${otherwise});`, "other === (q as any)"],
     [`p.onLeave(q, (self, other) => other === (q as any) ? ${then} : ${otherwise});`, "other === (q as any)"],
-    [`p.on("x", p.state.f ? p.state.a.add(1) : p.state.b.add(1));`, "p.state.f"],
-    [`while (p.state.a.atLeast(3)) break;`, "p.state.a.atLeast(3)"],
-    [`do {} while (p.state.a.atLeast(3));`, "p.state.a.atLeast(3)"],
-    [`for (; p.state.a.atLeast(3);) break;`, "p.state.a.atLeast(3)"],
-    [`p.on(\`x${"$"}{p.state.a}\`, p.state.a.add(1));`, "p.state.a"],
-    [`function arm(a: Action, extra?: Predicate) { return extra ? guards().when(extra, a) : a; }\np.on("x", arm(p.state.a.add(1)));`, "extra"],
+    [`p.on("x", p.state.local.f ? p.state.local.a.add(1) : p.state.local.b.add(1));`, "p.state.local.f"],
+    [`while (p.state.local.a.atLeast(3)) break;`, "p.state.local.a.atLeast(3)"],
+    [`do {} while (p.state.local.a.atLeast(3));`, "p.state.local.a.atLeast(3)"],
+    [`for (; p.state.local.a.atLeast(3);) break;`, "p.state.local.a.atLeast(3)"],
+    [`p.on(\`x${"$"}{p.state.local.a}\`, p.state.local.a.add(1));`, "p.state.local.a"],
+    [`function arm(a: Action, extra?: Predicate) { return extra ? guards().when(extra, a) : a; }\np.on("x", arm(p.state.local.a.add(1)));`, "extra"],
   ];
-  const start = `import { definePackage, deviceClass, guards, local, neighborhood, type Action, type Predicate } from "./authoring.js";
-export const p = deviceClass({ name: "p", state: { a: local.number({ min: 0, max: 100 }, 0), b: local.number({ min: 0, max: 100 }, 0), f: local.Flag() } });
-export const q = deviceClass({ name: "q", state: { open: neighborhood.number({ min: 0, max: 9 }, 0) } });
+  const start = `import { definePackage, deviceClass, guards, type Action, type Predicate, Flag, number } from "./authoring.js";
+export const p = deviceClass({ name: "p", state: { local: { a: number({ min: 0, max: 100 }, 0), b: number({ min: 0, max: 100 }, 0), f: Flag() } } });
+export const q = deviceClass({ name: "q", state: { neighborhood: { open: number({ min: 0, max: 9 }, 0) } } });
 `;
   const end = `\nexport default definePackage({ root: "partial", classes: [p, q] });\n`;
   for (const [body, text] of cases) {
@@ -100,15 +100,15 @@ export const q = deviceClass({ name: "q", state: { open: neighborhood.number({ m
   // Whether a helper was given a value, and a choice on an ordinary value, are decided in the build.
   await builds(`${start}function arm(a: Action, extra?: Predicate) { return extra === undefined ? a : null !== extra ? guards().when(extra, a) : a; }
 const hard: boolean = [1].length === 1;
-p.on("x", arm(p.state.a.add(1)));
-p.on("y", arm(p.state.a.add(1), p.state.a.atMost(9)));
+p.on("x", arm(p.state.local.a.add(1)));
+p.on("y", arm(p.state.local.a.add(1), p.state.local.a.atMost(9)));
 p.onEnter(q, (self, other) => hard ? guards().when(other.state.open.atLeast(1), ${then}) : ${otherwise});${end}`);
 });
 
 test("an encounter's callback: what it makes and drops, returns wrong or throws is reported inside it", async () => {
   const cases: [string, string, RegExp][] = [
-    ["p.onEnter(p, self => { self.state.b.add(1); return self.state.a.add(1); });", "self.state.b.add(1)", /not part of any event/],
-    ["p.onEnter(p.near, self => guards().when(self.state.a.atMost(9), 5 as any));", "5 as any", /An action must be/],
+    ["p.onEnter(p, self => { self.state.local.b.add(1); return self.state.local.a.add(1); });", "self.state.local.b.add(1)", /not part of any event/],
+    ["p.onEnter(p.near, self => guards().when(self.state.local.a.atMost(9), 5 as any));", "5 as any", /An action must be/],
     ["p.onEnter(p, self => undefined as any);", "undefined as any", /An action must be/],
     ["p.onEnter(p, self => (self as any).missing());", "(self as any).missing()", /missing is not a function/],
     // Thrown by the callback itself, whoever catches what registering it throws.
@@ -118,8 +118,8 @@ test("an encounter's callback: what it makes and drops, returns wrong or throws 
     // One return, however deep, is the action; of several, any may be.
     ["p.onEnter(p, self => { { return 7 as any; } });", "7 as any", /An action must be/],
     ["p.onEnter(p, self => { const no = () => { return 1; }; void no; return 7 as any; });", "7 as any", /An action must be/],
-    ["const k: number = 1;\np.onEnter(p, self => { if (k === 1) { return 7 as any; } return self.state.a.add(1); });",
-      "self => { if (k === 1) { return 7 as any; } return self.state.a.add(1); }", /An action must be/],
+    ["const k: number = 1;\np.onEnter(p, self => { if (k === 1) { return 7 as any; } return self.state.local.a.add(1); });",
+      "self => { if (k === 1) { return 7 as any; } return self.state.local.a.add(1); }", /An action must be/],
   ];
   for (const [body, text, message] of cases) {
     const error = await refused(head + body + tail);
@@ -127,13 +127,13 @@ test("an encounter's callback: what it makes and drops, returns wrong or throws 
     assert.equal(error.text, text, body);
   }
   // A callback by name, with a block body, is the same encounter.
-  await builds(`${head}const meet = (self: typeof p) => { return guards().when(self.state.a.atMost(9), self.state.a.add(1)); };
+  await builds(`${head}const meet = (self: typeof p) => { return guards().when(self.state.local.a.atMost(9), self.state.local.a.add(1)); };
 p.onEnter(p.near, meet);${tail}`);
 });
 
 test("a problem in a callback says which call registered the encounter", async () => {
-  for (const [action, text, message] of [["self.state.a.add(k)", "k", /must be a literal integer/],
-    ["(k < 0 ? (self as any).missing() : self.state.a.add(k))", "(self as any).missing()", /missing is not a function/]] as const) {
+  for (const [action, text, message] of [["self.state.local.a.add(k)", "k", /must be a literal integer/],
+    ["(k < 0 ? (self as any).missing() : self.state.local.a.add(k))", "(self as any).missing()", /missing is not a function/]] as const) {
     const game = head + `function meet(name: "near" | "far", k: number) { p.onEnter(p[name], self => ${action}); }\n` +
       `meet("near", 1);\nmeet("far", -1);` + tail;
     const error = await refused(game);
@@ -148,40 +148,40 @@ test("a problem in a callback says which call registered the encounter", async (
 
 test("an encounter's callback runs once, after the definition", async () => {
   // Constants below the onEnter have their values: the build is the one with them above it.
-  const body = [`p.onEnter(p, self => hard ? guards().when(low, self.state.a.set(n)) : self.state.b.set(n));`,
-    `const hard = true as boolean, n = 5;\nconst low = p.state.b.atMost(1);`];
+  const body = [`p.onEnter(p, self => hard ? guards().when(low, self.state.local.a.set(n)) : self.state.local.b.set(n));`,
+    `const hard = true as boolean, n = 5;\nconst low = p.state.local.b.atMost(1);`];
   const above = await builds(head + body.join("\n") + tail), below = await builds(head + body.reverse().join("\n") + tail);
   assert.deepEqual(above.packageBytes, below.packageBytes);
   // A callback that ran twice would leave the first run's action unused.
   await builds(head + `const steps: any[] = [];
-p.onEnter(p, self => { steps.push(self.state.a.add(1)); if (steps.length > 1) throw new Error("twice"); return steps; });
+p.onEnter(p, self => { steps.push(self.state.local.a.add(1)); if (steps.length > 1) throw new Error("twice"); return steps; });
 if (steps.length) throw new Error("early");` + tail);
 });
 
 test("a constant read before its declaration is refused, not undefined", async () => {
   const error = await refused(head + `const g = guard();
 const low = true as boolean;
-function guard() { return low ? p.state.a.atMost(1) : p.state.b.atMost(1); }
-p.on("e", p.state.a.add(1)).precondition(g);` + tail);
+function guard() { return low ? p.state.local.a.atMost(1) : p.state.local.b.atMost(1); }
+p.on("e", p.state.local.a.add(1)).precondition(g);` + tail);
   assert.match(error.message, /^Running the game definition failed: .*before initialization/);
   assert.equal(error.line, 5);
   const classed = await refused(head + `const k = new (make())();\nclass K { n = 1 }\nfunction make() { return K; }\n` +
-    `p.on("e", p.state.a.add(k.n));` + tail);
+    `p.on("e", p.state.local.a.add(k.n));` + tail);
   assert.match(classed.message, /before initialization/);
   // What JavaScript allows still runs: an enum, a var, a let set by a function called above it.
   await builds(head + `enum Mode { low = 2, high }\nvar later: any;\nset();\nfunction set() { later = 3; }\nlet last = 1;
 class Step { static one = 1; static two = Step.one + 1; }
-p.on("e", p.state.a.add(Mode.high + later + last + Step.two));` + tail);
+p.on("e", p.state.local.a.add(Mode.high + later + last + Step.two));` + tail);
 });
 
 test("an encounter's callback declares nothing", async () => {
   const cases: [string, string, string][] = [
-    [`self.on("in", self.state.a.add(1))`, "on", `self.on("in", self.state.a.add(1))`],
+    [`self.on("in", self.state.local.a.add(1))`, "on", `self.on("in", self.state.local.a.add(1))`],
     [`self.onEnter(p.near, meet)`, "onEnter", "self.onEnter(p.near, meet)"],
     [`deviceClass({ name: "r", state: {} })`, "deviceClass", `deviceClass({ name: "r", state: {} })`],
   ];
   for (const [body, name, text] of cases) {
-    const error = await refused(head + `function meet(self: typeof p) { ${body}; return self.state.b.add(1); }\np.onEnter(p, meet);` + tail);
+    const error = await refused(head + `function meet(self: typeof p) { ${body}; return self.state.local.b.add(1); }\np.onEnter(p, meet);` + tail);
     assert.equal(error.message, `${name} declares a part of the game, and an encounter's callback only returns the encounter's ` +
       "action: call it outside the callback.");
     assert.equal(error.text, text);
@@ -189,25 +189,25 @@ test("an encounter's callback declares nothing", async () => {
 });
 
 test("a choice between framework values through a const builds as the value the definition chose", async () => {
-  await builds(head + `const hard = true;\nconst g = hard ? p.state.a.atMost(9) : p.state.b.atMost(5);\n` +
-    `p.on("e", p.state.a.add(1)).precondition(g);` + tail);
-  const error = await refused(head + `const hard = true;\np.on("e", p.state.a.add(1)).precondition(hard ? p.state.a.atMost(9) : p.state.b.atMost(5));` + tail);
+  await builds(head + `const hard = true;\nconst g = hard ? p.state.local.a.atMost(9) : p.state.local.b.atMost(5);\n` +
+    `p.on("e", p.state.local.a.add(1)).precondition(g);` + tail);
+  const error = await refused(head + `const hard = true;\np.on("e", p.state.local.a.add(1)).precondition(hard ? p.state.local.a.atMost(9) : p.state.local.b.atMost(5));` + tail);
   assert.equal(error.message, "Device classes support only static expressions.");
 });
 
 test("an action or predicate nothing declared uses is refused where it was made", async () => {
-  const action = await refused(head + `p.on("e", p.state.a.add(1));\np.state.b.add(1);` + tail);
+  const action = await refused(head + `p.on("e", p.state.local.a.add(1));\np.state.local.b.add(1);` + tail);
   assert.match(action.message, /^This action is not part of any event/);
-  assert.equal(action.text, "p.state.b.add(1)");
-  const predicate = await refused(head + `const unused = p.state.b.atLeast(2);\np.on("e", p.state.a.add(1));` + tail);
+  assert.equal(action.text, "p.state.local.b.add(1)");
+  const predicate = await refused(head + `const unused = p.state.local.b.atLeast(2);\np.on("e", p.state.local.a.add(1));` + tail);
   assert.match(predicate.message, /^This predicate is not part of any event/);
-  assert.equal(predicate.text, "p.state.b.atLeast(2)");
+  assert.equal(predicate.text, "p.state.local.b.atLeast(2)");
 });
 
 test("an invariant's function from a let is refused: the root would run its declaration's text", async () => {
-  const invariant = (declaration: string) => `import { definePackage, deviceClass, local } from "./authoring.js";
-export const p = deviceClass({ name: "p", singleton: true, state: { a: local.number({ min: 0, max: 100 }, 0) } });
-p.on("e", p.state.a.add(1));
+  const invariant = (declaration: string) => `import { definePackage, deviceClass, Flag, number } from "./authoring.js";
+export const p = deviceClass({ name: "p", singleton: true, state: { local: { a: number({ min: 0, max: 100 }, 0) } } });
+p.on("e", p.state.local.a.add(1));
 ${declaration}
 p.invariant("small", check);
 export default definePackage({ root: "partial", classes: [p] });
@@ -220,60 +220,60 @@ export default definePackage({ root: "partial", classes: [p] });
 
 test("a definition cannot read the clock or randomness", async () => {
   const cases = {
-    "Math.random()": `p.state.a.add(1 + Math.floor(Math.random() * 3))`,
-    "Date.now()": `p.state.a.add(Date.now() % 2)`,
-    "new Date()": `p.state.a.add(new Date().getSeconds())`,
+    "Math.random()": `p.state.local.a.add(1 + Math.floor(Math.random() * 3))`,
+    "Date.now()": `p.state.local.a.add(Date.now() % 2)`,
+    "new Date()": `p.state.local.a.add(new Date().getSeconds())`,
   };
   for (const [what, action] of Object.entries(cases)) {
     const error = await refused(head + `p.on("e", \n  ${action});` + tail);
     assert.equal(error.message, `Running the game definition failed: a game definition must be deterministic: it cannot use ${what}.`);
     assert.equal(error.line, 4, what);
   }
-  await builds(head + `p.on("e", p.state.a.add(new Date(2026, 0, 2).getDate() + Math.max(0, 1)));` + tail);
+  await builds(head + `p.on("e", p.state.local.a.add(new Date(2026, 0, 2).getDate() + Math.max(0, 1)));` + tail);
 });
 
 test("a definition's changes to Error and the built-ins do not outlive it", async () => {
   const limit = Error.stackTraceLimit, prepare = (Error as { prepareStackTrace?: unknown }).prepareStackTrace;
   for (const setting of ["(Error as any).stackTraceLimit = 0;", "(Error as any).prepareStackTrace = () => \"x\";"]) {
-    const error = await refused(head + `${setting}\np.on("e", p.state.a.add(-1));` + tail);
+    const error = await refused(head + `${setting}\np.on("e", p.state.local.a.add(-1));` + tail);
     assert.match(error.message, /must be a literal integer/);
     assert.equal(error.text, "-1");
     assert.equal(Error.stackTraceLimit, limit);
     assert.equal((Error as { prepareStackTrace?: unknown }).prepareStackTrace, prepare);
   }
-  const polluted = await refused(head + `(Object.prototype as any).polluted = 1;\np.on("e", p.state.a.add(1));` + tail);
+  const polluted = await refused(head + `(Object.prototype as any).polluted = 1;\np.on("e", p.state.local.a.add(1));` + tail);
   assert.match(polluted.message, /^The game definition changed Object\.prototype\.polluted: /);
   assert.equal("polluted" in {}, false);
-  await builds(head + `p.on("e", p.state.a.add(1));` + tail);
+  await builds(head + `p.on("e", p.state.local.a.add(1));` + tail);
 });
 
 test("what a definition declares after it returned is refused", async () => {
-  const error = await refused(head + `Promise.resolve().then(() => p.on("late", p.state.b.add(1)));\n` +
-    `p.on("e", p.state.a.add(1));` + tail);
+  const error = await refused(head + `Promise.resolve().then(() => p.on("late", p.state.local.b.add(1)));\n` +
+    `p.on("e", p.state.local.a.add(1));` + tail);
   assert.match(error.message, /^The game definition called this after it returned/);
-  assert.equal(error.text, "p.state.b.add(1)");
+  assert.equal(error.text, "p.state.local.b.add(1)");
 });
 
 test("a value given through a const is reported where it is written, a helper's error with its caller", async () => {
   const range = await refused(head + `const opts = { maxMerge: "long" as any };
-export const q = deviceClass({ name: "q", state: { n: local.number({ min: 0, max: 9 }, 0) } });
-q.every(1000, q.state.n.add(1), opts);
-p.on("e", p.state.a.add(1));
+export const q = deviceClass({ name: "q", state: { local: { n: number({ min: 0, max: 9 }, 0) } } });
+q.every(1000, q.state.local.n.add(1), opts);
+p.on("e", p.state.local.a.add(1));
 export default definePackage({ root: "partial", classes: [p, q] });`);
   assert.match(range.message, /timer duration/);
   assert.equal(range.text, `"long" as any`);
 
-  const game = head + `function mk(name: string, k: number) { p.on(name, p.state.a.add(k)); }\nmk("x", 1);\nmk("y", -1);` + tail;
+  const game = head + `function mk(name: string, k: number) { p.on(name, p.state.local.a.add(k)); }\nmk("x", 1);\nmk("y", -1);` + tail;
   const helper = await refused(game);
   assert.equal(helper.text, "k");
   assert.deepEqual(helper.related?.map(item => [item.line, game.slice(item.start, item.start! + item.length!)]), [[5, `mk("y", -1)`]]);
 });
 
 test("a function that makes a device class makes one class per call", async () => {
-  const result = await builds(`import { definePackage, deviceClass, local } from "./authoring.js";
+  const result = await builds(`import { definePackage, deviceClass, Flag, number } from "./authoring.js";
 function counter(name: string, step: number) {
-  const c = deviceClass({ name, state: { a: local.number({ min: 0, max: 100 }, 0) } });
-  c.on("bump", c.state.a.add(step)).precondition(c.state.a.atMost(100 - step));
+  const c = deviceClass({ name, state: { local: { a: number({ min: 0, max: 100 }, 0) } } });
+  c.on("bump", c.state.local.a.add(step)).precondition(c.state.local.a.atMost(100 - step));
   return c;
 }
 export const x = counter("x", 1), y = counter("y", 2);
@@ -290,14 +290,26 @@ const scale = hardwareOnly + 1;
 defineAdapter<typeof p>(game => ({ on: {}, render: () => String(scale) }));
 `;
   const tsconfig = JSON.stringify({ compilerOptions: { strict: true }, include: ["game.ts", "p-generic.ts"] });
-  await builds(head + `p.on("e", p.state.a.add(1));` + tail, { "/p-generic.ts": adapter, "/tsconfig.json": tsconfig });
+  await builds(head + `p.on("e", p.state.local.a.add(1));` + tail, { "/p-generic.ts": adapter, "/tsconfig.json": tsconfig });
 });
 
 test("a definition that does not bundle is reported at the import", async () => {
-  const game = `import extra from "extra-package";\n` + head + `p.on("e", p.state.a.add(extra));` + tail;
+  const game = `import extra from "extra-package";\n` + head + `p.on("e", p.state.local.a.add(extra));` + tail;
   const error = await refused(game, { "/extra.d.ts": `declare module "extra-package" { const value: number; export default value; }`,
     "/tsconfig.json": JSON.stringify({ compilerOptions: { strict: true }, include: ["game.ts", "extra.d.ts"] }) });
   assert.match(error.message, /^The game definition does not bundle: Cannot resolve extra-package/);
   assert.equal(error.line, 1);
   assert.equal(error.text, `"extra-package"`);
+});
+
+test("state is declared in groups, each name in one, and a type only in a group that can hold it", async () => {
+  const declare = (state: string) => `import { definePackage, deviceClass, Flag, Max, number, ring } from "./authoring.js";
+export const p = deviceClass({ name: "p", singleton: true, state: ${state} as any });${tail}`;
+  for (const [state, message] of [
+    ["{ local: { a: number(0) }, global: { a: number(0) } }", /"a" is in two groups, local and global: a name is in one/],
+    ["{ neighborhood: { seen: ring(4, { max: 3 }) } }", /A ring is only in the group local/],
+    ["{ local: { best: Max({ min: 0, max: 3 }) } }", /The group local has no Max/],
+    ["{ environment: { n: number(0) } }", /The group environment holds/],
+    ["{ a: number(0) }", /Unknown property "a" in state|state/],
+  ] as const) assert.match((await refused(declare(state))).message, message, state);
 });

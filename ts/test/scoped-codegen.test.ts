@@ -18,19 +18,19 @@ test("scoped registration keeps operand indices and owner-qualified field codes"
       include: ["game.ts"],
     }));
     const declarations = `
-      import { definePackage, deviceClass, local, global, environment, setup } from ${JSON.stringify(authoring)};
+      import { definePackage, deviceClass, setup, Flag, GCounter, number } from ${JSON.stringify(authoring)};
       const root = deviceClass({
         name: "root", singleton: true,
-        state: { stock: environment.GCounter(setup.number()) },
+        state: { environment: { stock: GCounter(setup.number()) } },
       });
       const player = deviceClass({
         name: "player",
         params: { stock: setup.random.u32(1, 10) },
-        state: { stock: local.number({ min: 5, max: 20 }, 10), visits: global.GCounter(), won: global.Flag() },
+        state: { local: { stock: number({ min: 5, max: 20 }, 10) }, global: { visits: GCounter(), won: Flag() } },
       });
-      const spend = player.state.stock.subtract(player.params.stock);
-      player.on("spend", spend).precondition(player.state.stock.atLeast(player.params.stock), spend);
-      player.on("restock", root.state.stock.add(1));
+      const spend = player.state.local.stock.subtract(player.params.stock);
+      player.on("spend", spend).precondition(player.state.local.stock.atLeast(player.params.stock), spend);
+      player.on("restock", root.state.environment.stock.add(1));
     `;
     const packages = [];
     for (const [index, order] of ["root, player", "player, root"].entries()) {

@@ -20,13 +20,12 @@ async function build(source: string, root = "full") {
       strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true,
     }, include: ["game.ts"] }));
     await writeFile(join(dir, "game.ts"), `
-      import { definePackage, deviceClass, setup, local, global, neighborhood, invariant, total, highest, lowest, count,
-        exactlyOne, conserved } from ${JSON.stringify(authoring)};
+      import { definePackage, deviceClass, setup, invariant, total, highest, lowest, count, exactlyOne, conserved, device, number } from ${JSON.stringify(authoring)};
       export const player = deviceClass({ name: "player", state: {
-        ecto: local.number({ min: 0, max: 100 }, 10), token: local.number({ min: 0, max: 1 }, 0),
-        score: ${root === "full" ? "global" : "local"}.number(0), seen: neighborhood.device(),
+        local: { ecto: number({ min: 0, max: 100 }, 10), token: number({ min: 0, max: 1 }, 0), seen: device() },
+        ${root === "full" ? "global" : "neighborhood"}: { score: number(0) },
       } });
-      player.on("bust", player.state.ecto.add(1)).precondition(player.state.ecto.atMost(99));
+      player.on("bust", player.state.local.ecto.add(1)).precondition(player.state.local.ecto.atMost(99));
       ${source.replaceAll("ROOT", root)}
     `);
     const out = join(dir, "out");
@@ -59,11 +58,11 @@ const declared = `
   player.invariant("ecto under 50", state => state.ecto < 50);
   player.invariant("odd seen", state => { if (state.seen === 3) throw new Error("odd"); return true; });
   export default definePackage({ root: "ROOT", classes: [player], invariants: [
-    invariant("ecto in play", total(player.state.ecto).atMost(60)),
-    invariant("spread", highest(player.state.ecto).atMost(lowest(player.state.ecto))),
+    invariant("ecto in play", total(player.state.local.ecto).atMost(60)),
+    invariant("spread", highest(player.state.local.ecto).atMost(lowest(player.state.local.ecto))),
     invariant("two players", count(player).equals(2)),
-    invariant("one token", exactlyOne(player.state.token)),
-    invariant("tokens conserved", conserved(player.state.token)),
+    invariant("one token", exactlyOne(player.state.local.token)),
+    invariant("tokens conserved", conserved(player.state.local.token)),
     invariant("someone scored", game => game.player.some(({ state }) => state.score > 0)),
   ] });`;
 
@@ -91,11 +90,11 @@ test("invariants read setup values (params) beside state, per device and in aggr
     export const box = deviceClass({
       name: "box",
       params: { cap: setup.number({ min: 0, max: 100 }) },
-      state: { load: local.number({ min: 0, max: 100 }, 0) },
+      state: { local: { load: number({ min: 0, max: 100 }, 0) } },
     });
     box.invariant("under its cap", state => state.load <= state.cap);
     export default definePackage({ root: "ROOT", classes: [player, box], invariants: [
-      invariant("caps cover the heaviest", highest(box.state.load).atMost(lowest(box.params.cap))),
+      invariant("caps cover the heaviest", highest(box.state.local.load).atMost(lowest(box.params.cap))),
     ] });`);
   assert.equal(errors, "");
   const { names, check: run } = runInNewContext(bundle!) as {
@@ -114,7 +113,7 @@ test("conserved reads a setup value's start, not a state field's", async () => {
   const { errors, bundle } = await build(`
     export const box = deviceClass({
       name: "box",
-      state: { load: local.number({ min: 0, max: 100 }, 0) },
+      state: { local: { load: number({ min: 0, max: 100 }, 0) } },
       params: { cap: setup.number({ min: 0, max: 100 }) },
     });
     export default definePackage({ root: "ROOT", classes: [player, box], invariants: [
@@ -142,21 +141,21 @@ test("malformed invariants are refused", async () => {
     [`player.invariant("twice", state => state.ecto < 50);
       player.invariant("twice", state => state.ecto < 60);`, /GAME1017: Duplicate invariant "twice"/],
     [`export default definePackage({ root: "full", classes: [player], invariants: [
-        invariant("not a field", total(player.state.ecto, player.params as never).atMost(1)) ] });`, /GAME1017: An invariant reads number and device id fields/],
+        invariant("not a field", total(player.state.local.ecto, player.params as never).atMost(1)) ] });`, /GAME1017: An invariant reads number and device id fields/],
     [`player.invariant("async", async state => state.ecto < 50);`, /Promise<boolean>/],
-    [`export const card = deviceClass({ name: "card", guest: true, state: { n: local.number(0) } });
+    [`export const card = deviceClass({ name: "card", guest: true, state: { local: { n: number(0) } } });
       card.onEnter(player, () => []);
       export default definePackage({ root: "full", classes: [player, card], invariants: [
         invariant("cards", count(card).atLeast(1)) ] });`, /GAME1017: Guest class "card" cannot be read by an invariant/],
-    [`export const card = deviceClass({ name: "card", guest: true, state: { n: local.number(0) } });
+    [`export const card = deviceClass({ name: "card", guest: true, state: { local: { n: number(0) } } });
       card.onEnter(player, () => []);
       export default definePackage({ root: "full", classes: [player, card], invariants: [
-        invariant("cards", total(card.state.n).atMost(1)) ] });`, /GAME1017: Guest class "card" cannot be read by an invariant/],
+        invariant("cards", total(card.state.local.n).atMost(1)) ] });`, /GAME1017: Guest class "card" cannot be read by an invariant/],
     [`export const box = deviceClass({
         name: "box",
-        params: { x: setup.number({ min: 0, max: 100 }) }, state: { x: local.number(7) } });
+        params: { x: setup.number({ min: 0, max: 100 }) }, state: { local: { x: number(7) } } });
       export default definePackage({ root: "full", classes: [player, box], invariants: [
-        invariant("x", total(box.state.x).atMost(9)) ] });`, /GAME1017: Class "box" has a setup value and a state field both named "x"/],
+        invariant("x", total(box.state.local.x).atMost(9)) ] });`, /GAME1017: Class "box" has a setup value and a state field both named "x"/],
   ];
   for (const [source, message] of cases) {
     const { errors, bundle } = await build(source.includes("definePackage") ? source

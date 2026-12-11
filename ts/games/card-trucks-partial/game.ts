@@ -1,4 +1,4 @@
-import { definePackage, deviceClass, local, neighborhood, event, transaction, guards, all, absent, seconds } from "../authoring.js";
+import { definePackage, deviceClass, event, transaction, guards, GCounter, number } from "../authoring.js";
 
 // The card trucks under a partial root (docs/cards.md): a truck's unload sends a request to the office, which the
 // visited box's outbox carries as its own. A box that has served reports each truck that docks. A truck buys wares
@@ -6,68 +6,68 @@ import { definePackage, deviceClass, local, neighborhood, event, transaction, gu
 // takes a truck's cargo for a ware.
 export const office = deviceClass({
   name: "office", singleton: true,
-  state: {
-    delivered: local.number({ min: 0, max: 1000000 }, 0),
-    docked: local.number({ min: 0, max: 1000000 }, 0),
-  },
+  state: { local: {
+    delivered: number({ min: 0, max: 1000000 }, 0),
+    docked: number({ min: 0, max: 1000000 }, 0),
+  } },
 });
 
 export const delivered = office.request("delivered", { amount: event.u32(1, 5) });
-office.on(delivered, office.state.delivered.add(delivered.data.amount));
+office.on(delivered, office.state.local.delivered.add(delivered.data.amount));
 export const docked = office.request("docked", { n: event.u32(1, 9) });
-office.on(docked, office.state.docked.add(docked.data.n));
+office.on(docked, office.state.local.docked.add(docked.data.n));
 
 export const box = deviceClass({
   name: "box",
-  state: {
-    served: local.number({ min: 0, max: 1000000 }, 0),
-    wares: local.number({ min: 0, max: 1000 }, 5),
-  },
+  state: { local: {
+    served: number({ min: 0, max: 1000000 }, 0),
+    wares: number({ min: 0, max: 1000 }, 5),
+  } },
 });
-box.on("serve", box.state.served.add(1)).precondition(box.state.served.atLeast(0));
+box.on("serve", box.state.local.served.add(1)).precondition(box.state.local.served.atLeast(0));
 
 export const truck = deviceClass({
   name: "truck", guest: true,
-  state: {
-    cargo: neighborhood.number({ min: 0, max: 20 }, 0),
-    delivered: local.number({ min: 0, max: 1000000 }, 0),
-    inspections: local.number({ min: 0, max: 1000000 }, 0),
-    wares: local.number({ min: 0, max: 20 }, 0),
-    visits: local.GCounter(),
-  },
+  state: { local: {
+    cargo: number({ min: 0, max: 20 }, 0),
+    delivered: number({ min: 0, max: 1000000 }, 0),
+    inspections: number({ min: 0, max: 1000000 }, 0),
+    wares: number({ min: 0, max: 20 }, 0),
+    visits: GCounter(),
+  } },
 });
 box.provisions(truck);
 
 // The truck on its reader is a neighbor: the box weighs it, when laden, and counts it.
-const laden = truck.touch.where(truck.state.cargo.atLeast(1));
-box.on("weigh", box.state.served.set(laden.state.cargo)).precondition(laden);
-box.on("count", box.state.served.set(truck.near.count()));
-box.on("empty", box.state.served.set(100)).precondition(absent(truck.far));
-box.every(seconds(1), box.state.served.add(truck.far.max(truck.state.cargo)))
-  .precondition(all(truck.near, box.state.served.atLeast(100)));
+const laden = truck.touch.where(truck.state.neighborhood.cargo.atLeast(1));
+box.on("weigh", box.state.local.served.set(laden.state.cargo)).precondition(laden);
+box.on("count", box.state.local.served.set(truck.near.count()));
+box.on("empty", box.state.local.served.set(100)).precondition(absent(truck.far));
+box.every(seconds(1), box.state.local.served.add(truck.far.max(truck.state.neighborhood.cargo)))
+  .precondition(all(truck.near, box.state.local.served.atLeast(100)));
 
 const load = truck.input("load", { amount: event.u32(1, 5), box: event.device() });
-truck.on(load, truck.state.cargo.add(load.amount)).precondition(truck.state.cargo.atLeast(0));
+truck.on(load, truck.state.local.cargo.add(load.amount)).precondition(truck.state.local.cargo.atLeast(0));
 
 const unload = truck.input("unload", { amount: event.u32(1, 5), box: event.device() });
 truck.on(unload, [
-  truck.state.cargo.subtract(unload.amount), truck.state.delivered.add(unload.amount),
+  truck.state.local.cargo.subtract(unload.amount), truck.state.local.delivered.add(unload.amount),
   delivered.send({ amount: unload.amount })])
-  .precondition(truck.state.cargo.atLeast(unload.amount));
+  .precondition(truck.state.local.cargo.atLeast(unload.amount));
 
-truck.on("visit", truck.state.visits.add(1));
-truck.on("inspect", truck.state.inspections.add(1)).precondition(truck.state.inspections.atLeast(0));
+truck.on("visit", truck.state.local.visits.add(1));
+truck.on("inspect", truck.state.local.inspections.add(1)).precondition(truck.state.local.inspections.atLeast(0));
 box.onEnter(truck, self => guards()
-  .when(self.state.served.atLeast(3), transaction({ onPart: "loss" })
-    .request(self.state.wares.subtract(1))
-    .response(truck.state.cargo.subtract(1))
-    .error(self.state.served.add(1)))
-  .when(self.state.served.atLeast(1), docked.send({ n: 1 })));
-truck.on("buy", transaction({ onPart: "loss" }).move(box.state.wares, truck.state.wares, 1)).precondition(box.touch);
+  .when(self.state.local.served.atLeast(3), transaction({ onPart: "loss" })
+    .request(self.state.local.wares.subtract(1))
+    .response(truck.state.local.cargo.subtract(1))
+    .error(self.state.local.served.add(1)))
+  .when(self.state.local.served.atLeast(1), docked.send({ n: 1 })));
+truck.on("buy", transaction({ onPart: "loss" }).move(box.state.local.wares, truck.state.local.wares, 1)).precondition(box.touch);
 truck.on("haggle", transaction({ onPart: "loss" })
-  .request([truck.state.cargo.subtract(1), truck.state.wares.add(1)])
-  .response(box.state.wares.subtract(1))
-  .error(truck.state.inspections.add(1))).precondition(box.touch);
+  .request([truck.state.local.cargo.subtract(1), truck.state.local.wares.add(1)])
+  .response(box.state.local.wares.subtract(1))
+  .error(truck.state.local.inspections.add(1))).precondition(box.touch);
 
 export default definePackage({
   root: "partial",

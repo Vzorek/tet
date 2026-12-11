@@ -8,24 +8,24 @@ export const base = deviceClass({ name: "base", singleton: true });
 export const box = deviceClass({
   name: "box",
   state: {
-    goods: local.number({ min: 0, max: 99 }, 20),
-    open: neighborhood.number({ min: 0, max: 1 }, 1),
+    local: { goods: number({ min: 0, max: 99 }, 20) },
+    neighborhood: { open: number({ min: 0, max: 1 }, 1) },
   },
 });
 
 export const truck = deviceClass({
   name: "truck",
   guest: true,
-  state: {
-    load: local.number({ min: 0, max: 10 }, 0),
-    visits: local.number({ min: 0, max: 999 }, 0),
-  },
+  state: { local: {
+    load: number({ min: 0, max: 10 }, 0),
+    visits: number({ min: 0, max: 999 }, 0),
+  } },
 });
 
 box.provisions(truck);
 
-truck.onEnter(box, (self, host) => guards().when(host.state.open.atLeast(1), self.state.visits.add(1)));
-truck.on("load", transaction({ onPart: "loss" }).moveUpTo(box.state.goods, truck.state.load, 5)).precondition(box.touch);
+truck.onEnter(box, (self, host) => guards().when(host.state.open.atLeast(1), self.state.local.visits.add(1)));
+truck.on("load", transaction({ onPart: "loss" }).moveUpTo(box.state.local.goods, truck.state.local.load, 5)).precondition(box.touch);
 ```
 
 A truck counts its visits to open boxes. With `load`, it takes up to 5 goods from the box, as many as there are.
@@ -52,7 +52,7 @@ Either the host has `onEnter` and `onLeave` for the card, or the card has `onEnt
 While it is held, a card is a [neighbor](rules.md#devices-near-each-other) of its host: the host's other rules read it as they read any device near, with `truck.touch`, `truck.near.count()` or `absent(truck.far)`. Only a visit can change it.
 
 ```ts
-box.on("close", box.state.open.set(0)).precondition(absent(truck.touch));
+box.on("close", box.state.neighborhood.open.set(0)).precondition(absent(truck.touch));
 ```
 
 NOTE: a card taken away too early keeps what it had, and nothing happened. Only in the last moment of writing is that uncertain. Let the screen say when it is done.

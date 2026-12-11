@@ -19,11 +19,11 @@ async function build(values: string, events: string, options = "", view?: string
     await writeFile(join(dir, "tsconfig.json"), JSON.stringify({
       compilerOptions: { strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true }, include: ["game.ts"],
     }));
-    await writeFile(join(dir, "game.ts"), `import { all, definePackage, conserved, deviceClass, environment, event, global, guards, invariant, local, literal, match, neighborhood, observe, random, run, seconds, total, transaction } from ${
+    await writeFile(join(dir, "game.ts"), `import { all, definePackage, conserved, deviceClass, event, guards, invariant, literal, match, observe, random, run, seconds, total, transaction, Bounded, Flag, Latest, Max, Min, Sum, number } from ${
       JSON.stringify(authoring)};
-export const root = deviceClass({ name: "root", singleton: true, state: { ${values} } });
-export const a = deviceClass({ name: "a", state: { n: local.number({ min: 0, max: 100 }, 0), open: neighborhood.number({ min: 0, max: 1 }, 1) } });
-const v = root.state;
+export const root = deviceClass({ name: "root", singleton: true, state: { ${/^environment/.test(values) ? values : `global: { ${values} }`} } });
+export const a = deviceClass({ name: "a", state: { local: { n: number({ min: 0, max: 100 }, 0) }, neighborhood: { open: number({ min: 0, max: 1 }, 1) } } });
+const v = root.state.${/^environment/.test(values) ? "environment" : "global"};
 ${events}
 export default definePackage({ ${options.includes("classes:") ? "" : "classes: [root, a],"} ${options} });
 `);
@@ -40,18 +40,18 @@ export default definePackage({ ${options.includes("classes:") ? "" : "classes: [
   }
 }
 
-const hp = "hp: global.Bounded({ min: 0, max: 1000 }, 900)";
+const hp = "hp: Bounded({ min: 0, max: 1000 }, 900)";
 const refused = async (values: string, events: string, message: RegExp, options?: string, view?: string) => {
   const { errors } = await build(values, events, options, view);
   assert.match(errors.join("\n"), message);
 };
 
 test("every kind of shared value is declared in the singleton class and changed and tested by a device's events", async () => {
-  const { errors, a, root } = await build(`${hp}, sum: global.Sum(), top: global.Max({ min: 1, max: 9 }),
-    low: global.Min({ min: 1, max: 9 }), last: global.Latest({ min: 0, max: 5 }, 2)`, `
+  const { errors, a, root } = await build(`${hp}, sum: Sum(), top: Max({ min: 1, max: 9 }),
+    low: Min({ min: 1, max: 9 }), last: Latest({ min: 0, max: 5 }, 2)`, `
 const hit = a.input("hit", { amount: event.u32(0, 10) });
-a.on(hit, [v.hp.subtract(hit.amount), v.hp.add(3), a.state.n.add(1)]).precondition(all(v.hp.atLeast(1), v.sum.atMost(a.state.n)));
-a.on("rest", [v.sum.add(a.state.n), v.top.max(7), v.low.min(2), v.last.set(5)]);
+a.on(hit, [v.hp.subtract(hit.amount), v.hp.add(3), a.state.local.n.add(1)]).precondition(all(v.hp.atLeast(1), v.sum.atMost(a.state.local.n)));
+a.on("rest", [v.sum.add(a.state.local.n), v.top.max(7), v.low.min(2), v.last.set(5)]);
 a.on("pick", guards().when(v.hp.atLeast(500), v.sum.add(1)).when(v.hp.atMost(499), v.sum.add(2)));
 a.every(seconds(5), v.hp.subtract(1)).precondition(v.hp.atLeast(1));`);
   assert.deepEqual(errors, []);
@@ -71,17 +71,17 @@ a.every(seconds(5), v.hp.subtract(1)).precondition(v.hp.atLeast(1));`);
 
 test("a shared value needs a full root, whose local effects are final", async () => {
   await refused(hp, "", /partial root cannot have shared value "hp": any device may lower it or overwrite it/, 'root: "partial"');
-  await refused("sum: global.Sum()", "", /partial root cannot have shared value "sum": there, declare it as environment\.GCounter/, 'root: "partial"');
-  await refused("low: global.Min({ min: 0, max: 9 })", "", /partial root cannot have shared value "low": no LVar that keeps a minimum is built/, 'root: "partial"');
-  await refused(hp, 'a.on("e", v.hp.add(1)).precondition(a.state.n.atLeast(0), a.state.n.set(0));', /Shared values need remoteReconciliation: "never"/,
+  await refused("sum: Sum()", "", /partial root cannot have shared value "sum": there, declare it as GCounter in the group environment/, 'root: "partial"');
+  await refused("low: Min({ min: 0, max: 9 })", "", /partial root cannot have shared value "low": no LVar that keeps a minimum is built/, 'root: "partial"');
+  await refused(hp, 'a.on("e", v.hp.add(1)).precondition(a.state.local.n.atLeast(0), a.state.local.n.set(0));', /Shared values need remoteReconciliation: "never"/,
     'root: "full", remoteReconciliation: "always"');
 });
 
 test("only the singleton class declares one, and only events use it, the root's too", async () => {
-  await refused(hp, 'export const b = deviceClass({ name: "b", state: { x: global.Sum() } });', /Declare shared values in the singleton class's state/, "classes: [root, a, b]");
+  await refused(hp, 'export const b = deviceClass({ name: "b", state: { global: { x: Sum() } } });', /Declare shared values in the singleton class's state/, "classes: [root, a, b]");
   const only = /Only events read and change shared values yet/;
   await refused(hp, 'const t = root.timelineEvent("t", {}); root.on("e", t.send({})); a.on(t, v.hp.add(1));', only);
-  await refused(hp, 'const t = root.timelineEvent("t", {}); root.on("e", t.send({})); a.on(t, a.state.n.add(1)).precondition(v.hp.atLeast(1));', only);
+  await refused(hp, 'const t = root.timelineEvent("t", {}); root.on("e", t.send({})); a.on(t, a.state.local.n.add(1)).precondition(v.hp.atLeast(1));', only);
   const { errors, root } = await build(hp, 'const t = root.timelineEvent("t", {}); root.on("e", [v.hp.add(9), t.send({})]).precondition(v.hp.atMost(0));');
   assert.deepEqual(errors, []);
   for (const line of ["!(n.read(0, 7, 0) > 0)", "n.set(0, 9, 4);"]) assert.ok(root.includes(line), root);
@@ -92,7 +92,7 @@ test("an event changes shared values at most four times", async () => {
 });
 
 test("a JS callback changes one through its api, and reads what its event recorded", async () => {
-  const values = `${hp}, sum: global.Sum(), top: global.Max({ min: 0, max: 9 }), low: global.Min({ min: 0, max: 9 }), last: global.Latest({ min: 0, max: 9 })`;
+  const values = `${hp}, sum: Sum(), top: Max({ min: 0, max: 9 }), low: Min({ min: 0, max: 9 }), last: Latest({ min: 0, max: 9 })`;
   const { errors, a, root } = await build(values, `
 const look = a.input("look", { hp: observe.global(v.hp) });
 a.on(look, run(({ inputs, local, api }) => { local.n = inputs.hp; api.add.sum(1); api.add.hp(2); api.subtract.hp(3); api.max.top(4); api.min.low(5); api.set.last(6); }))
@@ -106,25 +106,25 @@ root.on("e", run(({ api }) => { api.set.last(1); }));`);
   await refused(hp, 'a.on("e", run(({ api }) => { api.set.hp(1); }));', /No shared Latest "hp"/);
   await refused(hp, 'a.on("e", run(({ api }) => { api.read.hp(); }));', /No environment field "hp"/);
   // Only what may change one has it in its api.
-  await refused(hp, `export const b = deviceClass({ name: "b", state: { m: local.number({ min: 0, max: 9 }, 0) } });
-a.on("e", transaction({ onPart: "loss" }).request(run(() => true), run(({ api }) => { api.add.hp(1); })).response(b.state.m.add(1))).precondition(b.near);`,
+  await refused(hp, `export const b = deviceClass({ name: "b", state: { local: { m: number({ min: 0, max: 9 }, 0) } } });
+a.on("e", transaction({ onPart: "loss" }).request(run(() => true), run(({ api }) => { api.add.hp(1); })).response(b.state.local.m.add(1))).precondition(b.near);`,
   /No environment counter or shared value that adds "hp"/, "classes: [root, a, b]");
   await refused(hp, 'root.on("e", run(({ global }) => { global.hp = 1; }));', /Property 'hp' does not exist/);
 });
 
 test("an event computes with the value it recorded", async () => {
-  const { errors, a } = await build(hp, `a.on("e", a.state.n.set(observe.global(v.hp))).precondition(observe.global(v.hp).atMost(100));
+  const { errors, a } = await build(hp, `a.on("e", a.state.local.n.set(observe.global(v.hp))).precondition(observe.global(v.hp).atMost(100));
 root.on("r", v.hp.add(1)).precondition(observe.global(v.hp).atLeast(1));`);
   assert.deepEqual(errors, []);
   assert.ok(a.includes("api.observe(1, 1, 0, 1000, 8, 0, 0, 0);") && a.includes("n.capture(1, 0) <= 100") && a.includes("n.set(0, n.capture(1, 0));"), a);
 });
 
 test("ticks, encounters, arms, params and neighbors' values go with one; each arm's event keeps the rule's precondition", async () => {
-  const { errors, a } = await build(`${hp}, sum: global.Sum()`, `
+  const { errors, a } = await build(`${hp}, sum: Sum()`, `
 const game = { top: 7 };
-a.onEnter(a.near.where(a.state.open.atLeast(1)), (self, other) => guards().when(v.hp.atLeast(10), v.sum.add(other.state.open)).else(v.hp.subtract(1)));
-a.every(seconds(2), v.sum.add(a.near.max(a.state.open))).precondition(all(v.hp.atLeast(a.near.count()), a.state.n.atLeast(1)));
-a.on("pick", match(a.state.n).when(1, v.sum.add(1)).when(2, v.sum.add(2))).precondition(v.hp.atLeast(5));`);
+a.onEnter(a.near.where(a.state.neighborhood.open.atLeast(1)), (self, other) => guards().when(v.hp.atLeast(10), v.sum.add(other.state.open)).else(v.hp.subtract(1)));
+a.every(seconds(2), v.sum.add(a.near.max(a.state.neighborhood.open))).precondition(all(v.hp.atLeast(a.near.count()), a.state.local.n.atLeast(1)));
+a.on("pick", match(a.state.local.n).when(1, v.sum.add(1)).when(2, v.sum.add(2))).precondition(v.hp.atLeast(5));`);
   assert.deepEqual(errors, []);
   // An arm is an event of its own code, whose guard holds the rule's precondition and the arm's test.
   for (const value of [1, 2]) {
@@ -136,9 +136,9 @@ a.on("pick", match(a.state.n).when(1, v.sum.add(1)).when(2, v.sum.add(2))).preco
 
 test("a merge changes shared values by what is fixed or recorded; anything else is refused", async () => {
   const test = "v.hp.atLeast(1)", hit = "v.hp.subtract(5)";
-  const { errors, a, root, names } = await build(`${hp}, sum: global.Sum()`, `
+  const { errors, a, root, names } = await build(`${hp}, sum: Sum()`, `
 const hit = a.input("hit", { amount: event.u32(0, 10) });
-a.on(hit, v.hp.subtract(hit.amount)).precondition(all(${test}, a.state.n.atLeast(0)), [v.hp.subtract(1), v.sum.add(hit.amount)], "auto");
+a.on(hit, v.hp.subtract(hit.amount)).precondition(all(${test}, a.state.local.n.atLeast(0)), [v.hp.subtract(1), v.sum.add(hit.amount)], "auto");
 a.on("low", ${hit}).precondition(${test}, v.sum.add(1), "manualLowSeverity");
 a.on("none", ${hit}).precondition(${test}, []);
 a.on("plain", ${hit}).precondition(${test});
@@ -150,14 +150,14 @@ root.on("r", ${hit}).precondition(${test}, v.sum.add(2), "manualHighSeverity");`
   for (const line of ["n.set(0, 1, 5);", "n.set(1, n.capture(1, 0), 4);", "n.set(1, 1, 4);"]) assert.ok(a.includes(line), `${line}\n${a}`);
   for (const line of ["shared 0 hp", "shared 1 sum", "event 0 1 hit", "event 1 1 r"]) assert.ok(names.split("\n").includes(line), `${line}\n${names}`);
 
-  const own = "a.state.n.add(1)";
+  const own = "a.state.local.n.add(1)";
   for (const [events, message] of [
     [`a.on("e", ${hit}).precondition(${test}, ${own});`, /The merge of event "e" changes the a's own state, which is not supported yet/],
     [`a.on("e", [${hit}, ${own}]).precondition(${test}, ${hit});`, /The action of event "e" also changes the a's own state, which a merge cannot take back yet/],
-    [`a.on("e", ${hit}).precondition(${test}, v.hp.subtract(a.state.n));`, /An amount in the merge of event "e" is the a's own state/],
+    [`a.on("e", ${hit}).precondition(${test}, v.hp.subtract(a.state.local.n));`, /An amount in the merge of event "e" is the a's own state/],
     [`a.on("e", ${hit}).precondition(${test}, run(({ api }) => { api.add.hp(1); }));`, /The merge of event "e" runs a JS callback/],
     [`a.on("e", ${hit}).precondition(${test}, guards().when(v.hp.atLeast(2), ${hit}));`, /The merge of event "e" branches/],
-    [`a.on("e", ${hit}).precondition(a.state.n.atLeast(1), ${hit});`, /The merge of event "e" would never run: only tests of shared values are checked/],
+    [`a.on("e", ${hit}).precondition(a.state.local.n.atLeast(1), ${hit});`, /The merge of event "e" would never run: only tests of shared values are checked/],
     [`a.on("e", ${hit}).precondition(${test}, [${Array(5).fill(hit).join(", ")}]);`, /The merge of event "e" changes shared values at most 4 times/],
     [`const draw = random.capture({ roll: random.u32(1, 6) }); a.on("e", v.hp.subtract(draw.roll)).precondition(${test}, v.hp.subtract(draw.roll));`,
       /An amount in the merge of event "e" is a random draw, which is not recorded/],
@@ -169,9 +169,9 @@ root.on("r", ${hit}).precondition(${test}, v.sum.add(2), "manualHighSeverity");`
 
 test("a postcondition tests shared values after the action; it has the merge of a precondition, and its refusals", async () => {
   const test = "v.hp.atLeast(1)", hit = "v.hp.subtract(5)";
-  const { errors, a, root } = await build(`${hp}, sum: global.Sum()`, `
+  const { errors, a, root } = await build(`${hp}, sum: Sum()`, `
 const hit = a.input("hit", { amount: event.u32(0, 10) });
-a.on(hit, v.hp.subtract(hit.amount)).precondition(a.state.n.atLeast(1)).postcondition(all(${test}, v.sum.atMost(hit.amount)), v.sum.add(hit.amount), "auto");
+a.on(hit, v.hp.subtract(hit.amount)).precondition(a.state.local.n.atLeast(1)).postcondition(all(${test}, v.sum.atMost(hit.amount)), v.sum.add(hit.amount), "auto");
 a.on("low", guards().when(v.hp.atLeast(9), ${hit}).else(v.sum.add(1))).precondition(v.sum.atMost(3)).postcondition(${test});
 a.every(seconds(5), ${hit}).postcondition(${test});
 root.on("r", ${hit}).postcondition(${test}, [], "manualLowSeverity");`);
@@ -183,11 +183,11 @@ root.on("r", ${hit}).postcondition(${test}, [], "manualLowSeverity");`);
   assert.match(root, /n\.read\(0, 8, 1\);/);
   assert.match(root, /api\.merge\(1, 2, 2\);/);
 
-  const own = "a.state.n.add(1)", t = `const t = root.timelineEvent("t", {}); root.on("e", t.send({}));`;
+  const own = "a.state.local.n.add(1)", t = `const t = root.timelineEvent("t", {}); root.on("e", t.send({}));`;
   for (const [events, message] of [
-    [`a.on("e", ${hit}).postcondition(a.state.n.atLeast(1));`, /The postcondition of event "e" tests more than shared values/],
+    [`a.on("e", ${hit}).postcondition(a.state.local.n.atLeast(1));`, /The postcondition of event "e" tests more than shared values/],
     [`a.on("e", ${hit}).postcondition(all(${test}, run(() => true)));`, /The postcondition of event "e" tests more than shared values/],
-    [`a.on("e", ${hit}).postcondition(v.hp.atLeast(a.state.n));`, /A bound in the postcondition of event "e" is the a's own state/],
+    [`a.on("e", ${hit}).postcondition(v.hp.atLeast(a.state.local.n));`, /A bound in the postcondition of event "e" is the a's own state/],
     [`a.on("e", [${hit}, ${own}]).postcondition(${test}, ${hit});`, /The action of event "e" also changes the a's own state, which a merge cannot take back yet/],
     [`a.on("e", ${hit}).postcondition(${test}, ${own});`, /The merge of event "e" changes the a's own state/],
     [`a.on("e", ${hit}).postcondition(${test}, undefined, "auto");`, /An application says who applies the merge: there is none/],
@@ -195,33 +195,33 @@ root.on("r", ${hit}).postcondition(${test}, [], "manualLowSeverity");`);
     [`a.on("e", ${hit}).precondition(${test}, []).postcondition(${test}, []);`, /A rule has one merge/],
     [`a.on("e", ${hit}).precondition(${test}).postcondition(${test}, []);`, /The merge of event "e" would not say which condition failed/],
     [`a.on("e", ${hit}).precondition(${test}, []).postcondition(${test});`, /The merge of event "e" would not say which condition failed/],
-    [`a.on("e", ${hit}).precondition(a.state.n.atLeast(1), []).postcondition(${test});`, /The merge of event "e" would never run/],
+    [`a.on("e", ${hit}).precondition(a.state.local.n.atLeast(1), []).postcondition(${test});`, /The merge of event "e" would never run/],
     [`a.every(seconds(5), ${hit}).postcondition(${test}, ${hit});`, /A merge is not built for ticks/],
     [`${t} a.on(t, ${own}).postcondition(${test});`, /A postcondition is not built for reactions and request rules/],
   ] as const) await refused(hp, events, message);
 });
 
 test("a transaction changes none in its halves, but one beside it", async () => {
-  const start = (half: string) => `export const b = deviceClass({ name: "b", state: { m: local.number({ min: 0, max: 9 }, 0) } });
+  const start = (half: string) => `export const b = deviceClass({ name: "b", state: { local: { m: number({ min: 0, max: 9 }, 0) } } });
 a.onEnter(b, ${half});`;
   const options = "classes: [root, a, b]", refusedHere = /A transaction's halves change their own two devices: change a shared value beside it/;
-  await refused(hp, start('transaction({ onPart: "loss" }).request(a.state.n.add(1)).response(v.hp.add(1))'), refusedHere, options);
-  await refused(hp, start('transaction({ onPart: "loss" }).request([a.state.n.add(1), v.hp.add(1)])'), refusedHere, options);
-  await refused(hp, start('transaction({ onPart: "loss" }).request(a.state.n.add(1)).response(v.hp.atLeast(1), [])'), refusedHere, options);
-  const { errors, a } = await build(hp, start('[transaction({ onPart: "loss" }).request(v.hp.atLeast(1), a.state.n.add(1)).response(b.state.m.add(1)), v.hp.add(2)]'), options);
+  await refused(hp, start('transaction({ onPart: "loss" }).request(a.state.local.n.add(1)).response(v.hp.add(1))'), refusedHere, options);
+  await refused(hp, start('transaction({ onPart: "loss" }).request([a.state.local.n.add(1), v.hp.add(1)])'), refusedHere, options);
+  await refused(hp, start('transaction({ onPart: "loss" }).request(a.state.local.n.add(1)).response(v.hp.atLeast(1), [])'), refusedHere, options);
+  const { errors, a } = await build(hp, start('[transaction({ onPart: "loss" }).request(v.hp.atLeast(1), a.state.local.n.add(1)).response(b.state.local.m.add(1)), v.hp.add(2)]'), options);
   assert.deepEqual(errors, []);
   assert.ok(a.includes("n.set(0, 2, 4);") && a.includes("n.start(1") && a.includes("!(n.read(0, 5) < 1)"), a);
 });
 
 test("an environment value under a full root is refused, for a shared one", async () => {
-  const values = "e: environment.Flag()", raise = 'a.on("x", v.e.raise());';
+  const values = "environment: { e: Flag() }", raise = 'a.on("x", v.e.raise());';
   await refused(values, raise, /Environment value "e" would merge as heard, in no order: under a full root, declare a shared value/, 'root: "full"');
   assert.deepEqual((await build(values, raise, 'root: "partial"')).errors, []);
 });
 
 test("an invariant reads one in the singleton class's state", async () => {
   const declared = `invariants: [invariant("alive", game => game.root.every(({ state }) => state.hp > 0)),
-    invariant("damage", total(v.hp, a.state.n).atMost(1000)), invariant("as made", conserved(v.hp, a.state.n))]`;
+    invariant("damage", total(v.hp, a.state.local.n).atMost(1000)), invariant("as made", conserved(v.hp, a.state.local.n))]`;
   const { errors, invariants } = await build(hp, 'root.invariant("not whole", state => state.hp < 1000);', declared);
   assert.deepEqual(errors, []);
   const { names, shared, check } = runInNewContext(invariants) as {

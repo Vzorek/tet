@@ -105,9 +105,9 @@ new BayouReplica(
 
 test("stable action resolution cannot borrow a value from a type assertion", async () => {
   const result = await project(`
-import { deviceClass, local, type StableAction } from ${JSON.stringify(authoring)};
-const device = deviceClass({ name: "device", state: { unlocked: local.Flag() } });
-const expected = { action: device.state.unlocked.raise() };
+import { deviceClass, type StableAction, Flag } from ${JSON.stringify(authoring)};
+const device = deviceClass({ name: "device", state: { local: { unlocked: Flag() } } });
+const expected = { action: device.state.local.unlocked.raise() };
 const empty = {};
 const forged = empty as typeof expected;
 const action: StableAction = forged.action;

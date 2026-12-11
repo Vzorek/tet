@@ -369,10 +369,10 @@ function sortNames(callback: Callback, values: ReadonlyMap<string, string | unde
 }
 
 /** Whether a value is the authoring API's (a class, a handle, an encounter's `self` or neighbor), or an object of them. */
-function buildOnly(value: unknown): boolean {
+function buildOnly(value: unknown, depth = 2): boolean {
   if (callOf(value) || refOf(value)) return true;
   return typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype &&
-    Object.values(value).some(item => !!callOf(item) || !!refOf(item));
+    depth > 0 && Object.values(value).some(item => buildOnly(item, depth - 1));
 }
 
 /** What is copied for a top-level declaration: one variable declaration of a statement, or the statement. */

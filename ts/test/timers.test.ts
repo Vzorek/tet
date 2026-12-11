@@ -111,9 +111,9 @@ test("the timers example builds with timers, and its device adapter gets the dev
 });
 
 test("timer durations are build-time constants and take a u32 of the payload", async () => {
-  const header = `import { deviceClass, local, event, elapsed, seconds, minutes, all, definePackage } from AUTHORING;
-const player = deviceClass({ name: "player", state: { door: local.number({ min: 0, max: 1 }, 0) } });
-const open = player.state.door.set(1);
+  const header = `import { deviceClass, event, elapsed, seconds, minutes, all, definePackage, number } from AUTHORING;
+const player = deviceClass({ name: "player", state: { local: { door: number({ min: 0, max: 1 }, 0) } } });
+const open = player.state.local.door.set(1);
 `;
   const footer = `export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });\n`;
   await scratch(`${header}player.on("open", open).precondition(all(elapsed(minutes(2)), elapsed(seconds(3))), open);\n${footer}`,

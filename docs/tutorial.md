@@ -29,7 +29,7 @@ On the left are the files:
 Replace `game.ts` with this:
 
 ```ts
-import { absent, defineGameParams, definePackage, deviceClass, local, runtime, seconds, transaction } from "./authoring.js";
+import { absent, defineGameParams, definePackage, deviceClass, runtime, seconds, transaction, number } from "./authoring.js";
 
 const game = defineGameParams({ warmth: runtime.number({ min: 0, max: 100 }, 5) });
 
@@ -38,19 +38,19 @@ export const base = deviceClass({ name: "base", singleton: true });
 
 export const fire = deviceClass({
   name: "fire",
-  state: { heat: local.number({ min: 0, max: 100 }, 50) },
+  state: { local: { heat: number({ min: 0, max: 100 }, 50) } },
 });
-fire.every(seconds(1), fire.state.heat.subtract(1));
+fire.every(seconds(1), fire.state.local.heat.subtract(1));
 
 export const player = deviceClass({
   name: "player",
-  state: { wood: local.number({ min: 0, max: 5 }, 0) },
+  state: { local: { wood: number({ min: 0, max: 5 }, 0) } },
 });
-player.on("chop", player.state.wood.add(1)).precondition(absent(fire.near));
+player.on("chop", player.state.local.wood.add(1)).precondition(absent(fire.near));
 
 player.onEnter(fire.near, transaction({ onPart: "loss" })
-  .request(player.state.wood.atLeast(1), player.state.wood.subtract(1))
-  .response(fire.state.heat.add(game.params.warmth)));
+  .request(player.state.local.wood.atLeast(1), player.state.local.wood.subtract(1))
+  .response(fire.state.local.heat.add(game.params.warmth)));
 
 export default definePackage({
   root: "full",

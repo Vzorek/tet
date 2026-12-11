@@ -23,14 +23,14 @@ const packs = join(here, "../../games/partial-packs");
 
 /** A game of a charger and a pack with a trigger and a battery around `body`. */
 function game(body: string, options = ""): string {
-  return `import { definePackage, deviceClass, local, neighborhood, environment, physical, event, absent, all, sequence, seconds } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
-export const charger = deviceClass({ name: "charger", state: {
-  open: neighborhood.number({ min: 0, max: 1 }, 1),
-} });
+  return `import { definePackage, deviceClass, physical, event, absent, all, sequence, seconds, GCounter, number } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
+export const charger = deviceClass({ name: "charger", state: { neighborhood: {
+  open: number({ min: 0, max: 1 }, 1),
+} } });
 export const pack = deviceClass({
   name: "pack",
   physical: { trigger: physical.Flag(), battery: physical.number({ min: 0, max: 100 }) },
-  state: { charge: local.number({ min: 0, max: 360 }, 60), cell: local.number({ min: 0, max: 100 }, 0) },
+  state: { local: { charge: number({ min: 0, max: 360 }, 60), cell: number({ min: 0, max: 100 }, 0) } },
 });
 ${body}
 export default definePackage({ classes: [charger, pack]${options} });
@@ -72,16 +72,16 @@ const reads = (games: GameModel[], name: string) => (operation(games, name).capt
 
 test("a tick that only contributes still ticks", async () => {
   const { games, errors } = await read(game(`
-export const hub = deviceClass({ name: "hub", singleton: true, state: { shots: environment.GCounter() } });
-pack.every(seconds(1), hub.state.shots.add(1));`).replace("[charger, pack]", "[charger, pack, hub]"));
+export const hub = deviceClass({ name: "hub", singleton: true, state: { environment: { shots: GCounter() } } });
+pack.every(seconds(1), hub.state.environment.shots.add(1));`).replace("[charger, pack]", "[charger, pack, hub]"));
   assert.deepEqual(errors, []);
   assert.deepEqual(pack(games!).operations.map(item => [item.tick?.period, !!item.contribution]), [[1000, false]]);
 });
 
 test("physical fields are recorded reads with their ranges, in name order", async () => {
   const { games, errors } = await read(game(`
-pack.on("check", pack.state.cell.set(pack.physical.battery)).precondition(pack.state.cell.atMost(100));
-pack.on("fire", pack.state.charge.subtractClamped(5))
+pack.on("check", pack.state.local.cell.set(pack.physical.battery)).precondition(pack.state.local.cell.atMost(100));
+pack.on("fire", pack.state.local.charge.subtractClamped(5))
   .precondition(all(pack.physical.trigger.atLeast(1), pack.physical.battery.atMost(90)));`));
   assert.deepEqual(errors, []);
   assert.deepEqual(pack(games!).physical, [
@@ -98,11 +98,11 @@ pack.on("fire", pack.state.charge.subtractClamped(5))
 
 test("a tick fires every period, binds the nearest neighbor at each firing, and records no device input", async () => {
   const { games, errors } = await read(game(`
-pack.every(seconds(1), pack.state.charge.subtractClamped(1)).precondition(pack.state.charge.atLeast(1));
-const dock = charger.near.where(charger.state.open.atLeast(1));
-pack.every(seconds(2), pack.state.charge.add(10), { maxMerge: seconds(4) })
-  .precondition(all(dock, pack.state.charge.atMost(350)));
-pack.every(seconds(1), pack.state.charge.subtractClamped(5)).precondition(pack.physical.trigger.atLeast(1));`));
+pack.every(seconds(1), pack.state.local.charge.subtractClamped(1)).precondition(pack.state.local.charge.atLeast(1));
+const dock = charger.near.where(charger.state.neighborhood.open.atLeast(1));
+pack.every(seconds(2), pack.state.local.charge.add(10), { maxMerge: seconds(4) })
+  .precondition(all(dock, pack.state.local.charge.atMost(350)));
+pack.every(seconds(1), pack.state.local.charge.subtractClamped(5)).precondition(pack.physical.trigger.atLeast(1));`));
   assert.deepEqual(errors, []);
   assert.deepEqual(operation(games!, "every~001").tick, { period: 1000, maxMerge: 10_000 });
   assert.deepEqual(operation(games!, "every~002").tick, { period: 2000, maxMerge: 4000 });
@@ -113,37 +113,37 @@ pack.every(seconds(1), pack.state.charge.subtractClamped(5)).precondition(pack.p
 });
 
 test("the build refuses what a tick or physical state cannot mean", async () => {
-  assert.match(await refused(`pack.every(500, pack.state.charge.subtractClamped(1)).precondition(pack.state.charge.atLeast(1));`),
+  assert.match(await refused(`pack.every(500, pack.state.local.charge.subtractClamped(1)).precondition(pack.state.local.charge.atLeast(1));`),
     /A tick's period must be at least 1000 ms/);
-  assert.match(await refused(`pack.every(seconds(1), pack.state.charge.subtractClamped(1), { maxMerge: seconds(20) })
-    .precondition(pack.state.charge.atLeast(1));`), /maxMerge must be from its period \(1000 ms\) through 10000 ms/);
+  assert.match(await refused(`pack.every(seconds(1), pack.state.local.charge.subtractClamped(1), { maxMerge: seconds(20) })
+    .precondition(pack.state.local.charge.atLeast(1));`), /maxMerge must be from its period \(1000 ms\) through 10000 ms/);
   assert.match(await refused(`const c = pack.input("c", { n: event.u32(0, 3) });
-pack.on(c, pack.state.charge.add(c.n));
-pack.every(seconds(1), pack.state.charge.add(c.n)).precondition(pack.state.charge.atLeast(1));`), /The operand must be a value of this event/);
-  assert.match(await refused(`pack.every(seconds(1), pack.state.charge.subtractClamped(1)).precondition(pack.state.charge.atLeast(1), pack.state.charge.set(0));`),
+pack.on(c, pack.state.local.charge.add(c.n));
+pack.every(seconds(1), pack.state.local.charge.add(c.n)).precondition(pack.state.local.charge.atLeast(1));`), /The operand must be a value of this event/);
+  assert.match(await refused(`pack.every(seconds(1), pack.state.local.charge.subtractClamped(1)).precondition(pack.state.local.charge.atLeast(1), pack.state.local.charge.set(0));`),
     /A merge is not built for ticks/);
-  assert.match(await refused(`charger.on("peek", charger.state.open.set(pack.physical.trigger)).precondition(charger.state.open.atLeast(1));`),
+  assert.match(await refused(`charger.on("peek", charger.state.neighborhood.open.set(pack.physical.trigger)).precondition(charger.state.neighborhood.open.atLeast(1));`),
     /A class reads only its own physical state/);
   const guest = await read(game(`export const card = deviceClass({
   name: "card", guest: true,
-  physical: { f: physical.Flag() }, state: { n: local.number({ min: 0, max: 9 }, 0) } });
+  physical: { f: physical.Flag() }, state: { local: { n: number({ min: 0, max: 9 }, 0) } } });
 card.onEnter(charger, () => []);`).replace("classes: [charger, pack]", "classes: [card, charger, pack]"));
   assert.match(guest.errors.join("\n"), /declares no physical state/);
-  const root = await read(game(`export const base = deviceClass({ name: "base", singleton: true, state: { n: local.number({ min: 0, max: 9 }, 0) } });
+  const root = await read(game(`export const base = deviceClass({ name: "base", singleton: true, state: { local: { n: number({ min: 0, max: 9 }, 0) } } });
 export const ping = base.timelineEvent("ping", { n: event.u32(0, 1) });
-base.every(seconds(1), base.state.n.add(1)).precondition(base.state.n.atMost(8));`)
+base.every(seconds(1), base.state.local.n.add(1)).precondition(base.state.local.n.atMost(8));`)
     .replace("classes: [charger, pack]", "classes: [base, charger, pack], root: \"partial\""));
   assert.match(root.errors.join("\n"), /Ticks on the root class are not built/);
 });
 
 test("a reaction records the physical values it reads after the timeline event's data", async () => {
   const { games, errors } = await read(game(`
-export const base = deviceClass({ name: "base", singleton: true, state: { n: local.number({ min: 0, max: 9 }, 0) } });
+export const base = deviceClass({ name: "base", singleton: true, state: { local: { n: number({ min: 0, max: 9 }, 0) } } });
 export const storm = base.timelineEvent("storm", { level: event.u32(0, 10) });
 export const warn = base.request("warn", { level: event.u32(0, 10) });
-base.on(warn, sequence(base.state.n.add(1), storm.send({ level: warn.data.level })))
-  .precondition(base.state.n.atMost(8));
-pack.on(storm, pack.state.cell.set(pack.physical.battery)).precondition(pack.physical.battery.atLeast(20));`)
+base.on(warn, sequence(base.state.local.n.add(1), storm.send({ level: warn.data.level })))
+  .precondition(base.state.local.n.atMost(8));
+pack.on(storm, pack.state.local.cell.set(pack.physical.battery)).precondition(pack.physical.battery.atLeast(20));`)
     .replace("classes: [charger, pack]", "classes: [base, charger, pack], root: \"partial\""));
   assert.deepEqual(errors, []);
   const reaction = pack(games!).reactions![0]!;

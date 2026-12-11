@@ -100,9 +100,9 @@ test("scoped build elides only proven tautologies from the generated JS", async 
   const dir = await mkdtemp(join(tmpdir(), "tet-scoped-proof-"));
   const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
   try {
-    await writeFile(join(dir, "game.mts"), `import { deviceClass, local, definePackage } from ${JSON.stringify(authoring)};
-const player = deviceClass({ name: "player", state: { value: local.number({ min: 0, max: 10 }, 0) } });
-player.on("safe", player.state.value.set(1)).precondition(player.state.value.atLeast(0), player.state.value.set(0));
+    await writeFile(join(dir, "game.mts"), `import { deviceClass, definePackage, number } from ${JSON.stringify(authoring)};
+const player = deviceClass({ name: "player", state: { local: { value: number({ min: 0, max: 10 }, 0) } } });
+player.on("safe", player.state.local.value.set(1)).precondition(player.state.local.value.atLeast(0), player.state.local.value.set(0));
 export default definePackage({root: "full", remoteReconciliation: "always", classes: [player]});`);
     await writeFile(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: true, module: "NodeNext", target: "ES2022" }, files: ["game.mts"] }));
     const proven = await buildGame(join(dir, "tsconfig.json"), join(dir, "proven"));
@@ -122,11 +122,11 @@ test("a proven seeded-capture tautology retains its operand validation in genera
   const dir = await mkdtemp(join(tmpdir(), "tet-scoped-seed-"));
   const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
   try {
-    await writeFile(join(dir, "game.mts"), `import { deviceClass, local, random, definePackage } from ${JSON.stringify(authoring)};
-const player = deviceClass({ name: "player", state: { value: local.number({ min: 0, max: 10 }, 0) } });
+    await writeFile(join(dir, "game.mts"), `import { deviceClass, random, definePackage, number } from ${JSON.stringify(authoring)};
+const player = deviceClass({ name: "player", state: { local: { value: number({ min: 0, max: 10 }, 0) } } });
 const captures = random.capture({ zero: random.u32(0, 0) });
-player.on("safe", player.state.value.set(1))
-  .precondition(player.state.value.atLeast(captures.zero), player.state.value.set(0));
+player.on("safe", player.state.local.value.set(1))
+  .precondition(player.state.local.value.atLeast(captures.zero), player.state.local.value.set(0));
 export default definePackage({root: "full", remoteReconciliation: "always", classes: [player]});`);
     await writeFile(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: true, module: "NodeNext", target: "ES2022" }, files: ["game.mts"] }));
     const result = await buildGame(join(dir, "tsconfig.json"), join(dir, "generated"));
@@ -141,9 +141,9 @@ test("bounds-relative tautologies retain guards for direct callers with repairab
   const dir = await mkdtemp(join(tmpdir(), "tet-scoped-bound-"));
   const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
   try {
-    await writeFile(join(dir, "game.mts"), `import { deviceClass, local, definePackage } from ${JSON.stringify(authoring)};
-const player = deviceClass({ name: "player", state: { value: local.number({ min: 2, max: 10 }, 2) } });
-player.on("repair", player.state.value.set(2)).precondition(player.state.value.atLeast(2), player.state.value.set(2));
+    await writeFile(join(dir, "game.mts"), `import { deviceClass, definePackage, number } from ${JSON.stringify(authoring)};
+const player = deviceClass({ name: "player", state: { local: { value: number({ min: 2, max: 10 }, 2) } } });
+player.on("repair", player.state.local.value.set(2)).precondition(player.state.local.value.atLeast(2), player.state.local.value.set(2));
 export default definePackage({root: "full", remoteReconciliation: "always", classes: [player]});`);
     await writeFile(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: true, module: "NodeNext", target: "ES2022" }, files: ["game.mts"] }));
     const result = await buildGame(join(dir, "tsconfig.json"), join(dir, "generated"));

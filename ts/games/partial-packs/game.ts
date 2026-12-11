@@ -1,6 +1,5 @@
 import {
-  definePackage, deviceClass, local, neighborhood, environment, physical, event, all,
-  runtime, seconds, transaction,
+  definePackage, deviceClass, physical, event, all, runtime, seconds, transaction, GCounter, number,
 } from "../authoring.js";
 
 // A synthetic fixture for a partial root, not a port of any game (GhostBuster is ../ghostbuster): ticks and
@@ -19,26 +18,28 @@ import {
 export const base = deviceClass({
   name: "base", singleton: true,
   state: {
-    storms: local.number({ min: 0, max: 1000 }, 0),
-    shots: environment.GCounter(),
+    local: { storms: number({ min: 0, max: 1000 }, 0) },
+    environment: { shots: GCounter() },
   },
 });
 
 export const storm = base.timelineEvent("storm", { level: event.u32(0, 10) });
 export const warn = base.request("warn", { level: event.u32(0, 10) });
-base.on(warn, [base.state.storms.add(1), storm.send({ level: warn.data.level })])
-  .precondition(base.state.storms.atMost(999));
+base.on(warn, [base.state.local.storms.add(1), storm.send({ level: warn.data.level })])
+  .precondition(base.state.local.storms.atMost(999));
 
 export const charger = deviceClass({
   name: "charger",
   state: {
-    open: neighborhood.number({ min: 0, max: 1 }, 1),
-    stock: local.number({ min: 0, max: 100_000 }, 100_000), // charge it can sell
-    till: local.number({ min: 0, max: 100_000 }, 0),        // points it took
+    local: {
+      stock: number({ min: 0, max: 100_000 }, 100_000), // charge it can sell
+      till: number({ min: 0, max: 100_000 }, 0),        // points it took
+    },
+    neighborhood: { open: number({ min: 0, max: 1 }, 1) },
   },
 });
-charger.on("close", charger.state.open.set(0)).precondition(charger.state.open.atLeast(1));
-charger.on("open", charger.state.open.set(1)).precondition(charger.state.open.atMost(0));
+charger.on("close", charger.state.neighborhood.open.set(0)).precondition(charger.state.neighborhood.open.atLeast(1));
+charger.on("open", charger.state.neighborhood.open.set(1)).precondition(charger.state.neighborhood.open.atMost(0));
 
 export const pack = deviceClass({
   name: "pack",
@@ -47,63 +48,65 @@ export const pack = deviceClass({
     battery: physical.number({ min: 0, max: 100 }), // percent
   },
   state: {
-    charge: local.number({ min: 0, max: 360 }, 60),
-    beam: neighborhood.number({ min: 0, max: 1 }, 0), // advertised: what others would see of the beam
-    shots: local.number({ min: 0, max: 100000 }, 0),
-    cell: local.number({ min: 0, max: 100 }, 0),     // the battery when last checked
-    shielded: local.number({ min: 0, max: 1 }, 0),
-    points: local.number({ min: 0, max: 1000 }, 30),
-    trapped: local.number({ min: 0, max: 8 }, 0), // ectoplasm caught
-    busted: local.number({ min: 0, max: 100 }, 0),
+    local: {
+      charge: number({ min: 0, max: 360 }, 60),
+      shots: number({ min: 0, max: 100000 }, 0),
+      cell: number({ min: 0, max: 100 }, 0),     // the battery when last checked
+      shielded: number({ min: 0, max: 1 }, 0),
+      points: number({ min: 0, max: 1000 }, 30),
+      trapped: number({ min: 0, max: 8 }, 0), // ectoplasm caught
+      busted: number({ min: 0, max: 100 }, 0),
+    },
+    neighborhood: { beam: number({ min: 0, max: 1 }, 0) }, // advertised: what others would see of the beam
   },
 });
 
 export const ghost = deviceClass({
   name: "ghost",
-  state: {
-    health: local.number({ min: 0, max: 20 }, 20),
-    soul: local.number({ min: 0, max: 1 }, 1), // its own ectoplasm
-  },
+  state: { local: {
+    health: number({ min: 0, max: 20 }, 20),
+    soul: number({ min: 0, max: 1 }, 1), // its own ectoplasm
+  } },
 });
 
 /** Pays visitors; the organizer may change both during the game: what it pays, and up to how much in all. */
 export const tent = deviceClass({
   name: "tent",
   params: { prize: runtime.number({ min: 1, max: 10 }, 2), most: runtime.number({ min: 0, max: 900 }, 2) },
-  state: { paid: local.number({ min: 0, max: 1000 }, 0) },
+  state: { local: { paid: number({ min: 0, max: 1000 }, 0) } },
 });
-tent.on("pay", tent.state.paid.add(tent.params.prize)).precondition(tent.state.paid.atMost(tent.params.most));
+tent.on("pay", tent.state.local.paid.add(tent.params.prize)).precondition(tent.state.local.paid.atMost(tent.params.most));
 
-pack.every(seconds(1), pack.state.charge.subtractClamped(1)).precondition(pack.state.charge.atLeast(1));
-pack.every(seconds(1), [pack.state.charge.subtract(5), pack.state.beam.set(1), pack.state.shots.add(1), base.state.shots.add(1)])
-  .precondition(all(pack.physical.trigger.atLeast(1), pack.state.charge.atLeast(5)));
-pack.every(seconds(1), pack.state.beam.set(0)).precondition(pack.physical.trigger.atMost(0));
-const dock = charger.near.where(charger.state.open.atLeast(1));
+pack.every(seconds(1), pack.state.local.charge.subtractClamped(1)).precondition(pack.state.local.charge.atLeast(1));
+pack.every(seconds(1), [pack.state.local.charge.subtract(5), pack.state.neighborhood.beam.set(1), pack.state.local.shots.add(1), base.state.environment.shots.add(1)])
+  .precondition(all(pack.physical.trigger.atLeast(1), pack.state.local.charge.atLeast(5)));
+pack.every(seconds(1), pack.state.neighborhood.beam.set(0)).precondition(pack.physical.trigger.atMost(0));
+const dock = charger.near.where(charger.state.neighborhood.open.atLeast(1));
 // Clamped, so that with room reserved for a sale's charge it fills up to that room instead of being refused.
-pack.every(seconds(1), pack.state.charge.addClamped(10)).precondition(all(dock, pack.state.charge.atMost(350)));
-pack.on("check", pack.state.cell.set(pack.physical.battery)).precondition(pack.state.cell.atMost(100));
-pack.on("survey", pack.state.points.add(1))
-  .precondition(charger.near.where(charger.state.open.atLeast(1)).count().atLeast(2));
-pack.on("alarm", warn.send({ level: 3 })).precondition(pack.state.shots.atMost(100000));
-pack.on(storm, pack.state.shielded.set(1))
-  .precondition(all(pack.physical.battery.atLeast(20), pack.state.shielded.atMost(0)));
+pack.every(seconds(1), pack.state.local.charge.addClamped(10)).precondition(all(dock, pack.state.local.charge.atMost(350)));
+pack.on("check", pack.state.local.cell.set(pack.physical.battery)).precondition(pack.state.local.cell.atMost(100));
+pack.on("survey", pack.state.local.points.add(1))
+  .precondition(charger.near.where(charger.state.neighborhood.open.atLeast(1)).count().atLeast(2));
+pack.on("alarm", warn.send({ level: 3 })).precondition(pack.state.local.shots.atMost(100000));
+pack.on(storm, pack.state.local.shielded.set(1))
+  .precondition(all(pack.physical.battery.atLeast(20), pack.state.local.shielded.atMost(0)));
 
 // Transaction, loss: a pack buys 100 charge for 10 points at an open charger near it.
-const shop = charger.near.where(charger.state.open.atLeast(1));
+const shop = charger.near.where(charger.state.neighborhood.open.atLeast(1));
 pack.on("buy", transaction({ onPart: "loss" })
-  .move(pack.state.points, charger.state.till, 10)
-  .move(charger.state.stock, pack.state.charge, 100)
-  .response(charger.state.open.atLeast(1), []))
-  .precondition(all(shop, pack.state.points.atLeast(10), pack.state.charge.atMost(260)));
+  .move(pack.state.local.points, charger.state.local.till, 10)
+  .move(charger.state.local.stock, pack.state.local.charge, 100)
+  .response(charger.state.neighborhood.open.atLeast(1), []))
+  .precondition(all(shop, pack.state.local.points.atLeast(10), pack.state.local.charge.atMost(260)));
 
 // A beaming pack in reach wears a ghost down; once it has no health, the ghost hands that pack its ectoplasm.
 // Transaction, doubling: a broken-off trap may leave the ecto with both, and the ghost's next release tries again.
-const buster = pack.far.where(pack.state.beam.atLeast(1));
-ghost.every(seconds(1), ghost.state.health.subtract(1)).precondition(all(buster, ghost.state.health.atLeast(1)));
+const buster = pack.far.where(pack.state.neighborhood.beam.atLeast(1));
+ghost.every(seconds(1), ghost.state.local.health.subtract(1)).precondition(all(buster, ghost.state.local.health.atLeast(1)));
 ghost.every(seconds(1), transaction({ onPart: "doubling" })
-  .move(ghost.state.soul, pack.state.trapped, 1)
-  .response(pack.state.trapped.atMost(7), pack.state.busted.add(1)))
-  .precondition(all(buster, ghost.state.health.atMost(0), ghost.state.soul.atLeast(1)));
+  .move(ghost.state.local.soul, pack.state.local.trapped, 1)
+  .response(pack.state.local.trapped.atMost(7), pack.state.local.busted.add(1)))
+  .precondition(all(buster, ghost.state.local.health.atMost(0), ghost.state.local.soul.atLeast(1)));
 
 export default definePackage({ classes: [base, charger, ghost, pack, tent], root: "partial",
   neighborhood: {

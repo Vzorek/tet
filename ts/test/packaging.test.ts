@@ -15,7 +15,7 @@ import { capacityProblems, encodeRuntimePackage, maxPackageSize, packageLimits, 
 import { fnv1a32, stableSetupKey } from "../analysis/setup-keys.js";
 
 const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
-const imports = `import { definePackage, deviceClass, local, global, environment, setup, event } from ${JSON.stringify(authoring)};\n`;
+const imports = `import { definePackage, deviceClass, setup, event, GCounter, number } from ${JSON.stringify(authoring)};\n`;
 const golden = fileURLToPath(new URL("../../../test/fixtures/package-golden.hex", import.meta.url));
 
 type Files = Record<string, string>;
@@ -91,32 +91,32 @@ const twoClasses = `
   const root = deviceClass({
     name: "root", singleton: true,
     params: { season: setup.number() },
-    state: { found: environment.GCounter(setup.number()), storms: environment.GCounter(setup.random.u32(1, 3)) },
+    state: { environment: { found: GCounter(setup.number()), storms: GCounter(setup.random.u32(1, 3)) } },
   });
   export const player = deviceClass({
     name: "player",
     params: { team: setup.number({ min: 0, max: 3 }, { values: { red: 0, blue: 1 } }) },
-    state: { points: local.number(0) },
+    state: { local: { points: number(0) } },
   });
   const inputs = player.input("score", { amount: event.u32(1, 5) });
-  player.on(inputs, player.state.points.add(inputs.amount))
-    .precondition(player.state.points.atLeast(0), player.state.points.add(inputs.amount));
-  player.on("find", root.state.found.add(1));
+  player.on(inputs, player.state.local.points.add(inputs.amount))
+    .precondition(player.state.local.points.atLeast(0), player.state.local.points.add(inputs.amount));
+  player.on("find", root.state.environment.found.add(1));
 `;
 
 test("setup keys are stable hashes, unchanged by reordering and added declarations", async () => {
   const reordered = `
     export const player = deviceClass({
       name: "player",
-      state: { bonus: local.number(setup.number()), points: local.number(0) },
+      state: { local: { bonus: number(setup.number()), points: number(0) } },
       params: { team: setup.number({ min: 0, max: 3 }, { values: { blue: 1, red: 0 } }) },
     });
     const root = deviceClass({
       name: "root", singleton: true,
-      state: { storms: environment.GCounter(setup.random.u32(1, 3)), found: environment.GCounter(setup.number()) },
+      state: { environment: { storms: GCounter(setup.random.u32(1, 3)), found: GCounter(setup.number()) } },
       params: { season: setup.number(), alpha: setup.number() },
     });
-    const scout = deviceClass({ name: "scout", state: { range: local.number(setup.number()) } });
+    const scout = deviceClass({ name: "scout", state: { local: { range: number(setup.number()) } } });
     export default definePackage({ root: "full", remoteReconciliation: "always", classes: [scout, player, root] });
   `;
   const packages: ReturnType<typeof decodeSetup>[] = [];
@@ -272,7 +272,7 @@ test("device adapters reject asynchronous code, logic imports, foreign device ad
     ["generator", { "adapters/badge.ts": badge + "export function* steps() { yield 1; }\n" }, /A generator is unsupported/],
     ["import()", { "adapters/badge.ts": badge + `export const later = () => import("./label.js");\n` }, /Dynamic import\(\) is unsupported/],
     ["top-level await", { "adapters/badge.ts": badge + "await 0;\n" }, /await is unsupported/],
-    ["logic", { "adapters/badge.ts": badge.replace("import type { player }", "import { player }") + "player.on('again', player.state.points.add(1) as never);\n" },
+    ["logic", { "adapters/badge.ts": badge.replace("import type { player }", "import { player }") + "player.on('again', player.state.local.points.add(1) as never);\n" },
       /declares game logic; device adapters may only "import type" from it/],
     ["foreign", { "game.ts": adapterGame.replace(`player: {`, `root: { generic: "./adapters/root.ts" }, player: {`),
       "adapters/root.ts": `import "./badge.js";\n` }, /is the device adapter of class "player"; import shared helpers instead/],

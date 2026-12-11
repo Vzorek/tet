@@ -1,6 +1,6 @@
 import { dirname, resolve } from "./virtual-path.js";
 import ts from "typescript";
-import { callOf, refOf, type Call, type Ref, type Trace } from "./authoring.js";
+import { callOf, refOf, stateTypes, type Call, type Ref, type Trace } from "./authoring.js";
 import {
   argOf, argsOf, callIn, entriesOf, itemsOf, literalOf, locAt, ownerOf, type Definition, type Expr,
 } from "./definition.js";
@@ -263,12 +263,11 @@ export function readDeviceClasses(
     ["TimelineEvent.send", 1], ["Request.send", 1], ["absent", 1], ["Stale.heardWithin", 1],
     ["guards", 0], ["match", 1], ["Arms.when", 2], ["Arms.else", 1],
     ["transaction", 1], ["Transaction.move", 3], ["Transaction.error", 1],
-    ["event.device", 0], ["local.device", 0], ["neighborhood.device", 0], ["global.device", 0],
+    ["event.device", 0], ["state.device", 0],
     ["DeviceField.set", 1], ["DeviceField.clear", 0], ["DeviceField.is", 1], ["DeviceField.isNot", 1],
     ["DeviceField.present", 0], ["DeviceField.absent", 0], ["ElementValue.is", 1], ["ElementValue.isNot", 1],
     ["ElementValue.inBits", 1], ["ElementValue.notInBits", 1],
   ]);
-  const scopes = new Set(["local", "neighborhood", "global", "environment"]);
   /**
    * An arm of an event's action: its index path through `guards`, `match` and sequences (`_` for the implicit empty arm
    * of a step that may hold no arm), the conditions on that path (a predicate, or a `match` arm's value, which its
@@ -850,10 +849,12 @@ export function readDeviceClasses(
     if (physicalNode) game.physical = physicalFields(physicalNode, definition, name, !!guest);
     let fieldCode = 0;
     const gameCodecs = gameParams();
+    const groups = stateGroups(schema.get("state"));
     for (const section of ["params", "state"] as const) {
       const input = schema.get(section);
       if (section === "params" && !input && !gameCodecs.size) continue;
-      const own = input ? entriesOf(input) : new Map<string, Expr>();
+      const own = section === "state" ? new Map([...groups].map(([name, item]) => [name, item.codec]))
+        : input ? entriesOf(input) : new Map<string, Expr>();
       if (!own) fail(input, `Declare a device class's ${section} as a static object of codecs.`);
       const codecs = new Map(own);
       for (const [name, codec] of section === "params" ? gameCodecs : []) {
@@ -883,22 +884,23 @@ export function readDeviceClasses(
           continue;
         }
         const codec = callIn(input.value);
-        if (!codec) fail(input, "Declare each field with a supported codec.");
-        const [scopeName, factory] = codec.kind.split(".");
-        const lvar = scopeName === "environment" && (factory === "Max" || factory === "KeyedCounter");
-        if (scopeName === "local" && (factory === "ring" || factory === "stack" || factory === "array")) {
+        const factory = codec?.kind.replace(/^state\./, "");
+        if (!codec || !factory || !stateTypes.includes(factory)) fail(input, `Declare each field with a type: ${stateTypes.join(", ")}.`);
+        const { scope } = groups.get(name)!;
+        const lvar = scope === "environment" && (factory === "Max" || factory === "KeyedCounter");
+        if (factory === "ring" || factory === "stack" || factory === "array") {
+          if (scope !== "local") fail(codec, `A ${factory} is only in the group local.`);
           (game.containers ??= []).push(container(codec, name, factory));
           continue;
         }
-        const shared = scopeName === "global" && sharedKinds.find(kind => kind === factory && kind !== "Flag");
+        const shared = scope === "global" && sharedKinds.find(kind => kind === factory && kind !== "Flag");
         if (shared) {
           sharedValues.push(sharedValue(codec, name, shared, singleton && section === "state" && !gameField));
           continue;
         }
-        if (!scopes.has(scopeName) || (!["number", "Flag", "GCounter", "device"].includes(factory) && !lvar)) {
-          fail(codec, "Use a scoped number, Flag, GCounter or device codec, or an environment Max or KeyedCounter.");
+        if (!["number", "Flag", "GCounter", "device"].includes(factory) && !lvar) {
+          fail(codec, `The group ${scope} has no ${factory}: it holds number, Flag, GCounter and device.`);
         }
-        const scope = scopeName as FieldScope;
         if (factory === "device") {
           // A device id (docs/state.md): none at first, six bytes in the state.
           if (scope === "environment") fail(codec, "Declare device id fields in a device class's state.");
@@ -916,7 +918,7 @@ export function readDeviceClasses(
         const codecKind = factory === "number" ? "number" : factory === "Flag" ? "flag"
           : factory === "Max" ? "max" : factory === "KeyedCounter" ? "keyed" : "counter";
         if (scope === "environment" && (!singleton || codecKind === "number")) {
-          fail(codec, "Declare environment Flags, GCounters, Maxes and KeyedCounters in the singleton device class state.");
+          fail(codec, "The group environment holds Flags, GCounters, Maxes and KeyedCounters, in the singleton class.");
         }
         if (scope === "global") {
           fullOnly.push({ node: nodeOf(codec), what: `global field "${name}"`, why: "games with a partial root have no global scope" });
@@ -926,7 +928,7 @@ export function readDeviceClasses(
             why: "the root never moves, so no device would read it" });
         }
         if (codecKind === "max" || codecKind === "keyed") {
-          partialOnly.push({ node: nodeOf(codec), what: `environment.${factory} "${name}"` });
+          partialOnly.push({ node: nodeOf(codec), what: `${factory} "${name}" in the group environment` });
         }
         if (codecKind === "keyed") {
           if (codec.args.length < 1 || codec.args.length > 2) fail(codec, "KeyedCounter requires a setup key and optional labels.");
@@ -982,36 +984,52 @@ export function readDeviceClasses(
     return { definition, game };
   });
 
+  /** A class's state by name, each in its group: `state: { local: { ... }, global: { ... } }`. */
+  function stateGroups(input: Expr | undefined): Map<string, { scope: FieldScope; codec: Expr }> {
+    const out = new Map<string, { scope: FieldScope; codec: Expr }>();
+    const groups = input ? properties(input, ["local", "neighborhood", "global", "environment"], "state") : new Map<string, Expr>();
+    for (const [scope, group] of groups) {
+      const codecs = entriesOf(group);
+      if (!codecs) fail(group, `Declare the group ${scope} as a static object of types.`);
+      for (const [name, codec] of codecs) {
+        const other = out.get(name);
+        if (other) fail(codec, `"${name}" is in two groups, ${other.scope} and ${scope}: a name is in one.`);
+        out.set(name, { scope: scope as FieldScope, codec });
+      }
+    }
+    return out;
+  }
+
   /**
-   * `global.Sum(initial?)`, or `global.Bounded|Max|Min|Latest({ min, max }, initial?)`: a shared value
+   * `Sum(initial?)`, or `Bounded|Max|Min|Latest({ min, max }, initial?)` in the group global: a shared value
    * (docs/state.md), `declarable` in the singleton class's state. A Min starts at `max`, the others at `min`.
    */
   function sharedValue(codec: Call, name: string, kind: SharedValue["kind"], declarable: boolean): SharedValue {
     if (!declarable) fail(codec, "Declare shared values in the singleton class's state.");
     fullOnly.push({ node: nodeOf(codec), what: `shared value "${name}"`, why: kind === "Max" || kind === "Sum"
-      ? `there, declare it as environment.${kind === "Max" ? "Max" : "GCounter"}`
+      ? `there, declare it as ${kind === "Max" ? "Max" : "GCounter"} in the group environment`
       : kind === "Min" ? "no LVar that keeps a minimum is built" : "any device may lower it or overwrite it, so its changes need an order" });
     const range = kind === "Sum" ? undefined : properties(argOf(codec, 0), ["min", "max"], `${kind} bounds`);
     const min = range ? u32(range.get("min"), `${kind} minimum`, 0, maxShared) : 0;
     const max = range ? u32(range.get("max"), `${kind} maximum`, min, maxShared) : maxShared;
     const initial = argOf(codec, range ? 1 : 0);
-    if (codec.args.length > (range ? 2 : 1)) fail(codec, `global.${kind} takes ${range ? "a range and " : ""}an optional initial value.`);
+    if (codec.args.length > (range ? 2 : 1)) fail(codec, `${kind} takes ${range ? "a range and " : ""}an optional initial value.`);
     const value = initial ? u32(initial, `${kind} initial value`, min, max) : kind === "Min" ? max : min;
     return { name, kind, min, max, value };
   }
 
   /**
-   * `local.ring|stack(capacity, element)` or `local.array(size, element, fill?)` (docs/state.md):
-   * an element is `local.device()`, 48 bits, or `{ min, max, bits }` of at most 32 bits, by default the fewest whose
+   * `ring|stack(capacity, element)` or `array(size, element, fill?)` (docs/state.md):
+   * an element is `device()`, 48 bits, or `{ min, max, bits }` of at most 32 bits, by default the fewest whose
    * all-ones pattern, the empty slot, lies above `max` (at most 32). A range that reaches the all-ones pattern is refused.
    */
   function container(codec: Call, name: string, kind: Container["kind"]): Container {
     const [capacityNode, elementNode, fillNode] = argsOf(codec);
     if (codec.args.length < 2 || codec.args.length > (kind === "array" ? 3 : 2)) {
-      fail(codec, `local.${kind} takes a capacity and an element${kind === "array" ? ", then an optional fill value" : ""}.`);
+      fail(codec, `${kind} takes a capacity and an element${kind === "array" ? ", then an optional fill value" : ""}.`);
     }
     const capacity = u32(capacityNode, `${kind} capacity`, 1, 255);
-    const device = !!callIn(elementNode.value, "local.device");
+    const device = !!callIn(elementNode.value, "state.device");
     let bits = 48;
     let min = 0;
     let max = maxId - 1;
@@ -2493,7 +2511,7 @@ export function readDeviceClasses(
           const { fields } = role === "initiator" ? game : other.game;
           const index = fields.findIndex(found => found.name === ref.name && found.section === "state");
           if (index < 0 || fields[index].scope !== "local" || fields[index].codecKind !== "number") {
-            fail(input, `A transaction moves an amount: "${ref.name}" must be a local.number field.`);
+            fail(input, `A transaction moves an amount: "${ref.name}" must be a number field of the group local.`);
           }
           return { role, index, field: fields[index] };
         };
@@ -3271,7 +3289,7 @@ export function readDeviceClasses(
     if (setting === "always") return;
     for (const { name } of environmentTargets) {
       report(exportNode, sharedCode, `Environment value "${name}" would merge as heard, in no order: under a full root, declare a shared value ` +
-        "(global.Sum, global.Max, ...) instead.", error);
+        "(Sum, Max, ... in the group global) instead.", error);
     }
   }
 

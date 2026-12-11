@@ -77,6 +77,8 @@ const sharedMethods: Record<string, Methods> = {
   Sum: { add: "SharedValue.add" }, Bounded: { add: "SharedValue.add", subtract: "SharedValue.subtract" },
   Max: { max: "SharedValue.max" }, Min: { min: "SharedValue.min" }, Latest: { set: "SharedValue.set" },
 };
+/** The types of state, as docs/state.md names them. */
+export const stateTypes = ["number", "Flag", "GCounter", "device", "ring", "stack", "array", ...Object.keys(sharedMethods), "KeyedCounter"];
 const sharedReads: Methods = { atLeast: "SharedValue.atLeast", atMost: "SharedValue.atMost" };
 const elementMethods: Methods = {
   atLeast: "ReadableU32Field.atLeast", atMost: "ReadableU32Field.atMost", is: "ElementValue.is", isNot: "ElementValue.isNot",
@@ -211,9 +213,9 @@ export function createAuthoring(): Authoring {
    * methods, which its type may lack: a definition that casts a handle to another field type calls them, and the
    * analyzer refuses what they record, as it refuses that call's kind on the field.
    */
-  function field(cls: object, section: "params" | "state" | "physical", name: string, codec: unknown): object {
+  function field(cls: object, section: "params" | "state" | "physical", name: string, codec: unknown, scope?: string): object {
     const ref: Ref = { kind: "field", cls, section, name };
-    const [scope, factory] = (kindOf(codec) ?? "").split(".");
+    const factory = kindOf(codec)?.replace(/^state\./, "") ?? "";
     // A neighborhood field of the class an encounter meets is the neighbor's, heard at a time (device-class.ts).
     const heard: Methods = section === "state" && scope === "neighborhood" ? { heardWithin: "Stale.heardWithin" } : {};
     const own = (item: Ref, methods: Methods) => handle(item, { ...u32Reads, ...u32Writes, ...heard, ...methods });
@@ -231,7 +233,7 @@ export function createAuthoring(): Authoring {
           record("KeyedCounterField.at", args, target, threshold) });
       }
       case "ring": case "stack": case "array": {
-        const device = kindOf(callOf(codec)!.args[1]) === "local.device";
+        const device = kindOf(callOf(codec)!.args[1]) === "state.device";
         const target = own(ref, factory === "array" ? { set: "ArrayField.set" }
           : { append: "ListField.append", pop: "ListField.pop", clear: "ListField.clear" });
         return Object.defineProperties(target, {
@@ -284,20 +286,24 @@ export function createAuthoring(): Authoring {
     };
   }
 
-  const codec = (scope: string, names: readonly string[]) =>
-    Object.fromEntries(names.map(name => [name, (...args: unknown[]) => record(`${scope}.${name}`, args)]));
-  const scoped = ["number", "Flag", "GCounter", "device"];
+  const codec = (kind: string, names: readonly string[]) =>
+    Object.fromEntries(names.map(name => [name, (...args: unknown[]) => record(`${kind}.${name}`, args)]));
 
   class DeviceClass {
     readonly params: Record<string, unknown> = {};
-    readonly state: Record<string, object> = {};
+    /** By group, then name. */
+    readonly state: Record<string, Record<string, object>> = {};
     readonly physical: Record<string, object> = {};
 
     constructor(args: unknown[]) {
       record("DeviceClass", args, undefined, {}, this);
       if (!closed && !running) trace.classes.push(this);
       const sections = codecs(args[0]);
-      for (const section of ["params", "state", "physical"] as const) {
+      for (const [group, items] of Object.entries(codecs(sections.state))) {
+        this.state[group] = Object.fromEntries(Object.entries(codecs(items))
+          .map(([name, item]) => [name, field(this, "state", name, item, group)]));
+      }
+      for (const section of ["params", "physical"] as const) {
         for (const [name, item] of Object.entries(codecs(sections[section]))) {
           // A `literal.number` is the number itself, wherever it is read.
           this[section][name] = typeof item === "number" ? item : field(this, section, name, item);
@@ -435,10 +441,7 @@ export function createAuthoring(): Authoring {
     },
     literal: { number: literalNumber },
     runtime: codec("runtime", ["number", "Flag"]),
-    local: codec("local", [...scoped, "ring", "stack", "array"]),
-    neighborhood: codec("neighborhood", scoped),
-    global: codec("global", [...scoped, ...Object.keys(sharedMethods)]),
-    environment: codec("environment", ["Flag", "GCounter", "Max", "KeyedCounter"]),
+    ...codec("state", stateTypes),
     physical: codec("physical", ["number", "Flag"]),
     // A device adapter's own calls: an adapter file a project lists among its roots runs without effect, as the
     // adapter is bundled on its own (adapter-core.ts).

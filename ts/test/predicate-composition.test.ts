@@ -17,11 +17,11 @@ async function scenario(body: string, inspect: (result: Awaited<ReturnType<typeo
       strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true,
     }, include: ["game.ts"] }));
     await writeFile(join(dir, "game.ts"), `
-      import { definePackage, deviceClass, local, all, event, sequence, type Predicate } from ${JSON.stringify(authoring)};
-      const player = deviceClass({ name: "player", state: {
-        ore: local.number({ min: 0, max: 100 }, 10),
-        fuel: local.number({ min: 0, max: 100 }, 10),
-      } });
+      import { definePackage, deviceClass, all, event, sequence, type Predicate, number } from ${JSON.stringify(authoring)};
+      const player = deviceClass({ name: "player", state: { local: {
+        ore: number({ min: 0, max: 100 }, 10),
+        fuel: number({ min: 0, max: 100 }, 10),
+      } } });
       ${body}
       export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });
     `);
@@ -32,10 +32,10 @@ async function scenario(body: string, inspect: (result: Awaited<ReturnType<typeo
 test("nested scalar conjunction retains every guard in the class's JS", async () => {
   await scenario(`
     const capture = player.input("craft", { cost: event.u32(1, 5) });
-    const guards = [player.state.fuel.atLeast(2)] as const;
-    const dependency = all(player.state.ore.atLeast(capture.cost), all(...guards));
-    const spend = sequence(player.state.ore.subtract(capture.cost), player.state.fuel.subtract(2));
-    const merge = sequence(player.state.ore.subtractClamped(capture.cost), player.state.fuel.subtractClamped(2));
+    const guards = [player.state.local.fuel.atLeast(2)] as const;
+    const dependency = all(player.state.local.ore.atLeast(capture.cost), all(...guards));
+    const spend = sequence(player.state.local.ore.subtract(capture.cost), player.state.local.fuel.subtract(2));
+    const merge = sequence(player.state.local.ore.subtractClamped(capture.cost), player.state.local.fuel.subtractClamped(2));
     player.on(capture, spend).precondition(dependency, merge);
   `, async result => {
     assert.equal(result.files.length, 2, JSON.stringify(result.diagnostics.map(d => d.messageText)));
@@ -48,10 +48,10 @@ test("nested scalar conjunction retains every guard in the class's JS", async ()
 for (const [label, dependency] of [
   ["empty", "all()"],
   ["cyclic", "(() => { const p: Predicate = all(p); return p; })()"],
-  ["unsupported logical control flow", "player.state.ore.atLeast(1) && player.state.fuel.atLeast(1)"],
-  ["unbounded expansion", `all(${Array.from({ length: 33 }, () => "player.state.ore.atLeast(1)").join(",")})`],
+  ["unsupported logical control flow", "player.state.local.ore.atLeast(1) && player.state.local.fuel.atLeast(1)"],
+  ["unbounded expansion", `all(${Array.from({ length: 33 }, () => "player.state.local.ore.atLeast(1)").join(",")})`],
 ] as const) test(`rejects ${label} predicate composition without emitting a partial guard`, async () => {
-  await scenario(`player.on("craft", player.state.ore.set(0)).precondition(${dependency}, player.state.ore.set(0));`, async result => {
+  await scenario(`player.on("craft", player.state.local.ore.set(0)).precondition(${dependency}, player.state.local.ore.set(0));`, async result => {
     assert.equal(result.files.length, 0);
     assert.ok(result.diagnostics.some(d => d.category === ts.DiagnosticCategory.Error));
   });

@@ -10,7 +10,7 @@ import { encodeRuntimePackage, type RuntimePackage } from "../analysis/runtime-p
 
 const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 const golden = fileURLToPath(new URL("../../../test/fixtures/package-guest-golden.hex", import.meta.url));
-const imports = `import { definePackage, deviceClass, local, global, setup, event } from ${JSON.stringify(authoring)};\n`;
+const imports = `import { definePackage, deviceClass, setup, event, GCounter, number } from ${JSON.stringify(authoring)};\n`;
 
 /** Golden package with a guest class, shared with the C++ decoder tests. */
 export const guestGoldenPackage: RuntimePackage = {
@@ -59,21 +59,21 @@ async function build(source: string, files: Record<string, string> = {}) {
   }
 }
 
-const box = `export const box = deviceClass({ name: "box", state: { served: local.number(0) } });\n`;
+const box = `export const box = deviceClass({ name: "box", state: { local: { served: number(0) } } });\n`;
 
 function truck(fields: string, events: string, root = `"full"`, meet = "truck.onEnter(box, () => []);") {
-  return box + `export const truck = deviceClass({ name: "truck", guest: true, state: { ${fields} } });\n` +
+  return box + `export const truck = deviceClass({ name: "truck", guest: true, state: { ${/^(global|neighborhood): /.test(fields) ? fields : `local: { ${fields} }`} } });\n` +
     events + `\n${meet}\nexport default definePackage({ root: ${root}, classes: [box, truck] });\n`;
 }
 
-const cargo = `cargo: local.number({ min: 0, max: 20 }, 0)`;
+const cargo = `cargo: number({ min: 0, max: 20 }, 0)`;
 const loadEvent = `const load = truck.input("load", { amount: event.u32(1, 5) });
-const loaded = truck.state.cargo.add(load.amount);
-truck.on(load, loaded).precondition(truck.state.cargo.atLeast(0));`;
+const loaded = truck.state.local.cargo.add(load.amount);
+truck.on(load, loaded).precondition(truck.state.local.cargo.atLeast(0));`;
 
 test("the build emits a guest class's card layout with class flag b2", async () => {
-  const { report, bytes } = await build(truck(`${cargo}, a: local.number(0), visits: local.GCounter()`,
-    `${loadEvent}\ntruck.on("visit", truck.state.visits.add(1));`));
+  const { report, bytes } = await build(truck(`${cargo}, a: number(0), visits: GCounter()`,
+    `${loadEvent}\ntruck.on("visit", truck.state.local.visits.add(1));`));
   assert.ok(bytes, report);
   const name = bytes.indexOf(Buffer.from("truck"));
   // str16 name, then flags: owner scoped and guest; then the host mask and 3 state pages: a u8, a u32 and the counter's
@@ -98,7 +98,7 @@ test("the build refuses guest classes that do not fit a card or a host", async (
   assert.ok(alwaysBuilt.bytes, alwaysBuilt.report);
   await refused(truck(cargo, loadEvent.replace("atLeast(0));", "atLeast(0), loaded);"), always),
     /A guest's event takes no merge action/);
-  await refused(truck(`score: global.number(0)`, ""), /is global; a guest has no radio/);
+  await refused(truck(`global: { score: number(0) }`, ""), /is global; a guest has no radio/);
 });
 
 test("a guest's hosts are the classes with an onEnter between them, either way", async () => {
@@ -122,7 +122,7 @@ test("a class meets its guests only on device types that host cards", async () =
 });
 
 test("a guest's device adapter names the events of its host's screen, a host's those of the device", async () => {
-  const source = truck(cargo, `truck.on("load", truck.state.cargo.add(1)); truck.on("unload", truck.state.cargo.subtract(1));`)
+  const source = truck(cargo, `truck.on("load", truck.state.local.cargo.add(1)); truck.on("unload", truck.state.local.cargo.subtract(1));`)
     .replace("classes: [box, truck]", `classes: [box, truck],
       adapters: { box: { rg_box: "./box.ts" }, truck: { rg_box: "./truck.ts" } }`);
   const adapter = (on: string, card = "") => `import { defineAdapter } from ${JSON.stringify(authoring)};
@@ -151,7 +151,7 @@ test("a host class provisions one guest class it hosts that reads no setup row",
     assert.equal(bytes, undefined, report);
     assert.match(report, new RegExp(`error GAME1005: ${message.source}`));
   };
-  const team = `team: local.number(setup.number({ min: 0, max: 3 }))`;
+  const team = `team: number(setup.number({ min: 0, max: 3 }))`;
   const { report, bytes } = await build(truck(cargo, `${loadEvent}\nbox.provisions(truck);`));
   assert.ok(bytes, report);
   // The box's flags gain b6 and, after its class flags' sections, the truck's class index.
@@ -163,6 +163,6 @@ test("a host class provisions one guest class it hosts that reads no setup row",
   await refused(truck(`${cargo}, ${team}`, `${loadEvent}\nbox.provisions(truck);`), /Guest class truck reads a setup row/);
   await refused(truck(cargo, `${loadEvent}\nbox.provisions(box);`), /box is no guest class/);
   await refused(truck(cargo, `${loadEvent}\nbox.provisions(truck);\nbox.provisions(truck);`), /Host class box provisions at most one/);
-  await refused(truck(cargo, `${loadEvent}\nexport const depot = deviceClass({ name: "depot", state: { n: local.number(0) } });
+  await refused(truck(cargo, `${loadEvent}\nexport const depot = deviceClass({ name: "depot", state: { local: { n: number(0) } } });
 depot.provisions(truck);`).replace("classes: [box, truck]", "classes: [box, depot, truck]"), /Guest class truck has no onEnter with depot/);
 });

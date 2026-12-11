@@ -9,13 +9,15 @@ export const player = deviceClass({
   name: "player",
   params: { team: setup.number({ min: 0, max: 1 }, { values: { red: 0, blue: 1 } }) },
   state: {
-    power: neighborhood.number({ min: 0, max: 100 }, 50),
-    gold: local.number({ min: 0, max: 500 }, 20),
-    potions: local.number({ min: 0, max: 5 }, 0),
+    local: {
+      gold: number({ min: 0, max: 500 }, 20),
+      potions: number({ min: 0, max: 5 }, 0),
+    },
+    neighborhood: { power: number({ min: 0, max: 100 }, 50) },
   },
 });
 
-player.on("jump", player.state.power.subtract(10)).precondition(player.state.power.atLeast(10));
+player.on("jump", player.state.neighborhood.power.subtract(10)).precondition(player.state.neighborhood.power.atLeast(10));
 ```
 
 A player's button `jump` costs 10 power. With less, nothing happens.
@@ -48,7 +50,7 @@ Numbers that rules read and do not change: `player.params.team`.
 const game = defineGameParams({ price: runtime.number({ min: 1, max: 100 }, 10) });
 ```
 
-State can also begin from a `setup` value: `local.number(setup.number({ min: 1, max: 9 }))`.
+State can also begin from a `setup` value: `number(setup.number({ min: 1, max: 9 }))`.
 
 NOTE: two setup values with one name are one value, also in different classes.
 
@@ -67,7 +69,7 @@ The game itself: `export default definePackage(...)`. Other settings: [`root`, `
 
 ```ts
 const pay = player.input("pay", { amount: event.u32(1, 50) });
-player.on(pay, player.state.gold.subtract(pay.amount)).precondition(player.state.gold.atLeast(pay.amount));
+player.on(pay, player.state.local.gold.subtract(pay.amount)).precondition(player.state.local.gold.atLeast(pay.amount));
 ```
 
 ### `<class>.every(<period>, <action>)`
@@ -88,7 +90,7 @@ NOTE: when two devices of one class meet, only the one with the lower id runs th
 ```ts
 const rest = player.timer("rest");
 player.on("sleep", rest.start(seconds(30)));
-player.on(rest, player.state.power.set(100));
+player.on(rest, player.state.neighborhood.power.set(100));
 ```
 
 ## What
@@ -110,7 +112,7 @@ NOTE: every amount is read before the event. `[x.add(1), y.set(x)]` sets `y` to 
 
 ```ts
 const dice = random.capture({ roll: random.u32(1, 6) });
-player.on("dig", player.state.gold.add(dice.roll));
+player.on("dig", player.state.local.gold.add(dice.roll));
 ```
 
 ## If
@@ -132,8 +134,8 @@ Does the first action whose test holds. `match(<field>).when(<value>, <action>)`
 
 ```ts
 player.on("gamble", guards()
-  .when(player.state.gold.atLeast(100), player.state.gold.set(0))
-  .else(player.state.gold.add(5)));
+  .when(player.state.local.gold.atLeast(100), player.state.local.gold.set(0))
+  .else(player.state.local.gold.add(5)));
 ```
 
 ## Devices near each other
@@ -141,10 +143,10 @@ player.on("gamble", guards()
 Devices notice each other by radio, and read each other's `neighborhood` state (with a full root, only numbers and ids).
 
 ```ts
-export const charger = deviceClass({ name: "charger", state: { open: neighborhood.number({ min: 0, max: 1 }, 1) } });
+export const charger = deviceClass({ name: "charger", state: { neighborhood: { open: number({ min: 0, max: 1 }, 1) } } });
 
-player.every(seconds(1), player.state.power.add(1)).precondition(charger.near);
-player.onEnter(charger.touch, player.state.gold.add(1));
+player.every(seconds(1), player.state.neighborhood.power.add(1)).precondition(charger.near);
+player.onEnter(charger.touch, player.state.local.gold.add(1));
 ```
 
 ### `<class>.touch`, `<class>.near`, `<class>.far`
@@ -152,7 +154,7 @@ player.onEnter(charger.touch, player.state.gold.add(1));
 The nearest device of that class, at most this far. Far is anything in reach. As a condition: there is one. A rule can name only one such device, and none if it has inputs or `random`.
 
 - **`.state.<field>`**, **`.id`**: what it shows, and its id.
-- **`.where(<test>)`**: only those that pass: `charger.near.where(charger.state.open.atLeast(1))`. Compares with plain numbers only.
+- **`.where(<test>)`**: only those that pass: `charger.near.where(charger.state.neighborhood.open.atLeast(1))`. Compares with plain numbers only.
 - **`.count()`**, **`.sum(<field>)`**, **`.max(<field>)`**: over all of them. To test or to use as an amount.
 - **`absent(<reach>)`**: there is none.
 - **`.heardWithin(<time>)`** on a value: it is this fresh.
@@ -183,12 +185,12 @@ A trade between two devices of different classes: both change or neither.
 ```ts
 export const shop = deviceClass({
   name: "shop",
-  state: { gold: local.number({ min: 0, max: 9999 }, 0), stock: local.number({ min: 0, max: 50 }, 10) },
+  state: { local: { gold: number({ min: 0, max: 9999 }, 0), stock: number({ min: 0, max: 50 }, 10) } },
 });
 
 player.on("buy", transaction({ onPart: "loss" })
-  .request(player.state.gold.atLeast(10), [player.state.gold.subtract(10), player.state.potions.add(1)])
-  .response([shop.state.gold.add(10), shop.state.stock.subtract(1)]))
+  .request(player.state.local.gold.atLeast(10), [player.state.local.gold.subtract(10), player.state.local.potions.add(1)])
+  .response([shop.state.local.gold.add(10), shop.state.local.stock.subtract(1)]))
   .precondition(shop.near);
 ```
 
@@ -211,7 +213,7 @@ A message to all devices. Each gets it, also one that was away. The root sends i
 ```ts
 export const alarm = base.timelineEvent("alarm", { team: event.u32(0, 1) });
 base.on("red", alarm.send({ team: 0 }));
-player.on(alarm, player.state.power.set(100)).precondition(player.params.team.is(alarm.data.team));
+player.on(alarm, player.state.neighborhood.power.set(100)).precondition(player.params.team.is(alarm.data.team));
 ```
 
 `{ once: true }` as a third argument: the build proves that it is sent at most once.
@@ -234,7 +236,7 @@ What must always be true, with a full root. A broken one warns the organizer and
 
 ```ts
 player.invariant("no rich potions", state => state.gold < 400 || state.potions === 0);
-const fair = invariant("gold", total(player.state.gold, shop.state.gold).atMost(5000));
+const fair = invariant("gold", total(player.state.local.gold, shop.state.local.gold).atMost(5000));
 ```
 
 Game-wide ones go in `definePackage({ invariants: [fair] })`: `total`, `highest`, `lowest`, `count`, `exactlyOne`, `conserved`, or a function of the game.

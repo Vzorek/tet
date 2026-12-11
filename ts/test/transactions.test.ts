@@ -21,35 +21,40 @@ const packs = join(here, "../../games/partial-packs");
 
 /** A charger (index 1) and a pack (index 3), a root class (0) and a ghost (2), around `body`. */
 function game(body: string, options = ""): string {
-  return `import { absent, definePackage, deviceClass, local, neighborhood, environment, physical, event, all, sequence, defineGameParams, setup, seconds, minutes, transaction, guards, run, literal } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
+  return `import { absent, definePackage, deviceClass, physical, event, all, sequence, defineGameParams, setup, seconds, minutes, transaction, guards, run, literal, Flag, GCounter, KeyedCounter, device, number, ring } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
 export const base = deviceClass({ name: "base", singleton: true, state: {
-  sales: local.number({ min: 0, max: 100 }, 0), total: environment.GCounter(),
+  local: { sales: number({ min: 0, max: 100 }, 0) },
+  environment: { total: GCounter() },
 } });
 export const note = base.request("note", { n: event.u32(0, 9) });
-base.on(note, base.state.sales.add(1));
+base.on(note, base.state.local.sales.add(1));
 export const charger = deviceClass({
   name: "charger",
   physical: { lid: physical.Flag() },
   state: {
-    open: neighborhood.number({ min: 0, max: 1 }, 1),
-    stock: local.number({ min: 0, max: 1000 }, 1000),
-    till: local.number({ min: 0, max: 1000 }, 0),
-    last: local.number({ min: 0, max: 255 }, 0),
-    flag: local.Flag(),
+    local: {
+      stock: number({ min: 0, max: 1000 }, 1000),
+      till: number({ min: 0, max: 1000 }, 0),
+      last: number({ min: 0, max: 255 }, 0),
+      flag: Flag(),
+    },
+    neighborhood: { open: number({ min: 0, max: 1 }, 1) },
   },
 });
-export const ghost = deviceClass({ name: "ghost", state: { soul: local.number({ min: 0, max: 1 }, 1) } });
+export const ghost = deviceClass({ name: "ghost", state: { local: { soul: number({ min: 0, max: 1 }, 1) } } });
 export const pack = deviceClass({
   name: "pack",
   physical: { trigger: physical.Flag() },
   state: {
-    points: local.number({ min: 0, max: 100 }, 30),
-    charge: local.number({ min: 0, max: 360 }, 0),
-    beam: neighborhood.number({ min: 0, max: 1 }, 0),
-    receipt: local.number({ min: 0, max: 255 }, 0),
-    fails: local.number({ min: 0, max: 100 }, 0),
-    seen: local.device(),
-    log: local.ring(4, { min: 0, max: 9 }),
+    local: {
+      points: number({ min: 0, max: 100 }, 30),
+      charge: number({ min: 0, max: 360 }, 0),
+      receipt: number({ min: 0, max: 255 }, 0),
+      fails: number({ min: 0, max: 100 }, 0),
+      seen: device(),
+      log: ring(4, { min: 0, max: 9 }),
+    },
+    neighborhood: { beam: number({ min: 0, max: 1 }, 0) },
   },
 });
 const shop = charger.near;
@@ -59,10 +64,10 @@ export default definePackage({ classes: [base, charger, ghost, pack]${options} }
 }
 
 /** The pack's purchase with two moves, what `chain` adds, and the rule's `condition`s besides its neighbor. */
-const buy = (chain = "", options = `onPart: "loss", giveUpAfter: seconds(30)`, condition = "all(shop, pack.state.points.atLeast(10))") => `
+const buy = (chain = "", options = `onPart: "loss", giveUpAfter: seconds(30)`, condition = "all(shop, pack.state.local.points.atLeast(10))") => `
 pack.on("buy", transaction({ ${options} })
-  .move(pack.state.points, charger.state.till, 10)
-  .move(charger.state.stock, pack.state.charge, 100)${chain}).precondition(${condition});`;
+  .move(pack.state.local.points, charger.state.local.till, 10)
+  .move(charger.state.local.stock, pack.state.local.charge, 100)${chain}).precondition(${condition});`;
 
 /** The device classes of `source`, or the build's error messages (never the diagnostics themselves). */
 async function read(source: string): Promise<{ games?: GameModel[]; errors: string[] }> {
@@ -100,10 +105,10 @@ const part = (games: GameModel[], name: string): Omit<TransactionRole, "sourceNo
 
 test("a transaction lowers to each side's part: role, mode, give-up time, counterpart, own legs, data and rules", async () => {
   const { games, errors } = await read(game(buy(`
-  .request(pack.state.fails.atMost(9), pack.state.receipt.set(7))
-  .response(all(charger.state.open.atLeast(1), charger.physical.lid.atMost(0), charger.state.till.atMost(pack.state.receipt)),
-    charger.state.last.set(pack.state.receipt))
-  .error(pack.state.fails.add(1))`)));
+  .request(pack.state.local.fails.atMost(9), pack.state.local.receipt.set(7))
+  .response(all(charger.state.neighborhood.open.atLeast(1), charger.physical.lid.atMost(0), charger.state.local.till.atMost(pack.state.local.receipt)),
+    charger.state.local.last.set(pack.state.local.receipt))
+  .error(pack.state.local.fails.add(1))`)));
   assert.deepEqual(errors, []);
   // The response reads the pack's receipt, which the offer carries.
   const word: Capture = { name: "own:state.receipt__word", code: 1, min: 0, max: 255, count: 1, payloadWord: 1 };
@@ -137,10 +142,10 @@ test("a transaction lowers to each side's part: role, mode, give-up time, counte
 test("a request is the action held back: numbers of any reach, changed in any way", async () => {
   const { games, errors } = await read(game(`const prices = defineGameParams({ cost: setup.number({ min: 1, max: 9 }) });
 pack.on("buy", transaction({ onPart: "loss" })
-  .request(pack.state.points.atLeast(10), [pack.state.points.subtract(prices.params.cost), pack.state.points.subtractClamped(5), pack.state.beam.set(1),
-    pack.state.charge.add(shop.state.open)])
-  .response(charger.state.open.atLeast(1), [charger.state.stock.subtract(100), charger.state.till.add(prices.params.cost)])).precondition(shop);
-pack.on("pay", transaction({ onPart: "loss" }).move(pack.state.points, charger.state.till, prices.params.cost)).precondition(shop);`));
+  .request(pack.state.local.points.atLeast(10), [pack.state.local.points.subtract(prices.params.cost), pack.state.local.points.subtractClamped(5), pack.state.neighborhood.beam.set(1),
+    pack.state.local.charge.add(shop.state.open)])
+  .response(charger.state.neighborhood.open.atLeast(1), [charger.state.local.stock.subtract(100), charger.state.local.till.add(prices.params.cost)])).precondition(shop);
+pack.on("pay", transaction({ onPart: "loss" }).move(pack.state.local.points, charger.state.local.till, prices.params.cost)).precondition(shop);`));
   assert.deepEqual(errors, []);
   const pack = part(games!, "pack"), charger = part(games!, "charger");
   assert.deepEqual([pack.legs, charger.legs], [[], []]);
@@ -153,12 +158,12 @@ pack.on("pay", transaction({ onPart: "loss" }).move(pack.state.points, charger.s
 test("an encounter starts a transaction, given as its action or returned by its function", async () => {
   // The example of the form (docs/rules.md).
   const started = async (action: string) => {
-    const { games, errors } = await read(`import { definePackage, deviceClass, local, transaction } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
+    const { games, errors } = await read(`import { definePackage, deviceClass, transaction, Flag, GCounter, KeyedCounter, device, number, ring } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
 const hall = deviceClass({ name: "hall", singleton: true });
-const shop = deviceClass({ name: "shop", state: { open: local.number({ min: 0, max: 1 }, 1),
-  gold: local.number({ min: 0, max: 999 }, 0), potions: local.number({ min: 0, max: 9 }, 9) } });
-const player = deviceClass({ name: "player", state: { gold: local.number({ min: 0, max: 99 }, 50),
-  potions: local.number({ min: 0, max: 9 }, 0), refusals: local.number({ min: 0, max: 99 }, 0) } });
+const shop = deviceClass({ name: "shop", state: { local: { open: number({ min: 0, max: 1 }, 1),
+  gold: number({ min: 0, max: 999 }, 0), potions: number({ min: 0, max: 9 }, 9) } } });
+const player = deviceClass({ name: "player", state: { local: { gold: number({ min: 0, max: 99 }, 50),
+  potions: number({ min: 0, max: 9 }, 0), refusals: number({ min: 0, max: 99 }, 0) } } });
 player.onEnter(shop.near, ${action});
 export default definePackage({ classes: [hall, shop, player] });`);
     assert.deepEqual(errors, []);
@@ -166,9 +171,9 @@ export default definePackage({ classes: [hall, shop, player] });`);
     return rest;
   };
   const chain = `transaction({ onPart: "loss" })
-  .request(player.state.gold.atLeast(10), [player.state.gold.subtract(10), player.state.potions.add(1)])
-  .response(shop.state.open.atLeast(1), [shop.state.gold.add(10), shop.state.potions.subtract(1)])
-  .error(player.state.refusals.add(1))`;
+  .request(player.state.local.gold.atLeast(10), [player.state.local.gold.subtract(10), player.state.local.potions.add(1)])
+  .response(shop.state.local.open.atLeast(1), [shop.state.local.gold.add(10), shop.state.local.potions.subtract(1)])
+  .error(player.state.local.refusals.add(1))`;
   const plain = await started(chain);
   assert.deepEqual(plain.settled!.apply.map(item => item.kind), ["subtract", "add"]);
   assert.deepEqual(await started(`() => ${chain}`), plain);
@@ -178,7 +183,7 @@ test("a half may be a JS callback; its neighbor's values travel as the offer's d
   const { games, errors } = await read(game(`pack.on("buy", transaction({ onPart: "loss" })
   .request(run(({ local }) => local.points > 9), run(({ local, api }) => { local.points -= 10; }))
   .response(run(() => true), run(({ local }) => { local.till += 10; }))
-  .error([pack.state.fails.add(shop.state.open), pack.state.receipt.set(0)])).precondition(shop);`));
+  .error([pack.state.local.fails.add(shop.state.open), pack.state.local.receipt.set(0)])).precondition(shop);`));
   assert.deepEqual(errors, []);
   const pack = part(games!, "pack");
   assert.deepEqual(pack.legs, []);
@@ -189,10 +194,10 @@ test("a half may be a JS callback; its neighbor's values travel as the offer's d
 
 test("a chain two arms share is one transaction; its guards are the arm's", async () => {
   const { games, errors } = await read(game(`const sale = transaction({ onPart: "loss" })
-  .move(pack.state.points, charger.state.till, 10);
-pack.on("buy", guards().when(pack.state.fails.atLeast(5), [pack.state.fails.set(0), sale])
-  .when(pack.state.fails.atMost(4), sale)).precondition(shop);
-pack.on("other", transaction({ onPart: "loss" }).request(pack.state.points.subtract(1))).precondition(shop);`));
+  .move(pack.state.local.points, charger.state.local.till, 10);
+pack.on("buy", guards().when(pack.state.local.fails.atLeast(5), [pack.state.local.fails.set(0), sale])
+  .when(pack.state.local.fails.atMost(4), sale)).precondition(shop);
+pack.on("other", transaction({ onPart: "loss" }).request(pack.state.local.points.subtract(1))).precondition(shop);`));
   assert.deepEqual(errors, []);
   assert.deepEqual(named(games!, "pack").transactions!.map(item => [item.name, item.code]), [["pack.buy", 1], ["pack.other", 2]]);
   assert.deepEqual(named(games!, "pack").operations.filter(item => item.start).map(item => item.start!.code), [1, 1, 2]);
@@ -202,8 +207,8 @@ test("atomic events: an output after a clamp reads the field before it, so reser
   // Points are a giving leg of the sale; an open one reserves up to all of them, and the verifier
   // holds the reserve fixed while an input runs (`reserveVars`), so `subtractClamped` may stop anywhere above the
   // minimum. The send reads points before the event, so what it sends is what the field holds, clamp or not, sale or not.
-  const tally = (update: string) => `pack.on("tally", sequence(${update}note.send({ n: pack.state.points })))
-    .precondition(pack.state.points.atLeast(0));`;
+  const tally = (update: string) => `pack.on("tally", sequence(${update}note.send({ n: pack.state.local.points })))
+    .precondition(pack.state.local.points.atLeast(0));`;
   const sent = async (body: string) => {
     const { games, errors } = await read(game(body));
     assert.deepEqual(errors, []);
@@ -211,16 +216,16 @@ test("atomic events: an output after a clamp reads the field before it, so reser
     return classes.flat().find(item => item.deviceClass === "pack" && item.operation === "tally")!.outputBounds.status;
   };
   const plain = await sent(tally(""));
-  assert.equal(await sent(tally("pack.state.points.subtractClamped(100), ")), plain);
-  assert.equal(await sent(`${buy()}\n${tally("pack.state.points.subtractClamped(100), ")}`), plain);
+  assert.equal(await sent(tally("pack.state.local.points.subtractClamped(100), ")), plain);
+  assert.equal(await sent(`${buy()}\n${tally("pack.state.local.points.subtractClamped(100), ")}`), plain);
 });
 
 test("atomic events: an output after addClamped reads the field before it, room reserved or not", async () => {
   // Charge receives the sale's charge; an open one reserves room, so `addClamped` may stop
   // anywhere below the maximum. The send reads charge before the event.
   const fill = (update: string) => `export const level = base.request("level", { c: event.u32(300, 360) });
-base.on(level, base.state.sales.add(1));
-pack.on("fill", sequence(${update}level.send({ c: pack.state.charge }))).precondition(pack.state.charge.atLeast(0));`;
+base.on(level, base.state.local.sales.add(1));
+pack.on("fill", sequence(${update}level.send({ c: pack.state.local.charge }))).precondition(pack.state.local.charge.atLeast(0));`;
   const sent = async (body: string) => {
     const { games, errors } = await read(game(body));
     assert.deepEqual(errors, []);
@@ -229,12 +234,12 @@ pack.on("fill", sequence(${update}level.send({ c: pack.state.charge }))).precond
   };
   const plain = await sent(fill(""));
   assert.equal(plain, "disproven", "charge may be below the level's 300");
-  assert.equal(await sent(fill("pack.state.charge.addClamped(400), ")), plain);
-  assert.equal(await sent(`${buy()}\n${fill("pack.state.charge.addClamped(400), ")}`), plain);
+  assert.equal(await sent(fill("pack.state.local.charge.addClamped(400), ")), plain);
+  assert.equal(await sent(`${buy()}\n${fill("pack.state.local.charge.addClamped(400), ")}`), plain);
 });
 
 test("addClamped lowers to its native call", async () => {
-  const fill = (update: string) => `pack.on("fill", pack.state.charge.${update}(30)).precondition(pack.state.charge.atMost(359));`;
+  const fill = (update: string) => `pack.on("fill", pack.state.local.charge.${update}(30)).precondition(pack.state.local.charge.atMost(359));`;
   const { games, errors } = await read(game(fill("addClamped")));
   assert.deepEqual(errors, []);
   const pack = named(games!, "pack");
@@ -257,7 +262,7 @@ test("the defaults: giveUpAfter 20 s, no data, a responder that always accepts",
 
 test("transactions are coded in the order their classes and rules are read", async () => {
   const { games, errors } = await read(game(buy() + `
-ghost.on("scare", transaction({ onPart: "doubling" }).move(ghost.state.soul, pack.state.points, 1)).precondition(pack.far);`));
+ghost.on("scare", transaction({ onPart: "doubling" }).move(ghost.state.local.soul, pack.state.local.points, 1)).precondition(pack.far);`));
   assert.deepEqual(errors, []);
   assert.deepEqual(named(games!, "pack").transactions!.map(item => [item.name, item.code, item.role]),
     [["ghost.scare", 1, "responder"], ["pack.buy", 2, "initiator"]]);
@@ -267,8 +272,8 @@ ghost.on("scare", transaction({ onPart: "doubling" }).move(ghost.state.soul, pac
 
 test("each slot of a keyed counter that a half adds to is one of the values it changes", async () => {
   const keyed = async (slots: number) => (await read(game(buy(`
-    .request([${Array.from({ length: slots }, (_, slot) => `base.state.teams.add(${slot}, 1)`).join(", ")}])`))
-    .replace("total: environment.GCounter(),", 'total: environment.GCounter(), teams: environment.KeyedCounter("team"),')
+    .request([${Array.from({ length: slots }, (_, slot) => `base.state.environment.teams.add(${slot}, 1)`).join(", ")}])`))
+    .replace("total: GCounter()", 'total: GCounter(), teams: KeyedCounter("team"),')
     .replace('name: "pack",', 'name: "pack", params: { team: setup.number({ min: 0, max: 9 }) },'))).errors;
   assert.deepEqual(await keyed(6), []);
   assert.deepEqual(await keyed(7), ["A transaction's half changes at most 8 values; this one changes 9."]);
@@ -277,7 +282,7 @@ test("each slot of a keyed counter that a half adds to is one of the values it c
 test("the build refuses transactions outside the rules", async () => {
   const on = (chain: string, condition = "shop", options = `onPart: "loss"`) =>
     `pack.on("buy", transaction({ ${options} })${chain}).precondition(${condition});`;
-  const move = ".move(pack.state.points, charger.state.till, 10)";
+  const move = ".move(pack.state.local.points, charger.state.local.till, 10)";
   // Some are refused by the declarations' types already, before the analyzer.
   const cases: [string, RegExp][] = [
     [on(""), /This transaction does nothing/],
@@ -285,37 +290,37 @@ test("the build refuses transactions outside the rules", async () => {
     [on(move, "shop", `onPart: 1 as unknown as "loss"`), /onPart: "loss" or "doubling"/],
     [on(move, "shop", `onPart: "loss", giveUpAfter: 500`), /giveUpAfter must be from 1000 through 3600000 ms/],
     [on(move, "shop", `onPart: "loss", giveUpAfter: minutes(61)`), /giveUpAfter must be from 1000/],
-    [on(".move(pack.state.beam, charger.state.till, 1)"), /U32Field<"neighborhood">' is not assignable to parameter of type 'U32Field<"local">'/],
-    [on(".move(pack.state.points, charger.state.flag, 1)"), /FlagField<"local">' is not assignable/],
-    [on(".move(pack.state.points, pack.state.charge, 1)"), /from one side's field to the other side's/],
-    [on(".move(ghost.state.soul, charger.state.till, 1)"), /moves between state fields of pack and charger/],
-    [on(".move(pack.state.points, charger.state.till, 101)"), /amount must be a literal integer from 1 through 100/],
-    [on(".move(pack.state.points, charger.state.till, 0)"), /amount must be a literal integer from 1/],
-    [on(".move(pack.state.points, charger.state.till, charger.state.stock)"), /"stock" is not this class's/],
+    [on(".move(pack.state.neighborhood.beam, charger.state.local.till, 1)"), /U32Field<"neighborhood">' is not assignable to parameter of type 'U32Field<"local">'/],
+    [on(".move(pack.state.local.points, charger.state.local.flag, 1)"), /FlagField<"local">' is not assignable/],
+    [on(".move(pack.state.local.points, pack.state.local.charge, 1)"), /from one side's field to the other side's/],
+    [on(".move(ghost.state.local.soul, charger.state.local.till, 1)"), /moves between state fields of pack and charger/],
+    [on(".move(pack.state.local.points, charger.state.local.till, 101)"), /amount must be a literal integer from 1 through 100/],
+    [on(".move(pack.state.local.points, charger.state.local.till, 0)"), /amount must be a literal integer from 1/],
+    [on(".move(pack.state.local.points, charger.state.local.till, charger.state.local.stock)"), /"stock" is not this class's/],
     [on(move + move), /changes a field once: "points" is in two/],
     [on(".request([])"), /This transaction does nothing/],
     // What a half holds back is amounts; a half of which nothing is held back may change anything.
-    [on(".request(pack.state.seen.set(shop.id))"), /A request's changes are held back until the other side answers, as amounts/],
-    [on(".request(pack.state.log.append(1))"), /A request's changes are held back/],
-    [on(".move(charger.state.stock, pack.state.charge, 1).response(charger.state.flag.raise())"), /A response's changes are held back/],
+    [on(".request(pack.state.local.seen.set(shop.id))"), /A request's changes are held back until the other side answers, as amounts/],
+    [on(".request(pack.state.local.log.append(1))"), /A request's changes are held back/],
+    [on(".move(charger.state.local.stock, pack.state.local.charge, 1).response(charger.state.local.flag.raise())"), /A response's changes are held back/],
     [on(".response([]).response([])" + move), /A transaction has one response/],
-    [on(".request(guards().when(pack.state.points.atLeast(1), pack.state.points.subtract(1)))"), /A request does not branch/],
-    [on(".response(charger.state.stock.subtract(1)).request(" + `transaction({ onPart: "loss" })${move})`), /A transaction starts no other/],
+    [on(".request(guards().when(pack.state.local.points.atLeast(1), pack.state.local.points.subtract(1)))"), /A request does not branch/],
+    [on(".response(charger.state.local.stock.subtract(1)).request(" + `transaction({ onPart: "loss" })${move})`), /A transaction starts no other/],
     // Only in a device's event, with its own neighbor, which must be there.
-    [on(move, "pack.state.points.atLeast(1)"), /with the neighbor its rule names/],
+    [on(move, "pack.state.local.points.atLeast(1)"), /with the neighbor its rule names/],
     [on(move, "absent(shop)"), /must be there, so not with absent\(\)/],
     [`pack.on("buy", sequence(transaction({ onPart: "loss" })${move}, transaction({ onPart: "loss" })${move})).precondition(shop);`,
       /starts at most one transaction/],
     [`pack.on(base.timelineEvent("n", {}), transaction({ onPart: "loss" })${move});`, /Only a device's events start a transaction/],
     [on(move + `.error(transaction({ onPart: "loss" })${move})`), /A transaction starts no other/],
-    [`pack.on("meet", transaction({ onPart: "loss" }).request(pack.state.points.subtract(1))).precondition(pack.near);`, /two different classes/],
+    [`pack.on("meet", transaction({ onPart: "loss" }).request(pack.state.local.points.subtract(1))).precondition(pack.near);`, /two different classes/],
     // The rules: own fields, physical state (the response only) and data; no requests, timers or LVar thresholds.
-    [on(".response(ghost.state.soul.atLeast(1), [])"), /not this class's/],
-    [on(".response(pack.state.points.add(1))"), /not this class's/],
-    [on(".response(base.state.total.atLeast(1), [])"), /their own class's fields/],
+    [on(".response(ghost.state.local.soul.atLeast(1), [])"), /not this class's/],
+    [on(".response(pack.state.local.points.add(1))"), /not this class's/],
+    [on(".response(base.state.environment.total.atLeast(1), [])"), /their own class's fields/],
     [on(".response(note.send({ n: 1 }))"), /send no requests/],
-    [on(move + ".error(pack.state.fails.set(pack.physical.trigger))"), /read no physical state/],
-    [on(".response(all(charger.state.till.atMost(pack.state.points), charger.state.till.atMost(pack.state.charge), charger.state.till.atMost(pack.state.beam), charger.state.till.atMost(pack.state.receipt), charger.state.till.atMost(pack.state.fails)), [])"),
+    [on(move + ".error(pack.state.local.fails.set(pack.physical.trigger))"), /read no physical state/],
+    [on(".response(all(charger.state.local.till.atMost(pack.state.local.points), charger.state.local.till.atMost(pack.state.local.charge), charger.state.local.till.atMost(pack.state.neighborhood.beam), charger.state.local.till.atMost(pack.state.local.receipt), charger.state.local.till.atMost(pack.state.local.fails)), [])"),
       /carries at most 4 values/],
   ];
   const wrong: string[] = [];
@@ -327,9 +332,9 @@ test("the build refuses transactions outside the rules", async () => {
 });
 
 test("a guest trades with its host; a game with a full root in the default mode has transactions", async () => {
-  const { errors } = await read(game(`export const card = deviceClass({ name: "card", guest: true, state: {
-  n: local.number({ min: 0, max: 9 }, 0) } });
-card.onEnter(charger, () => transaction({ onPart: "loss" }).move(card.state.n, charger.state.till, 1));`)
+  const { errors } = await read(game(`export const card = deviceClass({ name: "card", guest: true, state: { local: {
+  n: number({ min: 0, max: 9 }, 0) } } });
+card.onEnter(charger, () => transaction({ onPart: "loss" }).move(card.state.local.n, charger.state.local.till, 1));`)
     .replace("classes: [base, charger, ghost, pack]", "classes: [base, card, charger, ghost, pack]"));
   assert.deepEqual(errors, []);
   // Only the sale's requests to the root are refused under a full root.
@@ -340,23 +345,23 @@ card.onEnter(charger, () => transaction({ onPart: "loss" }).move(card.state.n, c
 
 test("an amount may be a field's; moveUpTo moves as much as fits, only within a visit", async () => {
   const { games, errors } = await read(game(`pack.on("pay", transaction({ onPart: "loss" })
-  .move(pack.state.points, charger.state.till, pack.state.receipt)).precondition(shop);`));
+  .move(pack.state.local.points, charger.state.local.till, pack.state.local.receipt)).precondition(shop);`));
   assert.deepEqual(errors, []);
   assert.deepEqual(part(games!, "pack").legs, [{ field: 3, amount: 0, gives: true, datum: 1 }]);
   assert.deepEqual(named(games!, "pack").operations.find(item => item.start)!.start!.args, [{ value: 0, valueField: 5 }]);
 
   // As much as fits needs both sides' states, which only a visit holds: one side is a guest.
-  const fits = await read(game(`export const card = deviceClass({ name: "card", guest: true, state: {
-  n: local.number({ min: 0, max: 9 }, 0) } });
-card.onEnter(charger, () => transaction({ onPart: "loss" }).moveUpTo(charger.state.stock, card.state.n)
-  .response(charger.state.till.add(card.state.n)));`)
+  const fits = await read(game(`export const card = deviceClass({ name: "card", guest: true, state: { local: {
+  n: number({ min: 0, max: 9 }, 0) } } });
+card.onEnter(charger, () => transaction({ onPart: "loss" }).moveUpTo(charger.state.local.stock, card.state.local.n)
+  .response(charger.state.local.till.add(card.state.local.n)));`)
     .replace("classes: [base, charger, ghost, pack]", "classes: [base, card, charger, ghost, pack]"));
   assert.deepEqual(fits.errors, []);
   const card = named(fits.games!, "card").transactions![0];
   assert.deepEqual(card.legs, [{ field: 0, amount: 0, gives: false, datum: 1, upTo: true }]);
   assert.deepEqual(card.data.map(item => [item.min, item.max]), [[0, 9], [0, 9]], "the most that moves, then the card's n");
   assert.match((await read(game(`pack.on("pay", transaction({ onPart: "loss" })
-  .moveUpTo(pack.state.points, charger.state.till, 9)).precondition(shop);`))).errors.join("\n"),
+  .moveUpTo(pack.state.local.points, charger.state.local.till, 9)).precondition(shop);`))).errors.join("\n"),
   /only a visit can tell: one side must be a guest class/);
 });
 
@@ -392,9 +397,9 @@ test("a responder does not hear its initiators: it resends an accept without kno
 
 test("generated logic: each side registers its part, its rules are entries, and the start is native", async () => {
   const { games, errors } = await read(game(buy(`
-  .request([pack.state.receipt.set(shop.state.open)])
-  .response(charger.physical.lid.atMost(0), charger.state.last.set(charger.state.till))
-  .error(pack.state.fails.add(1))`)));
+  .request([pack.state.local.receipt.set(shop.state.open)])
+  .response(charger.physical.lid.atMost(0), charger.state.local.last.set(charger.state.local.till))
+  .error(pack.state.local.fails.add(1))`)));
   assert.deepEqual(errors, []);
   const initiator = partialGameSource(named(games!, "pack"), []).split("\n");
   const tail = (lines: string[], from: string, count: number) => lines.slice(lines.indexOf(from), lines.indexOf(from) + count);

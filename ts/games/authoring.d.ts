@@ -193,10 +193,9 @@ export declare namespace observe {
 }
 
 /** A bound neighbor's advertised neighborhood fields, as recorded reads. */
-export type NeighborState<C> = C extends { readonly state: infer H } ? {
-  readonly [K in keyof H as H[K] extends Scoped<"neighborhood"> ? K : never]:
-    H[K] extends DeviceField<any> ? Captured<DeviceId> : NeighborhoodValue;
-} : never;
+export type NeighborState<C> = C extends { readonly state: { readonly neighborhood: infer H } } ? {
+  readonly [K in keyof H]: H[K] extends DeviceField<any> ? Captured<DeviceId> : NeighborhoodValue;
+} : Record<never, never>;
 declare const reachBrand: unique symbol;
 /**
  * The devices of a class at most this far by signal strength (`charger.touch` is within `near`, and that within `far`,
@@ -302,7 +301,7 @@ export interface Transaction extends Action {
   response(action: Handler): Transaction;
   response(condition: Guard, action: Handler): Transaction;
   /**
-   * Moves `amount` units from a `local.number` field of one side to one of the other. The giver must hold them and the
+   * Moves `amount` units from a local `number` field of one side to one of the other. The giver must hold them and the
    * receiver have room; until it settles they stay in the giver's field, reserved.
    */
   move(from: U32Field<"local">, to: U32Field<"local">, amount: U32Operand): Transaction;
@@ -535,39 +534,21 @@ export interface SharedMinField extends SharedField { min(value: U32Operand): Ac
 /** The value set last. */
 export interface LatestField extends SharedField { set(value: U32Operand): Action }
 declare const codecBrand: unique symbol;
-declare const scopeBrand: unique symbol;
+/** A value's type: what it holds and how it changes. Its group in `state` says who sees it. */
 export interface Codec<T> { readonly [codecBrand]: T }
 export type DeviceScope = "local" | "neighborhood" | "global";
 export type FieldScope = DeviceScope | "environment";
 /** A shared value's codec; its handle is an `F`. */
-export interface SharedValueCodec<F extends SharedField> extends Codec<number> {
-  readonly [scopeBrand]: "shared";
-  readonly field: F;
-}
-export interface MaxCodec extends Codec<number> {
-  readonly [scopeBrand]: "environment";
-  readonly kind: "max";
-}
-export interface KeyedCounterCodec extends Codec<number> {
-  readonly [scopeBrand]: "environment";
-  readonly kind: "keyed";
-}
-export interface NumberCodec<S extends DeviceScope = DeviceScope> extends Codec<number> {
-  readonly [scopeBrand]: S;
-  readonly kind: "number";
-}
-export interface DeviceCodec<S extends DeviceScope = DeviceScope> extends Codec<DeviceId> {
-  readonly [scopeBrand]: S;
-  readonly kind: "device";
-}
-/** A container of local state (docs/state.md) of elements of type `T`. */
-export interface ContainerCodec<K extends "ring" | "stack" | "array", T> extends Codec<readonly T[]> {
-  readonly [scopeBrand]: "local";
-  readonly kind: K;
-}
+export interface SharedValueCodec<F extends SharedField> extends Codec<number> { readonly field: F }
+export interface MaxCodec extends SharedValueCodec<SharedMaxField> { readonly kind: "max" }
+export interface KeyedCounterCodec extends Codec<number> { readonly kind: "keyed" }
+export interface NumberCodec extends Codec<number> { readonly kind: "number" }
+export interface DeviceCodec extends Codec<DeviceId> { readonly kind: "device" }
+/** A container (docs/state.md) of elements of type `T`. */
+export interface ContainerCodec<K extends "ring" | "stack" | "array", T> extends Codec<readonly T[]> { readonly kind: K }
 /**
  * A container element: a number in `min`..`max` (`min` 0 by default) stored in `bits` bits, at most 32, by default the
- * fewest that hold `max`. Its all-ones value marks an empty slot, so `max` stays below it. Or `local.device()`, a device
+ * fewest that hold `max`. Its all-ones value marks an empty slot, so `max` stays below it. Or `device()`, a device
  * id of 48 bits.
  */
 export interface ElementRange {
@@ -575,30 +556,39 @@ export interface ElementRange {
   readonly max?: number;
   readonly bits?: number;
 }
-export interface FlagCodec<S extends FieldScope = FieldScope> extends Codec<boolean> {
-  readonly [scopeBrand]: S;
-  readonly kind: "flag";
-}
-export interface GCounterCodec<S extends FieldScope = FieldScope> extends Codec<number> {
-  readonly [scopeBrand]: S;
-  readonly kind: "counter";
-}
-/** A field of every device's: an environment LVar. */
-type SharedCodec = MaxCodec | KeyedCounterCodec | FlagCodec<"environment"> | GCounterCodec<"environment">;
+export interface FlagCodec extends Codec<boolean> { readonly kind: "flag" }
+export interface GCounterCodec extends Codec<number> { readonly kind: "counter" }
 export type CodecMap = Readonly<Record<string, Codec<unknown>>>;
+/** What any device's group may hold. */
+type OwnCodec = NumberCodec | FlagCodec | GCounterCodec | DeviceCodec;
+/** A class's state, in groups by who sees it (docs/state.md). One name is in one group. */
+export interface StateGroups {
+  /** Its device. */
+  readonly local?: Readonly<Record<string, OwnCodec | ContainerCodec<any, any>>>;
+  /** Devices near it too. */
+  readonly neighborhood?: Readonly<Record<string, OwnCodec>>;
+  /** The whole game. With a full root. */
+  readonly global?: Readonly<Record<string, OwnCodec | SharedValueCodec<any>>>;
+  /** The whole game, with a partial root: in the singleton class, what every class contributes to. */
+  readonly environment?: Readonly<Record<string, FlagCodec | GCounterCodec | MaxCodec | KeyedCounterCodec>>;
+}
+/** The codecs of group `G`, or none. */
+type Group<S extends StateGroups, G extends FieldScope> = S extends { readonly [K in G]: infer M extends CodecMap } ? M : Record<never, never>;
+/** The codecs of all groups by name. */
+type AllGroups<S extends StateGroups> = { readonly [G in keyof S]: (codecs: S[G]) => void }[keyof S] extends (codecs: infer M) => void ? M : never;
 export type TypeOf<C extends Codec<unknown>> = C extends Codec<infer T> ? T : never;
-export type StateHandles<S extends CodecMap> = {
-  readonly [K in keyof S]: S[K] extends SharedValueCodec<infer F> ? F
-    : S[K] extends MaxCodec ? MaxField
-    : S[K] extends KeyedCounterCodec ? KeyedCounterField
-    : S[K] extends FlagCodec<"environment"> ? EnvironmentFlagField
-    : S[K] extends GCounterCodec<"environment"> ? EnvironmentGCounterField
-    : S[K] extends FlagCodec<infer Sc> ? FlagField<Sc>
-    : S[K] extends GCounterCodec<infer Sc> ? GCounterField<Sc>
-    : S[K] extends DeviceCodec<infer Sc> ? DeviceField<Sc>
-    : S[K] extends ContainerCodec<"ring" | "stack", infer T> ? ListField<T>
-    : S[K] extends ContainerCodec<"array", infer T> ? ArrayField<T>
-    : S[K] extends NumberCodec<infer Sc> ? U32Field<Sc> : U32Field;
+type Handle<C, G extends FieldScope> = G extends "environment"
+  ? C extends MaxCodec ? MaxField : C extends KeyedCounterCodec ? KeyedCounterField
+    : C extends FlagCodec ? EnvironmentFlagField : EnvironmentGCounterField
+  : C extends SharedValueCodec<infer F> ? F
+  : C extends FlagCodec ? FlagField<G>
+  : C extends GCounterCodec ? GCounterField<G>
+  : C extends DeviceCodec ? DeviceField<G>
+  : C extends ContainerCodec<"ring" | "stack", infer T> ? ListField<T>
+  : C extends ContainerCodec<"array", infer T> ? ArrayField<T> : U32Field<G>;
+/** A class's fields in their groups: `player.state.local.hp`. */
+export type StateHandles<S extends StateGroups> = {
+  readonly [G in keyof S & FieldScope]: { readonly [K in keyof S[G]]: Handle<S[G][K], G> };
 };
 /**
  * What a class's or game's params may be: `setup.number` or `setup.Flag`, fixed when the run starts; `setup.random.u32`,
@@ -629,27 +619,25 @@ export declare function defineGameParams<const I extends ParamMap>(params: I): G
  * Containers keep their methods. A callback must not keep anything between calls: every device runs it alike.
  */
 export type StateValues<S extends CodecMap> = {
-  -readonly [K in keyof S as S[K] extends ContainerCodec<any, any> ? never : K]:
-    S[K] extends FlagCodec<any> ? boolean : S[K] extends DeviceCodec<any> ? DeviceId | 0 : number;
+  -readonly [K in keyof S as S[K] extends ContainerCodec<any, any> | SharedValueCodec<any> ? never : K]:
+    S[K] extends FlagCodec ? boolean : S[K] extends DeviceCodec ? DeviceId | 0 : number;
 } & {
   readonly [K in keyof S as S[K] extends ContainerCodec<any, any> ? K : never]:
     S[K] extends ContainerCodec<"ring" | "stack", infer T> ? ListValues<T>
     : S[K] extends ContainerCodec<"array", infer T> ? ArrayValues<T> : never;
 };
-type InScope<S extends CodecMap, Sc extends DeviceScope> = {
-  [K in keyof S as S[K] extends { readonly [scopeBrand]: Sc } ? K : never]: S[K] };
 /**
  * The state a callback may name: the class's own fields by scope, and its params. It changes only what it names. The
  * singleton's environment fields are not here: the callback's `api` contributes to them.
  */
-export type CallbackState<S extends CodecMap, I extends ParamMap = Record<never, never>> = {
-  readonly local: StateValues<InScope<S, "local">>;
-  readonly neighborhood: StateValues<InScope<S, "neighborhood">>;
-  readonly global: StateValues<InScope<S, "global">>;
+export type CallbackState<S extends StateGroups, I extends ParamMap = Record<never, never>> = {
+  readonly local: StateValues<Group<S, "local">>;
+  readonly neighborhood: StateValues<Group<S, "neighborhood">>;
+  readonly global: StateValues<Group<S, "global">>;
   readonly params: ParamValues<I>;
 };
 /** As `CallbackState`, for a guard, which changes nothing. */
-export type CallbackReadState<S extends CodecMap, I extends ParamMap = Record<never, never>> = {
+export type CallbackReadState<S extends StateGroups, I extends ParamMap = Record<never, never>> = {
   readonly [P in keyof CallbackState<S, I>]: {
     readonly [K in keyof CallbackState<S, I>[P]]: CallbackState<S, I>[P][K] extends ContainerValues<infer T> ? ContainerValues<T>
       : CallbackState<S, I>[P][K] } };
@@ -686,9 +674,9 @@ export type RuleReads<P extends CodecMap = any> = CallbackReads<P> & {
 };
 export type CallbackReads<P extends CodecMap = any> = { readonly physical: { readonly [K in keyof P]: number } };
 /** The bound neighbor, of class `C`: its id (0: none) and, not in `onLeave`, what it advertises. */
-export type NeighborValues<C> = { readonly neighbor: { readonly id: DeviceId; readonly state: C extends DeviceClass<infer S, any, any> ? {
-  readonly [K in keyof S as S[K] extends NumberCodec<"neighborhood"> | DeviceCodec<"neighborhood"> ? K : never]:
-    S[K] extends DeviceCodec<any> ? DeviceId : number } : never } };
+export type NeighborValues<C> = { readonly neighbor: { readonly id: DeviceId; readonly state: C extends DeviceClass<infer S, any, any> ? NeighborNumbers<Group<S, "neighborhood">> : never } };
+type NeighborNumbers<S extends CodecMap> = {
+  readonly [K in keyof S as S[K] extends NumberCodec | DeviceCodec ? K : never]: S[K] extends DeviceCodec ? DeviceId : number };
 /** A neighbor that left: only its id. */
 export type LeftNeighbor = { readonly neighbor: { readonly id: DeviceId } };
 /** A callback of class `C` whose event holds `E`. */
@@ -757,12 +745,12 @@ export type CallbackData = { readonly [name: string]: number | readonly number[]
  * A JS callback a handler runs instead of an action. It runs on every device that applies the event, so it must compute
  * the same there. Its one argument holds parts, and it names those it takes: `run(({ local, inputs }) => …)`.
  */
-export type Callback<S extends CodecMap, I extends ParamMap = Record<never, never>, E = CallbackEvent> =
+export type Callback<S extends StateGroups, I extends ParamMap = Record<never, never>, E = CallbackEvent> =
   (parts: CallbackState<S, I> & E & { readonly api: CallbackApi }) => void;
 /** What a guard's `api` has: it reads only. */
 export type CallbackReadApi = Pick<CallbackApi, "read" | "self" | "time" | "counterpart">;
 /** A JS callback as a guard: it reads the state before the event and writes nothing. */
-export type CallbackPredicate<S extends CodecMap, I extends ParamMap = Record<never, never>, E = CallbackEvent> =
+export type CallbackPredicate<S extends StateGroups, I extends ParamMap = Record<never, never>, E = CallbackEvent> =
   (parts: CallbackReadState<S, I> & E & { readonly api: CallbackReadApi }) => boolean;
 /**
  * A callback where its class is not known (a guard inside `all`): its parts are untyped; declare it with
@@ -794,69 +782,45 @@ export interface NumberRange {
 }
 export type Initializer<T> = T | SetupValue<T>;
 
-/** Per-device fields visible to the owning device. */
-export declare namespace local {
-  function number(range: NumberRange, initial: Initializer<number>): NumberCodec<"local">;
-  /** Starting from a setup value, the field's own name keys it: `local.number(setup.number({ min: 0, max: 9 }))`. */
-  function number(initial?: Initializer<number>): NumberCodec<"local">;
-  function Flag(initial?: Initializer<boolean>): FlagCodec<"local">;
-  function GCounter(initial?: Initializer<number>): GCounterCodec<"local">;
-  /** A device id, none at first. */
-  function device(): DeviceCodec<"local">;
-  /**
-   * Up to `capacity` elements (1 to 255), empty at first; appending to a full ring drops its oldest element. Local
-   * state of a class that runs ABI 2 only: not in invariants or corrections (docs/state.md).
-   */
-  function ring(capacity: number, element: ElementRange): ContainerCodec<"ring", number>;
-  function ring(capacity: number, element: DeviceCodec<"local">): ContainerCodec<"ring", DeviceId>;
-  /** Up to `capacity` elements, empty at first; appending to a full stack fails the action. */
-  function stack(capacity: number, element: ElementRange): ContainerCodec<"stack", number>;
-  function stack(capacity: number, element: DeviceCodec<"local">): ContainerCodec<"stack", DeviceId>;
-  /** Always `size` elements, each `fill` at first (the element's minimum by default); a device array's are none (0). */
-  function array(size: number, element: ElementRange, fill?: number): ContainerCodec<"array", number>;
-  function array(size: number, element: DeviceCodec<"local">): ContainerCodec<"array", DeviceId>;
-}
-/** Per-device fields visible within the device's neighborhood. */
-export declare namespace neighborhood {
-  function number(range: NumberRange, initial: Initializer<number>): NumberCodec<"neighborhood">;
-  function number(initial?: Initializer<number>): NumberCodec<"neighborhood">;
-  function Flag(initial?: Initializer<boolean>): FlagCodec<"neighborhood">;
-  function GCounter(initial?: Initializer<number>): GCounterCodec<"neighborhood">;
-  function device(): DeviceCodec<"neighborhood">;
-}
-/** Per-device fields visible throughout the game. Games with a full root only (games with a partial root refuse them). */
-export declare namespace global {
-  function number(range: NumberRange, initial: Initializer<number>): NumberCodec<"global">;
-  function number(initial?: Initializer<number>): NumberCodec<"global">;
-  function Flag(initial?: Initializer<boolean>): FlagCodec<"global">;
-  function GCounter(initial?: Initializer<number>): GCounterCodec<"global">;
-  function device(): DeviceCodec<"global">;
-  /**
-   * Shared values, in the singleton class's state: many devices change one, and the root puts the changes in the order they
-   * happened (docs/state.md). They replace `environment` under a full root.
-   */
-  function Sum(initial?: number): SharedValueCodec<SumField>;
-  function Bounded(range: NumberRange, initial?: number): SharedValueCodec<BoundedField>;
-  function Max(range: NumberRange, initial?: number): SharedValueCodec<SharedMaxField>;
-  /** It starts at the range's `max`. */
-  function Min(range: NumberRange, initial?: number): SharedValueCodec<SharedMinField>;
-  function Latest(range: NumberRange, initial?: number): SharedValueCodec<LatestField>;
-}
+// The types of state (docs/state.md), in the groups of `state`.
+export declare function number(range: NumberRange, initial: Initializer<number>): NumberCodec;
+/** Starting from a setup value, the field's own name keys it: `number(setup.number({ min: 0, max: 9 }))`. */
+export declare function number(initial?: Initializer<number>): NumberCodec;
+export declare function Flag(initial?: Initializer<boolean>): FlagCodec;
+export declare function GCounter(initial?: Initializer<number>): GCounterCodec;
+/** A device id, none at first. */
+export declare function device(): DeviceCodec;
 /**
- * Shared monotonic fields declared on the singleton root and contributed to by every class: in a game with a partial root, the
- * LVars (order-independent merges).
+ * Up to `capacity` elements (1 to 255), empty at first; appending to a full ring drops its oldest element. Only in
+ * `local`; not in invariants or corrections (docs/state.md).
  */
-export declare namespace environment {
-  function Flag(initial?: Initializer<boolean>): FlagCodec<"environment">;
-  function GCounter(initial?: Initializer<number>): GCounterCodec<"environment">;
-  /** The largest value contributed with `.max(v)` (games with a partial root). */
-  function Max(range: NumberRange, initial?: Initializer<number>): MaxCodec;
-  /**
-   * One counter per value of setup key `key` (games with a partial root); the key's range gives the slots, at most 16. `options`
-   * labels the values as in `setup.number`.
-   */
-  function KeyedCounter(key: string, options?: { readonly values: Readonly<Record<string, number>> }): KeyedCounterCodec;
-}
+export declare function ring(capacity: number, element: ElementRange): ContainerCodec<"ring", number>;
+export declare function ring(capacity: number, element: DeviceCodec): ContainerCodec<"ring", DeviceId>;
+/** Up to `capacity` elements, empty at first; appending to a full stack fails the action. Only in `local`. */
+export declare function stack(capacity: number, element: ElementRange): ContainerCodec<"stack", number>;
+export declare function stack(capacity: number, element: DeviceCodec): ContainerCodec<"stack", DeviceId>;
+/**
+ * Always `size` elements, each `fill` at first (the element's minimum by default); a device array's are none (0). Only
+ * in `local`.
+ */
+export declare function array(size: number, element: ElementRange, fill?: number): ContainerCodec<"array", number>;
+export declare function array(size: number, element: DeviceCodec): ContainerCodec<"array", DeviceId>;
+/**
+ * Shared values, in the singleton class's `global`: many devices change one, and the root puts the changes in the
+ * order they happened (docs/state.md).
+ */
+export declare function Sum(initial?: number): SharedValueCodec<SumField>;
+export declare function Bounded(range: NumberRange, initial?: number): SharedValueCodec<BoundedField>;
+/** The largest value given; in `environment` too. */
+export declare function Max(range: NumberRange, initial?: Initializer<number>): MaxCodec;
+/** It starts at the range's `max`. */
+export declare function Min(range: NumberRange, initial?: number): SharedValueCodec<SharedMinField>;
+export declare function Latest(range: NumberRange, initial?: number): SharedValueCodec<LatestField>;
+/**
+ * In `environment`: one counter per value of setup key `key`; the key's range gives the slots, at most 16. `options`
+ * labels the values as in `setup.number`.
+ */
+export declare function KeyedCounter(key: string, options?: { readonly values: Readonly<Record<string, number>> }): KeyedCounterCodec;
 /**
  * The device's own hardware state that its events may read (games with a partial root): a button held down, a sensor's
  * reading. The device adapter's poll function (`definePoll`) reports it; the game never writes it. Each value an event
@@ -873,7 +837,7 @@ export interface PhysicalCodec extends Codec<number> { readonly [physicalBrand]:
 export interface PhysicalField extends ReadableU32Field { readonly [physicalBrand]: true }
 export type PhysicalHandles<P extends CodecMap> = { readonly [K in keyof P]: PhysicalField };
 /** What `deviceClass` takes: the class's name, unique in its game, what it is and its fields. */
-export interface DeviceClassDefinition<I extends ParamMap, S extends CodecMap, P extends CodecMap> {
+export interface DeviceClassDefinition<I extends ParamMap, S extends StateGroups, P extends CodecMap> {
   readonly name: string;
   /** Its devices carry no radio (cards are the one kind so far): a host runs it during a visit, against the state the
    * guest carries. Its hosts are the classes with an `onEnter` between them, either way; the build prints them. */
@@ -886,8 +850,8 @@ export interface DeviceClassDefinition<I extends ParamMap, S extends CodecMap, P
   readonly physical?: P;
   readonly state?: S;
 }
-/** Declares a device class: `const player = deviceClass({ name: "player", state: { hp: local.number(10) } })`. */
-export declare function deviceClass<const S extends CodecMap = Record<never, never>, const I extends ParamMap = Record<never, never>,
+/** Declares a device class: `const player = deviceClass({ name: "player", state: { local: { hp: number(10) } } })`. */
+export declare function deviceClass<const S extends StateGroups = Record<never, never>, const I extends ParamMap = Record<never, never>,
   const P extends CodecMap = Record<never, never>>(definition: DeviceClassDefinition<I, S, P>): DeviceClass<S, I, P>;
 /**
  * Without `root` the build derives it: partial when every construct is allowed in a game with a partial root, else full (it says which,
@@ -970,8 +934,9 @@ declare const gameInvariantBrand: unique symbol;
  * A class's state as an invariant reads it: every number and device id field (0 when none), as a number, and in the
  * singleton class the shared values. Its setup values (`params`) are read the same way, beside it.
  */
-export type InvariantState<S extends CodecMap> = {
-  readonly [K in keyof S as S[K] extends NumberCodec<any> | DeviceCodec<any> | SharedValueCodec<any> ? K : never]: number;
+export type InvariantState<S extends StateGroups> = InvariantNumbers<AllGroups<S>>;
+type InvariantNumbers<S> = {
+  readonly [K in keyof S as S[K] extends NumberCodec | DeviceCodec | SharedValueCodec<any> ? K : never]: number;
 };
 /** One device as a game-wide invariant reads it. */
 export interface InvariantDevice {
@@ -1062,12 +1027,11 @@ export type AdapterParams<C> = C extends { readonly params: infer H } ? {
  * Numeric state, device ids and containers, and the class's own monotonic Flags and GCounters: a Flag as a boolean, a
  * GCounter as its value as this device knows it.
  */
-export type AdapterState<C> = C extends { readonly state: infer H } ? {
-  readonly [K in keyof H as H[K] extends U32Field | DeviceField | ContainerField<any> | FlagField<any> | GCounterField<any>
-    ? K : never]:
-    H[K] extends ContainerField<any> ? AdapterContainer : H[K] extends FlagField<any> ? AdapterValue<boolean>
-      : AdapterValue<number>;
-} : never;
+export type AdapterState<C> = C extends DeviceClass<infer S, any, any> ? AdapterValues<AllGroups<S>> : never;
+type AdapterValues<S> = {
+  readonly [K in keyof S as S[K] extends SharedValueCodec<any> | KeyedCounterCodec ? never : K]:
+    S[K] extends ContainerCodec<any, any> ? AdapterContainer : S[K] extends FlagCodec ? AdapterValue<boolean> : AdapterValue<number>;
+};
 /** A container as a device adapter reads it, without allocating: `at` and `last` past its size are undefined. */
 export interface AdapterContainer {
   size(): number;
@@ -1202,7 +1166,7 @@ export type RuleEvent = string | Timer | CaptureBinding | TimelineEvent<any> | R
 export type RuleParts<E, P extends CodecMap> = E extends string | Timer ? RuleReads<P>
   : E extends Request<infer D> ? CallbackInputs<D> : EventOf<E> & CallbackReads<P>;
 /** A rule of `on` or `every`, whose conditions chain after it. */
-export interface Rule<S extends CodecMap, I extends ParamMap, E> {
+export interface Rule<S extends StateGroups, I extends ParamMap, E> {
   /**
    * What must hold when the event is made: otherwise it does not happen. The root tests it again when it hears late what
    * happened before (in the default mode only its tests of shared values), and `merge` is what then happens instead, `[]`
@@ -1240,7 +1204,7 @@ export interface TickOptions {
   readonly maxMerge?: number;
 }
 /** A device class, as `deviceClass` declares it. */
-export interface DeviceClass<S extends CodecMap, I extends ParamMap = Record<never, never>,
+export interface DeviceClass<S extends StateGroups, I extends ParamMap = Record<never, never>,
   P extends CodecMap = Record<never, never>> {
   readonly params: ParamHandles<I>;
   readonly state: StateHandles<S>;

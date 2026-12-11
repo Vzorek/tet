@@ -10,7 +10,7 @@ import { buildGame } from "../analysis/game-build.js";
 // Container fields of local state (docs/state.md): their layout, the logic the build emits for
 // them, and what it refuses.
 const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
-const imports = `import { all, definePackage, deviceClass, event, global, local, sequence } from ${
+const imports = `import { all, definePackage, deviceClass, event, sequence, array, device, number, ring, stack } from ${
   JSON.stringify(authoring)};\n`;
 
 async function build(source: string) {
@@ -35,12 +35,12 @@ async function build(source: string) {
 }
 
 const player = (fields: string, events: string, options = `root: "partial"`) =>
-  `export const player = deviceClass({ name: "player", state: { score: local.number({ min: 0, max: 100 }, 0), ${fields} } });\n` +
+  `export const player = deviceClass({ name: "player", state: { local: { score: number({ min: 0, max: 100 }, 0), ${fields} } } });\n` +
   `${events}\nexport default definePackage({ ${options}, classes: [player] });\n`;
 
-const fields = `seen: local.ring(4, local.device()), moves: local.stack(3, { max: 14 }),
-  slots: local.array(5, { bits: 6, max: 60 }, 7)`;
-const p = "player.state";
+const fields = `seen: ring(4, device()), moves: stack(3, { max: 14 }),
+  slots: array(5, { bits: 6, max: 60 }, 7)`;
+const p = "player.state.local";
 const events = `const values = { who: event.device(), move: event.u32(0, 14) };
 const met = player.input("meet", values), checked = player.input("check", values);
 player.on(met, sequence(${p}.seen.append(met.who), ${p}.moves.append(met.move)))
@@ -72,7 +72,7 @@ test("containers follow the scalar fields, packed at their element bits, and the
 });
 
 test("a number element is compared for equality and tested as a member of a set given as bits", async () => {
-  const { errors, logic } = await build(player(`mask: local.number({ min: 0, max: 0xffff }, 6), moves: local.stack(3, { max: 40 })`,
+  const { errors, logic } = await build(player(`mask: number({ min: 0, max: 0xffff }, 6), moves: stack(3, { max: 40 })`,
     `player.on("in", ${p}.score.add(1)).precondition(all(${p}.moves.last().inBits(${p}.mask), ${p}.moves.at(0).is(3)));
 player.on("out", ${p}.score.add(1))
   .precondition(all(${p}.moves.last().notInBits(${p}.mask), ${p}.moves.at(0).isNot(${p}.score)));`));
@@ -86,33 +86,33 @@ player.on("out", ${p}.score.add(1))
 });
 
 test("the build refuses a container element whose range reaches the empty slot, and a merge but under \"always\"", async () => {
-  const full = (await build(player(`moves: local.stack(3, { bits: 4, max: 15 })`, "", `root: "partial"`))).errors;
+  const full = (await build(player(`moves: stack(3, { bits: 4, max: 15 })`, "", `root: "partial"`))).errors;
   assert.deepEqual(full.map(item => item.code), [1005]);
   assert.match(full[0].text, /holds at most 14: its all-ones value marks an empty slot/);
 
   // With no bits, a max of 2^32 - 1 takes the widest 32 bits, whose all-ones value it reaches.
-  const widest = (await build(player(`moves: local.stack(3, { max: 4294967295 })`, "", `root: "partial"`))).errors;
+  const widest = (await build(player(`moves: stack(3, { max: 4294967295 })`, "", `root: "partial"`))).errors;
   assert.deepEqual(widest.map(item => item.code), [1005]);
   assert.match(widest[0].text, /A 32-bit element holds at most 4294967294/);
 
   // Under "always" a device class replays in a Bayou history, ABI 1, and its merge may write a container, as any local
   // field.
   const merge = `player.on("push", ${p}.moves.append(1)).precondition(${p}.score.atLeast(0), ${p}.moves.clear());`;
-  const always = await build(player(`moves: local.stack(3, { max: 14 })`, merge, `root: "full", remoteReconciliation: "always"`));
+  const always = await build(player(`moves: stack(3, { max: 14 })`, merge, `root: "full", remoteReconciliation: "always"`));
   assert.deepEqual(always.errors, []);
   assert.ok(always.logic.includes("api.field([3, 4, 0, 14, 0, 1], 1);") && always.logic.includes("n.set(0, 0, 2);"), always.logic);
 
   // Under "never" each device is the only writer of its fields: only a test of a shared value takes a merge action.
-  const merged = (await build(player(`moves: local.stack(3, { max: 14 }), late: global.number(0)`, merge, `root: "full"`))).errors;
+  const merged = (await build(player(`moves: stack(3, { max: 14 }), late: number(0)`, merge, `root: "full"`))).errors;
   assert.match(merged[0]?.text ?? "", /The merge of event "push" would never run/);
 });
 
 test("a guest class keeps its containers on the card, in its state pages", async () => {
-  const source = `export const box = deviceClass({ name: "box", state: { served: local.number(0) } });
-export const truck = deviceClass({ name: "truck", guest: true, state: { visits: local.ring(8, local.device()) } });
+  const source = `export const box = deviceClass({ name: "box", state: { local: { served: number(0) } } });
+export const truck = deviceClass({ name: "truck", guest: true, state: { local: { visits: ring(8, device()) } } });
 const host = box.far;
 truck.onEnter(box, () => []);
-truck.on("visit", truck.state.visits.append(host.id)).precondition(host);
+truck.on("visit", truck.state.local.visits.append(host.id)).precondition(host);
 export default definePackage({ root: "full", classes: [box, truck] });\n`;
   const { errors, bytes } = await build(source);
   assert.deepEqual(errors, []);

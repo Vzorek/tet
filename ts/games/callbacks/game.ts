@@ -1,15 +1,15 @@
-import { definePackage, deviceClass, run, local, event, type CallbackOf } from "../authoring.js";
+import { definePackage, deviceClass, run, event, type CallbackOf, number } from "../authoring.js";
 import { price, tax } from "./prices.js";
 
 // JS callbacks as actions and guards, with library code (docs/screens.md); bayou_js_tests'
 // callbacks::run runs them on the runtime's mQuickJS, and callbacks.test.ts checks what the build does with them.
 export const player = deviceClass({
   name: "player",
-  state: {
-    gold: local.number({ min: 0, max: 1000 }, 100),
-    items: local.number({ min: 0, max: 10 }, 0),
-    spent: local.number({ min: 0, max: 60000 }, 0),
-  },
+  state: { local: {
+    gold: number({ min: 0, max: 1000 }, 100),
+    items: number({ min: 0, max: 10 }, 0),
+    spent: number({ min: 0, max: 60000 }, 0),
+  } },
 });
 
 const BONUS_ROUNDS = 2;
@@ -32,13 +32,13 @@ const bonus: CallbackOf<typeof player> = ({ local }) => {
   local.items -= 1;
   for (let round = 0; round < BONUS_ROUNDS; ++round) local.gold += 50;
 };
-player.on("bonus", run(bonus)).precondition(player.state.items.atLeast(1), run(bonus));
+player.on("bonus", run(bonus)).precondition(player.state.local.items.atLeast(1), run(bonus));
 
 // A callback that throws stops the game with the hard error Logic, on every device alike.
 const broken: CallbackOf<typeof player> = ({ local }) => {
   if (local.gold >= 0) throw new Error("broken on purpose");
 };
-player.on("broken", run(broken)).precondition(player.state.gold.atLeast(0), run(broken));
+player.on("broken", run(broken)).precondition(player.state.local.gold.atLeast(0), run(broken));
 
 export default definePackage({
   root: "full",

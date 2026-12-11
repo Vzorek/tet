@@ -98,8 +98,8 @@ test("the CLI build resolves relative paths from the working directory", async (
 test("browser compiler refuses an unproven once timeline event through the shared verifier", async () => {
   const files = {
     "/authoring.d.ts": authoring, "/verification/model.ts": model,
-    "/game.ts": `import { definePackage, deviceClass, local } from "./authoring.js";
-      const root = deviceClass({ name: "root", singleton: true, state: { open: local.number({ min: 0, max: 1 }, 1) } });
+    "/game.ts": `import { definePackage, deviceClass, number } from "./authoring.js";
+      const root = deviceClass({ name: "root", singleton: true, state: { local: { open: number({ min: 0, max: 1 }, 1) } } });
       const won = root.timelineEvent("won", {}, { once: true });
       root.on("win", won.send({}));
       export default definePackage({ root: "partial", classes: [root] });`,

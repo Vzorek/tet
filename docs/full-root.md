@@ -58,6 +58,6 @@ There are no shared values, transactions, invariants, views on the admin page, o
 
 ## See
 
-- [State](state.md): scopes, conditions and merges in a game.
+- [State](state.md): groups, conditions and merges in a game.
 - [Radio](radio.md#with-a-full-root): the messages.
 - [Storage](storage.md): the records.
