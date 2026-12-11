@@ -127,6 +127,46 @@ void value_problems(const PackageIndex& index, const PackageIndex::Class& type, 
     }
 }
 
+/**
+ * The list of names the setup gives for names key `key`: as many as the key's range allows, each of 1 to
+ * `Setup::max_text` bytes, all different.
+ */
+template <class Add> void names_problems(const PackageIndex::Key& key, const Setup& setup, const Add& add) {
+    using Code = SetupProblem::Code;
+    const auto found = std::ranges::find(setup.names, key.key, &Setup::Names::key);
+
+    if (found == setup.names.end()) {
+        add(Code::MissingKey, "the setup needs the names " + key.name);
+        return;
+    }
+
+    const auto& names = found->names;
+
+    if (names.size() < key.min || names.size() > key.max)
+        add(Code::OutOfRange, "the setup gives " + std::to_string(names.size()) + " names " + key.name + ", not " +
+                                  std::to_string(key.min) + ".." + std::to_string(key.max));
+
+    for (auto at = names.begin(); at != names.end(); ++at) {
+        if (at->empty() || at->size() > Setup::max_text)
+            add(Code::OutOfRange, "a name of " + key.name + " is 1 to " + std::to_string(Setup::max_text) + " bytes");
+        else if (std::find(names.begin(), at, *at) != at)
+            add(Code::OutOfRange, "the names " + key.name + " give " + *at + " twice");
+    }
+}
+
+/// A value of a key that picks one of a list of names: one of the names the setup gives.
+template <class Add>
+void pick_problems(const PackageIndex& index, const Setup& setup, const Setup::Value& value, const Add& add) {
+    const auto* key = index.find_key(value.key);
+    const auto* list = key && key->names ? index.find_key(key->names) : nullptr;
+    const auto found = list ? std::ranges::find(setup.names, list->key, &Setup::Names::key) : setup.names.end();
+
+    if (found != setup.names.end() && value.value >= found->names.size())
+        add(SetupProblem::Code::OutOfRange, "setup key " + key->name + " value " + std::to_string(value.value) +
+                                                " is none of the " + std::to_string(found->names.size()) + " names " +
+                                                list->name);
+}
+
 } // namespace detail
 
 /**
@@ -229,7 +269,9 @@ inline std::vector<SetupProblem> validate_setup(const PackageIndex& index, const
     for (const auto& key : index.keys) {
         const auto found = std::ranges::find(setup.info, key.key, &Setup::Value::key);
 
-        if (key.source == PackageIndex::KeySource::Game && found == setup.info.end())
+        if (key.kind == PackageIndex::KeyKind::Names)
+            detail::names_problems(key, setup, whole);
+        else if (key.source == PackageIndex::KeySource::Game && found == setup.info.end())
             whole(Code::MissingKey, "the game info needs setup key " + key.name);
         else if (key.source == PackageIndex::KeySource::Game)
             detail::range_problems(key, found->value, whole);
@@ -238,8 +280,17 @@ inline std::vector<SetupProblem> validate_setup(const PackageIndex& index, const
     for (const auto& value : setup.info) {
         const auto* key = index.find_key(value.key);
 
-        if (!key || key->source != PackageIndex::KeySource::Game)
+        if (!key || key->source != PackageIndex::KeySource::Game || key->kind == PackageIndex::KeyKind::Names)
             whole(Code::ExtraKey, "the game info does not take setup key " + detail::key_name(index, value.key));
+        else
+            detail::pick_problems(index, setup, value, whole);
+    }
+
+    for (const auto& list : setup.names) {
+        const auto* key = index.find_key(list.key);
+
+        if (!key || key->kind != PackageIndex::KeyKind::Names)
+            whole(Code::ExtraKey, "the game takes no names " + detail::key_name(index, list.key));
     }
 
     for (std::size_t at = 0; at < setup.rows.size(); ++at) {
@@ -257,6 +308,9 @@ inline std::vector<SetupProblem> validate_setup(const PackageIndex& index, const
 
         if (row.match == Row::name_match && (row.name.empty() || !valid_device_identifier(row.name)))
             add(Code::Row, "a name is 1 to 12 ASCII letters, digits, '-' or '_'");
+
+        for (const auto& value : row.values)
+            detail::pick_problems(index, setup, value, add);
 
         // What a device or card of this row resolves its setup from, as `resolve_setup` takes at most.
         if (const auto entries = setup_entries(index.keys, setup, &row).size(); entries > bayou::max_setup_entries)

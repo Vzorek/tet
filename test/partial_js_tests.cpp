@@ -180,7 +180,7 @@ void layout(const Golden& golden) {
     require(component(*player, 0).code == best && component(*player, 0).kind == bayou::LvarKind::Max);
     require(component(*player, 1).code == points && component(*player, 1).slot == 0 &&
             component(*player, 2).code == points && component(*player, 2).slot == 1 &&
-            component(*player, 2).kind == bayou::LvarKind::Keyed);
+            component(*player, 2).kind == bayou::LvarKind::Counter);
     require(component(*player, 3).code == picks && component(*player, 3).kind == bayou::LvarKind::Counter);
     require(component(*referee, 0).code == points && component(*referee, 1).slot == 1);
     require(throws([&] { player->component(4); }));
@@ -1375,10 +1375,10 @@ constexpr auto copier_logic = R"(
         api.field([4, 0, 9, 0, 2, 0, 65543, 0, 0, 2, 1, 10]);
         // An array of two, of 4 bits each, full of 7.
         api.field([2, 4, 0, 14, 7, 11], 2);
-        api.target([0, 0, 4294967295, 0, 0, 0, 65541, 0, 0, 1, 4, 12], 2, 0, 1, true);
-        api.target([1, 0, 1, 0, 0, 0, 65542, 0, 0, 1, 1, 16], 0, 0, 1, true);
-        api.target([2, 0, 50, 0, 0, 0, 65544, 1, 0, 4, 1, 17], 1, 0, 1, true);
-        api.target([3, 0, 4294967295, 0, 0, 0, 65545, 1, 0, 4, 4, 18], 3, 5, 2, true);
+        api.target([0, 0, 4294967295, 0, 0, 0, 65541, 0, 0, 1, 4, 12], 2, 1, true);
+        api.target([1, 0, 1, 0, 0, 0, 65542, 0, 0, 1, 1, 16], 0, 1, true);
+        api.target([2, 0, 50, 0, 0, 0, 65544, 1, 0, 4, 1, 17], 1, 1, true);
+        api.target([3, 0, 4294967295, 0, 0, 0, 65545, 1, 0, 4, 4, 18], 2, 1, true);
         var same = function() {};
         var cases = [
             [0, function(l, g, i, p) {
@@ -1412,16 +1412,16 @@ constexpr auto copier_logic = R"(
             [0, function(o) {
                 if (o.inputs.both.join() !== "3,4" || o.inputs.deep.one !== 5 || o.inputs.single.join() !== "6" ||
                     o.global || Object.keys(o).sort().join() !== "api,inputs,local") throw Error("argument");
-                o.api.max.best(99.5); o.api.add.marks(6, 2.9); }],
-            [0, function(o) { o.api.max.best(-1); o.api.add.marks(5, 1); kept = o.api.max.best; }],
-            [0, function(o) { o.api.add.marks(4, 1); }], [0, function(o) { o.api.add.best(1); }],
+                o.api.max.best(99.5); o.api.add.marks(2.9); }],
+            [0, function(o) { o.api.max.best(-1); o.api.add.marks(1); kept = o.api.max.best; }],
+            [0, function(o) { o.api.add.marks(NaN); }], [0, function(o) { o.api.add.best(1); }],
             [0, function(o) { o.api.max.best("7"); }], [0, function(o) { o.api.max.shut(7); }],
             [4, function(o) { o.api.max.best(7); }], [2, function(o) { o.api.max.best(7); }], [4, function() { kept(7); }],
             [0, function(o) { o.api.read.best(); }], [0, function(o) { o.api.time; }],
             [0, function(o) { o.api.timers.later.start(1); }], [0, function(o) { o.api.timers.sooner.cancel(); }],
-            [0, function(o) { o.api.add.marks(5, { valueOf: function() { return 1; } }); }],
+            [0, function(o) { o.api.add.marks({ valueOf: function() { return 1; } }); }],
             // Reading what is not recorded elsewhere, as the root may.
-            [8, function(o) { if (o.api.read.best() !== 40 || o.api.read.marks(6) !== 9) throw Error("read"); o.local.gold = 11; }]
+            [8, function(o) { if (o.api.read.best() !== 40 || o.api.read.marks() !== 9) throw Error("read"); o.local.gold = 11; }]
         ];
         for (var c = 1; c <= cases.length + calls.length; ++c) {
             api.event(c, true, 0, 255, 0, 255, 0);
@@ -1490,19 +1490,18 @@ void callback_copies() {
     // A thrown value whose text throws in its turn.
     require(stops());
 
-    // The api's calls on the LVars all devices share: a Max in its range, and a keyed counter's slots 5 and 6.
+    // The api's calls on the LVars all devices share: a Max in its range, and a counter.
     values = bytes({{3, 1}, {4, 1}, {5, 1}, {6, 1}});
-    require(run() == Outcome::Applied && game.value(state, 7) == 50 && game.value(state, 8) == 0 &&
-            game.value(state, 9) == 2);
-    require(run() == Outcome::Applied && game.value(state, 7) == 50 && game.value(state, 8) == 1);
-    // A slot past the last, the wrong kind, no number, one not to be written, two modes that write none, the last again by
+    require(run() == Outcome::Applied && game.value(state, 7) == 50 && game.value(state, 8) == 2);
+    require(run() == Outcome::Applied && game.value(state, 7) == 50 && game.value(state, 8) == 3);
+    // Not a number, the wrong kind, no number, one not to be written, two modes that write none, the last again by
     // a function kept from before, a read where none is recorded, no recorded time twice, no such timer, an object to
     // convert.
     for (int i = 0; i < 12; ++i)
         require(stops());
 
     heard.lvars[{65544, 0}] = 40;
-    heard.lvars[{65545, 6}] = 9;
+    heard.lvars[{65545, 0}] = 9;
     require(run() == Outcome::Applied && game.value(state, 0) == 11);
 }
 

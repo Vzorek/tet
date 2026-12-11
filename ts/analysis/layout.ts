@@ -55,8 +55,8 @@ export function containerBytes(container: Container): number {
 
 /**
  * The layout of `game`'s state, in package order: its scalar fields in declaration order (the due times of scheduled
- * events, hidden, after them), its containers, then under a partial root the device's own monotonic components (a KeyedCounter one
- * u32 a slot); under a full root a class that reacts to timeline events keeps the timeline number its history holds
+ * events, hidden, after them), its containers, then under a partial root the device's own monotonic components (a
+ * counter's one u32 an entry); under a full root a class that reacts to timeline events keeps the timeline number its history holds
  * last, a hidden u16. Packed, no padding.
  */
 export function layoutOf(game: GameModel, partial: boolean): Layout {

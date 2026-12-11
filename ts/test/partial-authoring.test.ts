@@ -15,7 +15,7 @@ import { formatDiagnostic, loadProject } from "../analysis/project.js";
 // See docs/rules.md: the authoring API, partial/full derivation, the scope rule and the one-frame
 // size check.
 const authoring = fileURLToPath(new URL("../../games/authoring.d.ts", import.meta.url));
-const imports = `import { definePackage, defineGame, deviceClass, event, observe, setup, all, sequence, Flag, Sum, KeyedCounter, Max, Bounded, number } from ${JSON.stringify(fileURLToPath(new URL("../../games/authoring.js", import.meta.url)))};\n`;
+const imports = `import { definePackage, defineGame, deviceClass, event, observe, setup, all, sequence, Flag, Sum, keyed, Max, Bounded, number } from ${JSON.stringify(fileURLToPath(new URL("../../games/authoring.js", import.meta.url)))};\n`;
 
 async function scratch<T>(source: string, body: (project: string, dir: string) => Promise<T>): Promise<T> {
   const dir = await mkdtemp(join(tmpdir(), "tet-partial-authoring-"));
@@ -62,19 +62,19 @@ const player = `const player = deviceClass({ name: "player", state: {
 `;
 
 /** The spec's flag-race example (docs/rules.md), without its device adapters. */
-const flagRace = `const teams = { values: { red: 0, blue: 1 } } as const;
+const flagRace = `const teamNames = ["red", "blue"] as const;
 export const game = defineGame({ state: {
     local: { open: number({ min: 0, max: 1 }, 1) },
-    global: { points: KeyedCounter("team", teams) },
+    global: { teams: keyed({ points: Sum() }, teamNames) },
   },
 });
-export const won = game.timelineEvent("won", { team: event.u32(0, 1) }, { once: true });
-export const claim = game.request("claim", { team: event.u32(0, 1) });
+export const won = game.timelineEvent("won", { team: event.key(teamNames) }, { once: true });
+export const claim = game.request("claim", { team: event.key(teamNames) });
 game.on(claim, sequence(game.state.local.open.set(0), won.send({ team: claim.data.team })))
-  .precondition(all(game.state.local.open.atLeast(1), game.state.global.points.at(claim.data.team).atLeast(10)));
+  .precondition(all(game.state.local.open.atLeast(1), game.state.global.teams.get(claim.data.team).points.atLeast(10)));
 export const player = deviceClass({
   name: "player",
-  params: { team: setup.number({ min: 0, max: 1 }, teams) },
+  params: { team: setup.key(teamNames) },
   state: {
     local: { finished: number({ min: 0, max: 1 }, 0) },
     neighborhood: { carrying: number({ min: 0, max: 1 }, 0) },
@@ -82,10 +82,10 @@ export const player = deviceClass({
 });
 player.on("pick", player.state.neighborhood.carrying.set(1));
 const near = player.input("score", { lit: player.far.sum(player.state.neighborhood.carrying) });
-player.on(near, game.state.global.points.add(player.params.team, 1))
+player.on(near, game.state.global.teams.get(player.params.team).points.add(1))
   .precondition(all(near.lit.atLeast(1), player.state.local.finished.atMost(0)));
 player.on("claim", claim.send({ team: player.params.team }))
-  .precondition(game.state.global.points.at(player.params.team).atLeast(10));
+  .precondition(game.state.global.teams.get(player.params.team).points.atLeast(10));
 player.on(won, player.state.local.finished.set(1));
 `;
 
@@ -96,8 +96,8 @@ test("the spec's example reads as a game with a partial root with a root class, 
   assert.deepEqual(referee.package?.timelineEvents?.map(({ name, code, once, data }) =>
     ({ name, code, once, data: data.map(item => [item.name, item.min, item.max]) })),
   [{ name: "won", code: 1, once: true, data: [["team", 0, 1]] }]);
-  const points = referee.targets.find(item => item.name === "points")!;
-  assert.deepEqual([points.kind, points.key, points.min, points.max], ["keyed", "team", 0, 1]);
+  const points = referee.targets.find(item => item.name === "teams.points")!;
+  assert.deepEqual([points.kind, points.slots], ["counter", 2]);
 
   // The root rule: guards on root state and an LVar slot read from the request data, then state and one timeline event.
   const [rule] = referee.requests!;
@@ -253,18 +253,18 @@ export default definePackage({ root: "full", remoteReconciliation: "always", cla
 ${player}player.on("calm", player.state.local.health.set(1)).precondition(game.state.global.alarms.atMost(3));
 export default definePackage({ classes: [player] });\n`);
   assert.match(errors(upper.found).map(item => item.text).join("\n"), /Only atLeast tests a value of the game with a partial root/);
-  // A KeyedCounter slot on a device is a literal or the param of its key.
-  const slot = await build(`const teams = { values: { red: 0, blue: 1 } } as const;
-const game = defineGame({ state: { global: { points: KeyedCounter("team", teams) } } });
+  // An entry on a device is read by a name or a param of the names.
+  const slot = await build(`const teamNames = ["red", "blue"] as const;
+const game = defineGame({ state: { global: { teams: keyed({ points: Sum() }, teamNames) } } });
 const player = deviceClass({
   name: "player",
-  params: { team: setup.number({ min: 0, max: 1 }, teams) },
+  params: { team: setup.key(teamNames) },
   state: { local: { health: number({ min: 0, max: 1 }, 0) } },
 });
-player.on("score", game.state.global.points.add(player.state.local.health, 1));
+player.on("score", game.state.global.teams.get(player.state.local.health as any).points.add(1));
 export default definePackage({ classes: [player] });\n`);
   assert.match(errors(slot.found).map(item => item.text).join("\n"),
-    /A slot of KeyedCounter "points" is a literal from 0 through 1 or a setup param named "team"\./);
+    /An entry of "teams" is read by one of its names, by a param of setup.key of its names\./);
 });
 
 test("the observe API is typed by scope", async () => {

@@ -215,7 +215,7 @@ function run(game: GameModel, rootClass = false) {
       const name = words[i], target = Number(words[i + 1]), { kind, min, max } = game.targets[target];
       if (words[i + 2] !== "0" && !(mode & 6)) {
         group(kind === "flag" ? "raise" : kind === "max" ? "max" : "add")[name] = (a: number, b: number) =>
-          native.contribute(target, kind === "keyed" ? a : 0, kind === "flag" ? 1 : kind === "max" ? word(a, min, max) : word(kind === "keyed" ? b : a));
+          native.contribute(target, 0, kind === "flag" ? 1 : kind === "max" ? word(a, min, max) : word(a));
       }
       if (mode & 8) group("read")[name] = () => lvars[target];
     }

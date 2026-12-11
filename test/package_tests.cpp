@@ -619,6 +619,57 @@ void setup_validation() {
             "problems name their device");
 }
 
+/// A list of names the setup gives (`setup.names`), and a key that picks one of them (`setup.key`).
+void setup_names() {
+    auto spec = golden_spec();
+    spec.keys[0].labels.clear();
+    spec.keys[0].max = 7;
+    spec.keys[0].names = 0x80000003;
+    spec.keys.push_back({.key = 0x80000003,
+                         .name = "teamNames",
+                         .kind = PackageIndex::KeyKind::Names,
+                         .min = 2,
+                         .max = 8,
+                         .labels = {},
+                         .source = PackageIndex::KeySource::Game});
+    const auto bytes = test::encode_package(spec);
+    const auto index = decode_package_index(bytes);
+    require(index.keys == spec.keys, "a list of names and a key of it round-trip");
+
+    constexpr std::uint64_t root = 0x10, button = 0x20;
+    const auto team = [](std::uint32_t value) { return Setup::Value{.key = 0x80000001, .value = value}; };
+    const auto setup = [&](std::vector<std::string> names, std::uint32_t value) {
+        return Setup{.name = "s",
+                     .revision = 1,
+                     .game = "golden",
+                     .names = {{.key = 0x80000003, .names = std::move(names)}},
+                     .rows = {{.match = Setup::Row::mac_match, .id = root, .values = {{.key = 0x80000002, .value = 1}}},
+                              {.match = Setup::Row::mac_match, .id = button, .values = {team(value)}}}};
+    };
+
+    expect("two names", validate_setup(index, setup({"Foxes", "Owls"}, 1)), {});
+    expect("too few names", validate_setup(index, setup({"Foxes"}, 0)), {{Code::OutOfRange, 0}});
+    expect("a name twice", validate_setup(index, setup({"Foxes", "Owls", "Foxes"}, 0)), {{Code::OutOfRange, 0}});
+    expect("a name too long", validate_setup(index, setup({"Foxes", std::string(33, 'x')}, 0)), {{Code::OutOfRange, 0}});
+    expect("none of the names", validate_setup(index, setup({"Foxes", "Owls"}, 2)), {{Code::OutOfRange, button}});
+
+    auto unnamed = setup({"Foxes", "Owls"}, 0);
+    unnamed.names.clear();
+    expect("no names", validate_setup(index, unnamed), {{Code::MissingKey, 0}});
+
+    auto stray = setup({"Foxes", "Owls"}, 0);
+    stray.names.push_back({.key = 0x80000001, .names = {"a"}});
+    expect("names of a key that takes none", validate_setup(index, stray), {{Code::ExtraKey, 0}});
+
+    // A player without a name: its row lacks the key.
+    const Setup::Row nameless{.match = Setup::Row::mac_match, .id = button};
+    expect("a player without a name", join_problems(index, root, button, &nameless, "button", "player"),
+           {{Code::MissingKey, button}});
+
+    const auto encoded = encode(setup({"Foxes", "Owls"}, 1));
+    require(decode_setup(encoded) == setup({"Foxes", "Owls"}, 1), "the setup's names round-trip");
+}
+
 void environment_start_values() {
     const auto index = decode_package_index(from_hex(golden_hex));
     const Setup setup{
@@ -722,6 +773,7 @@ int main(int argc, char** argv) {
     check_linking_formats();
     setups_and_sessions();
     setup_validation();
+    setup_names();
     environment_start_values();
     std::cout << "package, setup, session, validation and environment tests passed\n";
 }

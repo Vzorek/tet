@@ -83,15 +83,15 @@ test("a partial-root package with partial-root runtime constructs builds with AB
   const game = files.get("class-2.js")!.toString("utf8");
   const has = (code: string, ...lines: string[]) => assert.ok(code.includes(lines.join("\n")), lines.join("\n"));
   has(player, "api.configure(true, 1, 2);");
-  // Targets in declaration order: game.best (Max 0..300), game.points (KeyedCounter, slots 0 and 1) and the
+  // Targets in declaration order: game.best (Max 0..300), game.teams.points (a Sum, slots 0 and 1) and the
   // player's local Sum picks. The player class contributes to all three, so it keeps a component word for each.
-  // Each carries its width and offset last: the Max by its range (u16), a KeyedCounter u32 a slot, after the fields.
-  has(player, "api.target([0,0,300,0,0,0,131074,1,0,4,2,8], 1, 0, 1, true);",
-    "api.target([1,0,4294967295,0,0,0,131075,1,0,4,4,10], 3, 0, 2, true);",
-    "api.target([2,0,4294967295,0,0,0,65541,0,0,1,4,18], 2, 0, 1, true);");
+  // Each carries its width and offset last: the Max by its range (u16), the entries' Sum u32 a slot, after the fields.
+  has(player, "api.target([0,0,300,0,0,0,131074,1,0,4,2,8], 1, 1, true);",
+    "api.target([1,0,4294967295,0,0,0,131075,1,0,4,4,10], 2, 2, true);",
+    "api.target([2,0,4294967295,0,0,0,65541,0,0,1,4,18], 2, 1, true);");
   // The game contributes to points (award) but never to best: no component for best.
-  has(game, "api.target([0,0,300,0,0,0,131074,1,0,4,0,0], 1, 0, 1, false);",
-    "api.target([1,0,4294967295,0,0,0,131075,1,0,4,4,1], 3, 0, 2, true);");
+  has(game, "api.target([0,0,300,0,0,0,131074,1,0,4,0,0], 1, 1, false);",
+    "api.target([1,0,4294967295,0,0,0,131075,1,0,4,4,1], 2, 2, true);");
   // score: the device adapter's speed is word 1; the device records its reads after it, the sum of carrying and the
   // team's points, the slot from param 0 (team).
   has(player, "api.captureDefinition(4, 3, 1, 300, 1, 1);",
@@ -130,6 +130,7 @@ test("device adapters supply only their own inputs: the device records reads (ob
 
 test("games with a full root still refuse the partial-root runtime's constructs", async () => {
   const full = await buildGolden(partialGoldenSource.replace("classes: [player] }", 'root: "full", classes: [player] }'));
-  assert.match(full.report, /needs a game with a partial root; this package declares root: "full"/);
+  // Its request rule tests a value of the game, which only a partial root's rules do.
+  assert.match(full.report, /needs a game with a partial root; this package declares root: "full"|Only events read and change values of the game yet: not reactions, request rules/);
   assert.equal(full.files.size, 0);
 });

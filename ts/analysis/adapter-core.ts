@@ -82,11 +82,11 @@ export function adapterTables(game: GameModel): AdapterTables {
   for (const [index, container] of (game.containers ?? []).entries()) tables.state[container.name] = [index, 2];
   for (const [index, target] of game.targets.entries()) {
     if (target.scope === "environment") {
-      if (target.kind !== "keyed") tables.global[target.name] = [index, 3];
+      if (!target.slots) tables.global[target.name] = [index, 3];
     } else tables.lvars[target.name] = [index, target.kind === "flag" ? 4 : 3];
   }
   if (!tables.guest) {
-    for (const [index, { name }] of (game.package?.shared ?? []).entries()) tables.global[name] = [index, 5];
+    for (const [index, { name, nested }] of (game.package?.shared ?? []).entries()) if (!nested) tables.global[name] = [index, 5];
   }
   return tables;
 }

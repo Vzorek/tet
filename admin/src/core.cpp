@@ -154,6 +154,35 @@ class Keys {
         values.push_back({key, number(token.substr(eq + 1))});
     }
 
+    /// Parses one game-wide token: `key=value`, or `key=Name,Name,...`, a list of names for `setup.names`.
+    void add(std::string_view token, bricks::tet::Setup& setup) {
+        const auto eq = token.find('=');
+        const auto value = eq == std::string_view::npos ? std::string_view{} : token.substr(eq + 1);
+
+        if (value.empty() || std::all_of(value.begin(), value.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+            add(token, setup.info);
+            return;
+        }
+
+        std::vector<bricks::tet::Setup::Value> named;
+        add(std::string(token.substr(0, eq + 1)) + "0", named);
+        const auto key = named[0].key;
+
+        if (std::ranges::any_of(setup.info, [&](auto& v) { return v.key == key; }) ||
+            std::ranges::any_of(setup.names, [&](auto& list) { return list.key == key; }))
+            throw std::runtime_error("Duplicate setup key or stable-key hash collision");
+
+        auto& list = setup.names.emplace_back(bricks::tet::Setup::Names{.key = key});
+
+        for (std::size_t begin = 0; begin <= value.size();) {
+            const auto end = std::min(value.find(',', begin), value.size());
+            std::string name(value.substr(begin, end - begin));
+            text(name, bricks::tet::Setup::max_text);
+            list.names.push_back(std::move(name));
+            begin = end + 1;
+        }
+    }
+
   private:
     // Detects hash collisions across the entire setup as well as duplicate names in a row.
     std::map<std::uint32_t, std::string> m_names;
@@ -274,9 +303,10 @@ bricks::tet::Setup deployment_setup(const Setup& s) {
     Keys keys;
     std::istringstream info(s.info);
     for (std::string token; info >> token;)
-        keys.add(token, result.info);
+        keys.add(token, result);
 
     sort_values(result.info);
+    std::sort(result.names.begin(), result.names.end(), [](auto& a, auto& b) { return a.key < b.key; });
 
     std::istringstream input(s.assignments);
     std::string line;

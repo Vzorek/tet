@@ -96,7 +96,7 @@ struct OperationId {
 };
 
 /// How a monotonic field of a partial-root runtime class joins; the first three are `Lattice`'s codes.
-enum class LvarKind : std::uint8_t { Flag = 0, Max = 1, Counter = 2, Keyed = 3 };
+enum class LvarKind : std::uint8_t { Flag = 0, Max = 1, Counter = 2 };
 
 /**
  * What a recorded read takes (`observe`): an LVar's value, the max or sum over the neighbours in a range, or their

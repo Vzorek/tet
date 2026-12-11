@@ -21,7 +21,7 @@ const packs = join(here, "../../games/partial-packs");
 
 /** A charger (index 0), a ghost (1) and a pack (2), with the game (3), around `body`. */
 function game(body: string, options = ""): string {
-  return `import { absent, definePackage, defineGame, deviceClass, physical, event, all, sequence, setup, seconds, minutes, transaction, guards, run, literal, Flag, Sum, KeyedCounter, device, number, ring } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
+  return `import { absent, definePackage, defineGame, deviceClass, physical, event, all, sequence, setup, seconds, minutes, transaction, guards, run, literal, Flag, Sum, indexed, device, number, ring } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
 export const game = defineGame({ state: {
   local: { sales: number({ min: 0, max: 100 }, 0) },
   global: { total: Sum() },
@@ -159,7 +159,7 @@ pack.on("pay", transaction({ onPart: "loss" }).move(pack.state.local.points, cha
 test("an encounter starts a transaction, given as its action or returned by its function", async () => {
   // The example of the form (docs/rules.md).
   const started = async (action: string) => {
-    const { games, errors } = await read(`import { definePackage, defineGame, deviceClass, transaction, Flag, Sum, KeyedCounter, device, number, ring } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
+    const { games, errors } = await read(`import { definePackage, defineGame, deviceClass, transaction, Flag, Sum, device, number, ring } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
 const game = defineGame({ });
 const shop = deviceClass({ name: "shop", state: { local: { open: number({ min: 0, max: 1 }, 1),
   gold: number({ min: 0, max: 999 }, 0), potions: number({ min: 0, max: 9 }, 9) } } });
@@ -271,11 +271,10 @@ ghost.on("scare", transaction({ onPart: "doubling" }).move(ghost.state.local.sou
     [["ghost.scare", 1, "initiator", 2]]);
 });
 
-test("each slot of a keyed counter that a half adds to is one of the values it changes", async () => {
+test("each entry of a value of the game that a half adds to is one of the values it changes", async () => {
   const keyed = async (slots: number) => (await read(game(buy(`
-    .request([${Array.from({ length: slots }, (_, slot) => `game.state.global.teams.add(${slot}, 1)`).join(", ")}])`))
-    .replace("total: Sum()", 'total: Sum(), teams: KeyedCounter("team"),')
-    .replace('name: "pack",', 'name: "pack", params: { team: setup.number({ min: 0, max: 9 }) },'))).errors;
+    .request([${Array.from({ length: slots }, (_, slot) => `game.state.global.teams.get(${slot}).n.add(1)`).join(", ")}])`))
+    .replace("total: Sum()", 'total: Sum(), teams: indexed({ n: Sum() }, { count: 10 }),'))).errors;
   assert.deepEqual(await keyed(6), []);
   assert.deepEqual(await keyed(7), ["A transaction's half changes at most 8 values; this one changes 9."]);
 });

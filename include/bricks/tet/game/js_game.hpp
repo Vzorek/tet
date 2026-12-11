@@ -55,17 +55,16 @@ struct FieldDescription {
     std::uint32_t max = 0xffffffffu;
 };
 
-/// A partial-root runtime LVar: its field, how it joins, its slots (a KeyedCounter's key values from `first`) and a
+/// A partial-root runtime LVar: its field, how it joins, its slots (one an entry of a `keyed` or `indexed` value) and a
 /// Max's declared maximum.
 struct LvarDescription {
     FieldDescription field{};
     LvarKind kind = LvarKind::Counter;
-    std::uint32_t first = 0;
     std::uint32_t slots = 1;
     std::uint32_t max = 0xffffffffu;
 };
 
-/// One word of a class's own LVar component: its target's field code and kind, and the slot (a key value, else 0).
+/// One word of a class's own LVar component: its target's field code and kind, and the slot (an entry's index, else 0).
 struct ComponentDescription {
     std::uint32_t code = 0;
     LvarKind kind = LvarKind::Counter;
@@ -96,7 +95,7 @@ struct NeighborQuery {
 /**
  * @brief Values a partial-root runtime rule reads from outside its class's state.
  *
- * Codes are field codes (owner class × 65536 + field code); `slot` is a KeyedCounter's key value, else 0. What to
+ * Codes are field codes (owner class × 65536 + field code); `slot` is an entry's index, else 0. What to
  * answer is the caller's: a device creating an event answers from what it has heard; one replaying a journaled event
  * answers LVar thresholds with the largest value, since a threshold that held stays true; a root replays the values
  * its record holds. See docs/architecture.md.
@@ -519,7 +518,7 @@ class JsGame final {
         const auto [target, slot] = component_of(index);
         return {.code = m_target_definitions[target].field.code,
                 .kind = m_lvars[target].kind,
-                .slot = m_lvars[target].first + slot};
+                .slot = slot};
     }
 
     /**
@@ -624,7 +623,6 @@ class JsGame final {
         const auto& lvar = m_lvars[index];
         return {.field = target(index),
                 .kind = lvar.kind,
-                .first = lvar.first,
                 .slots = lvar.slots,
                 .max = m_target_definitions[index].field.bounds.max};
     }
@@ -1488,15 +1486,14 @@ class JsGame final {
     struct Lvar {
         LvarKind kind = LvarKind::Counter;
         std::uint8_t width = 0;                 ///< Bytes of one slot's component.
-        std::uint32_t first = 0;                ///< A KeyedCounter's first slot (key value); 0 otherwise.
-        std::uint16_t slots = 1;                ///< A KeyedCounter's slots; 1 otherwise.
-        std::uint16_t component = no_component; ///< State offset of this class's component at slot `first`.
+        std::uint16_t slots = 1;                ///< One an entry of a `keyed` or `indexed` value; 1 otherwise.
+        std::uint16_t component = no_component; ///< State offset of this class's component at slot 0.
     };
 
     /**
      * A recorded read: the device writes the value of capture `capture` when it creates the event. `code` is the field
-     * code read, or for a binding (`Neighbor`) or a count of neighbors their class index. `slot` is a KeyedCounter's key
-     * value, the range of a binding or an aggregate, or for `NeighborValue` and `Heard` the capture code of the binding or read it belongs to.
+     * code read, or for a binding (`Neighbor`) or a count of neighbors their class index. `slot` is an entry's index,
+     * the range of a binding or an aggregate, or for `NeighborValue` and `Heard` the capture code of the binding or read it belongs to.
      */
     struct Read {
         std::uint16_t capture = 0; ///< Index into the class's capture definitions.
@@ -1913,16 +1910,16 @@ class JsGame final {
             ++m_field_count;
         }));
         // Bayou: target(definition, kind), a flag (0) or counter (2) in the stable ledger. Partial-root runtime:
-        // target(definition, kind, first, slots, own) with the LvarKind codes; a KeyedCounter has `slots` slots from
-        // key value `first`, and `own` gives this class component words in its state, after the scalar fields.
-        module.addExport("target", ff.newFunction([this](jac::Array data, double raw_kind, jac::Value first,
-                                                         jac::Value slots, jac::Value own) {
+        // target(definition, kind, slots, own) with the LvarKind codes; the entries of a `keyed` or `indexed` value
+        // have a slot each, and `own` gives this class component words in its state, after the scalar fields.
+        module.addExport("target", ff.newFunction([this](jac::Array data, double raw_kind, jac::Value slots,
+                                                         jac::Value own) {
             registration(Phase::Logic);
             const auto index = word(data.get<double>(0u));
             const auto kind = word(raw_kind);
             const auto partial = m_abi == partial_abi;
             if (index != m_target_count || index >= Targets || (!partial && kind != 0 && kind != 2) ||
-                kind > static_cast<std::uint32_t>(LvarKind::Keyed) || partial == first.isUndefined())
+                kind > static_cast<std::uint32_t>(LvarKind::Counter) || partial == slots.isUndefined())
                 throw std::runtime_error("target capacity or kind");
 
             m_target_definitions[index] = read_definition(data);
@@ -1930,15 +1927,15 @@ class JsGame final {
                 throw std::runtime_error("invalid flag baseline");
 
             // Only a partial-root class's own components are in its state: a Flag one byte, a Max by its range, a
-            // counter's component a u32, a KeyedCounter's one a slot.
+            // counter's component a u32, one a slot.
             const auto in_state = partial && own.to<bool>();
             const auto width = place(data, m_target_definitions[index], in_state ? word(slots.to<double>()) : 0);
             if (in_state && (kind == 0 ? width != 1 : kind != 1 && width != 4))
                 throw std::runtime_error("a monotonic field's width does not match its kind");
 
             if (partial)
-                m_lvars[index] = lvar(static_cast<LvarKind>(kind), word(first.to<double>()), word(slots.to<double>()),
-                                      own.to<bool>(), m_target_definitions[index], width);
+                m_lvars[index] = lvar(static_cast<LvarKind>(kind), word(slots.to<double>()), own.to<bool>(),
+                                      m_target_definitions[index], width);
             else
                 m_targets[index] = static_cast<Lattice>(kind);
 
@@ -2499,16 +2496,12 @@ class JsGame final {
 
     /// A partial-root runtime LVar descriptor; `own` keeps this class's components, `width` bytes a slot, in its state
     /// at the offset `place` gave `definition`.
-    Lvar lvar(LvarKind kind, std::uint32_t first, std::uint32_t slots, bool own, const Definition& definition,
-              std::uint32_t width) {
-        const auto keyed = kind == LvarKind::Keyed;
-
+    Lvar lvar(LvarKind kind, std::uint32_t slots, bool own, const Definition& definition, std::uint32_t width) {
         // A local monotonic field has one writer, this class, so it is its own only component.
-        if (slots == 0 || slots > (keyed ? device_limits::keyed_slots : 1u) || (!keyed && first != 0) ||
-            first > 0xffffffffu - (slots - 1) || (!definition.external && (keyed || !own)))
+        if (slots == 0 || slots > device_limits::entries || (!definition.external && (slots > 1 || !own)))
             throw std::runtime_error("invalid LVar descriptor");
 
-        Lvar out{.kind = kind, .first = first, .slots = static_cast<std::uint16_t>(slots)};
+        Lvar out{.kind = kind, .slots = static_cast<std::uint16_t>(slots)};
 
         // Frames index a class's values, its scalar fields and then its components.
         if (own) {
@@ -2751,7 +2744,9 @@ class JsGame final {
         case Observation::Physical:
             return reads.physical(observation.code);
         case Observation::Global: {
-            const auto shown = reads.shared(observation.code);
+            // An entry of a `keyed` or `indexed` value may be picked by a param: its index adds to the first entry's.
+            const auto entry = observation.slot_field ? value(state, observation.slot_field - 1u) : 0u;
+            const auto shown = reads.shared(static_cast<std::uint32_t>(observation.code + entry));
             return shown ? static_cast<std::uint32_t>(*shown) : descriptor.min;
         }
         case Observation::Heard:
@@ -3437,7 +3432,7 @@ class JsGame final {
             break;
         }
         case Method::Contribute:
-            callback_contribute(container, a, b);
+            callback_contribute(container, a);
             break;
         case Method::Read:
             if (!(m_callback.mode & root_mode))
@@ -3559,10 +3554,10 @@ class JsGame final {
         emit(Entry::Reaction, effect.code, data);
     }
 
-    /// Adds to LVar `target`, which all devices share: raises a Flag, joins `a` to a Max, adds `a` to a counter, or `b`
-    /// to slot `a` of a keyed one.
-    void callback_contribute(std::uint32_t target, const jac::Value& a, const jac::Value& b) {
-        if (m_callback.mode & (guard_mode | no_lvar_mode))
+    /// Adds to LVar `target`, which all devices share: raises a Flag, joins `a` to a Max, adds `a` to a counter. The
+    /// entries of a `keyed` or `indexed` value are out of a callback's reach.
+    void callback_contribute(std::uint32_t target, const jac::Value& a) {
+        if (m_callback.mode & (guard_mode | no_lvar_mode) || m_lvars[target].slots != 1)
             throw std::runtime_error("a shared field cannot be written here by a callback");
 
         const auto& bounds = m_target_definitions[target].field.bounds;
@@ -3577,8 +3572,6 @@ class JsGame final {
             return contribute(target, 0, amount(a, static_cast<double>(bounds.min), static_cast<double>(bounds.max)));
         case LvarKind::Counter:
             return contribute(target, 0, amount(a, 0, 0xffffffffu));
-        case LvarKind::Keyed:
-            return contribute(target, word(callback_number(a)), amount(b, 0, 0xffffffffu));
         }
     }
 
@@ -3811,10 +3804,10 @@ class JsGame final {
             throw std::runtime_error("LVar access outside a partial-root runtime rule");
 
         const auto& lvar = m_lvars[target];
-        if (slot < lvar.first || slot - lvar.first >= lvar.slots)
+        if (slot >= lvar.slots)
             throw std::runtime_error("LVar slot out of range");
 
-        return {lvar, slot - lvar.first};
+        return {lvar, slot};
     }
 
     /// An environment LVar's joined value from `Reads`, reported to `Effects`; a local one is this class's own word.
@@ -3853,7 +3846,6 @@ class JsGame final {
             m_valid = m_valid && value >= bounds.min && value <= bounds.max;
             break;
         case LvarKind::Counter:
-        case LvarKind::Keyed:
             m_valid = m_valid && value <= 0xffffffffu - component;
             break;
         }

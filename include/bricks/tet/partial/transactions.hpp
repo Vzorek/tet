@@ -145,7 +145,7 @@ class Changes {
     std::array<Change, capacity> m_changes{};
 
     static bool counter(bayou::LvarKind kind) {
-        return kind == bayou::LvarKind::Counter || kind == bayou::LvarKind::Keyed;
+        return kind == bayou::LvarKind::Counter;
     }
 };
 

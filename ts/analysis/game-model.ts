@@ -20,6 +20,8 @@ export type Field = FieldMetadata & {
   max?: number;
   /** `device`: a device id (docs/state.md), compared only for equality. */
   codecKind?: "number" | "flag" | "counter" | "device";
+  /** A `setup.key` param of a list of setup names: the list's name. */
+  names?: string;
   /** A runtime param: a reaction the build makes sets it, and nothing else does (docs/rules.md). */
   runtime?: boolean;
   /**
@@ -29,12 +31,19 @@ export type Field = FieldMetadata & {
   advertised?: boolean;
 };
 /**
- * A monotonic field. `max` (an LVar joined by maximum) has a range; `keyed` (a counter per value of setup key `key`)
- * has slots for the key's values `min` through `max`. Both exist only in games with a partial root.
+ * A monotonic field. `max` (an LVar joined by maximum) has a range. A field of the entries of a `keyed` or `indexed`
+ * value of the game has a slot an entry (`slots`). Both exist only as LVars, never as shared values.
  */
 export type Target = FieldMetadata & {
-  name: string; kind: "flag" | "counter" | "max" | "keyed"; min?: number; max?: number; key?: string;
+  name: string; kind: "flag" | "counter" | "max"; min?: number; max?: number; slots?: number;
 };
+/** A list of names the setup gives (`setup.names`): its variable's name, which is its setup key's, and how many. */
+export type NamesList = { call: object; name: string; min: number; max: number };
+/**
+ * A field of the entries of a `keyed` or `indexed` value of the game (`name`): room for `room` entries, of which
+ * there are at least `min`; the names of a `keyed` one, `fixed` at build or the setup's `list`.
+ */
+export type Nested = { name: string; room: number; min: number; fixed?: string[]; list?: string };
 /** The kinds of shared value (docs/state.md), in the order of the C++ `shared::Kind`. */
 export const sharedKinds = ["Sum", "Max", "Min", "Flag", "Latest", "Bounded"] as const;
 /** What changes one, by its kind. */
@@ -42,7 +51,11 @@ export const sharedOperations = {
   Sum: ["add"], Max: ["max"], Min: ["min"], Flag: ["raise"], Latest: ["set"], Bounded: ["add", "subtract"],
 } as const satisfies Record<typeof sharedKinds[number], readonly string[]>;
 /** A value many devices change, in the game's `global` state, kept within `min` and `max`. */
-export type SharedValue = { name: string; kind: typeof sharedKinds[number]; min: number; max: number; value: number };
+export type SharedValue = {
+  name: string; kind: typeof sharedKinds[number]; min: number; max: number; value: number;
+  /** A field of an entry of a `keyed` or `indexed` value: `<value>.<field>`, and the entry's index. */
+  nested?: { name: string; entry: number };
+};
 /**
  * A container field of a class's local state (docs/state.md): `capacity` elements of `bits` bits,
  * numbers or device ids in `min`..`max`, packed from index 0; the all-ones pattern marks an empty slot. A ring drops its
@@ -67,7 +80,7 @@ export type Operand = {
  * `due`: scalar field `code` holds a pending due time (nonzero) and the recorded game time is at least it.
  * `atMost`: scalar field `code` is at most the operand (single-writer fields only).
  * `capture`: the recorded read with capture code `code` is at least the operand.
- * `lvar`: LVar target `code` (its `slot` for a KeyedCounter) is at least the operand; nothing recorded.
+ * `lvar`: LVar target `code` (its `slot` for an entry of a `keyed` or `indexed` value) is at least the operand; nothing recorded.
  * `absent`: the neighbor binding whose id capture has code `code` bound nobody (recorded 0); `present(n)` is a
  * `capture` predicate of at least 1 on the same capture.
  * `heard`: the event's recorded game time less the recorded heard time of capture `code` is at most `value` ms.
@@ -109,7 +122,7 @@ export type NeighborCondition = { code: number; min: number; max: number };
 /**
  * `payloadWord`: the recorded capture's position among the event's recorded values, from 1, each element one; recorded
  * values are packed in that order at their widths. With `observe`, the creating device writes it with the value it
- * reads of field `observe.code` (owner class × 65536 + field code), at `slot` for a KeyedCounter; such values follow
+ * reads of field `observe.code` (owner class × 65536 + field code), at `slot` for an entry of a `keyed` or `indexed` value; such values follow
  * the device adapter's. A binding (`neighbor`) has the class index as `code`, as a `neighborhoodCount` has; it and the
  * neighborhood aggregates have their `range` (0 touch, 1 near, 2 far) and their `where` tests. A bound value (`neighborValue`) names its binding's capture code as `of`, and a heard time (`heard`) the
  * capture it times. A physical value (`physical`) has the physical field's index as `code`.
@@ -121,6 +134,8 @@ export type Capture = {
   id?: boolean;
   /** Declared with `event.list` (request and timeline event data, whose arguments are then arrays). */
   list?: boolean;
+  /** Declared with `event.key` of a list of setup names: that list's name. */
+  names?: string;
   observe?: {
     kind: ObservationKind; code: number; slot?: Operand; range?: number; where?: NeighborCondition[]; of?: number;
   };
@@ -130,8 +145,8 @@ export type Capture = {
  * capture-name order; the build moves it out of `apply` into `Operation.start` (docs/rules.md).
  * `schedule`: field `code` becomes the event's recorded game time plus the operand, in ms (`value`, or param
  * `valueField`); fails past u32.
- * `contribute`: add the operand to LVar or local monotonic target `code` (raise a Flag, join a Max), at `slot` for a
- * KeyedCounter. `send`: send request `code` with `args` in capture-name order. `push`: push timeline event `code`.
+ * `contribute`: add the operand to LVar or local monotonic target `code` (raise a Flag, join a Max), at `slot` for an
+ * entry. `send`: send request `code` with `args` in capture-name order. `push`: push timeline event `code`.
  * `share`: change shared value `code` (1-based) by the operand, subtracting it if `subtract`.
  * `append`, `pop`, `clear` and `put` (element `index`): container `code` (1-based).
  * `callback`: run JS callback `code` (1-based in `GameModel.callbacks`; docs/screens.md).
@@ -278,10 +293,13 @@ export type SetupSource = "row" | "game" | "identifier";
 export type SetupKey = {
   key: number;
   name: string;
-  kind: "number" | "flag";
+  /** `names`: a list of names; its range is how many. */
+  kind: "number" | "flag" | "names";
   min: number;
   max: number;
   labels: { label: string; value: number }[];
+  /** Of a key that picks one of a list of setup names: the list's key name. */
+  names?: string;
   /** Absent: from the row. */
   source?: Exclude<SetupSource, "row">;
 };
@@ -317,6 +335,8 @@ export interface PackageMetadata {
   neighborhood?: NeighborhoodDeclaration;
   /** The shared values, each one's place its slot in every class. */
   shared?: SharedValue[];
+  /** The fields of the entries of `keyed` and `indexed` values of the game. */
+  nested?: Nested[];
   /** Table budgets of the device types the package names; others have the defaults. */
   deviceTypes?: DeviceTypeBudget[];
   /** The interfaces each device type that the package says so for hosts guests by (device-types.ts). */

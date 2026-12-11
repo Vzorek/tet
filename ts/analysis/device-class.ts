@@ -8,7 +8,7 @@ import {
   InvalidDefinition, applications, callbackPartNames, containerActions, ruleArms, type CallbackEffect, type CallbackPart, type Action, type AdapterDeclaration, type Application, type Callback, type Capture, type Container, type DeviceTypeBudget, type EnvironmentInitializer, type FieldScope,
   type Initializer, type GameModel, type NeighborCondition, type NeighborhoodDeclaration, type ObservationKind, type Operand,
   type Operation, type PackageMetadata, type PhysicalField, type Predicate, type TransactionRole,
-  type RemoteReconciliation, type RuleArm, type RootTimelineEvent, type SetupKey, type SetupSource, type SharedValue, sharedKinds, sharedOperations, type Target,
+  type RemoteReconciliation, type RuleArm, type RootTimelineEvent, type SetupKey, type SetupSource, type SharedValue, type NamesList, type Nested, sharedKinds, sharedOperations, type Target,
 } from "./game-model.js";
 import { deviceLimits } from "./device-limits.js";
 import { interfaceNames } from "./device-types.js";
@@ -25,8 +25,8 @@ const maxElements = 64;
 // 8-word slot (`deviceLimits.payloadWords`) is lower still. In a game with a partial root, the limit is the one-frame size
 // check (GAME1013).
 const maxU32 = 0xffff_ffff;
-/** A KeyedCounter has one slot per value of its setup key's range. */
-const maxKeyedSlots = 16;
+/** A `keyed` or `indexed` value of the game has at most this many entries. */
+const maxNestedEntries = 16;
 /** A shared value is an i32, and one event changes shared values at most this often (`shared::Write::max_parts`). */
 const maxShared = 0x7fff_ffff;
 const maxSharedParts = 4;
@@ -262,10 +262,10 @@ export function readDeviceClasses(
     ["ReadableU32Field.atLeast", 1], ["U32Field.add", 1], ["U32Field.subtract", 1], ["U32Field.set", 1],
     ["U32Field.subtractClamped", 1], ["U32Field.addClamped", 1], ["FlagField.raise", 0], ["CounterField.add", 1],
     ["ReadableU32Field.atMost", 1], ["ReadableU32Field.is", 1], ["ReadableU32Field.isNot", 1], ["ObservedValue.atLeast", 1],
-    ["LvarThreshold.atLeast", 1], ["SharedValue.atLeast", 1], ["SharedValue.atMost", 1], ["SharedValue.add", 1],
+    ["SharedValue.atLeast", 1], ["SharedValue.atMost", 1], ["SharedValue.add", 1],
     ["SharedValue.subtract", 1], ["SharedValue.max", 1], ["SharedValue.min", 1], ["SharedValue.set", 1],
     ["SharedValue.raise", 0], ["Reach.max", 1], ["Reach.sum", 1], ["Reach.count", 0],
-    ["KeyedCounterField.add", 2], ["KeyedCounterField.at", 1],
+    ["event.key", 1], ["setup.key", 1], ["setup.names", 1],
     ["TimelineEvent.send", 1], ["Request.send", 1], ["absent", 1], ["Stale.heardWithin", 1],
     ["guards", 0], ["match", 1], ["Arms.when", 2], ["Arms.else", 1],
     ["transaction", 1], ["Transaction.move", 3], ["Transaction.error", 1],
@@ -636,15 +636,17 @@ export function readDeviceClasses(
 
   type BundleUse = {
     node: Call; kind: SetupKey["kind"]; min: number; max: number; labels?: SetupKey["labels"];
-    source: SetupSource;
+    source: SetupSource; names?: string;
   };
   // While fields of the game (`defineGame`) are read: their setup keys come from the setup's game-wide values.
   let gameField = false;
   /** While the game's state is read, which may draw random values. */
   let gameState = false;
   const bundle = new Map<string, { descriptor: Extract<Initializer, { kind: "bundle" }>; uses: BundleUse[] }>();
-  /** KeyedCounter targets and their declarations; their slots come from the key's range once keys are resolved. */
-  const keyedNodes = new Map<Target, Call>();
+  /** The lists of names a setup gives (`setup.names`), by their call. */
+  const namesLists = new Map<Call, NamesList>();
+  /** The fields of `keyed` and `indexed` values of the game, by `<value>.<field>`. */
+  const nestedValues = new Map<string, Nested>();
   /** The package's shared values, in slot order. */
   const sharedValues: SharedValue[] = [];
 
@@ -691,11 +693,63 @@ export function readDeviceClasses(
   }
 
   /**
+   * The names `keyed`, `setup.key` and `event.key` take: a literal list, fixed at build, or a list the setup gives
+   * (`setup.names`), named after the variable that holds it. `room` is how many there may be, `min` how many there are at
+   * least.
+   */
+  function namesOf(input: Expr | undefined, label: string): { room: number; min: number; fixed?: string[]; list?: NamesList } {
+    const call = callIn(input?.value, "setup.names");
+    if (call) {
+      const known = namesLists.get(call);
+      if (known) return { room: known.max, min: known.min, list: known };
+      const limits = properties(argOf(call, 0), ["min", "max"], "setup names");
+      const min = u32(limits.get("min"), "fewest setup names", 1, maxNestedEntries);
+      const max = u32(limits.get("max"), "most setup names", min, maxNestedEntries);
+      let node: ts.Node = nodeOf(call);
+      while (ts.isParenthesizedExpression(node.parent) || ts.isAsExpression(node.parent) || ts.isSatisfiesExpression(node.parent)) node = node.parent;
+      const declaration = node.parent;
+      if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) {
+        fail(call, "Keep a list of setup names in a variable, as const teamNames = setup.names({ min: 2, max: 8 }): the setup knows it by that name.");
+      }
+      const name = identifier(call, declaration.name.text, "setup names variable");
+      const list = { call, name, min, max };
+      namesLists.set(call, list);
+      const use: BundleUse = { node: call, kind: "names", min, max, source: "game" };
+      const existing = bundle.get(name);
+      if (existing) existing.uses.push(use);
+      else bundle.set(name, { descriptor: { kind: "bundle", key: 0, name }, uses: [use] });
+      return { room: max, min, list };
+    }
+    const items = itemsOf(input);
+    if (!items?.length || items.length > maxNestedEntries || items.some(item => typeof item.value !== "string")) {
+      fail(input, `The ${label} are a literal list of 1 through ${maxNestedEntries} names, as ["red", "blue"], or setup.names({ min, max }).`);
+    }
+    const fixed = items.map(item => item.value as string);
+    for (const [index, item] of items.entries()) identifier(item, fixed[index], "name of an entry");
+    if (new Set(fixed).size !== fixed.length) fail(input, `The ${label} are different names.`);
+    return { room: fixed.length, min: fixed.length, fixed };
+  }
+
+  /** `setup.key(names)`: which of the names a device has, a number from 0, read from the setup like a setup.number. */
+  function setupKey(call: Call, name: string): Pick<GameModel["fields"][number], "codecKind" | "min" | "max" | "value" | "initializer" | "names"> {
+    const names = namesOf(argOf(call, 0), "names of setup.key");
+    const max = names.room - 1;
+    const labels = names.fixed?.map((label, value) => ({ label, value }));
+    const use: BundleUse = { node: call, kind: "number", min: 0, max, ...labels ? { labels } : {}, source: gameField ? "game" : "row",
+      ...names.list ? { names: names.list.name } : {} };
+    const existing = bundle.get(name);
+    if (existing) existing.uses.push(use);
+    else bundle.set(name, { descriptor: { kind: "bundle", key: 0, name }, uses: [use] });
+    return { codecKind: "number", min: 0, max, value: 0, initializer: bundle.get(name)!.descriptor, ...names.list ? { names: names.list.name } : {} };
+  }
+
+  /**
    * A param (docs/rules.md): `setup.number`, `setup.Flag` or `setup.random.u32`, fixed when the run
    * starts, or `runtime.number` or `runtime.Flag`, which the organizer may change during it.
    */
-  function param(input: Expr, name: string): Pick<GameModel["fields"][number], "codecKind" | "min" | "max" | "value" | "initializer" | "runtime"> {
+  function param(input: Expr, name: string): Pick<GameModel["fields"][number], "codecKind" | "min" | "max" | "value" | "initializer" | "runtime" | "names"> {
     const call = callIn(input.value);
+    if (call?.kind === "setup.key") return setupKey(call, name);
     if (call?.kind === "runtime.Flag") {
       const value = literalOf(argOf(call, 0));
       if (typeof value !== "boolean") fail(call, "runtime.Flag starts at a literal true or false.");
@@ -709,7 +763,7 @@ export function readDeviceClasses(
       return { codecKind: "number", min, max, value, initializer: { kind: "literal", value }, runtime: true };
     }
     if (!call || !["setup.number", "setup.Flag", "setup.random.u32"].includes(call.kind)) {
-      fail(input, "A param is setup.number(range) or setup.Flag(), fixed when the run starts, setup.random.u32(min, max), drawn then, " +
+      fail(input, "A param is setup.number(range), setup.key(names) or setup.Flag(), fixed when the run starts, setup.random.u32(min, max), drawn then, " +
         "runtime.number(range, value), which the organizer may change, or literal.number(n), fixed at build.");
     }
     const flag = call.kind === "setup.Flag";
@@ -873,8 +927,8 @@ export function readDeviceClasses(
         if (!codec || !factory || !stateTypes.includes(factory)) fail(input, `Declare each field with a type: ${stateTypes.join(", ")}.`);
         const { scope } = groups.get(name)!;
         if (isGame && scope === "global") {
-          if (factory !== "KeyedCounter" && !sharedKinds.some(kind => kind === factory)) {
-            fail(codec, `The game's global state has no ${factory}: it holds ${["KeyedCounter", ...sharedKinds].sort().join(", ")}.`);
+          if (factory !== "keyed" && factory !== "indexed" && !sharedKinds.some(kind => kind === factory)) {
+            fail(codec, `The game's global state has no ${factory}: it holds ${[...sharedKinds, "keyed", "indexed"].sort().join(", ")}.`);
           }
           gameValues.push({ name, codec, factory, game, fieldCode: () => ++fieldCode });
           continue;
@@ -884,6 +938,7 @@ export function readDeviceClasses(
           (game.containers ??= []).push(container(codec, name, factory));
           continue;
         }
+        if (factory === "keyed" || factory === "indexed") fail(codec, `Only the game's global state holds ${factory} values.`);
         if (!["number", "Flag", "Sum", "device"].includes(factory)) {
           fail(codec, `The group ${scope} has no ${factory}: it holds number, Flag, Sum and device. The game's global state has Max and the like.`);
         }
@@ -944,6 +999,10 @@ export function readDeviceClasses(
     const full = declaredRoot === "full" || declaredRoot === undefined && (merges || fullOnly.length > 0 || gameValues.some(item => fullKinds.includes(item.factory)));
     gameField = gameState = true;
     for (const { name, codec, factory, game, fieldCode } of gameValues) {
+      if (factory === "keyed" || factory === "indexed") {
+        declareNested(name, codec, factory, game, full, fieldCode);
+        continue;
+      }
       const kind = sharedKinds.find(kind => kind === factory);
       if (kind && fullKinds.includes(kind)) {
         fullOnly.push({ node: nodeOf(codec), what: `${kind} "${name}" of the game`, why: kind === "Min"
@@ -954,22 +1013,7 @@ export function readDeviceClasses(
         continue;
       }
       const metadata = { name, scope: "environment" as const, section: "state" as const, ownerClass: game.classInfo!.code, fieldCode: fieldCode() };
-      if (!kind) {
-        partialOnly.push({ node: nodeOf(codec), what: `KeyedCounter "${name}"` });
-        if (codec.args.length < 1 || codec.args.length > 2) fail(codec, "KeyedCounter requires a setup key and optional labels.");
-        const key = literalOf(argOf(codec, 0));
-        if (typeof key !== "string") fail(argOf(codec, 0), "Use a nonempty literal setup key.");
-        shortString(argOf(codec, 0), key, "setup bundle key");
-        // The counter reads only the key's range, not a value; it still shares the key's labels.
-        const use = { node: codec, kind: "number" as const, min: 0, max: maxU32,
-          labels: bundleLabels(argOf(codec, 1), "number", 0, maxU32), source: "row" as const };
-        const existing = bundle.get(key);
-        if (existing) existing.uses.push(use);
-        else bundle.set(key, { descriptor: { kind: "bundle", key: 0, name: key }, uses: [use] });
-        game.targets.push({ ...metadata, kind: "keyed", key });
-        keyedNodes.set(game.targets[game.targets.length - 1], codec);
-        continue;
-      }
+      if (!kind) fail(codec, `The game's global state has no ${factory}.`);
       const ranged = kind === "Max";
       if (codec.args.length > (ranged ? 2 : 1)) fail(codec, `${kind} takes ${ranged ? "a range and " : ""}an optional initial value.`);
       const range = ranged ? properties(argOf(codec, 0), ["min", "max"], "Max bounds") : undefined;
@@ -983,6 +1027,63 @@ export function readDeviceClasses(
     gameField = gameState = false;
     for (const { game } of games) {
       if (game.targets.length > maxEntries) fail(gameCall, `At most ${maxEntries} values that only grow are supported in one group.`);
+    }
+  }
+
+  /**
+   * `keyed(fields, names)` or `indexed(fields, { count })` of the game (docs/state.md): an entry for each name or index,
+   * each with `fields`. Under a full root each field of each entry is a shared value of its own, named
+   * `<value>.<name or index>.<field>`, in entry order; under a partial root a field is one LVar with a slot an entry.
+   */
+  function declareNested(name: string, codec: Call, factory: "keyed" | "indexed", game: GameModel, full: boolean, fieldCode: () => number): void {
+    if (codec.args.length !== 2) fail(codec, factory === "keyed" ? "keyed takes its fields and its names." : "indexed takes its fields and { count }.");
+    let room: number, min: number, fixed: string[] | undefined, list: NamesList | undefined;
+    if (factory === "keyed") {
+      ({ room, min, fixed, list } = namesOf(argOf(codec, 1), "names of keyed"));
+    } else {
+      const count = properties(argOf(codec, 1), ["count"], "indexed options").get("count");
+      const setup = callIn(count?.value, "setup.number");
+      if (setup) {
+        const range = setupNumber(setup).range;
+        if (!range || range.min < 1 || range.max > maxNestedEntries) {
+          fail(setup, `The count of indexed is a setup.number({ min, max }) from 1 through ${maxNestedEntries}.`);
+        }
+        ({ min, max: room } = range);
+      } else {
+        room = min = u32(count, "count of indexed", 1, maxNestedEntries);
+      }
+    }
+    const fields = entriesOf(argOf(codec, 0));
+    if (!fields?.size) fail(argOf(codec, 0), `Declare the fields of each entry of ${factory} as a static object of types.`);
+    const always = !(full && (reconciliation ?? "never") === "never");
+    for (const field of [...fields.keys()].sort()) {
+      const input = fields.get(field)!;
+      identifier(input, field, "field name");
+      const inner = callIn(input.value);
+      const kind = sharedKinds.find(kind => kind === inner?.kind.replace(/^state\./, ""));
+      if (!inner || !kind) fail(input, `An entry holds ${[...sharedKinds].sort().join(", ")}.`);
+      const path = `${name}.${field}`;
+      nestedValues.set(path, { name, room, min, fixed, list: list?.name });
+      if (fullKinds.includes(kind)) {
+        fullOnly.push({ node: nodeOf(inner), what: `${kind} "${path}" of the game`, why: kind === "Min"
+          ? "nothing there keeps a minimum" : "any device may lower it or overwrite it, so its changes need an order" });
+      }
+      if (fullKinds.includes(kind) || !always) {
+        const value = sharedValue(inner, path, kind);
+        for (let entry = 0; entry < room; ++entry) {
+          sharedValues.push({ ...value, name: `${name}.${fixed?.[entry] ?? entry}.${field}`, nested: { name: path, entry } });
+        }
+        continue;
+      }
+      partialOnly.push({ node: nodeOf(inner), what: `${factory} "${name}" of the game` });
+      const ranged = kind === "Max";
+      if (inner.args.length > (ranged ? 1 : 0)) fail(inner, `A value of an entry starts empty: ${kind} takes ${ranged ? "only its range" : "nothing"} here.`);
+      const range = ranged ? properties(argOf(inner, 0), ["min", "max"], "Max bounds") : undefined;
+      const low = range ? u32(range.get("min"), "Max minimum") : 0;
+      const high = range ? u32(range.get("max"), "Max maximum", low) : 0;
+      game.targets.push({ name: path, scope: "environment", section: "state", ownerClass: game.classInfo!.code, fieldCode: fieldCode(),
+        initializer: { kind: "literal", value: low }, slots: room,
+        ...ranged ? { kind: "max", min: low, max: high } : { kind: kind === "Flag" ? "flag" : "counter" } });
     }
   }
 
@@ -1080,18 +1181,9 @@ export function readDeviceClasses(
   const environmentTargets = root.game.targets.filter(target => target.scope === "environment");
   const bundleKeys = [...bundle.keys()].sort();
   const keys = setupKeys(bundleKeys);
-  for (const [target, node] of keyedNodes) {
-    const key = keys.find(item => item.name === target.key)!;
-    if (key.max - key.min + 1 > maxKeyedSlots) {
-      fail(node, `KeyedCounter "${target.name}" has a slot per value of setup key "${key.name}", at most ` +
-        `${maxKeyedSlots}; the fields using the key allow ${key.min} through ${key.max}.`);
-    }
-    target.min = key.min;
-    target.max = key.max;
-  }
   const environment = environmentInitializers();
   const metadata: PackageMetadata = {
-    keys, environment, shared: sharedValues, adapters: adapterDeclarations(), neighborhood: neighborhoodDeclaration(), deviceTypes: budgets(), hostInterfaces: declaredInterfaces,
+    keys, environment, shared: sharedValues, ...nestedValues.size ? { nested: [...nestedValues.values()] } : {}, adapters: adapterDeclarations(), neighborhood: neighborhoodDeclaration(), deviceTypes: budgets(), hostInterfaces: declaredInterfaces,
     ...(allowPause !== undefined ? { allowPause } : {}), ...(pausedEvents ? { pausedEvents } : {}),
     ...(reconciliation ? { remoteReconciliation: reconciliation } : {}),
     ...(expectedHours !== undefined ? { expectedHours } : {}),
@@ -1198,7 +1290,9 @@ export function readDeviceClasses(
       const { descriptor, uses } = bundle.get(name)!;
       const kind = uses[0].kind;
       const conflict = uses.find(use => use.kind !== kind);
-      if (conflict) fail(conflict.node, `Setup key "${name}" is used as both a number and a flag.`);
+      if (conflict) fail(conflict.node, `Setup key "${name}" is used as both ${[conflict.kind, kind].map(item => item === "names" ? "a list of names" : `a ${item}`).join(" and ")}.`);
+      const named = uses.find(use => use.names !== uses[0].names);
+      if (named) fail(named.node, `Setup key "${name}" is read as a name of two lists.`);
       const source = uses[0].source;
       const elsewhere = uses.find(use => use.source !== source);
       if (elsewhere) {
@@ -1243,7 +1337,7 @@ export function readDeviceClasses(
       owners.set(key, name);
       descriptor.key = key;
       if (source !== "row") descriptor.source = source;
-      return { key, name, kind, min, max, labels, ...source === "row" ? {} : { source } };
+      return { key, name, kind, min, max, labels, ...source === "row" ? {} : { source }, ...uses[0].names ? { names: uses[0].names } : {} };
     });
     return result.sort((a, b) => a.key - b.key);
   }
@@ -1295,13 +1389,26 @@ export function readDeviceClasses(
       const spec = callIn(value.value, "event.list");
       const list = !!spec;
       const count = spec ? u32(argOf(spec, 0), "event list length", 1, maxDataElements) : 1;
-      const call = frameworkCall(spec ? argOf(spec, 1) : value, "event.u32", `Declare ${label} with event.u32 or event.list.`);
-      const min = u32(argOf(call, 0), "event lower bound");
-      const max = u32(argOf(call, 1), "event upper bound", min);
-      const capture: Capture = { name: key, code: index + 1, min, max, count, payloadWord: word + 1, ...(list ? { list } : {}) };
+      const keyed = !spec && callIn(value.value, "event.key");
+      const call = keyed || frameworkCall(spec ? argOf(spec, 1) : value, "event.u32", `Declare ${label} with event.u32, event.key or event.list.`);
+      const { min, max, names } = keyed ? eventKey(keyed) : { ...bounds(call), names: undefined };
+      const capture: Capture = { name: key, code: index + 1, min, max, count, payloadWord: word + 1, ...(list ? { list } : {}),
+        ...names ? { names } : {} };
       word += count;
       return capture;
     });
+  }
+
+  /** `event.u32(min, max)`'s bounds. */
+  function bounds(call: Call): { min: number; max: number } {
+    const min = u32(argOf(call, 0), "event lower bound");
+    return { min, max: u32(argOf(call, 1), "event upper bound", min) };
+  }
+
+  /** `event.key(names)`: which of the names, a number from 0; of a list the setup gives, its name. */
+  function eventKey(call: Call): { min: number; max: number; names?: string } {
+    const names = namesOf(argOf(call, 0), "names of event.key");
+    return { min: 0, max: names.room - 1, ...names.list ? { names: names.list.name } : {} };
   }
 
   // Timeline event and request types are package-wide, coded by name from 1.
@@ -1461,15 +1568,65 @@ export function readDeviceClasses(
       if (ref.cls === definition) return targetCodes.get(`state.${ref.name}`);
     }
 
-    /** A shared value of the package, 1-based. */
+    /** A shared value of the package, 1-based: of an entry of a `keyed` or `indexed` one, its first entry's. */
     function sharedCode(value: unknown): number | undefined {
       const ref = fieldOf(value);
-      const index = ref?.section === "state" && ref.cls === gameClass ? sharedValues.findIndex(item => item.name === ref.name) : -1;
+      const index = ref?.section === "state" && ref.cls === gameClass
+        ? sharedValues.findIndex(item => (item.nested?.name ?? item.name) === ref.name) : -1;
       return index < 0 ? undefined : index + 1;
     }
 
-    /** The shared value a guard or action uses, and whether its rule may. */
-    function usesShared(call: Call, context: Context): number {
+    /**
+     * Which entry of a `keyed` or `indexed` value of the game `input` is of (docs/state.md), none for a flat value: a
+     * name or index the build knows (`at`), or one the run gives (`slot`): a param that holds a name of the same list or a
+     * number below the fewest entries, or in the game's rules a value of the request or input, so bounded.
+     */
+    function entryOf(input: Expr, captures: Binding | undefined, context: Context): { at?: number; slot?: Operand } {
+      const ref = fieldOf(input.value);
+      const nested = ref?.entry && nestedValues.get(ref.name);
+      if (!ref?.entry || !nested) return {};
+      const { key } = ref.entry;
+      const shown = `"${nested.name}"`;
+      if (typeof key === "string") {
+        if (!nested.fixed) fail(input, `${shown} has the names the setup gives: read an entry by one of them, as get(${nested.list}[0]), or by a setup.key param.`);
+        const at = nested.fixed.indexOf(key);
+        if (at < 0) fail(input, `${shown} has no entry "${key}": its names are ${nested.fixed.join(", ")}.`);
+        return { at };
+      }
+      if (typeof key === "number") {
+        if (nested.fixed || nested.list) fail(input, `${shown} is keyed by name: read an entry by its name.`);
+        if (!Number.isInteger(key) || key < 0 || key >= nested.min) {
+          fail(input, `${shown} ${nested.min < nested.room ? "may have" : "has"} only ${nested.min} entries: get(${key}) is past them.`);
+        }
+        return { at: key };
+      }
+      const keyRef = refOf(key);
+      if (keyRef?.kind === "name") {
+        const list = namesLists.get(callOf(keyRef.names)!);
+        if (!list || list.name !== nested.list) fail(input, `${shown} is not keyed by ${list?.name ?? "this list"}.`);
+        if (keyRef.index >= list.min) fail(input, `${list.name}[${keyRef.index}] may be no name: a setup may have only ${list.min} names.`);
+        return { at: keyRef.index };
+      }
+      const usage = `An entry of ${shown} is read by ${nested.fixed ? "one of its names" : nested.list ? `${nested.list}[i]` : "a literal index"}, ` +
+        `by a param of ${nested.list ? `setup.key(${nested.list})` : nested.fixed ? "setup.key of its names" : `at most ${nested.min - 1}`}` +
+        `${onRoot(context) ? ", or by a value of the request or input so declared" : ""}.`;
+      const fits = (bounded: { max?: number; names?: string }) =>
+        nested.list ? bounded.names === nested.list : !bounded.names && (bounded.max ?? maxU32) < nested.min;
+      const expression: Expr = { value: key, at: input.at };
+      const code = scalarCode(key);
+      if (code !== undefined) {
+        const field = game.fields[code - 1];
+        if (field.section !== "params" || !fits(field)) fail(input, usage);
+        return { slot: { value: 0, valueField: code } };
+      }
+      if (!onRoot(context) || !refOf(key)) fail(input, usage);
+      const slot = captureSlot(expression, captures);
+      if (slot.list || !fits(slot.descriptor)) fail(input, usage);
+      return { slot: { value: 0, capture: slot.descriptor.code, element: 0 } };
+    }
+
+    /** The shared value a guard or action uses, and the entry the run picks, and whether its rule may. */
+    function usesShared(call: Call, context: Context, captures?: Binding): { code: number; slot?: Operand } {
       if (context === "transaction") {
         fail(call, "A transaction's halves change their own two devices: change a value of the game beside it, as [transaction(...), game.state.global.hp.add(1)], " +
           "and test one in its rule's precondition.");
@@ -1477,7 +1634,8 @@ export function readDeviceClasses(
       if (!["event", "root"].includes(context) || game.guest) {
         fail(call, "Only events read and change values of the game yet: not reactions, request rules or guests.");
       }
-      return sharedCode(call.owner)!;
+      const { at, slot } = entryOf(ownerOf(call), captures, context);
+      return { code: sharedCode(call.owner)! + (at ?? 0), ...slot ? { slot } : {} };
     }
 
     function updateCode(call: Call): number {
@@ -1755,7 +1913,7 @@ export function readDeviceClasses(
       return captures;
     }
 
-    function bounds(input: Expr | undefined, namespace: "event" | "random"): Pick<Capture, "min" | "max"> {
+    function captureBounds(input: Expr | undefined, namespace: "event" | "random"): Pick<Capture, "min" | "max"> {
       const call = frameworkCall(input, `${namespace}.u32`, `Declare this capture with ${namespace}.u32.`);
       const min = u32(argOf(call, 0), `${namespace} lower bound`);
       const max = u32(argOf(call, 1), `${namespace} upper bound`, min);
@@ -1768,21 +1926,17 @@ export function readDeviceClasses(
     function observation(call: Call, name: string, code: number): Capture {
       if (game.guest) fail(call, "A guest class has no radio and hears no residents: it cannot read them.");
       const field = argOf(call, 0);
-      const keyed = (target?: Target) => {
-        if (call.args.length !== (target ? 2 : 1)) {
-          fail(call, target ? "Read a KeyedCounter at a slot: observe.global(field, slot)." : "observe.global takes one value of the game.");
-        }
-      };
+      if (call.args.length !== 1) fail(call, "observe.global takes one value of the game.");
       const shown = sharedCode(field?.value);
       if (shown !== undefined) {
-        keyed();
+        const { at, slot } = entryOf(field!, undefined, "event");
         const { min, max } = sharedValues[shown - 1];
-        return { name, code, min, max, count: 1, observe: { kind: "global", code: shown - 1 } };
+        return { name, code, min, max, count: 1, observe: { kind: "global", code: shown - 1 + (at ?? 0), ...slot ? { slot } : {} } };
       }
       const target = fieldOf(field?.value)?.cls === gameClass ? game.targets[targetCode(field!.value)! - 1] : undefined;
       if (target?.scope !== "environment") fail(field, "observe.global reads a value of the game, game.state.global.");
-      keyed(target.kind === "keyed" ? target : undefined);
-      const slot = target.kind === "keyed" ? keyedSlot(argOf(call, 1), target, undefined, "event") : undefined;
+      const entry = entryOf(field!, undefined, "event");
+      const slot = entry.slot ?? (entry.at !== undefined ? { value: entry.at } : undefined);
       return {
         name, code, min: target.kind === "max" ? target.min ?? 0 : 0,
         max: target.kind === "flag" ? 1 : target.kind === "max" ? target.max ?? maxU32 : maxU32, count: 1,
@@ -1826,12 +1980,12 @@ export function readDeviceClasses(
           inputWords += 1;
           continue;
         }
-        const recorded = specKind === "event.u32" || specKind === "event.list";
+        const recorded = specKind === "event.u32" || specKind === "event.list" || specKind === "event.key";
         if (recorded && kind !== "DeviceClass.input") fail(value, "random.capture takes draws alone: an event's values are its input's, cls.input(name, values).");
         const namespace = recorded ? "event" : "random";
         const list = !!spec && specKind === `${namespace}.list`;
         const count = list ? u32(argOf(spec!, 0), `${namespace} list length`, 1, maxElements) : 1;
-        const range = bounds(list ? argOf(spec!, 1) : value, namespace);
+        const range = specKind === "event.key" ? eventKey(spec!) : captureBounds(list ? argOf(spec!, 1) : value, namespace);
         elements += count;
         if (elements > maxElements) fail(value, `At most ${maxElements} capture elements are supported per event.`);
         const descriptor: Capture = { name, code: slots.size + 1, ...range, count };
@@ -1934,27 +2088,6 @@ export function readDeviceClasses(
       fail(input, "An update amount must be a literal u32, a numeric device field, or a registered capture.");
     }
 
-    // A KeyedCounter slot: a literal of the key's range or a param of the key's name; in root rules also
-    // request data within the key's range.
-    function keyedSlot(input: Expr | undefined, target: Target, captures: Binding | undefined, context: Context): Operand {
-      const range = `${target.min} through ${target.max}`;
-      const usage = `A slot of KeyedCounter "${target.name}" is a literal from ${range} or a setup param named ` +
-        `"${target.key}"${onRoot(context) ? ", or request data or event input within that range" : ""}.`;
-      if (!input) fail(input, usage);
-      if (literalOf(input) !== undefined) return { value: u32(input, `slot of "${target.name}"`, target.min, target.max) };
-      const code = scalarCode(input.value);
-      if (code !== undefined) {
-        const field = game.fields[code - 1];
-        const init = field.initializer;
-        if (field.section !== "params" || init?.kind !== "bundle" || init.name !== target.key) fail(input, usage);
-        return { value: 0, valueField: code };
-      }
-      if (!onRoot(context)) fail(input, usage);
-      const slot = captureSlot(input, captures);
-      if (slot.descriptor.min < target.min! || slot.descriptor.max > target.max!) fail(input, usage);
-      return { value: 0, capture: slot.descriptor.code, element: 0 };
-    }
-
     // JS callbacks (docs/screens.md). A guard callback stands among the guards as a call of kind "callback",
     // which only `predicates` reads.
     const callbackGuards = new Map<Call, Expr>();
@@ -2042,7 +2175,7 @@ export function readDeviceClasses(
       }
       // An operation of a shared value's kind, by its name: api.add.hp(5).
       if (["event", "root"].includes(context) && !game.guest) {
-        effects.push(...sharedValues.flatMap(({ name, kind }, index) => sharedOperations[kind].map(operation =>
+        effects.push(...sharedValues.flatMap(({ name, kind, nested }, index) => nested ? [] : sharedOperations[kind].map(operation =>
           ({ kind: operation, name, code: index + 1 }))));
       }
       return effects;
@@ -2223,14 +2356,18 @@ export function readDeviceClasses(
         ({ predicates: predicates(armGuards(arm), captures, context, `${prefix}Arm${index + 1}`, undefined, allowed), apply: lower(arm.actions) })) };
     }
 
-    // The LVar target, and slot for a KeyedCounter, an LVar threshold tests.
+    // The LVar target an LVar threshold tests, and the slot of an entry of a `keyed` or `indexed` one.
     function lvarThreshold(call: Call, captures: Binding | undefined, context: Context): { code: number; slot?: Operand } {
-      const at = callIn(call.owner, "KeyedCounterField.at");
-      const code = targetCode(at ? at.owner : call.owner);
+      const code = targetCode(call.owner);
       const target = code === undefined ? undefined : game.targets[code - 1];
       if (!target || target.scope !== "environment") fail(call, "Test a value of the game.");
-      if (target.kind === "keyed" && !at) fail(call, "Test one slot of a KeyedCounter: field.at(slot).atLeast(x).");
-      return { code: code!, ...(at ? { slot: keyedSlot(argOf(at, 0), target, captures, context) } : {}) };
+      return { code: code!, ...lvarSlot(call, captures, context) };
+    }
+
+    /** The slot of the entry of a `keyed` or `indexed` value of the game that `call` is on, none for a flat one. */
+    function lvarSlot(call: Call, captures: Binding | undefined, context: Context): { slot?: Operand } {
+      const { at, slot } = entryOf(ownerOf(call), captures, context);
+      return slot ? { slot } : at !== undefined ? { slot: { value: at } } : {};
     }
 
     function predicates(
@@ -2306,10 +2443,10 @@ export function readDeviceClasses(
           return push({ source: "heard", code: time.descriptor.code, value: milliseconds(argOf(guard, 0)) });
         }
         if (kind.startsWith("SharedValue.") && sharedCode(guard.owner) !== undefined) {
-          return push({ source: "shared", code: usesShared(guard, context), test: kind === "SharedValue.atMost" ? "atMost" : "atLeast",
+          return push({ source: "shared", ...usesShared(guard, context, captures), test: kind === "SharedValue.atMost" ? "atMost" : "atLeast",
             ...operand(argOf(guard, 0), captures), ...conditions?.has(guard) ? { condition: true } : {} });
         }
-        if (kind === "LvarThreshold.atLeast" || kind.startsWith("SharedValue.")) {
+        if (kind.startsWith("SharedValue.")) {
           if (kind === "SharedValue.atMost") fail(guard, "Only atLeast tests a value of the game with a partial root: it may grow before the device hears so.");
           if (context === "reaction") fail(guard, "A reaction's guard cannot test a value of the game: a timeline event's replay records no read.");
           if (context === "transaction") fail(guard, "A transaction's rules read only their own class's fields, its physical state and the transaction's data.");
@@ -2579,7 +2716,7 @@ export function readDeviceClasses(
       const contribution = (target: Target["kind"], read: () => Omit<Action, "code" | "kind">): Action => {
         const code = contributionCode(call, target);
         if (!onRoot(context)) partialOnly.push({ node: nodeOf(call), what: "a change of a value of the game inside a guarded or reacting action", local: true });
-        return { code, kind: "contribute", ...read() };
+        return { code, kind: "contribute", ...read(), ...lvarSlot(call, captures, context) };
       };
       switch (kind) {
         case "Timer.start": case "Timer.cancel": {
@@ -2607,11 +2744,6 @@ export function readDeviceClasses(
         }
         case "FlagField.raise": return contribution("flag", () => ({ value: 1 }));
         case "CounterField.add": return contribution("counter", () => operand(argOf(call, 0), captures));
-        case "KeyedCounterField.add": {
-          const code = contributionCode(call, "keyed");
-          const slot = keyedSlot(argOf(call, 0), game.targets[code - 1], captures, context);
-          return { code, kind: "contribute", ...operand(argOf(call, 1), captures), slot };
-        }
         case "Request.send": {
           if (onRoot(context)) fail(call, "Devices send requests; the game does not.");
           if (context === "transaction") fail(call, "A transaction's rules send no requests: a settling step cannot wait for room in the outbox.");
@@ -2629,9 +2761,9 @@ export function readDeviceClasses(
         const target = kind === "SharedValue.raise" ? "flag" : kind === "SharedValue.max" ? "max" : "counter";
         return contribution(target, () => target === "flag" ? { value: 1 } : operand(argOf(call, 0), captures));
       }
-      if (kind === "SharedValue.raise") return { code: usesShared(call, context), kind: "share", value: 1 };
+      if (kind === "SharedValue.raise") return { ...usesShared(call, context, captures), kind: "share", value: 1 };
       if (kind.startsWith("SharedValue.")) {
-        return { code: usesShared(call, context), kind: "share", ...(kind === "SharedValue.subtract" ? { subtract: true } : {}),
+        return { ...usesShared(call, context, captures), kind: "share", ...(kind === "SharedValue.subtract" ? { subtract: true } : {}),
           ...operand(argOf(call, 0), captures) };
       }
       if (kind.startsWith("ListField.") || kind === "ArrayField.set") {
@@ -2729,7 +2861,7 @@ export function readDeviceClasses(
       if (calls.length !== 1 || !calls[0]) return;
       const [call] = calls;
       const kind = call.kind;
-      if (kind.startsWith("SharedValue.") && targetCode(call.owner) === undefined) return;
+      if (kind.startsWith("SharedValue.") && targetCode(call.owner) === undefined || fieldOf(call.owner)?.entry) return;
       if (kind === "FlagField.raise" || kind === "SharedValue.raise") return { code: contributionCode(call, "flag"), value: 1 };
       if ((kind === "CounterField.add" || kind === "SharedValue.add") && literalOf(argOf(call, 0)) !== undefined) {
         return { code: contributionCode(call, "counter"), value: u32(argOf(call, 0), "counter contribution", 1) };
@@ -2952,13 +3084,13 @@ export function readDeviceClasses(
         const does = other(apply);
         if (does) fail(merge, `The merge of ${label} ${does}, which is not supported yet: a merge changes only values of the game.`);
         if (apply.length > maxSharedParts) fail(merge, `The merge of ${label} changes values of the game at most ${maxSharedParts} times.`);
-        if (apply.some(ownState)) {
+        if (apply.some(item => ownState(item) || item.slot && ownState(item.slot as Action))) {
           fail(merge, `An amount in the merge of ${label} is the ${game.classInfo!.name}'s own state, which may be different by then: ` +
             "use a number, a param or an input of the event.");
         }
         const drawn = new Set([...captures?.slots.values() ?? []].map(slot => slot.descriptor)
           .filter(item => !item.observe && item.payloadWord === undefined).map(item => item.code));
-        if (apply.some(item => drawn.has((item as Operand).capture ?? 0))) {
+        if (apply.some(item => drawn.has((item as Operand).capture ?? 0) || drawn.has(item.slot?.capture ?? 0))) {
           fail(merge, `An amount in the merge of ${label} is a random draw, which is not recorded: use a number, a param or an input of the event.`);
         }
         return { apply, application: applications.indexOf(application ?? "manualHighSeverity") };
@@ -3343,7 +3475,7 @@ type FieldRef = Extract<Ref, { kind: "field" }>;
 
 /** The kinds of the calls that make an action. */
 const actionKinds = new Set(["U32Field.set", "U32Field.add", "U32Field.subtract", "U32Field.subtractClamped", "U32Field.addClamped",
-  "FlagField.raise", "CounterField.add", "KeyedCounterField.add", "SharedValue.raise", "SharedValue.add",
+  "FlagField.raise", "CounterField.add", "SharedValue.raise", "SharedValue.add",
   "SharedValue.subtract", "SharedValue.max", "SharedValue.min", "SharedValue.set", "DeviceField.set", "DeviceField.clear",
   "ArrayField.set", "ListField.append", "ListField.pop", "ListField.clear", "TimelineEvent.send", "Request.send",
   "Timer.start", "Timer.cancel", "transaction", "Transaction.request", "Transaction.move",

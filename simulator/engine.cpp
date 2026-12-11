@@ -358,6 +358,17 @@ struct Engine::Impl {
         for (const auto& [name, number] : scenario.values)
             plan.info.push_back(value(name, number));
 
+        // A list of names for setup.names: the fewest it takes, numbered.
+        for (const auto& key : index.keys) {
+            if (key.kind != PackageIndex::KeyKind::Names)
+                continue;
+
+            auto& list = plan.names.emplace_back(Setup::Names{.key = key.key});
+
+            for (std::uint32_t name = 1; name <= key.min; ++name)
+                list.names.push_back(std::to_string(name));
+        }
+
         // A device declares its class itself (`DeviceConfig::class_name`, given to its node); its row holds its values.
         for (std::size_t i = 0; i < devices.size(); ++i) {
             const auto& device = resident(i).config;

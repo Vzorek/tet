@@ -154,8 +154,8 @@ enum Word : std::size_t { Open, RefereeRed, RefereeBlue };
 
 const std::array slots{
     partial::LvarTable::Slot{.code = best, .key = 0, .kind = bayou::LvarKind::Max, .max = 300},
-    partial::LvarTable::Slot{.code = points, .key = 0, .kind = bayou::LvarKind::Keyed},
-    partial::LvarTable::Slot{.code = points, .key = 1, .kind = bayou::LvarKind::Keyed},
+    partial::LvarTable::Slot{.code = points, .key = 0, .kind = bayou::LvarKind::Counter},
+    partial::LvarTable::Slot{.code = points, .key = 1, .kind = bayou::LvarKind::Counter},
 };
 
 struct Setup final : partial::StateCarrier::Directory {

@@ -67,12 +67,16 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
     for (const auto& key : spec.keys) {
         detail::put(out, key.key, 4);
         detail::put_string(out, key.name, 1);
+        using Kind = PackageIndex::KeyKind;
         detail::put(out,
-                    static_cast<std::uint8_t>((key.kind == PackageIndex::KeyKind::Flag ? 1 : 0) |
-                                              static_cast<unsigned>(key.source) << 1),
+                    static_cast<std::uint8_t>((key.kind == Kind::Flag ? 1 : 0) | static_cast<unsigned>(key.source) << 1 |
+                                              (key.kind == Kind::Names ? 8 : 0) | (key.names ? 16 : 0)),
                     1);
         detail::put(out, key.min, 4);
         detail::put(out, key.max, 4);
+
+        if (key.names)
+            detail::put(out, key.names, 4);
         detail::put(out, key.labels.size(), 1);
 
         for (const auto& label : key.labels) {

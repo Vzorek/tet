@@ -125,7 +125,7 @@ It names the parts it needs:
 
 - **`api.send.<message>({ ... })`**: a request, or on the root a timeline event.
 - **`api.timers.<timer>.start(<ms>)`**, **`.cancel()`**
-- **`api.add.<value>(<n>)`**, **`subtract`**, **`max`**, **`min`**, **`set`**, **`raise`**: change a [value of the game](state.md#values-of-the-game). For a `KeyedCounter`, the key comes first.
+- **`api.add.<value>(<n>)`**, **`subtract`**, **`max`**, **`min`**, **`set`**, **`raise`**: change a [value of the game](state.md#values-of-the-game). Not of an [entry](state.md#entries).
 - **`api.read.<value>()`**: a value of the game, on the root, with a partial root.
 - **`api.time`**, **`api.self`**: the game's time in ms, the device's id. A request and a transaction have no time.
 

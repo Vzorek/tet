@@ -12,7 +12,7 @@ import { verifyScopedPackage, type ScopedOperationVerification } from "../analys
 // See docs/rules.md: recorded reads, LVar thresholds, `once` timeline events and root field reports
 // (docs/compiler.md). Every adversarial game below must come out
 // disproven or unknown, never proven.
-const imports = `import { definePackage, defineGame, deviceClass, event, observe, setup, all, sequence, Sum, KeyedCounter, Max, number } from ${JSON.stringify(fileURLToPath(new URL("../../games/authoring.js", import.meta.url)))};\n`;
+const imports = `import { definePackage, defineGame, deviceClass, event, observe, setup, all, sequence, Sum, keyed, Max, number } from ${JSON.stringify(fileURLToPath(new URL("../../games/authoring.js", import.meta.url)))};\n`;
 
 type Built = BuildResult & { errors: { code: number; text: string; at: string }[]; byName: Map<string, ScopedOperationVerification> };
 async function build(source: string): Promise<Built> {
@@ -36,19 +36,19 @@ const once = (built: Built, name: string) => built.rootVerification!.timelineEve
 const notProven = (status: string, label: string) => assert.notEqual(status, "proven", label);
 
 /** The spec's flag-race (docs/rules.md), with room for one more root rule or event. */
-const flagRace = (extra = "") => `const teams = { values: { red: 0, blue: 1 } } as const;
+const flagRace = (extra = "") => `const teamNames = ["red", "blue"] as const;
 export const game = defineGame({ state: {
     local: { open: number({ min: 0, max: 1 }, 1) },
-    global: { points: KeyedCounter("team", teams) },
+    global: { teams: keyed({ points: Sum() }, teamNames) },
   },
 });
-export const won = game.timelineEvent("won", { team: event.u32(0, 1) }, { once: true });
-export const claim = game.request("claim", { team: event.u32(0, 1) });
+export const won = game.timelineEvent("won", { team: event.key(teamNames) }, { once: true });
+export const claim = game.request("claim", { team: event.key(teamNames) });
 game.on(claim, sequence(game.state.local.open.set(0), won.send({ team: claim.data.team })))
-  .precondition(all(game.state.local.open.atLeast(1), game.state.global.points.at(claim.data.team).atLeast(10)));
+  .precondition(all(game.state.local.open.atLeast(1), game.state.global.teams.get(claim.data.team).points.atLeast(10)));
 export const player = deviceClass({
   name: "player",
-  params: { team: setup.number({ min: 0, max: 1 }, teams) },
+  params: { team: setup.key(teamNames) },
   state: {
     local: { finished: number({ min: 0, max: 1 }, 0) },
     neighborhood: { carrying: number({ min: 0, max: 1 }, 0) },
@@ -56,10 +56,10 @@ export const player = deviceClass({
 });
 player.on("pick", player.state.neighborhood.carrying.set(1));
 const near = player.input("score", { lit: player.far.sum(player.state.neighborhood.carrying) });
-player.on(near, game.state.global.points.add(player.params.team, 1))
+player.on(near, game.state.global.teams.get(player.params.team).points.add(1))
   .precondition(all(near.lit.atLeast(1), player.state.local.finished.atMost(0)));
 player.on("claim", claim.send({ team: player.params.team }))
-  .precondition(game.state.global.points.at(player.params.team).atLeast(10));
+  .precondition(game.state.global.teams.get(player.params.team).points.atLeast(10));
 player.on(won, player.state.local.finished.set(1));
 ${extra}
 export default definePackage({ classes: [player] });
@@ -104,10 +104,10 @@ game.on("reset", sequence(...resets));`],
     ["an indirect add, guarded by atMost", `game.on("reset", game.state.local.open.add(1)).precondition(game.state.local.open.atMost(0));`],
     ["request data", `export const reopen = game.request("reopen", { value: event.u32(0, 1) });
 game.on(reopen, game.state.local.open.set(reopen.data.value));`],
-    ["an LVar threshold", `game.on("overtime", game.state.local.open.set(1)).precondition(game.state.global.points.at(0).atLeast(20));`],
-    ["a second emitter", `export const steal = game.request("steal", { team: event.u32(0, 1) });
+    ["an LVar threshold", `game.on("overtime", game.state.local.open.set(1)).precondition(game.state.global.teams.get("red").points.atLeast(20));`],
+    ["a second emitter", `export const steal = game.request("steal", { team: event.key(teamNames) });
 game.on(steal, won.send({ team: steal.data.team }))
-  .precondition(game.state.global.points.at(steal.data.team).atLeast(30));`],
+  .precondition(game.state.global.teams.get(steal.data.team).points.atLeast(30));`],
   ];
   for (const [label, extra] of reopeners) {
     const built = await build(flagRace(extra));
@@ -115,7 +115,7 @@ game.on(steal, won.send({ team: steal.data.team }))
     assert.equal(result.status, "disproven", label);
     const [error] = built.errors.filter(item => item.code === 1012);
     assert.ok(error, label);
-    assert.equal(error.at, 'game.timelineEvent("won", { team: event.u32(0, 1) }, { once: true })');
+    assert.equal(error.at, 'game.timelineEvent("won", { team: event.key(teamNames) }, { once: true })');
     assert.match(error.text, /Timeline event "won" is declared once, but it is disproven/);
     // Every other field report stays honest too: open is no longer written once.
     if (label !== "a second emitter") {
@@ -179,7 +179,7 @@ export default definePackage({ classes: [p] });
 });
 
 test("a Max or a request read over its declared range only while every sender is proven to stay in it", async () => {
-  const game = (amount: string, team: string) => `const teams = { values: { red: 0, blue: 1 } } as const;
+  const game = (amount: string, team: string) => `const teamNames = ["red", "blue"] as const;
 const game = defineGame({ state: {
   local: { limit: number({ min: 1, max: 1 }, 1) },
   global: { best: Max({ min: 0, max: 300 }) },
@@ -216,21 +216,21 @@ export default definePackage({ classes: [p] });
 });
 
 test("LVars are compared only with atLeast: upper bounds and reaction reads are refused, and unsupported in the IR", async () => {
-  const header = `const teams = { values: { red: 0, blue: 1 } } as const;
+  const header = `const teamNames = ["red", "blue"] as const;
 const game = defineGame({ state: {
   local: { open: number({ min: 0, max: 1 }, 1) },
   global: {
     alarms: Sum(),
-    points: KeyedCounter("team", teams),
+    teams: keyed({ points: Sum() }, teamNames),
   },
 } });
 export const done = game.timelineEvent("done", {}, { once: true });
-const p = deviceClass({ name: "p", params: { team: setup.number({ min: 0, max: 1 }, teams) },
+const p = deviceClass({ name: "p", params: { team: setup.key(teamNames) },
   state: { local: { n: number({ min: 0, max: 9 }, 0) } } });
 `;
   for (const [source, message] of [
     [`game.on("calm", game.state.local.open.set(0)).precondition(game.state.global.alarms.atMost(3));`, /Only atLeast tests a value of the game with a partial root/],
-    [`game.on("calm", game.state.local.open.set(0)).precondition(game.state.global.points.at(0).atMost(3));`, /Property 'atMost' does not exist/],
+    [`game.on("calm", game.state.local.open.set(0)).precondition(game.state.global.teams.get("red").points.atMost(3));`, /Only atLeast tests a value of the game with a partial root/],
     [`p.on(done, p.state.local.n.set(1)).precondition(game.state.global.alarms.atLeast(1));`, /A reaction's guard cannot test a value of the game/],
   ] as const) {
     const built = await build(`${header}${source}\nexport default definePackage({ classes: [p] });\n`);

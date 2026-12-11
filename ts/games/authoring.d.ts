@@ -118,6 +118,8 @@ export declare namespace event {
   function device(): EventSpec<DeviceId>;
   /** A fixed-length list supplied when the event is submitted. */
   function list(length: number, element: EventSpec<number>): EventSpec<readonly number[]>;
+  /** One of `names`, supplied when the event is submitted: `event.key(teamNames)`. */
+  function key<const L extends Names>(names: L): EventSpec<Key<L>>;
 }
 
 /**
@@ -170,10 +172,9 @@ export type ScopedField<S extends FieldScope> =
 export declare namespace observe {
   /**
    * A value of the game as this device shows it when the event happens, recorded with it: what an action computes with,
-   * or a JS callback reads among its `inputs`. A test alone needs none: `game.state.global.hp.atLeast(1)`. A
-   * KeyedCounter needs `slot`: a literal, or the setup param of the counter's key.
+   * or a JS callback reads among its `inputs`. A test alone needs none: `game.state.global.hp.atLeast(1)`.
    */
-  function global(field: SharedField | KeyedCounterField, slot?: U32Operand): SharedRead;
+  function global(field: SharedField): SharedRead;
 }
 
 /** A bound neighbor's advertised neighborhood fields, as recorded reads. */
@@ -345,7 +346,33 @@ export declare namespace setup {
     /** Draw a u32 at setup time with inclusive bounds. */
     function u32(min: number, max: number): SetupValue<number>;
   }
+  /**
+   * Names the setup gives, `min` to `max` of them, at most 16: `const teamNames = setup.names({ min: 2, max: 8 })`. The
+   * setup knows the list by the variable's name. `teamNames[i]` is a name the build checks there is.
+   */
+  function names(range: NumberRange): SetupNames;
+  /** Which of `names` a device has: `team: setup.key(teamNames)`. */
+  function key<const L extends Names>(names: L): SetupValue<Key<L>>;
 }
+
+declare const keyBrand: unique symbol;
+declare const namesBrand: unique symbol;
+/** A list of names the setup gives (`setup.names`). */
+export interface SetupNames {
+  readonly [namesBrand]: true;
+  readonly [index: number]: Key<SetupNames>;
+}
+/** Names: literal ones, `["red", "blue"] as const`, or the setup's. */
+export type Names = readonly string[] | SetupNames;
+/** One of names `L`: a number from 0 that nothing computes with. */
+export type Key<L> = number & { readonly [keyBrand]: L };
+/** A param that holds one of names `L`. */
+export interface KeyField<L> extends ReadableField<Key<L>> {
+  is(value: KeyOperand<L>): Predicate;
+  isNot(value: KeyOperand<L>): Predicate;
+}
+/** What picks one of names `L`: a literal name, a `setup.names` entry, a `setup.key` param or an `event.key` value. */
+export type KeyOperand<L> = (L extends readonly (infer N)[] ? N : never) | Key<L> | KeyField<L> | Captured<Key<L>>;
 
 export interface Predicate { readonly [conditionBrand]: true }
 declare const callbackBrand: unique symbol;
@@ -472,20 +499,6 @@ export interface CounterField<S extends FieldScope = FieldScope> extends Readabl
   /** In a game with a partial root, also inside a guarded event: `amount` may be a local field or a capture. */
   add(amount: U32Operand): Action;
 }
-/** Whether a value that only grows has reached `value`: then it stays true. */
-export interface Threshold {
-  atLeast(value: U32PredicateOperand): Predicate;
-}
-/** A counter per value of a setup key (games with a partial root), such as points per team. */
-export interface KeyedCounterField extends ReadableField<number> {
-  /**
-   * Add `amount` to `slot`'s counter. On devices `slot` is a literal or the param of the counter's
-   * setup key; in root rules it may also be request data.
-   */
-  add(slot: U32Operand, amount: U32Operand): Action;
-  /** One slot's counter, for a threshold. `slot` as for `add`. */
-  at(slot: U32Operand): Threshold;
-}
 /**
  * A value of the game (docs/state.md): any device's event may change it, and reads what its device knows of it. A
  * screen reads `game.global.<name>`. With a partial root, only `atLeast` tests it.
@@ -515,7 +528,12 @@ export interface Codec<T> { readonly [codecBrand]: T }
 export type FieldScope = "local" | "neighborhood" | "global";
 /** The type of a value only the game has; its handle is an `F`. */
 export interface SharedValueCodec<F extends SharedField> extends Codec<number> { readonly field: F }
-export interface KeyedCounterCodec extends Codec<number> { readonly kind: "keyed" }
+/** An entry for each of names `L`, each with fields `F`. */
+export interface KeyedCodec<F extends EntryCodecs, L extends Names> extends Codec<number> { readonly kind: "keyed"; readonly fields: F; readonly names: L }
+/** `count` entries, each with fields `F`. */
+export interface IndexedCodec<F extends EntryCodecs> extends Codec<number> { readonly kind: "indexed"; readonly fields: F }
+/** The fields of an entry: values of the game. */
+export type EntryCodecs = Readonly<Record<string, FlagCodec | SumCodec | SharedValueCodec<any>>>;
 export interface NumberCodec extends Codec<number> { readonly kind: "number" }
 export interface DeviceCodec extends Codec<DeviceId> { readonly kind: "device" }
 /** A container (docs/state.md) of elements of type `T`. */
@@ -549,7 +567,7 @@ export interface GameStateGroups {
   /** The root. */
   readonly local?: Readonly<Record<string, OwnCodec | ContainerCodec<any, any>>>;
   /** The whole game; any device changes it. */
-  readonly global?: Readonly<Record<string, FlagCodec | SumCodec | SharedValueCodec<any> | KeyedCounterCodec>>;
+  readonly global?: Readonly<Record<string, FlagCodec | SumCodec | SharedValueCodec<any> | KeyedCodec<any, any> | IndexedCodec<any>>>;
 }
 type AnyGroups = StateGroups | GameStateGroups;
 /** The codecs of group `G`, or none. */
@@ -568,8 +586,17 @@ export type StateHandles<S extends AnyGroups> = {
   readonly [G in keyof S & FieldScope]: { readonly [K in keyof S[G]]: Handle<S[G][K], G> };
 };
 /** The game's values by name: `game.state.global.hp`. */
-type SharedHandle<C> = C extends SharedValueCodec<infer F> ? F : C extends KeyedCounterCodec ? KeyedCounterField
+type SharedHandle<C> = C extends SharedValueCodec<infer F> ? F
+  : C extends KeyedCodec<infer E, infer L> ? KeyedHandle<E, L>
+  : C extends IndexedCodec<infer E> ? IndexedHandle<E>
   : C extends FlagCodec ? SharedFlagField : SumField;
+/** An entry's fields: `teams.get(team).points`. */
+export type EntryHandles<F extends EntryCodecs> = { readonly [K in keyof F]: SharedHandle<F[K]> };
+/** A `keyed` value: `get` an entry, or for literal names one by its name, `teams.red`. */
+export type KeyedHandle<F extends EntryCodecs, L extends Names> = { get(key: KeyOperand<L>): EntryHandles<F> }
+  & (L extends readonly string[] ? { readonly [N in L[number]]: EntryHandles<F> } : Record<never, never>);
+/** An `indexed` value: `bases.get(2)`, or by a param or value of at most its fewest entries less one. */
+export interface IndexedHandle<F extends EntryCodecs> { get(index: U32Operand): EntryHandles<F> }
 export type GameStateHandles<S extends GameStateGroups> = StateHandles<LocalGroup<S>> & {
   readonly global: { readonly [K in keyof Group<S, "global">]: SharedHandle<Group<S, "global">[K]> };
 };
@@ -582,7 +609,8 @@ type LocalGroup<S extends GameStateGroups> = S extends { readonly local: infer L
  */
 export type ParamMap = Readonly<Record<string, SetupValue<number> | SetupValue<boolean> | number>>;
 export type ParamHandles<I extends ParamMap> = {
-  readonly [K in keyof I]: I[K] extends number ? number : I[K] extends SetupValue<boolean> ? ReadableField<boolean> : ReadableU32Field;
+  readonly [K in keyof I]: I[K] extends number ? number : I[K] extends SetupValue<boolean> ? ReadableField<boolean>
+    : I[K] extends SetupValue<Key<infer L>> ? KeyField<L> : ReadableU32Field;
 };
 /** The params' values: in a JS callback, and beside the state in an invariant. */
 export type ParamValues<I extends ParamMap> = { readonly [K in keyof I]: I[K] extends SetupValue<boolean> ? boolean : number };
@@ -688,13 +716,8 @@ export interface ApiTimers {
 export interface ApiRaise { readonly [field: string]: () => void }
 /** The game's Max values, `api.max.best(value)`; a smaller value changes nothing. */
 export interface ApiMax { readonly [field: string]: (value: number) => void }
-/** The game's Sums and Bounded values, `api.add.total(amount)`, and `api.add.scores(slot, amount)` for a KeyedCounter. */
-export interface ApiAdd {
-  readonly [field: string]: {
-    (amount: number): void;
-    (slot: number, amount: number): void;
-  };
-}
+/** The game's Sums and Bounded values, `api.add.total(amount)`. */
+export interface ApiAdd { readonly [field: string]: (amount: number) => void }
 /** The game's Bounded values, `api.subtract.hp(amount)`: an event's action, as every change of a value of the game under a full root. */
 export interface ApiSubtract { readonly [value: string]: (amount: number) => void }
 /** The game's Min values, `api.min.best(value)`. */
@@ -803,10 +826,15 @@ export declare function Max(range: NumberRange, initial?: Initializer<number>): 
 export declare function Min(range: NumberRange, initial?: number): SharedValueCodec<SharedMinField>;
 export declare function Latest(range: NumberRange, initial?: number): SharedValueCodec<LatestField>;
 /**
- * With a partial root: one counter per value of setup key `key`; the key's range gives the slots, at most 16. `options`
- * labels the values as in `setup.number`.
+ * An entry for each of `names`, each with `fields`, at most 16: `keyed({ points: Sum() }, ["red", "blue"])`, read as
+ * `teams.red.points` or `teams.get(player.params.team).points`.
  */
-export declare function KeyedCounter(key: string, options?: { readonly values: Readonly<Record<string, number>> }): KeyedCounterCodec;
+export declare function keyed<const F extends EntryCodecs, const L extends Names>(fields: F, names: L): KeyedCodec<F, L>;
+/**
+ * `count` entries, each with `fields`: a number, or a `setup.number({ min, max })` the setup gives, at most 16. Read as
+ * `bases.get(2).taken`.
+ */
+export declare function indexed<const F extends EntryCodecs>(fields: F, options: { readonly count: number | SetupValue<number> }): IndexedCodec<F>;
 /**
  * The device's own hardware state that its events may read (games with a partial root): a button held down, a sensor's
  * reading. The device adapter's poll function (`definePoll`) reports it; the game never writes it. Each value an event
@@ -1016,7 +1044,7 @@ export type AdapterParams<C> = C extends { readonly params: infer H } ? {
 export type AdapterState<C> = C extends DeviceClass<infer S, any, any> ? AdapterValues<AllGroups<S>>
   : C extends Game<infer S, any> ? AdapterValues<Group<S, "local">> : never;
 type AdapterValues<S> = {
-  readonly [K in keyof S as S[K] extends SharedValueCodec<any> | KeyedCounterCodec ? never : K]:
+  readonly [K in keyof S as S[K] extends SharedValueCodec<any> | KeyedCodec<any, any> | IndexedCodec<any> ? never : K]:
     S[K] extends ContainerCodec<any, any> ? AdapterContainer : S[K] extends FlagCodec ? AdapterValue<boolean> : AdapterValue<number>;
 };
 /** A container as a device adapter reads it, without allocating: `at` and `last` past its size are undefined. */
@@ -1113,7 +1141,8 @@ export type TimelineEventDataMap = Readonly<Record<string, EventSpec<unknown>>>;
 /** What a timeline event or request is sent with: one argument per name of its data. */
 export type DataArguments<D extends TimelineEventDataMap> = { readonly [K in keyof D]: D[K] extends EventSpec<infer T> ? DataArgument<T> : never };
 /** One argument per datum: an operand, or for a list an array of operands or a captured list of its length. */
-export type DataArgument<T> = T extends readonly number[] ? readonly U32Operand[] | CapturedList<number> : U32Operand;
+export type DataArgument<T> = T extends readonly number[] ? readonly U32Operand[] | CapturedList<number>
+  : T extends Key<infer L> ? KeyOperand<L> : U32Operand;
 export interface TimelineEventOptions {
   /** Ask the verifier to prove that the root emits this timeline event at most once in a run. */
   readonly once?: boolean;

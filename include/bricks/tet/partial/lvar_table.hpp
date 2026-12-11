@@ -18,7 +18,7 @@ namespace bricks::tet::partial {
 /**
  * @brief What a resident knows of the LVars of a game with a partial root: their entries, joined values and digest.
  *
- * A counter or KeyedCounter slot keeps one component per writing owner and reads as their sum; a Flag or Max slot
+ * A counter slot keeps one component per writing owner and reads as their sum; a Flag or Max slot
  * keeps only its joined value under no owner, 0, as those joins are idempotent. Entries join by maximum, so frames may
  * be lost, repeated or reordered and every resident ends with the same table. The digest is the XOR of a hash of every
  * entry held, none of which is 0. An entry that is new or larger is news, passed on once.
@@ -35,7 +35,7 @@ class LvarTable {
     static constexpr std::size_t max_slots = 256;
     static constexpr std::size_t buckets = 128;
 
-    /// One slot of the package's LVars: its field code, its key value (a KeyedCounter's, else 0) and its join.
+    /// One slot of the package's LVars: its field code, its entry's index (else 0) and its join.
     struct Slot {
         std::uint32_t code = 0;
         std::uint32_t key = 0;
@@ -135,7 +135,6 @@ class LvarTable {
         case bayou::LvarKind::Max:
             return bayou::value_width(slot.max);
         case bayou::LvarKind::Counter:
-        case bayou::LvarKind::Keyed:
             break;
         }
 
@@ -244,7 +243,6 @@ class LvarTable {
         case bayou::LvarKind::Max:
             return entry.owner == 0 && entry.value <= slot.max;
         case bayou::LvarKind::Counter:
-        case bayou::LvarKind::Keyed:
             return entry.owner != 0;
         }
 

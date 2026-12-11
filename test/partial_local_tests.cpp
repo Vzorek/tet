@@ -276,8 +276,8 @@ enum Word : std::size_t { Team, Carrying, Cheer, Finished, CelebrateDue, Best, P
 
 const std::array slots{
     partial::LvarTable::Slot{.code = best, .key = 0, .kind = bayou::LvarKind::Max, .max = 300},
-    partial::LvarTable::Slot{.code = points, .key = 0, .kind = bayou::LvarKind::Keyed},
-    partial::LvarTable::Slot{.code = points, .key = 1, .kind = bayou::LvarKind::Keyed},
+    partial::LvarTable::Slot{.code = points, .key = 0, .kind = bayou::LvarKind::Counter},
+    partial::LvarTable::Slot{.code = points, .key = 1, .kind = bayou::LvarKind::Counter},
 };
 
 /// Residents' MACs are their owner ids; class 1 (player) is owners 1–8.

@@ -31,7 +31,7 @@ enum class ObjectKind : std::uint8_t {
  * or whose row names no class, plays the class it declares; a card no row matches gets its host's default.
  *
  * Wire format, little endian: 'S', str16 name, u32 revision, str16 game, values info,
- * u16 rows x {u8 match, [6 B MAC or UID], [str8 name], [u8 colour], [u16 marking], str8 class, values};
+ * u8 lists x {u32 key, u8 names x str8 name}, u16 rows x {u8 match, [6 B MAC or UID], [str8 name], [u8 colour], [u16 marking], str8 class, values};
  * values are u8 x {u32 key, u32 value}. A row's match bits say which of MAC (b0), name (b1), UID (b2), colour (b3) and
  * marking (b4) follow, in that order: one of MAC, name or UID alone, or colour and/or marking. After the rows,
  * u8 devices x {6 B MAC, u8 has, [str8 class], [str8 map, u16 x, u16 y], [str8 nickname]} by ascending MAC, whose has
@@ -102,6 +102,16 @@ struct Setup {
     std::uint32_t revision = 0; ///< Increases per revision of the same name.
     std::string game;           ///< Game name, not a version.
     std::vector<Value> info{};  ///< Game-wide values, which every class reads (`game.params`).
+
+    /// A list of names the game's `setup.names` takes, by its setup key.
+    struct Names {
+        std::uint32_t key = 0;
+        std::vector<std::string> names{};
+
+        bool operator==(const Names&) const = default;
+    };
+
+    std::vector<Names> names{}; ///< The lists of names, each at most 16 names of 1 to 32 bytes.
     std::vector<Row> rows{};    ///< In the order a host tries them for a card, after a row naming the card's UID.
 
     /// The row of the device with MAC `mac` and persistent name `device_name` (empty: none): one naming its MAC, else
@@ -204,6 +214,22 @@ inline std::vector<std::uint8_t> encode(const Setup& setup) {
     detail::put(out, setup.revision, 4);
     detail::put_string(out, setup.game, 2);
     detail::put_setup_values(out, setup.info);
+
+    if (setup.names.size() > Setup::max_values)
+        throw std::runtime_error("setup names capacity exceeded");
+
+    detail::put(out, setup.names.size(), 1);
+
+    for (const auto& list : setup.names) {
+        if (list.names.size() > 0xff)
+            throw std::runtime_error("setup names capacity exceeded");
+
+        detail::put(out, list.key, 4);
+        detail::put(out, list.names.size(), 1);
+
+        for (const auto& name : list.names)
+            detail::put_string(out, name, 1);
+    }
 
     if (setup.rows.size() > Setup::max_rows)
         throw std::runtime_error("setup row capacity exceeded");
@@ -322,6 +348,15 @@ inline Setup decode_setup(std::span<const std::uint8_t> bytes) {
     out.game = in.get_string(2);
 
     out.info = detail::read_setup_values(in);
+    const auto lists = in.get(1);
+
+    for (std::uint64_t i = 0; i < lists; ++i) {
+        auto& list = out.names.emplace_back(Setup::Names{.key = static_cast<std::uint32_t>(in.get(4))});
+
+        for (auto names = in.get(1); names > 0; --names)
+            list.names.push_back(in.get_string(1));
+    }
+
     const auto count = in.get(2);
 
     if (count > Setup::max_rows)

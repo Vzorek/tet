@@ -195,13 +195,13 @@ void ack_frames() {
     refuses_cuts(bytes, [](auto span) { return tet::AckFrame::read(span); });
 }
 
-// Slots: a Flag, a Max to 300, a counter, and a KeyedCounter with keys 0 and 1.
+// Slots: a Flag, a Max to 300, a counter, and a counter with entries 0 and 1.
 const std::array slots{
     partial::LvarTable::Slot{.code = 10, .key = 0, .kind = LvarKind::Flag},
     partial::LvarTable::Slot{.code = 11, .key = 0, .kind = LvarKind::Max, .max = 300},
     partial::LvarTable::Slot{.code = 12, .key = 0, .kind = LvarKind::Counter},
-    partial::LvarTable::Slot{.code = 13, .key = 0, .kind = LvarKind::Keyed},
-    partial::LvarTable::Slot{.code = 13, .key = 1, .kind = LvarKind::Keyed},
+    partial::LvarTable::Slot{.code = 13, .key = 0, .kind = LvarKind::Counter},
+    partial::LvarTable::Slot{.code = 13, .key = 1, .kind = LvarKind::Counter},
 };
 
 using Entries = std::vector<partial::LvarTable::Entry>;
@@ -236,7 +236,7 @@ void lvar_table() {
 
     require(reference.value(0) == 1 && reference.value(1) == 300 && reference.value(2) == 12 &&
                 reference.value(3) == 1 && reference.value(4) == 10,
-            "joined values: flag, max, counter sum, keyed slots");
+            "joined values: flag, max, counter sum, entries");
     require(reference.size() == 6, "zero values are not entries");
     require(reference.slot_of(13, 1) == std::uint8_t{4} && !reference.slot_of(13, 2),
             "slots are found by code and key");

@@ -343,7 +343,7 @@ function captureVars(game: GameModel, input: Input, space: Space, prefix: string
 }
 
 /**
- * The LVar values one input reads: a variable per LVar (per slot for a KeyedCounter) over its range, growing in the
+ * The LVar values one input reads: a variable per LVar (per entry of a `keyed` or `indexed` value) over its range, growing in the
  * monotonicity order. A Max reads within its range only once every `.max(v)` is proven within it.
  */
 class Lvars {
@@ -367,11 +367,11 @@ class Lvars {
     const low = target.kind === "max" ? target.min ?? 0 : 0;
     const high = target.kind === "flag" ? 1
       : target.kind === "max" && !isWidened(this.catalog, maxKey(target)) ? target.max ?? wordMax : wordMax;
-    if (target.kind !== "keyed") return this.variable(`${id}`, low, high);
-    if (!slot || target.min === undefined || target.max === undefined) throw new Unsupported("A KeyedCounter read without a slot");
-    // Out of the key's range (which the build refuses) the read is some value of its own.
+    if (!target.slots) return this.variable(`${id}`, low, high);
+    if (!slot) throw new Unsupported("A read of an entry without its slot");
+    // Out of the slots (which the build refuses) the read is some value of its own.
     let value = this.variable(`${id}_x`, low, high);
-    for (let item = target.max; item >= target.min; --item) {
+    for (let item = target.slots - 1; item >= 0; --item) {
       value = choose(bin("eq", slot, int(item)), this.variable(`${id}_${item}`, low, high), value);
     }
     return value;

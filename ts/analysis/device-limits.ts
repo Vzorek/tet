@@ -25,8 +25,8 @@ export const deviceLimits = {
   payloadBytes: 96,
   /** Capture definitions over all events of one class (`device_limits::captures`). */
   captures: 64,
-  /** Partial-root runtime: slots of one KeyedCounter. */
-  keyedSlots: 16,
+  /** Entries of one `keyed` or `indexed` value of the game. */
+  entries: 16,
   /**
    * A class's state in bytes: its scalar fields at their widths, its own monotonic components and hidden values
    * (docs/errors.md).
@@ -162,7 +162,7 @@ function partialLimitProblems(game: GameModel, requests: readonly RootRequest[])
   };
   const components = ownComponents(game).reduce((sum, index) => sum + targetSlots(game.targets[index]), 0);
   over(game.fields.length + components, deviceLimits.fields, "state values (scalar fields and its own LVar components)");
-  for (const target of game.targets) over(targetSlots(target), deviceLimits.keyedSlots, `slots in KeyedCounter ${target.name}`);
+  for (const target of game.targets) over(targetSlots(target), deviceLimits.entries, `entries of ${target.name}`);
   const rules = game.requests ?? [];
   const reactions = game.reactions ?? [];
   const parts = transactionRules(game);

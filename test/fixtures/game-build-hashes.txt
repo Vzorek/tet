@@ -1,12 +1,12 @@
 barter message GAME1015 ts/games/barter/game.ts:112:22 The timeline holds at least 194 timeline events of the widest type, "round" (7 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
 barter warning GAME1015 ts/games/barter/game.ts:112:22 Timeline event "round" may be pushed an unbounded number of times in one run (after again [game.ts:113] emit "round", a later root input can emit "round" again); once the timeline is full the root refuses further pushes and the game goes on without them.
 barter warning GAME1019 ts/games/barter/game.ts:97:16 Class trader's JS callbacks (6) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
-barter/class-1.js 0dc294350d1cbb477797de336462ff867b343fa9aeb31a7f615da75cb8bff71e
-barter/class-2.js 996f348d5d944bd9a5f70a4c0f2f1f815c62fc8c7a67ede6f50a578853087a69
-barter/class-3.js 5d744f9a19d363392c75713c1b4eed847cf58136c9bd18be4abfbcd394778dfd
+barter/class-1.js 09bcf517712593fdef4a220d1ef7c495e03dd9b3a6921f12723933248a525cb9
+barter/class-2.js 4c3d7b4b2e59da681f76e55d0f96098e9390722dbf45c444d3511e7c3bb9da7b
+barter/class-3.js 56ff0e1056f0406276daa463b007f4e93caa84fcbf9bb59e1e20e0c8f3b7dc13
 barter/adapter-stall-generic.js ca3ec13bb09cab046e2133047f47b87ba19dc729b5247c01e2bfb966262017b5
 barter/adapter-trader-generic.js edc1befafaaee9f6a2bbd44ca444e2eb58324efd4be0bd55928bce09ff691771
-barter/package.bin 9b756883cf9df221edf79cecb9f9ab9be4641356bfd4fba0e0ef0ffeb0b4504f
+barter/package.bin 24a40fe48cf19801fd60fdb550f80172eef463d35250fe0b0b26bcdfc34598a1
 callbacks warning GAME1003 ts/games/callbacks/game.ts:28:17 buy -> buyDependency: Precondition stability is unverified. A JS callback guard is not verified
 callbacks warning GAME1003 ts/games/callbacks/game.ts:35:45 bonus -> bonusDependency: Precondition stability is unverified. A JS callback is not verified
 callbacks warning GAME1003 ts/games/callbacks/game.ts:41:47 broken -> brokenDependency: Precondition stability is unverified. A JS callback is not verified
@@ -34,36 +34,36 @@ card-trucks-always/adapter-truck-reader.js c844b45b39e04b1dfe44d00fdeb9692706d90
 card-trucks-always/package.bin ec688e2f10cf221fcf1e6f26c2bb8ad2e083e2fc16a497c00d318549a23db3ec
 card-trucks-partial message GAME1022 ts/games/card-trucks-partial/game.ts:29:25 Guest class "truck" is hosted by "box".
 card-trucks-partial/class-1.js c98d1a82c0e0838daabc61778e7f38c6c70ce55625e7c4602ae6550490627e75
-card-trucks-partial/class-2.js 8ae1228ce73373e4343c301da2cb4e6aeeda570d0120d14b2e1fc7036a3b06e2
+card-trucks-partial/class-2.js 5f2ca64c2819a284a43192585589ced4819cb7977c74c2dcbd90a983fef57de4
 card-trucks-partial/class-3.js 76d346c2bc2c7bd4ae293411ba795facf4ce59e3bf35299d415e278744c93ddf
 card-trucks-partial/adapter-box-reader.js 89b6578d7b315eb95b4e5014c5e88e951cabec8a4da25b67bfbcebbac9daf631
 card-trucks-partial/adapter-truck-reader.js 4808cf7784b4f1936cf88c842bd872f6c3471eecec03117d895134fabbf79c32
-card-trucks-partial/package.bin b038a82e6fd5e9de1532b3fe605009376be36f596224e0fed9929e5d9706834d
+card-trucks-partial/package.bin 499a65f4374bab5f11a921a2c8081fe9e1e353f8113c12313178db215c5b05fd
 card-trucks message GAME1015 ts/games/card-trucks/game.ts:8:22 The timeline holds at least 170 timeline events of the widest type, "shift" (8 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
 card-trucks message GAME1022 ts/games/card-trucks/game.ts:33:25 Guest class "truck" is hosted by "box".
 card-trucks warning GAME1015 ts/games/card-trucks/game.ts:8:22 Timeline event "shift" may be pushed an unbounded number of times in one run (after shift [game.ts:10] emit "shift", a later root input can emit "shift" again); once the timeline is full the root refuses further pushes and the game goes on without them.
 card-trucks/class-1.js 8262716e109c28f3c500f9e9a03084cbd9618b025acb498b54eee092e2be5f98
-card-trucks/class-2.js 38c4d2fafc5333ba5e2ad5c991253e2037b04bad898e17cc63d29c11de733cf7
+card-trucks/class-2.js a282055f19fa4344ac5fed9e3cb47e6aaa640a608295993a620422b560ffe7fe
 card-trucks/class-3.js 4a97ce5ca7c16c30f34739f7b8120684da114c73c3428ebf50d3f9c8b1311c72
 card-trucks/adapter-game-laptop.js 30ad60361ce7d3f2349c1d40bb910ce9ad128dd866865f9c98f909ae2166c1d6
 card-trucks/adapter-box-reader.js 9b03ae4bc3188a99b3110e4aa3064cbed93317d1868b891c2593f005222188ff
 card-trucks/adapter-truck-reader.js a87272911a32a98e19b8723cfba0c5c30b545f1767c4262a16e45828fac89ab2
-card-trucks/package.bin 79330f5effd39f721a9474e494e80f4b8b6eae366a4d28b6662628865d9fe3b8
-charging/class-1.js d6011c46a93da58be8d392c28181b201800f69c0f7469221d4a45efd246c9c9c
-charging/class-2.js 5296de058e9168ce4999319e66914492330040385df5bf45266b29a22da42b54
-charging/class-3.js ca9065393f8a834c51a41a546971ba3cb447107a78024eb4047f780e3506212b
+card-trucks/package.bin ffe9364482ca099408e5922cc869c4e2ceec161e15fb458f54b2076657344e5a
+charging/class-1.js ed56c4d6776b2947c9108bfbc019ac5a62fe0967af50169ff7bee6c80bdfc298
+charging/class-2.js 90a0b6d480fa6fb70b88689c897ca09c584889f27ea0cfd66109f967c26f6390
+charging/class-3.js f941446873bb2fd0ef883188ab507a8a0b307e3bd5c199007ae91a2f6f25b516
 charging/adapter-charger-generic.js 6a58a94f1350c6f498d5f6fce103c9e5d24010d321a66744997234c5ca350899
 charging/adapter-player-generic.js a62a2e78f2fd73a119594e9fc9774b429063058b9c5bd661f17a31c49e5d4cb8
-charging/package.bin 789c75f8af0a9c5f88a6f8d06b0c4ee8403ce59c5d76b68060942b0a16a378aa
-flag-race message GAME1015 ts/games/flag-race/game.ts:20:22 The timeline holds at least 136 timeline events of the widest type, "bonus" (10 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
-flag-race warning GAME1015 ts/games/flag-race/game.ts:20:22 Timeline event "bonus" may be pushed an unbounded number of times in one run (after award [game.ts:29] emit "bonus", a later root input can emit "bonus" again); once the timeline is full the root refuses further pushes and the game goes on without them.
-flag-race/class-1.js 3b112922e07534d3f6ba00fadf963b855553da4cbf15637eb25c6ddc4f9c9c3d
-flag-race/class-2.js 21bf743c6d1c6dd6bf9440ef0024d928c11c34c8916ade53c6606b7cb792ec83
+charging/package.bin df5d97015bb9c0fabff41f82bbf1829255c163b37d070228212c628f62bc0a29
+flag-race message GAME1015 ts/games/flag-race/game.ts:22:22 The timeline holds at least 136 timeline events of the widest type, "bonus" (10 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
+flag-race warning GAME1015 ts/games/flag-race/game.ts:22:22 Timeline event "bonus" may be pushed an unbounded number of times in one run (after award [game.ts:31] emit "bonus", a later root input can emit "bonus" again); once the timeline is full the root refuses further pushes and the game goes on without them.
+flag-race/class-1.js c4916bebaf2a00a3b33e5e19c21da0f7675e989348bd120e05130d52a20c03de
+flag-race/class-2.js 0d07e5146acf69b7046cb5d8c064521b64e349669f676593d9805bcc6acfa77b
 flag-race/adapter-player-generic.js 45bb90dc4b9a66249a7fba5dfb6f9ed6382f6aadea51dfae55b61521d6bba3ec
 flag-race/adapter-player-semaphore.js 090581465f3e641827044d15970be1cdd638c1df74ad21fc2575311c121ae604
 flag-race/adapter-game-generic.js ee4aa56886af480783b750986079993bcf472ee337fa28333fcf02309beb0ed8
 flag-race/adapter-game-semaphore.js 1dc007125ae4585af1b4a5760c4ad41c49991c8194d85ebdb620b13b91c9ce81
-flag-race/package.bin a69608dbe00a5a4489bb43cf662c9c15282de647a6f73c4e61ff6b509a056325
+flag-race/package.bin 158791901ea58e90094fe33da35c449f49319f0045b02948b316424dd6bde689
 full-bench warning GAME1019 ts/games/full-bench/game.ts:49:22 Class panel's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 full-bench/class-1.js 805ab0666f5c94fec69e6cba7cdb0489ab3d4dda52746de9d5a903c90c682877
 full-bench/class-2.js b085d2bb5181765c7d322aeaf81c4f2e71dc4d62db2d6213157e9fd762e1ef66
@@ -86,10 +86,10 @@ full-charging/package.bin 151c33707cb19c79d0d0b38aabf1627bfe1c5e2afeb7809fe444cb
 full-claims message GAME1015 ts/games/full-claims/game.ts:16:22 The timeline holds at least 151 timeline events of the widest type, "round" (9 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
 full-claims warning GAME1015 ts/games/full-claims/game.ts:16:22 Timeline event "round" may be pushed an unbounded number of times in one run (after call [game.ts:18] emit "round", a later root input can emit "round" again); once the timeline is full the root refuses further pushes and the game goes on without them.
 full-claims/class-1.js 1b5d7a944587fd1f24e05d3e7644dbc86e924e67600fdeceeb67e935c4b28110
-full-claims/class-2.js 2e63038c146d3550707f07dda4bda482a18433a9ed299391ff959d2fb570966f
+full-claims/class-2.js 21860b219d3b4dd69ecb70cae05af99ef9bf2ac1354a97c5bab550f35aa16faf
 full-claims/adapter-player-generic.js 6c89f445b7301144e9fdc6f43e53b817290bd8b5c7e3695f5abbf4d18a2d1978
 full-claims/adapter-game-generic.js c47417b395679848ef6b8e6db50544233fc56529db60e391e283efc260827eea
-full-claims/package.bin 5e8bcf5c2bc8c00319847ddf1e8622d184c5a8f38680227ab5d807a5498dbf87
+full-claims/package.bin 4314dc1236c136a2c38e2a5b8df7f08050a24bdaea62a0d4e8a97492468e246a
 full-invariants/class-1.js c3cafd19b387b966a2a9445292ba112632d38c1b4844c80d8a189978eccdda8a
 full-invariants/class-2.js f23b4af2d3c4731fb0432d046465460a29a89e22074e7ac84f8198e4d4d975f5
 full-invariants/adapter-player-generic.js 39ef21816a3bc0585ea5048395127331678608c4445aa01a5a22008e2e2133d0
@@ -138,43 +138,43 @@ owner-combat/class-2.js f23b4af2d3c4731fb0432d046465460a29a89e22074e7ac84f8198e4
 owner-combat/package.bin e4161df1855db112e104b8302fe5c0b87df06f1b2cbc7fd81845cdfc9e5b2739
 partial-bench message GAME1015 ts/games/partial-bench/game.ts:14:21 The timeline holds at least 123 timeline events of the widest type, "rang" (11 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
 partial-bench warning GAME1015 ts/games/partial-bench/game.ts:14:21 Timeline event "rang" may be pushed an unbounded number of times in one run (after ring [game.ts:15] emit "rang", a later root input can emit "rang" again); once the timeline is full the root refuses further pushes and the game goes on without them.
-partial-bench/class-1.js da726d7a49a7f65b6624ef5b62898c92c02f9fd6c8e34d5290d8c1a47dee1b00
-partial-bench/class-2.js b42aa64050de3030efd792ce610dc38d69f79cd15e2e6e4aedc1278d294992ba
-partial-bench/class-3.js 1ac43c31ac9bb939bc4ef4dd53abf4a350df228b3c7addb3c6ef89727c08e8fe
+partial-bench/class-1.js ce08ab723671cea52acbbce2f54e18fc43ff34663e755f134122afd01a067de3
+partial-bench/class-2.js ac50ece84814d9eea41b267ccee4d75e00881a370513b47538c917bd00e15fb2
+partial-bench/class-3.js 1e55b75463d9fcd77a77df36f7f3fa749c00424b2f22839a0c8749cd9ddbc34a
 partial-bench/adapter-panel-semaphore.js 387f432cfbed8748d591053cba9c480fa841233add8888c82e8ac2b303c39d8e
 partial-bench/adapter-game-semaphore.js 125156bfa01b58c818dbdfcaeec9d16f14e539d79e0ef1f42a3562ee61cb3be7
 partial-bench/adapter-sensor-generic.js 30d335a3454672e09841b83adafbd57bb39cd36dc8d5779a906b84d633728892
-partial-bench/package.bin e098ec66459db5099b24ceb734770044525ab9a08cddbc9279396e78d6eab59c
+partial-bench/package.bin 5a15448bb6a0aa67556b0e3fe3146630c3e2d06689f96179c9353c4cc353323b
 partial-callbacks message GAME1015 ts/games/partial-callbacks/game.ts:9:1 The timeline holds at least 170 timeline events of the widest type, "announce" (8 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
 partial-callbacks warning GAME1015 ts/games/partial-callbacks/game.ts:9:1 Timeline event "announce" may be pushed an unbounded number of times in one run (unverified: A JS callback is not verified: a counterexample may use values it never produces); once the timeline is full the root refuses further pushes and the game goes on without them.
 partial-callbacks warning GAME1019 ts/games/partial-callbacks/game.ts:12:21 Class game's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 partial-callbacks warning GAME1019 ts/games/partial-callbacks/game.ts:55:38 Class player's JS callbacks (10) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 partial-callbacks warning GAME1019 ts/games/partial-callbacks/game.ts:60:17 Class stall's JS callbacks (2) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
-partial-callbacks/class-1.js e4623f17a82bf42ed99ef48f08238bbde6f632e08997b0471d956813b0f836f8
-partial-callbacks/class-2.js 47a5be1beac93663a6914abb28ee0f6304acd90f24afa0d9c07feaca25ba5f96
-partial-callbacks/class-3.js 8412e79a9fca97aa0c934d5100d3d93aa1dc94fff565178da4512996b15cc70b
-partial-callbacks/package.bin e802ab4ed8ab7e24cbc1c4c988605cc72bfc454c13886f77b84814162778650c
+partial-callbacks/class-1.js 715fdb8285a1e478b32e15d2fdb2411545e8fef26659298a91b6fd382e9c9573
+partial-callbacks/class-2.js 4c2246999cc26a02e0c069edd5a9d5b51ba25f4846717285a61eac45defaa6f4
+partial-callbacks/class-3.js b988f9be11486ae4b6bec8c269ca4699e6931044a4a9a4ac9aa159258b6ac406
+partial-callbacks/package.bin 9c16bb041487f502e12430fb5891afe22d7531ba00a44fe604692b63e613e753
 partial-counter message GAME1010 ts/games/partial-counter/game.ts:8:1 This package is a game with a partial root: every construct is allowed under a partial root.
-partial-counter/class-1.js 9fe3e55c5adefb1ada0fd7b40b623fad90107120855e67f7a3f98e40f0a0e874
+partial-counter/class-1.js ee6fe0594b434d5e5f861d561a7a255410ddebd41acb80a92eeba47366e367e5
 partial-counter/class-2.js f23b4af2d3c4731fb0432d046465460a29a89e22074e7ac84f8198e4d4d975f5
 partial-counter/adapter-player-generic.js 4a11c5b16d455495a4213aec3b2f747afc09637b3dfe030ecbbd8239ec614ab5
-partial-counter/package.bin 9067362bc68236b3f307cc1c029b451378c717ead6d3d7671e1a7000ab129ca0
+partial-counter/package.bin d763e43ca4593e731480f50fa3e5d2fa44dfa86db754fd68a9b1353e0b3839c4
 partial-packs message GAME1015 ts/games/partial-packs/game.ts:25:22 The timeline holds at least 170 timeline events of the widest type, "storm" (8 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
 partial-packs warning GAME1015 ts/games/partial-packs/game.ts:25:22 Timeline event "storm" may be pushed an unbounded number of times in one run (after warn [game.ts:26] emit "storm", a later root input can emit "storm" again); once the timeline is full the root refuses further pushes and the game goes on without them.
-partial-packs/class-1.js 0ac27a9babcae673ef76925b90e45c5da96dad2c41f3e5de77c4105a52adcb24
-partial-packs/class-2.js c926eaabbf6c1498731b3c8f5942d4ae626834a29cd68232192c35f3d2b1db6b
-partial-packs/class-3.js 3356e752a90e648a1c47ce5423f60d18f0f26afa1e06c4ecf9718bbbdea23be5
-partial-packs/class-4.js 6a24326ca9ba906d476475641b9b34b9b2680f1de366562da4d779934c97019d
-partial-packs/class-5.js 0225d3787d3b097046a883df0dcc0a1b1a8deaf732092c6ec9c7279628aefb24
+partial-packs/class-1.js 8c5ab096923a31225db8261e32f4df104af0ffbf8bdc398331251a42bef4c339
+partial-packs/class-2.js 9ef2bcfa931412b54b12781a76d53da495214f876d1cc729b79c1201abb5c67f
+partial-packs/class-3.js 3574e69813e3bad37f43ef81838788c5a79850f331505b6ab90fcb8d24dc34b8
+partial-packs/class-4.js 414385ea28318a262ba70f08ca63964dfc0823695751e52a58a6a0bc03ed504f
+partial-packs/class-5.js 3883266b1274db3c6d7f25e61a7ed72406381015a8b3e65b1e057776795e65d9
 partial-packs/adapter-charger-generic.js bcff9af986166087a3779ab187c746d5da7048755e59cd822cc621194832a0a4
 partial-packs/adapter-ghost-generic.js 0a67f1f19d63f1d2eb37a0286d7e56aac41cf00bf717472fc1196a9de1580406
 partial-packs/adapter-pack-generic.js dbf1cab28d0ed04cecec415c6bdea5bb7bc257e6fc2ca2eac739a170c8051288
 partial-packs/adapter-tent-generic.js 5201425b199cdd03b6e2a73d414fa9ce8d8b8ac520610c75d0884af727f8eda2
-partial-packs/package.bin 5debdbbbd7d65edad9dab646ea0a782606d131c76e19ba8da9fbd15da65ebb4c
-partial-publications/class-1.js 552a74f3a753a1f8bc45a5276003820b4f32cfbe07d540e3170d72e32409dfc3
-partial-publications/class-2.js 43fa89994c0a1aa033646836647f98a6721bd7e116ed41236b33dd20a8354bc1
+partial-packs/package.bin 319d77ecde95671e57c8f8a9559cab278e7ffc16356e2526e23597ee051a5753
+partial-publications/class-1.js dd7f6136ad6d1b722c19796d543d153cdd86972f2b77069b3a7662f283025b5c
+partial-publications/class-2.js 5972efdf49f549939cd3952f5bd15587b4151036a45ceae84aa71d6d5a84399e
 partial-publications/adapter-player-generic.js c84464a20e8620ec13f567e904ec01126cf1466410890a524ec90d580cab32a0
-partial-publications/package.bin beb338fefd54c48d57dff166dec44361f2e90ca9579125453d6023386e41aab3
+partial-publications/package.bin 299f3d74b81d18762efcac2800f8753402ac03076f0447c2a7e452abf07345ea
 partitioned-combat warning GAME1001 ts/games/partitioned-combat/game.ts:16:12 killA -> bAlive: A concurrent operation may invalidate this mutable field predicate before replay.
 partitioned-combat warning GAME1001 ts/games/partitioned-combat/game.ts:24:12 killB -> aAlive: A concurrent operation may invalidate this mutable field predicate before replay.
 partitioned-combat/game.js 2d86452b8460de12fc3b28c5030c3135ece57b6b1c342e68bacd048695917476
@@ -184,9 +184,9 @@ publications warning GAME1001 ts/games/publications/game.ts:25:38 ping -> pingDe
 publications warning GAME1001 ts/games/publications/game.ts:27:40 score -> scoreDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"0","s1":"4294967294","b0":"0","choice":"1"},"afterConcurrent":{"s0":"0","s1":"4294967295","b0":"0","choice":"1"}}}
 publications warning GAME1001 ts/games/publications/game.ts:32:17 echo -> echoDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"0","s1":"4294967294","a0":"1","b0":"0","choice":"1"},"afterConcurrent":{"s0":"0","s1":"4294967295","a0":"1","b0":"0","choice":"1"}}}
 publications/class-1.js e0d447691cda4fab00c74cd35ad6904e20c850ad018fe6e23cdf37d220a997d5
-publications/class-2.js 2f8fefda8221b48ccd41bad22f14bcf08196fc82c39ad41fbcfefe4c120d3445
+publications/class-2.js 225250a3c9966e38b1d2f4f52bc090c31459e9e222523995be274b058278c3d4
 publications/adapter-player-generic.js d194ab56f73e00917c8e9e7767e38e5625f0682ab74c6e3f4507bfbee90389fb
-publications/package.bin 9999f10c4840cc3845d0d13ed11243831bf68fb7aced886475e9241f0922a508
+publications/package.bin a37951ae3083c432ff58f59053bcb6f60286c85078599e4c2935387c40d39ed3
 raid-boss/class-1.js fe54df0ae23c69b217720e7e6fc7dc2c600c809c431f52ecb49ab86b23b4d59b
 raid-boss/class-2.js 010454e4e8c9ed170671b1d43c89099c6c3ed99016b2d07b4fa26ea2c6017d93
 raid-boss/class-3.js fee0372684a2e008ee32bb19b1b8f7450f910429ade932accbe963c375a27c4c
@@ -195,9 +195,9 @@ raid-boss/adapter-altar-generic.js a370c21d7c052c0332fde5601595958aed378196c35e1
 raid-boss/adapter-shrine-generic.js 7bb799d18713ee4dc0c00b735915a9c44e0f297168facb48d33f818ccabeda4b
 raid-boss/package.bin 3c41bcf75a22d36f1c4daa71753bac47cec38776d70a8db9b9378b238fa787f4
 routing-game message GAME1022 ts/games/routing-game/game.ts:159:25 Guest class "truck" is hosted by "factory", "sink", "source".
-routing-game/class-1.js f43ea7a7fc35fa3ef73f0226699c094100409e79a86123908dc3451ee5e521a9
-routing-game/class-2.js b639900949d13d8ddc96f1ef249e5dc6b2dbafdcb9110bf623f189d2803aa496
-routing-game/class-3.js 38f8155398b204ca2687dd92d1c0f0fe17fcf356b06729ee9917ba6c7f76af55
+routing-game/class-1.js 0cfb39754f072556c84388303ec6e890232ed96023a7048b1a84ffdb5f401516
+routing-game/class-2.js 1f2e7b5fae38e55f79137c7952da6345fc21ba465d240238251fe9c40ccecbd4
+routing-game/class-3.js 00ee7b20a9831c9722019971649c5757c6f461e4236d8144fcd3383f95ed554a
 routing-game/class-4.js a155197877a3b659ee5127548647a50804905fba7a9ea8edf659f0cf38c01150
 routing-game/class-5.js f46b0e769d8e6136d0506d22a16a720a467a42632061abccd896ed1c73533d8b
 routing-game/adapter-game-generic.js 6641248a43ee1570f03fefb37fe43a4c4c9daf398bd4245711db7409e3e62f89
@@ -207,7 +207,7 @@ routing-game/adapter-factory-generic.js cdfc325782f128e7e9b5455ef75298bb12d0140c
 routing-game/adapter-factory-rg_box.js 07dae4d6d9fe9b6afc8c7e4f74191ae5deb64d5dfa9694e2e3be6939fd7bbb47
 routing-game/adapter-sink-generic.js 366a7dddc24ffaa607847ead32ef6e5292f1bc298f2279b1e00076760e109290
 routing-game/adapter-sink-rg_box.js 5d249ace0a21894c88359559fdd9fd6a406bc46823071c61db53c73431519c7f
-routing-game/package.bin 241322817d7430026dae395772ee8377b3a9df0824696a4fc2250d3af53fe411
+routing-game/package.bin 8577acaa8b3568fac5ea006c0aef2135cd1c251ebd9152af6b7cd39e5e80dfa3
 schedule message GAME1010 ts/games/schedule/game.ts:8:14 This package is a game with a full root: it has global field "presses", which a game with a partial root cannot have (games with a partial root have no global scope).
 schedule warning GAME1001 ts/games/schedule/game.ts:18:40 press -> pressDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"0","s1":"999","s2":"0","s3":"0","s4":"0","s5":"0","a0":"0","b0":"0","choice":"0"},"afterConcurrent":{"s0":"0","s1":"1000","s2":"0","s3":"0","s4":"30000","s5":"0","a0":"0","b0":"0","choice":"0"}}}
 schedule warning GAME1001 ts/games/schedule/game.ts:19:64 ring -> ringDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"0","s1":"0","s2":"999","s3":"0","s4":"1","s5":"0","a0":"1","b0":"0","choice":"1"},"afterConcurrent":{"s0":"0","s1":"0","s2":"1000","s3":"0","s4":"1","s5":"0","a0":"1","b0":"0","choice":"1"}}}
@@ -218,9 +218,9 @@ schedule/adapter-player-generic.js 896641c31ad69720917dc3a995399bcb4994953cfaf81
 schedule/package.bin 3e7d370322d3b4384399ac6ea6d0a5c3864bbed38f83dc230ceffa3ceece134d
 scoped-setup warning GAME1001 ts/games/scoped-setup/game.ts:24:40 award -> awardDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"0","s1":"1","s2":"0","s3":"1","s4":"4294967294","choice":"0"},"afterConcurrent":{"s0":"0","s1":"1","s2":"0","s3":"1","s4":"4294967295","choice":"0"}}}
 scoped-setup/class-1.js 2d2a7bd6b165dc687f1f788b6baad6d74a6597a80591ba078fb9f6db5844b96f
-scoped-setup/class-2.js 961d6ead38d295868f6a4d1d6ffdb8e7a719dde3e5b5bc42b2efaeefb003505d
+scoped-setup/class-2.js 36ceb8e741ad1c1e8344dcd193af61b4e524605b4d48fcbb95d4dc7297e95aa4
 scoped-setup/adapter-player-generic.js 3f21b19432fc8fa37ff801189751bc3b7c49806a600a4af560dcdf4dd01df2e8
-scoped-setup/package.bin 9a567f477d1dbf28b4be4f186837f4c00c5e1c5807d40c405cdc801e97e153b3
+scoped-setup/package.bin 6548d43c5d2f9384a25933696334b88d6b627b62cea6f5bb0d1d496490acbd92
 stress-games/quest warning GAME1001 ts/games/stress-games/quest/game.ts:374:53 receiveFuel -> receiveFuelDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"0","s1":"5","s2":"0","s3":"0","s4":"0","s5":"0","s6":"88","s7":"0","s8":"0","s9":"0","s10":"0","s11":"0","s12":"0","s13":"0","s14":"0","s15":"0","choice":"8"},"afterConcurrent":{"s0":"0","s1":"5","s2":"0","s3":"0","s4":"0","s5":"0","s6":"100","s7":"0","s8":"0","s9":"0","s10":"0","s11":"0","s12":"0","s13":"0","s14":"0","s15":"0","choice":"8"}}}
 stress-games/quest warning GAME1001 ts/games/stress-games/quest/game.ts:384:55 runGenerator -> runGeneratorDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"0","s1":"9","s2":"0","s3":"0","s4":"0","s5":"0","s6":"4","s7":"0","s8":"0","s9":"0","s10":"0","s11":"0","s12":"91","s13":"0","s14":"0","s15":"0","choice":"12"},"afterConcurrent":{"s0":"0","s1":"9","s2":"0","s3":"0","s4":"0","s5":"0","s6":"0","s7":"0","s8":"0","s9":"0","s10":"0","s11":"0","s12":"100","s13":"0","s14":"0","s15":"0","choice":"12"}}}
 stress-games/quest warning GAME1001 ts/games/stress-games/quest/game.ts:395:17 distributeCell -> distributeCellDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"0","s1":"5","s2":"0","s3":"0","s4":"0","s5":"999","s6":"0","s7":"0","s8":"0","s9":"0","s10":"0","s11":"0","s12":"100","s13":"0","s14":"0","s15":"0","choice":"3"},"afterConcurrent":{"s0":"0","s1":"5","s2":"0","s3":"0","s4":"0","s5":"1000","s6":"0","s7":"0","s8":"0","s9":"0","s10":"0","s11":"0","s12":"90","s13":"0","s14":"0","s15":"0","choice":"3"}}}
@@ -249,8 +249,8 @@ stress-games/quest warning GAME1003 ts/games/stress-games/quest/game.ts:324:56 r
 stress-games/quest warning GAME1003 ts/games/stress-games/quest/game.ts:334:48 tradeMaps -> tradeMapsDependency: Precondition stability is unverified. Semantic model exceeds the analysis complexity budget
 stress-games/quest/class-1.js d9431f0eb15b652775591757ab8dd956cdc3c0e20e72a87fa2a53fc23a630d66
 stress-games/quest/class-2.js b61e7325638a21e2b06c1ab2599f7f339e9f845c7e661866c0b8acd3b596ae4e
-stress-games/quest/class-3.js 6fef56a386432f0706f78eba4d9eee1d8226b46b6c52c3d0a77e94a9f111fa47
-stress-games/quest/package.bin 58fae80b38a45213bdbdea20be46fa87b299c3210097edc8fdf854b3e807ef2c
+stress-games/quest/class-3.js 531440927162d70b8c658451d3c8865d8df6a855da6eed732ccdb1ee92f69ce7
+stress-games/quest/package.bin 46c2762582397500db0b63c331d79fe6c4917c89b705173c056d991d0729281e
 stress-games/survival warning GAME1001 ts/games/stress-games/survival/game.ts:306:53 collectRain -> collectRainDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"0","s1":"5","s2":"0","s3":"0","s4":"0","s5":"0","s6":"0","s7":"0","s8":"0","s9":"0","s10":"0","s11":"0","s12":"986","s13":"0","s14":"0","choice":"2"},"afterConcurrent":{"s0":"0","s1":"5","s2":"0","s3":"0","s4":"0","s5":"0","s6":"0","s7":"0","s8":"0","s9":"0","s10":"0","s11":"0","s12":"1000","s13":"0","s14":"0","choice":"2"}}}
 stress-games/survival warning GAME1001 ts/games/stress-games/survival/game.ts:318:53 purifyWater -> purifyWaterDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"0","s1":"5","s2":"0","s3":"0","s4":"995","s5":"1","s6":"0","s7":"0","s8":"0","s9":"0","s10":"0","s11":"0","s12":"0","s13":"0","s14":"0","choice":"11"},"afterConcurrent":{"s0":"0","s1":"5","s2":"0","s3":"0","s4":"1000","s5":"0","s6":"0","s7":"0","s8":"0","s9":"0","s10":"0","s11":"0","s12":"0","s13":"0","s14":"0","choice":"11"}}}
 stress-games/survival warning GAME1001 ts/games/stress-games/survival/game.ts:328:55 deliverWater -> deliverWaterDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"0","s1":"5","s2":"0","s3":"0","s4":"8","s5":"1","s6":"0","s7":"0","s8":"0","s9":"0","s10":"0","s11":"0","s12":"0","s13":"0","s14":"0","choice":"3"},"afterConcurrent":{"s0":"0","s1":"5","s2":"0","s3":"0","s4":"0","s5":"1","s6":"0","s7":"0","s8":"0","s9":"0","s10":"0","s11":"0","s12":"0","s13":"0","s14":"1","choice":"3"}}}
@@ -277,8 +277,8 @@ stress-games/survival warning GAME1003 ts/games/stress-games/survival/game.ts:25
 stress-games/survival warning GAME1003 ts/games/stress-games/survival/game.ts:267:52 shelterRest -> shelterRestDependency: Precondition stability is unverified. Counterexample uses an overapproximation of seeded random draws; seed reachability is unverified
 stress-games/survival/class-1.js 9a83ed51f205c3299f4088b2eb8253882dd055560f979f68b6d4b655e5496cb1
 stress-games/survival/class-2.js fe64a8a44615669fab229311f05696642d5015ca5851c7bd896155861a52b632
-stress-games/survival/class-3.js 9b8f1b4176ec43da169d34e132d5adeab1d1c74e2b465b94c324ec1f457e09c6
-stress-games/survival/package.bin 52ef789f55ade12f25d113b65f82f65623ef9e8c24481f72d6acda46190fa02e
+stress-games/survival/class-3.js 1dbd6299effd9268345c820d18349974543644bec2e788044b61f854cc3e18ef
+stress-games/survival/package.bin 553a22851bb7045c36187ae71b2803d9250eb28bdde2d5b0dadbfe1eb14a6600
 stress-games/territory warning GAME1001 ts/games/stress-games/territory/game.ts:138:44 mineOre -> mineOreDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"10","s1":"0","s2":"0","s3":"0","s4":"0","s5":"0","s6":"5","s7":"0","s8":"0","s9":"1","s10":"0","s11":"0","s12":"0","s13":"0","s14":"0","s15":"0","choice":"9"},"afterConcurrent":{"s0":"10","s1":"0","s2":"0","s3":"0","s4":"0","s5":"0","s6":"3","s7":"0","s8":"0","s9":"1","s10":"2","s11":"0","s12":"0","s13":"0","s14":"0","s15":"0","choice":"9"}}}
 stress-games/territory warning GAME1001 ts/games/stress-games/territory/game.ts:150:52 quarryStone -> quarryStoneDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"4","s1":"0","s2":"0","s3":"0","s4":"0","s5":"0","s6":"3","s7":"0","s8":"0","s9":"0","s10":"0","s11":"0","s12":"0","s13":"0","s14":"0","s15":"0","choice":"7"},"afterConcurrent":{"s0":"4","s1":"0","s2":"0","s3":"0","s4":"0","s5":"0","s6":"0","s7":"0","s8":"0","s9":"4","s10":"0","s11":"0","s12":"0","s13":"0","s14":"0","s15":"3","choice":"7"}}}
 stress-games/territory warning GAME1001 ts/games/stress-games/territory/game.ts:160:48 buyDiesel -> buyDieselDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"4","s1":"0","s2":"0","s3":"0","s4":"5","s5":"0","s6":"85","s7":"0","s8":"0","s9":"0","s10":"0","s11":"0","s12":"0","s13":"0","s14":"0","s15":"0","choice":"1"},"afterConcurrent":{"s0":"4","s1":"0","s2":"0","s3":"0","s4":"0","s5":"0","s6":"100","s7":"0","s8":"0","s9":"0","s10":"0","s11":"0","s12":"0","s13":"0","s14":"0","s15":"0","choice":"1"}}}
@@ -304,8 +304,8 @@ stress-games/territory warning GAME1003 ts/games/stress-games/territory/game.ts:
 stress-games/territory warning GAME1003 ts/games/stress-games/territory/game.ts:395:57 lineBreakdown -> lineBreakdownDependency: Precondition stability is unverified. Counterexample uses an overapproximation of seeded random draws; seed reachability is unverified
 stress-games/territory/class-1.js 77f7b77d428be6a2c48224a6fabb7eedbabd7ebe6e9ef12eedf94daeaf0a108e
 stress-games/territory/class-2.js 7f2c75bcaf116440c781b18510c6ad11757579f22b5c42543eeedf11266a298d
-stress-games/territory/class-3.js 8f53d426237b4842bcb38cde28e5a2144d63746cbe7a12e25420ddf69aff1eef
-stress-games/territory/package.bin a1f77170aed081a2a02f545c2432b84d4ff00b07d134c5480dfc40e3e48692e5
+stress-games/territory/class-3.js c5c9151a2105e9b6ca790985f5e336c59f90b61653c74179869f0f1caa203dcd
+stress-games/territory/package.bin 27dd9a38a0c292eaf670f6ef4a927887d8f61a80b28519950afc9e1925b46299
 timers warning GAME1001 ts/games/timers/game.ts:20:39 score -> scoreDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"1","s1":"995","a0":"5","a1":"60000","b0":"1","b1":"60000","choice":"1"},"afterConcurrent":{"s0":"1","s1":"996","a0":"5","a1":"60000","b0":"1","b1":"60000","choice":"1"}}}
 timers/class-1.js b0af6c9041a73662eb9d576836e98b820d0adce027a2ecc46a6c2c178237ed01
 timers/class-2.js f23b4af2d3c4731fb0432d046465460a29a89e22074e7ac84f8198e4d4d975f5

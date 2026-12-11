@@ -309,7 +309,7 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
  * The names table's lines (docs/compiler.md): per class `class INDEX NAME`, then each of its own
  * scalar fields and monotonic fields `value INDEX CODE NAME`, by the code the root's console describes it with, for a
  * param `param INDEX CODE KIND`, where KIND says where its value comes from (`setup`, `runtime` or `random`), and for
- * a value set from a labelled setup key, or a KeyedCounter's slots, `label INDEX CODE VALUE LABEL`. Before them the
+ * a value set from a labelled setup key, or the slots of a `keyed` value of fixed names, `label INDEX CODE VALUE LABEL`. Before them the
  * shared values, `shared SLOT NAME`; after each class's fields its events, `event INDEX CODE NAME`.
  */
 export function namesTable(games: readonly Game[], keys: readonly SetupKey[], shared: readonly { name: string }[] = []): string {
@@ -333,7 +333,8 @@ export function namesTable(games: readonly Game[], keys: readonly SetupKey[], sh
     game.targets.forEach((target, at) => {
       if (!own(target)) return;
       lines.push(`value ${index} ${code(target, at)} ${target.name}`);
-      if (target.kind === "keyed") labels(index, code(target, at), keys.find(key => key.name === target.key));
+      const nested = game.package?.nested?.find(item => item.name === target.name);
+      for (const [value, label] of nested?.fixed?.entries() ?? []) lines.push(`label ${index} ${code(target, at)} ${value} ${label}`);
     });
     // A name is one word of at most 64 bytes; an arm's and a tick's are the start of their source.
     game.operations.forEach((item, at) => lines.push(`event ${index} ${at + 1} ${item.name.replace(/[^!-~]+/g, "_").slice(0, 64)}`));
@@ -363,7 +364,7 @@ export function isRootClass(game: Game): boolean {
  * The first construct of a full package's class that the runtime does not run, if any. Since step 8 a game with a full root runs
  * timeline events, reactions and `atMost` guards: its root class on the partial-root runtime, its device classes in their
  * histories. Requests are partial-root only, refused with the other partial-root-only constructs by
- * `readDeviceClasses`. Its histories still cannot hold Max or KeyedCounter fields, recorded reads, LVar thresholds or
+ * `readDeviceClasses`. Its histories still cannot hold Max fields or entries of `keyed` and `indexed` values, recorded reads, LVar thresholds or
  * contributions inside an action, and a root class may not contribute at all: the root would join it into its own
  * LVar reads, but games with a full root publish environment values from histories, so devices would never see it.
  * In the default mode (`local`) the devices play in `LocalPlay`, whose carrier spreads environment Flags and GCounters
@@ -372,8 +373,8 @@ export function isRootClass(game: Game): boolean {
  */
 function fullRootConstruct(game: Game, local: boolean): { node?: ts.Node; message: string } | undefined {
   const name = game.classInfo?.name ?? "game";
-  const target = game.targets.find(item => item.kind === "max" || item.kind === "keyed");
-  if (target) return { message: `${target.kind === "max" ? "Max" : "KeyedCounter"} "${target.name}" of the game needs a partial root or remoteReconciliation "never".` };
+  const target = game.targets.find(item => item.kind === "max" || item.slots);
+  if (target) return { message: `${target.kind === "max" ? "Max" : "The entries of"} "${target.name}" of the game need${target.kind === "max" ? "s" : ""} a partial root or remoteReconciliation "never".` };
 
   if (isRootClass(game)) {
     const event = game.operations.find(item => item.contribution || item.apply.some(action => action.kind === "contribute"));

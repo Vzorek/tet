@@ -1,10 +1,11 @@
-import { definePackage, deviceClass, event, setup, all, KeyedCounter, number, defineGame } from "../authoring.js";
+import { definePackage, deviceClass, event, setup, all, keyed, number, Sum, defineGame } from "../authoring.js";
 
-// The example of docs/rules.md (step 9): two teams race for points. A player device picks up the flag, which
-// its neighbours see; a player device that scores next to a flag carrier adds a point to its team. Once its team has
-// 10 points a player device claims the win with a request; the game's rule lets the first claim to arrive win, and every
+// The example of docs/rules.md (step 9): teams race for points. A player device picks up the flag, which its
+// neighbours see; a player device that scores next to a flag carrier adds a point to its team. Once its team has 10
+// points a player device claims the win with a request; the game's rule lets the first claim to arrive win, and every
 // device reacts to the one `won`. The organizer's `award`, an event of the game, gives a team 5 points and announces it.
-const teams = { values: { red: 0, blue: 1 } } as const;
+// The setup names the teams, 2 to 8 of them.
+const teamNames = setup.names({ min: 2, max: 8 });
 
 export const game = defineGame({
   state: {
@@ -12,29 +13,30 @@ export const game = defineGame({
       open: number({ min: 0, max: 1 }, 1),            // 1 until a team has won
       awards: number({ min: 0, max: 1000 }, 0),       // awards the organizer gave
     },
-    global: { points: KeyedCounter("team", teams) },  // points per team
+    global: { teams: keyed({ points: Sum() }, teamNames) },
   },
 });
+const { teams } = game.state.global;
 
-export const won = game.timelineEvent("won", { team: event.u32(0, 1) }, { once: true });
-export const bonus = game.timelineEvent("bonus", { team: event.u32(0, 1), n: event.u32(0, 1000) });
-export const claim = game.request("claim", { team: event.u32(0, 1) });
+export const won = game.timelineEvent("won", { team: event.key(teamNames) }, { once: true });
+export const bonus = game.timelineEvent("bonus", { team: event.key(teamNames), n: event.u32(0, 1000) });
+export const claim = game.request("claim", { team: event.key(teamNames) });
 game.on(claim, [game.state.local.open.set(0), won.send({ team: claim.data.team })])
-  .precondition(all(game.state.local.open.atLeast(1), game.state.global.points.at(claim.data.team).atLeast(10)));
+  .precondition(all(game.state.local.open.atLeast(1), teams.get(claim.data.team).points.atLeast(10)));
 
 // The organizer's button on the root; it works while paused too.
-const awarded = game.input("award", { team: event.u32(0, 1) });
-game.on(awarded, [game.state.local.awards.add(1), game.state.global.points.add(awarded.team, 5),
+const awarded = game.input("award", { team: event.key(teamNames) });
+game.on(awarded, [game.state.local.awards.add(1), teams.get(awarded.team).points.add(5),
     bonus.send({ team: awarded.team, n: game.state.local.awards })])
   .precondition(game.state.local.awards.atMost(999));
 
 export const player = deviceClass({
   name: "player",
-  params: { team: setup.number({ min: 0, max: 1 }, teams) },
+  params: { team: setup.key(teamNames) },
   state: {
     local: {
       finished: number({ min: 0, max: 1 }, 0),
-      winner: number({ min: 0, max: 1 }, 0),
+      winner: number({ min: 0, max: 7 }, 0),
       bonuses: number({ min: 0, max: 1000 }, 0),      // bonus timeline events applied
       last: number({ min: 0, max: 1000 }, 0),         // the awards before the last bonus applied
     },
@@ -42,10 +44,10 @@ export const player = deviceClass({
   },
 });
 player.on("pick", player.state.neighborhood.carrying.set(1));
-player.on("score", game.state.global.points.add(player.params.team, 1))
+player.on("score", teams.get(player.params.team).points.add(1))
   .precondition(all(player.far.sum(player.state.neighborhood.carrying).atLeast(1), player.state.local.finished.atMost(0)));
 player.on("claim", claim.send({ team: player.params.team }))
-  .precondition(game.state.global.points.at(player.params.team).atLeast(10));
+  .precondition(teams.get(player.params.team).points.atLeast(10));
 player.on(won, [player.state.local.finished.set(1), player.state.local.winner.set(won.data.team)]);
 player.on(bonus, [player.state.local.bonuses.add(1), player.state.local.last.set(bonus.data.n)])
   .precondition(player.state.local.bonuses.atMost(999));

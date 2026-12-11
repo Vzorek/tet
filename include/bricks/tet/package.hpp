@@ -82,7 +82,8 @@ struct PackageIndex {
         bool operator==(const Range&) const = default;
     };
 
-    enum class KeyKind : std::uint8_t { Number = 0, Flag = 1 };
+    /// `Names`: a list of names the setup gives, as many as its range allows (`Setup::names`).
+    enum class KeyKind : std::uint8_t { Number = 0, Flag = 1, Names = 2 };
 
     /**
      * @brief Where a key's value comes from (docs/storage.md): the device's or card's setup row, the
@@ -112,6 +113,7 @@ struct PackageIndex {
         std::uint32_t max;
         std::vector<Label> labels;
         KeySource source = KeySource::Row;
+        std::uint32_t names = 0; ///< Of a key that picks one of a list of names, the list's key; 0 for none.
 
         bool operator==(const Key&) const = default;
     };
@@ -421,13 +423,19 @@ inline void read_keys(RangedReader& in, PackageIndex& out) {
         key.min = static_cast<std::uint32_t>(in.get(4));
         key.max = static_cast<std::uint32_t>(in.get(4));
         const auto flag = (kind & 1) != 0;
-        const auto source = kind >> 1;
+        const auto source = (kind >> 1) & 3;
+        const auto names = (kind & 8) != 0;
+        const auto picks = (kind & 16) != 0;
+
+        if (picks)
+            key.names = static_cast<std::uint32_t>(in.get(4));
 
         if (source > static_cast<std::uint8_t>(PackageIndex::KeySource::Identifier) || key.min > key.max ||
-            (flag && key.max > 1))
+            (flag && key.max > 1) || kind >= 32 || (names && (flag || picks || source != 1 || key.min == 0)) ||
+            (picks && (flag || key.names == 0)))
             throw std::runtime_error("invalid package setup key");
 
-        key.kind = flag ? PackageIndex::KeyKind::Flag : PackageIndex::KeyKind::Number;
+        key.kind = flag ? PackageIndex::KeyKind::Flag : names ? PackageIndex::KeyKind::Names : PackageIndex::KeyKind::Number;
         key.source = static_cast<PackageIndex::KeySource>(source);
 
         const auto label_count = in.get(1);

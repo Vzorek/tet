@@ -85,10 +85,35 @@ In the group `global` of `defineGame`. Any device changes them. Test and change 
 | `Min({ min, max }, <initial = max>)` | the smallest given | `.min(<n>)` | full |
 | `Bounded({ min, max }, <initial = min>)` | stops at its bounds | `.add(<n>)`, `.subtract(<n>)` | full |
 | `Latest({ min, max }, <initial = min>)` | the last one set | `.set(<n>)` | full |
-| `KeyedCounter("<name>")` | a counter for each value of the `setup` param of that name, at most 16 | `.add(<key>, <n>)` | partial |
+| `keyed(<fields>, <names>)` | the fields once for each name | see [entries](#entries) | any |
+| `indexed(<fields>, { count })` | the fields `count` times | see [entries](#entries) | any |
 
 - **With a full root**: the root keeps them in order. A device that changes one shows the result at once. One that cannot hear the root shows the last result plus the changes it has heard of since. They are numbers, from 0 to 2147483647.
 - **With a partial root**: they only grow, and devices learn of a change as it spreads. So it is with `remoteReconciliation: "always"`.
+
+### Entries
+
+```ts
+const teamNames = setup.names({ min: 2, max: 8 });
+
+export const game = defineGame({ state: { global: {
+  teams: keyed({ points: Sum() }, teamNames),
+  bases: indexed({ taken: Flag() }, { count: 4 }),
+} } });
+
+const player = deviceClass({ name: "player", params: { team: setup.key(teamNames) } });
+player.on("score", game.state.global.teams.get(player.params.team).points.add(1));
+player.on("take", game.state.global.bases.get(2).taken.raise());
+```
+
+- **Fields**: values of the game of the types above. With a partial root, each starts empty: `Max` takes only its range.
+- **Names**: a list, as `["red", "blue"] as const`, or `setup.names({ min, max })`, which the setup gives. At most 16.
+- **Count**: a number, or `setup.number({ min, max })`. At most 16.
+- **`.get(<key>)`**: an entry. `<key>` is one of the names, as `teamNames[1]`, an index, a `setup.key(<names>)` param, or on the root a value of a request or input declared `event.key(<names>)`. With fixed names, also `teams.red`.
+- The build refuses a name or index that a setup may not have: `teamNames[5]` when a setup may give only 2 names.
+- Not set whole. Only in the game's `global`.
+
+NOTE: the names of `setup.names` are the setup's. The setup gives `min` to `max` different names of 1 to 32 bytes, and every `setup.key` value is one of them.
 
 The rest of this page, up to the changes by the organizer, is about a full root.
 

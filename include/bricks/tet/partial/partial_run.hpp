@@ -48,7 +48,7 @@ inline std::vector<LvarTable::Slot> lvar_slots(const bayou::SessionGame& game) {
             continue;
 
         for (std::uint32_t slot = 0; slot < lvar.slots; ++slot)
-            out.push_back({.code = lvar.field.code, .key = lvar.first + slot, .kind = lvar.kind, .max = lvar.max});
+            out.push_back({.code = lvar.field.code, .key = slot, .kind = lvar.kind, .max = lvar.max});
     }
 
     return out;
@@ -828,7 +828,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
             // A Flag's or Max's entry names no owner and stays within its range.
             const auto& kind = table.slot(*slot);
-            const auto counter = kind.kind == bayou::LvarKind::Counter || kind.kind == bayou::LvarKind::Keyed;
+            const auto counter = kind.kind == bayou::LvarKind::Counter;
             const auto max = kind.kind == bayou::LvarKind::Flag ? 1u : kind.max;
             m_carrier->contribute({.owner = counter ? environment_id : 0,
                                    .slot = *slot,

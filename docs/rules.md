@@ -38,6 +38,7 @@ Only `name` is needed, unlike any other in the game, and not `game`.
 Numbers that rules read and do not change: `player.params.team`.
 
 - **`setup.number([range], [{ values }])`**, **`setup.Flag()`**: given to each device before the run. `values` names them for the organizer.
+- **`setup.key(<names>)`**: one of a list of names, as `["red", "blue"] as const` or a `setup.names({ min, max })`, which the setup gives for the whole game. It picks an [entry](state.md#entries).
 - **`setup.random.u32(<min>, <max>)`**: drawn for each device as the run starts.
 - **`setup.number(range, setup.fromIdentifier(<name>, { values }))`**: from the device's identifier, or a card's colour.
 - **`runtime.number(range, <value>)`**, **`runtime.Flag(<value>)`**: the organizer can change it during the run.
@@ -58,7 +59,7 @@ What the game consists of: `export default definePackage(...)`. Other settings: 
 ### `<class>.on(<event>, <action>)`
 
 - **`"name"`**: a [device adapter](screens.md) says it happened.
-- **`<class>.input("name", { ... })`**: the same, with values: `event.u32(<min>, <max>)`, `event.device()`, `event.list(<length>, <element>)`.
+- **`<class>.input("name", { ... })`**: the same, with values: `event.u32(<min>, <max>)`, `event.key(<names>)`, `event.device()`, `event.list(<length>, <element>)`.
 - **`<class>.timer("name")`**: a timer ran out.
 - **a timeline event or a request**: see [the game](#the-game).
 

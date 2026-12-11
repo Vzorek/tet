@@ -27,7 +27,10 @@ export interface Call {
  * class's `id` (`self.id`, or the neighbor's in an encounter meeting that class, by the class's own name).
  */
 export type Ref =
-  | { readonly kind: "field"; readonly cls: object; readonly section: "params" | "state" | "physical"; readonly name: string }
+  | { readonly kind: "field"; readonly cls: object; readonly section: "params" | "state" | "physical"; readonly name: string;
+      /** A field of an entry of a `keyed` or `indexed` value of the game: the key `get` was given, or the name it was read by. */
+      readonly entry?: { readonly key: unknown } }
+  | { readonly kind: "name"; readonly names: object; readonly index: number }
   | { readonly kind: "classId"; readonly cls: object }
   | { readonly kind: "capture"; readonly binding: object; readonly name: string; readonly data?: boolean }
   | { readonly kind: "neighborValue"; readonly binding: object; readonly name: string }
@@ -76,14 +79,13 @@ const deviceMethods: Methods = {
   set: "DeviceField.set", clear: "DeviceField.clear", is: "DeviceField.is", isNot: "DeviceField.isNot",
   present: "DeviceField.present", absent: "DeviceField.absent",
 };
-const threshold: Methods = { atLeast: "LvarThreshold.atLeast" };
 /** A value of the game's methods by its codec's kind (docs/state.md). */
 const sharedMethods: Record<string, Methods> = {
   Flag: { raise: "SharedValue.raise" }, Sum: { add: "SharedValue.add" }, Bounded: { add: "SharedValue.add", subtract: "SharedValue.subtract" },
   Max: { max: "SharedValue.max" }, Min: { min: "SharedValue.min" }, Latest: { set: "SharedValue.set" },
 };
 /** The types of state, as docs/state.md names them. */
-export const stateTypes = ["number", "device", "ring", "stack", "array", ...Object.keys(sharedMethods), "KeyedCounter"];
+export const stateTypes = ["number", "device", "ring", "stack", "array", ...Object.keys(sharedMethods), "keyed", "indexed"];
 const sharedReads: Methods = { atLeast: "SharedValue.atLeast", atMost: "SharedValue.atMost" };
 const elementMethods: Methods = {
   atLeast: "ReadableU32Field.atLeast", atMost: "ReadableU32Field.atMost", is: "ElementValue.is", isNot: "ElementValue.isNot",
@@ -218,8 +220,9 @@ export function createAuthoring(): Authoring {
    * methods, which its type may lack: a definition that casts a handle to another field type calls them, and the
    * analyzer refuses what they record, as it refuses that call's kind on the field.
    */
-  function field(cls: object, section: "params" | "state" | "physical", name: string, codec: unknown, scope?: string): object {
-    const ref: Ref = { kind: "field", cls, section, name };
+  function field(cls: object, section: "params" | "state" | "physical", name: string, codec: unknown, scope?: string,
+    entry?: { key: unknown }): object {
+    const ref: Ref = { kind: "field", cls, section, name, ...entry ? { entry } : {} };
     const factory = kindOf(codec)?.replace(/^state\./, "") ?? "";
     // A neighborhood field of the class an encounter meets is the neighbor's, heard at a time (device-class.ts).
     const heard: Methods = section === "state" && scope === "neighborhood" ? { heardWithin: "Stale.heardWithin" } : {};
@@ -227,11 +230,7 @@ export function createAuthoring(): Authoring {
     if (section !== "state") return own(ref, section === "params" && ["setup.Flag", "runtime.Flag"].includes(kindOf(codec) ?? "") ? {} : u32Reads);
     if (kindOf(cls) === "defineGame" && scope === "global") {
       if (factory in sharedMethods) return handle(ref, { ...sharedReads, ...sharedMethods[factory] });
-      if (factory === "KeyedCounter") {
-        const target = own(ref, { add: "KeyedCounterField.add" });
-        return Object.defineProperty(target, "at", { value: (...args: unknown[]) =>
-          record("KeyedCounterField.at", args, target, threshold) });
-      }
+      if (factory === "keyed" || factory === "indexed") return nested(cls, name, codec);
     }
     switch (factory) {
       case "device": return own(ref, deviceMethods);
@@ -250,6 +249,29 @@ export function createAuthoring(): Authoring {
       }
       default: return own(ref, { ...u32Reads, ...u32Writes });
     }
+  }
+
+  /**
+   * A `keyed` or `indexed` value of the game: `get(key)` gives an entry, whose fields are handles named
+   * `<value>.<field>` with the key; a `keyed` one of fixed names also has an entry under each name.
+   */
+  function nested(cls: object, name: string, codec: unknown): object {
+    const [fields, keys] = callOf(codec)!.args;
+    const entry = (key: unknown) => Object.fromEntries(Object.entries(codecs(fields))
+      .map(([item, inner]) => [item, field(cls, "state", `${name}.${item}`, inner, "global", { key })]));
+    const out: Record<string, unknown> = {};
+    if (Array.isArray(keys)) for (const key of keys) if (typeof key === "string" && key !== "get") out[key] = entry(key);
+    Object.defineProperty(out, "get", { value: (key: unknown) => entry(key), enumerable: false });
+    return out;
+  }
+
+  /** `setup.names(...)`: a list of names the setup gives; `names[i]` stands for the name at `i`. */
+  function names(...args: unknown[]): object {
+    const list = record("setup.names", args);
+    return new Proxy(list, {
+      get: (target, key, receiver) => typeof key === "string" && /^(0|[1-9][0-9]*)$/.test(key)
+        ? handle({ kind: "name", names: list, index: Number(key) }) : Reflect.get(target, key, receiver),
+    });
   }
 
   /** The codecs a plain object names, or none. */
@@ -432,9 +454,10 @@ export function createAuthoring(): Authoring {
     invariant: plainCall("invariant"), total: aggregate("total"), highest: aggregate("highest"), lowest: aggregate("lowest"),
     count: aggregate("count"), exactlyOne: plainCall("exactlyOne"), conserved: plainCall("conserved"),
     random: { ...codec("random", ["u32", "list"]), capture: capturing("random.capture") },
-    event: codec("event", ["u32", "device", "list"]),
+    event: codec("event", ["u32", "device", "list", "key"]),
     setup: {
       number: plainCall("setup.number"), Flag: plainCall("setup.Flag"), fromIdentifier: plainCall("setup.fromIdentifier"),
+      names, key: plainCall("setup.key"),
       random: codec("setup.random", ["u32"]),
     },
     literal: { number: literalNumber },

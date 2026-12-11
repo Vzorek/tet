@@ -145,12 +145,12 @@ function placed(layout: Layout, index: number): readonly [number, number] {
 }
 
 /** The C++ `LvarKind` codes of `api.target` in ABI 2. */
-const lvarKinds = { flag: 0, max: 1, counter: 2, keyed: 3 } as const;
+const lvarKinds = { flag: 0, max: 1, counter: 2 } as const;
 
 /**
  * Which monotonic fields (targets, by index) this class keeps its own component words for: those it contributes to,
  * and its local Flag and Sum fields, which have one writer and are their own only component. Each takes one
- * state word after the scalar fields, a KeyedCounter one per slot (docs/radio.md).
+ * state word after the scalar fields, one a slot for the entries of a `keyed` or `indexed` value (docs/radio.md).
  */
 export function ownComponents(game: GameModel): number[] {
   const contributed = new Set([...ruleActions(game).filter(item => item.kind === "contribute").map(item => item.code),
@@ -183,9 +183,9 @@ function ruleActions(game: GameModel): Action[] {
     .flatMap(item => item.apply);
 }
 
-/** Slots of a target: a KeyedCounter's key values, else one. */
+/** Slots of a target: one an entry of a `keyed` or `indexed` value, else one. */
 export function targetSlots(target: Target): number {
-  return target.kind === "keyed" ? target.max! - target.min! + 1 : 1;
+  return target.slots ?? 1;
 }
 
 /**
@@ -219,11 +219,10 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
   const own = new Set(ownList);
   for (const [index, target] of game.targets.entries()) {
     const at = ownList.indexOf(index);
-    // A component's width is one slot's; a KeyedCounter takes one a slot.
+    // A component's width is one slot's; an entry of a `keyed` or `indexed` value takes one a slot.
     const place = at < 0 ? [0, 0] as const
       : [targetWidth(target), placed(layout, game.fields.length + containers.length + at)[1]] as const;
-    lines.push(`  api.target(${JSON.stringify(definition(game, target, index, place))}, ${lvarKinds[target.kind]}, ${
-      target.kind === "keyed" ? target.min : 0}, ${targetSlots(target)}, ${own.has(index)});`);
+    lines.push(`  api.target(${JSON.stringify(definition(game, target, index, place))}, ${lvarKinds[target.kind]}, ${targetSlots(target)}, ${own.has(index)});`);
   }
   // The package's shared values, by slot; a guest has none.
   for (const { kind, value, min, max } of game.guest ? [] : game.package?.shared ?? []) {
@@ -369,6 +368,11 @@ const observations = {
   neighborhoodCount: 9,
 } as const;
 
+/** The shared value a guard or action is on: an entry the run picks adds its index to the first entry's. */
+function sharedSlot(item: Predicate | Action): string {
+  return item.slot ? `${item.code - 1} + ${operand(item.slot)}` : `${item.code - 1}`;
+}
+
 function slotOperand(slot: Operand | undefined): string {
   return slot ? operand(slot) : "0";
 }
@@ -388,7 +392,7 @@ function partialGuard(predicate: Predicate, game: GameModel, mode = 0): string {
     case "lvar": return `n.lvar(${predicate.code - 1}, ${slotOperand(predicate.slot)}) >= ${operand(predicate)}`;
     // Not that it fails: in replay it reads NaN, and a guard that held still does.
     // With the bound, one that a precondition makes: the root checks it again.
-    case "shared": return `!(n.read(${predicate.code - 1}, ${predicate.test === "atMost" ? 7 : 5}${predicate.condition ? `, ${operand(predicate)}` : ""}) ${predicate.test === "atMost" ? ">" : "<"} ${operand(predicate)})`;
+    case "shared": return `!(n.read(${sharedSlot(predicate)}, ${predicate.test === "atMost" ? 7 : 5}${predicate.condition ? `, ${operand(predicate)}` : ""}) ${predicate.test === "atMost" ? ">" : "<"} ${operand(predicate)})`;
     case "target": throw Error("a ledger threshold has no partial-root runtime form");
     // A read past the container's size makes the native side refuse the guard, whatever the comparison gives.
     case "container": return predicate.test === "has" ? `n.read(${predicate.code - 1}, 3, ${operand(predicate)})`
@@ -403,7 +407,7 @@ function partialStatement(action: Action, game: GameModel, mode = 0): string {
   switch (action.kind) {
     case "contribute": return `n.contribute(${action.code - 1}, ${slotOperand(action.slot)}, ${operand(action)});`;
     // set(slot, amount, op): add (4), subtract (5).
-    case "share": return `n.set(${action.code - 1}, ${operand(action)}, ${action.subtract ? 5 : 4});`;
+    case "share": return `n.set(${sharedSlot(action)}, ${operand(action)}, ${action.subtract ? 5 : 4});`;
     case "send": return `n.request(${action.code}, ${data()});`;
     case "push": return `n.pushTimelineEvent(${action.code}, ${data()});`;
     // set(container, value, op, at): append (0), pop (1), clear (2), set element `at` (3).
@@ -567,7 +571,7 @@ const scopeCodes = { local: 1, neighborhood: 2, global: 3, environment: 4 } as c
 // the state (a full root's ledger, another class's component) has width 0.
 function definition(game: GameModel, field: Field | Target, index: number, place: readonly [number, number]): number[] {
   const init = field.initializer ?? { kind: "literal", value: "value" in field ? field.value : 0 };
-  // A Max LVar has a declared range; a KeyedCounter's min and max are its key's, its slots, not its values.
+  // A Max LVar has a declared range.
   const ranged = !("kind" in field) || field.kind === "max";
   const min = ranged ? field.min ?? 0 : 0;
   const max = ranged ? field.max ?? 0xffff_ffff : field.kind === "flag" ? 1 : 0xffff_ffff;

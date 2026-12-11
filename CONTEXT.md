@@ -182,12 +182,17 @@ only grow, so the changes never conflict
 ([values of the game](docs/state.md#values-of-the-game)).
 _Avoid_: shared value, shared state, environmental state, global variable
 
+**Entry**:
+One set of fields of a `keyed` or `indexed` _value of the game_: one per name, as a team's
+points, or per index ([entries](docs/state.md#entries)).
+_Avoid_: slot, key value, KeyedCounter
+
 **Conflict**:
 An event whose tests of the _values of the game_ turn out not to have held, once the _root_ knows
 everything that happened before. Its merge takes its place, or the _organizer_ decides.
 
 **Setup**:
-A _game_, its game-wide values and its rows. A row matches _devices_ by MAC or
+A _game_, its game-wide values, its lists of names and its rows. A row matches _devices_ by MAC or
 persistent name, or cards by UID, colour or marking, and gives them setup values and,
 optionally for a _device_, a _device class_; a _device_ whose row names none plays the
 class it declares when it joins a _run_.

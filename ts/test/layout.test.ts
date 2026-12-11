@@ -19,7 +19,7 @@ const authoring = join(here, "../../games/authoring.d.ts");
 
 /** A partial-root game of a dock and a player around `body`, which may use every authoring name. */
 function game(body: string, root = "partial"): string {
-  return `import { definePackage, defineGame, deviceClass, event, all, sequence, transaction, self, guards, Flag, KeyedCounter, device, number } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
+  return `import { definePackage, defineGame, deviceClass, event, all, sequence, transaction, self, guards, Flag, device, number } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
 export const dock = deviceClass({ name: "dock", state: {
   local: { stock: number({ min: 0, max: 100_000 }, 100) },
   neighborhood: {
@@ -155,21 +155,20 @@ test("the runtime build refuses a class over the 256 B budget, and prints each c
       compilerOptions: { strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true },
       include: ["game.ts"],
     }));
-    // A param u8, 30 ids and a u8 take 182 B; each KeyedCounter of 16 slots the player contributes to adds its own 64 B.
+    // A param u8, 30 ids and a u8 take 182 B; each Sum of 16 entries the player contributes to adds its own 64 B.
     const build = async (counters: number) => {
       const fields = Array.from({ length: 30 }, (_, i) => `d${String(i).padStart(2, "0")}: device()`);
-      const keyed = Array.from({ length: counters }, (_, i) => `k${i}: KeyedCounter("team", teams)`);
+      const keyed = Array.from({ length: counters }, (_, i) => `k${i}: indexed({ n: Sum() }, { count: 16 })`);
       await writeFile(join(temp, "game.ts"), `
-        import { definePackage, defineGame, deviceClass, sequence, setup, Flag, KeyedCounter, device, number } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
-        const teams = { values: { ${Array.from({ length: 16 }, (_, i) => `t${i}: ${i}`).join(", ")} } } as const;
+        import { definePackage, defineGame, deviceClass, sequence, setup, Flag, Sum, indexed, device, number } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
         export const game = defineGame({ state: { global: { ${keyed.join(", ")} } } });
         export const player = deviceClass({
           name: "player",
-          params: { team: setup.number({ min: 0, max: 15 }, teams) },
+          params: { team: setup.number({ min: 0, max: 15 }) },
           state: { local: { n: number({ min: 0, max: 9 }, 0), ${fields.join(", ")} } },
         });
         player.on("tap",
-          sequence(player.state.local.n.add(1), ${Array.from({ length: counters }, (_, i) => `game.state.global.k${i}.add(0, 1)`).join(", ")}))
+          sequence(player.state.local.n.add(1), ${Array.from({ length: counters }, (_, i) => `game.state.global.k${i}.get(0).n.add(1)`).join(", ")}))
           .precondition(player.state.local.n.atMost(8));
         export default definePackage({ root: "partial", classes: [player] });
       `);
@@ -179,7 +178,7 @@ test("the runtime build refuses a class over the 256 B budget, and prints each c
     const fits = await build(1);
     assert.ok(fits.result.files.length > 0, fits.report);
     assert.match(fits.result.layouts!, /class player: 246 of 256 B\n {4}0  1 B team\n {4}1  6 B d00\n/);
-    assert.match(fits.result.layouts!, /\n {2}181  1 B n\n {2}182 64 B k0 \(component\)/);
+    assert.match(fits.result.layouts!, /\n {2}181  1 B n\n {2}182 64 B k0.n \(component\)/);
     const over = await build(2);
     assert.deepEqual(over.result.files, []);
     assert.match(over.report, /error GAME1005: Class player's state takes 310 B; a device holds at most 256 B/);
@@ -199,7 +198,7 @@ test("the verifier takes a u8 field over its range", async () => {
     }));
     const build = async (guard: number) => {
       await writeFile(join(temp, "game.ts"), `
-        import { definePackage, defineGame, deviceClass, Flag, KeyedCounter, device, number } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
+        import { definePackage, defineGame, deviceClass, Flag, device, number } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
         export const player = deviceClass({ name: "player", state: { local: { n: number({ min: 0, max: 255 }, 0) } } });
         player.on("tap", player.state.local.n.add(1)).precondition(player.state.local.n.atMost(${guard}));
         export default definePackage({ root: "partial", classes: [player] });

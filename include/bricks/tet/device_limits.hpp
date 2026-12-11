@@ -23,8 +23,8 @@ inline constexpr std::size_t payload_bytes = 96;
 /// Capture definitions of one class over all its events. The routing game's truck, whose visit is 23 `onEnter` arms each
 /// binding its router and reading its values, needs 63 (ts/games/routing-game/README.md).
 inline constexpr std::size_t captures = 64;
-/// Slots of one KeyedCounter LVar: the values of its setup key.
-inline constexpr std::size_t keyed_slots = 16;
+/// Entries of one `keyed` or `indexed` value of the game.
+inline constexpr std::size_t entries = 16;
 /// A class's state in bytes, its values at their widths (docs/errors.md): its scalar fields, hidden
 /// ones included, then its own LVar components or a game with a full root's timeline number.
 inline constexpr std::size_t state_bytes = 256;

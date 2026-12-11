@@ -1,10 +1,11 @@
 # Flag race
 
 The example game of [games with a partial root](../../../docs/rules.md), a
-partial-root package (execution ABI 2). Two teams, set per device by the setup's `team` key. A
+partial-root package (execution ABI 2). Two to eight teams, named by the setup's `teamNames`
+and picked per device by its `team` key. A
 `player` picks up the flag (`carrying`, a neighborhood field its neighbours see); a score
-made next to a carrier adds a point to its team in `points`, a KeyedCounter LVar. Once its
-team has 10 points a player's `claim` sends the request `claim`; the root's `referee`
+made next to a carrier adds a point to its team's entry of `teams`, a `keyed` value of the game. Once its
+team has 10 points a player's `claim` sends the request `claim`; the root
 applies the first one to arrive while the race is `open`, closes it and pushes a timeline event `won`
 (`once`, proven by `open`), and every player's reaction records the winner. The organizer's
 `award` button is a root event: it gives a team 5 points and pushes a timeline event `bonus` with its

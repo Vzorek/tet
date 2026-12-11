@@ -228,6 +228,7 @@ struct Field {
     std::chrono::milliseconds now{0};
     std::size_t count;
     std::size_t reds;
+    std::size_t teams;
     std::uint64_t setup = 0;
     std::mt19937_64 random{measurement_seed ? *measurement_seed * 1000 + 17 : 42};
     std::optional<std::size_t> excluded; ///< A device the every-device checks skip.
@@ -241,8 +242,10 @@ struct Field {
     /// others'. 0 elsewhere.
     std::vector<std::chrono::milliseconds> boot;
 
-    /// Every device but those in `blank` holds the package.
-    Field(std::size_t red, std::size_t blue, std::vector<std::size_t> blank = {}) : count(1 + red + blue), reds(red) {
+    /// Every device but those in `blank` holds the package. With more than two `teams`, player device i plays team
+    /// (i - 1) % teams.
+    Field(std::size_t red, std::size_t blue, std::vector<std::size_t> blank = {}, std::size_t teams = 2)
+        : count(1 + red + blue), reds(red), teams(teams) {
         const auto type = sim.add_device_class(
             [index = std::size_t{0}]() mutable { return State{.resident = std::make_unique<Resident>(index++)}; },
             schwi::on<Act>([](schwi::Context& ctx, State& state, const Act& act) {
@@ -280,7 +283,16 @@ struct Field {
         const auto key =
             std::find_if(index.keys.begin(), index.keys.end(), [](const auto& k) { return k.name == "team"; });
         require(key != index.keys.end(), "flag-race has a team key");
+        const auto names =
+            std::find_if(index.keys.begin(), index.keys.end(), [](const auto& k) { return k.name == "teamNames"; });
+        require(names != index.keys.end() && names->kind == tet::PackageIndex::KeyKind::Names &&
+                    teams >= names->min && teams <= names->max,
+                "flag-race takes its team names from the setup");
         tet::Setup plan{.name = "race", .revision = 1, .game = index.name};
+        auto& list = plan.names.emplace_back(tet::Setup::Names{.key = names->key});
+
+        for (std::size_t i = 0; i < teams; ++i)
+            list.names.push_back(teams == 2 ? (i == Red ? "red" : "blue") : "team " + std::to_string(i + 1));
 
         for (std::size_t i = 1; i < count; ++i)
             plan.rows.push_back(
@@ -300,6 +312,9 @@ struct Field {
     }
 
     std::uint32_t team(std::size_t i) const {
+        if (teams > 2)
+            return static_cast<std::uint32_t>((i - 1) % teams);
+
         return i <= reds ? Red : Blue;
     }
 
@@ -587,6 +602,21 @@ void one_winner_and_catching_up() {
  * Every resident claims twice and the root restarts 20 ms later, before it acknowledges what it has journaled:
  * residents retry, and the restarted root applies each request once, acknowledging the ones it had already applied.
  */
+/// The same package with eight teams the setup names: each team's points are its own, on every device.
+void eight_teams() {
+    Field field(8, 0, {}, 8);
+    field.create();
+    field.start();
+    field.pick_and_score(3);
+
+    for (std::uint8_t team = 0; team < 8; ++team) {
+        require(field.settle([&] { return field.every_device_reads(team, 3); }).has_value(),
+                "each team's 3 points reach every device");
+    }
+
+    require(field.lvar(root, 0) == 3 && field.lvar(root, 7) == 3, "and no team has another's");
+}
+
 void root_restart_applies_retries_once() {
     Field field(3, 3);
     field.create();
@@ -1401,6 +1431,7 @@ int main(int argc, char** argv) {
 
     if (mode == "scenarios") {
         one_winner_and_catching_up();
+        eight_teams();
         root_restart_applies_retries_once();
         lvars_along_a_line();
         pause_keeps_earlier_events();

@@ -493,10 +493,11 @@ function names(device) {
   const named = table_?.get(device.class);
   const out = described.fields.map((f, i) => ({ name: named?.names.get(f.code) ?? t('fieldN', { n: i }), labels: named?.labels.get(f.code) }));
   for (const c of described.components) {
-    // A KeyedCounter's slot (LvarKind 3) is a value of its setup key, which the key's labels name.
-    const slot = named?.labels.get(c.code)?.get(String(c.slot)) ?? String(c.slot);
+    // A slot is an entry of a `keyed` or `indexed` value of the game, which labels name if its names are fixed.
+    const entries = named?.labels.get(c.code);
+    const slot = entries?.get(String(c.slot)) ?? String(c.slot);
     const name = named?.names.get(c.code);
-    out.push({ name: name ? (c.kind === 3 ? `${name}[${slot}]` : name) : `lvar ${c.code}${c.slot ? ':' + c.slot : ''}` });
+    out.push({ name: name ? (entries || c.slot ? `${name}[${slot}]` : name) : `lvar ${c.code}${c.slot ? ':' + c.slot : ''}` });
   }
   return out;
 }

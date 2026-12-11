@@ -139,6 +139,14 @@ int main(int argc, char** argv) {
 
     assert(execute("", "op=save-setup&revision=0&id=&name=A&game=demo&assignments=&info=duty").status == 400);
 
+    // A list of names for setup.names: `key=Name,Name`.
+    auto teams = execute("", "op=save-setup&revision=0&id=&name=A&game=demo&assignments=&info=duty%3D2+teamNames%3DFoxes%2COwls");
+    assert(teams.changed);
+    auto teams_setup = decode(execute(teams.snapshot, "op=export-setup&revision=1&id=setup-1"));
+    assert(teams_setup.info == std::vector{bricks::tet::Setup::Value{key("duty"), 2}});
+    assert(teams_setup.names == std::vector{bricks::tet::Setup::Names{.key = key("teamNames"), .names = {"Foxes", "Owls"}}});
+    assert(execute("", "op=save-setup&revision=0&id=&name=A&game=demo&assignments=&info=teamNames%3DFoxes%2C").status == 400);
+
     // The previous formats still load: BADMIN04's setups have no card rows, and neither BADMIN04's nor BADMIN05's
     // have game values.
     std::ifstream v4_file(argv[3]);

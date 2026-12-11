@@ -138,11 +138,15 @@ function keyTable(keys: readonly SetupKey[]): Uint8Array {
   for (const key of keys) {
     out.integer(key.key, 4, "setup key");
     out.string(key.name, 1, "setup key name");
-    // b0 a flag, b1-b2 where the value comes from: 0 the row, 1 the game-wide values, 2 the identifier the row matched.
+    // b0 a flag, b1-b2 where the value comes from: 0 the row, 1 the game-wide values, 2 the identifier the row matched;
+    // b3 a list of names, whose range is how many; b4 one of a list of names, whose key follows the range.
     const source = key.source === "game" ? 1 : key.source === "identifier" ? 2 : 0;
-    out.integer((key.kind === "flag" ? 1 : 0) | source << 1, 1, "setup key kind");
+    const list = key.names === undefined ? undefined : keys.find(item => item.name === key.names);
+    if (key.names !== undefined && !list) throw Error(`setup key ${key.name} picks from no list of names`);
+    out.integer((key.kind === "flag" ? 1 : 0) | source << 1 | (key.kind === "names" ? 8 : 0) | (list ? 16 : 0), 1, "setup key kind");
     out.integer(key.min, 4, "setup key minimum");
     out.integer(key.max, 4, "setup key maximum");
+    if (list) out.integer(list.key, 4, "setup key names");
     out.integer(key.labels.length, 1, "label count");
     for (const label of key.labels) {
       out.string(label.label, 1, "setup label");
