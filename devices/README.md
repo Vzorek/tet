@@ -17,6 +17,9 @@ way: [devices](../docs/devices.md).
 Planned (not built): `linux` (a Raspberry Pi Zero or other Linux host as a full
 root).
 
+`idf.py build` makes images for the bench, with little radio power. Images for games also take ,
+which has full power.
+
 ## semaphore
 
 ```sh

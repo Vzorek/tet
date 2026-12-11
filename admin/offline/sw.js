@@ -2,7 +2,7 @@
 // built or not at all, and is taken as the page is next opened: none that is open has any of it.
 const files = {
 @FILES@};
-const mine = 'tet-admin ' + registration.scope + ' ', name = mine + '@VERSION@';
+const mine = '@NAME@ ' + registration.scope + ' ', name = mine + '@VERSION@';
 const integrity = hash => 'sha256-' + btoa(String.fromCharCode(...hash.match(/../g).map(byte => parseInt(byte, 16))));
 /// Some hosts lead index.html elsewhere.
 const at = file => file === 'index.html' ? './' : file;

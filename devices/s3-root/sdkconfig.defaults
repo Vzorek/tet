@@ -14,6 +14,5 @@ CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_USE_MALLOC=y
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=n
-# BENCH ONLY, remove for the field: low radio power from boot (the minimum here is 10 dBm),
-# because the bench hub cannot power several boards. main.cpp lowers it further (radio_power).
+# For the bench: low radio power from boot. A build for real games has ../common/field.defaults too (../common/radio_power.hpp).
 CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=10

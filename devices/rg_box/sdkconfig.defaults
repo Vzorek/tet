@@ -9,8 +9,7 @@ CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=4
 CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=8
 CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=8
-# BENCH ONLY, remove for the field: low radio power from boot (the minimum here is 10 dBm),
-# because the bench hub cannot power several boards. main.cpp lowers it further (radio_power).
+# For the bench: low radio power from boot. A build for real games has ../common/field.defaults too (../common/radio_power.hpp).
 CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=10
 
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y

@@ -14,6 +14,7 @@
 #include "bricks/tet/words.hpp"
 #include "../../common/blink_leds.hpp"
 #include "../../common/corrections_console.hpp"
+#include "../../common/radio_power.hpp"
 
 #include "driver/uart.h"
 #include "driver/uart_vfs.h"
@@ -76,10 +77,6 @@ constexpr uart_port_t console_uart = UART_NUM_0;
 using Leds = bricks::tet::BlinkLeds<1>;
 constexpr gpio_num_t leds_pin = GPIO_NUM_48;
 constexpr std::uint8_t radio_channel = 6;
-/// BENCH ONLY, remove for the field: the lowest power allowed (8 × 0.25 dBm = 2 dBm), because the bench hub cannot
-/// power several boards transmitting at full power. Goes together with CONFIG_ESP_PHY_MAX_WIFI_TX_POWER in
-/// sdkconfig.defaults.
-constexpr std::int8_t radio_power = 8;
 constexpr std::size_t max_queued_packets = 32;
 /// Radio, console and `Node::tick` each pass; the renderer runs only when `Node` says it is due.
 constexpr TickType_t loop_period = pdMS_TO_TICKS(20);
@@ -149,7 +146,7 @@ void init_radio() {
     ESP_ERROR_CHECK(esp_wifi_start());
     ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
     ESP_ERROR_CHECK(esp_wifi_set_channel(radio_channel, WIFI_SECOND_CHAN_NONE));
-    ESP_ERROR_CHECK(esp_wifi_set_max_tx_power(radio_power));
+    ESP_ERROR_CHECK(esp_wifi_set_max_tx_power(bricks::tet::radio_power));
 
     ESP_ERROR_CHECK(esp_now_init());
 
