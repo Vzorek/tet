@@ -48,9 +48,9 @@ The root's clock goes with the register, and devices follow it, to about a secon
 
 Every device saves the time each 10 seconds. One that lost its power goes on from there, until it hears better.
 
-A root that lost its power pauses the game and asks its neighbors for the time. If nobody answers, it moves on from the latest time it knows: under a full root by 10 seconds, otherwise by 7 days.
+A root that lost its power pauses the game and asks its neighbors for the time. If nobody answers, it goes on 10 seconds after the latest time it knows, and moves ahead once it hears a later clock.
 
-The root's clock can count 49 days. A new run does not set it back.
+A run can last 49 days.
 
 ## Joining
 

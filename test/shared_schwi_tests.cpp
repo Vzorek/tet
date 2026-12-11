@@ -989,7 +989,7 @@ struct Made {
  * Everyone wanders, plays, reboots and is off for a while, at random; the root too. What the game clock promises
  * (docs/runs.md) holds all the time: the session clock never steps back, game time steps back only
  * with a command, and it does not jump where the time is known. When all have met, all have one clock and one value,
- * that of every write once and in order. Then a new run begins, at the root's clock.
+ * that of every write once and in order. Then a new run begins, with a clock of its own.
  */
 void clocks(const std::vector<std::uint8_t>& package, unsigned seed) {
     const auto sure = [seed](bool condition, const char* message, std::source_location where = std::source_location::current()) {
@@ -1117,15 +1117,14 @@ void clocks(const std::vector<std::uint8_t>& package, unsigned seed) {
 
         field.pass(6000ms);
         const auto root = [&] {
-            return field.node(Root).device().clock().now(field.resident(Root).local()) - field.resident(Root).local();
+            return field.node(Root).device().clock().now(field.resident(Root).local());
         };
-        const auto clock = root();
         field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.create_session(field.setup, local); });
         field.pass(6000ms);
         field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
         field.place(East, 0);
         field.pass(10'000ms);
-        sure(root() - clock + 1000 < 2000, "a run begins at the root's clock");
+        sure(root() > 16'000 && root() < 17'000, "a run begins with a clock of its own");
     }
 }
 

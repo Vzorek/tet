@@ -402,7 +402,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         auto counted = write;
 
         if (write.when > session + GameClock::tolerance_ms) {
-            // Made by a later clock, that the root may be about to hear of (`Device::resume_clock`): it waits a minute.
+            // Made by a later clock, that the root may be about to hear of (`Device::move_clock`): it waits a minute.
             if (GameClock::ahead(write.when, session)) {
                 if (!m_ahead || session >= *m_ahead + 2 * ahead_ms)
                     m_ahead = session;

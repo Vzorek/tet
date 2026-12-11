@@ -331,7 +331,7 @@ test vector.
 suites to runtime `Node`. A full root with file archives and two player devices run the cached
 combat package over Schwi radio and Disnet Flood. It checks that a restarted root
 resumes its clock from neighbours and pauses at its boot, refusing local input until
-then; that a lonely root skips 7 days and dates the pause 10 s after its last save;
+then; that a lonely root goes on from its last save, and takes its neighbours' later clock when it meets them;
 that a disconnected, restarted player device keeps its run and phase and is never ahead;
 repeated player-device, root and whole-field restarts without losing committed events; and
 that u32 session-clock exhaustion stops the run with the hard error `Error::Clock`,

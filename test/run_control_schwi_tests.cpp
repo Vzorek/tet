@@ -50,7 +50,7 @@ struct Resident {
           router(transport, Router::Config{.ttl = bricks::tet::fixed_flood_ttl}), random(1000 + index) {
         router.register_callback([this](Packet packet) {
             if (device)
-                device->receive(packet.payload, now);
+                device->receive(packet.payload, local());
 
             observe();
         });
@@ -62,6 +62,11 @@ struct Resident {
 
     std::uint64_t mac() const {
         return 0x100 + id;
+    }
+
+    /// Since its boot, as a device's clock.
+    std::uint64_t local() const {
+        return now - booted.value_or(now);
     }
 
     void bind(bricks::schwi::Context& context) {
@@ -120,15 +125,15 @@ struct Resident {
         if (!booted)
             boot();
 
-        device->poll(now);
-        airtime->poll(now);
+        device->poll(local());
+        airtime->poll(local());
         observe();
     }
 
     /// A root command, pushed at once.
     template <class Command> void command(Command&& run) {
         run(*device);
-        airtime->poll(now);
+        airtime->poll(local());
         observe();
     }
 };
@@ -162,14 +167,14 @@ class Field {
             on_resident<Restart>([](bricks::schwi::Context&, Resident& resident) { resident.boot(); }),
             on_resident<Wipe>([](bricks::schwi::Context&, Resident& resident) { resident.wipe(); }),
             on_resident<Load>([](bricks::schwi::Context&, Resident& resident) {
-                resident.command([&](Device& device) { device.load_session(session, 1, resident.now); });
+                resident.command([&](Device& device) { device.load_session(session, 1, resident.local()); });
             }),
             on_resident<Toggle>([](bricks::schwi::Context&, Resident& resident) {
                 resident.command([&](Device& device) {
                     if (device.active())
-                        device.pause(resident.now);
+                        device.pause(resident.local());
                     else
-                        device.start(resident.now);
+                        device.start(resident.local());
                 });
             }),
             bricks::schwi::on<bricks::schwi::PacketReceived>([](bricks::schwi::Context& context,
@@ -570,8 +575,8 @@ void control_and_clock_survive_restart() {
     const auto& after = device->state();
     require(after.session == before.session && after.run == before.run && after.seq == before.seq + 1,
             "the restarted root resumes its run and pauses it");
-    require(after.timeline.last_boundary() == saved + 10'000,
-            "the pause is dated 10 s after the last clock save, not after the register's own record");
+    require(after.timeline.last_boundary() == saved,
+            "the pause is dated to the last clock save, not to the register's own record");
 
     std::cout << "control and clock survive a restart: pause dated at " << after.timeline.last_boundary() << "\n";
 }
@@ -623,7 +628,7 @@ void full_journal_stops_input() {
     require(!resident.full() && resident._error.empty(), "and the journal is usable again");
 }
 
-/// A device in a game that keeps time across a root's reboot, alone, as it hears registers
+/// A device, alone, as it hears registers
 /// (docs/runs.md).
 void later_clocks() {
     using bricks::tet::RegisterPacket;
@@ -631,7 +636,6 @@ void later_clocks() {
     esp_partition_t journal{8 * 4096};
     std::mt19937_64 random{4};
     Device resident(&journal, 0x200, Router::max_payload_size, false, [&] { return random(); }, [](std::uint64_t) {});
-    resident.resume_clock(true);
     std::uint64_t now = 600'000; // It is long on.
     bricks::tet::Register state{.seq = 1, .session = session, .run = 1, .root = 0x100, .timeline = {}};
 
@@ -734,10 +738,8 @@ void too_far_ahead() {
     state.timeline.toggle(hour);
 
     const auto boot = [&] {
-        auto out = std::make_unique<Device>(&journal, 0x200, Router::max_payload_size, false, [&] { return random(); },
-                                            [](std::uint64_t) {});
-        out->resume_clock(true);
-        return out;
+        return std::make_unique<Device>(&journal, 0x200, Router::max_payload_size, false, [&] { return random(); },
+                                        [](std::uint64_t) {});
     };
     auto resident = boot();
     resident->receive(bricks::tet::encode(RegisterPacket{.state = state, .time = 14 * hour, .latest = 0}), 1000, 0x100);

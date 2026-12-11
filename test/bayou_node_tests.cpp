@@ -525,7 +525,7 @@ void paused_events_under_full_root(const std::string& packages, const std::files
         require(player.input("press", 8000) && owner_value(player, 2, presses) == 2);
         const auto unheard = player.owner(2)->operation(during_pause)->payload;
         require(bayou::load_value(unheard, {.offset = 2, .width = 4}) == 7000 &&
-                bayou::load_value(unheard, {.offset = 6, .width = 4}) == 8001);
+                bayou::load_value(unheard, {.offset = 6, .width = 4}) == 8000);
 
         partition = false;
         now = 8000;

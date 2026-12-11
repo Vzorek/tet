@@ -139,7 +139,6 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         const auto code = library.package_code(session.game);
         const auto plan = carrier_plan(*index, own->class_index, m_resident.device_type);
         m_full_root = index->required_root == RootType::Full;
-        m_device.resume_clock(m_full_root);
         m_setup = setup;
         m_setup.devices.clear();
         m_keys = index->keys;
@@ -188,9 +187,6 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     }
 
     ~BasicPartialRun() override {
-        if (m_full_root)
-            m_device.resume_clock(false);
-
         if (m_local && m_full_root)
             m_device.journal().use(nullptr);
 

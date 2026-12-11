@@ -21,7 +21,6 @@ namespace bayou = tet::bayou;
 using namespace tet::test;
 
 enum : std::size_t { Root, North, South, Count };
-constexpr std::uint64_t lost_clock_ms = 7ULL * 24 * 3600 * 1000;
 constexpr std::uint64_t save_period_ms = 10'000;
 
 constexpr std::uint64_t mac(std::size_t index) {
@@ -308,8 +307,8 @@ void restarted_root_resumes_its_clock() {
     field.healthy();
 }
 
-/// Without neighbours, a restarted root skips a week past the latest known time.
-void lonely_root_defines_a_new_clock() {
+/// Without neighbours, a restarted root goes on from about where it stopped, until it meets them.
+void lonely_root_resumes_its_clock() {
     Field field;
     field.load();
     field.start();
@@ -325,9 +324,7 @@ void lonely_root_defines_a_new_clock() {
     require(field.synchronized(Root), "nobody answered within two seconds, so the root defined a clock");
     field.pass(12'500ms);
     // The saved time lags the true time by at most one save period.
-    require(field.clock(Root) >= field.clock(North) + lost_clock_ms - save_period_ms - 15'000 &&
-                field.clock(Root) <= field.clock(North) + lost_clock_ms,
-            "the lost clock skips a week past the latest known time");
+    require(field.distance(Root, North) <= save_period_ms, "it goes on from its last save");
     require(field.state(North).timeline.running() && field.input(North) && field.input(North),
             "residents that have not heard of the restart play on");
 
@@ -337,8 +334,8 @@ void lonely_root_defines_a_new_clock() {
     require(!timeline.running(), "the restart pauses the game everywhere");
     require(timeline.last_boundary() + save_period_ms >= before &&
                 timeline.last_boundary() <= before + save_period_ms,
-            "the pause is dated ten seconds after the last saved time");
-    require(field.distance(Root, North) <= 250, "the field follows the root's new clock");
+            "the pause is dated to the last saved time");
+    require(field.distance(Root, North) <= 250, "all have one clock");
     require(!field.input(North), "the pause gates local input");
 
     field.start();
@@ -417,7 +414,7 @@ void repeated_restarts() {
 
     require(!field.state(Root).timeline.running() && field.state(Root).timeline.boundaries() == boundaries + 1,
             "restarting everything pauses the game once");
-    require(field.clock(Root) >= before + lost_clock_ms - save_period_ms, "nobody knew the time");
+    require(field.clock(Root) >= before && field.clock(Root) < before + 20'000, "nobody knew the time");
     require(field.node(North).owner(field.owner(North))->view() == view &&
                 field.node(Root).owner(field.owner(North))->view() == view,
             "restarting everything loses no event");
@@ -427,32 +424,24 @@ void repeated_restarts() {
     field.healthy();
 }
 
-/// Every lost clock skips a week. Once the run's u32 milliseconds are spent, events fail explicitly.
+/// Once the run's u32 milliseconds are spent, events fail explicitly.
 void session_clock_exhaustion() {
     Field field;
     field.load();
-    field.start();
-    require(field.input(North), "play is accepted while running");
-    field.converge(North, 1);
 
-    std::uint32_t events = 1;
-    unsigned restarts = 0;
-    while (field.clock(Root) + lost_clock_ms <= UINT32_MAX) {
-        for (std::size_t i = 0; i < Count; ++i)
-            field.restart(i);
+    // The root hears of ever later clocks, each as late as one can be.
+    constexpr std::uint64_t ahead = tet::GameClock::max_ahead_ms - 1000;
 
-        field.pass(3000ms);
-        field.start();
-        require(field.input(North), "play goes on after every restart");
-        ++events;
-        ++restarts;
-        field.converge(North, events);
+    while (field.clock(Root) <= UINT32_MAX) {
         field.healthy();
+        const auto before = field.clock(Root);
+        field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
+            n.receive(mac(North), tet::encode(tet::RegisterPacket{
+                                      .state = n.device().state(), .time = before, .latest = before + ahead}), local);
+        });
+        field.pass(100ms);
+        require(field.clock(Root) > UINT32_MAX || field.clock(Root) + 1000 > std::min<std::uint64_t>(before + ahead, UINT32_MAX), "it moves there");
     }
-
-    require(restarts >= 6 && restarts <= 7, "about seven lost clocks fit into one run");
-    for (std::size_t i = 0; i < Count; ++i)
-        field.restart(i);
 
     field.pass(3000ms);
     field.start();
@@ -480,7 +469,7 @@ int main(int argc, char** argv) {
     archive_root = std::filesystem::temp_directory_path() / ("tet-node-clock-" + std::to_string(::getpid()));
 
     restarted_root_resumes_its_clock();
-    lonely_root_defines_a_new_clock();
+    lonely_root_resumes_its_clock();
     disconnected_device_rejoins();
     repeated_restarts();
     session_clock_exhaustion();

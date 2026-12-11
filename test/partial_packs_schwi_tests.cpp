@@ -55,6 +55,7 @@ struct Act {
 struct Resident {
     std::size_t index;
     std::uint64_t skew;
+    std::chrono::milliseconds booted{0};
     std::chrono::milliseconds now{0};
     esp_partition_t journal{16 * 4096}, first{32 * 4096}, second{32 * 4096};
     std::mt19937_64 random;
@@ -67,6 +68,12 @@ struct Resident {
     explicit Resident(std::size_t i)
         : index(i), skew(1000 + 333'333 * i), random(i),
           transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
+        boot();
+        transport.register_callback([this](Packet packet) { router->handle_packet(packet); });
+    }
+
+    void boot() {
+        node.reset();
         router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
         node = std::make_unique<Node>(
             Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
@@ -82,11 +89,17 @@ struct Resident {
         router->register_callback([this](Packet received) {
             node->receive(mac(received.source.value - 1u), received.payload, local(), received.rssi);
         });
-        transport.register_callback([this](Packet packet) { router->handle_packet(packet); });
+    }
+
+    /// A power cut: what is not in flash is lost.
+    void restart() {
+        booted = now;
+        skew = 0;
+        boot();
     }
 
     std::uint64_t local() const {
-        return static_cast<std::uint64_t>(now.count()) + skew;
+        return static_cast<std::uint64_t>((now - booted).count()) + skew;
     }
 
     static Packet packet(const std::vector<std::uint8_t>& bytes) {
@@ -114,6 +127,7 @@ struct Field {
     std::vector<schwi::TypedDeviceHandle<State>> nodes;
     std::chrono::milliseconds now{0};
     std::uint64_t setup = 0;
+    std::optional<std::size_t> off; ///< One that has no power.
 
     /// The base, the charger and two packs; with more `devices` a ghost, 5 m beyond the base from the charger, and a tent.
     explicit Field(std::size_t devices = 4) : count(devices) {
@@ -166,8 +180,12 @@ struct Field {
 
     void pass(std::chrono::milliseconds duration) {
         for (const auto end = now + duration; now < end; now += 20ms) {
-            for (std::size_t i = 0; i < count; ++i)
+            for (std::size_t i = 0; i < count; ++i) {
+                if (off == i)
+                    continue;
+
                 sim.at(now + 20ms, nodes[i], Act{.run = [this, i](std::uint64_t local) { node(i).poll(local); }});
+            }
 
             sim.run_until(schwi::Simulation::TimePoint{now + 20ms});
         }
@@ -338,6 +356,141 @@ std::size_t reports(Field& field, std::uint8_t type = 0, tet::bayou::Transaction
     return count;
 }
 
+/// A root whose power is cut while nobody is in reach goes on from about where it stopped, each time, and moves on once
+/// it meets the devices, which played meanwhile. Their clocks never go back, and everything they did counts.
+void lonely_root() {
+    Field field;
+
+    for (const auto i : {Pat, Quin}) {
+        field.set(i, "button", 0);
+        field.set(i, "battery", 80);
+    }
+
+    field.act(Root, [&](Node& n, std::uint64_t local) { n.create_session(field.setup, local); });
+    field.pass(3000ms);
+    const auto start = [&] { field.act(Root, [](Node& n, std::uint64_t local) { n.start(local); }); };
+    const auto restart = [&](std::size_t i) { field.act(i, [&](Node&, std::uint64_t) { field.resident(i).restart(); }); };
+    const auto session = [&](std::size_t i) {
+        field.resident(i).now = field.now;
+        return field.node(i).device().session_time(field.resident(i).local());
+    };
+    const auto game = [&](std::size_t i) {
+        field.resident(i).now = field.now;
+        return field.node(i).device().game_time(field.resident(i).local());
+    };
+    std::array<std::uint32_t, 4> last{};
+    const auto watch = [&](std::chrono::milliseconds duration) {
+        for (const auto end = field.now + duration; field.now < end; field.pass(500ms)) {
+            for (const auto i : {Charger, Pat, Quin}) {
+                require(session(i) + 1000 >= last[i], "a device's clock never goes back");
+                last[i] = session(i);
+            }
+        }
+    };
+    const auto agree = [&] {
+        for (const auto i : {Charger, Pat, Quin}) {
+            const auto apart = static_cast<std::int64_t>(session(i)) - session(Root);
+            const auto game_apart = static_cast<std::int64_t>(game(i)) - game(Root);
+            require(std::abs(apart) < 1000 && std::abs(game_apart) < 1000, "one clock and one game time");
+            require(field.node(i).device().clock()._synchronized, "known to all");
+            require(field.node(i).device().state() == field.node(Root).device().state(), "one timeline");
+        }
+
+        for (std::size_t i = 0; i < field.count; ++i)
+            require(!field.node(i).error() && field.node(i).problem().empty(), "nobody failed");
+    };
+
+    start();
+    watch(20'000ms);
+
+    for (std::uint32_t round = 1; round <= 3; ++round) {
+        // The devices go on elsewhere: Pat buys, its ticks drain Quin, Quin warns of a storm.
+        field.move(Charger, {1000, 5});
+        field.move(Pat, {1005, 5});
+        field.move(Quin, {1005, 8});
+        const auto stopped = session(Root);
+        constexpr int cuts = 3;
+        field.off = Root;
+        watch(90'000ms);
+        field.off.reset();
+
+        for (int cut = 0; cut < cuts; ++cut) {
+            restart(Root);
+            watch(3000ms);
+            start();
+            watch(5000ms);
+            require(field.node(Root).device().active(), "the root plays on");
+        }
+
+        require(session(Root) >= stopped && session(Root) < stopped + cuts * 22'000, "its clock moves on by seconds");
+        require(field.input(Quin, "alarm"), "Quin warns");
+        field.move(Pat, {1001, 5});
+        watch(5000ms);
+        require(round > 2 || field.input(Pat, "buy"), "Pat buys");
+        watch(5000ms);
+        require(session(Pat) > session(Root) + 30'000, "the devices' clocks are later");
+        const auto latest = session(Pat);
+
+        // One of them reboots just before they meet, knowing the time only from the others.
+        if (round == 2) {
+            restart(Quin);
+            last[Quin] = 0;
+        }
+
+        field.move(Charger, {0, 5});
+        field.move(Pat, {1, 5});
+        field.move(Quin, {-5, 0});
+        watch(40'000ms);
+        require(session(Root) >= latest + 39'000 && session(Root) < latest + 42'000, "the root moves to theirs");
+        require(field.node(Root).device().active(), "and plays on");
+        agree();
+        require(field.node(Root).partial()->root()->timeline_events() == round, "each warning once");
+        require(field.pack(Pat, "shielded") == 1 && field.pack(Quin, "shielded") == 1, "the storm reached all");
+    }
+
+    // The charger stays away while all others' power is cut: it comes back with a clock later than anyone's.
+    field.move(Charger, {1000, 5});
+    watch(60'000ms);
+
+    for (const auto i : {Root, Pat, Quin}) {
+        restart(i);
+        last[i] = 0;
+    }
+
+    watch(4000ms);
+    start();
+    watch(10'000ms);
+    const auto behind = session(Root);
+    field.move(Charger, {0, 5});
+    watch(10'000ms);
+    agree();
+    require(session(Root) >= behind + 9000, "the clock went on");
+
+    // All at once, with nobody who knows the time.
+    const auto stopped = session(Root);
+
+    for (std::size_t i = 0; i < field.count; ++i) {
+        restart(i);
+        last[i] = 0;
+    }
+
+    watch(4000ms);
+    require(session(Root) < stopped + 20'000, "seconds again");
+    start();
+    watch(10'000ms);
+    agree();
+
+    // The next run begins with a clock of its own.
+    field.act(Root, [&](Node& n, std::uint64_t local) { n.create_session(field.setup, local); });
+    last = {};
+    field.pass(3000ms);
+    start();
+    watch(10'000ms);
+    agree();
+    require(session(Root) < 20'000, "which starts over");
+    require(field.pack(Quin, "charge") < 60 && field.input(Quin, "alarm"), "and is played");
+}
+
 /// The organizer's changes of a class's runtime params, which a rule gives and guards by, under a partial root.
 void params() {
     Field field(6);
@@ -464,6 +617,7 @@ int main(int argc, char** argv) {
     play();
     trade();
     params();
+    lonely_root();
 
     // Journal use of one pack over five minutes, extrapolated to an hour.
     const auto merged = measure(true);

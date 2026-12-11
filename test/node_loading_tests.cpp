@@ -400,6 +400,7 @@ struct Pair {
     std::filesystem::path archive;
     std::unique_ptr<Node> root, player;
     std::uint64_t now = 0;
+    std::uint64_t booted = 0; ///< When the player device was: its clock counts from there.
     bool player_crashed = false;
     std::uint32_t revision = 0;
 
@@ -432,12 +433,13 @@ struct Pair {
             full ? tet::RootType::Full : tet::RootType::Partial, services);
         root->library().put(game);
         wire(*root, [this](const std::vector<std::uint8_t>& bytes) {
-            deliver([&] { player->receive(root_mac, bytes, now); });
+            deliver([&] { player->receive(root_mac, bytes, now - booted); });
         });
     }
 
     void boot_player() {
         player.reset();
+        booted = now;
         player = std::make_unique<Node>(player_flash.storage(), player_mac, "generic", class_name,
                                         tet::bayou::link_datagram_bytes, false, [] { return 9; });
         wire(*player, [this](const std::vector<std::uint8_t>& bytes) {
@@ -467,7 +469,7 @@ struct Pair {
     void run(std::uint64_t duration) {
         for (const auto end = now + duration; now < end; now += 100) {
             root->poll(now);
-            deliver([&] { player->poll(now); });
+            deliver([&] { player->poll(now - booted); });
         }
     }
 
@@ -480,7 +482,8 @@ struct Pair {
     /// One event of the player device's part: `discover` in the game with a partial root, a submitted payload in the
     /// full one.
     bool play(std::uint64_t at) {
-        return full ? player->submit(2, {1}, at) == bayou::Result::Applied : player->input("discover", at);
+        return full ? player->submit(2, {1}, at - booted) == bayou::Result::Applied
+                    : player->input("discover", at - booted);
     }
 };
 
@@ -510,7 +513,7 @@ void reloads_and_switches_keep_identities(const Packages& packages) {
     require(pair.player_crashed, "the player device crashed storing the register");
     pair.player_flash.journal.readonly = false;
     pair.boot_player();
-    pair.player->poll(pair.now);
+    pair.player->poll(pair.now - pair.booted);
     require(pair.player->device().state().run == run && pair.sent() == 3, "nothing was released before the register");
 
     pair.run(4000);
@@ -547,7 +550,7 @@ void power_cuts_during_a_run_switch(const Packages& packages) {
             ++switched;
         } else {
             pair.boot_player();
-            pair.player->poll(pair.now);
+            pair.player->poll(pair.now - pair.booted);
             const auto& after = pair.player->device().state();
 
             if (after.run == before.run) {
@@ -701,7 +704,7 @@ void members_play_without_the_root(const Packages& packages, bool full) {
             pair.boot_player();
 
         for (const auto end = pair.now + 300'000; pair.now < end; pair.now += 100)
-            pair.player->poll(pair.now);
+            pair.player->poll(pair.now - pair.booted);
 
         require(pair.player->status() == Status::Loaded && pair.player->problem().empty() && !pair.player->error(),
                 "five minutes without the root stop nothing");
