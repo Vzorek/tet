@@ -309,6 +309,23 @@ void pause(Field& field) {
     field.pass(3000ms);
 }
 
+/// What the organizer sets long after a pause began comes before what is done after it, also when all power is cut.
+void set_in_pause(Field& field) {
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.pause(local); });
+    field.pass(120'000ms);
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) {
+        n.change(std::vector<tet::shared::Part>{{tet::shared::Operation::Set, 0, 500}}, local);
+    });
+    field.pass(100ms);
+
+    for (const auto i : {West, Wing, East, Root})
+        field.restart(i);
+
+    field.pass(3000ms);
+    field.inputs(West, "hit", 1);
+    require(field.show({Root, West, Wing, East}, 400), "the hit counts");
+}
+
 void late(Field& field) {
     field.place(Late, 0);
     require(field.show({Root, West, Wing, East, Late}, 400), "a late joiner learns the value");
@@ -1137,6 +1154,7 @@ int main(int argc, char** argv) {
     two_groups(field);
     reboots(field);
     pause(field);
+    set_in_pause(field);
     late(field);
     organizer(field);
     alone(field);

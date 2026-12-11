@@ -385,6 +385,11 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         return m_corrections;
     }
 
+    /// The latest the session clock is known to have been.
+    std::uint32_t session() const {
+        return m_session;
+    }
+
     const Corrections& corrections() const {
         return m_corrections;
     }

@@ -771,6 +771,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
                     open_views(run, index, code, external);
 
                 m_root->open(run, m_resident.mac, context, external);
+                m_device.recovered_time(m_root->session());
             } else {
                 m_local = std::make_unique<LocalPlay>(*m_game, m_device.journal(), *m_carrier, m_outbox);
                 m_local->initiators = transaction_initiators(index, own, m_resident.device_type);
