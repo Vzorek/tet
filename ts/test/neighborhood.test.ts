@@ -66,13 +66,13 @@ test("by default a class that reads its own neighborhood values advertises every
   // The organizer may award "bonus" any number of times, so the timeline budget warns of it (GAME1015).
   assert.deepEqual([errors, warnings.filter(item => !item.startsWith("1015 "))], [[], []]);
   assert.deepEqual(warnings.filter(item => item.startsWith("1015 ")).map(item => item.split(" (")[0]),
-    ['1015 Timeline event "bonus" may be pushed an unbounded number of times in one run']);
+    ['1015 Timeline event "bonus" may be pushed an unbounded number of times in one session']);
   // Classes in name order: player 0, the game 1. Only the player reads a neighborhood value, a player's carrying.
   assert.deepEqual(neighborhoodOf(bytes!, "player"),
     { advertise: { periodMs: 5000, values: 1 }, listens: [{ classIndex: 0, leaveMs: 20_000 }] });
   assert.deepEqual(neighborhoodOf(bytes!, "game"), { advertise: undefined, listens: [] });
   assert.deepEqual([...bytes!.subarray(-7)], [0, 0, 8, 0, 0, 0, 0],
-    "no device types, the runtime's defaults; no publications; a run is expected to last 8 hours; no invariants");
+    "no device types, the runtime's defaults; no publications; a session is expected to last 8 hours; no invariants");
 });
 
 test("timing per pair, distance per device type, and warnings for doubtful timing", async () => {
@@ -124,7 +124,7 @@ test("the neighborhood option is checked", async () => {
   assert.match(await refused("{ distance: { generic: { touch: -20, near: -200 } } }"), /near threshold must be a literal integer/);
 });
 
-test("a game declares how many hours a run lasts, which a full root checks its journal against", async () => {
+test("a game declares how many hours a session lasts, which a full root checks its journal against", async () => {
   const { errors, bytes } = await build(game("export default definePackage({ classes: [player], expectedHours: 12 });"));
   assert.deepEqual(errors, []);
   assert.equal(bytes!.at(-5), 12, "the package's last byte before its invariants");

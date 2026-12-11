@@ -90,8 +90,9 @@ try {
   const rootCalls = [];
   const observed = {
     mac: "020000000001",
-    session: "0000000000000000",
-    run: "0000000000000000",
+    session: "00000000",
+    setup: "0000",
+    game: "0000000000000000",
     seq: "0",
     running: "0",
   };

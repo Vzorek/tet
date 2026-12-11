@@ -372,7 +372,7 @@ test("package bytes match the shared golden file", async () => {
     [[0, "badge", "b"], [0, "generic", "g"], [1, "generic", "r"]]);
   assert.deepEqual([decoded.classes[0].advertise, decoded.classes[0].listens, decoded.deviceTypes, decoded.published],
     [goldenPackage.classes[0].advertise, [{ classIndex: 0, leaveMs: 8000 }], goldenPackage.deviceTypes, goldenPackage.published]);
-  assert.equal(decoded.expectedHours, 8, "absent, a run is expected to last 8 hours");
+  assert.equal(decoded.expectedHours, 8, "absent, a session is expected to last 8 hours");
 });
 
 test("packages over the 64 KiB cache object limit fail the build", () => {

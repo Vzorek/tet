@@ -744,7 +744,7 @@ export function readDeviceClasses(
   }
 
   /**
-   * A param (docs/rules.md): `setup.number`, `setup.Flag` or `setup.random.u32`, fixed when the run
+   * A param (docs/rules.md): `setup.number`, `setup.Flag` or `setup.random.u32`, fixed when the session
    * starts, or `runtime.number` or `runtime.Flag`, which the organizer may change during it.
    */
   function param(input: Expr, name: string): Pick<GameModel["fields"][number], "codecKind" | "min" | "max" | "value" | "initializer" | "runtime" | "names"> {
@@ -763,7 +763,7 @@ export function readDeviceClasses(
       return { codecKind: "number", min, max, value, initializer: { kind: "literal", value }, runtime: true };
     }
     if (!call || !["setup.number", "setup.Flag", "setup.random.u32"].includes(call.kind)) {
-      fail(input, "A param is setup.number(range), setup.key(names) or setup.Flag(), fixed when the run starts, setup.random.u32(min, max), drawn then, " +
+      fail(input, "A param is setup.number(range), setup.key(names) or setup.Flag(), fixed when the session starts, setup.random.u32(min, max), drawn then, " +
         "runtime.number(range, value), which the organizer may change, or literal.number(n), fixed at build.");
     }
     const flag = call.kind === "setup.Flag";

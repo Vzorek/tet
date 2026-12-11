@@ -322,7 +322,7 @@ export declare namespace runtime {
 }
 export declare namespace setup {
   /**
-   * A value the setup gives, fixed when the run starts: the device's row in it, or for a game-wide param
+   * A value the setup gives, fixed when the session starts: the device's row in it, or for a game-wide param
    * (`defineGame`) the setup itself. It is keyed by the name of its param, or of the state field that starts from
    * it: the row key is `fnv1a32("tet.setup:" + name) | 0x80000000`, so it survives reordering and adding
    * declarations; renaming makes the key "missing" in old setups. Classes that declare one name share its key, whose
@@ -334,7 +334,7 @@ export declare namespace setup {
   function Flag(labels?: { readonly values: Readonly<Record<string, boolean>> }): SetupValue<boolean>;
   /**
    * Read an initializer from the identifier the device's setup row matched it by (docs/storage.md): a
-   * device's persistent name (docs/runs.md), as the value of the label that is the name, e.g.
+   * device's persistent name (docs/sessions.md), as the value of the label that is the name, e.g.
    * `setup.fromIdentifier("letter", { values: { A: 0, B: 1 } })` gives 1 to a device matched by name `B`; for a card,
    * the colour of the row that matched it (a colour row, which matches the colour on the card's persistent page), as
    * the number it is, which must be one of the labels' values. A card matched by a UID or marking-only row has no
@@ -603,7 +603,7 @@ export type GameStateHandles<S extends GameStateGroups> = StateHandles<LocalGrou
 /** Only the group `local`: what the game's own rules and the root's screen see as theirs. */
 type LocalGroup<S extends GameStateGroups> = S extends { readonly local: infer L extends NonNullable<GameStateGroups["local"]> } ? { readonly local: L } : Record<never, never>;
 /**
- * What a class's or game's params may be: `setup.number` or `setup.Flag`, fixed when the run starts; `setup.random.u32`,
+ * What a class's or game's params may be: `setup.number` or `setup.Flag`, fixed when the session starts; `setup.random.u32`,
  * drawn then; `runtime.number` or `runtime.Flag`, which the organizer may change during it; or a number,
  * `literal.number(n)`, fixed at build.
  */
@@ -994,7 +994,7 @@ export interface GameInvariant { readonly [gameInvariantBrand]: true }
 export declare function invariant(name: string, check: InvariantCheck | ((game: InvariantGame) => boolean)): GameInvariant;
 
 /**
- * `allowPause` (default false): whether the root may pause a run of this game. A pausable game must also declare
+ * `allowPause` (default false): whether the root may pause a session of this game. A pausable game must also declare
  * `pausedEvents: "discard"` and cannot have stable (Flag, Sum) events.
  */
 export declare function definePackage<const C extends readonly unknown[]>(definition: {
@@ -1006,7 +1006,7 @@ export declare function definePackage<const C extends readonly unknown[]>(defini
   readonly adapters?: AdapterPaths;
   readonly neighborhood?: NeighborhoodOptions;
   readonly deviceTypes?: Readonly<Record<string, DeviceTypeBudget>>;
-  /** How many hours a run is expected to last, 1 to 255 (default 8); a full root checks its journal against it. */
+  /** How many hours a session is expected to last, 1 to 255 (default 8); a full root checks its journal against it. */
   readonly expectedHours?: number;
   /** Game-wide invariants, each named once in the package. */
   readonly invariants?: readonly GameInvariant[];
@@ -1088,7 +1088,7 @@ export interface Adapter {
   /** Replaced by `on`. */
   readonly input?: never;
   /**
-   * Presentation only; `paused` is the run's pause status, `now` the device's local clock in ms, and `reason` why it runs
+   * Presentation only; `paused` is the session's pause status, `now` the device's local clock in ms, and `reason` why it runs
    * now. On a host, `guestType` is the kind of guest on its reader (undefined while none is), `guestId` its card id (its
    * UID's six serial bytes, a 48-bit number) once the host has read the card, and `guestRefused` why the host refused it.
    * Game rules never see them.
@@ -1134,8 +1134,8 @@ export declare function definePoll<C>(poll: (now: number, hardware: HardwareRead
  */
 export declare function defineAdapter<C>(factory: (game: AdapterGame<C>) => Adapter): void;
 /**
- * A timeline event's data: named event inputs (`event.u32`, `event.list`). One timeline event must fit the run's timeline,
- * 1,362 bytes for the game's events (docs/runs.md).
+ * A timeline event's data: named event inputs (`event.u32`, `event.list`). One timeline event must fit the session's timeline,
+ * 1,362 bytes for the game's events (docs/sessions.md).
  */
 export type TimelineEventDataMap = Readonly<Record<string, EventSpec<unknown>>>;
 /** What a timeline event or request is sent with: one argument per name of its data. */
@@ -1149,7 +1149,7 @@ export interface TimelineEventOptions {
 }
 export interface TimelineEventHandle { readonly [timelineEventBrand]: true }
 /**
- * A timeline event type of the game: the root pushes each into the run's timeline, so every device receives every
+ * A timeline event type of the game: the root pushes each into the session's timeline, so every device receives every
  * timeline event, in the root's order and in order with its pauses. The build reports how many fit and warns of a type
  * the root may push without a proven bound (GAME1015).
  */
@@ -1279,7 +1279,7 @@ export interface DeviceClass<S extends StateGroups, I extends ParamMap = Record<
   readonly near: Reach<DeviceClass<S, I, P>>;
   readonly far: Reach<DeviceClass<S, I, P>>;
   /**
-   * A periodic event the runtime makes at the exact game times `period`, 2·`period`, … of the run, with no drift
+   * A periodic event the runtime makes at the exact game times `period`, 2·`period`, … of the session, with no drift
    * `period` is a build-time constant of at least one second. A firing
    * whose precondition is false is not journaled and is tried again at the next period. It may bind a neighbor (`charger.near`), the
    * nearest at each firing. Nothing

@@ -132,7 +132,7 @@ export class SimulatedGame {
     };
     const observed = () => {
       const { observed } = root({ op: "status" });
-      return Object.fromEntries(["mac", "session", "run", "seq", "running"].map(key => [key, observed[key]]));
+      return Object.fromEntries(["mac", "session", "seq", "running"].map(key => [key, observed[key]]));
     };
     let { state } = workspace({ op: "list" });
 
@@ -145,12 +145,12 @@ export class SimulatedGame {
     ({ state } = workspace({ op: "create-session", revision: state.revision, name, seed: 1, setup: state.setups[0].id }));
     const { artifact } = workspace({ op: "export-session-setup", id: state.sessions[0].id, revision: state.revision });
     const { object } = root({ op: "upload", ...observed(), artifact });
-    const { runtime } = root({ op: "create", ...observed(), setup: object });
-    workspace({ op: "record-session", revision: state.revision, id: state.sessions[0].id, artifact: runtime.artifact,
-      content: runtime.content, root: runtime.root, run: runtime.run });
+    const { runtime } = root({ op: "create", ...observed(), setup: object.slice(-4) });
+    workspace({ op: "record-session", revision: state.revision, id: state.sessions[0].id, session: runtime.id,
+      game: runtime.game, content: runtime.content, root: runtime.root });
 
-    const { mac, session, run } = observed();
-    this.run = `${mac}/${session}/${run}`;
+    const { mac, session } = observed();
+    this.session = `${mac}/${session}`;
 
     for (let waited = 0; waited < 20000 && this.frame.devices.some(d => d.on && d.status !== "Loaded"); waited += stepMs)
       this.step();
@@ -426,7 +426,7 @@ export class SimulatedGame {
   view() {
     const field = this.scenario.field ?? { width: 80, height: 60 };
     return {
-      time: this.time, running: !!this.running, problem: this.problem, run: this.run,
+      time: this.time, running: !!this.running, problem: this.problem, session: this.session,
       devices: this.frame.devices.map((device, i) => ({
         id: device.id, index: i, name: device.name, className: device.className, on: device.on, shown: device.shown,
         x: device.x / field.width, y: device.y / field.height, mobile: !!this.devices[i].player,

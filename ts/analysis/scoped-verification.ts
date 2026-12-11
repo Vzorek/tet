@@ -46,7 +46,7 @@ export interface ScopedOperationVerification {
 
 /**
  * Whether the root emits a timeline event at most once in a run: required of one declared `once`, and the timeline
- * budget's bound for every other (docs/runs.md).
+ * budget's bound for every other (docs/sessions.md).
  */
 export interface ScopedTimelineEventVerification {
   timelineEvent: string;
@@ -932,7 +932,7 @@ export async function verifyScopedGame(game: GameModel, options: VerificationOpt
 type Fires = (index: number, lowered: { guard: Expr; valid: Expr; state: readonly Expr[] }, before: readonly Expr[]) => Expr;
 
 /**
- * That `fires` holds at most once in a run, over the root's inputs in arrival order. C(s): no candidate fires for
+ * That `fires` holds at most once in a session, over the root's inputs in arrival order. C(s): no candidate fires for
  * any data and any later LVar values. (1) After a candidate fires, C holds: with fresh data and grown LVars no
  * candidate fires on its result. (2) Every root input keeps C: from a state where candidate j does not fire for some
  * data and LVars, no input that leaves its own event unfired makes j fire for the same data and LVars. The universal

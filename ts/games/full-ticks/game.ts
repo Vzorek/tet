@@ -4,7 +4,7 @@ import { definePackage, deviceClass, physical, all, seconds, device, number, Fla
 // is its own operation, and one the root refuses at commit does nothing. While its trigger is held a pack fires a shot a
 // second for five charges; the base's organizer may empty a pack's charge from the root. A pack also docks at a charger
 // that comes near and undocks when it goes, noting each one's device id: the encounter events of a
-// game that runs as a `FullRun`, whose neighbor ids must come through whole.
+// game that runs as a `FullSession`, whose neighbor ids must come through whole.
 export const game = defineGame({ state: { local: { round: number({ min: 0, max: 1 }, 0) } } });
 
 export const charger = deviceClass({

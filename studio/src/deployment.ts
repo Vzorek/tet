@@ -3,7 +3,8 @@ import { openSerial, rootOver } from "../../admin/offline/root-link.js";
 export interface Observed {
   mac: string;
   session: string;
-  run: string;
+  setup: string;
+  game: string;
   seq: string;
   running: string;
   error: string;
@@ -72,7 +73,7 @@ export class DeploymentController {
     const fields = new URLSearchParams({ op });
     if (op === "install-package" || op === "start" || op === "pause") {
       if (!guard) throw new Error("Refresh root status before deciding again");
-      for (const key of ["mac", "session", "run", "seq", "running"] as const)
+      for (const key of ["mac", "session", "seq", "running"] as const)
         fields.set(key, guard[key]);
     }
     if (artifact)
@@ -103,8 +104,7 @@ export class DeploymentController {
       if (
         !body.observed ||
         !/^[0-9a-f]{12}$/.test(body.observed.mac) ||
-        !/^[0-9a-f]{16}$/.test(body.observed.session) ||
-        !/^[0-9a-f]{16}$/.test(body.observed.run) ||
+        !/^[0-9a-f]{8}$/.test(body.observed.session) ||
         !/^\d+$/.test(body.observed.seq) ||
         !/^[01]$/.test(body.observed.running)
       )
@@ -132,7 +132,7 @@ export function mountDeployment(
     hasArtifact?: () => boolean;
   },
 ) {
-  element.innerHTML = `<div class="deployment-toolbar"><button id="connect-root">Connect host root</button><button id="connect-serial">Connect USB serial</button><button id="disconnect-root" disabled>Disconnect</button><button id="refresh-root" disabled>Refresh</button><button id="install-root" disabled>Install built package</button><button id="start-root" disabled>Start run</button><button id="pause-root" disabled>Pause run</button></div><p id="root-status" role="status">Disconnected. Connect a root through the host or USB serial.</p><pre class="deployment-details"></pre><p>Observations describe the connected root. Mesh participant delivery and readiness are not reported by this API.</p><details><summary>Serial console logs (latest 200 lines)</summary><pre class="deployment-logs"></pre></details>`;
+  element.innerHTML = `<div class="deployment-toolbar"><button id="connect-root">Connect host root</button><button id="connect-serial">Connect USB serial</button><button id="disconnect-root" disabled>Disconnect</button><button id="refresh-root" disabled>Refresh</button><button id="install-root" disabled>Install built package</button><button id="start-root" disabled>Start session</button><button id="pause-root" disabled>Pause session</button></div><p id="root-status" role="status">Disconnected. Connect a root through the host or USB serial.</p><pre class="deployment-details"></pre><p>Observations describe the connected root. Mesh participant delivery and readiness are not reported by this API.</p><details><summary>Serial console logs (latest 200 lines)</summary><pre class="deployment-logs"></pre></details>`;
   const button = (id: string) =>
     element.querySelector<HTMLButtonElement>("#" + id)!;
   const status = element.querySelector<HTMLElement>("#root-status")!;

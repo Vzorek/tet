@@ -51,7 +51,7 @@ export interface RuntimePackage {
   /** Whether the full root may reconcile local state; absent means "pausedCorrectionsOnly" (docs/rules.md). */
   corrections?: "pausedCorrectionsOnly" | "liveCorrections";
   requiredRoot: "partial" | "full";
-  /** How many hours a run is expected to last, 1 to 255; absent means 8 (definePackage's `expectedHours`). */
+  /** How many hours a session is expected to last, 1 to 255; absent means 8 (definePackage's `expectedHours`). */
   expectedHours?: number;
   /** The execution ABI: 1 (default) Bayou replicas, 2 the partial-root runtime. */
   abi?: 1 | 2;

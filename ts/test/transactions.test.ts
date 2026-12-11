@@ -375,7 +375,7 @@ test("the offer and the responder's ending must fit one frame", () => {
       data: Array.from({ length: data }, (_, i) => datum(`d${i}`)),
       ...(role === "responder" ? { respond: { predicates: [], apply: [], physical: physical(reads) } } : {}) }],
   });
-  assert.equal(partialFrames.offerFixedBytes + 4 * 4, 45, "four u32 data values always fit an offer");
+  assert.equal(partialFrames.offerFixedBytes + 4 * 4, 46, "four u32 data values always fit an offer");
   assert.deepEqual(frameProblems([side("initiator", 4, 0)], "partial"), []);
   // 32 fixed bytes, the data among them, and 4 a u32 physical value: 348 fit one uplink event's 1,427 bytes (1,424),
   // 349 do not (1,428), as a full root gets the record whole.

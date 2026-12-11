@@ -330,7 +330,7 @@ while True:
         command, pending = pending.split(b'\\n', 1)
         command = command.decode().strip()
         if command == 'status':
-            reply = 'ordinary ESP log\\nTET STATUS root=1 mac=aabbccddeeff session=0 run=0 seq=0 running=0 error=none'
+            reply = 'ordinary ESP log\\nTET STATUS root=1 mac=aabbccddeeff session=0 setup=0 game=0 seq=0 running=0 error=none'
         elif command.startswith('data '):
             data += bytes.fromhex(command[5:])
             reply = 'TET OK data ' + format(len(data),'x')

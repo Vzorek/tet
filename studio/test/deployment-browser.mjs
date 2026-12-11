@@ -23,7 +23,7 @@ await page.addInitScript(()=>{
       readable:new ReadableStream({start(controller){input=controller;}}),
       writable:new WritableStream({async write(bytes){
         const command=new TextDecoder().decode(bytes).trimEnd();state.commands.push(command);
-        if(command==='status')reply('I (42) root: serial monitor log\r\nTET STATUS root=1 mac=020000000001 session=0 run=0 seq=0 running=0 error=none\r\n');
+        if(command==='status')reply('I (42) root: serial monitor log\r\nTET STATUS root=1 mac=020000000001 session=0 setup=0 game=0 seq=0 running=0 error=none\r\n');
         else if(command.startsWith('sync'))reply(`TET ERROR ${command}: unknown command\n`);
         else if(command.startsWith('games '))reply(state.garble?'TET NOISE\n':'TET OK games 1 0 0\n');
         else if(command.startsWith('data ')){

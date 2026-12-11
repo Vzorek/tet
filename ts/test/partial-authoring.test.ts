@@ -326,10 +326,10 @@ ${player}export default definePackage({ classes: [player] });\n`);
     package: { keys: [], environment: [], adapters: [], timelineEvents: [{ name: "tell", code: 1, data: data(n), once: false }] },
   });
   // At 4 bytes a u32 value: request data ≤ 1,427 bytes (the device's 6-byte id in the header), a journal L record's
-  // data ≤ 1,438, a timeline event's ≤ 1,355, which the timeline's game events share.
-  assert.deepEqual(frameProblems([game(338)], "partial"), []);
-  assert.deepEqual(frameProblems([game(339)], "partial").map(item => item.message), [
-    'Timeline event "tell" in the timeline may take 1363 bytes (7 fixed + 1356 for its data); the timeline holds 1367 for game events.',
+  // data ≤ 1,438, a timeline event's ≤ 1,360, which the timeline's game events share.
+  assert.deepEqual(frameProblems([game(340)], "partial"), []);
+  assert.deepEqual(frameProblems([game(341)], "partial").map(item => item.message), [
+    'Timeline event "tell" in the timeline may take 1371 bytes (7 fixed + 1364 for its data); the timeline holds 1367 for game events.',
   ]);
   assert.deepEqual(frameProblems([game(357)], "partial").map(item => item.message), [
     'Timeline event "tell" in the timeline may take 1435 bytes (7 fixed + 1428 for its data); the timeline holds 1367 for game events.',
@@ -492,7 +492,7 @@ game.on(req, sequence(game.state.local.n.add(1), scored.send({ v: req.data.v }))
 ${player}export default definePackage({ classes: [player] });\n`);
   const unbounded = timeline(every.found);
   assert.equal(unbounded.length, 2);
-  assert.deepEqual(unbounded[0], [Message, 'The timeline holds at least 123 timeline events of the widest type, "scored" ' +
+  assert.deepEqual(unbounded[0], [Message, 'The timeline holds at least 124 timeline events of the widest type, "scored" ' +
     "(11 bytes each), in 1367 bytes; each organizer pause and resume takes 12 of them."]);
   assert.equal(unbounded[1][0], Warning);
   assert.match(String(unbounded[1][1]), /^Timeline event "scored" may be pushed an unbounded number of times in one session \(.+\); once the timeline is full the root refuses further pushes and the game goes on without them\.$/);

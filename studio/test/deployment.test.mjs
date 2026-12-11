@@ -8,7 +8,7 @@ const source = (await readFile(new URL('../src/deployment.ts', import.meta.url),
 const {rootOver} = await import(link);
 const js = ts.transpileModule(source, {compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022}}).outputText;
 const {DeploymentController, ProxyTransport} = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'));
-const observed = {mac:'aabbccddeeff',session:'0000000000000000',run:'0000000000000000',seq:'0',running:'0',error:'none'};
+const observed = {mac:'aabbccddeeff',session:'00000000',setup:'0000',game:'0000000000000000',seq:'0',running:'0',error:'none'};
 function port(reply) {
   let input; let written=''; const commands=[];
   return {commands, readable:new ReadableStream({start(c){input=c;}}), writable:new WritableStream({write(bytes){
@@ -20,7 +20,7 @@ function port(reply) {
 test('controller clears stale guards and quarantines unknown outcomes without retry',async()=>{
   const calls=[];const controller=new DeploymentController({close:async()=>{},execute:async form=>{calls.push(form); if(calls.length===1)return {status:200,body:{observed}};throw Error('lost reply');}});
   await controller.request('status');await assert.rejects(controller.request('install-package',new Uint8Array([1,2])));
-  const f=new URLSearchParams(calls[1]);assert.equal(f.get('artifact'),'0102');for(const k of ['mac','session','run','seq','running'])assert.equal(f.get(k),observed[k]);
+  const f=new URLSearchParams(calls[1]);assert.equal(f.get('artifact'),'0102');for(const k of ['mac','session','seq','running'])assert.equal(f.get(k),observed[k]);
   assert.equal(controller.observed,undefined);await assert.rejects(controller.request('status'));assert.equal(calls.length,2);
 });
 test('known stale guard can refresh; host adapter sends exact origin-relative contract',async()=>{
@@ -35,7 +35,7 @@ test('real shared RootProxy Wasm verifies chunks, staging, object hash and prese
   for(const scenario of ['success','leftover','wrong-hash','missing-object']) {
     let staged=scenario==='leftover'?5:0;
     const p=port(command=>{
-      if(command==='status')return 'log coexistence\nTET STATUS root=1 mac=aabbccddeeff session=0 run=0 seq=0 running=0 error=none\r\n';
+      if(command==='status')return 'log coexistence\nTET STATUS root=1 mac=aabbccddeeff session=0 setup=0 game=0 seq=0 running=0 error=none\r\n';
       if(command.startsWith('sync'))return `TET ERROR ${command}: unknown command\n`; // The new connection's first.
       if(command==='drop')return 'TET ERROR drop: unknown command\n'; // An older root, which keeps what was left over.
       if(command.startsWith('data ')){staged+=(command.length-5)/2;return `TET OK data ${staged.toString(16)}\n`;}

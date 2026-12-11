@@ -341,7 +341,7 @@ export interface PackageMetadata {
   deviceTypes?: DeviceTypeBudget[];
   /** The interfaces each device type that the package says so for hosts guests by (device-types.ts). */
   hostInterfaces?: Readonly<Record<string, readonly string[]>>;
-  /** How many hours a run is expected to last, from definePackage's `expectedHours`. */
+  /** How many hours a session is expected to last, from definePackage's `expectedHours`. */
   expectedHours?: number;
   /** Declared with definePackage; the build options may also set them. */
   allowPause?: boolean;

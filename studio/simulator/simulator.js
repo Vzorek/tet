@@ -110,7 +110,7 @@ window.fetch = async (url, init) => {
   return ownFetch(url, init);
 };
 
-localStorage.setItem("bricks-nicknames", JSON.stringify({ run: view.run, names: view.devices.map(d => [d.id, d.name]) }));
+localStorage.setItem("bricks-nicknames", JSON.stringify({ session: view.session, names: view.devices.map(d => [d.id, d.name]) }));
 const deviceOf = id => view.devices.find(device => device.id === id);
 
 /// What admin/web looks for (docs/admin-internals.md).

@@ -1,5 +1,5 @@
-barter message GAME1015 ts/games/barter/game.ts:112:22 The timeline holds at least 194 timeline events of the widest type, "round" (7 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
-barter warning GAME1015 ts/games/barter/game.ts:112:22 Timeline event "round" may be pushed an unbounded number of times in one run (after again [game.ts:113] emit "round", a later root input can emit "round" again); once the timeline is full the root refuses further pushes and the game goes on without them.
+barter message GAME1015 ts/games/barter/game.ts:112:22 The timeline holds at least 195 timeline events of the widest type, "round" (7 bytes each), in 1367 bytes; each organizer pause and resume takes 12 of them.
+barter warning GAME1015 ts/games/barter/game.ts:112:22 Timeline event "round" may be pushed an unbounded number of times in one session (after again [game.ts:113] emit "round", a later root input can emit "round" again); once the timeline is full the root refuses further pushes and the game goes on without them.
 barter warning GAME1019 ts/games/barter/game.ts:97:16 Class trader's JS callbacks (6) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 barter/class-1.js 09bcf517712593fdef4a220d1ef7c495e03dd9b3a6921f12723933248a525cb9
 barter/class-2.js 4c3d7b4b2e59da681f76e55d0f96098e9390722dbf45c444d3511e7c3bb9da7b
@@ -14,7 +14,7 @@ callbacks warning GAME1019 ts/games/callbacks/game.ts:31:42 Class player's JS ca
 callbacks/class-1.js 2fba89ca3e68ff144cead428e2e1ea9822ca1db2128e26312f6c2da5d19428f0
 callbacks/class-2.js f23b4af2d3c4731fb0432d046465460a29a89e22074e7ac84f8198e4d4d975f5
 callbacks/package.bin 22cd83a6ba70141e703fc7419d4dc660fa56492fab614eb35e2c72498f7aab9d
-card-trucks-always message GAME1015 ts/games/card-trucks-always/game.ts:7:22 The timeline holds at least 170 timeline events of the widest type, "shift" (8 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
+card-trucks-always message GAME1015 ts/games/card-trucks-always/game.ts:7:22 The timeline holds at least 170 timeline events of the widest type, "shift" (8 bytes each), in 1367 bytes; each organizer pause and resume takes 12 of them.
 card-trucks-always message GAME1022 ts/games/card-trucks-always/game.ts:30:25 Guest class "truck" is hosted by "box".
 card-trucks-always warning GAME1001 ts/games/card-trucks-always/game.ts:27:61 serve -> serveDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"0","s1":"0","s2":"999999","s3":"0","b0":"1000000","b1":"1000000","b2":"0","choice":"4"},"afterConcurrent":{"s0":"0","s1":"0","s2":"1000000","s3":"0","b0":"1000000","b1":"1000000","b2":"0","choice":"4"}}}
 card-trucks-always warning GAME1001 ts/games/card-trucks-always/game.ts:53:78 load -> loadDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"15","s1":"0","s2":"0","s3":"0","s4":"0","s5":"0","s6":"0","s7":"0","s8":"0","a0":"5","a1":"0","b0":"1","b1":"0","choice":"1","p0":false},"afterConcurrent":{"s0":"16","s1":"0","s2":"0","s3":"0","s4":"0","s5":"0","s6":"0","s7":"0","s8":"0","a0":"5","a1":"0","b0":"1","b1":"0","choice":"1","p0":false}}}
@@ -24,7 +24,7 @@ card-trucks-always warning GAME1001 ts/games/card-trucks-always/game.ts:59:122 i
 card-trucks-always warning GAME1001 ts/games/card-trucks-always/game.ts:61:1 rest -> restDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"0","s1":"0","s2":"0","s3":"0","s4":"254","s5":"0","s6":"0","s7":"0","s8":"1","a0":"1","b0":"1","b1":"0","choice":"2","p0":true},"afterConcurrent":{"s0":"0","s1":"0","s2":"0","s3":"0","s4":"255","s5":"0","s6":"0","s7":"0","s8":"0","a0":"1","b0":"1","b1":"0","choice":"2","p0":true}}}
 card-trucks-always warning GAME1001 ts/games/card-trucks-always/game.ts:65:1 enter(truck) -> enter(truck)Dependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"1","s1":"0","s2":"0","s3":"0","a0":"0","a1":"1","a2":"0","b0":"0","b1":"1","b2":"0","choice":"2"},"afterConcurrent":{"s0":"2","s1":"0","s2":"0","s3":"0","a0":"0","a1":"1","a2":"0","b0":"0","b1":"1","b2":"0","choice":"2"}}}
 card-trucks-always warning GAME1001 ts/games/card-trucks-always/game.ts:67:1 leave(truck) -> leave(truck)Dependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"0","s1":"0","s2":"0","s3":"999999","a0":"0","a1":"0","b0":"0","b1":"0","b2":"0","choice":"3"},"afterConcurrent":{"s0":"0","s1":"0","s2":"0","s3":"1000000","a0":"0","a1":"0","b0":"0","b1":"0","b2":"0","choice":"3"}}}
-card-trucks-always warning GAME1015 ts/games/card-trucks-always/game.ts:7:22 Timeline event "shift" may be pushed an unbounded number of times in one run (after shift [game.ts:9] emit "shift", a later root input can emit "shift" again); once the timeline is full the root refuses further pushes and the game goes on without them.
+card-trucks-always warning GAME1015 ts/games/card-trucks-always/game.ts:7:22 Timeline event "shift" may be pushed an unbounded number of times in one session (after shift [game.ts:9] emit "shift", a later root input can emit "shift" again); once the timeline is full the root refuses further pushes and the game goes on without them.
 card-trucks-always/class-1.js 4be24313f258b3d5db35f33872276ed53d730df6be9118a00a50b631737c21f3
 card-trucks-always/class-2.js 866d24a8db14c315fe25885a59bdb23fce9b3256edb9a007849d4d51b4979a3e
 card-trucks-always/class-3.js 4a97ce5ca7c16c30f34739f7b8120684da114c73c3428ebf50d3f9c8b1311c72
@@ -39,9 +39,9 @@ card-trucks-partial/class-3.js 76d346c2bc2c7bd4ae293411ba795facf4ce59e3bf35299d4
 card-trucks-partial/adapter-box-reader.js 89b6578d7b315eb95b4e5014c5e88e951cabec8a4da25b67bfbcebbac9daf631
 card-trucks-partial/adapter-truck-reader.js 4808cf7784b4f1936cf88c842bd872f6c3471eecec03117d895134fabbf79c32
 card-trucks-partial/package.bin 499a65f4374bab5f11a921a2c8081fe9e1e353f8113c12313178db215c5b05fd
-card-trucks message GAME1015 ts/games/card-trucks/game.ts:8:22 The timeline holds at least 170 timeline events of the widest type, "shift" (8 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
+card-trucks message GAME1015 ts/games/card-trucks/game.ts:8:22 The timeline holds at least 170 timeline events of the widest type, "shift" (8 bytes each), in 1367 bytes; each organizer pause and resume takes 12 of them.
 card-trucks message GAME1022 ts/games/card-trucks/game.ts:33:25 Guest class "truck" is hosted by "box".
-card-trucks warning GAME1015 ts/games/card-trucks/game.ts:8:22 Timeline event "shift" may be pushed an unbounded number of times in one run (after shift [game.ts:10] emit "shift", a later root input can emit "shift" again); once the timeline is full the root refuses further pushes and the game goes on without them.
+card-trucks warning GAME1015 ts/games/card-trucks/game.ts:8:22 Timeline event "shift" may be pushed an unbounded number of times in one session (after shift [game.ts:10] emit "shift", a later root input can emit "shift" again); once the timeline is full the root refuses further pushes and the game goes on without them.
 card-trucks/class-1.js 8262716e109c28f3c500f9e9a03084cbd9618b025acb498b54eee092e2be5f98
 card-trucks/class-2.js a282055f19fa4344ac5fed9e3cb47e6aaa640a608295993a620422b560ffe7fe
 card-trucks/class-3.js 4a97ce5ca7c16c30f34739f7b8120684da114c73c3428ebf50d3f9c8b1311c72
@@ -55,8 +55,8 @@ charging/class-3.js f941446873bb2fd0ef883188ab507a8a0b307e3bd5c199007ae91a2f6f25
 charging/adapter-charger-generic.js 6a58a94f1350c6f498d5f6fce103c9e5d24010d321a66744997234c5ca350899
 charging/adapter-player-generic.js a62a2e78f2fd73a119594e9fc9774b429063058b9c5bd661f17a31c49e5d4cb8
 charging/package.bin df5d97015bb9c0fabff41f82bbf1829255c163b37d070228212c628f62bc0a29
-flag-race message GAME1015 ts/games/flag-race/game.ts:22:22 The timeline holds at least 136 timeline events of the widest type, "bonus" (10 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
-flag-race warning GAME1015 ts/games/flag-race/game.ts:22:22 Timeline event "bonus" may be pushed an unbounded number of times in one run (after award [game.ts:31] emit "bonus", a later root input can emit "bonus" again); once the timeline is full the root refuses further pushes and the game goes on without them.
+flag-race message GAME1015 ts/games/flag-race/game.ts:22:22 The timeline holds at least 136 timeline events of the widest type, "bonus" (10 bytes each), in 1367 bytes; each organizer pause and resume takes 12 of them.
+flag-race warning GAME1015 ts/games/flag-race/game.ts:22:22 Timeline event "bonus" may be pushed an unbounded number of times in one session (after award [game.ts:31] emit "bonus", a later root input can emit "bonus" again); once the timeline is full the root refuses further pushes and the game goes on without them.
 flag-race/class-1.js c4916bebaf2a00a3b33e5e19c21da0f7675e989348bd120e05130d52a20c03de
 flag-race/class-2.js 0d07e5146acf69b7046cb5d8c064521b64e349669f676593d9805bcc6acfa77b
 flag-race/adapter-player-generic.js 45bb90dc4b9a66249a7fba5dfb6f9ed6382f6aadea51dfae55b61521d6bba3ec
@@ -72,8 +72,8 @@ full-bench/adapter-game-s3-root.js 2b9341e4e25c7ec0b1d68576c73ec4e01ec79a8bc0c5c
 full-bench/adapter-panel-semaphore.js 8331086d5241407365610f7aedba8bd844f62d408e34c848f93675c6e430903a
 full-bench/adapter-stall-semaphore.js 0818c55dacc06d8c746604bf424c4b5a3dd7c833f22dca9e4d0a27a7a8d21388
 full-bench/package.bin 355842022d9476f4eb2276868f94a1949e1c7b422fbb284c4b64eb239a21b257
-full-charging message GAME1015 ts/games/full-charging/game.ts:23:22 The timeline holds at least 151 timeline events of the widest type, "storm" (9 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
-full-charging warning GAME1015 ts/games/full-charging/game.ts:23:22 Timeline event "storm" may be pushed an unbounded number of times in one run (after warn [game.ts:25] emit "storm", a later root input can emit "storm" again); once the timeline is full the root refuses further pushes and the game goes on without them.
+full-charging message GAME1015 ts/games/full-charging/game.ts:23:22 The timeline holds at least 151 timeline events of the widest type, "storm" (9 bytes each), in 1367 bytes; each organizer pause and resume takes 12 of them.
+full-charging warning GAME1015 ts/games/full-charging/game.ts:23:22 Timeline event "storm" may be pushed an unbounded number of times in one session (after warn [game.ts:25] emit "storm", a later root input can emit "storm" again); once the timeline is full the root refuses further pushes and the game goes on without them.
 full-charging/class-1.js c8a99c9b7e5d30778d676952c693c7f0555131f7286b01a04f52e1ab12009258
 full-charging/class-2.js 612aa72f922c7ee0472507791f75d578f327f94403749bff6dafe3b16520ab6a
 full-charging/class-3.js 73247daf65dd88b222f0967e285ba2830dcd36e829711043cf02bb057db34b03
@@ -83,8 +83,8 @@ full-charging/adapter-charger-generic.js 45b2770afd893b4109f4dbfcaf9acd72f013e4a
 full-charging/adapter-pack-generic.js 93dd4ee3666584903b272c3cb6a4b74dda598789655263461b1b769c74b18109
 full-charging/invariants.js e073dc83c3b55c3c2637218779ad392742ff28d7bc37466cc8ba733b2ec95d84
 full-charging/package.bin 151c33707cb19c79d0d0b38aabf1627bfe1c5e2afeb7809fe444cbe8eb01e7c7
-full-claims message GAME1015 ts/games/full-claims/game.ts:16:22 The timeline holds at least 151 timeline events of the widest type, "round" (9 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
-full-claims warning GAME1015 ts/games/full-claims/game.ts:16:22 Timeline event "round" may be pushed an unbounded number of times in one run (after call [game.ts:18] emit "round", a later root input can emit "round" again); once the timeline is full the root refuses further pushes and the game goes on without them.
+full-claims message GAME1015 ts/games/full-claims/game.ts:16:22 The timeline holds at least 151 timeline events of the widest type, "round" (9 bytes each), in 1367 bytes; each organizer pause and resume takes 12 of them.
+full-claims warning GAME1015 ts/games/full-claims/game.ts:16:22 Timeline event "round" may be pushed an unbounded number of times in one session (after call [game.ts:18] emit "round", a later root input can emit "round" again); once the timeline is full the root refuses further pushes and the game goes on without them.
 full-claims/class-1.js 1b5d7a944587fd1f24e05d3e7644dbc86e924e67600fdeceeb67e935c4b28110
 full-claims/class-2.js 21860b219d3b4dd69ecb70cae05af99ef9bf2ac1354a97c5bab550f35aa16faf
 full-claims/adapter-player-generic.js 6c89f445b7301144e9fdc6f43e53b817290bd8b5c7e3695f5abbf4d18a2d1978
@@ -136,8 +136,8 @@ owner-combat warning GAME1001 ts/games/owner-combat/game.ts:28:39 hit -> hitDepe
 owner-combat/class-1.js b2a286177420803fd4354cd773d046cb1d0a8555f278cd2709cdb40893835099
 owner-combat/class-2.js f23b4af2d3c4731fb0432d046465460a29a89e22074e7ac84f8198e4d4d975f5
 owner-combat/package.bin e4161df1855db112e104b8302fe5c0b87df06f1b2cbc7fd81845cdfc9e5b2739
-partial-bench message GAME1015 ts/games/partial-bench/game.ts:14:21 The timeline holds at least 123 timeline events of the widest type, "rang" (11 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
-partial-bench warning GAME1015 ts/games/partial-bench/game.ts:14:21 Timeline event "rang" may be pushed an unbounded number of times in one run (after ring [game.ts:15] emit "rang", a later root input can emit "rang" again); once the timeline is full the root refuses further pushes and the game goes on without them.
+partial-bench message GAME1015 ts/games/partial-bench/game.ts:14:21 The timeline holds at least 124 timeline events of the widest type, "rang" (11 bytes each), in 1367 bytes; each organizer pause and resume takes 12 of them.
+partial-bench warning GAME1015 ts/games/partial-bench/game.ts:14:21 Timeline event "rang" may be pushed an unbounded number of times in one session (after ring [game.ts:15] emit "rang", a later root input can emit "rang" again); once the timeline is full the root refuses further pushes and the game goes on without them.
 partial-bench/class-1.js ce08ab723671cea52acbbce2f54e18fc43ff34663e755f134122afd01a067de3
 partial-bench/class-2.js ac50ece84814d9eea41b267ccee4d75e00881a370513b47538c917bd00e15fb2
 partial-bench/class-3.js 1e55b75463d9fcd77a77df36f7f3fa749c00424b2f22839a0c8749cd9ddbc34a
@@ -145,8 +145,8 @@ partial-bench/adapter-panel-semaphore.js 387f432cfbed8748d591053cba9c480fa841233
 partial-bench/adapter-game-semaphore.js 125156bfa01b58c818dbdfcaeec9d16f14e539d79e0ef1f42a3562ee61cb3be7
 partial-bench/adapter-sensor-generic.js 30d335a3454672e09841b83adafbd57bb39cd36dc8d5779a906b84d633728892
 partial-bench/package.bin 5a15448bb6a0aa67556b0e3fe3146630c3e2d06689f96179c9353c4cc353323b
-partial-callbacks message GAME1015 ts/games/partial-callbacks/game.ts:9:1 The timeline holds at least 170 timeline events of the widest type, "announce" (8 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
-partial-callbacks warning GAME1015 ts/games/partial-callbacks/game.ts:9:1 Timeline event "announce" may be pushed an unbounded number of times in one run (unverified: A JS callback is not verified: a counterexample may use values it never produces); once the timeline is full the root refuses further pushes and the game goes on without them.
+partial-callbacks message GAME1015 ts/games/partial-callbacks/game.ts:9:1 The timeline holds at least 170 timeline events of the widest type, "announce" (8 bytes each), in 1367 bytes; each organizer pause and resume takes 12 of them.
+partial-callbacks warning GAME1015 ts/games/partial-callbacks/game.ts:9:1 Timeline event "announce" may be pushed an unbounded number of times in one session (unverified: A JS callback is not verified: a counterexample may use values it never produces); once the timeline is full the root refuses further pushes and the game goes on without them.
 partial-callbacks warning GAME1019 ts/games/partial-callbacks/game.ts:12:21 Class game's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 partial-callbacks warning GAME1019 ts/games/partial-callbacks/game.ts:55:38 Class player's JS callbacks (10) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 partial-callbacks warning GAME1019 ts/games/partial-callbacks/game.ts:60:17 Class stall's JS callbacks (2) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
@@ -159,8 +159,8 @@ partial-counter/class-1.js ee6fe0594b434d5e5f861d561a7a255410ddebd41acb80a92eeba
 partial-counter/class-2.js f23b4af2d3c4731fb0432d046465460a29a89e22074e7ac84f8198e4d4d975f5
 partial-counter/adapter-player-generic.js 4a11c5b16d455495a4213aec3b2f747afc09637b3dfe030ecbbd8239ec614ab5
 partial-counter/package.bin d763e43ca4593e731480f50fa3e5d2fa44dfa86db754fd68a9b1353e0b3839c4
-partial-packs message GAME1015 ts/games/partial-packs/game.ts:25:22 The timeline holds at least 170 timeline events of the widest type, "storm" (8 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them.
-partial-packs warning GAME1015 ts/games/partial-packs/game.ts:25:22 Timeline event "storm" may be pushed an unbounded number of times in one run (after warn [game.ts:26] emit "storm", a later root input can emit "storm" again); once the timeline is full the root refuses further pushes and the game goes on without them.
+partial-packs message GAME1015 ts/games/partial-packs/game.ts:25:22 The timeline holds at least 170 timeline events of the widest type, "storm" (8 bytes each), in 1367 bytes; each organizer pause and resume takes 12 of them.
+partial-packs warning GAME1015 ts/games/partial-packs/game.ts:25:22 Timeline event "storm" may be pushed an unbounded number of times in one session (after warn [game.ts:26] emit "storm", a later root input can emit "storm" again); once the timeline is full the root refuses further pushes and the game goes on without them.
 partial-packs/class-1.js 8c5ab096923a31225db8261e32f4df104af0ffbf8bdc398331251a42bef4c339
 partial-packs/class-2.js 9ef2bcfa931412b54b12781a76d53da495214f876d1cc729b79c1201abb5c67f
 partial-packs/class-3.js 3574e69813e3bad37f43ef81838788c5a79850f331505b6ab90fcb8d24dc34b8

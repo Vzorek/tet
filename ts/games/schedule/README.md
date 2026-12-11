@@ -7,7 +7,7 @@ events](../../../docs/rules.md)). The pausable build
 
 It keeps `corrections: "liveCorrections"`: `bayou_node_tests` uses its pausable build
 to cover a pausable game whose skipped events are skipped whole and whose root submits
-an event into a device's history while the run is not paused, with the root's game
+an event into a device's history while the session is not paused, with the root's game
 time. Only `"liveCorrections"` has both; under `"pausedCorrectionsOnly"` a skipped event keeps its final part
 (here the due time it schedules) and the root writes no device's history. Its merge
 actions reschedule, which writes a local due field, as only `"liveCorrections"` allows. See

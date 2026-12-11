@@ -24,17 +24,17 @@ export const partialFrames = {
    */
   reactionFixedBytes: 9,
   /**
-   * A request alone in a `0xc1` uplink frame: tag, run, the device's 6-byte id, first sequence, u8 count, u8 length,
+   * A request alone in a `0xc1` uplink frame: tag, session, the device's 6-byte id, first sequence, u8 count, u8 length,
    * u8 type.
    */
   requestFixedBytes: 20,
   /**
-   * A `0xc0` state frame with the class's beacon and no LVar entries: tag, run, the 6-byte id, sequence, digest and
-   * the entry count; the beacon runs to the frame's end.
+   * A `0xc0` state frame with the class's beacon and no LVar entries: tag, session, the 6-byte id, the sender's class,
+   * sequence, digest and the entry count; the beacon runs to the frame's end.
    */
   beaconFixedBytes: 23,
   /**
-   * A `0xc5` offer frame: tag, run, the sender's 6-byte id, u8 type (13); the responder's 6-byte id, transaction
+   * A `0xc5` offer frame: tag, session, the sender's 6-byte id and class, u8 type (14); the responder's 6-byte id, transaction
    * sequence and give-up time (16). The data carry no count: the type fixes their layout.
    */
   offerFixedBytes: 30,

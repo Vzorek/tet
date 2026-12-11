@@ -46,11 +46,11 @@ export function timelineDiagnostics(game: GameModel, root: ScopedRootVerificatio
     const why = !result ? "the verifier did not run" : result.once.status === "disproven"
       ? `${result.once.counterexample.check}` : `unverified: ${result.once.reason}`;
     report(note.sourceNode, ts.DiagnosticCategory.Warning, `Timeline event "${note.name}" may be pushed an unbounded number of ` +
-      `times in one run (${why}); once the timeline is full the root refuses further pushes and the game goes on ` +
+      `times in one session (${why}); once the timeline is full the root refuses further pushes and the game goes on ` +
       "without them.");
   }
   if (bounded && total > timelineShare) {
-    report(undefined, ts.DiagnosticCategory.Warning, `The timeline events the root may push take up to ${total} bytes in one run; ` +
+    report(undefined, ts.DiagnosticCategory.Warning, `The timeline events the root may push take up to ${total} bytes in one session; ` +
       `the timeline holds ${timelineShare}, so the root may refuse some of them.`);
   }
   return out;
