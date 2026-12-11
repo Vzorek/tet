@@ -446,6 +446,8 @@ export function createAuthoring(): Authoring {
     defineGame: (...args: unknown[]) => new DeviceClass("defineGame", args),
     definePartitionedGame: declaration("definePartitionedGame"),
     definePackage: declaration("definePackage"),
+    // A setup file's (setup-file.ts): its rows are plain data, read after the game is built.
+    defineSetup: (...args: unknown[]) => record("defineSetup", args, undefined, {}, {}, true),
     run: plainCall("run"), sequence: plainCall("sequence"), guards: (...args: unknown[]) => arms(record("guards", args)), match: (...args: unknown[]) => arms(record("match", args)),
     all: plainCall("all"), elapsed: plainCall("elapsed"),
     seconds: duration("seconds", 1000), minutes: duration("minutes", 60_000),

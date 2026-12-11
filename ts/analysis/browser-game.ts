@@ -45,6 +45,8 @@ export interface BrowserBuildResult {
   metadata?: RuntimePackage;
   /** The names table's lines after its header (docs/compiler.md). */
   names?: string;
+  /** The setups of the project's setup files (docs/setups.md). */
+  setups?: CompileResult["setups"];
   verification?: CompileResult["verification"];
   rootVerification?: CompileResult["rootVerification"];
 }
@@ -81,7 +83,8 @@ export async function buildBrowserGame(files: Readonly<Record<string, string>>, 
     },
   };
   const configDiagnostics: ts.Diagnostic[] = [];
-  let roots = ["/game.ts"];
+  // Without a config: the game, and its setup files (docs/setups.md).
+  let roots = ["/game.ts", ...[...projectFiles.keys()].filter(file => /^\/(setup|setups\/[^/]+)\.ts$/.test(file)).sort()];
   let compilerOptions = defaults;
   if (fileExists(configPath)) {
     const parsed = ts.getParsedCommandLineOfConfigFile(configPath, { noEmit: true }, {
@@ -120,7 +123,7 @@ export async function buildBrowserGame(files: Readonly<Record<string, string>>, 
     const packageBytes = result.artifacts?.find(artifact => artifact.name === "package.bin")?.content;
     return {
       diagnostics: result.diagnostics.map(browserDiagnostic), packageBytes: packageBytes as Uint8Array | undefined,
-      metadata: result.runtimePackage, names: result.names, verification: result.verification, rootVerification: result.rootVerification,
+      metadata: result.runtimePackage, names: result.names, setups: result.setups, verification: result.verification, rootVerification: result.rootVerification,
     };
   } catch (error) {
     return { diagnostics: [...diagnostics.map(browserDiagnostic), {

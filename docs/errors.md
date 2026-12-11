@@ -23,6 +23,7 @@ The build checks a game before it can run. What it says has a number, `GAME1005`
 - **`GAME1020`**: a `when` that never happens, as those before it always do first. Change their order.
 - **`GAME1022`**: tells which classes are hosts of a card.
 - **`GAME1023`**: two setup values have one name and different ranges. Rename one, or make them alike.
+- **`GAME1024`**: a [setup file](setups.md) does not fit the game: a value it does not have, or out of its range, a class that is not there, a value missing. The message says which.
 
 ## Limits
 

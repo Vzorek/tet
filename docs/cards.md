@@ -114,5 +114,5 @@ To say that a device type of your own reads cards: `definePackage({ deviceTypes:
 
 - [Rules](rules.md): `onEnter`, transactions.
 - [Screens](screens.md): device adapters.
-- [Admin page](admin.md): the rows of a setup.
+- [Setups](setups.md): the rows of cards.
 - The example games `card-trucks` and `routing-game`.

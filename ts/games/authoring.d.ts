@@ -625,7 +625,7 @@ export interface GameDeclaration<I extends ParamMap, S extends GameStateGroups> 
  * `export const game = defineGame({ state: { global: { alarms: Sum() } } })`, then `game.state.global.alarms.add(1)`.
  */
 export declare function defineGame<const S extends GameStateGroups = Record<never, never>, const I extends ParamMap = Record<never, never>>(
-  declaration: GameDeclaration<I, S>): Game<S, I>;
+  declaration: GameDeclaration<I, S>): Game<S, I> & GameTyping<I>;
 /**
  * A part of a JS callback's state (docs/screens.md): a plain object of values, copied in before the call;
  * what the callback changed is written back after it. Each value keeps its field's kind: a number clamps to its
@@ -864,7 +864,8 @@ export interface DeviceClassDefinition<I extends ParamMap, S extends StateGroups
 }
 /** Declares a device class: `const player = deviceClass({ name: "player", state: { local: { hp: number(10) } } })`. */
 export declare function deviceClass<const S extends StateGroups = Record<never, never>, const I extends ParamMap = Record<never, never>,
-  const P extends CodecMap = Record<never, never>>(definition: DeviceClassDefinition<I, S, P>): DeviceClass<S, I, P>;
+  const P extends CodecMap = Record<never, never>, const N extends string = string, const G extends boolean = false>(
+  definition: DeviceClassDefinition<I, S, P> & { readonly name: N; readonly guest?: G }): DeviceClass<S, I, P> & ClassTyping<N, G, I>;
 /**
  * Without `root` the build derives it: partial when every construct is allowed in a game with a partial root, else full (it says which,
  * GAME1010). `"partial"` asserts it, refusing each construct a game with a partial root cannot have (GAME1011); `"full"` asks for a full root.
@@ -1347,3 +1348,56 @@ export interface DeviceClass<S extends StateGroups, I extends ParamMap = Record<
    */
   invariant(name: string, check: (state: InvariantState<S> & { readonly [K in keyof I as I[K] extends number ? never : K]: number }) => boolean): void;
 }
+
+// Setups (docs/setups.md). A setup file beside the game: `setup.ts`, or one of `setups/*.ts`.
+declare const classTypingBrand: unique symbol;
+declare const gameTypingBrand: unique symbol;
+declare const setupDefinitionBrand: unique symbol;
+/** What a setup file reads of a class's type: its name, whether it is a guest, and its params. Only the type has it. */
+export interface ClassTyping<N extends string, G extends boolean, I extends ParamMap> {
+  readonly [classTypingBrand]?: { readonly name: N; readonly guest: G; readonly params: I };
+}
+/** What a setup file reads of the game's type: its params. Only the type has it. */
+export interface GameTyping<I extends ParamMap> { readonly [gameTypingBrand]?: I }
+/** A value a setup gives for a param: a number or one of its labels, `true` or `false`, or one of its names or their number. */
+export type SetupInput<V> = V extends SetupValue<infer T>
+  ? [T] extends [boolean] ? boolean : T extends Key<infer L> ? (L extends readonly (infer Name)[] ? Name : string) | number : number | string
+  : never;
+/** Setup values by name: the params' typed, other names (state that starts from the setup) as the build checks them. */
+export type SetupValues<I, Extra = never> = { readonly [K in keyof I as I[K] extends number ? never : K]?: SetupInput<I[K]> }
+  & { readonly [name: string]: number | string | boolean | Extra | undefined };
+type SetupClassOf<M> = M extends { readonly default: { readonly classes: readonly (infer C)[] } }
+  ? C extends { readonly [classTypingBrand]?: infer T } ? NonNullable<T> : never : never;
+type SetupGameParams<M> = {
+  [K in keyof M]: M[K] extends { readonly timelineEvent: unknown; readonly request: unknown } & GameTyping<infer I> ? NonNullable<I> : never
+}[keyof M];
+/** A row of a device: matched by its MAC (12 hex digits) or the persistent name it was given; its class, if not its own. */
+export type SetupDevice<M> = ({ readonly mac: string; readonly name?: never } | { readonly name: string; readonly mac?: never })
+  & ((SetupClassOf<M> extends infer C ? C extends { name: infer N; guest: false; params: infer I }
+    ? { readonly class: N; readonly values?: SetupValues<I> } : never : never)
+    | { readonly class?: undefined; readonly values?: SetupValues<Record<never, never>> });
+/** A row of cards: matched by a card's number (12 hex digits, without the `04` at its start), or by colour and/or marking. */
+export type SetupCard<M> = ({ readonly uid: string; readonly colour?: never; readonly marking?: never }
+  | { readonly uid?: never; readonly colour?: number; readonly marking?: number })
+  & (SetupClassOf<M> extends infer C ? C extends { name: infer N; guest: true; params: infer I }
+    ? { readonly class: N; readonly values?: SetupValues<I> } : never : never);
+/** What `defineSetup` takes. */
+export interface SetupDeclaration<M> {
+  /** 1 to 65535: devices know the setup by it. */
+  readonly number: number;
+  /** Shown on the admin page; the file's name without it. */
+  readonly name?: string;
+  /** The game's values, and the lists of names of `setup.names`: `{ rounds: 3, teamNames: ["Foxes", "Owls"] }`. */
+  readonly values?: SetupValues<[SetupGameParams<M>] extends [never] ? Record<never, never> : SetupGameParams<M>, readonly string[]>;
+  /** Devices with values of their own; the first row that matches a device counts. */
+  readonly devices?: readonly SetupDevice<M>[];
+  /** Cards, as a host tries them: a row with the card's number first, else the first that fits. */
+  readonly cards?: readonly SetupCard<M>[];
+}
+export interface SetupDefinition { readonly [setupDefinitionBrand]: true }
+/**
+ * A setup of the game whose module is `rules`: `import * as rules from "./game.js"`, then
+ * `export default defineSetup(rules, { number: 1, values: { rounds: 3 }, devices: [{ name: "A", class: "player" }] })`.
+ * The build checks it against the game and writes it to `.tet/setups/<number>.json`, for the admin page.
+ */
+export declare function defineSetup<M>(rules: M, setup: SetupDeclaration<NoInfer<M>>): SetupDefinition;

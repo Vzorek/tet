@@ -64,6 +64,7 @@ flag-race/adapter-player-semaphore.js 090581465f3e641827044d15970be1cdd638c1df74
 flag-race/adapter-game-generic.js ee4aa56886af480783b750986079993bcf472ee337fa28333fcf02309beb0ed8
 flag-race/adapter-game-semaphore.js 1dc007125ae4585af1b4a5760c4ad41c49991c8194d85ebdb620b13b91c9ce81
 flag-race/package.bin 158791901ea58e90094fe33da35c449f49319f0045b02948b316424dd6bde689
+flag-race/setup-1.json 0881352e89c3c8ff595a5cbf19a58b6a5b60ff3f2164bd0b1ce08d81176cb9c7
 full-bench warning GAME1019 ts/games/full-bench/game.ts:49:22 Class panel's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 full-bench/class-1.js 805ab0666f5c94fec69e6cba7cdb0489ab3d4dda52746de9d5a903c90c682877
 full-bench/class-2.js b085d2bb5181765c7d322aeaf81c4f2e71dc4d62db2d6213157e9fd762e1ef66
@@ -208,6 +209,7 @@ routing-game/adapter-factory-rg_box.js 07dae4d6d9fe9b6afc8c7e4f74191ae5deb64d5df
 routing-game/adapter-sink-generic.js 366a7dddc24ffaa607847ead32ef6e5292f1bc298f2279b1e00076760e109290
 routing-game/adapter-sink-rg_box.js 5d249ace0a21894c88359559fdd9fd6a406bc46823071c61db53c73431519c7f
 routing-game/package.bin 8577acaa8b3568fac5ea006c0aef2135cd1c251ebd9152af6b7cd39e5e80dfa3
+routing-game/setup-1.json a95553f3443caad94205bc70e5888b5d6ab7a73358de2b54f8ce66b9909ff9b8
 schedule message GAME1010 ts/games/schedule/game.ts:8:14 This package is a game with a full root: it has global field "presses", which a game with a partial root cannot have (games with a partial root have no global scope).
 schedule warning GAME1001 ts/games/schedule/game.ts:18:40 press -> pressDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"0","s1":"999","s2":"0","s3":"0","s4":"0","s5":"0","a0":"0","b0":"0","choice":"0"},"afterConcurrent":{"s0":"0","s1":"1000","s2":"0","s3":"0","s4":"30000","s5":"0","a0":"0","b0":"0","choice":"0"}}}
 schedule warning GAME1001 ts/games/schedule/game.ts:19:64 ring -> ringDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"0","s1":"0","s2":"999","s3":"0","s4":"1","s5":"0","a0":"1","b0":"0","choice":"1"},"afterConcurrent":{"s0":"0","s1":"0","s2":"1000","s3":"0","s4":"1","s5":"0","a0":"1","b0":"0","choice":"1"}}}

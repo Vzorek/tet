@@ -10,7 +10,7 @@ npm run compile --prefix ts
 node ts/dist/analysis/game-build-cli.js --project ts/games/ghostbuster/tsconfig.json --out-dir out
 ```
 
-`out/package.bin` is the game, `out/names.txt` the names of its values.
+`out/package.bin` is the game, `out/names.txt` the names of its values, and `out/setup-<number>.json` each of its setups, when its `tsconfig.json` includes them.
 
 ## Steps
 
@@ -22,6 +22,7 @@ It is in `ts/analysis/`; `compileGame` in `game-compiler.ts` does all after the 
 4. **Prove.** The solver Z3 tries to prove things of each event (`scoped-verification.ts`): that a test is always true, that an event is sent at most once. With `"liveCorrections"` also that its condition survives being reordered.
 5. **Measure.** Limits of devices (`device-limits.ts`), of one radio message (`partial-frames.ts`), of the timeline (`timeline-budget.ts`), of a card (`card-layout.ts`), and each class is loaded into a device's JavaScript engine: in Studio, and by the command above when Studio's simulator is built, but not by `tet`.
 6. **Write.** Rules become JavaScript for mQuickJS (`runtime-game.ts`), screens are bundled (`adapter-core.ts`), and all goes into a [package](storage.md#game) (`runtime-package.ts`).
+7. **Setups.** Each `defineSetup` of the project's [setup files](setups.md), which run with the game in step 2, is checked against the package's setup values and classes, and becomes `setup-<number>.json` (`setup-file.ts`).
 
 NOTE: building a game runs its code on your computer.
 

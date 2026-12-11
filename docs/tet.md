@@ -36,7 +36,7 @@ Opens Studio on the project. Files are saved in the folder; **Reload from disk**
 
 ### `tet build [folder]`
 
-[Checks](errors.md) the game and writes `.tet/game.tet`, the file to [install](admin.md#prepare). Only Studio checks that the game fits in a device's memory.
+[Checks](errors.md) the game and its [setups](setups.md), and writes `.tet/game.tet`, the file to [install](admin.md#prepare), and each setup to `.tet/setups/<number>.json`, for the admin page. Only Studio checks that the game fits in a device's memory.
 
 ### `tet test [folder]`
 
@@ -76,6 +76,7 @@ The result is JSON; with `--json`, on one line. A build or test that fails ends 
 ## A project
 
 - **`game.ts`**: the game, with other `.ts` files it imports.
+- **`setup.ts`**, or files in **`setups/`**: [setups](setups.md), which the organizer loads on the admin page.
 - **`players.ts`**, **`scenario.json`**: [simulated players](tutorial.md#more-about-the-simulator). `scenario.json` is needed.
 - **`game.build.json`**: `{ "name": "campfire", "revision": 2 }`.
 - **`AGENTS.md`**, **`CLAUDE.md`**, **`.mcp.json`**: what an [AI agent](#ai-agents) reads.

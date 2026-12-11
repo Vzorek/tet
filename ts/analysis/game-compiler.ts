@@ -9,6 +9,7 @@ import type { SetupKeyHash } from "./setup-keys.js";
 import { partialGameSource, runtimeGameSource } from "./runtime-game.js";
 import { bundleCallbacks, unwrappedCallbacks } from "./callbacks.js";
 import { readDeviceClasses } from "./device-class.js";
+import { readSetups, type BuiltSetup } from "./setup-file.js";
 import { argOf, callerMessage, callIn, entriesOf, itemsOf, literalOf, runDefinition, type Bundler, type Definition, type Expr as Given } from "./definition.js";
 import { arenaBytes, deviceLimitProblems, deviceLimits, tableBudgets } from "./device-limits.js";
 import { cardLayout, provisionProblems } from "./card-layout.js";
@@ -77,7 +78,7 @@ export interface GameArtifact {
 
 export interface CompileResult {
   diagnostics: readonly ts.Diagnostic[];
-  /** Each class's JS, the adapters, `invariants.js` when there are invariants, and `package.bin` last; none on errors. */
+  /** Each class's JS, the adapters, `invariants.js` when there are invariants, `package.bin`, then each setup's `setup-<number>.json`; none on errors. */
   artifacts?: readonly GameArtifact[];
   runtimePackage?: RuntimePackage;
   verification?: readonly ScopedOperationVerification[];
@@ -90,6 +91,8 @@ export interface CompileResult {
    * never in the package. The filesystem build writes it as `names.txt` with the package's SHA-256 first.
    */
   names?: string;
+  /** The setups of the project's setup files (setup-file.ts), each also an artifact `setup-<number>.json`. */
+  setups?: readonly BuiltSetup[];
 }
 
 function diagnostic(node: ts.Node, code: number, messageText: string, required = true): ts.DiagnosticWithLocation {
@@ -142,8 +145,9 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
   const diagnostics = [...compilerDiagnostics];
   let game: Game | undefined;
   let classes: Game[] | undefined;
+  let definition: Definition | undefined;
   try {
-    const definition = await runDefinition(program, authoringFiles, host.build);
+    definition = await runDefinition(program, authoringFiles, host.build);
     classes = readDeviceClasses(definition, diagnostics,
       { setupKeyHash: options.setupKeyHash, allowPause: options.package?.allowPause });
     if (!classes) game = await readGame(definition, options, diagnostics);
@@ -298,11 +302,15 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
     ...runtimePackage.invariants ? [{ name: "invariants.js", content: runtimePackage.invariants }] : [],
     { name: "package.bin", content: bytes },
   ];
+  // Setup files, against the game as built: a root would refuse a setup that does not fit it.
+  const setups = classes && definition ? readSetups(definition, runtimePackage, diagnostics) : [];
+  if (diagnostics.some(isError)) return { diagnostics, verification, rootVerification };
+  artifacts.push(...setups.map(setup => ({ name: `setup-${setup.number}.json`, content: JSON.stringify({ ...setup, file: undefined }, null, 2) + "\n" })));
   const printout = [...games.map(g => formatLayout(g.classInfo?.name ?? "game", layoutOf(g, onPartial(g))) +
     (g.literals ?? []).map(({ name, value }) => `\n  param ${name} = ${value}, fixed at build`).join("")),
     ...budgets.printout ? [budgets.printout] : []].join("\n");
   return { diagnostics, artifacts, runtimePackage, verification, rootVerification, layouts: printout,
-    names: namesTable(games, shared?.keys ?? [], shared?.shared ?? []) };
+    names: namesTable(games, shared?.keys ?? [], shared?.shared ?? []), setups };
 }
 
 /**

@@ -20,7 +20,7 @@ test("flag-race builds as a partial-root ABI 2 package: a claim request, a root 
     assert.deepEqual(result.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)), []);
     assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-game-generic.js", "adapter-game-semaphore.js", "adapter-player-generic.js",
       "adapter-player-semaphore.js", "class-1.js",
-      "class-2.js", "package.bin"]);
+      "class-2.js", "package.bin", "setup-1.json"]);
 
     // Header: 'G', name, revision, not pausable, partial root, ABI 2.
     const bytes = Buffer.from(await readFile(join(dir, "package.bin")));

@@ -19,7 +19,7 @@ const authoringFiles = [
 ];
 
 export interface BuildResult extends Omit<CompileResult, "artifacts" | "runtimePackage"> {
-  /** The written files, absolute: each class's JS, the adapters, `invariants.js` if any, and `package.bin` last. */
+  /** The written files, absolute: each class's JS, the adapters, `invariants.js` if any, `package.bin`, then each setup's `setup-<number>.json`. */
   files: readonly string[];
   /** The names table written beside them, absolute (`names.txt`): not part of the package. */
   namesFile?: string;

@@ -22,7 +22,7 @@ test("the routing game builds for a full root in the default mode, with truck gu
     assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-factory-generic.js",
       "adapter-factory-rg_box.js", "adapter-game-generic.js", "adapter-sink-generic.js", "adapter-sink-rg_box.js",
       "adapter-source-generic.js", "adapter-source-rg_box.js", "class-1.js", "class-2.js", "class-3.js", "class-4.js",
-      "class-5.js", "package.bin"]);
+      "class-5.js", "package.bin", "setup-1.json"]);
     // No arm of the truck's visits is shadowed by the arms before it.
     assert.deepEqual(result.diagnostics.filter(d => d.code === 1020).map(d => d.messageText), []);
 

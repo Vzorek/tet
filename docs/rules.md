@@ -37,7 +37,7 @@ Only `name` is needed, unlike any other in the game, and not `game`.
 
 Numbers that rules read and do not change: `player.params.team`.
 
-- **`setup.number([range], [{ values }])`**, **`setup.Flag()`**: given to each device before the session. `values` names them for the organizer.
+- **`setup.number([range], [{ values }])`**, **`setup.Flag()`**: given to each device before the session, by a [setup](setups.md). `values` names them for the organizer.
 - **`setup.key(<names>)`**: one of a list of names, as `["red", "blue"] as const` or a `setup.names({ min, max })`, which the setup gives for the whole game. It picks an [entry](state.md#entries).
 - **`setup.random.u32(<min>, <max>)`**: drawn for each device as the session starts.
 - **`setup.number(range, setup.fromIdentifier(<name>, { values }))`**: from the device's identifier, or a card's colour.

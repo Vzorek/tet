@@ -193,7 +193,8 @@ everything that happened before. Its merge takes its place, or the _organizer_ d
 
 **Setup**:
 A preset of a _game_ under a number the _organizer_ chooses: its game-wide values, its lists of
-names and its rows. A row matches _devices_ by MAC or persistent name, or cards by UID, colour
+names and its rows. It is written in a setup file beside the game, which the build checks, and the
+_organizer_ may change it on the admin page. A row matches _devices_ by MAC or persistent name, or cards by UID, colour
 or marking, and gives them setup values and, optionally for a _device_, a _device class_. A
 _device_ plays the class the _organizer_ stored on it, else its row's, else the one it declares.
 _Avoid_: lineup, plan

@@ -1,1 +1,1 @@
-{"extends":"../../tsconfig.json","compilerOptions":{"noEmit":true},"include":["game.ts"],"exclude":[]}
+{"extends":"../../tsconfig.json","compilerOptions":{"noEmit":true},"include":["game.ts","setup.ts"],"exclude":[]}
