@@ -37,7 +37,7 @@ assert.ok(literals.length > 300);
 // Czech counts in three ways.
 globalThis.document = { documentElement: {}, querySelectorAll: () => [] };
 translate('cs');
-assert.deepEqual([1, 2, 4, 5, 0, 22].map(n => t('runs', { n })), ['1 kolo', '2 kola', '4 kola', '5 kol', '0 kol', '22 kol']);
+assert.deepEqual([1, 2, 4, 5, 0, 22].map(n => t('sessionCount', { n })), ['1 relace', '2 relace', '4 relace', '5 relací', '0 relací', '22 relací']);
 assert.equal(document.documentElement.lang, 'cs');
 
 // What the root warns of, each in plain words; not what the page shows elsewhere.

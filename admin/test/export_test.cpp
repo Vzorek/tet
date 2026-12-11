@@ -41,23 +41,23 @@ int main(int argc, char** argv) {
     // Workspaces before BADMIN04 named a class in each row; a TET setup no longer carries one (a device declares its
     // class itself), so reading them drops it.
     auto v2_export = execute(v2, "op=export-setup&revision=1&id=setup-1");
-    assert(decode(v2_export).revision == 7 && rows(decode(v2_export), true).size() == 1);
+    assert(decode(v2_export).number == 1 && rows(decode(v2_export), true).size() == 1);
     assert(execute(v2, "op=list").body.find("\"assignments\":\"020000000001\"") != std::string::npos);
     auto migrated = execute(v2, "op=create-session&revision=1&name=FromV2&seed=1&setup=setup-1");
-    assert(migrated.status == 200 && migrated.snapshot.starts_with("4241444d494e3038"));
+    assert(migrated.status == 200 && migrated.snapshot.starts_with("4241444d494e3039"));
     assert(execute(migrated.snapshot, "op=list").body.find("\"associations\":[]") != std::string::npos);
     std::ifstream file(argv[1]);
     std::string legacy;
     file >> legacy;
     assert(execute(legacy, "op=list").status == 200);
     auto old = execute(legacy, "op=export-setup&revision=1&id=setup-1");
-    assert(decode(old).revision == 0);
+    assert(decode(old).number == 1);
     auto setup = execute(legacy, "op=save-setup&revision=1&id=setup-1&name=Forest&game=demo&assignments=020000000002+"
                                  "team=0%0A020000000001+team=1+score=4294967295");
-    assert(setup.status == 200 && setup.snapshot.starts_with("4241444d494e3038"));
+    assert(setup.status == 200 && setup.snapshot.starts_with("4241444d494e3039"));
     auto object = decode(execute(setup.snapshot, "op=export-setup&revision=2&id=setup-1"));
     // Device rows keep their order, a MAC row naming no class: the device plays the one it declares.
-    assert(object.revision == 1 && object.rows.size() == 2);
+    assert(object.number == 1 && object.rows.size() == 2);
     assert(object.rows[1].match == Row::mac_match && object.rows[1].id == 0x020000000001ULL);
     assert(object.rows[1].class_name.empty());
     const auto team = key("team");
@@ -72,7 +72,7 @@ int main(int argc, char** argv) {
                 "op=save-setup&revision=3&id=setup-1&name=Changed&game=demo&assignments=020000000001+team=2");
     assert(edit.changed);
     assert(execute(edit.snapshot, "op=export-session-setup&revision=4&id=session-2").artifact == frozen.artifact);
-    assert(decode(execute(edit.snapshot, "op=export-setup&revision=4&id=setup-1")).revision == 2);
+    assert(decode(execute(edit.snapshot, "op=export-setup&revision=4&id=setup-1")).number == 1);
     assert(execute(edit.snapshot, "op=export-setup&revision=3&id=setup-1").status == 409);
     for (auto value : {"team=-1", "team=4294967296", "team=1+team=2", "team=1x", "team=", "=1"}) {
         auto r = execute(
@@ -92,7 +92,7 @@ int main(int argc, char** argv) {
         execute(blank.snapshot, "op=save-setup&revision=1&id=setup-1&name=A&game=demo&assignments=020000000001&"
                                 "cards=uid%3D0a0b0c0d0e0f+courier+load%3D3%0A%0Acolour%3D2+marking%3D7+truck%0A"
                                 "marking%3D9+truck+load%3D1+team%3D2");
-    assert(cards.changed && cards.snapshot.starts_with("4241444d494e3038"));
+    assert(cards.changed && cards.snapshot.starts_with("4241444d494e3039"));
     auto listed = execute(cards.snapshot, "op=list");
     assert(listed.body.find("\"cards\":\"uid=0a0b0c0d0e0f courier load=3\\u000a\\u000acolour=2") != std::string::npos);
     auto card_rows = rows(decode(execute(cards.snapshot, "op=export-setup&revision=2&id=setup-1")), false);
@@ -157,7 +157,7 @@ int main(int argc, char** argv) {
     assert(v4_list.status == 200 && v4_list.body.find("\"cards\":\"\"") != std::string::npos);
     assert(rows(decode(execute(v4, "op=export-session-setup&revision=2&id=session-2")), true).size() == 1);
     assert(execute(v4, "op=create-session&revision=2&name=Again&seed=1&setup=setup-1")
-               .snapshot.starts_with("4241444d494e3038"));
+               .snapshot.starts_with("4241444d494e3039"));
     std::ifstream v5_file(argv[4]);
     std::string v5;
     v5_file >> v5;
@@ -167,7 +167,7 @@ int main(int argc, char** argv) {
     auto v5_setup = decode(execute(v5, "op=export-session-setup&revision=2&id=session-2"));
     assert(rows(v5_setup, true).size() == 1 && rows(v5_setup, false).size() == 1 && v5_setup.info.empty());
     assert(execute(v5, "op=create-session&revision=2&name=Again&seed=1&setup=setup-1")
-               .snapshot.starts_with("4241444d494e3038"));
+               .snapshot.starts_with("4241444d494e3039"));
 
     // BADMIN06, which admin 0.8.0 wrote, has every row and the game's values, and loads without loss.
     std::ifstream v6_file(argv[5]);
@@ -181,7 +181,7 @@ int main(int argc, char** argv) {
     assert(rows(v6_setup, true).size() == 2 && rows(v6_setup, false).size() == 1);
     assert(v6_setup.info == std::vector{bricks::tet::Setup::Value{key("duty"), 2}});
     auto v6_saved = execute(v6, "op=create-session&revision=2&name=Again&seed=1&setup=setup-1");
-    assert(v6_saved.snapshot.starts_with("4241444d494e3038"));
+    assert(v6_saved.snapshot.starts_with("4241444d494e3039"));
     assert(execute(v6_saved.snapshot, "op=export-session-setup&revision=3&id=session-2").artifact ==
            v6_frozen.artifact);
     std::cout << "Legacy workspaces, TET setup export, values and frozen revisions passed\n";

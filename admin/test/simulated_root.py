@@ -7,51 +7,41 @@ import struct
 import threading
 import time
 
-def parse_setup(data):
-    """The name, the revision and the devices of an encoded setup (docs/runs.md), and where its devices begin."""
-    at = 1
+SETUP, NOTES = 0x5345545500000000, 0x4e4f544500000000
+
+def stored_id(data):
+    """The library id of an encoded object (docs/storage.md): a game's hash, or the number of a setup or of its notes."""
+    if data[:1] in (b'S', b'D'):
+        return (SETUP if data[:1] == b'S' else NOTES) | int.from_bytes(data[1:3], 'little')
+    return int.from_bytes(hashlib.sha256(data).digest()[:8], 'big')
+
+def parse_notes(data):
+    """What the root's notes say of devices (docs/sessions.md), by MAC."""
+    at = 3
     def get(n):
         nonlocal at
         at += n
         return int.from_bytes(data[at - n:at], 'little')
-    def string(n):
-        size = get(n)
+    def string():
+        size = get(1)
         get(size)
         return data[at - size:at].decode()
-    name, revision, _ = string(2), get(4), string(2)
-    get(8 * get(1))
+    devices = {}
     for _ in range(get(2)):
-        match = get(1)
-        if match & 5: get(6)
-        if match & 2: string(1)
-        if match & 8: get(1)
-        if match & 16: get(2)
-        string(1)
-        get(8 * get(1))
-    start, devices = at, {}
-    for _ in range(get(1)):
         mac, has = get(6), get(1)
-        devices[mac] = dict(link=string(1) if has & 1 else None, place=(string(1), get(2), get(2)) if has & 2 else None, nickname=string(1) if has & 4 else '')
-    return name, revision, devices, start
+        devices[mac] = dict(link=string() if has & 1 else None, place=(string(), get(2), get(2)) if has & 2 else None, nickname=string() if has & 4 else '')
+    return devices
 
-def with_devices(data, revision, devices):
-    """An encoded setup as that revision, saying that of devices."""
+def encode_notes(number, devices):
+    """The root's notes of setup `number`, saying that of devices."""
     string = lambda text: bytes([len(text.encode())]) + text.encode()
-    name, _, _, start = parse_setup(data)
-    at = 3 + len(name.encode())
-    out = data[:at] + revision.to_bytes(4, 'little') + data[at + 4:start] + bytes([len(devices)])
+    out = b'D' + number.to_bytes(2, 'little') + len(devices).to_bytes(2, 'little')
     for mac, d in sorted(devices.items()):
         out += mac.to_bytes(6, 'little') + bytes([(d['link'] is not None) + 2 * bool(d['place']) + 4 * bool(d['nickname'])])
         if d['link'] is not None: out += string(d['link'])
         if d['place']: out += string(d['place'][0]) + struct.pack('<HH', *d['place'][1:])
         if d['nickname']: out += string(d['nickname'])
     return out
-
-def same(a, b):
-    """Whether two setups are of the same name and game."""
-    size = lambda data: 3 + int.from_bytes(data[1:3], 'little')
-    part = lambda data: (data[:size(data)], data[size(data) + 4:size(data) + 6 + int.from_bytes(data[size(data) + 4:size(data) + 6], 'little')])
-    return part(a) == part(b)
 
 class Root:
     def __init__(self):
@@ -61,10 +51,9 @@ class Root:
         self.staging = b''
         self.objects = {}
         self.version = 0
-        self.nonce = 0
         self.session = 0
         self.seq = 0
-        self.run = 0
+        self.game = 0
         self.running = 0
         self.fail = None
         self.reject = None
@@ -81,7 +70,7 @@ class Root:
         self.unplug_at = None  # Unplugs when this command arrives, after doing it (a lost answer) if it is `create`.
         self.devices = []  # A full root's views: dicts of id, class, kind, heard (ms or None) or at (time.monotonic), broken, values.
         self.fields = {}  # Per class, its `fields` list.
-        self.setup = 0  # The session's.
+        self.setup = 0  # The session's setup's number.
         self.started = False
         self.classes, self.types = [], {}  # The game's classes by index; and per device type, those that can be linked to it.
         self.waiting = {}  # Devices without a class, by id: dicts of type, name, at (time.monotonic).
@@ -93,7 +82,6 @@ class Root:
         self.changes = 0  # How often the organizer changed them.
         self.conflicts = []  # Dicts of device, time, at (time.monotonic), class, event, value, test, bound, severity, merge, state and perhaps fix (SLOT:VALUE,… or same).
         self.blinked = []
-        self.relinked = False
         self.old_console = False  # From before linking: it knows neither `devices` nor `drop`.
         self.encounters = []  # (device, neighbor, kind)
         self.thread = threading.Thread(target=self.loop)
@@ -155,7 +143,7 @@ class Root:
                     _, key, offset, count = line.split()
                     data = self.objects[int(key, 16)]
                     chunk = data[int(offset, 16):int(offset, 16) + int(count, 16)]
-                    if self.corrupt_read and chunk: chunk = bytes([chunk[0] ^ 1]) + chunk[1:]
+                    if self.corrupt_read and chunk: chunk = chunk[:-1] + bytes([chunk[-1] ^ 1])
                     os.write(self.fd, f'TET OK read {len(data):x} {chunk.hex() or "-"}\n'.encode())
                     continue
                 if op in ('devices', 'classes', 'link', 'unlink', 'blink'):
@@ -172,7 +160,7 @@ class Root:
                     os.write(self.fd, (self.view(op, int(line.split()[1], 16)) + '\n').encode())
                     continue
                 if op == 'status':
-                    reply = f'TET STATUS mac=020000000001 root=1 seq={self.seq} session={self.session:016x} run={self.run:016x} running={self.running} error={self.hard_error or "none"} uptime=1234'
+                    reply = f'TET STATUS mac=020000000001 root=1 seq={self.seq} session={self.session:08x} setup={self.setup:04x} game={self.game:016x} running={self.running} error={self.hard_error or "none"} uptime=1234'
                 else:
                     value = 0
                     if op == 'data':
@@ -184,7 +172,7 @@ class Root:
                     elif op == 'drop':
                         self.staging = b''
                     elif op == 'put':
-                        value = int.from_bytes(hashlib.sha256(self.staging).digest()[:8], 'big')
+                        value = stored_id(self.staging)
                         self.objects[value] = self.staging
                         self.version += 1
                         self.staging = b''
@@ -193,11 +181,7 @@ class Root:
                     elif op == 'has':
                         value = int(line[4:], 16) in self.objects
                     elif op == 'create':
-                        value, older = int(line[7:], 16), self.newer(int(line[7:], 16))
-                        if older:
-                            os.write(self.fd, f'TET ERROR create: {older}\n'.encode())
-                            continue
-                        value = self.create(value)
+                        value = self.create(int(line[7:], 16))
                     elif op in ('start', 'pause'):
                         self.running = 0 if self.wrong_state else int(op == 'start')
                         self.started = True
@@ -211,47 +195,41 @@ class Root:
                 for part in (data[:17], data[17:]):
                     os.write(self.fd, part)
 
-    def create(self, setup):
-        assert setup in self.objects
-        self.nonce += 1
+    def create(self, number):
+        assert SETUP | number in self.objects
         games = [key for key, data in self.objects.items() if data[:1] == b'G']
-        data = b'N' + struct.pack('<QQQQBB', self.nonce, games[-1] if games else 1, setup, 0x020000000001, 1, 0)
-        self.session = int.from_bytes(hashlib.sha256(data).digest()[:8], 'big')
-        self.objects[self.session] = data
-        self.version += 1
+        self.session = self.seq + 1
         self.seq += 1
-        self.run = self.seq
-        self.setup, self.started, self.running, self.hard_error = setup, False, 0, None
-        for d in self.devices: d['broken'] = False  # A new run follows everyone anew.
+        self.game = games[-1] if games else 1
+        self.setup, self.started, self.running, self.hard_error = number, False, 0, None
+        for d in self.devices: d['broken'] = False  # A new session follows everyone anew.
         return self.session
 
-    def newer(self, setup):
-        """Why no session is made of a setup: one of its name and game is newer."""
-        if self.old_console or self.objects[setup][:1] != b'S': return ''
-        name = parse_setup(self.objects[setup])[0]
-        revision, key = max((parse_setup(data)[1], key) for key, data in self.objects.items() if data[:1] == b'S' and same(data, self.objects[setup]))
-        return '' if key == setup else f'setup {name} is not the newest here: revision {revision} is {key:016x}'
-
     def current(self):
-        """The newest revision of the session's setup: its id, revision and devices."""
-        all = [(parse_setup(data)[1], key) for key, data in self.objects.items() if data[:1] == b'S' and same(data, self.objects[self.setup])]
-        revision, key = max(all)
-        return key, revision, parse_setup(self.objects[key])[2]
+        """What the root's notes of the session's setup say of devices."""
+        data = self.objects.get(NOTES | self.setup)
+        return parse_notes(data) if data else {}
+
+    def note(self, said):
+        """Stores the root's notes of the session's setup."""
+        said = {mac: d for mac, d in said.items() if d['link'] or d['place'] or d['nickname']}
+        self.objects[NOTES | self.setup] = encode_notes(self.setup, said)
+        self.version += 1
 
     def linking(self, op, words):
         if not self.session: return f'TET ERROR {op}: no session is loaded'
         for mac in [mac for mac, at in self.joining.items() if at < time.monotonic()]:
             del self.joining[mac]
-            was, link = self.waiting.pop(mac, {}), self.current()[2].get(mac, {}).get('link')
+            was, link = self.waiting.pop(mac, {}), self.current().get(mac, {}).get('link')
             if link: self.devices.append({**was, 'id': mac, 'class': self.classes.index(link), 'kind': 'member', 'at': time.monotonic(), 'broken': False, 'values': '0,1'})
-        key, revision, said = self.current()
+        said = self.current()
         if op == 'classes':
             found = self.types.get(words[0], []) if words else [name for name in self.classes if name not in ('root', 'parcel')]
             return f"TET OK classes {words[0] if words else '-'} {','.join(found) or '-'}"
         playing = {d['id']: d for d in self.devices if d['kind'] != 'guest'}
         ids = sorted({*playing, *self.waiting, *said})
         if op == 'devices':
-            index, head = int(words[0], 16), f'TET OK devices {len(ids):x} {key:016x} {int(self.started)}'
+            index, head = int(words[0], 16), f'TET OK devices {len(ids):x} {self.setup:04x} {int(self.started)}'
             if index >= len(ids): return head + ' 0'
             mac, hex_ = ids[index], lambda text: text.encode().hex() or '-'
             d, w, p = said.get(mac, {}), self.waiting.get(mac), playing.get(mac)
@@ -266,28 +244,22 @@ class Root:
             self.blinked += macs
             return f'TET OK blink {len(macs):x}'
         if klass and klass not in self.classes: return f'TET ERROR link: class {klass} cannot be linked'
-        reload = False
         for mac in macs:
             text = f'device {mac:012x}'
             if mac not in ids: return f'TET ERROR {op}: {text} is not known'
             kind = (self.waiting.get(mac) or playing.get(mac) or {}).get('type')
             if klass and kind and klass not in self.types.get(kind, []): return f'TET ERROR {op}: {text}: class {klass} has no device adapter for {kind}'
-            if mac in playing and self.classes[playing[mac]['class']] != klass:
-                if self.started: return f'TET ERROR {op}: {text} plays already: the game has started'
-                reload = True
         for mac in macs:
             said.setdefault(mac, dict(link=None, place=None, nickname=''))['link'] = klass
             if mac not in playing: self.joining[mac] = time.monotonic() + 2
-            elif klass: playing[mac]['class'] = self.classes.index(klass)
+            elif klass:
+                # The device starts its new class over.
+                if self.classes[playing[mac]['class']] != klass: playing[mac].update({'class': self.classes.index(klass), 'values': '0,1', 'restarted': True})
             else:
                 self.devices.remove(playing[mac])
                 self.waiting[mac] = dict(type=playing[mac].get('type', '-'), name=playing[mac].get('name', '-'), at=time.monotonic())
-        data = with_devices(self.objects[key], revision + 1, said)
-        key = int.from_bytes(hashlib.sha256(data).digest()[:8], 'big')
-        self.objects[key] = data
-        self.version += 1
-        self.relinked = reload
-        return f'TET OK {op} {self.create(key) if reload else 0:x}'
+        self.note(said)
+        return f'TET OK {op} {len(macs):x}'
 
     def param(self, op, words):
         if not self.session: return f'TET ERROR {op}: no session is loaded'

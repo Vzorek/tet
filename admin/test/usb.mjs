@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
-const status = mac => `TET STATUS root=1 mac=${mac} session=0000000000000005 run=0000000000000003 seq=3 running=1 error=none\n`;
+const status = mac => `TET STATUS root=1 mac=${mac} session=00000005 setup=0001 game=0000000000000003 seq=3 running=1 error=none\n`;
 class Port {
   commands = []; opens = 0; lose = ''; hang = false; stuck = false;
   constructor(mac, vendor = 0x303a) { this.mac = mac; this.vendor = vendor; }
@@ -29,7 +29,7 @@ Object.defineProperty(globalThis, 'navigator', { value: { serial, userAgent: '' 
 globalThis.isSecureContext = true;
 let turn = 0;
 const start = async () => { A = new Port('aaaaaaaaaaaa'); B = new Port('bbbbbbbbbbbb'); return import(pathToFileURL(resolve(process.argv[2], 'usb.js')) + '?' + ++turn); };
-const guard = 'mac=aaaaaaaaaaaa&session=0000000000000005&run=0000000000000003&seq=3&running=1';
+const guard = 'mac=aaaaaaaaaaaa&session=00000005&seq=3&running=1';
 const ask = async (page, body, ms = 20000) => (await page.request('', { body, signal: AbortSignal.timeout(ms) })).json();
 
 // Only boards that may be roots are opened.

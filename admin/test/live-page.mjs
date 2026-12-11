@@ -53,7 +53,7 @@ globalThis.fetch = async (_url, request) => {
   return { ok: reply.status === 200, json: async () => reply.body };
 };
 
-const observed = (run, error = 'none') => ({ mac: '020000000000', session: '00000000000000aa', run, running: '1', error });
+const observed = (session, error = 'none') => ({ mac: '020000000000', session: session.slice(-8), setup: '0001', game: '00000000000000aa', running: '1', error });
 const device = (id, cls, kind = 'member', heard = 1000) => ({ id, class: cls, kind, admitted: 1, heard, broken: false, values: [] });
 const devices = [device(A, 0), device(B, 0), { ...device(pat, 1), values: ['7', '1'] }, device(card, 2, 'guest', null)];
 const classes = { 1: { fields: [{ code: 131073 }, { code: 131074 }], components: [] } };
@@ -84,12 +84,13 @@ let mute = false, notices = [];
 const command = async (op, fields) => {
   if (mute) { seen.observed = null; return null; }
   commands.push([op, ...Object.values(fields)]); return { observed: seen.observed }; };
+const questions = [];
 initLive({
   cards: () => cards, saveCards: async (lines, started) => { commands.push(['cards', lines, started]); cards = lines; return !mute; },
   sentCards: () => sentCards, putBackCards: async lines => { commands.push(['put back', lines]); cards = lines; },
   state: () => workspace,
   busy: () => false,
-  mark: () => 0, observed: () => seen?.observed ?? null, planned: () => planned, command, link: command, preparing: () => preparing, showMap: () => {},
+  mark: () => 0, observed: () => seen?.observed ?? null, planned: () => planned, command, link: command, ask: async (anchor, question, act, loss) => { questions.push(loss); return true; }, preparing: () => preparing, showMap: () => {},
   observe: (observed, _mark, _game, devices) => { seen = { observed, devices }; },
   execute: async () => null, read: async fields => (fields.op === 'names' ? { artifact: names } : null),
   notice: (...all) => notices.push(all), said: () => 'Why.', free: async () => {},
@@ -192,6 +193,8 @@ assert.match(give().children[2].textContent, /lamp/);
 replies = [live('0000000000000007', [meet(3, B, 'leave')])];
 give().value = 'charger'; give().onchange(); await settled();
 assert.deepEqual(commands.splice(0), [['link', 'charger', pat + '_' + waits]]);
+// One that has joined starts over in its new class, which is asked first.
+assert.deepEqual(questions.splice(0), ['1 device starts over. What it played is lost.']);
 // It can be undone: each gets back the class it had.
 const undo = notices.at(-1)[3];
 assert.match(notices.at(-1)[0], /2 devices: charger/);
@@ -270,8 +273,8 @@ cards = sentCards = undefined; await poll();
 roster.list[2].nickname = 'Béďa'; roster.started = true;
 replies = [live('0000000000000007', [meet(3, B, 'leave')])];
 await poll();
-assert.deepEqual([choiceOf(pat).disabled, choiceOf(waits).disabled, rowOf(pat).children[0].children[0].disabled], [true, undefined, true]);
-assert.match(choiceOf(pat).title, /plays already/);
+// After the start a class still changes.
+assert.deepEqual([choiceOf(pat).disabled, choiceOf(waits).disabled, rowOf(pat).children[0].children[0].disabled], [undefined, undefined, undefined]);
 assert.equal(rowOf(pat).children[0].children[1].children[1].children[0].textContent, 'Q7');
 roster.list[2].nickname = ''; preparing = false; $('map-choice').onchange();
 replies = [live('0000000000000007', [meet(3, B, 'leave')])];
@@ -290,7 +293,7 @@ const dots = [...$('map-field').children, ...$('map-unlocated').children].map(c 
 assert.ok(!dots.includes('dot ' + card));
 delete roster.list[1].guest; box('card 0e0f').children[0].children[2].onclick();
 
-// A new run in the same session: its log starts again at 1. The page drops what it knew and reads from 0.
+// A new session: its log starts again at 1. The page drops what it knew and reads from 0.
 asked = [];
 replies = [live('0000000000000008', [meet(1, B, 'enter')]), live('0000000000000008', [meet(1, B, 'enter')])];
 await poll();
@@ -481,4 +484,4 @@ assert.match($('live-detail').textContent, /corrections "liveCorrections"/);
 // A warning names the devices as the page does.
 assert.equal(warnings(`invariant "hp" does not hold: device ${pat}, ${B} and 2 more`)[0].detail, 'hp: Q7, badge 0002, + 2. The game goes on. Its designer knows what it means.');
 
-console.log('Live page: anchors, runs, names tables, maps, hard error, gaps, cards and views refused passed');
+console.log('Live page: anchors, sessions, names tables, maps, hard error, gaps, cards and views refused passed');

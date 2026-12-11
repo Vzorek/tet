@@ -80,7 +80,7 @@ python3 admin/test/root_service.py /tmp/bricks-admin-native/admin-service /tmp/b
 
 *Show the games on the root* shows installed revisions and which one new sessions select.
 Creation records the verified runtime association in the chosen workspace. If that
-save fails, reload and let *Make ready* take up the run, or link it there;
+save fails, reload and let *Make ready* take up the session, or link it there;
 do not create another runtime session merely to retry a workspace save.
 Catalog and session readback use the root's
 [console](../docs/console.md).

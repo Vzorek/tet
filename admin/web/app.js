@@ -32,7 +32,7 @@ function notice(message, error = false, detail = '', undo = null) {
   if (detail === message) detail = '';
   delete $('notice').dataset.t; $('notice').textContent = first; $('notice').className = error ? 'error' : '';
   $('notice-detail').textContent = [rest, detail].filter(Boolean).join('\n');
-  $('notice-details').hidden = !rest && !detail; $('notice-details').open = ['perhaps', 'runNotSavedDo', 'installPerhaps'].some(key => rest.includes(t(key)));
+  $('notice-details').hidden = !rest && !detail; $('notice-details').open = ['perhaps', 'sessionNotSavedDo', 'installPerhaps'].some(key => rest.includes(t(key)));
   $('notice-close').hidden = !error;
 }
 function checkUndo() { if (undoing?.still && !undoing.still()) { undoing = null; $('notice-undo').hidden = true; } }
@@ -41,7 +41,7 @@ $('notice-close').onclick = () => notice('');
 /// Asks by the button it is about, in a word: whether to `act`. What is lost by it, if anything, is said under it. Only one thing is
 /// asked at a time, and no more once the game on the root is not what it was when it was asked.
 let asked = null;
-const gameKey = () => observedRoot && ['mac', 'session', 'run', 'running', 'error'].map(key => observedRoot[key]).join();
+const gameKey = () => observedRoot && ['mac', 'session', 'running', 'error'].map(key => observedRoot[key]).join();
 function ask(anchor, question, act, loss = '', no = t('cancel')) {
   asked?.end(false);
   notice('');
@@ -168,8 +168,8 @@ for (const [name, way] of [['devices', 1], ['panel', -1]]) {
 let base = 0;
 function edit(setup, copy = false) {
   if (dirty && !confirm(t('discardQ'))) return;
-  for (const key of ['id','name','game','info','assignments','cards']) setupForm.elements[key].value = setup?.[key] ?? '';
-  if (copy) { setupForm.elements.id.value = ''; setupForm.elements.name.value = t('copyOf', { name: setupForm.elements.name.value }); }
+  for (const key of ['id','name','number','game','info','assignments','cards']) setupForm.elements[key].value = setup?.[key] ?? '';
+  if (copy) { setupForm.elements.id.value = setupForm.elements.number.value = ''; setupForm.elements.name.value = t('copyOf', { name: setupForm.elements.name.value }); }
   base = copy ? 0 : setup?.revision ?? 0; $('ready-saved').hidden = true;
   rowCounts(); changed(copy); setupForm.hidden = false;
   $('device-rows').open = !!setupForm.elements.assignments.value.trim(); $('card-rows').open = !!setupForm.elements.cards.value.trim();
@@ -201,15 +201,15 @@ async function readySession(anchor, session) { if (!busy && await consent(anchor
 /// Whether what is on the root may be lost for `session`, or else for another: nothing is made, chosen or sent before that is agreed to.
 async function consent(anchor, session) {
   agreed = '';
-  if (going() || !hasRun()) return true;
+  if (going() || !hasSession()) return true;
   const again = !!session && isLoaded(session);
-  if (!await ask(anchor, t(again ? 'newRunQ' : 'replaceQ', { name: runName() }), t(again ? 'newRun' : 'replace'), t(again ? 'progressLost' : 'itsProgressLost'))) return false;
+  if (!await ask(anchor, t(again ? 'newSessionQ' : 'replaceQ', { name: onRootName() }), t(again ? 'newSession' : 'replace'), t(again ? 'progressLost' : 'itsProgressLost'))) return false;
   agreed = gameKey();
   return true;
 }
 /// Puts it on the root, unless a game is running: that one is left alone, and so is what the page shows of it.
 async function goReady(session) {
-  if (going()) { notice(t('preparedGoesOn', { name: runName() })); return; }
+  if (going()) { notice(t('preparedGoesOn', { name: onRootName() })); return; }
   picked = true; $('root-draft').value = session.id; chooseSession();
   if (observedRoot) return runSteps();
   notice(t('preparedConnect'));
@@ -258,7 +258,7 @@ const unfolded = new Set();
 function setupRow(setup, gone = false) {
   const games = state.sessions.filter(s => s.setup.id === setup.id).reverse(), only = games.length === 1 && !gone ? games[0] : null;
   const at = rootGames?.games.find(game => game.selected && game.name === setup.game), ready = e => makeReady(e.currentTarget, setup.id);
-  const item = row(setup.name, at ? t('nameRevision', { name: at.name, n: at.revision }) : setup.game, gone ? null : ready);
+  const item = row(setup.number ? setup.number + ' · ' + setup.name : setup.name, at ? t('nameRevision', { name: at.name, n: at.revision }) : setup.game, gone ? null : ready);
   if (only) item.firstElementChild.append(...sessionNotes(only, only.name));
   if (!gone) item.append(iconButton('ready', t('makeReady'), ready), moreButton(setup.name, () => [
     ['pen', t('editSetup'), () => edit(setup)], ['copy', t('copy'), () => edit(setup, true)], ['save', t('export'), () => exportSetup('export-setup', setup.id)],
@@ -277,7 +277,7 @@ function moreButton(name, items, last = () => null) {
 }
 function sessionNotes(session, name = '') {
   const runs = session.associations?.length;
-  return [...[name, runs ? t('runs', { n: runs }) : ''].filter(Boolean).length ? [make('small', [name, runs ? t('runs', { n: runs }) : ''].filter(Boolean).join(' · '))] : [],
+  return [...[name, runs ? t('sessionCount', { n: runs }) : ''].filter(Boolean).length ? [make('small', [name, runs ? t('sessionCount', { n: runs }) : ''].filter(Boolean).join(' · '))] : [],
     ...lacksChange(session) ? [make('small', t('lacksChange'), { title: t('lacksChangeTitle') })] : []];
 }
 function sessionItems(session) {
@@ -287,7 +287,7 @@ function sessionItems(session) {
 function sessionDetails(session) {
   const made = session.setup, details = make('details');
   details.append(make('summary', t('details')), make('pre', `${t('planning')} ${session.seed}\n${made.game}${made.info ? ' ' + made.info : ''}\n${made.assignments}${made.cards ? `\n${t('cards')}\n${made.cards}` : ''}`));
-  for (const a of session.associations ?? []) details.append(make('pre', t('runIs', a)));
+  for (const a of session.associations ?? []) details.append(make('pre', t('sessionIs', a)));
   return details;
 }
 function sessionRow(session) {
@@ -387,7 +387,7 @@ function changed(value) {
 function outdated() {
   const id = setupForm.elements.id.value;
   if (!id || state.setups.find(s => s.id === id)?.revision === base) return false;
-  setupForm.elements.id.value = ''; setupForm.elements.name.value = t('copyOf', { name: setupForm.elements.name.value }); base = 0; changed(true);
+  setupForm.elements.id.value = setupForm.elements.number.value = ''; setupForm.elements.name.value = t('copyOf', { name: setupForm.elements.name.value }); base = 0; changed(true);
   return true;
 }
 function restoreUnsaved() {
@@ -405,6 +405,8 @@ setupForm.onsubmit = async e => {
   e.preventDefault();
   if (outdated()) { notice(t('outdated'), true); return; }
   const data = Object.fromEntries(new FormData(setupForm));
+  // Without a number, a new setup takes the lowest one free.
+  if (!data.number) delete data.number;
   if (!await execute({ op: 'save-setup', revision: state.revision, ...data })) return;
   changed(false);
   const saved = data.id ? state.setups.find(s => s.id === data.id) : state.setups.at(-1);
@@ -439,18 +441,18 @@ $('new-setup').onclick = () => edit(null);
 /// Live view answers are status too: the bar shows them, unless a command was sent since `mark`.
 const pollLive = initLive({
   usb, execute, read, state: () => state, busy: () => busy, notice, said: () => said, mark: () => rootMark,
-  // `devices` is what is wrong with the run's devices, if anything.
+  // `devices` is what is wrong with the session's devices, if anything.
   observe(observed, mark, game, devices = '') { if (mark === rootMark) { if (!observed) missing ||= 'read'; if (game) playing = { session: observed.session, game }; observe(observed); trouble = devices; showBar(); } },
-  observed: () => observedRoot, command: rootCommand, link: linkDevices, free, cards, saveCards, sentCards, putBackCards, planned, preparing, showMap: () => { if (!preparing()) location.hash = 'map'; if (narrow.matches) for (const name of ['devices', 'panel']) sideShown(name, false); },
+  observed: () => observedRoot, command: rootCommand, link: linkDevices, ask, free, cards, saveCards, sentCards, putBackCards, planned, preparing, showMap: () => { if (!preparing()) location.hash = 'map'; if (narrow.matches) for (const name of ['devices', 'panel']) sideShown(name, false); },
 });
-/// The devices of the loaded session's setup, or before a run of the chosen one's: those of its rows that give an address, which the map
+/// The devices of the loaded session's setup, or before a session of the chosen one's: those of its rows that give an address, which the map
 /// can place in advance. While placing, those of the setup that is being edited, else of the chosen session's as it is now.
 function planned() {
   if (preparing()) {
     const id = setupForm.elements.id.value || chosenSession()?.setup.id || $('session-setup').value;
     return rowsOf(state.setups.find(s => s.id === id) ?? chosenSession()?.setup);
   }
-  return rowsOf((hasRun() ? ourSession() : chosenSession())?.setup); }
+  return rowsOf((hasSession() ? ourSession() : chosenSession())?.setup); }
 function rowsOf(setup) {
   return (setup?.assignments || '').split('\n').map(line => line.trim().split(/\s+/)).filter(words => words[0]).map(words => ({
     id: /^[0-9a-f]{12}$/i.test(words[0]) ? words[0].toLowerCase() : '', name: words[0].startsWith('name=') ? words[0].slice(5) : '',
@@ -462,7 +464,7 @@ for (const [id, key] of [['mode-label', inBrowser ? 'browserData' : 'serviceData
 $('switch-mode').href = '?mode=' + (mode === 'browser' ? 'service' : 'browser');
 $('switch-mode').hidden = !!usb;
 
-/// The session of this workspace whose recorded run is the one on the root, if any.
+/// The session of this workspace whose recorded session is the one on the root, if any.
 function loadedSession() {
   return observedRoot && state.sessions.find(s => (s.associations || []).some(a => a.session === observedRoot.session && a.root === observedRoot.mac));
 }
@@ -473,11 +475,11 @@ function chosenSession() { return state.sessions.find(s => s.id === $('root-draf
 /// Whether the chosen session is the one on the root.
 function loadedHere() { return isLoaded(chosenSession()); }
 function isLoaded(session) { return !!observedRoot && (session?.associations || []).some(a => a.session === observedRoot.session && a.root === observedRoot.mac); }
-/// Whether a hard error stopped the run. The root goes on calling it running, and only a new run ends it.
+/// Whether a hard error stopped the session. The root goes on calling it running, and only a new session ends it.
 const stopped = () => !!observedRoot && !!observedRoot.error && observedRoot.error !== 'none';
 const going = () => observedRoot?.running === '1' && !stopped();
 const loadedWell = () => loadedHere() && !stopped();
-const hasRun = () => !!observedRoot && observedRoot.session !== '0000000000000000';
+const hasSession = () => !!observedRoot && observedRoot.session !== '0000000000000000';
 const installed = () => rootGames?.games.find(game => game.selected && game.name === chosenSession()?.setup.game);
 const sent = () => !!observedRoot && uploadedSetup?.mac === observedRoot.mac && uploadedSetup.draft === chosenSession()?.id;
 
@@ -486,7 +488,7 @@ const steps = [
   { id: 'connect', title: 'stepConnect', act: async () => !!await rootCommand('status'), done: () => !!observedRoot },
   { id: 'game', title: 'stepGame', act: checkGame, done: () => loadedHere() || (!!observedRoot && rootGames?.mac === observedRoot.mac && !!installed()) },
   { id: 'upload', title: 'stepUpload', act: sendSetup, done: () => loadedWell() || sent() },
-  { id: 'create', title: 'stepCreate', act: createRun, done: loadedWell },
+  { id: 'create', title: 'stepCreate', act: createSession, done: loadedWell },
 ];
 /// Marks the step the organizer cannot get past, with what was said of it; not one they cancelled themselves.
 function stop(step) { failed = $('notice').classList.contains('error') ? { step, why: said } : null; }
@@ -498,22 +500,22 @@ async function doStep(step) {
   rootButtons();
   return worked;
 }
-/// Everything up to the paused run, stopping at the first step that fails.
+/// Everything up to the paused session, stopping at the first step that fails.
 async function runSteps() {
   const again = loadedHere();
-  if (busy || (again && !canReplaceRun())) return;
+  if (busy || (again && !canReplaceSession())) return;
   for (const step of steps) {
     if (step.done() && !(again && ['upload', 'create'].includes(step.id))) continue;
-    if (step.id === 'upload' && !canReplaceRun()) { stop(step); agreed = ''; rootButtons(); return; }
+    if (step.id === 'upload' && !canReplaceSession()) { stop(step); agreed = ''; rootButtons(); return; }
     // Asked already where it was chosen, unless the game has changed since.
     if (step.id === 'upload' && (!agreed || agreed !== gameKey()) && !await consent($(again ? 'tool-new' : 'tool-ready'), chosenSession())) return;
     if (!await doStep(step)) { agreed = ''; return; }
   }
   if (!going() && !played()) notice(installed() ? t('readyGame', { name: installed().name, n: installed().revision }) : t('ready'));
 }
-function canReplaceRun() {
+function canReplaceSession() {
   if (going()) { notice(t('pauseFirst'), true); return false; }
-  if ((chosenSession().associations || []).length >= 16) { notice(t('tooManyRuns'), true); return false; }
+  if ((chosenSession().associations || []).length >= 16) { notice(t('tooManySessions'), true); return false; }
   return true;
 }
 
@@ -545,13 +547,13 @@ const keys = { 'tool-connect': 'c', 'tool-ready': 'u', 'tool-play': 'p', 'tool-n
 function showBar() {
   if (loadedSession()) lastLoaded = loadedSession().id;
   const o = observedRoot, session = ourSession(), chosen = chosenSession(), error = stopped(), age = Math.round((Date.now() - readAt) / 1000), bad = failed && !failed.step.done();
-  const back = preparing() ? t('whyBack') : '', next = !o ? 'connect' : !chosen ? 'switch' : error ? 'new' : !hasRun() || !loadedHere() ? 'ready' : going() ? '' : 'play';
+  const back = preparing() ? t('whyBack') : '', next = !o ? 'connect' : !chosen ? 'switch' : error ? 'new' : !hasSession() || !loadedHere() ? 'ready' : going() ? '' : 'play';
   const hint = name => (!preparing() || name === 'connect') && name === next ? ' next' : '';
-  $('bar').className = preparing() ? 'setting' : error ? 'error' : !o ? '' : !hasRun() ? 'idle' : going() ? 'running' : 'paused';
-  say('bar-run', t(preparing() ? 'settingUp' : !o ? (asking ? 'connectingNow' : 'notConnected') : !hasRun() ? 'noGameYet' : error ? 'stopped' : going() ? 'running' : played() ? 'paused' : 'isReady'));
+  $('bar').className = preparing() ? 'setting' : error ? 'error' : !o ? '' : !hasSession() ? 'idle' : going() ? 'running' : 'paused';
+  say('bar-run', t(preparing() ? 'settingUp' : !o ? (asking ? 'connectingNow' : 'notConnected') : !hasSession() ? 'noGameYet' : error ? 'stopped' : going() ? 'running' : played() ? 'paused' : 'isReady'));
   // What is on the root, where that is not the game shown as chosen.
   const lost = preparing() && !o && !renewing() ? t(asking ? 'connectingNow' : 'notConnected') : '';
-  const others = hasRun() && (preparing() || session?.id !== chosen?.id) ? preparing() ? t(error ? 'oneStopped' : going() ? 'oneRunning' : played() ? 'onePaused' : 'oneReady', { name: runName() }) : going() ? runName() : t('oneThere', { name: runName() }) : '';
+  const others = hasSession() && (preparing() || session?.id !== chosen?.id) ? preparing() ? t(error ? 'oneStopped' : going() ? 'oneRunning' : played() ? 'onePaused' : 'oneReady', { name: onRootName() }) : going() ? onRootName() : t('oneThere', { name: onRootName() }) : '';
   say('bar-game', [lost, others, o && age > 10 ? t('old', { n: age }) : ''].filter(Boolean).join(' · '));
   $('root-draft').hidden = preparing() || !chosen || (going() && session?.id !== chosen.id);
   $('root-draft').disabled = busy || going();
@@ -560,11 +562,11 @@ function showBar() {
   tool('tool-ready', 'ready', t(working ? working.title : 'makeReady'), working ? '' : back || (!chosen ? t('whySetUp') : going() ? t('whyRunning') : loadedHere() ? t('whyReady') : bad ? failed.why : ''), (working ? 'wait' : bad ? 'bad' : '') + hint('ready'));
   if (bad && !working && !back) $('tool-ready').setAttribute('aria-disabled', false);
   $('tool-ready').dataset.step = working ? `${steps.indexOf(working) + 1}/${steps.length}` : '';
-  tool('tool-play', going() ? 'pause' : 'play', t(going() ? 'pause' : played() && !error ? 'resume' : 'start'), going() ? '' : back || (!o ? t('whyNotConnected') : !hasRun() ? t('whyNoGame') : error ? t('whyStopped') : ''), hint('play'));
-  tool('tool-new', 'restart', t('newRun'), back || (!o ? t('whyNotConnected') : !hasRun() || !loadedHere() ? t('whyNothing') : going() ? t('whyPause') : !error && !played() ? t('whyNotStarted') : ''), hint('new'));
+  tool('tool-play', going() ? 'pause' : 'play', t(going() ? 'pause' : played() && !error ? 'resume' : 'start'), going() ? '' : back || (!o ? t('whyNotConnected') : !hasSession() ? t('whyNoGame') : error ? t('whyStopped') : ''), hint('play'));
+  tool('tool-new', 'restart', t('newSession'), back || (!o ? t('whyNotConnected') : !hasSession() || !loadedHere() ? t('whyNothing') : going() ? t('whyPause') : !error && !played() ? t('whyNotStarted') : ''), hint('new'));
   const [prepare, game] = $('switch').children;
-  sideOf(prepare, preparing(), t(hasRun() ? 'setUpNext' : 'setUpGame'), hint('switch'));
-  sideOf(game, !preparing(), t(hasRun() ? 'backToGame' : 'doneSettingUp'), preparing() && loadedWell() && !played());
+  sideOf(prepare, preparing(), t(hasSession() ? 'setUpNext' : 'setUpGame'), hint('switch'));
+  sideOf(game, !preparing(), t(hasSession() ? 'backToGame' : 'doneSettingUp'), preparing() && loadedWell() && !played());
   globalThis.tetSimulator?.bar();
   $('bar-trouble').hidden = !o || !(trouble || error); say('bar-trouble', error ? errorText(o.error) : trouble);
   showBell();
@@ -572,24 +574,24 @@ function showBar() {
   say('root-status', o ? t('rootIs', { ...o, error: errorText(o.error), state: t(o.running === '1' ? 'running' : 'idle'), time: checkedAt }) : t('rootUnknown'));
 }
 /// The name of what is on the root.
-const runName = () => ourSession()?.name ?? t('notPreparedHere');
-const runKey = () => observedRoot && [observedRoot.mac, observedRoot.session, observedRoot.run].join();
-/// Whether the run on the root was ever started, as far as can be told: not if nothing was sent to it since it was created, nor if it
+const onRootName = () => ourSession()?.name ?? t('notPreparedHere');
+const sessionKey = () => observedRoot && [observedRoot.mac, observedRoot.session].join();
+/// Whether the session on the root was ever started, as far as can be told: not if nothing was sent to it since it was created, nor if it
 /// was created here and not seen running since, nor if the root says so in its list of devices.
-const played = () => hasRun() && observedRoot.seq !== String(BigInt('0x' + observedRoot.run)) && kept.get('bricks-unplayed') !== runKey() && !neverStarted();
+const played = () => hasSession() && observedRoot.seq !== String(BigInt('0x' + observedRoot.session)) && kept.get('bricks-unplayed') !== sessionKey() && !neverStarted();
 function observe(observed) {
-  const was = observedRoot, changedRun = !observed || observed.session !== was?.session || observed.run !== was?.run;
+  const was = observedRoot, changedSession = !observed || observed.session !== was?.session;
   observedRoot = observed;
-  if (changedRun) trouble = '';
+  if (changedSession) trouble = '';
   if (observed) {
     if (rootMac && rootMac !== observed.mac) otherRoot = true;
     rootMac = observed.mac;
     readAt = Date.now();
     checkedAt = new Date().toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     neverStarted();  // It is told of every start.
-    if (going() && kept.get('bricks-unplayed') === runKey()) kept.set('bricks-unplayed', '');
+    if (going() && kept.get('bricks-unplayed') === sessionKey()) kept.set('bricks-unplayed', '');
     // What the last message said of the game no longer holds.
-    const now = [runKey(), observed.running, observed.error].join();
+    const now = [sessionKey(), observed.running, observed.error].join();
     if (seenAs && now !== seenAs && !$('notice').classList.contains('error')) notice('');
     // Nor what stopped the steps, perhaps.
     if (!working && (!was || now !== seenAs)) failed = null;
@@ -600,11 +602,11 @@ function observe(observed) {
   }
   if (!observed) asked?.end(false);
   rootButtons();
-  if (changedRun) { renderMap(); showParams(); showConflicts(); }
+  if (changedSession) { renderMap(); showParams(); showConflicts(); }
   if (!was !== !observed || was?.running !== observed?.running) showCatalog();
 }
 
-const worked = { session: 'runRead' };
+const worked = { session: 'sessionRead' };
 /// Sends one root request. A command carries what the page last saw of the root, which the service compares with a fresh
 /// read before sending anything; afterwards the page knows only what the answer says.
 /// One about devices shows what the page knew meanwhile. Devices that join change the root's status: if it refuses for that and the game is the same on a
@@ -617,7 +619,7 @@ async function rootCommand(op, extra = {}, again = false) {
   if (aboutDevices.includes(op)) await free();
   if (busy) return;
   const inspection = op === 'inspect-package';
-  const expected = observedRoot ? Object.fromEntries(['mac','session','run','seq','running'].map(key => [key, observedRoot[key]])) : {};
+  const expected = observedRoot ? Object.fromEntries(['mac','session','seq','running'].map(key => [key, observedRoot[key]])) : {};
   const devices = aboutDevices.includes(op), game = gameKey();
   asking = !inspection && !devices;
   let refused = false, changed = false;
@@ -632,23 +634,13 @@ async function rootCommand(op, extra = {}, again = false) {
   finally { asking = false; lock(false); if (refused) await look(); }
   if (devices && changed && !again && game && game === gameKey()) return rootCommand(op, extra, true);
 }
-/// Links classes or unlinks them. A run that the root made anew for that takes the place of the one before, which was not played.
-async function linkDevices(op, extra) {
-  const draft = loadedSession()?.id, before = observedRoot?.session;
-  if (draft) kept.set(lostKey, JSON.stringify({ draft, instead: before, root: observedRoot.mac, before }));
-  const result = await rootCommand(op, extra);
-  if (result || observedRoot) kept.set(lostKey, '');
-  if (!result?.runtime) return result;
-  kept.set('bricks-unplayed', runKey());
-  pendingAssociation = result.runtime; showAssociation();
-  if (draft) await saveAssociation(draft, before);
-  return result;
-}
+/// Links classes or unlinks them. The session goes on: a device whose class changes starts that class over.
+async function linkDevices(op, extra) { return rootCommand(op, extra); }
 /// The card rows of the setup being prepared: of the game on the root, else of the one chosen.
-function cardSetup() { const id = (hasRun() ? ourSession() : chosenSession())?.setup.id; return state.setups.find(s => s.id === id); }
+function cardSetup() { const id = (hasSession() ? ourSession() : chosenSession())?.setup.id; return state.setups.find(s => s.id === id); }
 function cards() { return cardSetup()?.cards.split('\n').filter(line => line.trim()); }
 /// Those that the game on the root was made with, if there is one.
-function sentCards() { return hasRun() ? ourSession()?.setup.cards.split('\n').filter(line => line.trim()) : undefined; }
+function sentCards() { return hasSession() ? ourSession()?.setup.cards.split('\n').filter(line => line.trim()) : undefined; }
 function saveCardRows(setup, lines) { return execute({ op: 'save-setup', revision: state.revision, ...Object.fromEntries(['id', 'name', 'game', 'info', 'assignments'].map(key => [key, setup[key]])), cards: lines.join('\n') }, true); }
 /// Forgets what was tried of them and never reached the root.
 async function putBackCards(lines) { const setup = cardSetup(); if (setup) await saveCardRows(setup, lines); }
@@ -656,7 +648,7 @@ async function putBackCards(lines) { const setup = cardSetup(); if (setup) await
 /// begins. The page has just seen that it was never started (`started`), and the root refuses if anything has happened since.
 async function saveCards(lines, started) {
   const setup = cardSetup(), session = loadedSession();
-  if (busy || !setup || going() || (hasRun() && started !== false)) return false;
+  if (busy || !setup || going() || (hasSession() && started !== false)) return false;
   if (!await saveCardRows(setup, lines)) return false;
   if (!session || !observedRoot) return true;
   notice(t('reloading'));
@@ -665,9 +657,9 @@ async function saveCards(lines, started) {
   if (!sent) return false;
   const before = observedRoot.session;
   kept.set(lostKey, JSON.stringify({ draft: session.id, root: observedRoot.mac, before, instead: before, update: true }));
-  const made = await rootCommand('create', { setup: sent.object });
+  const made = await rootCommand('create', { setup: sent.object.slice(-4) });
   if (!made) { if (observedRoot) kept.set(lostKey, ''); return false; }
-  kept.set('bricks-unplayed', runKey());
+  kept.set('bricks-unplayed', sessionKey());
   pendingAssociation = made.runtime; showAssociation();
   if (!await execute({ op: 'update-session', revision: state.revision, id: session.id }, true) || !await saveAssociation(session.id, before)) return false;
   notice(t('reloaded'));
@@ -682,8 +674,8 @@ async function readParams() {
   try { const result = await askRoot({ op: 'params' }); if (mark === rootMark) { found = result.params; observe(result.observed); } }
   catch (error) { if (error.uncertain) throw error; /* a root or a service from before there were any */ }
   if (mark !== rootMark) return;
-  if (found || paramsFor !== runKey()) params = found ?? [];
-  paramsFor = runKey(); showParams(); checkUndo();
+  if (found || paramsFor !== sessionKey()) params = found ?? [];
+  paramsFor = sessionKey(); showParams(); checkUndo();
 }
 async function readShared() {
   const mark = rootMark;
@@ -692,10 +684,10 @@ async function readShared() {
   try { const result = await askRoot({ op: 'shared' }); if (mark === rootMark) { found = result.shared; observe(result.observed); } }
   catch (error) { if (error.uncertain) throw error; /* a root or a service from before there were any */ }
   if (mark !== rootMark) return;
-  if (found || sharedFor !== runKey()) shared = found;
+  if (found || sharedFor !== sessionKey()) shared = found;
   // The same event twice in a millisecond is one to decide.
   if (found) found.conflicts = [...new Map(found.conflicts.map(c => [conflictKey(c), c])).values()];
-  sharedFor = runKey(); showParams(); showConflicts(); checkUndo();
+  sharedFor = sessionKey(); showParams(); showConflicts(); checkUndo();
 }
 /// Reads anew what is about to be changed, or says that it cannot.
 async function lookFirst(read) {
@@ -705,7 +697,7 @@ async function lookFirst(read) {
 function showParams() {
   const list = [...params.map(p => ({ ...p, key: p.name })), ...(shared?.values ?? []).map((value, slot) => ({ name: sharedName(slot), key: 'shared ' + slot, slot, value, min: -2147483648, max: 2147483647 }))];
   const box = $('param-list'), rows = new Map([...box.children].map(row => [row.dataset.key, row]));
-  $('params').hidden = !list.length || (!!observedRoot && !hasRun());
+  $('params').hidden = !list.length || (!!observedRoot && !hasSession());
   list.forEach((p, i) => {
     const row = rows.get(p.key) ?? paramRow(p), { value } = row.elements, [name, of] = 'slot' in p ? [p.name] : p.name.split('.').reverse();
     rows.delete(p.key);
@@ -729,31 +721,31 @@ function paramRow(p) {
 function arrived(key, value) { const input = document.getElementById('param-' + key); if (input && Number(input.value) === value) input.dataset.was = input.value; }
 /// Changes one at once, as the old value is a press away for a while.
 /// `over`: only if it still is that.
-async function setParam(name, value, run = runKey(), over = undefined) {
+async function setParam(name, value, run = sessionKey(), over = undefined) {
   await free();
-  if (run !== runKey()) return;
+  if (run !== sessionKey()) return;
   if (!await lookFirst(readParams)) return;
   const now = () => params.find(p => p.name === name)?.value, was = now();
   if (over !== undefined && was !== over) { notice(t('setSince')); return; }
-  if (run !== runKey() || was === undefined || !await rootCommand('param', { name, value })) return;
+  if (run !== sessionKey() || was === undefined || !await rootCommand('param', { name, value })) return;
   for (const p of params) if (p.name === name) p.value = value;
   arrived(name, value); showParams();
   notice(t('valueSet', { name: name.split('.').at(-1), was, now: value }), false, '', { name: t('undo'), still: () => now() === value, act: () => setParam(name, was, run, value) });
 }
 /// Changes a shared value at once. Undo takes back as much as that changed, as play may have changed it since; but
 /// no longer once anybody else set one: it is done only on top of the change numbered `after`.
-async function share(slot, change, amount, run = runKey(), after = '') {
+async function share(slot, change, amount, run = sessionKey(), after = '') {
   await free();
-  if (run !== runKey() || !await lookFirst(readShared)) return;
+  if (run !== sessionKey() || !await lookFirst(readShared)) return;
   if (after && shared?.change !== after) { notice(t('setSince')); return; }
   const was = shared?.values[slot], name = sharedName(slot);
-  const result = run === runKey() && was !== undefined && await rootCommand('share', { change, value: slot, amount, after: shared.change });
+  const result = run === sessionKey() && was !== undefined && await rootCommand('share', { change, value: slot, amount, after: shared.change });
   if (!result) return;
   // What it came to is read again, as the game may bound it.
-  if (!await lookFirst(readShared) || run !== runKey()) return;
+  if (!await lookFirst(readShared) || run !== sessionKey()) return;
   const now = change === 'set' ? amount : shared?.values[slot], own = shared.change;
   arrived('shared ' + slot, amount); showParams();
-  notice([t('valueSet', { name, was, now }), result.warnings && t('warned')].filter(Boolean).join(' '), false, result.warnings?.join('\n'), { name: t('undo'), still: () => run === runKey() && shared?.change === own, act: () => share(slot, 'add', was - now, run, own) });
+  notice([t('valueSet', { name, was, now }), result.warnings && t('warned')].filter(Boolean).join(' '), false, result.warnings?.join('\n'), { name: t('undo'), still: () => run === sessionKey() && shared?.change === own, act: () => share(slot, 'add', was - now, run, own) });
 }
 /// What the root says is wrong with it, or warns of: each a title and a detail.
 function warned() {
@@ -765,7 +757,7 @@ let warnedOf = '';
 const conflictKey = c => `${c.device} ${c.time} ${c.event}`;
 function undecided() { return (shared?.conflicts ?? []).filter(c => c.state === 'open' && !keeping.has(conflictKey(c))); }
 function showBell() {
-  const ring = observedRoot && sharedFor === runKey() ? undecided().filter(c => c.severity !== 'auto') : [], bell = $('bar-bell'), told = warned();
+  const ring = observedRoot && sharedFor === sessionKey() ? undecided().filter(c => c.severity !== 'auto') : [], bell = $('bar-bell'), told = warned();
   const label = [told.length && t('warningsN', { n: told.length }), ring.length && t('conflictsN', { n: ring.length })].filter(Boolean).join(' · '), n = ring.length + told.length;
   bell.hidden = !n; bell.className = 'icon ' + (told.length || ring.some(c => c.severity === 'high') ? 'high' : 'low');
   if (bell.title !== label) { bell.innerHTML = icons.bell; bell.append(make('span', n)); bell.title = label; bell.setAttribute('aria-label', label); }
@@ -789,7 +781,7 @@ function fixTells(c, event) {
 let onConflicts = false, touchedAt = 0;
 const conflictRows = new Map();
 function showConflicts() {
-  const rank = ['high', 'low', 'auto'], all = sharedFor === runKey() ? shared?.conflicts ?? [] : [], list = $('conflict-list'), fixed = all.filter(c => c.state !== 'open');
+  const rank = ['high', 'low', 'auto'], all = sharedFor === sessionKey() ? shared?.conflicts ?? [] : [], list = $('conflict-list'), fixed = all.filter(c => c.state !== 'open');
   const what = c => eventName(c.class, c.event), kind = c => `${c.class} ${c.event}`, left = undecided();
   const holding = onConflicts || Date.now() < touchedAt + 5000;
   const open = all.filter(c => c.state === 'open').sort((a, b) => rank.indexOf(a.severity) - rank.indexOf(b.severity) || kind(a).localeCompare(kind(b)));
@@ -833,7 +825,7 @@ function showConflicts() {
 $('conflicts').onpointerenter = e => { if (e.pointerType === 'mouse') onConflicts = true; };
 $('conflicts').onpointerleave = e => { if (e.pointerType === 'mouse') { onConflicts = false; touchedAt = 0; showConflicts(); } };
 $('conflicts').onpointerdown = $('conflicts').onkeydown = () => { touchedAt = Date.now(); };
-async function answer(run, c, answer) { await free(); return run === runKey() && !!await rootCommand('conflict', { answer, device: c.device, time: c.time }); }
+async function answer(run, c, answer) { await free(); return run === sessionKey() && !!await rootCommand('conflict', { answer, device: c.device, time: c.time }); }
 /// Puts the game's fixes in place at once. Undo takes them back, which tet counts as keeping what happened.
 async function fix(list) {
   const run = sharedFor, done = [];
@@ -841,7 +833,7 @@ async function fix(list) {
   const failed = said;
   if (!done.length || !await lookFirst(readShared)) return;
   if (done.length < list.length) { notice(failed, true); return; }
-  notice(t('fixedOf', { what: whatOf(list) }), false, '', { name: t('undo'), still: () => run === runKey(), act: async () => { for (const c of done) if (!await answer(run, c, 'dismiss')) return; await lookFirst(readShared); } });
+  notice(t('fixedOf', { what: whatOf(list) }), false, '', { name: t('undo'), still: () => run === sessionKey(), act: async () => { for (const c of done) if (!await answer(run, c, 'dismiss')) return; await lookFirst(readShared); } });
 }
 /// Leaves what happened as it is, which tet never takes back: so it is sent only after the half minute in which Undo can.
 const keepMs = 30000;
@@ -851,7 +843,7 @@ function keep(list) {
   const held = () => list.filter(c => keeping.get(conflictKey(c)) === its), drop = () => { for (const c of held()) keeping.delete(conflictKey(c)); showConflicts(); };
   setTimeout(async () => {
     for (const c of held()) if (!await answer(run, c, 'dismiss')) break;
-    if (run === runKey()) await lookFirst(readShared);
+    if (run === sessionKey()) await lookFirst(readShared);
     drop();
   }, keepMs);
   showConflicts();
@@ -874,14 +866,14 @@ async function look(quietly = false) {
 async function back() {
   retryIn = 0;
   if (busy) return;
-  if (hasRun() && !loadedSession()) { listedFor = observedRoot.session; await execute({ op: 'list' }, true); }
+  if (hasSession() && !loadedSession()) { listedFor = observedRoot.session; await execute({ op: 'list' }, true); }
   await takeUp();
   const other = otherRoot;
   otherRoot = false;
   if (!(missing || other) || !observedRoot) return;
   const lost = missing === 'command';
   missing = '';
-  const now = !hasRun() ? t('noGameYet') + '.' : t(stopped() ? 'oneStopped' : going() ? 'oneRunning' : played() ? 'onePaused' : 'oneReady', { name: runName() }) + '.';
+  const now = !hasSession() ? t('noGameYet') + '.' : t(stopped() ? 'oneStopped' : going() ? 'oneRunning' : played() ? 'onePaused' : 'oneReady', { name: onRootName() }) + '.';
   notice(t(other ? 'otherRoot' : 'again') + ' ' + now + (lost ? ' ' + t('notRepeated') : ''), other);
 }
 /// The bar's tools, by a click or a letter. One that cannot be used now says why.
@@ -890,7 +882,7 @@ const acts = {
     if (usb && !observedRoot && !await usb.choose()) { notice(noRootText(), true); return; }
     if (await rootCommand('status')) { await back(); refresh(); }
   }, 'tool-ready': runSteps, 'tool-new': runSteps,
-  'tool-play': () => (going() ? pauseRun() : startRun()),
+  'tool-play': () => (going() ? pauseSession() : startSession()),
 };
 for (const [id, act] of Object.entries(acts)) $(id).onclick = e => {
   e.preventDefault();
@@ -920,16 +912,16 @@ async function refresh() {
   refreshing = true;
   const mark = rootMark;
   try {
-    // Perhaps another browser linked the run meanwhile.
-    if (hasRun() && !loadedSession() && !working && listedFor !== observedRoot.session) {
+    // Perhaps another browser linked the session meanwhile.
+    if (hasSession() && !loadedSession() && !working && listedFor !== observedRoot.session) {
       listedFor = observedRoot.session;
       await execute({ op: 'list' }, true);
     }
     if (preparing() && !going() && rootGames?.mac !== observedRoot.mac && Date.now() > gamesAt) { await readGames(); if (!observedRoot || mark !== rootMark) return; }
-    if (hasRun() && (paramsFor !== runKey() || (!$('panel').hidden && Date.now() > paramsAt))) { await readParams(); if (!observedRoot || mark !== rootMark) return; }
+    if (hasSession() && (paramsFor !== sessionKey() || (!$('panel').hidden && Date.now() > paramsAt))) { await readParams(); if (!observedRoot || mark !== rootMark) return; }
     // Without shared values there are no conflicts over them either; then it is asked now and then, as one answer may have got lost.
-    if (hasRun() && (sharedFor !== runKey() || shared?.values.length || Date.now() > sharedAt)) { await readShared(); if (!observedRoot || mark !== rootMark) return; }
-    if (hasRun() && $('live-auto').checked && await pollLive()) return;
+    if (hasSession() && (sharedFor !== sessionKey() || shared?.values.length || Date.now() > sharedAt)) { await readShared(); if (!observedRoot || mark !== rootMark) return; }
+    if (hasSession() && $('live-auto').checked && await pollLive()) return;
     if (!observedRoot || mark !== rootMark) return;
     const result = await askRoot({ op: 'status' });
     if (mark === rootMark) { trouble = ''; observe(result.observed); }
@@ -963,32 +955,32 @@ async function sendSetup() {
   delete $('root-upload').dataset.t; $('root-upload').textContent = t('storedSetup', { id: result.object }); rootButtons();
   return true;
 }
-async function createRun() {
-  if (!canReplaceRun()) return false;
+async function createSession() {
+  if (!canReplaceSession()) return false;
   const draft = chosenSession().id, yes = agreed && agreed === gameKey();
   agreed = '';
-  if (hasRun() && !yes && !await ask($('tool-ready'), t('replaceQ', { name: runName() }), t('replace'), t('itsProgressLost'))) return false;
+  if (hasSession() && !yes && !await ask($('tool-ready'), t('replaceQ', { name: onRootName() }), t('replace'), t('itsProgressLost'))) return false;
   kept.set(lostKey, JSON.stringify({ draft, root: observedRoot.mac, before: observedRoot.session }));
-  const result = await rootCommand('create', {setup:uploadedSetup.id});
+  const result = await rootCommand('create', {setup:uploadedSetup.id.slice(-4)});
   if (!result) {
     if (observedRoot) kept.set(lostKey, '');  // Refused: it was not created.
     return false;
   }
-  kept.set('bricks-unplayed', runKey());
+  kept.set('bricks-unplayed', sessionKey());
   pendingAssociation = result.runtime; showAssociation();
   return saveAssociation(draft);
 }
 /// What was being created here as its answer was lost, if the root has something new since.
-function lostRun() {
+function lostSession() {
   let lost;
   try { lost = JSON.parse(kept.get(lostKey)); } catch { /* none */ }
-  return lost && hasRun() && !loadedSession() && lost.root === observedRoot.mac && lost.before !== observedRoot.session ? lost : null;
+  return lost && hasSession() && !loadedSession() && lost.root === observedRoot.mac && lost.before !== observedRoot.session ? lost : null;
 }
 /// Takes up what the root made here though its answer was lost, rather than call it another's: reads only, and the workspace keeps it only
 /// if it was made from that very setup.
 let taking = false;
 async function takeUp() {
-  const lost = lostRun();
+  const lost = lostSession();
   if (observedRoot && !lost) kept.set(lostKey, '');
   if (!lost || taking || busy || working || !state.sessions.some(s => s.id === lost.draft)) return;
   taking = true;
@@ -1003,12 +995,12 @@ async function takeUp() {
 const lostKey = 'bricks-lost-create-' + mode;
 const gameName = () => loadedSession()?.name ?? t('gameOnRoot');
 /// The game is asked about by its name; that it plays without the setup's last change, and how many devices have no class, too: they may get one later.
-async function startRun() {
+async function startSession() {
   const again = played(), old = !played() && loadedSession() && lacksChange(loadedSession());
   const without = again ? 0 : withoutClass();
   if (await ask($('tool-play'), t(again ? 'resumeQ' : 'startQ', { name: gameName() }), t(again ? 'resume' : 'start'), [old && t('withoutChange'), without && t('startWithout', { n: without })].filter(Boolean).join(' '))) await rootCommand('start');
 }
-async function pauseRun() { if (await ask($('tool-play'), t('pauseQ', { name: gameName() }), t('pause'))) await rootCommand('pause'); }
+async function pauseSession() { if (await ask($('tool-play'), t('pauseQ', { name: gameName() }), t('pause'))) await rootCommand('pause'); }
 
 $('package-file').onchange = async () => {
   const file = $('package-file').files[0];
@@ -1049,15 +1041,15 @@ async function installPackage() {
 }
 function showAssociation() {
   const r = pendingAssociation;
-  $('runtime-session').textContent = r ? t('runIs', { ...r, session: r.id }) : t('noRunRead');
+  $('runtime-session').textContent = r ? t('sessionIs', { ...r, session: r.id }) : t('noSessionRead');
   rootButtons();
 }
 async function saveAssociation(draft, instead = '') {
   if (!pendingAssociation) return false;
   const r = pendingAssociation;
-  const saved = await execute({op:'record-session', revision:state.revision, id:draft, artifact:r.artifact, content:r.content, root:r.root, run:r.run, ...(instead && {instead})});
+  const saved = await execute({op:'record-session', revision:state.revision, id:draft, session:r.id, game:r.game, content:r.content, root:r.root, ...(instead && {instead})});
   if (saved) { kept.set(lostKey, ''); notice(''); }
-  else { $('technical').open = $('recover').open = true; notice(t('runNotSaved') + ' ' + t('runNotSavedDo'), true); }
+  else { $('technical').open = $('recover').open = true; notice(t('sessionNotSaved') + ' ' + t('sessionNotSavedDo'), true); }
   return !!saved;
 }
 $('save-association').onclick = async () => { if (await saveAssociation($('root-draft').value)) { $('recover').open = false; notice(t('linked')); } };

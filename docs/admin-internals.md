@@ -11,7 +11,7 @@ build-admin/admin-service workspace build-admin/web 8787 /dev/ttyACM0
 ## The parts
 
 - **The page** (`web/`): `app.js` the setups and commands, `live.js` the list and the map, and all texts, in English and Czech.
-- **The workspace** (`src/core.cpp`): setups, maps, and which run belonged to what. One command in, one new state out.
+- **The workspace** (`src/core.cpp`): setups with their numbers, maps, and which session on which root was played from what. One command in, one new state out.
 - **The root's side** (`src/root.cpp`): `RootProxy` turns what the page asks into lines of the [console](console.md), one at a time, and checks the answers.
 - **A host**: gives both to the page.
 
@@ -36,13 +36,15 @@ Only one program may hold the root's console.
 
 The page posts to `/api/root`: `status`, `upload`, `create`, `start`, `pause`, `link`, `place`, `param`, `conflict` and others. There is no way to send the root an arbitrary line.
 
-A request that changes something says which root, session, run and counter the page saw last. If the root's are others, nothing is done. A command is never sent twice: if its answer got lost, the page reads the root's status, and the organizer decides.
+`upload` stores a setup under its number (`store` in `src/root.cpp`). `create` takes the setup's number, four hexadecimal digits. `session` reads the loaded session: its number, the root, the game, the setup's number and the setup as the root holds it. The workspace keeps it with the game it was made from only if that setup is the same (`record-session` in `src/core.cpp`).
+
+A request that changes something says which root, session and counter the page saw last. If the root's are others, nothing is done. A command is never sent twice: if its answer got lost, the page reads the root's status, and the organizer decides.
 
 ## Where things are kept
 
 - **In the workspace**: setups, maps with their pictures, names of games' values.
-- **In the setup on the root**: classes given by hand, places, nicknames.
-- **In the browser**: nicknames for one run, unsaved edits, language, colours.
+- **In the root's notes of the setup** (`Notes`, written by `say` in `src/root.cpp` and by `link`): classes given by hand, places, nicknames.
+- **In the browser**: nicknames for one session, unsaved edits, language, colours.
 
 Every save in the workspace names the version it changes, so that two pages cannot undo each other unseen.
 
@@ -63,4 +65,4 @@ prints the address of a page with a simulated root and a game ready to play, to 
 ## See
 
 - [Console](console.md): what the root understands.
-- [Runs](runs.md): sessions, the register, joining.
+- [Sessions](sessions.md): sessions, the register, joining.

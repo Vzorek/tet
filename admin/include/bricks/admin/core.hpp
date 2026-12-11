@@ -13,11 +13,13 @@ struct Setup {
     std::string id, name, game;
     std::string assignments{}; ///< Device rows, one `MAC|name=NAME [class] [key=value ...]` per line.
     std::string cards{};       ///< Card rows, one `[uid=…] [colour=…] [marking=…] class [key=value ...]` per line.
-    std::uint32_t revision = 0;
+    std::uint32_t revision = 0; ///< Counts its saves in this workspace; the root never sees it.
     std::string info{}; ///< The game's values, `key=value ...`, which every class reads (`defineGameParams`).
+    std::uint16_t number = 0; ///< The number the root stores it under, which the organizer chooses (docs/sessions.md).
 };
+/// A session played on a root: the root's MAC, the session's number there, its game's id and its setup's number, as hex.
 struct Association {
-    std::string root, session, run, game, setup;
+    std::string root, session, game, setup;
 };
 struct Session {
     std::string id, name, seed;

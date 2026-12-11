@@ -31,18 +31,18 @@ scenarios = {
     'empty': 'nothing prepared and nothing on the root (W1, W3)',
     'no-root': 'a game ready to play, but the service has no root; Replug in the controls plugs one in (W6)',
     'unplug': 'the root is unplugged while the setup is being sent (W6)',
-    'lost-create': 'the root creates the run but is unplugged before it answers (W6)',
+    'lost-create': 'the root creates the session but is unplugged before it answers (W6)',
     'no-game': 'the root does not have the game; its file is printed (W7)',
     'old-game': 'the root has revision 6 of the game; the file printed is revision 7 (W7)',
     'refused': 'the root refuses the setup: a value the game needs is missing (W3)',
-    'other-run': 'a helper’s game, unknown to this workspace, is running (W8)',
+    'other-session': 'a helper’s game, unknown to this workspace, is running (W8)',
     'running': 'a game running: 3 pinned devices, 9 that move between them, a late joiner, and one switched off for a while (W9, W10, W13, W14, W16-W19)',
     'fifty': 'the same with 50 devices (W9, W11)',
     'linking': 'a game ready on the root, whose devices wait for a class: two kinds of them, some linked already, one off',
     'hundred': 'the same with 100 devices (W9, W11)',
     'rows': 'a game running whose setup gives values to two devices that have not come',
     'device-error': 'a game running with 6 devices standing still; one device cannot be followed any more, one is silent (W12)',
-    'run-error': 'a game running; the whole run has stopped with StorageFull (W12)',
+    'session-error': 'a game running; the whole session has stopped with StorageFull (W12)',
 }
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
                                  epilog='\n'.join(f'  {name:13} {text}' for name, text in scenarios.items()))
@@ -98,7 +98,7 @@ def populate(count):
     root.encounters = [(ids[i], ids[i % 2], 'e') for i in range(2, count)][:60]
 
 class Life(threading.Thread):
-    """Devices that join, meet, move and go silent. Whenever the root has a new run, `start` of `total` are there and the rest come one by one."""
+    """Devices that join, meet, move and go silent. Whenever the root has a new session, `start` of `total` are there and the rest come one by one."""
     def __init__(self, start, total):
         super().__init__(daemon=True)
         self.start_with, self.total, self.session, self.where, self.off, self.random = start, total, None, {}, set(), random.Random(1)
@@ -128,8 +128,6 @@ class Life(threading.Thread):
             if not root.session: continue
             for device in root.waiting.values(): device['at'] = time.monotonic()
             for card in root.guests.values(): card['at'] = time.monotonic()
-            # A class that was linked made a new session of the same devices.
-            if root.session != self.session and self.session and root.relinked: self.session, root.relinked = root.session, False
             if root.session != self.session:
                 self.session, self.where, self.off, began = root.session, {}, set(), tick
                 root.devices, root.encounters = root.devices[:1], []
@@ -203,9 +201,9 @@ def run_it(link=True):
     session = state['sessions'][0]['id']
     setup = post('/api/workspace', op='export-session-setup', revision=state['revision'], id=session)['artifact']
     stored = command('upload', artifact=setup)
-    runtime = command('create', setup=stored['object'])['runtime']
+    runtime = command('create', setup=stored['object'][-4:])['runtime']
     if link:
-        post('/api/workspace', op='record-session', revision=state['revision'], id=session, artifact=runtime['artifact'], content=runtime['content'], root=runtime['root'], run=runtime['run'])
+        post('/api/workspace', op='record-session', revision=state['revision'], id=session, session=runtime['id'], game=runtime['game'], content=runtime['content'], root=runtime['root'])
     forest = 'Forest'.encode().hex()
     command('place', devices=f'020000000010.{forest}.2000.3000_020000000011.{forest}.7500.3500_020000000012.{forest}.4700.7200' + (f'_0200000000c1.{forest}.5000.2000' if name == 'linking' else ''))
     if name == 'linking':
@@ -246,8 +244,8 @@ def helper_pause(): root.running, root.seq = 0, root.seq + 1
 controls = {
     'Unplug the root': root.unplug, 'Plug the root in': replug, 'A device cannot be followed': break_device, 'Everything is mended': mend_device,
     'A device joins': join, 'A player is switched off': switch_off, 'Everyone is switched on': switch_on, 'A player is swapped for another': swap,
-    'Another device comes without a class': another_waits, 'A card leaves its reader': card_leaves, 'Events that should not have counted': conflicts, 'The whole run stops with an error': fail_run,
-    'A helper starts the run': helper_start, 'A helper pauses it': helper_pause,
+    'Another device comes without a class': another_waits, 'A card leaves its reader': card_leaves, 'Events that should not have counted': conflicts, 'The whole session stops with an error': fail_run,
+    'A helper starts the session': helper_start, 'A helper pauses it': helper_pause,
 }
 
 class Controls(http.server.BaseHTTPRequestHandler):
@@ -272,7 +270,7 @@ def interrupted(*_): raise KeyboardInterrupt
 signal.signal(signal.SIGTERM, interrupted)
 
 name = args.scenario
-running = name in ('running', 'fifty', 'hundred', 'rows', 'device-error', 'run-error', 'other-run', 'linking')
+running = name in ('running', 'fifty', 'hundred', 'rows', 'device-error', 'session-error', 'other-session', 'linking')
 with tempfile.TemporaryDirectory(dir=cache) as directory:
     workspace = directory + '/workspace'
     os.mkdir(workspace)
@@ -283,7 +281,7 @@ with tempfile.TemporaryDirectory(dir=cache) as directory:
     (pathlib.Path(directory) / 'names.txt').write_text(names(package(7)))
     if name == 'old-game': install(6)
     elif name not in ('empty', 'no-game'): install(7)
-    populate(6 if name in ('device-error', 'run-error', 'other-run') else 0)
+    populate(6 if name in ('device-error', 'session-error', 'other-session') else 0)
     if name == 'linking': wait(0x31, 0x32, 0x33, 0x35, 0x36)
     if name in ('linking', 'running'):
         cards = [dict(id=0x0a0b0c0d0e0f + i, colour=c, marking=m, **{'class': k}) for i, (c, m, k) in enumerate([(2, 17, 'parcel'), (None, None, None)])]
@@ -297,10 +295,10 @@ with tempfile.TemporaryDirectory(dir=cache) as directory:
         start_service(name != 'no-root')
         if name != 'empty': seed()
         if running:
-            run_it(link=name != 'other-run')
+            run_it(link=name != 'other-session')
             time.sleep(1)  # Its devices have joined before anyone looks.
         if name == 'device-error': break_device()
-        if name == 'run-error': fail_run()
+        if name == 'session-error': fail_run()
         if name == 'unplug': root.unplug_at = 'data'
         if name == 'lost-create': root.unplug_at = 'create'
         if name == 'refused': root.reject, root.reject_reason = 'create', 'invalid setup: device 020000000010: class player requires setup key team'

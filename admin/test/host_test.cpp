@@ -85,12 +85,8 @@ int main() {
     for (std::size_t i = 0; i < exported.artifact.size(); i += 2)
         frozen.push_back(std::stoul(exported.artifact.substr(i, 2), nullptr, 16));
 
-    bricks::tet::Session session;
-    session.root = 0x020000000001;
-    session.game = 1;
-    session.setup = bricks::tet::object_id(frozen);
-    const auto command = "op=record-session&revision=2&id=session-2&root=020000000001&run=0000000000000001&content=" +
-                         exported.artifact + "&artifact=" + hex(bricks::tet::encode(session));
+    const auto command = "op=record-session&revision=2&id=session-2&root=020000000001&session=00000001&game="
+                         "0000000000000001&content=" + exported.artifact;
     auto linked = execute(draft.snapshot, command);
     assert(linked.status == 200 && linked.changed);
     assert(execute(linked.snapshot, "op=list").body.find("\"associations\":[{\"root\":\"020000000001\"") !=
@@ -107,7 +103,7 @@ int main() {
     assert(taken.body.rfind("Later") > taken.body.find("session-2"));
     assert(later.body.rfind("Later") < later.body.find("session-2"));
 
-    // One that has a run is kept; a list of one that has none is empty without it.
+    // One that has a session is kept; a list of one that has none is empty without it.
     assert(execute(linked.snapshot, "op=delete-session&revision=3&id=session-2").status == 400);
     const auto unused = execute(linked.snapshot, "op=create-session&revision=3&name=Unused&setup=setup-1&seed=1");
     assert(unused.status == 200 && unused.body.find("Unused") != std::string::npos);
@@ -115,28 +111,22 @@ int main() {
     assert(deleted.status == 200 && deleted.body.find("Unused") == std::string::npos);
     assert(execute(deleted.snapshot, "op=delete-session&revision=5&id=session-3").status == 400);
 
-    // Linking a class made a revision of the setup on the root, and a session of it: it goes in place of the one before,
-    // which was not played. A setup with other rules, or other than the session's, is refused.
-    const auto again = [&](std::uint64_t setup, const bricks::tet::Setup& content) {
-        auto next = session;
-        next.setup = setup;
-        return execute(linked.snapshot,
-                       "op=record-session&revision=3&id=session-2&root=020000000001&run=0000000000000002&instead=" +
-                           [&] { char id[17]; std::snprintf(id, sizeof id, "%016llx", static_cast<unsigned long long>(
-                               bricks::tet::object_id(bricks::tet::encode(session)))); return std::string(id); }() +
-                           "&content=" + hex(bricks::tet::encode(content)) + "&artifact=" +
-                           hex(bricks::tet::encode(next)));
+    // A new session of the same draft goes in place of the one before, which was not played. A setup with other rules,
+    // or under another number, is refused.
+    const auto again = [&](const bricks::tet::Setup& content) {
+        return execute(linked.snapshot, "op=record-session&revision=3&id=session-2&root=020000000001&session=00000002&"
+                                        "game=0000000000000001&instead=00000001&content=" +
+                                            hex(bricks::tet::encode(content)));
     };
-    auto relinked = bricks::tet::decode_setup(frozen);
-    ++relinked.revision;
-    relinked.devices = {{.id = 0x020000000002, .link = "truck"}};
-    const auto relinked_id = bricks::tet::object_id(bricks::tet::encode(relinked));
-    const auto replaced = execute(again(relinked_id, relinked).snapshot, "op=list").body;
-    assert(replaced.find("0000000000000002\",\"game") != std::string::npos);
-    assert(replaced.find("\"run\":\"0000000000000001") == std::string::npos);
-    assert(again(relinked_id + 1, relinked).status == 400);
-    relinked.game = "other";
-    assert(again(bricks::tet::object_id(bricks::tet::encode(relinked)), relinked).status == 400);
+    auto content = bricks::tet::decode_setup(frozen);
+    const auto replaced = execute(again(content).snapshot, "op=list").body;
+    assert(replaced.find("\"session\":\"00000002\",\"game") != std::string::npos);
+    assert(replaced.find("\"session\":\"00000001") == std::string::npos);
+    content.number = 2;
+    assert(again(content).status == 400);
+    content.number = 1;
+    content.game = "other";
+    assert(again(content).status == 400);
     bricks::tet::Words words("share set  2 -5\r x");
     std::string word;
     int slot = 0, amount = 0, bad = 1;

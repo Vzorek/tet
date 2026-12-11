@@ -299,7 +299,10 @@ bricks::tet::Setup deployment_setup(const Setup& s) {
     if (s.assignments.size() > 4096 || s.cards.size() > 4096 || s.info.size() > 4096)
         throw std::runtime_error("Device rows, card rows or game values too large");
 
-    bricks::tet::Setup result{.name = s.name, .revision = s.revision, .game = s.game};
+    if (!s.number)
+        throw std::runtime_error("A setup's number is from 1 to 65535");
+
+    bricks::tet::Setup result{.number = s.number, .name = s.name, .game = s.game};
     Keys keys;
     std::istringstream info(s.info);
     for (std::string token; info >> token;)
@@ -386,6 +389,7 @@ void put(std::string& out, const Setup& s) {
     put(out, s.cards);
     put(out, s.revision);
     put(out, s.info);
+    put(out, std::uint32_t{s.number});
 }
 
 std::uint32_t checksum(std::string_view s) {
@@ -400,7 +404,7 @@ std::uint32_t checksum(std::string_view s) {
 
 /**
  * An assignment row of a workspace before BADMIN04, `MAC class [key=value ...]`, without its class: a TET setup no
- * longer carries one, as a device declares its class itself when it joins (docs/runs.md).
+ * longer carries one, as a device declares its class itself when it joins (docs/sessions.md).
  */
 std::string without_classes(const std::string& assignments) {
     std::istringstream input(assignments);
@@ -429,6 +433,7 @@ struct Reader {
     bool info = false;    ///< From BADMIN06: setups have game values.
     bool map = false;     ///< From BADMIN07: the workspace ends with its maps and names tables.
     bool placements = false; ///< BADMIN07: maps have placements, which are in the setups on the root now.
+    bool numbers = false;    ///< From BADMIN09: setups have numbers, and sessions on a root are numbered.
     std::uint32_t n() {
         if (bytes.size() < 4)
             throw std::runtime_error("Truncated workspace");
@@ -462,10 +467,20 @@ struct Reader {
         if (info)
             s.info = str();
 
+        if (numbers) {
+            const auto number = n();
+            if (number > 0xffff)
+                throw std::runtime_error("Invalid setup number");
+
+            s.number = static_cast<std::uint16_t>(number);
+        }
+
         if (classes)
             s.assignments = without_classes(s.assignments);
 
-        setup_valid(s);
+        if (numbers)
+            setup_valid(s);
+
         return s;
     }
 };
@@ -483,8 +498,9 @@ std::string object_hex(std::uint64_t id, unsigned width = 16) {
 
 void association_valid(const Association& a) {
     identity(a.root, 12);
-    for (const auto* id : {&a.session, &a.run, &a.game, &a.setup})
-        identity(*id, 16);
+    identity(a.session, 8);
+    identity(a.game, 16);
+    identity(a.setup, 4);
 }
 
 std::vector<std::uint8_t> unhex(std::string_view text) {
@@ -597,7 +613,7 @@ std::string names_game(std::string_view names) {
 }
 
 std::string pack(const State& state) {
-    std::string raw = "BADMIN08";
+    std::string raw = "BADMIN09";
     put(raw, state.revision);
     put(raw, state.next_id);
     put(raw, static_cast<std::uint32_t>(state.setups.size()));
@@ -614,7 +630,6 @@ std::string pack(const State& state) {
         for (const auto& a : s.associations) {
             put(raw, a.root);
             put(raw, a.session);
-            put(raw, a.run);
             put(raw, a.game);
             put(raw, a.setup);
         }
@@ -661,7 +676,7 @@ State unpack(std::string_view snapshot) {
 
     const auto format = raw.substr(0, std::min<std::size_t>(raw.size(), 8));
     const auto version = format.starts_with("BADMIN0") ? format.back() - '0' : 0;
-    if (raw.size() < 24 || version < 1 || version > 8)
+    if (raw.size() < 24 || version < 1 || version > 9)
         throw std::runtime_error("Unsupported workspace format");
 
     Reader check{std::string_view(raw).substr(raw.size() - 4)};
@@ -674,7 +689,8 @@ State unpack(std::string_view snapshot) {
              version >= 5,
              version >= 6,
              version >= 7,
-             version == 7};
+             version == 7,
+             version >= 9};
     state.revision = r.n();
     state.next_id = r.n();
     auto count = r.n();
@@ -682,9 +698,16 @@ State unpack(std::string_view snapshot) {
         throw std::runtime_error("Invalid workspace limits");
 
     std::set<std::string> ids;
+    std::set<std::uint16_t> numbers;
     while (count--) {
         auto s = r.setup();
-        if (!ids.insert(s.id).second)
+        // A workspace from before numbers numbers its setups in their order.
+        if (!r.numbers) {
+            s.number = static_cast<std::uint16_t>(state.setups.size() + 1);
+            setup_valid(s);
+        }
+
+        if (!ids.insert(s.id).second || !numbers.insert(s.number).second)
             throw std::runtime_error("Duplicate setup");
 
         state.setups.push_back(s);
@@ -695,6 +718,13 @@ State unpack(std::string_view snapshot) {
         throw std::runtime_error("Too many sessions");
     while (count--) {
         Session s{r.str(), r.str(), r.str(), r.setup(), {}};
+        if (!r.numbers) {
+            const auto made = std::find_if(state.setups.begin(), state.setups.end(),
+                                           [&](const auto& setup) { return setup.id == s.setup.id; });
+            s.setup.number = made == state.setups.end() ? 1 : made->number;
+            setup_valid(s.setup);
+        }
+
         text(s.id, 32);
         text(s.name);
         number(s.seed);
@@ -706,7 +736,15 @@ State unpack(std::string_view snapshot) {
             if (associations > 16)
                 throw std::runtime_error("Too many runtime associations");
             while (associations--) {
-                Association a{r.str(), r.str(), r.str(), r.str(), r.str()};
+                if (!r.numbers) {
+                    // Sessions played before sessions were numbered are not kept.
+                    for (int i = 0; i < 5; ++i)
+                        r.str();
+
+                    continue;
+                }
+
+                Association a{r.str(), r.str(), r.str(), r.str()};
                 association_valid(a);
                 s.associations.push_back(a);
             }
@@ -763,7 +801,7 @@ State unpack(std::string_view snapshot) {
 std::string json(const Setup& s) {
     return "{\"id\":" + quote(s.id) + ",\"name\":" + quote(s.name) + ",\"game\":" + quote(s.game) +
            ",\"assignments\":" + quote(s.assignments) + ",\"cards\":" + quote(s.cards) + ",\"info\":" + quote(s.info) +
-           ",\"revision\":" + std::to_string(s.revision) + "}";
+           ",\"revision\":" + std::to_string(s.revision) + ",\"number\":" + std::to_string(s.number) + "}";
 }
 
 std::string json(const State& state) {
@@ -792,8 +830,8 @@ std::string json(const State& state) {
                 out += ',';
 
             first_association = false;
-            out += "{\"root\":" + quote(a.root) + ",\"session\":" + quote(a.session) + ",\"run\":" + quote(a.run) +
-                   ",\"game\":" + quote(a.game) + ",\"setup\":" + quote(a.setup) + "}";
+            out += "{\"root\":" + quote(a.root) + ",\"session\":" + quote(a.session) + ",\"game\":" + quote(a.game) +
+                   ",\"setup\":" + quote(a.setup) + "}";
         }
 
         out += "]}";
@@ -908,8 +946,9 @@ Result execute(std::string_view snapshot, std::string_view command) {
             throw std::runtime_error("Workspace counter exhausted");
 
         if (op == "save-setup") {
-            // Card rows and game values are optional: a setup saved without them has none.
-            if (f.size() != 6u + f.contains("cards") + f.contains("info"))
+            // Card rows and game values are optional: a setup saved without them has none. Without a number, a new
+            // setup takes the lowest one free and a changed one keeps its own.
+            if (f.size() != 6u + f.contains("cards") + f.contains("info") + f.contains("number"))
                 throw std::runtime_error("Unexpected fields");
 
             Setup s{f.at("id"),
@@ -919,6 +958,29 @@ Result execute(std::string_view snapshot, std::string_view command) {
                     f.contains("cards") ? f.at("cards") : "",
                     0,
                     f.contains("info") ? f.at("info") : ""};
+            const auto old =
+                std::find_if(state.setups.begin(), state.setups.end(), [&](auto& o) { return o.id == s.id; });
+            const auto taken = [&](std::uint32_t number) {
+                return std::any_of(state.setups.begin(), state.setups.end(),
+                                   [&](auto& o) { return o.number == number && o.id != s.id; });
+            };
+            if (f.contains("number")) {
+                const auto number = ::bricks::admin::number(f.at("number"));
+                if (!number || number > 0xffff)
+                    throw std::runtime_error("A setup's number is from 1 to 65535");
+
+                if (taken(number))
+                    throw std::runtime_error("Another setup has this number");
+
+                s.number = static_cast<std::uint16_t>(number);
+            } else if (!s.id.empty() && old != state.setups.end()) {
+                s.number = old->number;
+            } else {
+                s.number = 1;
+                while (taken(s.number))
+                    ++s.number;
+            }
+
             if (s.id.empty()) {
                 if (state.setups.size() == 16)
                     throw std::runtime_error("Setup limit reached");
@@ -949,29 +1011,15 @@ Result execute(std::string_view snapshot, std::string_view command) {
             if (it == state.sessions.end())
                 throw std::runtime_error("Unknown draft");
 
-            const auto& encoded = f.at("artifact");
-            if (encoded.empty() || encoded.size() > 4096 || encoded.size() % 2)
-                throw std::runtime_error("Invalid session artifact");
-
-            const auto bytes = unhex(encoded), setup = unhex(f.at("content"));
-            const auto runtime = bricks::tet::decode_session(bytes);
-
-            // Linking a class makes a revision of the setup on the root, which differs in what it says of devices.
-            const auto rules = [](std::span<const std::uint8_t> encoded_setup) {
-                auto out = bricks::tet::decode_setup(encoded_setup);
-                out.revision = 0;
-                out.devices.clear();
-                return out;
-            };
-            if (runtime.setup != bricks::tet::object_id(setup) || rules(setup) != rules(unhex(artifact(it->setup))) ||
-                object_hex(runtime.root, 12) != f.at("root"))
+            // The setup as the root holds it: the root has the setup the draft was made from under its number.
+            const auto setup = bricks::tet::decode_setup(unhex(f.at("content")));
+            if (setup != deployment_setup(it->setup))
                 throw std::runtime_error("Runtime session does not match the draft setup and observed root");
 
-            Association a{f.at("root"), object_hex(bricks::tet::object_id(bytes)), f.at("run"),
-                          object_hex(runtime.game), object_hex(runtime.setup)};
+            Association a{f.at("root"), f.at("session"), f.at("game"), object_hex(setup.number, 4)};
             association_valid(a);
             for (const auto& old : it->associations)
-                if (old.root == a.root && old.session == a.session && old.run == a.run) {
+                if (old.root == a.root && old.session == a.session) {
                     result.body = json(state);
                     return result;
                 }

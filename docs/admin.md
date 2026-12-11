@@ -18,17 +18,21 @@ Press **Prepare**, the wrench.
 
 1. **Install the game**: the file icon, then the file that Studio exported, then the arrow beside its name. Once for each root, while no game runs.
 2. **Make it ready**: press the game. It loads on the root, paused.
-3. **Switch the devices on**. They join by themselves.
+3. **Switch the devices on**, near the root. They join by themselves.
 4. **Give each a class**: in the list on the left, such as player or charger. Tick several to give all of them one. The lamp makes a device blink.
 5. **Place them**: drag what stays in one place from the list onto the map. The picture icon adds a picture of the place.
 
-Only devices that nobody told what they are need step 4, also during the game. Once the game has begun, one that plays keeps its class.
+Only devices that nobody told what they are need step 4. A class can change at any time, also during the game: the page asks first, and the device starts its new class over.
+
+A device gets the setup, the game and its class only from the root, close by. To set up or fix a device, bring it near the root.
 
 ### Setups
 
 A *setup* holds what a game needs to know beforehand: its values, and which devices and cards get their own. Without values, you need none: press the game itself.
 
-**New setup**, the plus, asks for a name, the game, and:
+**New setup**, the plus, asks for a name, a number, the game, and:
+
+- **Number**: from 1 to 65535. Devices know the setup by it. Left empty, it is the lowest one free.
 
 - **Game values**: `duty=1 rounds=3`
 - **Devices with their own values**, one a line: the device, its class if it is to play another than its own, its values:
@@ -49,12 +53,14 @@ A *setup* holds what a game needs to know beforehand: its values, and which devi
 
 NOTE: the root checks a setup only as it is made ready, and then says what is wrong.
 
+NOTE: a device that already has a setup does not notice when you change it under the same number. Change a setup before its devices get it, give it a new number, or wipe the devices.
+
 ## Play
 
 **Game**, the eye, goes back from preparing.
 
 - **Start**: starts the game. Press it again to pause. Pausing reaches the devices one after another, as they hear of it.
-- **New run**: the same game from the beginning, once paused. What was played is lost. Then press **Start**.
+- **New session**: the same game from the beginning, once paused. What was played is lost, and it cannot be loaded again. Then press **Start**.
 
 Both ask first. Every [card](cards.md) begins anew too.
 
@@ -66,7 +72,7 @@ The list on the left shows who plays. One not heard for a minute shows how long 
 
 The map shows where devices are. A square stays in its place. A circle walks; it is drawn at the last square it met, and fades as time passes.
 
-Press a dot to see its state. Without a file of names, added under **More**, its values are only numbered. The pencil gives it a nickname for this run.
+Press a dot to see its state. Without a file of names, added under **More**, its values are only numbered. The pencil gives it a nickname for this session.
 
 NOTE: the state of devices, and where they walk, show only in a game with a full root.
 

@@ -1,4 +1,4 @@
-// The map screen's devices (docs/admin-internals.md): the state of every device of the root's run, named by the game build's
+// The map screen's devices (docs/admin-internals.md): the state of every device of the root's session, named by the game build's
 // names table, in the Devices sidebar, where classes are linked to them; and the playing field, a map of the setup's, where the organizer
 // places static devices and the others are drawn beside the placed device they last met.
 const simulated = globalThis.tetSimulator;
@@ -8,16 +8,16 @@ const imageBytes = 32768;    // The workspace keeps a background image of at mos
 
 /// The line over the list, as the last read left it.
 let status = { text: () => '', bad: false };
-let workspace, refusedFor = '', labels = null, labelsFor = '', runFor = '', live = null, since = 0, polling = false;
+let workspace, refusedFor = '', labels = null, labelsFor = '', sessionFor = '', live = null, since = 0, polling = false;
 // The names table of the session's game build, parsed; null when the workspace has none for it.
 let table_ = null, tableFor = '';
 // The map shown: its id, chosen by the organizer (docs/admin-internals.md).
 let mapId = '';
 const mapKey = 'bricks-live-map';
-// The run's encounters the page read, oldest first, each [number, device, neighbor, kind, when it was read (0: from before the page looked)];
+// The session's encounters the page read, oldest first, each [number, device, neighbor, kind, when it was read (0: from before the page looked)];
 // and from them, per device, where it was last (docs/admin-internals.md), given the devices fixed as `placesFor`.
 let encounters = [], places = new Map(), placesFor = '';
-// Per device of the run, when the page first saw it; 0 if it was there already. Null until the run is read.
+// Per device of the session, when the page first saw it; 0 if it was there already. Null until the session is read.
 let joined = null;
 
 /// What the root says of its devices (docs/admin-internals.md), as last read: those waiting for a class too, and the classes, places and
@@ -44,10 +44,10 @@ const labelOf = id => said(id)?.name || printed.get(id)?.[0] || '';
 function known() { const o = workspace.observed(); return roster && (!o || renewing() || (o.session === roster.session && o.mac === roster.mac)) ? roster : null; }
 function said(id) { return known()?.list.find(d => d.id === id); }
 
-/// Whether the root's list of devices said that the run there was never started; its status cannot tell that from play once anything was changed.
+/// Whether the root's list of devices said that the session there was never started; its status cannot tell that from play once anything was changed.
 export function neverStarted() {
   const o = workspace?.observed();
-  if (!o || known()?.run !== o.run) return false;
+  if (!o || known()?.session !== o.session) return false;
   if (o.running === '1') roster.started = true;
   return !roster.started;
 }
@@ -174,12 +174,12 @@ async function poll() {
 }
 async function readRoster() {
   const o = workspace.observed(), mark = workspace.mark(), first = !known();
-  if (workspace.busy() || rosterRefused === o.run) return false;
+  if (workspace.busy() || rosterRefused === o.session) return false;
   try {
     const result = await askRoot({ op: 'devices' });
     // Something was sent meanwhile.
     if (mark !== workspace.mark()) return false;
-    roster = { ...result.devices, mac: result.observed.mac, session: result.observed.session, run: result.observed.run, seq: result.observed.seq, at: Date.now() };
+    roster = { ...result.devices, mac: result.observed.mac, session: result.observed.session, seq: result.observed.seq, at: Date.now() };
     rosterRefused = ''; renewed = 0; keepRoster(); rememberLabels(); settleUnsent(); workspace.observe(result.observed, mark, undefined, live ? trouble() : '');
     if (first) {
       // The game keeps the map it began with.
@@ -190,14 +190,14 @@ async function readRoster() {
     renderMap(true);
     return true;
   } catch (error) {
-    if (/unknown command/.test(error.detail)) { rosterRefused = o.run; list(); }
+    if (/unknown command/.test(error.detail)) { rosterRefused = o.session; list(); }
     if (error.uncertain) { workspace.observe(null, mark); workspace.notice(error.message, true, error.detail); }
     return false;
   }
 }
 async function readLive() {
-  // A run whose root keeps no views is asked once; the status alone is read after that.
-  if (refusedFor && refusedFor === workspace.observed()?.run) return false;
+  // A session whose root keeps no views is asked once; the status alone is read after that.
+  if (refusedFor && refusedFor === workspace.observed()?.session) return false;
   const mark = workspace.mark();
   try {
     let result;
@@ -208,16 +208,16 @@ async function readLive() {
       since = 0; encounters = []; places.clear(); joined = null; result = await askRoot({ op: 'live', since });
     }
     const observed = result.observed;
-    // Names belong to the session's game; encounters to the run, whose log a new run numbers from 1 again.
-    const session = observed.mac + '/' + observed.session, run = session + '/' + observed.run;
+    // Names belong to the session's game; encounters to the session, whose log a new session numbers from 1 again.
+    const session = observed.mac + '/' + observed.session;
     if (session !== labelsFor) {
       labels = (await askRoot({ op: 'labels' })).labels; labelsFor = session;
     }
     if (labels.game !== tableFor || (!table_ && (workspace.state().names || []).includes(labels.game))) await loadNames(labels.game);
-    if (run !== runFor) {
-      runFor = run; if (!renewing()) joined = null; recallNicknames(run);
+    if (session !== sessionFor) {
+      sessionFor = session; if (!renewing()) joined = null; recallNicknames(session);
       const from = since;
-      since = recall(run);
+      since = recall(session);
       if (since !== from) { result = await askRoot({ op: 'live', since }); }
     }
     // The root keeps only its newest encounters: some were dropped if the oldest kept is past the next one wanted.
@@ -226,13 +226,13 @@ async function readLive() {
     workspace.observe(observed, mark, labels.name, trouble());
     const hard = observed.error && observed.error !== 'none', auto = $('live-auto').checked;
     status = { bad: hard, text: () => [hard && t('stoppedBy', { error: errorText(observed.error) }), missed && t('missed', { n: missed }), !auto && t('readAt', { time: clock(live.read) }), !table_ && t('unnamed')].filter(Boolean).join(' ') };
-    $('live-detail').textContent = t('liveIs', { mac: observed.mac, session: observed.session, run: observed.run, name: labels.name, n: labels.revision, game: labels.game, time: clock(live.read) });
+    $('live-detail').textContent = t('liveIs', { mac: observed.mac, session: observed.session, name: labels.name, n: labels.revision, game: labels.game, time: clock(live.read) });
     renderMap(true);
     if (!workspace.preparing()) for (const key of closedKeys.splice(0)) if (deviceOf(key)) openBox(key, true);
     return true;
   } catch (error) {
     const none = /no full root's views/.test(error.detail);
-    if (none) { refusedFor = workspace.observed()?.run ?? ''; live = null; }
+    if (none) { refusedFor = workspace.observed()?.session ?? ''; live = null; }
     status = { text: () => (none ? t('cannotWatch') : error.message), bad: true };
     $('live-detail').textContent = (none ? t('cannotWatchWhy') + ' ' : '') + (error.detail ?? '');
     renderMap();
@@ -270,7 +270,7 @@ export function warnings(text) {
 }
 /// Opens the box of the first device that needs a look.
 export function openTrouble() { const device = live?.devices.find(d => d.broken); workspace.showMap(); if (device) openBox(device.id, true); }
-/// Notes when each device of the run was first seen.
+/// Notes when each device of the session was first seen.
 function look(devices) {
   const first = !joined;
   joined ??= new Map();
@@ -279,9 +279,9 @@ function look(devices) {
 const isNew = device => Date.now() - (joined?.get(device.id) || 0) < newMs;
 /// How long ago something was, in the words of a glance.
 export function ago(ms) { const s = Math.round(ms / 1000); return s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`; }
-/// Whether the devices last read are those of the run on the root.
-function current() { const o = workspace.observed(); return !!live && (!o || renewing() || (o.session === live.observed.session && o.run === live.observed.run)); }
-/// The run's devices, then those the root knows of besides, then those the setup has values for that have not come.
+/// Whether the devices last read are those of the session on the root.
+function current() { const o = workspace.observed(); return !!live && (!o || renewing() || o.session === live.observed.session); }
+/// The session's devices, then those the root knows of besides, then those the setup has values for that have not come.
 function devices() {
   const seen = current() ? live.devices.filter(d => d.kind !== 'guest') : [], named = new Map((known()?.list ?? []).filter(d => d.name).map(d => [d.name, d.id])), have = new Set(current() ? live.devices.map(d => d.id) : []);
   // A row that gives a name is the device that keeps it, once the root has heard one say so.
@@ -291,17 +291,17 @@ function devices() {
   return [...seen, ...others, ...rows.filter(p => !p.id || !have.has(p.id)).map(p => ({ ...p, kind: 'planned', key: p.id || 'name=' + p.name }))];
 }
 function keyOf(device) { return device.id || device.key; }
-/// The organizer's own names for the run's devices, by address, kept in this browser only and for this run only: they win over those of the
+/// The organizer's own names for the session's devices, by address, kept in this browser only and for this session only: they win over those of the
 /// setup, which are given while setting up.
 const nicknamesKey = 'bricks-nicknames', nicknameLength = 24;
 let nicknames = new Map();
-function recallNicknames(run) {
+function recallNicknames(session) {
   let kept;
   try {
     kept = JSON.parse(localStorage.getItem(nicknamesKey));
-    if (kept && kept.run !== run) localStorage.removeItem(nicknamesKey);
+    if (kept && kept.session !== session) localStorage.removeItem(nicknamesKey);
   } catch { /* none */ }
-  nicknames = new Map(kept?.run === run ? kept.names : []);
+  nicknames = new Map(kept?.session === session ? kept.names : []);
 }
 /// Edits a device's nickname where its name stands (`target`): Enter keeps it, Escape does not. How much more fits is beside it.
 let renaming = null;
@@ -328,7 +328,7 @@ async function rename(device, set, typed) {
   if (name === ((set ? said(id)?.nickname : nicknames.get(id)) ?? '')) return;
   if (set && !await tell('nickname', `${id}.${hex(name)}`, [id], { nickname: name })) return;
   if (name && !set) nicknames.set(id, name); else nicknames.delete(id);
-  try { localStorage.setItem(nicknamesKey, JSON.stringify({ run: runFor, names: [...nicknames] })); } catch { /* not kept */ }
+  try { localStorage.setItem(nicknamesKey, JSON.stringify({ session: sessionFor, names: [...nicknames] })); } catch { /* not kept */ }
 }
 /// What a device has on itself to tell it by, as far as the root knows: the `name` it keeps, such as the A printed on a box; a row of the setup
 /// for such a name has it before the device comes. A card has a colour and a marking, which the root does not list yet (docs/admin-internals.md).
@@ -448,13 +448,13 @@ function rememberPins(fixed) {
 /// Keeps who met whom for a reload or another tab, as the root tells only the newest encounters.
 const placesKey = 'bricks-places';
 function remember() {
-  try { localStorage.setItem(placesKey, JSON.stringify({ run: runFor, since, encounters, places: [...places], placesFor })); } catch { /* not kept */ }
+  try { localStorage.setItem(placesKey, JSON.stringify({ session: sessionFor, since, encounters, places: [...places], placesFor })); } catch { /* not kept */ }
 }
-/// What was kept of `run`'s encounters, and nothing of another's. Returns the number of the newest.
-function recall(run) {
+/// What was kept of `session`'s encounters, and nothing of another's. Returns the number of the newest.
+function recall(session) {
   let kept;
   try { kept = JSON.parse(localStorage.getItem(placesKey)); } catch { /* none */ }
-  if (kept?.run !== run) kept = { since: 0, encounters: [], places: [], placesFor: '' };
+  if (kept?.session !== session) kept = { since: 0, encounters: [], places: [], placesFor: '' };
   encounters = kept.encounters; places = new Map(kept.places); placesFor = kept.placesFor;
   return kept.since;
 }
@@ -560,7 +560,7 @@ function list(quietly = false) {
   $('live-status').textContent = lost ? t('asItWas', { time: clock(live.read) }) : status.bad || current() ? (current() && Date.now() - live.read > 15000 ? t('readAt', { time: clock(live.read) }) + ' ' : '') + status.text() : '';
   $('live-status').className = status.bad ? 'error' : 'hint';
   if (set) {
-    $('live-status').textContent = !o && known() ? t('lastRead', { time: clock(new Date(roster.at)) }) : !o || !known() ? t(o && rosterRefused === o.run ? 'cannotLink' : 'needsGame') : t('dragHint');
+    $('live-status').textContent = !o && known() ? t('lastRead', { time: clock(new Date(roster.at)) }) : !o || !known() ? t(o && rosterRefused === o.session ? 'cannotLink' : 'needsGame') : t('dragHint');
     $('live-status').className = 'hint';
     showLinking(shown);
   }
@@ -621,12 +621,12 @@ function nameCell(device) {
 }
 /// The card on a device's reader, as long as the root says so, under its row; one without a class is no less at home there, as it gets that as the
 /// game begins.
-const guestMs = 150000, guestEveryMs = 60000;  // Its host says so again every minute, and the root forgets it after this (docs/runs.md).
+const guestMs = 150000, guestEveryMs = 60000;  // Its host says so again every minute, and the root forgets it after this (docs/sessions.md).
 function guestOf(device) {
   const guest = said(device.id)?.guest, age = guest ? guest.seen + Date.now() - roster.at : 0;
   return guest && age < guestMs ? { ...guest, age } : null;
 }
-/// The card as a device: what the run says of it, by its id, or else what its host does.
+/// The card as a device: what the session says of it, by its id, or else what its host does.
 function cardOf(guest) { return current() && live.devices.find(d => d.id === guest.id) || { ...guest, kind: 'laid', heard: null, name: '', values: '', broken: false }; }
 /// What has a box of that key: a device of the list, or a card, which is in no list but under its host.
 function deviceOf(key) {
@@ -759,7 +759,7 @@ const classless = device => !!linkableDevice(device) && !said(device.id).class;
 /// How many devices were heard that have no class, as the list last read says.
 export function withoutClass() { return devices().filter(d => d.kind === 'waiting' && heardLately(d)).length; }
 /// Why a device's class cannot change now, if it cannot.
-function locked(its) { return !workspace.observed() ? 'noRootNow' : its.state === 'joined' && roster.started ? 'classLocked' : ''; }
+function locked() { return !workspace.observed() ? 'noRootNow' : ''; }
 /// Types and names come from the devices themselves: only text, whatever they are.
 function offered(its) { const all = known().classes; return Object.hasOwn(all, its.type) ? all[its.type] : []; }
 function heldAt(at) { return [...document.querySelectorAll('[data-at]')].find(item => item.dataset.at === at); }
@@ -781,7 +781,7 @@ function classChoice(its, name) {
   choice.value = its.class; choice.dataset.at = 'class ' + its.id; choice.title = t(why || 'itsClass');
   choice.setAttribute('aria-label', t('classOfOne', { name }));
   if (why) { choice.disabled = true; choice.dataset.locked = ''; }
-  choice.onchange = () => linkTo([its.id], choice.value);
+  choice.onchange = () => linkTo([its.id], choice.value, choice);
   return choice;
 }
 function initLinking() {
@@ -816,22 +816,22 @@ function showLinking(shown) {
   }
   if (!ids.length) { choice.disabled = true; choice.dataset.locked = ''; }
   choice.prepend(element('option', ids.length ? t('giveClass', { n: ids.length }) : t('tickSome'), { value: ' ', disabled: true, selected: true }));
-  choice.value = ' '; choice.dataset.at = 'give'; choice.setAttribute('aria-label', t('giveClass', { n: ids.length })); choice.onchange = () => linkTo(ids, choice.value);
+  choice.value = ' '; choice.dataset.at = 'give'; choice.setAttribute('aria-label', t('giveClass', { n: ids.length })); choice.onchange = () => linkTo(ids, choice.value, choice);
   const blink = blinker(ids, t('blink'));
   if (!ids.length) { blink.disabled = true; blink.dataset.locked = ''; }
   $('give').replaceChildren(choice, blink);
 }
-/// Links a class to devices, or with '' none.
-function linkTo(ids, name) { return giveClasses(new Map(ids.map(id => [id, name]))); }
-/// Gives each device its class of `wanted`. The game is loaded anew where one of them has joined with another: nothing was played yet, or
-/// the root refuses. What was done can be undone before the start; those that did not get theirs are named and stay ticked.
+/// Links a class to devices, or with '' none. `anchor` is what was used to choose it.
+function linkTo(ids, name, anchor) { return giveClasses(new Map(ids.map(id => [id, name])), false, anchor); }
+/// Gives each device its class of `wanted`. One that has joined starts its new class over, which is asked first. What was done can be
+/// undone before the start; those that did not get theirs are named and stay ticked.
 let owed = null;
-async function giveClasses(wanted, back = false) {
+async function giveClasses(wanted, back = false, anchor = $('devices')) {
   picking = 0; still = true;
   const change = [...wanted].filter(([id, name]) => said(id) && said(id).class !== name), former = new Map(change.map(([id]) => [id, said(id).class]));
   if (!change.length) { ticked.clear(); list(); return; }
-  const reload = change.some(([id]) => said(id).state === 'joined');
-  if (reload) { renewed = Date.now(); list(); workspace.notice(t('reloading')); }
+  const over = change.filter(([id]) => said(id).state === 'joined').length;
+  if (over && !await workspace.ask(anchor, t('changeClassQ'), t('changeClass'), t('startsOver', { n: over }))) { list(); return; }
   let whole = true;
   for (const name of new Set(change.map(([, name]) => name))) {
     const ids = change.filter(([, its]) => its === name).map(([id]) => id);
@@ -841,7 +841,6 @@ async function giveClasses(wanted, back = false) {
       if (result) roster = { ...roster, session: result.observed.session, list: roster.list.map(d => some.includes(d.id) ? { ...d, class: name, state: name ? 'linked' : 'waiting' } : d) };
     }
   }
-  if (reload) renewed = whole ? Date.now() : 0;
   // Whether the rest got it is known once the root says so, perhaps only when it is connected again.
   if (!whole) owed = { wanted: new Map(change), former, why: workspace.said() };
   ticked.clear(); list(); draw();
@@ -1377,29 +1376,29 @@ export const texts = { en: {
   devices: 'Devices', game: 'Game', map: 'Map', setUp: 'Set up', gameToPlay: 'Game to play', playsWithout: 'Game to play: plays without the last change to its setup', pauseToChoose: 'Pause the game to choose another',
   settingUp: 'Setting up', connectingNow: 'Connecting…', notConnected: 'Not connected', noGameYet: 'No game yet', stopped: 'Stopped', running: 'Running', paused: 'Paused', isReady: 'Ready',
   oneStopped: '{name} stopped', oneRunning: '{name} is running', onePaused: '{name} is paused', oneReady: '{name} is ready', oneThere: '{name} is on the root', again: 'Connected again.', notRepeated: 'The last command was not repeated.', old: '{n} s old',
-  connected: 'Connected. Check again', connecting: 'Connecting', connect: 'Connect to the root', makeReady: 'Make ready', start: 'Start', resume: 'Resume', pause: 'Pause', newRun: 'New run',
+  connected: 'Connected. Check again', connecting: 'Connecting', connect: 'Connect to the root', makeReady: 'Make ready', start: 'Start', resume: 'Resume', pause: 'Pause', newSession: 'New session',
   gripTitle: 'Drag to make it wider or narrower. Double-click: back to the usual width.', switchTitle: 'Prepare or game', sidePrepare: 'Prepare', sideGame: 'Game', backToGame: 'Back to the game', doneSettingUp: 'Done setting up', setUpNext: 'Set up the next game', setUpGame: 'Set up a game',
-  whyBack: 'go back to the game first', whySetUp: 'set up a game first', whyRunning: 'a game is running', whyReady: 'it is ready', whyNotConnected: 'not connected', whyNoGame: 'make a game ready first', whyStopped: 'it has stopped: make a new run', whyNothing: 'nothing to play again', whyPause: 'pause the game first', whyNotStarted: 'this one has not started yet',
+  whyBack: 'go back to the game first', whySetUp: 'set up a game first', whyRunning: 'a game is running', whyReady: 'it is ready', whyNotConnected: 'not connected', whyNoGame: 'make a game ready first', whyStopped: 'it has stopped: make a new session', whyNothing: 'nothing to play again', whyPause: 'pause the game first', whyNotStarted: 'this one has not started yet',
   warnings: 'Warnings', warningsN: { one: '{n} warning', other: '{n} warnings' }, rootSays: 'The root says', warnTimeline: 'Too many messages to everyone', warnTimelineWhy: 'Not sent: {n}. The rest of the game works.', warnRoom: 'The root may run out of room', warnRoomWhy: 'It has room for about {hours} h, and the game is to take {expected} h. Once it is full, the game stops.',
   warnHold: 'Something in the game is not as it should be', warnHoldWhy: '{name}. The game goes on. Its designer knows what it means.', warnThrew: 'One of the game’s own checks does not work', warnUnchecked: 'The game’s own checks do not run', warnUncheckedWhy: 'It goes on without them. {why}',
-  stoppedItself: 'The game has stopped by itself. Make a new run to play on.', needsLook: 'Needs a look', errorIs: 'Error: {error}', noError: 'none', errorStorageFull: 'Storage is full', errorJournal: 'Its record of the game is damaged', errorClock: 'The game ran too long', errorRequests: 'Too many exchanges', errorSetup: 'Its setup does not fit the game', errorPackage: 'The game cannot be loaded', errorMemory: 'Out of memory', errorLogic: 'A fault in the game itself', errorInternal: 'A fault inside the root', brokenMany: { one: '{n} device', other: '{n} devices' },
+  stoppedItself: 'The game has stopped by itself. Make a new session to play on.', needsLook: 'Needs a look', errorIs: 'Error: {error}', noError: 'none', errorStorageFull: 'Storage is full', errorJournal: 'Its record of the game is damaged', errorClock: 'The game ran too long', errorRequests: 'Too many exchanges', errorSetup: 'Its setup does not fit the game', errorPackage: 'The game cannot be loaded', errorMemory: 'Out of memory', errorLogic: 'A fault in the game itself', errorInternal: 'A fault inside the root', brokenMany: { one: '{n} device', other: '{n} devices' },
   // What it asks.
-  startQ: 'Start {name}?', resumeQ: 'Resume {name}?', pauseQ: 'Pause {name}?', newRunQ: 'New run of {name}?', replaceQ: 'Replace {name}?', replace: 'Replace', installQ: 'Install {name}, revision {n}?', install: 'Install',
-  startWithout: { one: '{n} device has no class.', other: '{n} devices have no class.' }, withoutChange: 'Without the last change to its setup.', progressLost: 'All progress so far is lost.', itsProgressLost: 'All its progress is lost.', installNote: 'New runs will use it.',
+  startQ: 'Start {name}?', resumeQ: 'Resume {name}?', pauseQ: 'Pause {name}?', newSessionQ: 'New session of {name}?', replaceQ: 'Replace {name}?', replace: 'Replace', installQ: 'Install {name}, revision {n}?', install: 'Install',
+  startWithout: { one: '{n} device has no class.', other: '{n} devices have no class.' }, withoutChange: 'Without the last change to its setup.', progressLost: 'All progress so far is lost.', itsProgressLost: 'All its progress is lost.', installNote: 'New sessions will use it.',
   deletePrepared: 'Delete', deletePreparedQ: 'Delete {name}?', delete: 'Delete',
   discardQ: 'Discard unsaved setup edits?', readyUnsavedQ: 'Make the last saved setup ready? Unsaved edits are not included.', exportUnsavedQ: 'Export the last saved setup? Unsaved edits are not included.',
-  deleteMapQ: 'Delete the map {name}? Its placements and picture go with it.', deleteSharedQ: 'Delete the map {name}? Its placements and picture go with it. The running game shows it.', newMapQ: 'Name of the new map', nicknameQ: 'Nickname for {name}, only in this browser, for this run. Leave it empty for none.',
+  deleteMapQ: 'Delete the map {name}? Its placements and picture go with it.', deleteSharedQ: 'Delete the map {name}? Its placements and picture go with it. The running game shows it.', newMapQ: 'Name of the new map', nicknameQ: 'Nickname for {name}, only in this browser, for this session. Leave it empty for none.',
   // What it says.
-  saved: 'Saved.', exported: 'Exported.', chooseWhere: 'Choose where to save it.', nameFilledIn: 'Game name filled in.', preparedGoesOn: 'Prepared. {name} goes on.', preparedConnect: 'Prepared. Connect the root, then make it ready.', ready: 'Ready.', readyGame: 'Ready: {name}, revision {n}.', runRead: 'Run read.', gameInstalled: 'Game installed.', linked: 'Linked.', namesSaved: 'Names file saved.', addingPicture: 'Adding the picture…',
+  saved: 'Saved.', exported: 'Exported.', chooseWhere: 'Choose where to save it.', nameFilledIn: 'Game name filled in.', preparedGoesOn: 'Prepared. {name} goes on.', preparedConnect: 'Prepared. Connect the root, then make it ready.', ready: 'Ready.', readyGame: 'Ready: {name}, revision {n}.', sessionRead: 'Session read.', gameInstalled: 'Game installed.', linked: 'Linked.', namesSaved: 'Names file saved.', addingPicture: 'Adding the picture…',
   unsavedBack: 'Your unsaved setup is back. Save it, or press New setup to drop it.', unsavedBackCopy: 'Your unsaved setup is back, as a copy: the setup was changed elsewhere meanwhile. Save it, or press New setup to drop it.',
-  stepConnect: 'Connecting to the root', stepGame: 'Looking for the game on the root', stepUpload: 'Sending the setup', stepCreate: 'Creating the run',
+  stepConnect: 'Connecting to the root', stepGame: 'Looking for the game on the root', stepUpload: 'Sending the setup', stepCreate: 'Creating the session',
   // Linking classes.
-  noClass: 'No class', waiting: 'Waiting for a class', joining: 'Joining…', itsClass: 'Its class in the game', classOfOne: 'Class of {name}', classLocked: 'It plays already: its class changes only before the start', noRootNow: 'The root is not connected', tickOne: 'Choose {name}', tickAll: 'Choose all', showAll: 'All', tickSome: 'Tick devices to give a class', notAll: '{class}: not {types}', giveClass: { one: 'Class for {n} device…', other: 'Class for {n} devices…' }, blink: 'Blink, to see which they are', marked: 'Marked “{name}”', colourIs: 'colour {n}', markingIs: 'marking {n}', colour: 'Colour', marking: 'Marking', cardId: 'or UID', guestClass: 'What it plays', guests: 'Guests', addGuest: 'Add a guest, such as a card. It loads the game anew', guestRemove: 'Remove', guestsLocked: 'Guests can be added only before the start', noGuests: 'This game has no guests.', blinkOne: 'Blink {name}', reloading: 'Loading the game anew on every device…', reloaded: 'Loaded anew: the devices are joining.', undo: 'Undo', givenOne: '{name}: {class}.', given: { one: '{n} device: {class}.', other: '{n} devices: {class}.' }, putBack: { one: '{n} device put back.', other: '{n} devices put back.' }, missedSome: 'Not given to {names}.',
-  lastRead: 'Not connected. As it was at {time}.', needsGame: 'Devices show here once a game is ready.', connectForGames: 'Connect the root to see its games.', gamesLater: 'The games on the root show once none is running.', notOnRoot: 'Places and names are kept in the game on the root. Connect it and make a game ready first.', cannotLink: 'This root cannot link classes: its program is too old.', nicknameSetup: 'Nickname', left: '{n} left', nicknameSetupQ: 'Nickname for {name}, in every run of this setup. Leave it empty for none.', olderSetup: 'The root has a newer version of this setup. Copy the setup, save it under another name and make that ready.',
+  noClass: 'No class', waiting: 'Waiting for a class', joining: 'Joining…', itsClass: 'Its class in the game', classOfOne: 'Class of {name}', changeClassQ: 'Change class?', changeClass: 'Change', startsOver: { one: '{n} device starts over. What it played is lost.', other: '{n} devices start over. What they played is lost.' }, noRootNow: 'The root is not connected', tickOne: 'Choose {name}', tickAll: 'Choose all', showAll: 'All', tickSome: 'Tick devices to give a class', notAll: '{class}: not {types}', giveClass: { one: 'Class for {n} device…', other: 'Class for {n} devices…' }, blink: 'Blink, to see which they are', marked: 'Marked “{name}”', colourIs: 'colour {n}', markingIs: 'marking {n}', colour: 'Colour', marking: 'Marking', cardId: 'or UID', guestClass: 'What it plays', guests: 'Guests', addGuest: 'Add a guest, such as a card. It loads the game anew', guestRemove: 'Remove', guestsLocked: 'Guests can be added only before the start', noGuests: 'This game has no guests.', blinkOne: 'Blink {name}', reloading: 'Loading the game anew on every device…', reloaded: 'Loaded anew: the devices are joining.', undo: 'Undo', givenOne: '{name}: {class}.', given: { one: '{n} device: {class}.', other: '{n} devices: {class}.' }, putBack: { one: '{n} device put back.', other: '{n} devices put back.' }, missedSome: 'Not given to {names}.',
+  lastRead: 'Not connected. As it was at {time}.', needsGame: 'Devices show here once a game is ready.', connectForGames: 'Connect the root to see its games.', gamesLater: 'The games on the root show once none is running.', notOnRoot: 'Places and names are kept in the game on the root. Connect it and make a game ready first.', cannotLink: 'This root cannot link classes: its program is too old.', nicknameSetup: 'Nickname', left: '{n} left', nicknameSetupQ: 'Nickname for {name}, in every session of this setup. Leave it empty for none.', olderSetup: 'The root has a newer version of this setup. Copy the setup, save it under another name and make that ready.',
   // What went wrong.
-  changedMeanwhile: 'The game changed meanwhile, so nothing was sent.', pauseFirst: 'A game is running. Pause it first.', tooManyRuns: 'This session already has 16 runs. Make the setup ready again.', noSuchGame: 'The root does not have the game “{name}”. Install it from its file.',
+  changedMeanwhile: 'The game changed meanwhile, so nothing was sent.', pauseFirst: 'A game is running. Pause it first.', tooManySessions: 'This game already had 16 sessions. Make the setup ready again.', noSuchGame: 'The root does not have the game “{name}”. Install it from its file.',
   outdated: 'This setup was changed elsewhere since you began. Yours is now a copy: press Save setup to keep it.', otherPage: 'Another page changed this just now. Try again.', failed: 'Operation failed', serviceSilent: 'The organizer’s service does not answer. See that it runs.', stillHere: 'What you typed is still here.', cannotOpen: 'Cannot open workspace: {error}',
-  packageSize: 'A game file is at most 64 KiB and not empty.', packageUnread: 'Cannot read the game file: {error}', installPerhaps: 'It is not certain that it was installed. Do not install it again before looking at the games on the root.', runNotSaved: 'The run is on the root but could not be saved here.', runNotSavedDo: 'Do not make it ready again: reload the page, then link it under Details, Technical.',
+  packageSize: 'A game file is at most 64 KiB and not empty.', packageUnread: 'Cannot read the game file: {error}', installPerhaps: 'It is not certain that it was installed. Do not install it again before looking at the games on the root.', sessionNotSaved: 'The session is on the root but could not be saved here.', sessionNotSavedDo: 'Do not make it ready again: reload the page, then link it under Details, Technical.',
   perhaps: 'The last command may or may not have worked, and was not repeated: look before trying again.', noAnswer: 'No answer from the service that talks to the root. See that it runs.', refused: 'The root refused: {why}.', unclear: 'The root did not answer clearly. Check its cable: it connects by itself.', unclearUsb: 'The root did not answer clearly. Check its cable, then press “USB root” in the app.',
   plugIn: 'Plug the root in, then press the plug and choose it.', noUsb: 'This browser cannot reach a root over USB: open the page in another, or a newer one.', notSecure: 'The browser lets a page reach a root over USB only at an https:// address: open it there.',
   noAnswerUsb: 'The root did not answer. Press the plug; if that does not help, open the page again.', portTaken: 'The root is there, but does not open. Another page or program may be using it: close that.', otherRoot: 'This is another root than before!', worksOffline: 'Works offline', notOffline: 'Does not work offline yet',
@@ -1411,18 +1410,18 @@ export const texts = { en: {
   find: 'Find', findTitle: 'Name, address or value', device: 'device', classN: 'class {n}', fieldN: 'field {n}', valueN: 'value {n}', notHereYet: 'Not here yet', nobodyMatches: 'Nobody matches “{typed}”.', nobodyYet: 'Nobody yet.', nobodyYetSetting: 'Nobody yet. Devices show here once they join.', reading: 'Reading…', switchOn: 'Switch a device on: it joins by itself.', switchOnTitle: 'Within radio reach of the root, or of a device that has joined. One that says “unassigned” has not been told what it plays.',
   heardOf: '{n} of {all} heard from in the last 4 minutes', allHeard: 'All heard from in the last 4 minutes', onMap: '■ On the map', notJoined: 'Not joined yet', new: 'new', dragHint: 'Drag onto the map what stays there.', notHeard: 'Not heard', heardAgo: 'Heard {ago} ago',
   stoppedBy: 'Stopped: {error}.', missed: { one: '{n} meeting missed: places may be wrong.', other: '{n} meetings missed: places may be wrong.' }, unnamed: 'Values have no names: add the names file.', readAt: 'Read {time}.', asItWas: 'As it was at {time}', asOf: 'As of {time}.', cannotWatch: 'This game cannot be watched.', cannotWatchWhy: 'Only a full root running the partial-root runtime keeps views of every device. A partial root keeps none, nor does a full root of a game under corrections "liveCorrections".',
-  nickname: 'Nickname', nicknameTitle: 'Nickname, in this browser and for this run', gone: 'No longer in the game.', lostTrack: 'What it does is not seen until a new run. It plays on.', placeUnknown: 'Place not known', withOne: 'With {name}', withSince: 'With {name}, {since}', lastSeen: 'Last seen at {name}, {since} ago', lastSeenOnce: 'Last seen at {name}, some time ago',
+  nickname: 'Nickname', nicknameTitle: 'Nickname, in this browser and for this session', gone: 'No longer in the game.', lostTrack: 'What it does is not seen until a new session. It plays on.', placeUnknown: 'Place not known', withOne: 'With {name}', withSince: 'With {name}, {since}', lastSeen: 'Last seen at {name}, {since} ago', lastSeenOnce: 'Last seen at {name}, some time ago',
   // The map.
   board: 'Map of the playing field', zoomIn: 'Zoom in (Ctrl + scroll)', zoomOut: 'Zoom out (Ctrl + scroll)', wholeMap: 'Show the whole map', addPicture: 'Add a map picture', trayTitle: 'They have met nothing on the map yet. Click to show all.', noPlaceYet: 'No place yet · {n}', mapKey: 'Square: stays there. Round: by the one it last met, fainter the longer ago.', hidden: { one: '{n} hidden.', other: '{n} hidden.' }, showOnMap: 'Show on the map', showOneOnMap: 'Show on the map: {name}', fewer: 'Fewer', showFewerBy: 'Show fewer by {name}', showAllBy: 'Show all {n} by {name}', clickWhere: 'Click where {name} stands', placingTitle: 'Or move the map with the arrows and press Enter. Delete takes it off.', playingField: 'Playing field',
   // Setting up.
   listGames: 'Read the games on the root again', installFile: 'Install a game from a file', namesFile: 'Names file of the game (names.txt): shows values by name', installRoot: 'Install on the root', noGames: 'No games on this root yet: install one from its file.', revision: 'Revision {n}', nameRevision: '{name}, revision {n}',
-  newSetup: 'New setup', editSetup: 'Edit setup', saveSetup: 'Save setup', saveSetupTitle: 'Nothing is sent to devices', copyOf: '{name} (copy)', setupName: 'Setup name', setupNameAs: 'Saturday woodland game', gameName: 'Game name', gameNameAs: 'The game’s name on the root', gameValues: 'Game values', deviceRows: 'Devices with their own values', deviceRow: 'One device per line', cardRows: 'Cards with their own values', cardRow: 'Cards, one row per line',
-  howTo: 'How to write them', howValues: 'Game values are optional key=value pairs (whole numbers) that every device and card reads.', howDevice: 'A device is its 12-digit address, or name= and the name it keeps (1 to 12 letters, digits, - or _); then, if it should not play the class it declares itself, the class; then key=value pairs. An address row wins over a name row. Up to 32 devices.', howCard: 'A card is uid= and 12 digits, or colour= and/or marking= from its label; then always what it plays, such as truck; then key=value pairs. The first matching row counts, uid= before the rest. Up to 32 rows.', howCheck: 'The root checks the setup against the game when the run is created.',
+  newSetup: 'New setup', editSetup: 'Edit setup', saveSetup: 'Save setup', saveSetupTitle: 'Nothing is sent to devices', copyOf: '{name} (copy)', setupName: 'Setup name', setupNameAs: 'Saturday woodland game', setupNumber: 'Number', setupNumberTitle: 'Devices know the setup by this number. Empty: the lowest free one', gameName: 'Game name', gameNameAs: 'The game’s name on the root', gameValues: 'Game values', deviceRows: 'Devices with their own values', deviceRow: 'One device per line', cardRows: 'Cards with their own values', cardRow: 'Cards, one row per line',
+  howTo: 'How to write them', howValues: 'Game values are optional key=value pairs (whole numbers) that every device and card reads.', howDevice: 'A device is its 12-digit address, or name= and the name it keeps (1 to 12 letters, digits, - or _); then, if it should not play the class it declares itself, the class; then key=value pairs. An address row wins over a name row. Up to 32 devices.', howCard: 'A card is uid= and 12 digits, or colour= and/or marking= from its label; then always what it plays, such as truck; then key=value pairs. The first matching row counts, uid= before the rest. Up to 32 rows.', howCheck: 'The root checks the setup against the game when the session is created.',
   picture: 'Background picture', removePicture: 'Remove the picture', newMap: 'New map', deleteMap: 'Delete this map', mapShared: 'The running game shows this map too.',
-  gamesOf: { one: '{n} game', other: '{n} games' }, readyAgain: 'Make ready again', exportReady: 'Export as it was made ready', underName: 'Under another name', setupToPlay: 'Setup to play', nameForIt: 'Name for it', nameForItAs: 'Morning round', readyAsIs: 'Takes the setup as it is now; later edits do not change it', runs: { one: '{n} run', other: '{n} runs' }, lacksChange: 'Without the last change', lacksChangeTitle: 'Made before the last change to its setup: it plays without it', planning: 'Planning number', planningTitle: 'A note for you (the draft seed). It is not sent to devices.', cards: 'Cards:',
+  gamesOf: { one: '{n} game', other: '{n} games' }, readyAgain: 'Make ready again', exportReady: 'Export as it was made ready', underName: 'Under another name', setupToPlay: 'Setup to play', nameForIt: 'Name for it', nameForItAs: 'Morning round', readyAsIs: 'Takes the setup as it is now; later edits do not change it', sessionCount: { one: '{n} session', other: '{n} sessions' }, lacksChange: 'Without the last change', lacksChangeTitle: 'Made before the last change to its setup: it plays without it', planning: 'Planning number', planningTitle: 'A note for you (the draft seed). It is not sent to devices.', cards: 'Cards:',
   // The details.
-  root: 'Root', run: 'Run', liveView: 'Live view', sentSetup: 'Sent setup', keepRefreshing: 'Keep refreshing', refreshNow: 'Refresh now', linkRun: 'Link a run made elsewhere', linkRunTitle: 'For a run on the root that was not saved here: choose its game in the bar, read the run, then link it. Do not make it ready again.', readRun: 'Read the run', linkIt: 'Link to the session',
-  notPreparedHere: 'A game that was not prepared here', gameOnRoot: 'the game on the root', noRunRead: 'No run read yet.', nothingSent: 'Nothing sent from this page yet.', storedSetup: 'Stored setup {id}', runIs: 'Run {run} of session {session}\nRoot {root}\nGame {game} · Setup {setup}', rootIs: 'Root {mac}\nSession {session}\nRun {run} · Sequence {seq}\n{state} · Error: {error}\nRead {time}', idle: 'Paused or idle', rootUnknown: 'Not known. Connect before sending anything.', liveIs: 'Root {mac} · Session {session} · Run {run} · {name} revision {n}, game {game}\nRead {time}',
+  root: 'Root', session: 'Session', liveView: 'Live view', sentSetup: 'Sent setup', keepRefreshing: 'Keep refreshing', refreshNow: 'Refresh now', linkSession: 'Link a session made elsewhere', linkSessionTitle: 'For a session on the root that was not saved here: choose its game in the bar, read the session, then link it. Do not make it ready again.', readSession: 'Read the session', linkIt: 'Link to the session',
+  notPreparedHere: 'A game that was not prepared here', gameOnRoot: 'the game on the root', noSessionRead: 'No session read yet.', nothingSent: 'Nothing sent from this page yet.', storedSetup: 'Stored setup {id}', sessionIs: 'Session {session}\nRoot {root}\nGame {game} · Setup {setup}', rootIs: 'Root {mac}\nSession {session} · Setup {setup}\nSequence {seq}\n{state} · Error: {error}\nRead {time}', idle: 'Paused or idle', rootUnknown: 'Not known. Connect before sending anything.', liveIs: 'Root {mac} · Session {session} · {name} revision {n}, game {game}\nRead {time}',
   object: 'Object {id}', packageIs: 'Object {id} · {size} bytes\nRequires {root} root · {pausable}', pausable: 'Pausable', notPausable: 'Not pausable', cardClass: '{name} (card)', noAdapters: 'no device adapters',
   browserData: 'Browser workspace', serviceData: 'Service workspace', inBrowser: 'Stored in this browser. Clearing site data removes this workspace.', inService: 'Stored by the local service on disk.', toService: 'Use service storage →', toBrowser: 'Use browser storage →', dataRevision: 'Workspace revision {n}',
 }, cs: {
@@ -1435,25 +1434,25 @@ export const texts = { en: {
   devices: 'Zařízení', game: 'Hra', map: 'Mapa', setUp: 'Příprava', gameToPlay: 'Vybraná hra', playsWithout: 'Vybraná hra: hraje se bez poslední změny přípravy', pauseToChoose: 'Jinou hru vyberete, až tuhle pozastavíte',
   settingUp: 'Příprava', connectingNow: 'Připojuji…', notConnected: 'Nepřipojeno', noGameYet: 'Zatím bez hry', stopped: 'Zastaveno', running: 'Běží', paused: 'Pauza', isReady: 'Připraveno',
   oneStopped: '{name}: zastaveno', oneRunning: '{name}: běží', onePaused: '{name}: pauza', oneReady: '{name}: připraveno', oneThere: '{name}: v ústředně', again: 'Znovu připojeno.', notRepeated: 'Poslední příkaz se znovu neposlal.', old: '{n} s staré',
-  connected: 'Připojeno. Ověřit znovu', connecting: 'Připojuji', connect: 'Připojit ústřednu', makeReady: 'Připravit ke hře', start: 'Spustit', resume: 'Pokračovat', pause: 'Pozastavit', newRun: 'Nové kolo',
+  connected: 'Připojeno. Ověřit znovu', connecting: 'Připojuji', connect: 'Připojit ústřednu', makeReady: 'Připravit ke hře', start: 'Spustit', resume: 'Pokračovat', pause: 'Pozastavit', newSession: 'Nová relace',
   gripTitle: 'Tažením rozšíříte nebo zúžíte. Dvojklik: zpět na běžnou šířku.', switchTitle: 'Příprava nebo hra', sidePrepare: 'Příprava', sideGame: 'Hra', backToGame: 'Zpátky ke hře', doneSettingUp: 'Hotovo', setUpNext: 'Připravit další hru', setUpGame: 'Připravit hru',
-  whyBack: 'nejdřív se vraťte ke hře', whySetUp: 'nejdřív připravte hru', whyRunning: 'nějaká hra běží', whyReady: 'už je připravená', whyNotConnected: 'ústředna není připojená', whyNoGame: 'nejdřív připravte hru', whyStopped: 'hra se zastavila, založte nové kolo', whyNothing: 'není co hrát znovu', whyPause: 'nejdřív hru pozastavte', whyNotStarted: 'tohle kolo ještě nezačalo',
+  whyBack: 'nejdřív se vraťte ke hře', whySetUp: 'nejdřív připravte hru', whyRunning: 'nějaká hra běží', whyReady: 'už je připravená', whyNotConnected: 'ústředna není připojená', whyNoGame: 'nejdřív připravte hru', whyStopped: 'hra se zastavila, založte novou relaci', whyNothing: 'není co hrát znovu', whyPause: 'nejdřív hru pozastavte', whyNotStarted: 'tahle relace ještě nezačala',
   warnings: 'Varování', warningsN: { one: '{n} varování', few: '{n} varování', other: '{n} varování' }, rootSays: 'Ústředna hlásí', warnTimeline: 'Příliš mnoho zpráv pro všechny', warnTimelineWhy: 'Neodeslaných: {n}. Zbytek hry funguje.', warnRoom: 'Ústředně možná dojde místo', warnRoomWhy: 'Vystačí asi na {hours} h a hra má trvat {expected} h. Až dojde, hra se zastaví.',
   warnHold: 'Něco ve hře není, jak má být', warnHoldWhy: '{name}. Hra běží dál. Co to znamená, ví její autor.', warnThrew: 'Jedna z kontrol, které hra má, nefunguje', warnUnchecked: 'Hra se sama nekontroluje', warnUncheckedWhy: 'Jinak běží dál. {why}',
-  stoppedItself: 'Hra se sama zastavila. Dál se dá hrát v novém kole.', needsLook: 'Potřebuje pomoc', errorIs: 'Chyba: {error}', noError: 'žádná', errorStorageFull: 'Úložiště je plné', errorJournal: 'Záznam hry je poškozený', errorClock: 'Hra trvá moc dlouho', errorRequests: 'Příliš mnoho výměn', errorSetup: 'Příprava nesedí ke hře', errorPackage: 'Hra nejde načíst', errorMemory: 'Došla paměť', errorLogic: 'Chyba ve hře samotné', errorInternal: 'Chyba uvnitř ústředny', brokenMany: { one: '{n} zařízení', few: '{n} zařízení', other: '{n} zařízení' },
-  startQ: 'Spustit: {name}?', resumeQ: 'Pokračovat: {name}?', pauseQ: 'Pozastavit: {name}?', newRunQ: 'Nové kolo: {name}?', replaceQ: 'Nahradit: {name}?', replace: 'Nahradit', installQ: 'Nahrát {name}, verzi {n}?', install: 'Nahrát',
-  startWithout: { one: '{n} zařízení nemá druh.', few: '{n} zařízení nemají druh.', other: '{n} zařízení nemá druh.' }, withoutChange: 'Bez poslední změny přípravy.', progressLost: 'Dosavadní průběh se ztratí.', itsProgressLost: 'Její průběh se ztratí.', installNote: 'Použije se od příštího kola.',
+  stoppedItself: 'Hra se sama zastavila. Dál se dá hrát v nové relaci.', needsLook: 'Potřebuje pomoc', errorIs: 'Chyba: {error}', noError: 'žádná', errorStorageFull: 'Úložiště je plné', errorJournal: 'Záznam hry je poškozený', errorClock: 'Hra trvá moc dlouho', errorRequests: 'Příliš mnoho výměn', errorSetup: 'Příprava nesedí ke hře', errorPackage: 'Hra nejde načíst', errorMemory: 'Došla paměť', errorLogic: 'Chyba ve hře samotné', errorInternal: 'Chyba uvnitř ústředny', brokenMany: { one: '{n} zařízení', few: '{n} zařízení', other: '{n} zařízení' },
+  startQ: 'Spustit: {name}?', resumeQ: 'Pokračovat: {name}?', pauseQ: 'Pozastavit: {name}?', newSessionQ: 'Nová relace: {name}?', replaceQ: 'Nahradit: {name}?', replace: 'Nahradit', installQ: 'Nahrát {name}, verzi {n}?', install: 'Nahrát',
+  startWithout: { one: '{n} zařízení nemá druh.', few: '{n} zařízení nemají druh.', other: '{n} zařízení nemá druh.' }, withoutChange: 'Bez poslední změny přípravy.', progressLost: 'Dosavadní průběh se ztratí.', itsProgressLost: 'Její průběh se ztratí.', installNote: 'Použije se od příští relace.',
   deletePrepared: 'Smazat', deletePreparedQ: 'Smazat {name}?', delete: 'Smazat',
   discardQ: 'Zahodit neuložené úpravy?', readyUnsavedQ: 'Připravit naposledy uloženou přípravu? Neuložené úpravy v ní nebudou.', exportUnsavedQ: 'Exportovat naposledy uloženou přípravu? Neuložené úpravy v ní nebudou.',
-  deleteMapQ: 'Smazat mapu {name}? Zmizí i rozmístění a obrázek.', deleteSharedQ: 'Smazat mapu {name}? Zmizí i rozmístění a obrázek. Používá ji běžící hra.', newMapQ: 'Název nové mapy', nicknameQ: 'Přezdívka pro {name}, jen v tomto prohlížeči a pro toto kolo. Prázdná přezdívku zruší.',
-  saved: 'Uloženo.', exported: 'Exportováno.', chooseWhere: 'Vyberte, kam soubor uložit.', nameFilledIn: 'Název hry je vyplněný.', preparedGoesOn: 'Uloženo k připraveným hrám. Dál běží {name}.', preparedConnect: 'Uloženo k připraveným hrám. Připojte ústřednu a pak hru připravte.', ready: 'Připraveno.', readyGame: 'Připraveno: {name}, verze {n}.', runRead: 'Kolo načteno.', gameInstalled: 'Hra nahrána.', linked: 'Propojeno.', namesSaved: 'Soubor s názvy uložen.', addingPicture: 'Přidávám obrázek…',
+  deleteMapQ: 'Smazat mapu {name}? Zmizí i rozmístění a obrázek.', deleteSharedQ: 'Smazat mapu {name}? Zmizí i rozmístění a obrázek. Používá ji běžící hra.', newMapQ: 'Název nové mapy', nicknameQ: 'Přezdívka pro {name}, jen v tomto prohlížeči a pro tuto relaci. Prázdná přezdívku zruší.',
+  saved: 'Uloženo.', exported: 'Exportováno.', chooseWhere: 'Vyberte, kam soubor uložit.', nameFilledIn: 'Název hry je vyplněný.', preparedGoesOn: 'Uloženo k připraveným hrám. Dál běží {name}.', preparedConnect: 'Uloženo k připraveným hrám. Připojte ústřednu a pak hru připravte.', ready: 'Připraveno.', readyGame: 'Připraveno: {name}, verze {n}.', sessionRead: 'Relace načtena.', gameInstalled: 'Hra nahrána.', linked: 'Propojeno.', namesSaved: 'Soubor s názvy uložen.', addingPicture: 'Přidávám obrázek…',
   unsavedBack: 'Vaše neuložená příprava je zpátky. Uložte ji, nebo ji zahoďte přes Nová příprava.', unsavedBackCopy: 'Vaše neuložená příprava je zpátky jako kopie, protože ji mezitím někdo změnil jinde. Uložte ji, nebo ji zahoďte přes Nová příprava.',
-  stepConnect: 'Připojuji ústřednu', stepGame: 'Hledám hru v ústředně', stepUpload: 'Posílám přípravu', stepCreate: 'Zakládám kolo',
-  noClass: 'Bez druhu', waiting: 'Čeká na druh', joining: 'Připojuje se…', itsClass: 'Druh, který ve hře hraje', classOfOne: 'Druh: {name}', classLocked: 'Už hraje: druh jde změnit jen před spuštěním', noRootNow: 'Ústředna není připojená', tickOne: 'Vybrat: {name}', tickAll: 'Vybrat všechna', showAll: 'Všechna', tickSome: 'Vyberte, kdo dostane druh', notAll: '{class}: neumí {types}', giveClass: { one: 'Druh pro {n} zařízení…', few: 'Druh pro {n} zařízení…', other: 'Druh pro {n} zařízení…' }, blink: 'Bliknout, ať je vidět, která to jsou', marked: 'Označení „{name}“', colourIs: 'barva {n}', markingIs: 'značka {n}', colour: 'Barva', marking: 'Značka', cardId: 'nebo UID', guestClass: 'Co hraje', guests: 'Hosté', addGuest: 'Přidat hosta, třeba kartu. Načte to hru znovu', guestRemove: 'Odebrat', guestsLocked: 'Hosty jde přidat jen před spuštěním', noGuests: 'Tahle hra nemá hosty.', blinkOne: 'Bliknout: {name}', reloading: 'Načítám hru znovu do všech zařízení…', reloaded: 'Načteno znovu, zařízení se připojují.', undo: 'Vrátit', givenOne: '{name}: {class}.', given: { one: '{n} zařízení: {class}.', few: '{n} zařízení: {class}.', other: '{n} zařízení: {class}.' }, putBack: { one: '{n} zařízení vráceno.', few: '{n} zařízení vrácena.', other: '{n} zařízení vráceno.' }, missedSome: 'Nedostala: {names}.',
-  lastRead: 'Nepřipojeno. Stav v {time}.', needsGame: 'Zařízení se ukážou, až bude hra připravená.', connectForGames: 'Připojte ústřednu, ať je vidět, jaké má hry.', gamesLater: 'Hry v ústředně se ukážou, až žádná nepoběží.', notOnRoot: 'Místa a jména jsou uložená u hry v ústředně. Nejdřív ji připojte a připravte hru.', cannotLink: 'Tahle ústředna neumí přidělovat druhy: má starý program.', nicknameSetup: 'Přezdívka', left: 'ještě {n}', nicknameSetupQ: 'Přezdívka pro {name}, ve všech kolech s touto přípravou. Prázdná přezdívku zruší.', olderSetup: 'V ústředně je novější verze této přípravy. Zkopírujte ji, uložte pod jiným názvem a připravte kopii.',
-  changedMeanwhile: 'Hra se mezitím změnila, nic se neposlalo.', pauseFirst: 'Nějaká hra běží. Nejdřív ji pozastavte.', tooManyRuns: 'Tahle hra už měla 16 kol. Připravte ji znovu.', noSuchGame: 'V ústředně není hra „{name}“. Nahrajte ji ze souboru.',
+  stepConnect: 'Připojuji ústřednu', stepGame: 'Hledám hru v ústředně', stepUpload: 'Posílám přípravu', stepCreate: 'Zakládám relaci',
+  noClass: 'Bez druhu', waiting: 'Čeká na druh', joining: 'Připojuje se…', itsClass: 'Druh, který ve hře hraje', classOfOne: 'Druh: {name}', changeClassQ: 'Změnit druh?', changeClass: 'Změnit', startsOver: { one: '{n} zařízení začne znovu. Co odehrálo, se ztratí.', few: '{n} zařízení začnou znovu. Co odehrála, se ztratí.', other: '{n} zařízení začne znovu. Co odehrálo, se ztratí.' }, noRootNow: 'Ústředna není připojená', tickOne: 'Vybrat: {name}', tickAll: 'Vybrat všechna', showAll: 'Všechna', tickSome: 'Vyberte, kdo dostane druh', notAll: '{class}: neumí {types}', giveClass: { one: 'Druh pro {n} zařízení…', few: 'Druh pro {n} zařízení…', other: 'Druh pro {n} zařízení…' }, blink: 'Bliknout, ať je vidět, která to jsou', marked: 'Označení „{name}“', colourIs: 'barva {n}', markingIs: 'značka {n}', colour: 'Barva', marking: 'Značka', cardId: 'nebo UID', guestClass: 'Co hraje', guests: 'Hosté', addGuest: 'Přidat hosta, třeba kartu. Načte to hru znovu', guestRemove: 'Odebrat', guestsLocked: 'Hosty jde přidat jen před spuštěním', noGuests: 'Tahle hra nemá hosty.', blinkOne: 'Bliknout: {name}', reloading: 'Načítám hru znovu do všech zařízení…', reloaded: 'Načteno znovu, zařízení se připojují.', undo: 'Vrátit', givenOne: '{name}: {class}.', given: { one: '{n} zařízení: {class}.', few: '{n} zařízení: {class}.', other: '{n} zařízení: {class}.' }, putBack: { one: '{n} zařízení vráceno.', few: '{n} zařízení vrácena.', other: '{n} zařízení vráceno.' }, missedSome: 'Nedostala: {names}.',
+  lastRead: 'Nepřipojeno. Stav v {time}.', needsGame: 'Zařízení se ukážou, až bude hra připravená.', connectForGames: 'Připojte ústřednu, ať je vidět, jaké má hry.', gamesLater: 'Hry v ústředně se ukážou, až žádná nepoběží.', notOnRoot: 'Místa a jména jsou uložená u hry v ústředně. Nejdřív ji připojte a připravte hru.', cannotLink: 'Tahle ústředna neumí přidělovat druhy: má starý program.', nicknameSetup: 'Přezdívka', left: 'ještě {n}', nicknameSetupQ: 'Přezdívka pro {name}, ve všech relacích s touto přípravou. Prázdná přezdívku zruší.', olderSetup: 'V ústředně je novější verze této přípravy. Zkopírujte ji, uložte pod jiným názvem a připravte kopii.',
+  changedMeanwhile: 'Hra se mezitím změnila, nic se neposlalo.', pauseFirst: 'Nějaká hra běží. Nejdřív ji pozastavte.', tooManySessions: 'Tahle hra už měla 16 relací. Připravte ji znovu.', noSuchGame: 'V ústředně není hra „{name}“. Nahrajte ji ze souboru.',
   outdated: 'Tuhle přípravu mezitím někdo změnil jinde. Z vaší je teď kopie. Uložte ji, ať o ni nepřijdete.', otherPage: 'Právě to někdo změnil na jiné stránce. Zkuste to znovu.', failed: 'Nepovedlo se to', serviceSilent: 'Program organizátora neodpovídá. Podívejte se, jestli běží.', stillHere: 'Co jste napsali, tu zůstalo.', cannotOpen: 'Data nejdou otevřít: {error}',
-  packageSize: 'Soubor s hrou má nejvýš 64 KiB a není prázdný.', packageUnread: 'Soubor s hrou nejde přečíst: {error}', installPerhaps: 'Není jisté, jestli se hra nahrála. Nenahrávejte ji znovu, dokud se nepodíváte na hry v ústředně.', runNotSaved: 'Kolo je v ústředně, ale nepovedlo se ho tady uložit.', runNotSavedDo: 'Nepřipravujte hru znovu: načtěte stránku znovu a kolo propojte v Podrobnostech, Technické.',
+  packageSize: 'Soubor s hrou má nejvýš 64 KiB a není prázdný.', packageUnread: 'Soubor s hrou nejde přečíst: {error}', installPerhaps: 'Není jisté, jestli se hra nahrála. Nenahrávejte ji znovu, dokud se nepodíváte na hry v ústředně.', sessionNotSaved: 'Relace je v ústředně, ale nepovedlo se ji tady uložit.', sessionNotSavedDo: 'Nepřipravujte hru znovu: načtěte stránku znovu a relaci propojte v Podrobnostech, Technické.',
   perhaps: 'Poslední příkaz možná prošel a možná ne. Znovu se neposlal: než to zkusíte, podívejte se.', noAnswer: 'Program, který mluví s ústřednou, neodpovídá. Podívejte se, jestli běží.', refused: 'Ústředna to odmítla: {why}.', unclear: 'Ústředna neodpověděla srozumitelně. Zkontrolujte kabel, připojí se sama.', unclearUsb: 'Ústředna neodpověděla srozumitelně. Zkontrolujte kabel, a v aplikaci stiskněte „USB root“.',
   plugIn: 'Zapojte ústřednu, pak stiskněte zástrčku a vyberte ji.', noUsb: 'Tento prohlížeč se k ústředně přes USB nedostane: otevřete stránku v jiném nebo v novějším.', notSecure: 'Prohlížeč pustí stránku k ústředně přes USB jen na adrese https://: otevřete ji tam.',
   noAnswerUsb: 'Ústředna neodpověděla. Stiskněte zástrčku; když to nepomůže, otevřete stránku znovu.', portTaken: 'Ústředna je zapojená, ale nejde otevřít. Možná ji používá jiná stránka nebo program: zavřete je.', otherRoot: 'Tohle je jiná ústředna než předtím!', worksOffline: 'Funguje i bez internetu', notOffline: 'Bez internetu zatím nefunguje',
@@ -1464,15 +1463,15 @@ export const texts = { en: {
   find: 'Hledat', findTitle: 'Jméno, adresa nebo hodnota', device: 'zařízení', classN: 'druh {n}', fieldN: 'údaj {n}', valueN: 'hodnota {n}', notHereYet: 'Ještě tu nejsou', nobodyMatches: 'Nikdo neodpovídá „{typed}“.', nobodyYet: 'Zatím nikdo.', nobodyYetSetting: 'Zatím nikdo. Zařízení se tu objeví, až se připojí.', reading: 'Čtu…', switchOn: 'Zapněte zařízení, připojí se samo.', switchOnTitle: 'V dosahu ústředny nebo zařízení, které už je ve hře. Pokud hlásí „unassigned“, neví, co má hrát.',
   heardOf: 'Za poslední 4 minuty se ozvalo {n} z {all}', allHeard: 'Za poslední 4 minuty se ozvala všechna', onMap: '■ Na mapě', notJoined: 'Ještě se nepřipojilo', new: 'nové', dragHint: 'Přetáhněte na mapu to, co stojí na místě.', notHeard: 'Neozvalo se', heardAgo: 'Ozvalo se před {ago}',
   stoppedBy: 'Zastaveno: {error}.', missed: { one: 'Chybí {n} setkání: místa nemusí sedět.', few: 'Chybí {n} setkání: místa nemusí sedět.', other: 'Chybí {n} setkání: místa nemusí sedět.' }, unnamed: 'Hodnoty nemají názvy: přidejte soubor s názvy.', readAt: 'Načteno {time}.', asItWas: 'Stav v {time}', asOf: 'Stav v {time}.', cannotWatch: 'Tahle hra se nedá sledovat.', cannotWatchWhy: 'Přehled o všech zařízeních má jen úplný root s partial-root runtime. Částečný root ho nemá, stejně jako úplný root u hry s corrections "liveCorrections".',
-  nickname: 'Přezdívka', nicknameTitle: 'Přezdívka, v tomto prohlížeči a pro toto kolo', gone: 'Už není ve hře.', lostTrack: 'Co dělá, není do nového kola vidět. Hraje dál.', placeUnknown: 'Neví se, kde je', withOne: 'U {name}', withSince: 'U {name}, {since}', lastSeen: 'Naposled u {name}, před {since}', lastSeenOnce: 'Naposled u {name}, už je to nějakou dobu',
+  nickname: 'Přezdívka', nicknameTitle: 'Přezdívka, v tomto prohlížeči a pro tuto relaci', gone: 'Už není ve hře.', lostTrack: 'Co dělá, není do nové relace vidět. Hraje dál.', placeUnknown: 'Neví se, kde je', withOne: 'U {name}', withSince: 'U {name}, {since}', lastSeen: 'Naposled u {name}, před {since}', lastSeenOnce: 'Naposled u {name}, už je to nějakou dobu',
   board: 'Mapa hřiště', zoomIn: 'Přiblížit (Ctrl + kolečko)', zoomOut: 'Oddálit (Ctrl + kolečko)', wholeMap: 'Celá mapa', addPicture: 'Přidat obrázek mapy', trayTitle: 'Zatím nepotkala nic, co je na mapě. Kliknutím ukážete všechna.', noPlaceYet: 'Zatím bez místa · {n}', mapKey: 'Čtverec: stojí na místě. Kolečko: u toho, co naposled potkalo, tím bledší, čím je to déle.', hidden: { one: '{n} skryté.', few: '{n} skrytá.', other: '{n} skrytých.' }, showOnMap: 'Ukázat na mapě', showOneOnMap: 'Ukázat na mapě: {name}', fewer: 'Méně', showFewerBy: 'Ukázat méně u {name}', showAllBy: 'Ukázat všech {n} u {name}', clickWhere: 'Klikněte, kde stojí {name}', placingTitle: 'Nebo posuňte mapu šipkami a stiskněte Enter. Delete ho z mapy sundá.', playingField: 'Hřiště',
   listGames: 'Načíst hry v ústředně znovu', installFile: 'Nahrát hru ze souboru', namesFile: 'Soubor s názvy (names.txt): hodnoty se ukážou s názvy', installRoot: 'Nahrát do ústředny', noGames: 'V ústředně zatím nejsou hry: nahrajte nějakou ze souboru.', revision: 'Verze {n}', nameRevision: '{name}, verze {n}',
-  newSetup: 'Nová příprava', editSetup: 'Upravit přípravu', saveSetup: 'Uložit přípravu', saveSetupTitle: 'Do zařízení se nic neposílá', copyOf: '{name} (kopie)', setupName: 'Název přípravy', setupNameAs: 'Sobotní hra v lese', gameName: 'Název hry', gameNameAs: 'Jak se hra jmenuje v ústředně', gameValues: 'Hodnoty hry', deviceRows: 'Zařízení s vlastními hodnotami', deviceRow: 'Jedno zařízení na řádek', cardRows: 'Karty s vlastními hodnotami', cardRow: 'Karty, jeden zápis na řádek',
-  howTo: 'Jak se to píše', howValues: 'Hodnoty hry jsou nepovinné dvojice klíč=číslo (celá čísla), které čte každé zařízení a každá karta.', howDevice: 'Zařízení je jeho adresa o 12 znacích, nebo name= a jméno, které si drží (1 až 12 písmen, číslic, - nebo _). Pak druh, pokud nemá hrát ten, který hlásí samo. Pak dvojice klíč=číslo. Řádek s adresou má přednost před řádkem se jménem. Nejvýš 32 zařízení.', howCard: 'Karta je uid= a 12 znaků, nebo colour= a případně marking= ze štítku. Pak vždycky, co hraje, třeba truck. Pak dvojice klíč=číslo. Platí první řádek, který sedí, uid= před ostatními. Nejvýš 32 řádků.', howCheck: 'Jestli příprava sedí ke hře, ověří ústředna při zakládání kola.',
+  newSetup: 'Nová příprava', editSetup: 'Upravit přípravu', saveSetup: 'Uložit přípravu', saveSetupTitle: 'Do zařízení se nic neposílá', copyOf: '{name} (kopie)', setupName: 'Název přípravy', setupNameAs: 'Sobotní hra v lese', setupNumber: 'Číslo', setupNumberTitle: 'Zařízení znají přípravu podle tohoto čísla. Prázdné: nejnižší volné', gameName: 'Název hry', gameNameAs: 'Jak se hra jmenuje v ústředně', gameValues: 'Hodnoty hry', deviceRows: 'Zařízení s vlastními hodnotami', deviceRow: 'Jedno zařízení na řádek', cardRows: 'Karty s vlastními hodnotami', cardRow: 'Karty, jeden zápis na řádek',
+  howTo: 'Jak se to píše', howValues: 'Hodnoty hry jsou nepovinné dvojice klíč=číslo (celá čísla), které čte každé zařízení a každá karta.', howDevice: 'Zařízení je jeho adresa o 12 znacích, nebo name= a jméno, které si drží (1 až 12 písmen, číslic, - nebo _). Pak druh, pokud nemá hrát ten, který hlásí samo. Pak dvojice klíč=číslo. Řádek s adresou má přednost před řádkem se jménem. Nejvýš 32 zařízení.', howCard: 'Karta je uid= a 12 znaků, nebo colour= a případně marking= ze štítku. Pak vždycky, co hraje, třeba truck. Pak dvojice klíč=číslo. Platí první řádek, který sedí, uid= před ostatními. Nejvýš 32 řádků.', howCheck: 'Jestli příprava sedí ke hře, ověří ústředna při zakládání relace.',
   picture: 'Obrázek pod mapu', removePicture: 'Odebrat obrázek', newMap: 'Nová mapa', deleteMap: 'Smazat tuto mapu', mapShared: 'Tuhle mapu ukazuje i běžící hra.',
-  gamesOf: { one: '{n} hra', few: '{n} hry', other: '{n} her' }, readyAgain: 'Připravit znovu', exportReady: 'Exportovat, jak se připravila', underName: 'Pod jiným názvem', setupToPlay: 'Příprava', nameForIt: 'Název', nameForItAs: 'Dopolední hra', readyAsIs: 'Vezme přípravu, jaká je teď; pozdější úpravy se neprojeví', runs: { one: '{n} kolo', few: '{n} kola', other: '{n} kol' }, lacksChange: 'Bez poslední změny', lacksChangeTitle: 'Vznikla před poslední změnou přípravy a hraje se bez ní', planning: 'Vaše číslo', planningTitle: 'Poznámka pro vás (seed). Do zařízení se neposílá.', cards: 'Karty:',
-  root: 'Ústředna', run: 'Kolo', liveView: 'Živý přehled', sentSetup: 'Odeslaná příprava', keepRefreshing: 'Průběžně obnovovat', refreshNow: 'Obnovit teď', linkRun: 'Propojit kolo založené jinde', linkRunTitle: 'Pro kolo v ústředně, které se tady neuložilo: nahoře vyberte jeho hru, načtěte kolo a propojte ho. Nepřipravujte ji znovu.', readRun: 'Načíst kolo', linkIt: 'Propojit s hrou',
-  notPreparedHere: 'Hra, která nevznikla tady', gameOnRoot: 'hra v ústředně', noRunRead: 'Zatím se žádné nenačetlo.', nothingSent: 'Z této stránky se zatím nic neposlalo.', storedSetup: 'Uložená příprava {id}', runIs: 'Kolo {run} relace {session}\nÚstředna {root}\nHra {game} · Příprava {setup}', rootIs: 'Ústředna {mac}\nRelace {session}\nKolo {run} · Pořadí {seq}\n{state} · Chyba: {error}\nNačteno {time}', idle: 'Pauza nebo nečinná', rootUnknown: 'Neví se. Než něco pošlete, připojte ji.', liveIs: 'Ústředna {mac} · Relace {session} · Kolo {run} · {name} verze {n}, hra {game}\nNačteno {time}',
+  gamesOf: { one: '{n} hra', few: '{n} hry', other: '{n} her' }, readyAgain: 'Připravit znovu', exportReady: 'Exportovat, jak se připravila', underName: 'Pod jiným názvem', setupToPlay: 'Příprava', nameForIt: 'Název', nameForItAs: 'Dopolední hra', readyAsIs: 'Vezme přípravu, jaká je teď; pozdější úpravy se neprojeví', sessionCount: { one: '{n} relace', few: '{n} relace', other: '{n} relací' }, lacksChange: 'Bez poslední změny', lacksChangeTitle: 'Vznikla před poslední změnou přípravy a hraje se bez ní', planning: 'Vaše číslo', planningTitle: 'Poznámka pro vás (seed). Do zařízení se neposílá.', cards: 'Karty:',
+  root: 'Ústředna', session: 'Relace', liveView: 'Živý přehled', sentSetup: 'Odeslaná příprava', keepRefreshing: 'Průběžně obnovovat', refreshNow: 'Obnovit teď', linkSession: 'Propojit relaci založenou jinde', linkSessionTitle: 'Pro kolo v ústředně, které se tady neuložilo: nahoře vyberte jeho hru, načtěte kolo a propojte ho. Nepřipravujte ji znovu.', readSession: 'Načíst relaci', linkIt: 'Propojit s hrou',
+  notPreparedHere: 'Hra, která nevznikla tady', gameOnRoot: 'hra v ústředně', noSessionRead: 'Zatím se žádné nenačetlo.', nothingSent: 'Z této stránky se zatím nic neposlalo.', storedSetup: 'Uložená příprava {id}', sessionIs: 'Relace {session}\nÚstředna {root}\nHra {game} · Příprava {setup}', rootIs: 'Ústředna {mac}\nRelace {session} · Příprava {setup}\nPořadí {seq}\n{state} · Chyba: {error}\nNačteno {time}', idle: 'Pauza nebo nečinná', rootUnknown: 'Neví se. Než něco pošlete, připojte ji.', liveIs: 'Ústředna {mac} · Relace {session} · {name} verze {n}, hra {game}\nNačteno {time}',
   object: 'Objekt {id}', packageIs: 'Objekt {id} · {size} bajtů\nPotřebuje root {root} · {pausable}', pausable: 'Jde pozastavit', notPausable: 'Nejde pozastavit', cardClass: '{name} (karta)', noAdapters: 'bez ovladačů zařízení',
   browserData: 'Data v prohlížeči', serviceData: 'Data v programu', inBrowser: 'Uložená v tomto prohlížeči. Smazáním dat stránek zmizí.', inService: 'Uložená místním programem na disku.', toService: 'Použít data v programu →', toBrowser: 'Použít data v prohlížeči →', dataRevision: 'Verze dat {n}',
 } };
@@ -1485,17 +1484,17 @@ const refusals = { cs: [
   [/the game info needs setup key (\S+)$/, 'v hodnotách hry chybí $1'], [/the game info does not take setup key (\S+)$/, 'v hodnotách hry nemá být $1'],
   [/class (\S+) has no device adapter for (\S+)$/, 'druh $1 neumí hrát na zařízení $2'],
   [/class (\S+) is a guest class.*$/, 'druh $1 hrají karty, ne zařízení'], [/class (\S+) is no guest class$/, 'druh $1 nehrají karty'],
-  [/device (\w+) plays already: the game has started$/, 'zařízení $1 už hraje'], [/device (\w+) is not known$/, 'zařízení $1 nezná'], [/class (\S+) cannot be linked$/, 'druh $1 nejde přidělit'], [/^(\S+) is from (\d+) through (\d+)$/, '$1 smí být $2 až $3'], [/^the game has no runtime param (\S+)$/, 'hra nemá hodnotu $1'], [/^the organizer made another change since$/, 'mezitím ji změnil někdo jiný'], [/^the run's timeline or the root's journal is full$/, 'na další změnu už v téhle hře není místo'], [/^no session is loaded$/, 'není v ní žádná hra'],
+  [/device (\w+) plays already: the game has started$/, 'zařízení $1 už hraje'], [/device (\w+) is not known$/, 'zařízení $1 nezná'], [/class (\S+) cannot be linked$/, 'druh $1 nejde přidělit'], [/^(\S+) is from (\d+) through (\d+)$/, '$1 smí být $2 až $3'], [/^the game has no runtime param (\S+)$/, 'hra nemá hodnotu $1'], [/^the organizer made another change since$/, 'mezitím ji změnil někdo jiný'], [/^the session's timeline or the root's journal is full$/, 'na další změnu už v téhle hře není místo'], [/^no session is loaded$/, 'není v ní žádná hra'],
   [/^object is not in the library$/, 'nemá to uložené'], [/^library is full$/, 'úložiště je plné'], [/^library requires a restart after a storage failure$/, 'selhalo úložiště, restartujte ji'], [/^library changed; refresh catalog$/, 'seznam her se právě změnil, načtěte ho znovu'], [/^unknown command(;.*)?$/, 'tenhle příkaz nezná, má starší program'],
   [/^(unsupported Tet package|truncated Tet data|trailing bytes in Tet package|unknown object kind)$/, 'Tohle není soubor s hrou, nebo je poškozený'],
-  [/^Pause the current run before .*$/, 'Nejdřív hru pozastavte'], [/^Invalid artifact size \(maximum 64 KiB\)$/, 'Soubor s hrou je moc velký'],
+  [/^Pause the current session before .*$/, 'Nejdřív hru pozastavte'], [/^Invalid artifact size \(maximum 64 KiB\)$/, 'Soubor s hrou je moc velký'],
   [/^Text is empty or exceeds its byte limit$/, 'Text chybí, nebo je moc dlouhý'], [/^Duplicate setup key.*$/, 'Stejný klíč je na jednom řádku dvakrát'], [/^More than 64 setup values.*$/, 'Na jednom řádku je víc než 64 hodnot'],
   [/^A device row names its class.*$/, 'Druh zařízení patří na začátek řádku, jen jednou'], [/^A card row starts with .*$/, 'Řádek karty začíná uid=, colour= nebo marking=, každé jen jednou'], [/^A card colour fits .*$/, 'Barva karty je 0-255 a značka 0-65535'], [/^A card row names a class after its match$/, 'Na řádku karty chybí, co karta hraje'], [/^A card row matches by .*$/, 'Karta se pozná buď podle uid=, nebo podle colour= a marking='],
   [/^Setup values use key=.*$/, 'Hodnoty se píšou klíč=číslo'], [/^Control characters .*$/, 'V textu jsou nepovolené znaky'], [/^Workspace is already open .*$/, 'Data už má otevřená jiný program'],
   [/^A device MAC or name is listed twice$/, 'Jedno zařízení je tu dvakrát'], [/^A card UID is listed twice$/, 'Jedna karta je tu dvakrát'], [/^More than 32 device rows$/, 'Zařízení je víc než 32'], [/^More than 32 card rows$/, 'Řádků s kartami je víc než 32'], [/^Device rows, card rows or game values too large$/, 'Příprava je moc dlouhá'],
-  [/^At most 64 placed devices$/, 'Na mapě může být nejvýš 64 zařízení'], [/^Map limit reached$/, 'Víc map už se nevejde'], [/^Setup limit reached$/, 'Víc příprav už se nevejde'], [/^Names table limit reached$/, 'Víc souborů s názvy už se nevejde'], [/^Invalid fields or session limit reached$/, 'Víc připravených her už se nevejde'], [/^Draft runtime history limit reached$/, 'Tahle hra už má nejvíc kol'], [/^Workspace capacity reached.*$/, 'Data jsou plná (128 KiB)'],
+  [/^At most 64 placed devices$/, 'Na mapě může být nejvýš 64 zařízení'], [/^Map limit reached$/, 'Víc map už se nevejde'], [/^Setup limit reached$/, 'Víc příprav už se nevejde'], [/^Names table limit reached$/, 'Víc souborů s názvy už se nevejde'], [/^Invalid fields or session limit reached$/, 'Víc připravených her už se nevejde'], [/^Draft runtime history limit reached$/, 'Tahle hra už má nejvíc relací'], [/^Workspace capacity reached.*$/, 'Data jsou plná (128 KiB)'],
   [/^Select an existing map$/, 'Tahle mapa už není'], [/^(Select an existing|Unknown) setup( or session)?$/, 'Tahle příprava už není'], [/^Background image must be .*$/, 'Obrázek musí být PNG, JPEG nebo WebP do 32 KiB'], [/^A names? table .*$/, 'Tohle není soubor s názvy'],
-  [/^Select a session without runs$/, 'Tahle hra už se hrála, nebo tu není'], [/^Runtime session does not match.*$/, 'Kolo v ústředně nepatří k vybrané hře'], [/^Commit durability uncertain.*$/, 'Není jisté, že se to uložilo; načtěte stránku znovu'], [/^Workspace commit failed$/, 'Nepovedlo se uložit na disk'], [/^Close other admin tabs .*$/, 'Zavřete ostatní karty s touto stránkou'], [/^Browser storage transaction failed$/, 'Prohlížeč to neuložil'],
+  [/^Select a session without runs on a root$/, 'Tahle hra už se hrála, nebo tu není'], [/^Runtime session does not match.*$/, 'Relace v ústředně nepatří k vybrané hře'], [/^Commit durability uncertain.*$/, 'Není jisté, že se to uložilo; načtěte stránku znovu'], [/^Workspace commit failed$/, 'Nepovedlo se uložit na disk'], [/^Close other admin tabs .*$/, 'Zavřete ostatní karty s touto stránkou'], [/^Browser storage transaction failed$/, 'Prohlížeč to neuložil'],
 ] };
 const languageKey = 'bricks-language';
 export let language = stored(languageKey) || ((globalThis.navigator?.languages ?? []).map(l => l.slice(0, 2)).find(l => l === 'cs' || l === 'en') ?? 'en');

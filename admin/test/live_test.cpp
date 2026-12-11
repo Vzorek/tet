@@ -62,7 +62,7 @@ struct ScriptedRoot : RootConsole {
     }
 };
 
-const std::string status = "TET STATUS mac=020000000000 root=1 seq=3 session=00000000000000aa run=0000000000000007 "
+const std::string status = "TET STATUS mac=020000000000 root=1 seq=3 session=00000007 setup=0001 game=00000000000000aa "
                            "timeline=0/0B running=1 error=none";
 
 void live() {
@@ -147,7 +147,7 @@ void live() {
 
     // No session: nothing to show.
     ScriptedRoot idle;
-    idle.replies = {{"status", "TET STATUS mac=020000000000 root=1 seq=0 session=0 run=0 running=0 error=none"}};
+    idle.replies = {{"status", "TET STATUS mac=020000000000 root=1 seq=0 session=0 setup=0 game=0 running=0 error=none"}};
     RootProxy idle_proxy(idle);
     assert(idle_proxy.execute("op=live&since=0").status == 409);
 }
@@ -178,12 +178,11 @@ void labels() {
                     {.name = "pack", .owner_scoped = true, .logic = "y"}};
     const auto package = tet::test::encode_package(spec);
     const auto game = tet::object_id(package);
-    const auto session = tet::encode(tet::Session{.nonce = 1, .game = game, .setup = 5, .root = 0x020000000000});
 
     ScriptedRoot root;
-    root.replies = {{"status", "TET STATUS mac=020000000000 root=1 seq=3 session=" + id(tet::object_id(session)) +
-                                   " run=0000000000000007 running=0 error=none"}};
-    root.objects = {{tet::object_id(session), session}, {game, package}};
+    root.replies = {{"status", "TET STATUS mac=020000000000 root=1 seq=3 session=00000007 setup=0005 game=" + id(game) +
+                                   " running=0 error=none"}};
+    root.objects = {{game, package}};
     RootProxy proxy(root);
     const auto result = proxy.execute("op=labels");
     assert(result.status == 200);

@@ -97,19 +97,27 @@ Fields parse(std::string_view form) {
 }
 
 struct Status {
-    std::string mac, session, run, seq, running, error;
+    std::string mac, session, setup, game, seq, running, error;
     std::string problem, warning; ///< In the root's words (`Node::problem`, `Node::warning`), or empty.
 
     std::string json() const {
-        return "{\"mac\":" + quote(mac) + ",\"session\":" + quote(session) + ",\"run\":" + quote(run) +
-               ",\"seq\":" + quote(seq) + ",\"running\":" + quote(running) + ",\"error\":" + quote(error) +
-               ",\"problem\":" + quote(problem) + ",\"warning\":" + quote(warning) + "}";
+        return "{\"mac\":" + quote(mac) + ",\"session\":" + quote(session) + ",\"setup\":" + quote(setup) +
+               ",\"game\":" + quote(game) + ",\"seq\":" + quote(seq) + ",\"running\":" + quote(running) +
+               ",\"error\":" + quote(error) + ",\"problem\":" + quote(problem) + ",\"warning\":" + quote(warning) +
+               "}";
     }
 
     /// Whether `other` is the same state, whatever each warns of.
     bool same(const Status& other) const {
-        const auto state = [](const Status& s) { return std::tie(s.mac, s.session, s.run, s.seq, s.running, s.error); };
+        const auto state = [](const Status& s) {
+            return std::tie(s.mac, s.session, s.setup, s.game, s.seq, s.running, s.error);
+        };
         return state(*this) == state(other);
+    }
+
+    /// Whether the root has a session at all.
+    bool loaded() const {
+        return session != "00000000";
     }
 };
 
@@ -152,14 +160,16 @@ Status status(RootConsole& console) {
         throw std::runtime_error("Connected station is not a TET root");
 
     Status s{hex(number(fields.at("mac"), 16), 12),
-             hex(number(fields.at("session"), 16)),
-             hex(number(fields.at("run"), 16)),
+             hex(number(fields.at("session"), 16), 8),
+             hex(number(fields.at("setup"), 16), 4),
+             hex(number(fields.at("game"), 16)),
              std::to_string(number(fields.at("seq"), 10)),
              fields.at("running"),
              fields.at("error"),
              status_text(line, "problem"),
              status_text(line, "warning")};
-    if (s.mac.size() != 12 || s.mac == "000000000000" || (s.running != "0" && s.running != "1"))
+    if (s.mac.size() != 12 || s.mac == "000000000000" || s.session.size() != 8 || s.setup.size() != 4 ||
+        (s.running != "0" && s.running != "1"))
         throw std::runtime_error("Invalid root status");
 
     return s;
@@ -212,32 +222,23 @@ std::vector<std::uint8_t> read_object(RootConsole& console, std::uint64_t id) {
         for (std::size_t i = 0; i < data.size(); i += 2)
             bytes.push_back(number(std::string_view(data).substr(i, 2), 16));
     } while (bytes.size() < total);
-    if (tet::object_id(bytes) != id)
+    if (tet::stored_id(bytes) != id)
         throw std::runtime_error("Object content hash mismatch");
 
     return bytes;
 }
 
+/// The loaded session: its root, number, game and setup, with the setup as the root holds it (docs/admin-internals.md).
 std::string runtime_session(RootConsole& console, const Status& observed) {
-    if (observed.session == "0000000000000000")
+    if (!observed.loaded())
         throw std::runtime_error("No session loaded");
 
-    const auto bytes = read_object(console, number(observed.session, 16));
-    const auto session = tet::decode_session(bytes);
-    std::string artifact;
-    for (auto byte : bytes)
-        artifact += hex(byte, 2);
-
-    if (hex(session.root, 12) != observed.mac)
-        throw std::runtime_error("Session belongs to another root");
-
     std::string setup;
-    for (const auto byte : read_object(console, session.setup))
+    for (const auto byte : read_object(console, tet::setup_id(static_cast<std::uint16_t>(number(observed.setup, 16)))))
         setup += hex(byte, 2);
 
     return "{\"id\":" + quote(observed.session) + ",\"root\":" + quote(observed.mac) +
-           ",\"setup\":" + quote(hex(session.setup)) + ",\"game\":" + quote(hex(session.game)) +
-           ",\"run\":" + quote(observed.run) + ",\"artifact\":" + quote(artifact) +
+           ",\"setup\":" + quote(observed.setup) + ",\"game\":" + quote(observed.game) +
            ",\"content\":" + quote(setup) + "}";
 }
 
@@ -384,13 +385,13 @@ std::string from_hex(std::string_view word) {
     return out;
 }
 
-/// The setup by which the root goes now: the newest revision of the loaded session's (docs/admin-internals.md).
-std::uint64_t current_setup(RootConsole& console) {
+/// The number of the loaded session's setup (docs/admin-internals.md).
+std::uint16_t current_setup(RootConsole& console) {
     const auto words = live_query(console, "devices 0");
-    if (words.size() < 4)
+    if (words.size() < 4 || number(words[1], 16) > 0xffff)
         throw std::runtime_error("Malformed devices reply");
 
-    return number(words[1], 16);
+    return static_cast<std::uint16_t>(number(words[1], 16));
 }
 
 /// Whether a word is fit to be sent to the console: a class or a device type.
@@ -401,7 +402,7 @@ bool plain_word(std::string_view word) {
 }
 
 /**
- * The devices the root knows of, also those waiting for a class, the current setup's id, whether the run was ever
+ * The devices the root knows of, also those waiting for a class, the current setup's id, whether the session was ever
  * started, and per device type the classes that can be linked to it (docs/admin-internals.md).
  */
 std::string devices(RootConsole& root, std::chrono::milliseconds budget) {
@@ -446,7 +447,7 @@ std::string devices(RootConsole& root, std::chrono::milliseconds budget) {
                 classes += (classes.empty() ? "" : ",") + quote(type) + ":[" + names + "]";
             }
 
-            return "{\"setup\":" + quote(hex(number(words[1], 16))) +
+            return "{\"setup\":" + quote(hex(number(words[1], 16), 4)) +
                    ",\"started\":" + (words[2] == "1" ? "true" : "false") + ",\"list\":[" + list +
                    "],\"classes\":{" + classes + "}}";
         }
@@ -657,71 +658,11 @@ std::uint64_t store(RootConsole& console, std::span<const std::uint8_t> bytes) {
             throw std::runtime_error("Unexpected upload staging size; artifact was not committed");
     }
 
-    const auto id = tet::object_id(bytes);
+    const auto id = tet::stored_id(bytes);
     if (command(console, "put") != id || command(console, "has " + hex(id)) != 1)
         throw std::runtime_error("Root did not verify stored object identity");
 
     return id;
-}
-
-tet::Setup read_setup(RootConsole& console, std::uint64_t id) {
-    return tet::decode_setup(read_object(console, id));
-}
-
-/**
- * Stores a setup, as the newest revision of its name and game and with what is said of the devices there, as far as
- * the root has one: of the loaded session's setup (docs/admin-internals.md). Returns its id.
- */
-std::uint64_t store_setup(RootConsole& console, std::span<const std::uint8_t> bytes) {
-    auto sent = tet::decode_setup(bytes);
-    std::uint64_t newest;
-    try {
-        newest = current_setup(console);
-    } catch (const Refused&) {
-        return store(console, bytes); // No session, or a root that links nothing.
-    }
-
-    const auto current = read_setup(console, newest);
-    if (current.name != sent.name || current.game != sent.game)
-        return store(console, bytes);
-
-    sent.devices = current.devices;
-    const auto revision = std::max(sent.revision, current.revision + 1);
-    sent.revision = current.revision;
-    if (sent == current)
-        return newest;
-
-    sent.revision = revision;
-    return store(console, tet::encode(sent));
-}
-
-/**
- * Creates a session of a stored setup and returns its id. Where the root has a newer one of that name and game, it
- * refuses, as what was said of the devices there would be lost: that is carried over to a newer one still, once.
- */
-std::uint64_t create(RootConsole& console, std::uint64_t id) {
-    try {
-        return command(console, "create " + hex(id));
-    } catch (const Refused& refused) {
-        constexpr std::string_view says = " is not the newest here: revision ";
-        const std::string reply = refused.what();
-        const auto at = reply.rfind(says);
-        if (at == std::string::npos)
-            throw;
-
-        const auto words = split(reply.substr(at + says.size()), ' ');
-        if (words.size() != 3 || words[1] != "is")
-            throw;
-
-        auto mine = read_setup(console, id);
-        const auto newest = read_setup(console, number(words[2], 16));
-        if (newest.name != mine.name || newest.game != mine.game || newest.revision == UINT32_MAX)
-            throw;
-
-        mine.devices = newest.devices;
-        mine.revision = newest.revision + 1;
-        return command(console, "create " + hex(store(console, tet::encode(mine))));
-    }
 }
 
 /// What the organizer says of some devices, with `_` between them, as the page escapes other signs: for each `MAC.MAP.X.Y`, or `MAC.-` for nowhere, the name as hex
@@ -736,53 +677,49 @@ std::vector<Change> changes(const std::string& items, bool places) {
             throw std::invalid_argument("Invalid device change");
 
         const auto text = from_hex(parts[1]);
-        if (text.size() > tet::Setup::max_text || (placed && text.empty()))
+        if (text.size() > tet::Notes::max_text || (placed && text.empty()))
             throw std::invalid_argument("Text is empty or exceeds its byte limit");
 
-        if (placed && (number(parts[2], 10) > tet::Setup::Place::max || number(parts[3], 10) > tet::Setup::Place::max))
+        if (placed && (number(parts[2], 10) > tet::Notes::Place::max || number(parts[3], 10) > tet::Notes::Place::max))
             throw std::invalid_argument("A placement lies outside the field");
 
         const auto id = number(parts[0], 16);
         out.emplace_back(id, std::move(parts));
     }
 
-    if (out.empty() || out.size() > tet::Setup::max_devices)
+    if (out.empty() || out.size() > 255)
         throw std::invalid_argument("Invalid device change");
 
     return out;
 }
 
-/// Writes places or nicknames into the loaded session's current setup as its next revision. Returns its id.
+/// Writes places or nicknames into the root's notes of the loaded session's setup. Returns their id.
 std::uint64_t say(RootConsole& console, const std::vector<Change>& changes, bool places) {
-    const auto id = current_setup(console);
-    auto setup = read_setup(console, id);
-    const auto before = setup.devices;
+    const auto setup = current_setup(console);
+    const auto id = tet::notes_id(setup);
+    auto notes = command(console, "has " + hex(id)) ? tet::decode_notes(read_object(console, id))
+                                                    : tet::Notes{.setup = setup};
+    const auto before = notes;
     for (const auto& [mac, parts] : changes) {
-        auto at = std::ranges::lower_bound(setup.devices, mac, {}, &tet::Setup::Device::id);
-        if (at == setup.devices.end() || at->id != mac)
-            at = setup.devices.insert(at, tet::Setup::Device{.id = mac});
-
+        auto& device = notes.at(mac);
         if (!places)
-            at->nickname = from_hex(parts[1]);
+            device.nickname = from_hex(parts[1]);
         else if (parts.size() == 2)
-            at->place.reset();
+            device.place.reset();
         else
-            at->place = tet::Setup::Place{.map = from_hex(parts[1]),
-                                          .x = static_cast<std::uint16_t>(number(parts[2], 10)),
-                                          .y = static_cast<std::uint16_t>(number(parts[3], 10))};
+            device.place = tet::Notes::Place{.map = from_hex(parts[1]),
+                                             .x = static_cast<std::uint16_t>(number(parts[2], 10)),
+                                             .y = static_cast<std::uint16_t>(number(parts[3], 10))};
     }
 
-    std::erase_if(setup.devices, [](const auto& device) {
-        return !device.link && !device.place && device.nickname.empty();
-    });
-    if (setup.devices.size() > tet::Setup::max_devices)
-        throw Refused("a setup says something of at most 255 devices");
-
-    if (setup.devices == before)
+    notes.tidy();
+    if (notes == before)
         return id;
 
-    ++setup.revision;
-    return store(console, tet::encode(setup));
+    if (notes.devices.size() > tet::Notes::max_devices)
+        throw Refused("the root keeps notes of at most 2000 devices");
+
+    return store(console, tet::encode(notes));
 }
 
 /**
@@ -914,10 +851,9 @@ std::string live(RootConsole& root, std::uint64_t since, std::chrono::millisecon
  * table for this game id (docs/admin-internals.md).
  */
 std::string labels(RootConsole& console, const Status& observed) {
-    const auto session = tet::decode_session(read_object(console, number(observed.session, 16)));
-    const auto bytes = read_object(console, session.game);
+    const auto bytes = read_object(console, number(observed.game, 16));
     const auto index = tet::decode_package_index(bytes);
-    std::string out = "{\"game\":" + quote(hex(session.game)) + ",\"name\":" + quote(index.name) +
+    std::string out = "{\"game\":" + quote(observed.game) + ",\"name\":" + quote(index.name) +
                       ",\"revision\":" + std::to_string(index.revision) + ",\"classes\":[";
     for (std::size_t i = 0; i < index.classes.size(); ++i)
         out += (i ? "," : "") + std::string("{\"name\":") + quote(index.classes[i].name) +
@@ -994,7 +930,7 @@ RootResult RootProxy::execute(std::string_view form) {
 
             number(fields.at("since"), 10);
         } else {
-            // Per command, how many fields it has beside the six that say what was last seen of the root.
+            // Per command, how many fields it has beside the five that say what was last seen of the root.
             static const std::map<std::string_view, std::size_t> commands = {
                 {"start", 0}, {"pause", 0}, {"upload", 1}, {"create", 1}, {"install-package", 1},
                 {"unlink", 1}, {"blink", 1}, {"place", 1}, {"nickname", 1}, {"link", 2}, {"param", 2},
@@ -1003,11 +939,11 @@ RootResult RootProxy::execute(std::string_view form) {
             if (found == commands.end())
                 throw std::invalid_argument("Unknown root command");
 
-            if (fields.size() != 6 + found->second)
+            if (fields.size() != 5 + found->second)
                 throw std::invalid_argument("Unexpected fields");
 
-            for (const auto* key : {"mac", "session", "run"}) {
-                auto size = std::string_view(key) == "mac" ? 12u : 16u;
+            for (const auto* key : {"mac", "session"}) {
+                auto size = std::string_view(key) == "mac" ? 12u : 8u;
                 if (fields.at(key).size() != size)
                     throw std::invalid_argument("Invalid identity");
 
@@ -1019,8 +955,8 @@ RootResult RootProxy::execute(std::string_view form) {
                 throw std::invalid_argument("Invalid running flag");
 
             if (op == "create") {
-                if (fields.at("setup").size() != 16 || !number(fields.at("setup"), 16))
-                    throw std::invalid_argument("Invalid setup ID");
+                if (fields.at("setup").size() != 4 || !number(fields.at("setup"), 16))
+                    throw std::invalid_argument("Invalid setup number");
             }
 
             linking = op == "link" || op == "unlink" || op == "blink";
@@ -1119,7 +1055,7 @@ RootResult RootProxy::execute(std::string_view form) {
 
         if ((op == "session" || op == "live" || op == "labels" || op == "devices" || op == "params" ||
              op == "shared") &&
-            observed.session == "0000000000000000")
+            !observed.loaded())
             return fail(409, "No session loaded");
 
         if (op == "live" || op == "labels" || op == "devices" || op == "params" || op == "shared") {
@@ -1135,7 +1071,7 @@ RootResult RootProxy::execute(std::string_view form) {
             }
 
             auto after = status(*console_);
-            if (after.mac != observed.mac || after.session != observed.session || after.run != observed.run)
+            if (after.mac != observed.mac || after.session != observed.session)
                 return fail(409, "Root changed during query; refresh");
 
             return {200, "{\"observed\":" + after.json() + (op == "live" ? "," + data : ",\"" + op + "\":" + data) + "}"};
@@ -1155,37 +1091,36 @@ RootResult RootProxy::execute(std::string_view form) {
             return {200, "{\"observed\":" + observed.json() + "}"};
 
         if (fields.at("mac") != observed.mac || fields.at("session") != observed.session ||
-            fields.at("run") != observed.run || fields.at("seq") != observed.seq ||
+            fields.at("seq") != observed.seq ||
             fields.at("running") != observed.running)
             return fail(409, "Root changed since observation. Refresh status before deciding again.");
 
         std::string object, warnings;
         if (op == "install-package" && observed.running == "1")
-            return fail(409, "Pause the current run before installing a game package");
+            return fail(409, "Pause the current session before installing a game package");
 
         if (op == "upload" || op == "install-package") {
-            object = hex(op == "upload" ? store_setup(*console_, bytes) : store(*console_, bytes));
+            object = hex(store(*console_, bytes));
             acknowledged = true;
         } else if (op == "create") {
-            // A run stopped by a hard error still counts as running on the root, and only a new one ends it.
+            // A session stopped by a hard error still counts as running on the root, and only a new one ends it.
             if (observed.running == "1" && observed.error == "none")
-                return fail(409, "Pause the current run before creating a session");
+                return fail(409, "Pause the current session before creating a session");
 
-            // Prove readback support before a mutating create, especially with older console firmware.
-            tet::decode_setup(read_object(*console_, number(fields.at("setup"), 16)));
+            // The setup must be on the root before a session of it begins.
+            const auto setup = static_cast<std::uint16_t>(number(fields.at("setup"), 16));
+            tet::decode_setup(read_object(*console_, tet::setup_id(setup)));
             if (!status(*console_).same(observed))
                 return fail(409, "Root changed during creation preflight; refresh");
 
-            object = hex(create(*console_, number(fields.at("setup"), 16)));
+            object = hex(command(*console_, "create " + hex(setup, 4)), 8);
             acknowledged = true;
         } else {
-            if (observed.session == "0000000000000000")
+            if (!observed.loaded())
                 return fail(409, "No session loaded");
 
             if (linking) {
-                const auto session = command(*console_, line);
-                if (op != "blink" && session)
-                    object = hex(session);
+                command(*console_, line);
             } else if (op == "param") {
                 // It answers in decimal, with what it was told.
                 if (const auto reply = console_->exchange(line); reply != "TET OK " + line)
@@ -1210,13 +1145,14 @@ RootResult RootProxy::execute(std::string_view form) {
             acknowledged = true;
         }
 
-        // A link that reloaded the game made a new session, as `create` does.
-        const bool made = op == "create" || (linking && !object.empty());
+        // Only `create` begins a session.
+        const bool made = op == "create";
         auto after = status(*console_);
         if (after.mac != observed.mac || (made && (after.session != object || after.running != "0")) ||
-            ((linking || !said.empty() || op == "param" || op == "conflict" || op == "share") && !made && after.session != observed.session) ||
-            ((op == "start" || op == "pause") && (after.session != observed.session || after.run != observed.run ||
-                                                  after.running != (op == "start" ? "1" : "0"))))
+            ((linking || !said.empty() || op == "param" || op == "conflict" || op == "share") &&
+             after.session != observed.session) ||
+            ((op == "start" || op == "pause") &&
+             (after.session != observed.session || after.running != (op == "start" ? "1" : "0"))))
             throw std::runtime_error("Acknowledged command did not match subsequent root observation");
 
         const auto runtime = made ? runtime_session(*console_, after) : "";
