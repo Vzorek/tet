@@ -81,7 +81,7 @@ for the principal replay workloads use wider bounds to exercise many events.
 
 ## Remote reconciliation
 
-The three games keep `remoteReconciliation: "always"`, with a merge action on each
+The three games keep `corrections: "liveCorrections"`, with a merge action on each
 guarded event, as their replay workloads were written for it.
 Their C++ benchmarks and Schwi stress test (`bayou_benchmark_*`,
 `bayou_stress_schwi_tests`) ran them on the C++ tables of the deleted reference

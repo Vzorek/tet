@@ -113,10 +113,10 @@ test("setup keys are stable hashes, unchanged by reordering and added declaratio
       params: { season: setup.number(), alpha: setup.number() },
     });
     const scout = deviceClass({ name: "scout", state: { local: { range: number(setup.number()) } } });
-    export default definePackage({ root: "full", remoteReconciliation: "always", classes: [scout, player] });
+    export default definePackage({ root: "full", corrections: "liveCorrections", classes: [scout, player] });
   `;
   const packages: ReturnType<typeof decodeSetup>[] = [];
-  for (const source of [twoClasses + `export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });`, reordered]) {
+  for (const source of [twoClasses + `export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });`, reordered]) {
     await project({ "game.ts": source }, async build => {
       const { result, output, report } = await build();
       assert.ok(result.files.length, report);
@@ -158,7 +158,7 @@ test("setup keys are stable hashes, unchanged by reordering and added declaratio
 });
 
 test("colliding setup keys are rejected with a request to rename", async () => {
-  await project({ "game.ts": twoClasses + `export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });` }, async build => {
+  await project({ "game.ts": twoClasses + `export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });` }, async build => {
     const { result, report } = await build({ setupKeyHash: () => 7 });
     assert.deepEqual(result.files, []);
     assert.match(report, /error GAME1003: Setup keys "found" and "season" both hash to 0x80000007; rename one of them/);
@@ -199,7 +199,7 @@ test("a key's range is the intersection of its fields; kind conflicts and empty 
 });
 
 const adapterGame = twoClasses + `export default definePackage({
-  root: "full", remoteReconciliation: "always", classes: [player],
+  root: "full", corrections: "liveCorrections", classes: [player],
   adapters: { player: { "esp32-badge": "./adapters/badge.ts", generic: "./adapters/host.js" } },
 });`;
 const badge = `
@@ -332,7 +332,7 @@ const goldenPackage: RuntimePackage = {
   revision: 7,
   allowPause: true,
   requiredRoot: "full",
-  remoteReconciliation: "always",
+  corrections: "liveCorrections",
   keys: [
     { key: stableSetupKey("team"), name: "team", kind: "number", min: 0, max: 3,
       labels: [{ label: "red", value: 0 }, { label: "blue", value: 1 }] },

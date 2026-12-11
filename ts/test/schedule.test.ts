@@ -29,7 +29,7 @@ const header = `import { deviceClass, setup, event, all, sequence, guards, secon
 const player = deviceClass({ name: "player", state: { local: { rings: number({ min: 0, max: 9 }, 0) } } });
 const ring = player.state.local.rings.add(1);
 `;
-const footer = `export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });\n`;
+const footer = `export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });\n`;
 
 async function buildErrors(body: string, options: Parameters<typeof buildGame>[2] = {}): Promise<string> {
   return scratch(`${header}${body}${footer}`, async (project, dir) =>

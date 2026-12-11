@@ -400,4 +400,4 @@ station.on("readyRailDepot", station.state.global.railDepotReady.raise());
 
 player.on("commissionRail", game.state.global.railLinkOpen.raise());
 
-export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player, station] });
+export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player, station] });

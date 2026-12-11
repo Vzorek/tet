@@ -5,7 +5,7 @@
 // and that read is a fact: a player out of reach busts after the organizer switched
 // the lights off, and the root keeps the bust whole, as the player does. Also: a bust made in a pause the player did
 // not hear is kept, the root rebuilds its views after a restart, and a device's records made before a power cut go out
-// after it. While running the root writes no device's state under remoteReconciliation "never"; while paused the
+// after it. While running the root writes no device's state under corrections "pausedCorrectionsOnly"; while paused the
 // organizer may correct one (lights-score-paused): delivered while paused, not applied by a device that did not hear
 // the pause, sent until delivered, kept across a root restart, undelivered at resume. The root checks the
 // game's invariants (full-invariants): raised and cleared as play goes on, again after a restart, and warned of before

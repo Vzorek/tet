@@ -485,4 +485,4 @@ station.on("recordSupplies", game.state.global.suppliesDelivered.add(1));
 
 player.on("openSanctuary", game.state.global.sanctuaryOpened.raise());
 
-export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player, station] });
+export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player, station] });

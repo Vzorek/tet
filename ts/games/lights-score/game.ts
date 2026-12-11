@@ -20,7 +20,7 @@ export const player = deviceClass({
 const lights = observe.global(game.state.global.lights);
 player.on("bust", [player.state.local.ecto.add(1), player.state.global.score.add(1)])
   .precondition(lights.atLeast(1));
-// The root may not send this down into a player's history: under remoteReconciliation "never" nothing but the
+// The root may not send this down into a player's history: under corrections "pausedCorrectionsOnly" nothing but the
 // device's own events writes its state.
 player.on("reset", player.state.local.ecto.set(0));
 

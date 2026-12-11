@@ -594,7 +594,7 @@ test("a merge action may branch, beside an event's own arms or not", async () =>
   guards()
   .when(player.state.local.charge.atLeast(1), player.state.local.charge.add(1)).else(player.state.local.charge.add(2)))
     .precondition(player.state.local.charge.atMost(1), match(player.state.local.charge).when(5, player.state.local.charge.add(3)).else(player.state.local.charge.subtract(1)));`,
-  `, root: "full", remoteReconciliation: "always"`));
+  `, root: "full", corrections: "liveCorrections"`));
   assert.deepEqual(errors, []);
   const ops = player(games!).operations;
   assert.deepEqual(ops.map(item => [item.key, item.reconcile, item.reconcileArms!.length]), [["fill:0", [], 2], ["fill:1", [], 2]]);

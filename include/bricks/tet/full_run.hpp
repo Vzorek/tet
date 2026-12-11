@@ -40,7 +40,7 @@ struct RootSessionServices {
 };
 
 /**
- * @brief A full-root run of a game under `remoteReconciliation: "always"`, played through Bayou owner histories:
+ * @brief A full-root run of a game under `corrections: "liveCorrections"`, played through Bayou owner histories:
  * routing, relays and publications. A host's visits keep its half in its own history (`Hosting`, docs/cards.md).
  *
  * Opened by `Node` once the register's session (and, on a member, its game) is stored; it opens the run's routing and
@@ -391,7 +391,7 @@ class FullRun final : public Run {
                                                 code, absent);
         }
 
-        /// Nothing to stage: the build refuses requests under a full root and transactions under "always".
+        /// Nothing to stage: the build refuses requests under a full root and transactions under "liveCorrections".
         bool take(const bayou::Host::Held&, bayou::Host::Guest&) override {
             return true;
         }

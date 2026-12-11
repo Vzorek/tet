@@ -161,7 +161,7 @@ export default definePackage({ classes: [player] });\n`);
   const full = await build(`const other = deviceClass({ name: "other", state: { global: { score: number(0) } } });
 ${player}player.on("hit", player.state.local.health.subtract(1))
   .precondition(player.state.local.health.atLeast(1), player.state.local.health.subtract(1));
-export default definePackage({ remoteReconciliation: "always", classes: [other, player] });\n`);
+export default definePackage({ corrections: "liveCorrections", classes: [other, player] });\n`);
   const [derived] = full.found.filter(item => item.code === 1010);
   assert.match(derived.text, /a game with a full root: it has global field "score"/);
   assert.equal(derived.at, "number(0)");
@@ -171,17 +171,17 @@ export default definePackage({ remoteReconciliation: "always", classes: [other, 
   const mixed = await build(`${player}player.on("hit", player.state.local.health.subtract(1))
     .precondition(player.state.local.health.atLeast(1), player.state.local.health.subtract(1));
 player.on("heal", player.state.local.health.add(1));
-export default definePackage({ remoteReconciliation: "always", classes: [player] });\n`);
+export default definePackage({ corrections: "liveCorrections", classes: [player] });\n`);
   assert.deepEqual(errors(mixed.found).map(item => [item.at, item.text]), [[
     'player.on("heal", player.state.local.health.add(1))',
-    'Event "heal" without a merge action needs remoteReconciliation: "never" or a game with a partial root: under remoteReconciliation: "always" the root replays whole events, and a refused one needs a merge action.',
+    'Event "heal" without a merge action needs corrections: "pausedCorrectionsOnly" or a game with a partial root: under corrections: "liveCorrections" the root replays whole events, and a refused one needs a merge action.',
   ]]);
 
   // Declared roots print no derivation.
   for (const root of ["partial", "full"]) {
     const declared = await build(`${player}player.on("hit", player.state.local.health.subtract(1))
       .precondition(player.state.local.health.atLeast(1), player.state.local.health.subtract(1));
-export default definePackage({ root: "${root}"${root === "full" ? ', remoteReconciliation: "always"' : ""}, classes: [player] });\n`);
+export default definePackage({ root: "${root}"${root === "full" ? ', corrections: "liveCorrections"' : ""}, classes: [player] });\n`);
     assert.equal(declared.found.filter(item => item.code === 1010).length, 0, root);
   }
 });
@@ -233,20 +233,20 @@ test("atMost and LVar thresholds stay where one writer or growth makes them last
   // atMost: a device's own field, in games with a partial or a full root alike; a game with a full root runs it since step 8.
   const full = await build(`${player}player.on("low", player.state.local.health.add(1))
     .precondition(player.state.local.health.atMost(5), player.state.local.health.add(1));
-export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });\n`);
+export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });\n`);
   assert.deepEqual(errors(full.found).map(item => item.text), []);
   // An LVar threshold in a device event of a game with a full root stays partial-root only.
   const threshold = await build(`const game = defineGame({ state: { global: { alarms: Sum() } } });
 ${player}player.on("alarmed", player.state.local.health.set(1))
   .precondition(game.state.global.alarms.atLeast(3), player.state.local.health.set(1));
-export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });\n`);
+export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });\n`);
   assert.match(errors(threshold.found).map(item => item.text).join("\n"),
-    /A test of a value of the game needs a game with a partial root or remoteReconciliation: "never"; this package declares root: "full" and remoteReconciliation: "always"/);
-  // Nor does one under "always" read a value.
+    /A test of a value of the game needs a game with a partial root or corrections: "pausedCorrectionsOnly"; this package declares root: "full" and corrections: "liveCorrections"/);
+  // Nor does one under "liveCorrections" read a value.
   const read = await build(`const game = defineGame({ state: { global: { alarms: Sum() } } });
 ${player}const seen = player.input("watch", { alarms: observe.global(game.state.global.alarms) });
 player.on(seen, player.state.local.health.set(seen.alarms)).precondition(player.state.local.health.atLeast(0), player.state.local.health.set(0));
-export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });\n`);
+export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });\n`);
   assert.match(errors(read.found).map(item => item.text).join("\n"), /observe.global, which needs the partial-root runtime/);
   // With a partial root a value grows, so only atLeast tests it.
   const upper = await build(`const game = defineGame({ state: { global: { alarms: Sum() } } });

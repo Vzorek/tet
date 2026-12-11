@@ -53,7 +53,7 @@ device is its state as played, and no device publishes. Its merging cases compar
 pack's ticks merged and unmerged: equal after every step of 20 random seeds, replayed
 equal by the root, and measured for records and flash written; a pack out of the root's
 reach for ten minutes sends every record once back. `always_ticks` plays `full-ticks`
-under `"always"` on Bayou histories. `console_views` reads the root's views through the
+under `"liveCorrections"` on Bayou histories. `console_views` reads the root's views through the
 [live-view console queries](../docs/console.md): every device and its
 values, field descriptions, and the packs' `onEnter` and `onLeave` at a charger with the
 charger's full id. See

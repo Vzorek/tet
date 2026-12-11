@@ -189,7 +189,7 @@ bricks::tet::NodeStorage storage(bool is_root) {
 }
 
 /// Where `tet_archive` is mounted: a full root's owner-history archive, one `RootArchiveFile` per history, for games
-/// under remoteReconciliation "always" (docs/devices.md). A second store beside the journal.
+/// under corrections "liveCorrections" (docs/devices.md). A second store beside the journal.
 constexpr const char* archive_path = "/archive";
 
 /// Code arenas a full root may load for the classes it replays: eight, in PSRAM.

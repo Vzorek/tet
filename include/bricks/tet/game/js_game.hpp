@@ -852,7 +852,7 @@ class JsGame final {
     /**
      * Every event of a Bayou history records the session clock at its creation, so an authority can tell whether the
      * run was paused then, in its payload after its inputs and its game time. Called once after loading, for pausable
-     * games under `"always"`.
+     * games under `"liveCorrections"`.
      * @throws std::runtime_error If an event leaves no room for it in its payload.
      */
     void record_creation() {
@@ -3962,7 +3962,7 @@ std::unique_ptr<Game> load_class(const PackageIndex& index, const PackageCode& c
     if (game->class_id() != class_index + 1 || game->owner_scoped() != index.classes[class_index].owner_scoped)
         throw std::runtime_error("class code does not match package catalog");
 
-    // In a game with a full root under "always" the root class runs the partial-root runtime on the root
+    // In a game with a full root under "liveCorrections" the root class runs the partial-root runtime on the root
     // (`partial::RootPlay`), and a guest class on its host (`Host`): only they may.
     const auto& entry = index.classes[class_index];
     const auto partial_class = index.execution == PackageIndex::Execution::BayouJs && (entry.root || entry.guest) &&

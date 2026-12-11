@@ -253,11 +253,11 @@ a _full root_ sends corrections. The _designer_ chooses between two kinds of gam
 
 - **Paused corrections only**: the _organizer_ makes every correction, and it is sent and
   applied only while the _run_ is paused ([full root](docs/full-root.md#corrections)). The
-  default: `"never"` in the code.
+  default: `corrections: "pausedCorrectionsOnly"` in the code.
 - **Live corrections**: the _root_ itself also makes them, at any time: it takes back an
-  event that turns out not to have been possible. `"always"` in the code.
+  event that turns out not to have been possible. `corrections: "liveCorrections"` in the code.
 
-_Avoid_: reconciliation; "always" and "never" in prose
+_Avoid_: reconciliation, remote reconciliation, "always", "never"
 
 **Game invariant**:
 A named condition on _device state_ the _designer_ declares, checked by the _root_; a

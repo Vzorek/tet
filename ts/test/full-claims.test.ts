@@ -24,7 +24,7 @@ test("full-claims builds its root class for the partial-root runtime and its pla
     assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-game-generic.js", "adapter-player-generic.js",
       "class-1.js", "class-2.js", "package.bin"]);
 
-    // Header: 'G', name, revision, not pausable with remoteReconciliation "always" (bits 1–2), full root, ABI 1.
+    // Header: 'G', name, revision, not pausable with corrections "liveCorrections" (bits 1–2), full root, ABI 1.
     const bytes = Buffer.from(await readFile(join(dir, "package.bin")));
     const name = "full-claims";
     const header = 1 + 2 + name.length + 4;
@@ -107,7 +107,7 @@ const ping = game.timelineEvent("ping", { n: event.u32(0, 9) });
 const player = deviceClass({ name: "player", state: { local: { score: number({ min: 0, max: 9 }, 0) } } });
 player.on("press", player.state.local.score.add(1)).precondition(player.state.local.score.atMost(8), player.state.local.score.add(1));
 ${line}
-export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });
+export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });
 `);
       await writeFile(join(dir, "tsconfig.json"), tsconfig);
       const result = await buildGame(join(dir, "tsconfig.json"), join(dir, "out"));

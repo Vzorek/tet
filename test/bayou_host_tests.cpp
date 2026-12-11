@@ -188,7 +188,7 @@ class Field {
           _root_type(root_type) {
         tet::test::Node::RootServices services;
 
-        // Under "always" the root plays the office and replays the boxes' histories, kept in `archive`.
+        // Under "liveCorrections" the root plays the office and replays the boxes' histories, kept in `archive`.
         if (!archive.empty())
             services = bayou::file_root_services(archive, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
                                                            .total_arena_bytes = 2 * bayou::SessionGame::arena_bytes});
@@ -1383,19 +1383,19 @@ void cut_between_host_records(Field& field) {
     require(cut_short);
 }
 
-/// Where the box's fields are in its state under "always", in name order: u8s docked and seen, then u32s, then its
+/// Where the box's fields are in its state under "liveCorrections", in name order: u8s docked and seen, then u32s, then its
 /// containers, a ring and a stack of four 5-bit numbers.
 struct AlwaysBox {
     static constexpr std::uint16_t docked = 0, seen = 1, served = 2, undocked = 6;
     static constexpr std::uint8_t docks = 10, leaves = 13, timeline = 16;
 };
 
-/// Where the truck's fields are on a card under "always", in name order.
+/// Where the truck's fields are on a card under "liveCorrections", in name order.
 struct AlwaysTruck {
     static constexpr std::uint16_t cargo = 0, delivered = 1, watched = 13;
 };
 
-/// Host `mac`'s own history's view under "always", or, with `root`, the root's view of it.
+/// Host `mac`'s own history's view under "liveCorrections", or, with `root`, the root's view of it.
 const bayou::SessionGame::State& view(Field& field, std::uint64_t mac, bool root = false) {
     if (!root)
         return (mac == a_mac ? field.a() : field.b()).full()->own()->view();
@@ -1405,12 +1405,12 @@ const bayou::SessionGame::State& view(Field& field, std::uint64_t mac, bool root
     return field.root().full()->owner(static_cast<std::uint32_t>(found - members.begin() + 2))->view();
 }
 
-/// Field `offset` of host `mac`'s state under "always", as `view` reads it.
+/// Field `offset` of host `mac`'s state under "liveCorrections", as `view` reads it.
 std::uint32_t box(Field& field, std::uint64_t mac, std::uint16_t offset, bool root = false) {
     return at(view(field, mac, root), offset, offset < AlwaysBox::served ? 1 : 4);
 }
 
-/// The elements of the box's container at `offset` in host `mac`'s state under "always", as `view` reads it.
+/// The elements of the box's container at `offset` in host `mac`'s state under "liveCorrections", as `view` reads it.
 std::vector<std::uint64_t> list(Field& field, std::uint64_t mac, std::uint8_t offset, bool root = false) {
     const bayou::ContainerLayout layout{.capacity = 4, .bits = 5, .offset = offset, .max = 20};
     const auto& state = view(field, mac, root);
@@ -1422,7 +1422,7 @@ std::vector<std::uint64_t> list(Field& field, std::uint64_t mac, std::uint8_t of
 }
 
 /**
- * Under "always" the card moves
+ * Under "liveCorrections" the card moves
  * A, B, A, A with its state; each box's `onEnter` and `onLeave` are events of its own history, which the root commits:
  * its view of the box matches the box's. The truck's `inspect` reads the box's `seen` as its `onEnter` left it. A dock
  * the box refuses, past two, is not made, as a refused event of its history, and the visit still commits. The root

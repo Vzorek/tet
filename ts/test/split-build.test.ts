@@ -71,9 +71,9 @@ test("the default mode builds ABI 2 classes with global fields and a global read
     export default definePackage({ root: "full", classes: [player] });`);
   assert.match(merged.errors, /GAME1003: The merge of event "bust" would never run: only tests of values of the game are checked again later/);
 
-  // Under "always" the classes stay Bayou's.
+  // Under "liveCorrections" the classes stay Bayou's.
   const always = await build(`player.on("bust", player.state.local.ecto.add(1)).precondition(player.state.local.ecto.atMost(9), player.state.local.ecto.add(1));
-    export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });`, 1, "");
+    export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });`, 1, "");
   assert.equal(always.errors, "");
   assert.deepEqual(header(always.bytes!), { root: 1, abi: 1 });
 });
@@ -96,8 +96,8 @@ test("transactions build in the default mode and stay refused under always", asy
   const global = await build(source("").replace("ghost.state.local.soul, 1)", "ghost.state.local.soul, 1).request(player.state.global.score.add(1))"));
   assert.match(global.errors, /A transaction's rules write local fields only/);
 
-  const always = await build(source(`, remoteReconciliation: "always"`));
-  assert.match(always.errors, /GAME1016: Transaction "player.give" needs remoteReconciliation: "never"/);
+  const always = await build(source(`, corrections: "liveCorrections"`));
+  assert.match(always.errors, /GAME1016: Transaction "player.give" needs corrections: "pausedCorrectionsOnly"/);
 });
 
 test("every journal record fits one uplink event, 1,427 bytes (GAME1013)", () => {

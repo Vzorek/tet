@@ -1,6 +1,6 @@
 import { definePackage, deviceClass, physical, all, seconds, device, number, Flag, defineGame } from "../authoring.js";
 
-// Ticks under remoteReconciliation "always" (docs/state.md): each firing
+// Ticks under corrections "liveCorrections" (docs/state.md): each firing
 // is its own operation, and one the root refuses at commit does nothing. While its trigger is held a pack fires a shot a
 // second for five charges; the base's organizer may empty a pack's charge from the root. A pack also docks at a charger
 // that comes near and undocks when it goes, noting each one's device id: the encounter events of a
@@ -31,7 +31,7 @@ const dock = charger.near.where(charger.state.neighborhood.open.atLeast(1));
 pack.onEnter(dock, (self, station) => self.state.local.station.set(station.id));
 pack.onLeave(dock, (self, station) => self.state.local.left.set(station.id));
 
-export default definePackage({ classes: [charger, pack], root: "full", remoteReconciliation: "always",
+export default definePackage({ classes: [charger, pack], root: "full", corrections: "liveCorrections",
   adapters: {
     game: { generic: "./game-generic.ts" },
     charger: { generic: "./charger-generic.ts" },

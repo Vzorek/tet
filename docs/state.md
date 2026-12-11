@@ -53,7 +53,7 @@ Devices do not always hear each other, so two may act on different knowledge. Wh
 | Ordered | values of the game, with a full root | the device, then the root | by the root or the organizer |
 | Asked | the game's `local` state | the root, before it happens | never |
 
-- **Final at once**: the device tests the [condition](#conditions) with what it knows, and acts. With `remoteReconciliation: "always"`, this state is *ordered* too.
+- **Final at once**: the device tests the [condition](#conditions) with what it knows, and acts. With `corrections: "liveCorrections"`, this state is *ordered* too.
 - **Merged**: the order does not matter, so there is nothing to disagree about.
 - **Ordered**: the device acts at once. The root puts all changes in order and tests the conditions again. What fails there is a [conflict](#conflicts).
 - **Asked**: the device sends a [request](rules.md#the-game) and waits. The root takes requests as they arrive. With a partial root.
@@ -68,8 +68,8 @@ In `definePackage`:
 
 - **`root: "partial"`**: the root decides only what it is asked. Has requests.
 - **`root: "full"`**: the root follows every device. Has global state of classes, and all values of the game. Without `root`, the build chooses by what the game uses.
-- **`remoteReconciliation: "never"`**: a device's own state is final at once. The default.
-- **`remoteReconciliation: "always"`**: the root orders that too, and may undo whole events. Each `on` of a device then needs a [merge](#merge), which may change its own state. With a full root; without transactions.
+- **`corrections: "pausedCorrectionsOnly"`**: a device's own state is final at once. The default.
+- **`corrections: "liveCorrections"`**: the root orders that too, and may undo whole events. Each `on` of a device then needs a [merge](#merge), which may change its own state. With a full root; without transactions.
 
 On one rule: the [merge](#merge) and [who applies it](#application).
 
@@ -89,7 +89,7 @@ In the group `global` of `defineGame`. Any device changes them. Test and change 
 | `indexed(<fields>, { count })` | the fields `count` times | see [entries](#entries) | any |
 
 - **With a full root**: the root keeps them in order. A device that changes one shows the result at once. One that cannot hear the root shows the last result plus the changes it has heard of since. They are numbers, from 0 to 2147483647.
-- **With a partial root**: they only grow, and devices learn of a change as it spreads. So it is with `remoteReconciliation: "always"`.
+- **With a partial root**: they only grow, and devices learn of a change as it spreads. So it is with `corrections: "liveCorrections"`.
 
 ### Entries
 

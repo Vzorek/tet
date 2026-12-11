@@ -6,5 +6,5 @@ and a device adapter that bundles a helper module. `bayou_js_tests` (`scoped_set
 loads its build and checks that each device resolves its own row, the game's
 values and its seeded draw.
 
-It keeps `remoteReconciliation: "always"` because `bayou_js_tests` runs it on Bayou
+It keeps `corrections: "liveCorrections"` because `bayou_js_tests` runs it on Bayou
 histories. See [full root](../../../docs/full-root.md#always).

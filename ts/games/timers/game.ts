@@ -20,10 +20,10 @@ const score = player.state.global.score.add(points.amount);
 player.on(points, score).precondition(all(elapsed(minutes(1)), player.state.global.opened.atLeast(1)), []);
 
 export default definePackage({
-  // remoteReconciliation "always": the root replays each event whole in its Bayou history, whose recorded game times
+  // corrections "liveCorrections": the root replays each event whole in its Bayou history, whose recorded game times
   // these timers test (bayou_js_tests, bayou_node_tests); a refused event runs its (empty) merge action.
   root: "full",
-  remoteReconciliation: "always",
+  corrections: "liveCorrections",
   classes: [player],
   adapters: { player: { generic: "./player-generic.ts", "s3-root": "./player-s3-root.ts" } },
 });

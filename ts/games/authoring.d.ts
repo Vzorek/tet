@@ -415,8 +415,8 @@ export interface ReadableU32Field extends ReadableField<number> {
 /**
  * A number field's writes. Played by `LocalPlay` and on the root (a partial root, the default mode of a full root, and
  * the game), a result past the declared bounds clamps to them, local and global fields alike:
- * only a guard stops an event. Under remoteReconciliation
- * `"always"` a device class's result past them fails the action.
+ * only a guard stops an event. Under corrections
+ * `"liveCorrections"` a device class's result past them fails the action.
  */
 export interface U32Field<S extends FieldScope = FieldScope> extends ReadableU32Field, Scoped<S> {
   set(value: U32Operand): Action;
@@ -872,22 +872,22 @@ export declare function deviceClass<const S extends StateGroups = Record<never, 
 export type RootRequirement = "partial" | "full";
 /**
  * What becomes of events a device created while the run was paused, before it heard of the pause. Only for a pausable
- * game, which must say so: `discard`. Under remoteReconciliation `"always"` the commitment authority skips them, judged
+ * game, which must say so: `discard`. Under corrections `"liveCorrections"` the commitment authority skips them, judged
  * by the root's timeline; in the default mode and under a partial root it changes nothing, since a device ignores
  * inputs once it hears of the pause and keeps what it made before (docs/full-root.md).
  */
 export type PausedEvents = "discard";
 /**
  * Whether the root may reconcile local and neighborhood state in a game with a full root
- * (docs/state.md). `"never"`, the default: every field has one writer,
+ * (docs/state.md). `"pausedCorrectionsOnly"`, the default: every field has one writer,
  * its own device, and an event applies once, on the device. Only its tests of values of the game are judged again by the root,
  * and a merge changes values of the game only (docs/state.md). The root reaches devices only through timeline events, shared
  * values and the organizer's corrections.
- * `"always"`: the root
+ * `"liveCorrections"`: the root
  * replays whole events in commit order, local writes included; a tick, onEnter or onLeave takes no merge action, and
- * a refused one does nothing. A game with a partial root has only `"never"`.
+ * a refused one does nothing. A game with a partial root has only `"pausedCorrectionsOnly"`.
  */
-export type RemoteReconciliation = "never" | "always";
+export type Corrections = "pausedCorrectionsOnly" | "liveCorrections";
 /**
  * Device adapter entry files by class name, then device type, relative to this file:
  * `{ player: { "esp32-badge": "./badge.ts" } }`. One package holds every pair.
@@ -938,7 +938,7 @@ export interface DeviceTypeBudget {
 }
 // Game invariants (docs/rules.md): checked by a full root in the default mode
 // over every device's state, as warnings to the organizer; never refusing anything. Under a partial root, or under
-// remoteReconciliation "always", the build warns (GAME1017) and leaves them out.
+// corrections "liveCorrections", the build warns (GAME1017) and leaves them out.
 declare const invariantCheckBrand: unique symbol;
 declare const gameInvariantBrand: unique symbol;
 /**
@@ -1001,7 +1001,7 @@ export declare function definePackage<const C extends readonly unknown[]>(defini
   readonly root?: RootRequirement;
   readonly allowPause?: boolean;
   readonly pausedEvents?: PausedEvents;
-  readonly remoteReconciliation?: RemoteReconciliation;
+  readonly corrections?: Corrections;
   readonly classes: C;
   readonly adapters?: AdapterPaths;
   readonly neighborhood?: NeighborhoodOptions;
@@ -1012,7 +1012,7 @@ export declare function definePackage<const C extends readonly unknown[]>(defini
   readonly invariants?: readonly GameInvariant[];
 }): {
   readonly root?: RootRequirement; readonly allowPause?: boolean; readonly pausedEvents?: PausedEvents;
-  readonly remoteReconciliation?: RemoteReconciliation;
+  readonly corrections?: Corrections;
   readonly classes: C; readonly adapters?: AdapterPaths; readonly neighborhood?: NeighborhoodOptions;
   readonly deviceTypes?: Readonly<Record<string, DeviceTypeBudget>>; readonly expectedHours?: number;
   readonly invariants?: readonly GameInvariant[];
@@ -1224,7 +1224,7 @@ interface Rules<S extends AnyGroups, I extends ParamMap, P extends CodecMap> {
    * - `"fire"`: an event its device adapter makes (`game.events.fire()`). With values, declare an input first.
    *   The game's are the organizer's inputs: they run on the root against its own state and may send one timeline
    *   event. An action that branches with `guards` or `match` makes
-   *   each arm an event of its own: the event runs the first arm that holds (under a full root's "always", the first its
+   *   each arm an event of its own: the event runs the first arm that holds (under a full root's "liveCorrections", the first its
    *   history accepts), and is refused if none does.
    * - an input, `cls.input("award", { team: event.u32(0, 1) })`: such an event with values, read as `award.team`.
    * - a timeline event: the class's reaction, one per timeline event. It tests only this class's fields and the data
@@ -1315,7 +1315,7 @@ export interface DeviceClass<S extends StateGroups, I extends ParamMap = Record<
    *
    * The class whose onEnter, onLeave or tick binds a class owns the pair; the other may not bind it back in them, but
    * may start a transaction from its own events. Of two devices of one class only the lower id runs it. Under
-   * remoteReconciliation "always" it takes no merge action: as a tick's firing, a refused encounter does nothing.
+   * corrections "liveCorrections" it takes no merge action: as a tick's firing, a refused encounter does nothing.
    *
    * On a guest class it binds the host, and runs in every visit on the card's state, before the device adapter's
    * event: the card decides what the visit does, reading its own fields and its host's

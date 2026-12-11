@@ -6,7 +6,7 @@
 // record to the root, which replays it into its actual view of the device: the neighbor values travel on the
 // advertisement and each record holds what it read, so the root never asks a neighbor table. Merged tick runs replay
 // as their firings; a pack out of the root's reach plays on and syncs everything once back. Ticks under
-// remoteReconciliation "always" (full-ticks) still play on Bayou histories, and its encounter events name a charger's
+// corrections "liveCorrections" (full-ticks) still play on Bayou histories, and its encounter events name a charger's
 // whole id. The root's console views and encounter log, also across a root restart.
 #include "bricks/tet/bayou/root_services.hpp"
 #include "bricks/tet/console_views.hpp"
@@ -87,7 +87,7 @@ struct Resident {
         router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
         tet::test::Node::RootServices services;
 
-        // Under "always" the root plays the base and replays the chargers' and packs' histories: three engines.
+        // Under "liveCorrections" the root plays the base and replays the chargers' and packs' histories: three engines.
         if (index == Root)
             services =
                 bayou::file_root_services(archive, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
@@ -231,7 +231,7 @@ struct Field {
         return std::stoull(text.substr(at + word.size() + 1));
     }
 
-    /// Under "always": owner `i`'s history on `holder`.
+    /// Under "liveCorrections": owner `i`'s history on `holder`.
     const bayou::SessionReplica& history(std::size_t holder, std::size_t i) {
         const auto* replica = node(holder).owner(owner(i));
         require(replica != nullptr, "the history is held");
@@ -270,7 +270,7 @@ struct Field {
                views(i).view->actual() == run(i).local()->state();
     }
 
-    /// Under "always": the root committed every operation of a pack's history, and the pack holds the committed state.
+    /// Under "liveCorrections": the root committed every operation of a pack's history, and the pack holds the committed state.
     bool committed(std::size_t i) {
         const auto& root = history(Root, i);
         const auto& progress = root.progress();
@@ -407,7 +407,7 @@ void open(Field& field, bool merging) {
         field.set(i, "battery", 80);
     }
 
-    // A test knob: whether the pack's ticks merge (docs/storage.md); under "always"
+    // A test knob: whether the pack's ticks merge (docs/storage.md); under "liveCorrections"
     // they never do.
     if (!field.node(Pat).full())
         const_cast<tet::test::Node::PartialRun&>(field.run(Pat)).local()->merging = merging;
@@ -756,13 +756,13 @@ void encounter_log() {
 }
 
 /**
- * Ticks under remoteReconciliation "always" (full-ticks; docs/full-root.md):
+ * Ticks under corrections "liveCorrections" (full-ticks; docs/full-root.md):
  * each firing is its own operation, replayed by the root in commit order. Pat fires out of the root's reach while the
  * root empties its charge in Pat's history: the firings after the empty are refused at commit and do nothing, and Pat
  * adopts the committed state.
  */
 void always_ticks(const std::vector<std::uint8_t>& ticks) {
-    archive = archive_root / "always";
+    archive = archive_root / "liveCorrections";
     Field field(ticks, {"game", "pack", "pack", "pack", "pack"});
     open(field, true);
     field.set(Pat, "button", 1);
@@ -788,7 +788,7 @@ void always_ticks(const std::vector<std::uint8_t>& ticks) {
 }
 
 /**
- * The encounter events of a game that runs as a `FullRun` (full-ticks, under remoteReconciliation "always"): Pat docks
+ * The encounter events of a game that runs as a `FullRun` (full-ticks, under corrections "liveCorrections"): Pat docks
  * at charger A and leaves it, and both events record A's whole 6-byte id, which the root commits. `Interactions::meet`
  * once kept the leaving neighbors in 32-bit words, so the leave recorded 1 for 020000000001.
  */

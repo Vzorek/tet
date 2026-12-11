@@ -67,7 +67,7 @@ function fullClass(fields: number, events: number, targets = 32): string {
     const debit = owner.state.local.stock0.subtract(1);
     const debt = owner.state.local.stock0.subtractClamped(1);
     ${registrations.join("\n")}
-    export default definePackage({ root: "full", remoteReconciliation: "always", classes: [owner] });
+    export default definePackage({ root: "full", corrections: "liveCorrections", classes: [owner] });
   `;
 }
 
@@ -83,7 +83,7 @@ const captureScenario = (members: string, actions = "owner.state.local.stock.add
   const captured = owner.input("spend", { ${members} });
   const action = sequence(${actions});
   owner.on(captured, action).precondition(owner.state.local.stock.atLeast(1), action);
-  export default definePackage({ root: "full", remoteReconciliation: "always", classes: [owner] });
+  export default definePackage({ root: "full", corrections: "liveCorrections", classes: [owner] });
 `;
 
 test("accepts 24 recorded values, 32 capture names, 64 elements, and 64 updates together", async () => {
@@ -129,7 +129,7 @@ const errors = [
       const owner = deviceClass({ name: "owner", state: { local: { stock: number(1) } } });
       const action = owner.state.local.stock.add(1);
       owner.on("spend", action).precondition(game.state.local.storm.atLeast(5), action);
-      export default definePackage({ root: "full", remoteReconciliation: "always", classes: [owner] });
+      export default definePackage({ root: "full", corrections: "liveCorrections", classes: [owner] });
     `,
     expected: /error GAME1011: A class reads another class.s fields only through its neighbors/,
   },
@@ -142,7 +142,7 @@ const errors = [
       });
       const action = owner.state.local.ore.subtract(1);
       owner.on("spend", action).precondition(owner.state.local.ore.atLeast(1) && owner.state.local.energy.atLeast(1), action);
-      export default definePackage({ root: "full", remoteReconciliation: "always", classes: [owner] });
+      export default definePackage({ root: "full", corrections: "liveCorrections", classes: [owner] });
     `,
     expected: /support only static expressions/,
   },
@@ -153,9 +153,9 @@ const errors = [
       });
       const owner = deviceClass({ name: "owner", state: { local: { stock: number(1) } } });
       owner.on("deliver", sequence(game.state.global.shipments.add(1), game.state.global.railOpen.raise()));
-      export default definePackage({ root: "full", remoteReconciliation: "always", classes: [owner] });
+      export default definePackage({ root: "full", corrections: "liveCorrections", classes: [owner] });
     `,
-    expected: /without a merge action needs remoteReconciliation: "never" or a game with a partial root/,
+    expected: /without a merge action needs corrections: "pausedCorrectionsOnly" or a game with a partial root/,
   },
 ];
 

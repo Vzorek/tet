@@ -8,7 +8,7 @@ One command per line, its words separated by spaces. A line ends with a newline;
 
 Numbers are hexadecimal without `0x`, in commands and in `TET OK` answers. An entry says where they are decimal. A `<mac>` is a device's id, 12 digits.
 
-A command marked *root* works only on the root, with a session loaded (not for `create` and `load`). One marked *full root* also needs a full root: an `s3-root` set as root, playing a game without `remoteReconciliation: "always"`.
+A command marked *root* works only on the root, with a session loaded (not for `create` and `load`). One marked *full root* also needs a full root: an `s3-root` set as root, playing a game without `corrections: "liveCorrections"`.
 
 ## Answers
 

@@ -411,4 +411,4 @@ station.on("fileCertification", game.state.global.sheltersCertified.add(1));
 
 player.on("openEvacuation", game.state.global.evacuationOpen.raise());
 
-export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player, station] });
+export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player, station] });

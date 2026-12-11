@@ -6,7 +6,7 @@ import {
 // The charging and partial-packs neighborhood interactions under a full root (docs/full-root.md
 // kinds-of-root): the same neighbor table, bindings, stale reads, entering and leaving, ticks and physical state as
 // under a partial root. Neighborhood values travel on the advertisement; each event a device makes is an operation of
-// its own history, with what it read recorded in it. remoteReconciliation is "never": nothing but the device's own
+// its own history, with what it read recorded in it. corrections is "pausedCorrectionsOnly": nothing but the device's own
 // events writes its state, so its local and neighborhood parts are final.
 //
 // A charger advertises whether it is open and how much charge a draw gives. A pack docks when an open charger comes

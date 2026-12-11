@@ -30,7 +30,7 @@ game.on("storm", storm).precondition(game.state.local.storm.atLeast(0));
 export default definePackage({
   root: "full",
   // bayou_js_tests runs it on Bayou histories (docs/full-root.md).
-  remoteReconciliation: "always",
+  corrections: "liveCorrections",
   classes: [player],
   // Device type "generic"; the device adapter and its helper module bundle into one script.
   adapters: { player: { generic: "./player-generic.ts" } },

@@ -26,7 +26,7 @@ Every device runs the same code and holds its own state. It waits for another on
 There are two kinds of `Run`:
 
 - **`PartialRun`**: all games but those below. A device's own state is final.
-- **`FullRun`**: games with `remoteReconciliation: "always"`, where the root orders all events and may undo some. See [full root](full-root.md#always).
+- **`FullRun`**: games with `corrections: "liveCorrections"`, where the root orders all events and may undo some. See [full root](full-root.md#always).
 
 `PartialRun` has two halves: `LocalPlay` plays the device's class, and on the root `RootPlay` plays the root's. Rules run as JavaScript, in mQuickJS (`game/js_game.hpp`); numbers, checks of ranges, storage and radio are C++.
 
@@ -41,7 +41,7 @@ There are two kinds of `Run`:
 7. With a full root, the event goes to the root, again and again until the root says it has it. It may take hours, if the device is far away; another device may carry it.
 8. The root writes it to its own journal and replays it on its copy of the device. The admin page shows that copy.
 
-With a partial root, only requests go to the root. It writes them down and runs its own rules for them; it has no copies of devices. With `"always"` it goes [another way](full-root.md#always).
+With a partial root, only requests go to the root. It writes them down and runs its own rules for them; it has no copies of devices. With `"liveCorrections"` it goes [another way](full-root.md#always).
 
 ## Who is who
 

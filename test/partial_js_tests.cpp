@@ -367,7 +367,7 @@ void package_bytes(bricks::tet::Library& library, std::vector<std::uint8_t> byte
 
     auto bayou_abi = bytes;
     bayou_abi[abi] = 1;
-    require(throws([&] { bricks::tet::decode_package_index(bayou_abi); })); // Bayou reconciles "always".
+    require(throws([&] { bricks::tet::decode_package_index(bayou_abi); })); // Bayou reconciles "liveCorrections".
     bayou_abi[pause] = 4;
     const auto mismatched = store(library, bayou_abi);
     require(mismatched.index.execution == PackageIndex::Execution::BayouJs);
@@ -538,7 +538,7 @@ void branched_rules() {
 }
 
 /**
- * Under "always" (ABI 1) a merge's arms are tested within it: one that reads a container past its size does not hold and
+ * Under "liveCorrections" (ABI 1) a merge's arms are tested within it: one that reads a container past its size does not hold and
  * the next runs, but an action that reads past it fails (full_root_schwi_tests has a reaction's arms).
  */
 void arms_past_a_container() {

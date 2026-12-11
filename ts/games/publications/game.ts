@@ -19,7 +19,7 @@ export const player = deviceClass({
   },
 });
 
-// Publications of Bayou histories, which only remoteReconciliation "always" keeps: each guarded event's merge action
+// Publications of Bayou histories, which only corrections "liveCorrections" keeps: each guarded event's merge action
 // equals its action.
 const ping = player.state.neighborhood.beacon.add(1);
 player.on("ping", ping).precondition(player.state.neighborhood.beacon.atLeast(0), ping);
@@ -33,4 +33,4 @@ player.on("echo", score)
 player.on("alarm", game.state.global.alarms.add(1));
 player.on("siren", game.state.global.siren.raise());
 
-export default definePackage({ classes: [player], remoteReconciliation: "always", adapters: { player: { generic: "./player-generic.ts" } } });
+export default definePackage({ classes: [player], corrections: "liveCorrections", adapters: { player: { generic: "./player-generic.ts" } } });

@@ -260,7 +260,7 @@ game.on("end", sequence(game.state.local.open.set(0), done.send({}))).preconditi
 const p = deviceClass({ name: "p", state: { local: { hp: number({ min: 0, max: 9 }, 9), x: number({ min: 0, max: 9 }, 0) } } });
 p.on("hit", p.state.local.x.set(1)).precondition(p.state.local.hp.atLeast(1), p.state.local.x.set(1));
 ${reaction}
-export default definePackage({ root: "full", remoteReconciliation: "always", classes: [p] });
+export default definePackage({ root: "full", corrections: "liveCorrections", classes: [p] });
 `;
   const quiet = await build(source("p.on(done, p.state.local.x.set(2));"));
   assert.equal(quiet.byName.get("p.hit")!.preconditionStability.status, "proven");

@@ -150,7 +150,7 @@ const randomClass = (captures: string, value = "rolls.damage", extra = "") => `
   ${extra}
   const hit = sequence(player.state.local.health.subtractClamped(${value}), player.state.local.gold.add(rolls.loot.at(0)));
   player.on("hit", hit).precondition(player.state.local.health.atLeast(1), hit);
-  export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });
+  export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });
 `;
 const randomMap = '{ damage: random.u32(5, 20), loot: random.list(3, random.u32(1, 10)) }';
 
@@ -199,16 +199,16 @@ test("device class rejects forged stable actions and dynamic registrations", asy
     for (const source of [
       `const p = deviceClass({ name: "p", state: { local: {health: number(100)} } });
        p.on("bad", p.state.local.health.subtract(1) as import(${JSON.stringify(authoring)}).StableAction);
-       export default definePackage({ root: "full", remoteReconciliation: "always", classes: [p] });`,
+       export default definePackage({ root: "full", corrections: "liveCorrections", classes: [p] });`,
       `const p = deviceClass({ name: "p", state: { global: {flag: Flag()} } });
-       p.on("bad", p.state.global.flag.raise()); p.on("bad", p.state.global.flag.raise()); export default definePackage({ root: "full", remoteReconciliation: "always", classes: [p] });`,
+       p.on("bad", p.state.global.flag.raise()); p.on("bad", p.state.global.flag.raise()); export default definePackage({ root: "full", corrections: "liveCorrections", classes: [p] });`,
     ]) {
       const output = await build(source);
       assert.equal(output.result.files.length, 0, diagnostics(output.result));
       assert.deepEqual(await readdir(output.generated), []);
     }
     const stable = await build(`const p = deviceClass({ name: "p", state: { global: {visits: Sum()} } });
-      p.on("visit", p.state.global.visits.add(1)); export default definePackage({ root: "full", remoteReconciliation: "always", classes: [p] });`);
+      p.on("visit", p.state.global.visits.add(1)); export default definePackage({ root: "full", corrections: "liveCorrections", classes: [p] });`);
     assert.equal(stable.result.files.length, 3, diagnostics(stable.result));
   });
 });

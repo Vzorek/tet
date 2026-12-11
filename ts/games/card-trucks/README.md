@@ -11,7 +11,7 @@ Wares change hands within a visit, each trade whole: a truck's "buy" takes a war
 box, and a box takes up to two wares from each truck that docks with any (`moveUpTo`, fitted
 to what the truck has).
 
-`card-trucks` runs under a full root in the default mode (`remoteReconciliation: "never"`):
+`card-trucks` runs under a full root in the default mode (`corrections: "pausedCorrectionsOnly"`):
 each box sends the root a `V` record per visit, and the root keeps every card's views.
 [`card-trucks-partial`](../card-trucks-partial/game.ts) is the same game under a partial
 root, where an unload sends the office a `delivered` request through the box's outbox, and

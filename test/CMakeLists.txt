@@ -265,7 +265,7 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/games/flag-race/game-generic.ts ../ts/games/flag-race/player-console.ts
             ../ts/games/flag-race/game-console.ts
         VERBATIM)
-    # A full root whose local effects are final (remoteReconciliation "never"), and the same game pausable.
+    # A full root whose local effects are final (corrections "pausedCorrectionsOnly"), and the same game pausable.
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/lights-score/package.bin ${BAYOU_JS_DIR}/lights-score-paused/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/lights-score/tsconfig.json
@@ -579,7 +579,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     set_tests_properties(shared_schwi_tests PROPERTIES TIMEOUT 600)
 
     # Neighbor bindings, entering and leaving, ticks and physical state under a full root (full-charging); ticks under
-    # remoteReconciliation "always" (full-ticks).
+    # corrections "liveCorrections" (full-ticks).
     add_executable(full_neighbor_schwi_tests full_neighbor_schwi_tests.cpp)
     add_dependencies(full_neighbor_schwi_tests bayou_js_packages)
     target_include_directories(full_neighbor_schwi_tests PRIVATE

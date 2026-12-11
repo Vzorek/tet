@@ -48,8 +48,8 @@ export interface RuntimePackage {
   revision: number;
   /** Whether the root may pause a run; a pausable game discards events made during a pause. */
   allowPause?: boolean;
-  /** Whether the full root may reconcile local state; absent means "never" (docs/rules.md). */
-  remoteReconciliation?: "never" | "always";
+  /** Whether the full root may reconcile local state; absent means "pausedCorrectionsOnly" (docs/rules.md). */
+  corrections?: "pausedCorrectionsOnly" | "liveCorrections";
   requiredRoot: "partial" | "full";
   /** How many hours a run is expected to last, 1 to 255; absent means 8 (definePackage's `expectedHours`). */
   expectedHours?: number;
@@ -164,7 +164,7 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
   out.string(game.name, 2, "name"); out.integer(game.revision, 4, "revision");
   // b0 0: the root refuses to pause. 1: pausable, and the commitment authority skips events made during a pause.
   // b1–b2: remote reconciliation, 0 never, 2 always.
-  const reconciliation = { never: 0, always: 2 }[game.remoteReconciliation ?? "never"];
+  const reconciliation = { pausedCorrectionsOnly: 0, liveCorrections: 2 }[game.corrections ?? "pausedCorrectionsOnly"];
   out.integer((game.allowPause ? 1 : 0) | reconciliation << 1, 1, "pause");
   out.integer(game.requiredRoot === "full" ? 1 : 0, 1, "root");
   // 1: runtime Bayou JS, never the legacy monotonic modification protocol. 2: the partial-root runtime's exports, which

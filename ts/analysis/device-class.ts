@@ -8,7 +8,7 @@ import {
   InvalidDefinition, applications, callbackPartNames, containerActions, ruleArms, type CallbackEffect, type CallbackPart, type Action, type AdapterDeclaration, type Application, type Callback, type Capture, type Container, type DeviceTypeBudget, type EnvironmentInitializer, type FieldScope,
   type Initializer, type GameModel, type NeighborCondition, type NeighborhoodDeclaration, type ObservationKind, type Operand,
   type Operation, type PackageMetadata, type PhysicalField, type Predicate, type TransactionRole,
-  type RemoteReconciliation, type RuleArm, type RootTimelineEvent, type SetupKey, type SetupSource, type SharedValue, type NamesList, type Nested, sharedKinds, sharedOperations, type Target,
+  type Corrections, type RuleArm, type RootTimelineEvent, type SetupKey, type SetupSource, type SharedValue, type NamesList, type Nested, sharedKinds, sharedOperations, type Target,
 } from "./game-model.js";
 import { deviceLimits } from "./device-limits.js";
 import { interfaceNames } from "./device-types.js";
@@ -83,7 +83,7 @@ export const scopeRuleCode = 1011;
 export const frameSizeCode = 1013;
 
 /**
- * Error: a construct its game's `remoteReconciliation` does not allow, such as a merge action writing a local field
+ * Error: a construct its game's `corrections` does not allow, such as a merge action writing a local field
  * while local effects are final (docs/state.md).
  */
 export const reconciliationCode = 1016;
@@ -102,12 +102,12 @@ export const setupKeyCode = 1023;
 export const wrapCallback = "Give a JS callback, which runs on the devices, in run(): run(({ local }) => { … }).";
 /** The kinds of the game's values that only a full root keeps. */
 const fullKinds = ["Bounded", "Min", "Latest"];
-const reconciliations: readonly RemoteReconciliation[] = ["never", "always"];
+const reconciliations: readonly Corrections[] = ["pausedCorrectionsOnly", "liveCorrections"];
 
 /** A construct the derivation weighs, with what to call it in a diagnostic. */
 /**
  * `local`: a construct `LocalPlay` runs, so a game with a full root has it too in the default mode, where its devices
- * play in `LocalPlay` (docs/full-root.md); only `"always"` refuses it.
+ * play in `LocalPlay` (docs/full-root.md); only `"liveCorrections"` refuses it.
  */
 type Construct = { node: ts.Node; what: string; why?: string; local?: boolean };
 /** Where a diagnostic points: a value of the definition, a call, or a source node. */
@@ -155,7 +155,7 @@ export function readDeviceClasses(
   let declaredRoot: "partial" | "full" | undefined;
   let allowPause: boolean | undefined;
   let pausedEvents: "discard" | undefined;
-  let reconciliation: RemoteReconciliation | undefined;
+  let reconciliation: Corrections | undefined;
   let reconciliationNode: Expr | undefined;
   let adaptersNode: Expr | undefined;
   let neighborhoodNode: Expr | undefined;
@@ -169,7 +169,7 @@ export function readDeviceClasses(
   if (wrapper) {
     if (wrapper.args.length !== 1) fail(wrapper, "definePackage requires one static object.");
     const options = properties(argOf(wrapper, 0),
-      ["root", "allowPause", "pausedEvents", "remoteReconciliation", "classes", "adapters", "neighborhood", "deviceTypes",
+      ["root", "allowPause", "pausedEvents", "corrections", "classes", "adapters", "neighborhood", "deviceTypes",
         "expectedHours", "invariants"], "package");
     invariantsNode = options.get("invariants");
     neighborhoodNode = options.get("neighborhood");
@@ -186,12 +186,12 @@ export function readDeviceClasses(
     const policy = paused && literalOf(paused);
     if (paused && policy !== "discard") fail(paused, "Package pausedEvents must be discard.");
     pausedEvents = policy as "discard" | undefined;
-    reconciliationNode = options.get("remoteReconciliation");
+    reconciliationNode = options.get("corrections");
     const remote = reconciliationNode && literalOf(reconciliationNode);
-    if (reconciliationNode && !reconciliations.includes(remote as RemoteReconciliation)) {
-      fail(reconciliationNode, 'Package remoteReconciliation must be "never" or "always".');
+    if (reconciliationNode && !reconciliations.includes(remote as Corrections)) {
+      fail(reconciliationNode, 'Package corrections must be "pausedCorrectionsOnly" or "liveCorrections".');
     }
-    reconciliation = remote as RemoteReconciliation | undefined;
+    reconciliation = remote as Corrections | undefined;
     const hoursNode = options.get("expectedHours");
     const hours = hoursNode && literalOf(hoursNode);
     if (hoursNode && !(Number.isInteger(hours) && (hours as number) >= 1 && (hours as number) <= 255)) {
@@ -203,8 +203,8 @@ export function readDeviceClasses(
     if (pausable) fullOnly.push({ node: nodeOf(pausable), what: "allowPause", why });
     if (paused) fullOnly.push({ node: nodeOf(paused), what: "pausedEvents", why });
     // Nothing reconciles in a game with a partial root: it has no global state and no history.
-    if (reconciliationNode && reconciliation !== "never") {
-      fullOnly.push({ node: nodeOf(reconciliationNode), what: `remoteReconciliation: "${reconciliation}"`,
+    if (reconciliationNode && reconciliation !== "pausedCorrectionsOnly") {
+      fullOnly.push({ node: nodeOf(reconciliationNode), what: `corrections: "${reconciliation}"`,
         why: "nothing reconciles in a game with a partial root: it has no global state, so only \"never\" applies" });
     }
   }
@@ -540,8 +540,8 @@ export function readDeviceClasses(
       fail(application, `The application of a merge is ${applications.map(item => `"${item}"`).join(", ")}.`);
     }
     if (application && argOf(call, 1)!.value === undefined) fail(application, "An application says who applies the merge: there is none.");
-    if (application && reconciliation === "always") {
-      fail(application, 'Under remoteReconciliation: "always" the root applies every merge itself: leave its application out.');
+    if (application && reconciliation === "liveCorrections") {
+      fail(application, 'Under corrections: "liveCorrections" the root applies every merge itself: leave its application out.');
     }
     if (conditions.has(rule)) fail(call, `A rule has one ${method}: put its conditions in all(...).`);
     if (call.args.length > 1 && (other.get(rule)?.args.length ?? 0) > 1) {
@@ -992,7 +992,7 @@ export function readDeviceClasses(
 
   /**
    * How the game's values are kept (docs/state.md): under a full root as shared values, which the root keeps in order;
-   * under a partial root, and under "always", as LVars, which only grow.
+   * under a partial root, and under "liveCorrections", as LVars, which only grow.
    */
   function declareGameValues(): void {
     const merges = definition.trace.statements.some(call => call.kind.startsWith("Rule.") && call.args.length > 1);
@@ -1008,7 +1008,7 @@ export function readDeviceClasses(
         fullOnly.push({ node: nodeOf(codec), what: `${kind} "${name}" of the game`, why: kind === "Min"
           ? "nothing there keeps a minimum" : "any device may lower it or overwrite it, so its changes need an order" });
       }
-      if (kind && (fullKinds.includes(kind) || full && (reconciliation ?? "never") === "never")) {
+      if (kind && (fullKinds.includes(kind) || full && (reconciliation ?? "pausedCorrectionsOnly") === "pausedCorrectionsOnly")) {
         sharedValues.push(sharedValue(codec, name, kind));
         continue;
       }
@@ -1055,7 +1055,7 @@ export function readDeviceClasses(
     }
     const fields = entriesOf(argOf(codec, 0));
     if (!fields?.size) fail(argOf(codec, 0), `Declare the fields of each entry of ${factory} as a static object of types.`);
-    const always = !(full && (reconciliation ?? "never") === "never");
+    const always = !(full && (reconciliation ?? "pausedCorrectionsOnly") === "pausedCorrectionsOnly");
     for (const field of [...fields.keys()].sort()) {
       const input = fields.get(field)!;
       identifier(input, field, "field name");
@@ -1185,7 +1185,7 @@ export function readDeviceClasses(
   const metadata: PackageMetadata = {
     keys, environment, shared: sharedValues, ...nestedValues.size ? { nested: [...nestedValues.values()] } : {}, adapters: adapterDeclarations(), neighborhood: neighborhoodDeclaration(), deviceTypes: budgets(), hostInterfaces: declaredInterfaces,
     ...(allowPause !== undefined ? { allowPause } : {}), ...(pausedEvents ? { pausedEvents } : {}),
-    ...(reconciliation ? { remoteReconciliation: reconciliation } : {}),
+    ...(reconciliation ? { corrections: reconciliation } : {}),
     ...(expectedHours !== undefined ? { expectedHours } : {}),
   };
 
@@ -2977,7 +2977,7 @@ export function readDeviceClasses(
           continue;
         }
       }
-      const judged = merge && (reconciliation ?? "never") === "never" ? merge : undefined;
+      const judged = merge && (reconciliation ?? "pausedCorrectionsOnly") === "pausedCorrectionsOnly" ? merge : undefined;
       if (judged) {
         if (game.guest) fail(judged, "A guest's event takes no merge action: a visit is final on the card, and nothing replays it.");
         fullOnly.push({ node: nodeOf(judged), what: `the merge action of event "${name}"`, why: "a game with a partial root refuses an input at once, so nothing is merged later" });
@@ -3053,7 +3053,7 @@ export function readDeviceClasses(
         return (item as Operand).container || item.valueField && game.fields[item.valueField - 1].section !== "params";
       }
       /**
-       * The merge of an event of a game under `"never"`, which the root may run later in the event's place: only changes
+       * The merge of an event of a game under `"pausedCorrectionsOnly"`, which the root may run later in the event's place: only changes
        * of shared values by amounts that do not depend on anything else by then, of an event that does the same
        * (docs/state.md).
        */
@@ -3226,7 +3226,7 @@ export function readDeviceClasses(
     }
   }
 
-  // Merge actions and events without one, judged once the package's kind and remoteReconciliation are known.
+  // Merge actions and events without one, judged once the package's kind and corrections are known.
 
   const unmerged: { node: ts.Node; name: string; game: GameModel; tick: boolean; encounter: boolean }[] = [];
   const lowered = games.map(({ definition, game }) => {
@@ -3266,7 +3266,7 @@ export function readDeviceClasses(
   for (const game of lowered) game.requiredRoot = metadata.kind;
   if (metadata.kind === "full") reconciliationRules();
   // In the default mode of a full root every record travels to the root as one uplink event.
-  const uploaded = metadata.kind === "full" && (reconciliation ?? "never") === "never";
+  const uploaded = metadata.kind === "full" && (reconciliation ?? "pausedCorrectionsOnly") === "pausedCorrectionsOnly";
   for (const problem of frameProblems(lowered, metadata.kind, uploaded)) {
     report(problem.node ?? exportNode, problem.code ?? frameSizeCode, problem.message, ts.DiagnosticCategory.Error);
   }
@@ -3309,7 +3309,7 @@ export function readDeviceClasses(
   else if (invariants) {
     report(nodeOf(invariantsNode ?? invariantCalls[0]), invariantCode, metadata.kind === "partial"
       ? "A game with a partial root does not check its invariants: only a full root holds every device's state. They are left out of the package."
-      : 'Under remoteReconciliation: "always" the root does not check invariants; they are left out of the package.',
+      : 'Under corrections: "liveCorrections" the root does not check invariants; they are left out of the package.',
     ts.DiagnosticCategory.Warning);
   }
   return lowered;
@@ -3359,35 +3359,35 @@ export function readDeviceClasses(
   }
 
   /**
-   * What a full root may reconcile (docs/state.md). Under `"never"` each
+   * What a full root may reconcile (docs/state.md). Under `"pausedCorrectionsOnly"` each
    * device is the only writer of its fields and the root judges only tests of shared values, whose merges change only
-   * those (`judgedMerge`). Under `"always"` the root replays whole events,
+   * those (`judgedMerge`). Under `"liveCorrections"` the root replays whole events,
    * local writes included, so every guarded event keeps its merge action, as before, but a tick or an encounter
    * (onEnter, onLeave): a refused one does nothing.
    */
   function reconciliationRules(): void {
     const error = ts.DiagnosticCategory.Error;
-    const setting = reconciliation ?? "never";
-    if (sharedValues.length && setting === "always") {
-      report(exportNode, reconciliationCode, `${sharedValues[0].kind} "${sharedValues[0].name}" of the game needs remoteReconciliation: "never": under "always" the root replays whole events.`, error);
+    const setting = reconciliation ?? "pausedCorrectionsOnly";
+    if (sharedValues.length && setting === "liveCorrections") {
+      report(exportNode, reconciliationCode, `${sharedValues[0].kind} "${sharedValues[0].name}" of the game needs corrections: "pausedCorrectionsOnly": under "liveCorrections" the root replays whole events.`, error);
     }
     // Without a merge action nothing runs when the root drops the event's global writes, or refuses a tick's firing or an
     // encounter.
     // A guest's event is final on the card under either setting: no root replays it (docs/cards.md).
     for (const { node, name, game, tick, encounter } of unmerged) {
-      if (setting === "always" && !tick && !encounter && !game.guest) {
-        report(node, 1003, `Event "${name}" without a merge action needs remoteReconciliation: "never" or a game with a partial root: ` +
-          'under remoteReconciliation: "always" the root replays whole events, and a refused one needs a merge action.', error);
+      if (setting === "liveCorrections" && !tick && !encounter && !game.guest) {
+        report(node, 1003, `Event "${name}" without a merge action needs corrections: "pausedCorrectionsOnly" or a game with a partial root: ` +
+          'under corrections: "liveCorrections" the root replays whole events, and a refused one needs a merge action.', error);
         continue;
       }
       const operation = game.operations.find(item => (item.key ?? item.name) === name);
       if (operation) operation.reconcile = [];
     }
-    // Under "always" the root replays whole events in Bayou histories, which hold no transaction (D16).
+    // Under "liveCorrections" the root replays whole events in Bayou histories, which hold no transaction (D16).
     const transaction = lowered.flatMap(game => game.transactions ?? [])[0];
-    if (transaction && setting === "always") {
+    if (transaction && setting === "liveCorrections") {
       report(transaction.sourceNode ?? exportNode, reconciliationCode, `Transaction "${transaction.name}" needs ` +
-        'remoteReconciliation: "never": under "always" the root replays whole events in histories, which hold no transaction.', error);
+        'corrections: "pausedCorrectionsOnly": under "liveCorrections" the root replays whole events in histories, which hold no transaction.', error);
     }
   }
 
@@ -3417,12 +3417,12 @@ export function readDeviceClasses(
       return "partial";
     }
     // The default mode plays every device in LocalPlay, which runs the `local` constructs under a full root too.
-    const refused = (item: Construct) => !item.local || reconciliation === "always";
-    const where = (item: Construct) => item.local ? 'a game with a partial root or remoteReconciliation: "never"' : "a game with a partial root";
+    const refused = (item: Construct) => !item.local || reconciliation === "liveCorrections";
+    const where = (item: Construct) => item.local ? 'a game with a partial root or corrections: "pausedCorrectionsOnly"' : "a game with a partial root";
     if (declaredRoot === "full") {
       for (const item of partialOnly.filter(refused)) {
         report(item.node, 1003, `${capitalized(item.what)} needs ${where(item)}; this package declares root: "full"` +
-          `${item.local ? ' and remoteReconciliation: "always"' : ""}.`, error);
+          `${item.local ? ' and corrections: "liveCorrections"' : ""}.`, error);
       }
       return "full";
     }

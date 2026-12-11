@@ -19,7 +19,7 @@ It is in `ts/analysis/`; `compileGame` in `game-compiler.ts` does all after the 
 1. **Types.** TypeScript checks the project against `ts/games/authoring.d.ts`, which is the whole game language.
 2. **Run.** The program is run once (`definition.ts`), with a library that notes each call, such as `player.on(...)`, instead of doing it (`authoring.ts`). So a game may use loops and functions to declare its rules.
 3. **Read.** `device-class.ts` reads the notes and makes a `GameModel` (`game-model.ts`) of each class: its fields, and its events with their conditions and actions. Most refusals come from here. It also decides whether the game needs a full root.
-4. **Prove.** The solver Z3 tries to prove things of each event (`scoped-verification.ts`): that a test is always true, that an event is sent at most once. With `"always"` also that its condition survives being reordered.
+4. **Prove.** The solver Z3 tries to prove things of each event (`scoped-verification.ts`): that a test is always true, that an event is sent at most once. With `"liveCorrections"` also that its condition survives being reordered.
 5. **Measure.** Limits of devices (`device-limits.ts`), of one radio message (`partial-frames.ts`), of the timeline (`timeline-budget.ts`), of a card (`card-layout.ts`), and each class is loaded into a device's JavaScript engine: in Studio, and by the command above when Studio's simulator is built, but not by `tet`.
 6. **Write.** Rules become JavaScript for mQuickJS (`runtime-game.ts`), screens are bundled (`adapter-core.ts`), and all goes into a [package](storage.md#game) (`runtime-package.ts`).
 
@@ -44,7 +44,7 @@ Studio then plays the package on the runtime itself, built as WebAssembly from `
 - **`--name`**, **`--revision`**: of the package; else the folder's name and 1. `game.build.json` is not read.
 - **`--proof-limit <n>`**: how much work Z3 may do; 0 for none.
 - **`--adapter <class>:<device type>=<file>`**: a screen from elsewhere.
-- **`--allow-pause --paused-events discard`**: for games with `"always"`.
+- **`--allow-pause --paused-events discard`**: for games with `"liveCorrections"`.
 
 ## The same bytes
 

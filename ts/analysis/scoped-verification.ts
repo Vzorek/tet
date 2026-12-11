@@ -854,11 +854,11 @@ export async function verifyScopedPackage(classes: readonly GameModel[], options
     const partial = game.package?.kind === "partial";
     const root = isRootClass(game);
     const device = !partial && !root;
-    // Under remoteReconciliation "never" a full root never re-judges a device's local part: local fields have one
+    // Under corrections "pausedCorrectionsOnly" a full root never re-judges a device's local part: local fields have one
     // writer, as under a partial root, and only the merge action of a dropped global part runs later
     // (docs/state.md).
     // A game without package metadata is a single-object game, replayed whole.
-    const final = game.package !== undefined && (game.package.remoteReconciliation ?? "never") === "never";
+    const final = game.package !== undefined && (game.package.corrections ?? "pausedCorrectionsOnly") === "pausedCorrectionsOnly";
     return { game, inputs: inputsOf(game, open).map(input => ({ input,
       merged: device && input.role === "event",
       replayed: device && !final && input.role !== "root-event" && input.role !== "request" })) };

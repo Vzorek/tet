@@ -42,7 +42,7 @@ node.visit(card, input, now);               // when a card is held to the reader
 
 NOTE: a device that runs out of memory must call `node.stop(Error::Memory, ...)`, which the folders' `main.cpp` shows.
 
-A full root needs several megabytes of memory and of journal, and, for games with `remoteReconciliation: "always"`, a file system for its archive.
+A full root needs several megabytes of memory and of journal, and, for games with `corrections: "liveCorrections"`, a file system for its archive.
 
 ## Making it known
 

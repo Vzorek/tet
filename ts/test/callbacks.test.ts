@@ -1086,12 +1086,12 @@ test("a callback uses no arguments object", async () => {
   assert.match((await refused("function ({ local }: any) { const all: any = arguments; all[0].other = 1; }")).join(), /cannot use arguments/);
 });
 
-test("under \"always\", a callback leaves every replayed property unknown", async () => {
+test("under \"liveCorrections\", a callback leaves every replayed property unknown", async () => {
   for (const body of ["player.state.local.gold.atLeast(1), run(({ local }) => { local.gold = 1; })", "run(({ local }) => local.gold > 1), player.state.local.gold.set(1)"]) {
     const { games, errors } = await compile(`import { definePackage, defineGame, deviceClass, run, Flag, Sum, Max, device, number, ring } from ${authoringImport};
 export const player = deviceClass({ name: "player", state: { local: { gold: number({ min: 0, max: 9 }, 5) } } });
 player.on("e", player.state.local.gold.set(2)).precondition(${body});
-export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });
+export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });
 `);
     assert.deepEqual(errors, []);
     const result = (await verifyScopedPackage(games!, { resourceLimit: 10_000_000 })).classes.flat()[0];

@@ -4,8 +4,8 @@ import { definePackage, deviceClass, event, all, guards, number, stack, Sum, def
 // is a stable event of its own history that adds to the `claims` of the game. The organizer calls a round with an
 // event of the game, which reads them: once the player devices have claimed three times in all, each call counts a round and
 // pushes a timeline event every device. Each device's reaction to the timeline event is an operation of its own history. A game with a full root has no
-// requests: they are partial-root only. remoteReconciliation is "always": the game covers a root class
-// beside Bayou histories, which only "always" keeps (docs/state.md).
+// requests: they are partial-root only. corrections is "liveCorrections": the game covers a root class
+// beside Bayou histories, which only "liveCorrections" keeps (docs/state.md).
 export const game = defineGame({
   state: {
     local: { rounds: number({ min: 0, max: 1000 }, 0) },
@@ -32,5 +32,5 @@ player.on(round, guards()
   .when(player.state.local.path.last().is(9), player.state.local.heard.set(0))
   .when(player.state.local.heard.atMost(999), [player.state.local.heard.add(1), player.state.local.last.set(round.data.n)]));
 
-export default definePackage({ classes: [player], root: "full", remoteReconciliation: "always",
+export default definePackage({ classes: [player], root: "full", corrections: "liveCorrections",
   adapters: { player: { generic: "./player-generic.ts" }, game: { generic: "./game-generic.ts" } } });

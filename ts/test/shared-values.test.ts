@@ -72,8 +72,8 @@ a.every(seconds(5), v.hp.subtract(1)).precondition(v.hp.atLeast(1));`);
 test("a shared value needs a full root, whose local effects are final", async () => {
   await refused(hp, "", /partial root cannot have Bounded "hp" of the game: any device may lower it or overwrite it/, 'root: "partial"');
   await refused("low: Min({ min: 0, max: 9 })", "", /partial root cannot have Min "low" of the game: nothing there keeps a minimum/, 'root: "partial"');
-  await refused(hp, 'a.on("e", v.hp.add(1)).precondition(a.state.local.n.atLeast(0), a.state.local.n.set(0));', /Bounded "hp" of the game needs remoteReconciliation: "never"/,
-    'root: "full", remoteReconciliation: "always"');
+  await refused(hp, 'a.on("e", v.hp.add(1)).precondition(a.state.local.n.atLeast(0), a.state.local.n.set(0));', /Bounded "hp" of the game needs corrections: "pausedCorrectionsOnly"/,
+    'root: "full", corrections: "liveCorrections"');
 });
 
 test("only the game declares one, and only events use it, the root's too", async () => {

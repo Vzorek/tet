@@ -4,7 +4,7 @@ The build checks a game before it can run. What it says has a number, `GAME1005`
 
 ## Messages
 
-- **`GAME1001`**, **`GAME1003`** as a warning: with `remoteReconciliation: "always"`, an event's condition may no longer hold when the root reorders events, or the build cannot tell. Check that its merge puts things right.
+- **`GAME1001`**, **`GAME1003`** as a warning: with `corrections: "liveCorrections"`, an event's condition may no longer hold when the root reorders events, or the build cannot tell. Check that its merge puts things right.
 - **`GAME1003`** as an error: the build cannot have this here, or cannot see what it is. The message says what to write instead. Most often:
   - *"This predicate is not part of any event..."*: a test that nothing uses. Delete it, or give it to a rule.
   - an `if` or `&&` on a field: use `guards()` or `all()`.
@@ -16,8 +16,8 @@ The build checks a game before it can run. What it says has a number, `GAME1005`
 - **`GAME1013`**: too long for one radio message. Give the numbers smaller ranges, or send fewer.
 - **`GAME1014`**: devices would seem to leave when one message is lost. Make `leaveAfter` at least three times `advertiseEvery`. Or `pairs` names two classes that have nothing to do with each other.
 - **`GAME1015`**: how many timeline events fit in a run. As a warning: the root may send more. Then the rest are refused, and the game goes on.
-- **`GAME1016`**: `remoteReconciliation` does not allow this: with `"always"`, there are no transactions, and values of the game only grow.
-- **`GAME1017`**: an invariant is wrong. As a warning: nothing checks the invariants, as the game has a partial root, or `"always"`.
+- **`GAME1016`**: `corrections` does not allow this: with `"liveCorrections"`, there are no transactions, and values of the game only grow.
+- **`GAME1017`**: an invariant is wrong. As a warning: nothing checks the invariants, as the game has a partial root, or `"liveCorrections"`.
 - **`GAME1018`**: `onLeave` reads or trades with the device that left. It is gone: only its `id` is known. Do it in `onEnter`.
 - **`GAME1019`**: your [JavaScript](screens.md#javascript-in-rules) uses something it cannot, or is not wrapped in `run()`. As a warning: the build does not check what it does.
 - **`GAME1020`**: a `when` that never happens, as those before it always do first. Change their order.

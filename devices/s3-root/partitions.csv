@@ -1,5 +1,5 @@
 # ESP32-S3 N16R8, 16 MiB flash. tet_journal holds a full root's archive of every device's records; tet_archive
-# (LittleFS, the rest of the flash) its owner-history archive for games under remoteReconciliation "always"
+# (LittleFS, the rest of the flash) its owner-history archive for games under corrections "liveCorrections"
 # (docs/devices.md).
 nvs,data,nvs,0x9000,0x6000
 phy_init,data,phy,0xf000,0x1000

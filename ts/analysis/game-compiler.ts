@@ -121,7 +121,7 @@ function pausePolicy(declared: { allowPause?: boolean; pausedEvents?: "discard" 
   const allowPause = declared?.allowPause ?? requested?.allowPause ?? false;
   const pausedEvents = declared?.pausedEvents ?? requested?.pausedEvents;
   if (allowPause && pausedEvents !== "discard") {
-    return 'A pausable game must declare pausedEvents: "discard": under remoteReconciliation "always", events a device made ' +
+    return 'A pausable game must declare pausedEvents: "discard": under corrections "liveCorrections", events a device made ' +
       "during a pause it had not heard of are then skipped at commitment.";
   }
   if (!allowPause && pausedEvents) return "pausedEvents applies only to a pausable game; declare allowPause: true.";
@@ -170,9 +170,9 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
   // partial-root only, refused while reading the classes.
   const partial = classes?.[0]?.package?.kind === "partial";
   // A game with a full root in the default mode is built for `LocalPlay`: ABI 2 classes with global fields
-  // (docs/storage.md). Only "always" stays on Bayou histories.
+  // (docs/storage.md). Only "liveCorrections" stays on Bayou histories.
   const local = partial || (classes?.[0]?.package?.kind === "full" &&
-    (classes[0].package.remoteReconciliation ?? "never") === "never");
+    (classes[0].package.corrections ?? "pausedCorrectionsOnly") === "pausedCorrectionsOnly");
   const unbuilt = (classes ?? []).map(item => fullRootConstruct(item, local)).find(item => item);
   if (unbuilt && !partial) {
     const message = `${unbuilt.message} A game with a full root cannot have it (docs/state.md).`;
@@ -258,9 +258,9 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
     : { ...packageDiagnostic(warning.message), code: neighborhoodTimingCode, category: ts.DiagnosticCategory.Warning }));
   const runtimePackage: RuntimePackage = { name: metadata.name, revision: metadata.revision, allowPause,
     // A legacy single-object game has no scopes: its shared object is every device's, replayed whole.
-    ...(!classes ? { remoteReconciliation: "always" as const }
-      : shared?.remoteReconciliation && shared.remoteReconciliation !== "never"
-        ? { remoteReconciliation: shared.remoteReconciliation } : {}),
+    ...(!classes ? { corrections: "liveCorrections" as const }
+      : shared?.corrections && shared.corrections !== "pausedCorrectionsOnly"
+        ? { corrections: shared.corrections } : {}),
     requiredRoot: requiredRoot(games), ...(local ? { abi: 2 as const } : {}),
     ...(shared?.expectedHours !== undefined ? { expectedHours: shared.expectedHours } : {}),
     keys: shared?.keys ?? [], environment: shared?.environment ?? [],
@@ -374,7 +374,7 @@ export function isRootClass(game: Game): boolean {
 function fullRootConstruct(game: Game, local: boolean): { node?: ts.Node; message: string } | undefined {
   const name = game.classInfo?.name ?? "game";
   const target = game.targets.find(item => item.kind === "max" || item.slots);
-  if (target) return { message: `${target.kind === "max" ? "Max" : "The entries of"} "${target.name}" of the game need${target.kind === "max" ? "s" : ""} a partial root or remoteReconciliation "never".` };
+  if (target) return { message: `${target.kind === "max" ? "Max" : "The entries of"} "${target.name}" of the game need${target.kind === "max" ? "s" : ""} a partial root or corrections "pausedCorrectionsOnly".` };
 
   if (isRootClass(game)) {
     const event = game.operations.find(item => item.contribution || item.apply.some(action => action.kind === "contribute"));

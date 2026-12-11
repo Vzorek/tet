@@ -160,7 +160,7 @@ void malformed_packages() {
     pausable[1 + 2 + 6 + 4] = 5;
     require(decode_package_index(pausable).allow_pause, "a pausable package");
     pausable[1 + 2 + 6 + 4] = 1;
-    require(refusal([&] { decode_package_index(pausable); }) == "a Bayou package must reconcile remotely (\"always\")",
+    require(refusal([&] { decode_package_index(pausable); }) == "a Bayou package must reconcile remotely (\"liveCorrections\")",
             "never is LocalPlay's (ABI 2)");
     pausable[1 + 2 + 6 + 4] = 3;
     require(refusal([&] { decode_package_index(pausable); }) == "invalid package pause flag", "no third setting");

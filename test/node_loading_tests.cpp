@@ -286,7 +286,7 @@ void legacy_partial_packages_are_refused(const Packages& packages) {
     require(legacy[abi] == 2, "the partial-root package is built for the partial-root runtime");
 
     legacy[abi] = 1;
-    legacy[abi - 2] = 4; // An ABI 1 package reconciles "always".
+    legacy[abi - 2] = 4; // An ABI 1 package reconciles "liveCorrections".
     require(tet::decode_package_index(legacy).execution != tet::PackageIndex::Execution::Partial, "an ABI 1 index");
 
     const auto setup_bytes =

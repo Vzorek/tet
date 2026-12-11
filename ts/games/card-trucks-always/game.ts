@@ -1,14 +1,14 @@
 import { definePackage, deviceClass, event, seconds, guards, all, absent, number, ring, stack, defineGame } from "../authoring.js";
 
-// The card trucks under remoteReconciliation "always" (docs/cards.md): the box's onEnter and
+// The card trucks under corrections "liveCorrections" (docs/cards.md): the box's onEnter and
 // onLeave are its own Bayou events, which the root replays and may refuse; the truck's events are final on the card,
-// never corrected. No trades: a transaction needs "never". The run may be paused.
+// never corrected. No trades: a transaction needs "pausedCorrectionsOnly". The run may be paused.
 export const game = defineGame({ state: { local: { shifts: number({ min: 0, max: 255 }, 0) } } });
 export const shift = game.timelineEvent("shift", { n: event.u32(0, 255) });
 game.on("shift", [game.state.local.shifts.add(1), shift.send({ n: game.state.local.shifts })])
   .precondition(game.state.local.shifts.atMost(254));
 
-// A box docks two trucks at most; a dock it refuses does nothing, as a refused encounter does under "always".
+// A box docks two trucks at most; a dock it refuses does nothing, as a refused encounter does under "liveCorrections".
 export const box = deviceClass({
   name: "box",
   state: {
@@ -69,7 +69,7 @@ box.onLeave(truck, self => guards().when(all(self.state.local.undocked.atMost(99
 
 export default definePackage({
   root: "full",
-  remoteReconciliation: "always",
+  corrections: "liveCorrections",
   allowPause: true,
   pausedEvents: "discard",
   classes: [box, truck],

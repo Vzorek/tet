@@ -56,7 +56,7 @@ A flooded message goes through so many devices as its number, the *TTL*, says. W
 | `0xc8` writes | run, then each change of a value of the game | flooded once, then to neighbors who lack it |
 | `0xc9` answer | run, its number, the values of the game, and which changes of each device are in them | flooded by the root, then to neighbors |
 | `0xca` digest | run, the last answer it has, the last change of each device | to neighbors |
-| `0xb4`, `0xb9`, `0xba` | histories of games with `"always"`; the last two carried for others | flooded |
+| `0xb4`, `0xb9`, `0xba` | histories of games with `"liveCorrections"`; the last two carried for others | flooded |
 
 ## Getting to the root
 

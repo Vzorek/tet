@@ -13,7 +13,7 @@ export const player = deviceClass({
   } },
 });
 
-// Under remoteReconciliation: "always" every event declares a merge action; each here is its action again.
+// Under corrections: "liveCorrections" every event declares a merge action; each here is its action again.
 const values = player.input("store", { small: event.u32(0, 255), medium: event.u32(0, 65535), large: event.u32(0, 200000) });
 const store = [player.state.local.small.set(values.small), player.state.local.medium.set(values.medium),
   player.state.local.large.set(values.large)];
@@ -34,6 +34,6 @@ player.on("release", release).precondition(all(player.state.local.owner.present(
 export default definePackage({
   root: "full",
   // bayou_js_tests runs its payloads through a Bayou journal (docs/full-root.md).
-  remoteReconciliation: "always",
+  corrections: "liveCorrections",
   classes: [player],
 });

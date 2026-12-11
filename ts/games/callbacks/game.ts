@@ -23,7 +23,7 @@ const buy: CallbackOf<typeof player, typeof order> = ({ local, inputs }) => {
   local.items += inputs.count;
   local.spent += paid;
 };
-// Under remoteReconciliation "always" every event declares a merge action; each here is its action again.
+// Under corrections "liveCorrections" every event declares a merge action; each here is its action again.
 player.on(order, run(buy))
   .precondition(run(({ local, inputs }) => local.gold >= cost(inputs.item, inputs.count)), run(buy));
 
@@ -43,6 +43,6 @@ player.on("broken", run(broken)).precondition(player.state.local.gold.atLeast(0)
 export default definePackage({
   root: "full",
   // bayou_js_tests runs its payloads on a Bayou history, as the widths example does.
-  remoteReconciliation: "always",
+  corrections: "liveCorrections",
   classes: [player],
 });

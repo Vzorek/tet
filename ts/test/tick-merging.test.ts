@@ -68,12 +68,12 @@ pack.every(seconds(1), pack.state.local.rest.set(1)).precondition(pack.physical.
 pack.every(seconds(1), pack.state.global.score.addClamped(1)).precondition(pack.physical.trigger.atLeast(1));
 const dice = random.capture({ roll: random.u32(0, 100) });
 pack.every(seconds(1), pack.state.local.luck.set(dice.roll)).precondition(pack.state.local.luck.atMost(100));
-export default definePackage({ root: "full", remoteReconciliation: "always", allowPause: true,
+export default definePackage({ root: "full", corrections: "liveCorrections", allowPause: true,
   pausedEvents: "discard",
   classes: [pack] });
 `;
 
-test("ticks build under remoteReconciliation \"always\" without a merge action", async () => {
+test("ticks build under corrections \"liveCorrections\" without a merge action", async () => {
   const always = await buildSource(alwaysTicks);
   assert.equal(always.errors.length, 0);
 });

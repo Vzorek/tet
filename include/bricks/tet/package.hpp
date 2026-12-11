@@ -766,7 +766,7 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
     // ABI 2 is LocalPlay, which reconciles nothing; Bayou histories (ABI 1) run only games the root replays whole.
     if ((out.execution == PackageIndex::Execution::Partial) != (out.reconciliation == Reconciliation::Never))
         throw std::runtime_error(out.reconciliation == Reconciliation::Never
-                                     ? "a Bayou package must reconcile remotely (\"always\")"
+                                     ? "a Bayou package must reconcile remotely (\"liveCorrections\")"
                                      : "a LocalPlay package reconciles nothing");
 
     out.setup_schema_hash = static_cast<std::uint32_t>(in.get(4));

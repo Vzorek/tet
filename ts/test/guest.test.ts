@@ -90,10 +90,10 @@ test("the build refuses guest classes that do not fit a card or a host", async (
   };
   await refused(truck(cargo, loadEvent, `"full"`, "truck.onEnter(truck, () => []);"), /"truck" is itself a guest class/);
   await refused(truck(cargo, loadEvent, `"full"`, ""), /Guest class "truck" has no host/);
-  // Under either kind of root, and under "always", a guest class builds; its events take no merge
+  // Under either kind of root, and under "liveCorrections", a guest class builds; its events take no merge
   // action, as no root replays a visit.
   assert.ok((await build(truck(cargo, loadEvent, `"partial"`))).bytes);
-  const always = `"full", remoteReconciliation: "always"`;
+  const always = `"full", corrections: "liveCorrections"`;
   const alwaysBuilt = await build(truck(cargo, loadEvent, always));
   assert.ok(alwaysBuilt.bytes, alwaysBuilt.report);
   await refused(truck(cargo, loadEvent.replace("atLeast(0));", "atLeast(0), loaded);"), always),

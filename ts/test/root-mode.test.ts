@@ -41,7 +41,7 @@ test("scoped packages default to partial and keep an explicit full requirement i
     const out = await build(`player.on("flag", player.state.local.flag.raise()); export default ${expression};`);
     assert.equal(out.root, "partial", out.diagnostics);
   }
-  const full = await build('export default definePackage({root: "full", remoteReconciliation: "always",classes:[player]});');
+  const full = await build('export default definePackage({root: "full", corrections: "liveCorrections",classes:[player]});');
   assert.equal(full.root, "full", full.diagnostics);
 });
 
@@ -53,7 +53,7 @@ test("a merge action makes a package full: a game with a partial root refuses an
 
   const merged = await build(`player.on("hit", player.state.local.health.subtract(1))
     .precondition(player.state.local.health.atLeast(1), player.state.local.health.subtractClamped(1));
-    export default definePackage({remoteReconciliation: "always", classes:[player]});`);
+    export default definePackage({corrections: "liveCorrections", classes:[player]});`);
   assert.equal(merged.root, "full", merged.diagnostics);
 });
 
@@ -99,7 +99,7 @@ test("requiredRoot follows the kind of device classes and is full for legacy gam
 
 test("malformed package roots and class lists fail without emitting code", async () => {
   for (const declaration of ['{root:"normal",classes:[player]}', '{root:2,classes:[player]}',
-    '{classes:[]}', '{root: "full", remoteReconciliation: "always",classes:[player,player]}']) {
+    '{classes:[]}', '{root: "full", corrections: "liveCorrections",classes:[player,player]}']) {
     const out = await build(`export default definePackage(${declaration});`);
     assert.deepEqual(out.result.files, []);
     assert.match(out.diagnostics, /error/);

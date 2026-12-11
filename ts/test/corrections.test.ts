@@ -7,12 +7,12 @@ import { fileURLToPath } from "node:url";
 import { buildGame } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
-// remoteReconciliation and observe.global (docs/state.md,
+// corrections and observe.global (docs/state.md,
 // #global-reads): what the build accepts and refuses, and what it emits.
 const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 
 async function build(source: string) {
-  const values = source.includes('"always"') ? "" : "lights: Latest({ min: 0, max: 1 }, 1)";
+  const values = source.includes('"liveCorrections"') ? "" : "lights: Latest({ min: 0, max: 1 }, 1)";
   const dir = await mkdtemp(join(tmpdir(), "tet-reconciliation-"));
   try {
     await writeFile(join(dir, "package.json"), '{"type":"module"}');
@@ -65,20 +65,20 @@ test("under never, the default, an event without a test of a shared value takes 
 test("always is the old rule: whole events, local merges, every guarded event needs a merge action", async () => {
   const always = await build(`import { sequence } from ${JSON.stringify(authoring)};
     ${bust.replace("MERGE", "player.state.local.ecto.subtract(1)")}
-    export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });`);
+    export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });`);
   assert.equal(always.errors, "");
   assert.equal(pauseByte(always.bytes!), 2 << 1);
 
   const unmerged = await build(`player.on("plain", player.state.local.ecto.subtract(1))
     .precondition(player.state.local.ecto.atLeast(1));
-    export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });`);
-  assert.match(unmerged.errors, /GAME1003: Event "plain" without a merge action needs remoteReconciliation: "never"/);
+    export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });`);
+  assert.match(unmerged.errors, /GAME1003: Event "plain" without a merge action needs corrections: "pausedCorrectionsOnly"/);
 });
 
 test("ticks under always need no merge action: a refused firing does nothing", async () => {
   const ticks = await build(`player.every(seconds(1), player.state.local.ecto.subtract(1))
     .precondition(player.state.local.ecto.atLeast(1));
-    export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });`);
+    export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });`);
   assert.equal(ticks.errors, "");
   // The firing's apply branch, then an empty reconcile branch, whatever the generated layout.
   assert.ok(ticks.logic.replace(/\s+/g, "").includes("n.subtract(0,1);}else{}"));
@@ -88,20 +88,20 @@ test("encounters under always take no merge action: a refused one does nothing",
   const met = await build(`import { guards } from ${JSON.stringify(authoring)};
     player.onEnter(player, self => guards().when(self.state.local.ecto.atMost(99), self.state.local.ecto.add(1)));
     player.onLeave(player, self => self.state.local.ecto.add(1));
-    export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });`);
+    export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });`);
   assert.equal(met.errors, "");
   assert.ok(met.logic.replace(/\s+/g, "").includes("n.add(0,1);}else{}"));
 });
 
-test("duringPause is refused; a partial root takes only never", async () => {
+test("duringPause is refused; a partial root takes only pausedCorrectionsOnly", async () => {
   const paused = await build(`export default definePackage({ root: "full", allowPause: true, pausedEvents: "discard",
-    remoteReconciliation: "duringPause", classes: [player] });`);
-  assert.match(paused.errors, /Type '"duringPause"' is not assignable to type 'RemoteReconciliation/);
+    corrections: "duringPause", classes: [player] });`);
+  assert.match(paused.errors, /Type '"duringPause"' is not assignable to type 'Corrections/);
   assert.equal(paused.bytes, undefined);
 
-  const partial = await build(`export default definePackage({ root: "partial", remoteReconciliation: "always",
+  const partial = await build(`export default definePackage({ root: "partial", corrections: "liveCorrections",
     classes: [player] });`);
-  assert.match(partial.errors, /GAME1011: A game with a partial root cannot have remoteReconciliation: "always"/);
+  assert.match(partial.errors, /GAME1011: A game with a partial root cannot have corrections: "liveCorrections"/);
 });
 
 test("observe.global records a value of the game, and nothing else", async () => {

@@ -115,7 +115,7 @@ test("timer durations are build-time constants and take a u32 of the payload", a
 const player = deviceClass({ name: "player", state: { local: { door: number({ min: 0, max: 1 }, 0) } } });
 const open = player.state.local.door.set(1);
 `;
-  const footer = `export default definePackage({ root: "full", remoteReconciliation: "always", classes: [player] });\n`;
+  const footer = `export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });\n`;
   await scratch(`${header}player.on("open", open).precondition(all(elapsed(minutes(2)), elapsed(seconds(3))), open);\n${footer}`,
     async (project, dir) => {
       const runtime = await buildGame(project, join(dir, "runtime"));

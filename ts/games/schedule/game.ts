@@ -29,4 +29,4 @@ const stop = tick.cancel();
 player.on("stop", stop).precondition(player.state.global.left.atLeast(0), stop);
 
 // Its merge actions handle a late reschedule, and its pausable build skips events made during a pause whole.
-export default definePackage({ remoteReconciliation: "always", classes: [player], adapters: { player: { generic: "./player-generic.ts" } } });
+export default definePackage({ corrections: "liveCorrections", classes: [player], adapters: { player: { generic: "./player-generic.ts" } } });

@@ -50,7 +50,7 @@ This is the only way to change a device's own state but by the game's rules.
 
 ## Always
 
-A game with `remoteReconciliation: "always"` works otherwise; it is run by `FullRun` and the code in `bayou/`.
+A game with `corrections: "liveCorrections"` works otherwise; it is run by `FullRun` and the code in `bayou/`.
 
 Each device has a history of its events, apart from the others'. The root gets all, decides the order in each, and runs each event again. If its condition no longer holds, its `merge` runs in its place, and the device takes back what it had shown.
 

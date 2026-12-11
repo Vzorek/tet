@@ -209,7 +209,7 @@ export type Operation = {
   apply: Action[];
   reconcile: Action[];
   /**
-   * What the root may do later in the event's place under `remoteReconciliation: "never"`, and by whom, an index in
+   * What the root may do later in the event's place under `corrections: "pausedCorrectionsOnly"`, and by whom, an index in
    * `applications` (docs/state.md).
    */
   merge?: { apply: Action[]; application: number };
@@ -348,9 +348,9 @@ export interface PackageMetadata {
   pausedEvents?: "discard";
   /**
    * Whether the root may reconcile local state (games with a full root; docs/state.md).
-   * Absent means `"never"`, the only setting of a game with a partial root.
+   * Absent means `"pausedCorrectionsOnly"`, the only setting of a game with a partial root.
    */
-  remoteReconciliation?: RemoteReconciliation;
+  corrections?: Corrections;
   /**
    * Partial or full, derived from the constructs the package uses unless definePackage declares `root`
    * (docs/rules.md). Until the partial-root runtime replaces solo mode, the package's root byte
@@ -368,7 +368,7 @@ export interface GuestClass {
   hosts: number[];
   node: ts.Node;
 }
-export type RemoteReconciliation = "never" | "always";
+export type Corrections = "pausedCorrectionsOnly" | "liveCorrections";
 export interface GameModel {
   requiredRoot?: "partial" | "full";
   guest?: GuestClass;

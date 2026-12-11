@@ -4,11 +4,11 @@
 not declare a health field for each participant. Only the test deployment has
 a fixed four-device roster: root, A, B and C.
 
-The game declares `remoteReconciliation: "always"`: the root sends an operation
+The game declares `corrections: "liveCorrections"`: the root sends an operation
 (`storm`) down into a player's history and its merge actions write local fields,
 both of which only that setting allows ([remote
 reconciliation](../../../docs/state.md)).
-Under the default, `"never"`, the storm would be a timeline event and a reaction of
+Under the default, `"pausedCorrectionsOnly"`, the storm would be a timeline event and a reaction of
 each player.
 
 Root records and commits an environmental death in A's history while A is

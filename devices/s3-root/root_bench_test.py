@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """An s3-root alone, chosen as root, so a full root: boot, memory, a game with a full root in the default mode
 (full-charging), its journal across a restart and a crash, and a game under
-`remoteReconciliation: "always"` (timers) whose history is archived in `tet_archive`, across
+`corrections: "liveCorrections"` (timers) whose history is archived in `tet_archive`, across
 a restart and a crash. Destroys what is on the board. See devices/README.md.
 
     benchd lease soc=esp32s3 psram=octal --ttl 20m \\
@@ -72,7 +72,7 @@ def memory(name):
 
 def erase_tet():
     """Erases what an earlier run left without flashing: the firmware never erases its failure log (the last run's
-    refused "always" game is in it), only a PC does, and the journal would load that game again at boot."""
+    refused "liveCorrections" game is in it), only a PC does, and the journal would load that game again at boot."""
     rows = list(csv.reader(line for line in open(pathlib.Path(__file__).parent / 'partitions.csv')
                            if not line.startswith('#')))
     for row in rows:
@@ -189,7 +189,7 @@ def run():
           wait(until=lambda: shows(storms=storms + 2), limit=10), root.output)
     memory('after replays')
 
-    # 4. A game under remoteReconciliation "always": the root's own owner history is archived on LittleFS (tet_archive)
+    # 4. A game under corrections "liveCorrections": the root's own owner history is archived on LittleFS (tet_archive)
     began = time.monotonic()
     bench.restart(root, 'wipe')
     measure('archive mount after a wipe (formats it)', [line for line in boot_lines(began)
@@ -200,25 +200,25 @@ def run():
     bench.put(root, timers)
     third = bench.put(root, setup('bench', 1, 'timers', []))
     session = command(root, f'create {third:x}')
-    check('an "always" game loads', wait(until=lambda: shows(paused=True, opened=0), limit=30), root.output)
+    check('an "liveCorrections" game loads', wait(until=lambda: shows(paused=True, opened=0), limit=30), root.output)
     measure('seconds from storing timers to the root showing its part', round(time.monotonic() - began, 2))
-    s = memory('after loading an "always" game')
-    check('the "always" session is loaded', s['session'] == f'{session:016x}' and s['error'] == 'none', s)
+    s = memory('after loading an "liveCorrections" game')
+    check('the "liveCorrections" session is loaded', s['session'] == f'{session:016x}' and s['error'] == 'none', s)
     command(root, 'start')
-    check('the "always" game starts', wait(until=lambda: shows(paused=False), limit=10), root.output)
+    check('the "liveCorrections" game starts', wait(until=lambda: shows(paused=False), limit=10), root.output)
     wait(11)  # The door opens once the run has been running ten seconds.
     began = time.monotonic()
     command(root, 'in tap')
     check('the door opens', wait(until=lambda: shows(opened=1), limit=10), root.output)
     measure('seconds from a tap to the root showing it', round(time.monotonic() - began, 2))
-    s = memory('after an "always" event')
+    s = memory('after an "liveCorrections" event')
     check('the root\'s history is a file in the archive', s['archived'] != '0/0B', s['archived'])
     restart_and_replay('restart', 'timers')
     restart_and_replay('crash', 'timers')
     command(root, 'start')
-    check('the "always" game plays on', wait(until=lambda: shows(paused=False, opened=1), limit=10) and
+    check('the "liveCorrections" game plays on', wait(until=lambda: shows(paused=False, opened=1), limit=10) and
           status(root)['error'] == 'none', root.output)
-    memory('after "always" replays')
+    memory('after "liveCorrections" replays')
     log(f'game {game:x}')
 
 
