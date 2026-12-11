@@ -224,14 +224,16 @@ void a_full_library_refuses() {
     auto library = flash.open();
     const auto game = library->put(beacon(1));
     const auto second = library->put(beacon(2));
-    library->pin({game, second});
+    std::set<std::uint64_t> pinned{game, second};
+    library->pin(pinned);
     bool full = false;
 
     for (std::uint64_t i = 0; i < 2000 && !full; ++i) {
         const auto before = library->items().size();
 
         try {
-            library->touch(library->put(encode(Session{.nonce = i, .game = 2, .setup = 3, .root = 4})));
+            pinned.insert(library->put(encode(Session{.nonce = i, .game = 2, .setup = 3, .root = 4})));
+            library->pin(pinned);
         } catch (const std::runtime_error&) {
             full = true;
             require(library->items().size() == before, "a refused object changes nothing");
@@ -241,6 +243,7 @@ void a_full_library_refuses() {
     require(full && library->contains(game), "objects that stay are never dropped for new ones");
     const auto count = library->items().size();
     library = flash.open();
+    library->pin(pinned);
     require(library->items().size() == count && std::ranges::equal(library->read(game), beacon(1)), "still intact");
 
     // Use records must not break a full library.

@@ -307,7 +307,8 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
 
 /**
  * The names table's lines (tet/docs/game-build.md#names-table): per class `class INDEX NAME`, then each of its own
- * scalar fields and monotonic fields `value INDEX CODE NAME`, by the code the root's console describes it with, and for
+ * scalar fields and monotonic fields `value INDEX CODE NAME`, by the code the root's console describes it with, for a
+ * param `param INDEX CODE KIND`, where KIND says where its value comes from (`setup`, `runtime` or `random`), and for
  * a value set from a labelled setup key, or a KeyedCounter's slots, `label INDEX CODE VALUE LABEL`. Before them the
  * shared values, `shared SLOT NAME`; after each class's fields its events, `event INDEX CODE NAME`.
  */
@@ -324,6 +325,9 @@ export function namesTable(games: readonly Game[], keys: readonly SetupKey[], sh
       if (!own(field)) return;
       lines.push(`value ${index} ${code(field, at)} ${field.name}`);
       const init = field.initializer;
+      if (field.section === "params") {
+        lines.push(`param ${index} ${code(field, at)} ${field.runtime ? "runtime" : init?.kind === "bundle" ? "setup" : "random"}`);
+      }
       if (init?.kind === "bundle") labels(index, code(field, at), keys.find(key => key.key === init.key));
     });
     game.targets.forEach((target, at) => {

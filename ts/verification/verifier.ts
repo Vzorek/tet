@@ -21,6 +21,9 @@ const defaultResourceLimit = 20_000_000;
 /** The build is stopped if one query takes longer, as its result would depend on how busy the computer is. */
 const safetyMs = 120_000;
 
+/** The queries before: Z3 works on one at a time. */
+let queue: Promise<unknown> = Promise.resolve();
+
 /** Z3 reached the safety time before its resource limit. */
 export class VerificationTimeout extends Error {
   constructor() {
@@ -318,7 +321,7 @@ async function solve<T>(query: VerificationQuery, resourceLimit: number, use: (a
     if (result === Z3_lbool.Z3_L_FALSE) return use({ status: "unsat" }, checks);
     if (result === Z3_lbool.Z3_L_UNDEF) {
       const reason = Z3.solver_get_reason_unknown(context, solver);
-      if (performance.now() - started >= safetyMs) throw new VerificationTimeout();
+      if (performance.now() - started >= safetyMs - 1000) throw new VerificationTimeout();
       return use({ status: "unknown", reason: `Z3: ${reason}` }, checks);
     }
 
@@ -353,7 +356,7 @@ export async function verify(query: VerificationQuery, options: VerificationOpti
   if (resourceLimit === 0) return { status: "unknown", reason: "Solver resource limit is zero" };
 
   try {
-    return await solve<VerificationResult>(query, resourceLimit, (answer, checks) => {
+    const turn = queue.then(() => solve<VerificationResult>(query, resourceLimit, (answer, checks) => {
       if (answer.status === "unsat") return { status: "proven" };
       if (answer.status === "unknown") return answer;
 
@@ -370,7 +373,9 @@ export async function verify(query: VerificationQuery, options: VerificationOpti
         };
       }
       return { status: "disproven", counterexample };
-    });
+    }));
+    queue = turn.catch(() => undefined);
+    return await turn;
   } catch (error) {
     if (error instanceof VerificationTimeout) throw error;
     const reason = error instanceof Error ? error.message : String(error);

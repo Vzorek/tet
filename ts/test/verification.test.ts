@@ -190,3 +190,9 @@ test("a proof takes as much of its limit whatever was solved before", async () =
   assert.ok(alone.includes("unknown") && alone.at(-1) !== "unknown");
   assert.deepEqual(await results(() => verify({ model, property: "invariant-preservation", operation: "increment" })), alone);
 });
+
+test("queries made at once each get their result", async () => {
+  const query: VerificationQuery = { model, property: "commutativity", operation: "decrement", concurrentOperation: "reset" };
+  const alone = await verify(query);
+  assert.deepEqual(await Promise.all([verify(query), verify(query), verify(query)]), [alone, alone, alone]);
+});

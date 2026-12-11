@@ -279,7 +279,8 @@ class Relay final : public TrafficClass {
         if (const auto uplink = UplinkFrame::read(bytes)) {
             const auto owner = owner_of(uplink->owner);
 
-            if (!owner || uplink->run != m_run)
+            // One without events is a sign of life, stale when carried.
+            if (!owner || uplink->run != m_run || uplink->count == 0)
                 return false;
 
             if (uplink->owner == sender)

@@ -42,8 +42,7 @@ class Library {
 
     std::uint64_t _version = 0; ///< Increases with every change of the contents.
 
-    /// Not the root's: a full library drops played sessions too, but the last `last_played`.
-    bool _drops_played = false;
+    /// A full library drops played sessions too, but the last of them.
     static constexpr std::size_t last_played = 3;
 
     Library(chronicler::PartitionHandle first, chronicler::PartitionHandle second) : m_halves{first, second} {
@@ -414,8 +413,7 @@ class Library {
         return std::find(m_used.begin(), m_used.end(), session) != m_used.end();
     }
 
-    /// The sessions and setups that something needs: what is pinned; the sessions that were started, or of those only the
-    /// last `last_played`; the setups of all these; and the newest revision of every setup. Not one that this firmware
+    /// The sessions and setups that something needs: what is pinned; the last `last_played` sessions that were started; the setups of all these; and the newest revision of every setup. Not one that this firmware
     /// does not read, unless it is pinned.
     std::set<std::uint64_t> needed() const {
         std::set<std::uint64_t> out = m_pinned;
@@ -424,7 +422,7 @@ class Library {
         for (auto id = m_used.rbegin(); id != m_used.rend(); ++id) {
             const auto* item = find(*id);
 
-            if (item && item->kind == ObjectKind::Session && (!_drops_played || played++ < last_played))
+            if (item && item->kind == ObjectKind::Session && played++ < last_played)
                 out.insert(*id);
         }
 
@@ -484,9 +482,7 @@ class Library {
         }
 
         if (total > capacity)
-            throw std::runtime_error(_drops_played ? "library is full"
-                                                   : "library is full: the root keeps every game it has played, so it "
-                                                     "holds no more until it is wiped");
+            throw std::runtime_error("library is full");
 
         return kept;
     }

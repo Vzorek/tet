@@ -1,8 +1,8 @@
 import { defineAdapter } from "../authoring.js";
 import type { artefact } from "./game.js";
 
-// Device type "generic": the Logic board's buttons by name. The render is the panel: green above its `green` setup
-// value, else red.
+// Device type "generic": the Logic board's buttons by name. The render is the panel: green from the goal on,
+// else red.
 defineAdapter<typeof artefact>(game => ({
   on: {
     left: () => game.events.slower(),
@@ -13,7 +13,7 @@ defineAdapter<typeof artefact>(game => ({
   },
   render() {
     const charge = game.state.charge.get();
-    return `${charge > game.params.green.get() ? "green" : "red"} charge=${charge} chargeRate=${game.state.chargeRate.get()} ` +
-      `drainRate=${game.state.drainRate.get()}`;
+    return `${charge * 100 >= game.params.goal.get() * game.params.capacity.get() ? "green" : "red"} charge=${charge} chargeRate=${game.state.chargeRate.get()} ` +
+      `beams=${game.state.beams.get()} drainRate=${game.state.drainRate.get()}`;
   },
 }));

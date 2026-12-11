@@ -14,17 +14,17 @@
 
 /// A root's console commands for the organizer's pause corrections
 /// (tet/docs/neighborhood-interactions.md#pause-corrections) and changes of shared values
-/// (tet/docs/shared-state.md#the-organizers-change), shared by the devices.
+/// (tet/docs/shared-state.md#the-organizers-change), shared by the devices. Those also tests use print as `print` does.
 namespace corrections_console {
 
 /// Prints one line per game invariant that `preview()` says a change would break, `TET INVARIANT invariant "<name>" ...`:
 /// a warning, the change is made all the same (tet/docs/neighborhood-interactions.md#game-invariants).
-template <class Preview> void warn(Preview&& preview) {
+template <class Preview, class Print = decltype(&printf)> void warn(Preview&& preview, Print&& print = printf) {
     try {
         for (const auto& violation : preview())
-            printf("TET INVARIANT %s\n", bricks::tet::partial::Invariants::describe(violation).c_str());
+            print("TET INVARIANT %s\n", bricks::tet::partial::Invariants::describe(violation).c_str());
     } catch (const std::runtime_error& error) {
-        printf("TET INVARIANT not checked: %s\n", error.what());
+        print("TET INVARIANT not checked: %s\n", error.what());
     }
 }
 
@@ -74,7 +74,8 @@ template <class Node> std::uint64_t list(const Node& node) {
  * the organizer's last change has another number, so that a change whose answer was lost can be repeated. Without any,
  * one line per shared value, `TET SHARED <value> <amount>`, and the number of the last change.
  */
-template <class Node> std::uint64_t share(Node& node, bricks::tet::Words& in, std::uint64_t now) {
+template <class Node, class Print = decltype(&printf)>
+std::uint64_t share(Node& node, bricks::tet::Words& in, std::uint64_t now, Print&& print = printf) {
     namespace shared = bricks::tet::shared;
     const auto* run = node.partial();
     auto* order = run && run->root() ? run->root()->order() : nullptr;
@@ -105,14 +106,14 @@ template <class Node> std::uint64_t share(Node& node, bricks::tet::Words& in, st
     }
 
     if (!parts.empty()) {
-        warn([&] { return node.preview(parts, now); });
+        warn([&] { return node.preview(parts, now); }, print);
         return node.change(parts, now);
     }
 
     unsigned slot = 0;
 
     for (const auto& value : order ? order->values() : std::span<const shared::Value>{})
-        printf("TET SHARED %u %ld\n", slot++, static_cast<long>(value.value));
+        print("TET SHARED %u %ld\n", slot++, static_cast<long>(value.value));
 
     return last;
 }
@@ -122,7 +123,8 @@ template <class Node> std::uint64_t share(Node& node, bricks::tet::Words& in, st
  * tet/docs/shared-state.md#the-console-of-the-root); `conflicts apply|dismiss <mac> <time>` decides about one. Answers
  * how many are undecided.
  */
-template <class Node> std::uint64_t conflicts(Node& node, bricks::tet::Words& in, std::uint64_t now) {
+template <class Node, class Print = decltype(&printf)>
+std::uint64_t conflicts(Node& node, bricks::tet::Words& in, std::uint64_t now, Print&& print = printf) {
     namespace shared = bricks::tet::shared;
     std::string verb, device;
 
@@ -166,7 +168,7 @@ template <class Node> std::uint64_t conflicts(Node& node, bricks::tet::Words& in
                 fix = fixed.empty() ? "-" : "same";
 
             const auto* of = run->views() ? run->views()->device(id) : nullptr;
-            printf("TET CONFLICT %012llx %lu %lu %u %u %u %s %ld %s %s %s %s\n", static_cast<unsigned long long>(id),
+            print("TET CONFLICT %012llx %lu %lu %u %u %u %s %ld %s %s %s %s\n", static_cast<unsigned long long>(id),
                    static_cast<unsigned long>(entry.when),
                    static_cast<unsigned long>(session > entry.when ? session - entry.when : 0),
                    static_cast<unsigned>(of ? of->class_index : run->class_index()), static_cast<unsigned>(entry.event),

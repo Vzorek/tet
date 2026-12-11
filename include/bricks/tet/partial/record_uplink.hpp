@@ -16,7 +16,8 @@ namespace bricks::tet::partial {
 /**
  * @brief A device's game records but `P`, `H`, `W` and `A`, sent to a full root from flash in journal order, numbered from 1
  * for a cumulative ack. A transaction's part is one record, its ending, so the root sees it whole.
- * See tet/docs/neighborhood-interactions.md#the-device-records-and-the-outbox.
+ * See tet/docs/neighborhood-interactions.md#the-device-records-and-the-outbox. A device with nothing to send still
+ * sends the root a sign of life now and then (tet/docs/radio.md#signs-of-life).
  */
 template <chronicler::Journal Log>
 class BasicRecordUplink final : public Airtime::Source,
@@ -24,6 +25,10 @@ class BasicRecordUplink final : public Airtime::Source,
                                 private Uplink::Events {
   public:
     using DeviceJournal = BasicDeviceJournal<Log>;
+
+    /// After a frame, a sign of life is due in at least this, and at most as much longer, at random.
+    static constexpr std::uint32_t alive_ms = 180'000;
+    static constexpr std::uint32_t alive_spread_ms = 60'000;
 
     static bool sent(std::uint8_t kind) {
         return kind != LocalRecords::snapshot_kind && kind != LocalRecords::held_kind &&
@@ -34,7 +39,8 @@ class BasicRecordUplink final : public Airtime::Source,
     }
 
     /// Starts a run for `owner` from `journal`'s current run: the records it holds are made, the synced ones acked.
-    void open(std::uint32_t run, DeviceId owner, DeviceJournal& journal) {
+    /// `random` spreads the devices' signs of life.
+    void open(std::uint32_t run, DeviceId owner, DeviceJournal& journal, std::uint64_t random) {
         m_journal = &journal;
         m_buffer.resize(journal.max_record_size() + 1);
 
@@ -79,6 +85,8 @@ class BasicRecordUplink final : public Airtime::Source,
 
         m_cursor = m_oldest;
         m_uplink.open(run, owner, *this, reclaimed + synced);
+        m_alive_ms.reset();
+        m_random = static_cast<std::uint32_t>(random);
     }
 
     void close() {
@@ -128,7 +136,17 @@ class BasicRecordUplink final : public Airtime::Source,
     }
 
     std::optional<Airtime::Frame> poll(std::uint64_t now, std::span<std::uint8_t> output) override {
-        return m_uplink.poll(now, output);
+        auto frame = m_uplink.poll(now, output);
+
+        if (!frame && m_alive_ms && now >= *m_alive_ms)
+            frame = m_uplink.alive(output);
+
+        if (frame || !m_alive_ms) {
+            m_random = m_random * 1'664'525 + 1'013'904'223; // Numerical Recipes' generator; its high bits are good.
+            m_alive_ms = now + alive_ms + (m_random >> 16) % alive_spread_ms;
+        }
+
+        return frame;
     }
 
     /// Records journaled to be sent in this run.
@@ -163,6 +181,8 @@ class BasicRecordUplink final : public Airtime::Source,
     DeviceJournal* m_journal = nullptr;
     Uplink m_uplink;
     std::uint32_t m_made = 0;
+    std::optional<std::uint64_t> m_alive_ms; ///< When a sign of life is due.
+    std::uint32_t m_random = 0;
     std::optional<Place> m_oldest;         ///< The oldest record not acknowledged.
     std::optional<std::uint32_t> m_snapshot; ///< Entry id of the newest `P`.
     std::uint32_t m_answer = 0;  ///< Entry id of the newest `A`,

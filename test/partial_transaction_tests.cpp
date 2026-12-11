@@ -205,7 +205,7 @@ struct Device {
 
         if (full) {
             records = std::make_unique<partial::RecordUplink>();
-            records->open(run, owner, *journal);
+            records->open(run, owner, *journal, 0);
             journal->use(records.get());
             play->uploads = records.get();
         }

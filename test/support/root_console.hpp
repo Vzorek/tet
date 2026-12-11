@@ -1,0 +1,123 @@
+#pragma once
+
+#include "../../devices/common/corrections_console.hpp"
+#include "bricks/tet/console_library.hpp"
+#include "bricks/tet/console_linking.hpp"
+#include "bricks/tet/console_params.hpp"
+#include "bricks/tet/console_views.hpp"
+#include "schwi_common.hpp"
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace bricks::tet::test {
+
+/// A simulated full root's console: answers a line as the root's firmware does.
+class RootConsole {
+  public:
+    /// Runs what may send in the simulation, through which an exception does not pass.
+    using Act = std::function<void(std::function<void(Node&, std::uint64_t local)>)>;
+
+    explicit RootConsole(Act act) : m_act(std::move(act)) {}
+
+    std::string answer(Node& root, std::uint64_t mac, std::uint64_t local, const std::string& line) {
+        try {
+            return reply(root, mac, local, line);
+        } catch (const std::exception& error) {
+            return "TET ERROR " + line.substr(0, line.find(' ')) + ": " + error.what();
+        }
+    }
+
+  private:
+    Act m_act;
+    std::vector<std::uint8_t> m_upload; ///< What `data` brought so far.
+
+    std::string reply(Node& root, std::uint64_t mac, std::uint64_t local, const std::string& line) {
+        const auto verb = line.substr(0, line.find(' '));
+
+        if (verb == "status") {
+            const auto& state = root.device().state();
+            char out[256];
+            std::snprintf(out, sizeof out,
+                          "TET STATUS mac=%012llx root=1 seq=%llu session=%016llx run=%016llx running=%d error=%s",
+                          static_cast<unsigned long long>(mac), static_cast<unsigned long long>(state.seq),
+                          static_cast<unsigned long long>(state.session), static_cast<unsigned long long>(state.run),
+                          state.timeline.running(),
+                          root.error() ? std::string(tet::name(*root.error())).c_str() : "none");
+            return out;
+        }
+
+        if (auto out = library_query(root.library(), line))
+            return *out;
+
+        if (auto out = views_query(root.partial(), mac, line, local))
+            return *out;
+
+        const auto rest = line.substr(std::min(line.size(), verb.size() + 1));
+        const auto done = [&](std::uint64_t result) { return "TET OK " + verb + " " + detail::hex_number(result); };
+
+        if (verb == "drop") {
+            m_upload.clear();
+            return done(0);
+        }
+
+        if (verb == "data") {
+            for (std::size_t i = 0; i + 1 < rest.size(); i += 2)
+                m_upload.push_back(static_cast<std::uint8_t>(detail::read_hex_number(rest.substr(i, 2))));
+
+            return done(m_upload.size());
+        }
+
+        if (verb == "put")
+            return done(root.library().put(std::exchange(m_upload, {})));
+
+        if (verb == "has")
+            return done(root.library().contains(detail::read_hex_number(rest)));
+
+        std::optional<std::string> out, refusal;
+        std::string lines; // What it prints before its answer.
+        const auto print = [&](const char* format, auto... values) {
+            char text[256];
+            std::snprintf(text, sizeof text, format, values...);
+            lines += text;
+        };
+        m_act([&](Node& node, std::uint64_t at) {
+            try {
+                if (verb == "create") {
+                    out = done(node.create_session(detail::read_hex_number(rest), at));
+                } else if (verb == "load") {
+                    node.load_session(detail::read_hex_number(rest), at);
+                    out = done(0);
+                } else if (verb == "start" || verb == "pause") {
+                    verb == "start" ? node.start(at) : node.pause(at);
+                    out = done(0);
+                } else if (verb == "share" || verb == "conflicts") {
+                    Words in(rest);
+                    out = done(verb == "share" ? corrections_console::share(node, in, at, print)
+                                               : corrections_console::conflicts(node, in, at, print));
+                } else {
+                    out = linking_command(node, line, at);
+
+                    if (!out)
+                        out = params_command(node, line, at);
+                }
+            } catch (const std::exception& error) {
+                refusal = error.what();
+            }
+        });
+
+        if (!out)
+            throw std::runtime_error(refusal.value_or("unknown command"));
+
+        return lines + *out;
+    }
+};
+
+} // namespace bricks::tet::test

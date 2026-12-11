@@ -10,6 +10,7 @@
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <random>
 #include <source_location>
 #include <vector>
 
@@ -74,7 +75,7 @@ struct Altar {
         if (fresh)
             require(journal.start_run(Bytes{1}), "a run starts");
 
-        uplink.open(5, own, journal);
+        uplink.open(5, own, journal, 0);
         journal.use(&uplink);
         play.uploads = &uplink;
         play.snapshot_every = snapshot_every;
@@ -114,6 +115,28 @@ shared::Write change(tet::DeviceId device, std::uint16_t number, std::uint32_t w
             .when = when,
             .event = 1,
             .parts = {{.operation = shared::Operation::Add, .slot = 0, .amount = amount}}};
+}
+
+/// Devices that start together give their first signs of life apart.
+void signs_of_life(const Package& package) {
+    esp_partition_t flash(32 * 4096);
+    Altar altar(package, flash, true);
+    std::mt19937_64 random(1);
+    Bytes output(tet::frame_bytes);
+    std::uint64_t first = UINT64_MAX, last = 0;
+
+    for (int i = 0; i < 20; ++i) {
+        altar.uplink.open(5, own, altar.journal, random());
+        std::uint64_t now = 0;
+
+        while (!altar.uplink.poll(now, output))
+            now += 100;
+
+        first = std::min(first, now);
+        last = std::max(last, now);
+    }
+
+    require(first >= 180'000 && last <= 240'000 && last - first > 30'000, "spread over three to four minutes");
 }
 
 void hitting(const Package& package) {
@@ -484,6 +507,7 @@ int main(int argc, char** argv) {
         package.row.push_back({.key = key.key, .value = 100});
 
     gated.row = package.row;
+    signs_of_life(package);
     hitting(package);
     sparing(package);
     power_cuts(package);

@@ -11,12 +11,8 @@
 // prints the terminal's path (and links `link` to it) and runs until interrupted; when the admin disconnects it offers a
 // new terminal, as the admin makes its terminal exclusive. Not a test: nothing is checked.
 #include "bricks/tet/bayou/root_services.hpp"
-#include "bricks/tet/console_library.hpp"
-#include "bricks/tet/console_linking.hpp"
-#include "bricks/tet/console_params.hpp"
-#include "bricks/tet/console_views.hpp"
-#include "../devices/common/corrections_console.hpp"
 #include "support/recording_hardware.hpp"
+#include "support/root_console.hpp"
 #include "support/runtime_packages.hpp"
 #include "support/schwi_common.hpp"
 
@@ -181,93 +177,6 @@ struct Field {
     }
 };
 
-/// The root's answer to one console line, as the firmware gives it; `upload` is what `data` brought so far.
-std::string answer(Field& field, std::vector<std::uint8_t>& upload, const std::string& line) {
-    auto& root = field.node(Root);
-    const auto local = field.local(Root);
-    const auto verb = line.substr(0, line.find(' '));
-
-    try {
-        if (verb == "status") {
-            const auto& state = root.device().state();
-            char out[256];
-            std::snprintf(out, sizeof out, "TET STATUS mac=%012llx root=1 seq=%llu session=%016llx run=%016llx running=%d error=%s",
-                          static_cast<unsigned long long>(mac(Root)), static_cast<unsigned long long>(state.seq),
-                          static_cast<unsigned long long>(state.session), static_cast<unsigned long long>(state.run),
-                          state.timeline.running(), root.error() ? std::string(tet::name(*root.error())).c_str() : "none");
-            return out;
-        }
-
-        if (auto reply = tet::library_query(root.library(), line))
-            return *reply;
-
-        if (auto reply = tet::views_query(root.partial(), mac(Root), line, local))
-            return *reply;
-
-        const auto hex = line.substr(std::min(line.size(), verb.size() + 1));
-        const auto id = [&] { return tet::detail::read_hex_number(hex); };
-        const auto done = [&](std::uint64_t result) { return "TET OK " + verb + " " + tet::detail::hex_number(result); };
-
-        if (verb == "drop") {
-            upload.clear();
-            return done(0);
-        }
-
-        if (verb == "data") {
-            for (std::size_t i = 0; i + 1 < hex.size(); i += 2)
-                upload.push_back(static_cast<std::uint8_t>(tet::detail::read_hex_number(hex.substr(i, 2))));
-
-            return done(upload.size());
-        }
-
-        if (verb == "put")
-            return done(root.library().put(std::exchange(upload, {})));
-
-        if (verb == "has")
-            return done(root.library().contains(id()));
-
-        // What may send does so in the simulation, through which a refusal does not pass.
-        std::optional<std::string> reply, refusal;
-        char* text = nullptr;
-        std::size_t size = 0;
-        auto* const console = std::exchange(stdout, open_memstream(&text, &size)); // What it prints before its answer.
-        field.act(Root, [&](tet::test::Node& n, std::uint64_t at) {
-            try {
-                if (verb == "create") {
-                    reply = done(n.create_session(id(), at));
-                } else if (verb == "load") {
-                    n.load_session(id(), at);
-                    reply = done(0);
-                } else if (verb == "start" || verb == "pause") {
-                    verb == "start" ? n.start(at) : n.pause(at);
-                    reply = done(0);
-                } else if (verb == "share" || verb == "conflicts") {
-                    tet::Words in(hex);
-                    reply = done(verb == "share" ? corrections_console::share(n, in, at)
-                                                 : corrections_console::conflicts(n, in, at));
-                } else {
-                    reply = tet::linking_command(n, line, at);
-
-                    if (!reply)
-                        reply = tet::params_command(n, line, at);
-                }
-            } catch (const std::exception& error) {
-                refusal = error.what();
-            }
-        });
-        std::fclose(std::exchange(stdout, console));
-        const std::string lines = text;
-        std::free(text);
-
-        if (!reply)
-            throw std::runtime_error(refusal.value_or("unknown command"));
-
-        return lines + *reply;
-    } catch (const std::exception& error) {
-        return "TET ERROR " + verb + ": " + error.what();
-    }
-}
-
 /**
  * Two conflicts to decide, over the boss's hit points. The first shrine is out of reach while the organizer heals the
  * boss, and nurses and mends what is no longer badly hurt. The second is while the boss is killed and the organizer revives
@@ -357,8 +266,8 @@ int main(int argc, char** argv) {
     const std::string link = argc > 2 ? argv[2] : "";
     raid = argc == 4 && std::string(argv[3]) == "raid-boss";
     int terminal = open_terminal(link);
-    std::vector<std::uint8_t> upload;
     Field field(read_package(argv[1], raid ? "raid-boss" : "full-charging"));
+    RootConsole console([&](auto run) { field.act(Root, std::move(run)); });
     field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.create_session(field.setup, local); });
     field.pass(raid ? 6000ms : 3000ms);
     for (const auto i : {Pat, Quin}) {
@@ -403,7 +312,7 @@ int main(int argc, char** argv) {
             if (line.empty())
                 continue;
 
-            const auto reply = answer(field, upload, line) + "\r\n";
+            const auto reply = console.answer(field.node(Root), mac(Root), field.local(Root), line) + "\r\n";
             for (std::size_t sent = 0; sent < reply.size();) {
                 const auto written = write(terminal, reply.data() + sent, reply.size() - sent);
                 if (written > 0)

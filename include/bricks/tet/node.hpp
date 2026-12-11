@@ -129,8 +129,6 @@ class Node {
         if (!m_services.commitment.select)
             throw std::runtime_error("commitment policy requires a selector");
 
-        m_library._drops_played = !m_is_root;
-
         m_airtime.send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             if (send)
                 send(bytes, ttl);
@@ -421,8 +419,12 @@ class Node {
             const auto kept = m_run ? params(local_ms) : std::vector<Param>{};
             const auto id = make_session(saved, setup, decode_session(m_library.read(session)).game, local_ms);
 
-            for (const auto& param : kept)
-                change(param.name, param.value, local_ms);
+            try {
+                for (const auto& param : kept)
+                    change(param.name, param.value, local_ms);
+            } catch (const std::exception& error) {
+                throw std::runtime_error(std::string("linked, but the params are not set again: ") + error.what());
+            }
 
             return id;
         }
@@ -625,10 +627,10 @@ class Node {
                  std::optional<std::int8_t> rssi = std::nullopt) {
         m_now = local_ms;
         m_device.heard(local_ms);
+        heard(sender, local_ms);
 
         if (!bytes.empty() && Replicator::handles(bytes[0])) {
             m_replicator.receive(bytes, local_ms);
-            heard(sender, local_ms);
             return;
         }
 
@@ -662,7 +664,6 @@ class Node {
 
         if (!bytes.empty() && (bytes[0] == detail::register_magic || bytes[0] == MembersPacket::magic)) {
             m_device.receive(bytes, local_ms, sender);
-            heard(sender, local_ms);
             return;
         }
 
@@ -1453,10 +1454,15 @@ class Node {
 
         std::set<std::uint64_t> pinned(ids.begin(), ids.end());
 
-        // The revision the session goes by, which may be neither its own nor the newest.
+        // The revision the session goes by, which may be neither its own nor the newest. `load` reports a game that this
+        // firmware does not read.
         if (m_is_root && m_device.state().root == m_mac &&
-            std::ranges::all_of(ids, [&](std::uint64_t id) { return m_library.contains(id); }))
-            pinned.insert(current().id);
+            std::ranges::all_of(ids, [&](std::uint64_t id) { return m_library.contains(id); })) {
+            try {
+                pinned.insert(current().id);
+            } catch (const std::runtime_error&) {
+            }
+        }
 
         m_library.pin(std::move(pinned));
         m_replicator.require(std::move(ids));
@@ -1538,7 +1544,7 @@ class Node {
         m_airtime.poll(local_ms, Airtime::Priority::Command);
     }
 
-    /// Notes the original sender of a frame Node consumed itself.
+    /// Tells the run the original sender of a frame, whatever it is.
     void heard(std::uint64_t sender, std::uint64_t local_ms) {
         if (m_run)
             m_run->heard(sender, local_ms);

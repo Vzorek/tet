@@ -85,8 +85,12 @@ class Neighborhood {
     /// Change in dB past a threshold before the distance changes, either way, so a neighbor standing at a threshold
     /// does not flap between two distances.
     static constexpr int hysteresis_db = 2;
-    /// Each frame moves the smoothed signal strength `1 / smoothing` of the way to its own.
+    /// Each frame moves the smoothed signal strength `1 / smoothing` of the way to its own. The simulator's radio needs none.
+#ifdef TET_SIGNAL_SMOOTHING
+    static constexpr int smoothing = TET_SIGNAL_SMOOTHING;
+#else
     static constexpr int smoothing = 4;
+#endif
 
     static_assert(sizeof(Neighbor) == bayou::device_limits::neighbor_bytes);
 

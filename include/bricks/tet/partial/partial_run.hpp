@@ -236,7 +236,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             return;
 
         if (m_views)
-            hear(sender, bytes, local_ms);
+            hear(bytes, local_ms);
 
         if (m_carrier->receive(sender, bytes, local_ms, rssi)) {
             meet(local_ms);
@@ -288,6 +288,9 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     void heard(std::uint64_t sender, std::uint64_t local_ms) override {
         if (m_relay)
             m_relay->heard(sender, local_ms);
+
+        if (m_views && m_views->device(sender))
+            m_heard.at(sender) = local_ms + 1;
     }
 
     /// Pushes or applies the timeline's events, then fires the ticks and a scheduled event that are due while the run is
@@ -538,7 +541,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         return m_views.get();
     }
 
-    /// A full root: the local time it last heard device `id`, directly or by a record frame it sent; none since boot.
+    /// A full root: the local time it last heard device `id`, by any frame of it; none since boot.
     std::optional<std::uint64_t> heard(DeviceId id) const {
         const auto at = m_heard.get(id);
         return at ? std::optional(at - 1) : std::nullopt;
@@ -692,12 +695,8 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         m_local->meet(time(local_ms), resumed);
     }
 
-    /// A full root notes when it heard a device of the run: the frame's sender, and the owner a record frame names,
-    /// which another resident may have carried.
-    void hear(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms) {
-        if (m_views->device(sender))
-            m_heard.at(sender) = local_ms + 1;
-
+    /// A full root notes that it heard the owner a record frame names, which another resident may have carried.
+    void hear(std::span<const std::uint8_t> bytes, std::uint64_t local_ms) {
         if (bytes[0] != UplinkFrame::tag)
             return;
 
@@ -892,7 +891,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
     /// A device's records go to the full root through `m_records`, which also decides what its journal may reclaim.
     void open_records(std::uint32_t run) {
-        m_records.open(run, m_resident.mac, m_device.journal());
+        m_records.open(run, m_resident.mac, m_device.journal(), m_resident.random());
         m_device.journal().use(&m_records);
         m_local->uploads = &m_records;
         m_local->interactions().published = &m_singletons;

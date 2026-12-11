@@ -43,6 +43,8 @@ export interface BrowserBuildResult {
   diagnostics: BrowserDiagnostic[];
   packageBytes?: Uint8Array;
   metadata?: RuntimePackage;
+  /** The names table's lines after its header (tet/docs/game-build.md#names-table). */
+  names?: string;
   verification?: CompileResult["verification"];
   rootVerification?: CompileResult["rootVerification"];
 }
@@ -118,7 +120,7 @@ export async function buildBrowserGame(files: Readonly<Record<string, string>>, 
     const packageBytes = result.artifacts?.find(artifact => artifact.name === "package.bin")?.content;
     return {
       diagnostics: result.diagnostics.map(browserDiagnostic), packageBytes: packageBytes as Uint8Array | undefined,
-      metadata: result.runtimePackage, verification: result.verification, rootVerification: result.rootVerification,
+      metadata: result.runtimePackage, names: result.names, verification: result.verification, rootVerification: result.rootVerification,
     };
   } catch (error) {
     return { diagnostics: [...diagnostics.map(browserDiagnostic), {
@@ -245,7 +247,7 @@ export function probeBrowserAdapter(code: string, timeoutMs = 1000, events?: rea
     let worker: Worker;
     try { worker = new Worker(url); }
     catch (error) { URL.revokeObjectURL(url); throw error; }
-    const nonce = crypto.randomUUID();
+    const nonce = crypto.getRandomValues(new Uint32Array(4)).join("-"); // randomUUID wants a secure context.
     const finish = (result?: string): void => { clearTimeout(timer); worker.terminate(); URL.revokeObjectURL(url); resolveProbe(result); };
     const timer = setTimeout(() => finish(`loading failed: device adapter exceeded ${timeoutMs} ms`), timeoutMs);
     worker.onmessage = event => {
@@ -260,26 +262,24 @@ export function probeBrowserAdapter(code: string, timeoutMs = 1000, events?: rea
 
 let initialization: Promise<void> | undefined;
 let bundlerInitialization: Promise<void> | undefined;
-/** Initialize once in the compiler worker. Z3 requires COOP/COEP and same-origin assets, never a remote service. */
-export function initializeBrowserCompiler(options: { esbuildWasmURL: string; z3ScriptURL: string; z3WasmURL?: string }): Promise<void> {
+/**
+ * Initialize once in the compiler worker, with what it would otherwise load: that worker runs a project's code and reaches
+ * no network. Z3 requires COOP/COEP.
+ */
+export function initializeBrowserCompiler(assets: { esbuildWasm: ArrayBuffer; z3Script: string; z3Wasm: ArrayBuffer }): Promise<void> {
   return initialization ??= (async () => {
     if (!globalThis.crossOriginIsolated) throw Error("Browser verification requires cross-origin isolation (COOP: same-origin; COEP: require-corp).");
     const esbuild = await import("esbuild-wasm");
-    await (bundlerInitialization ??= esbuild.initialize({ wasmURL: options.esbuildWasmURL, worker: false })
+    const wasmModule = await WebAssembly.compile(assets.esbuildWasm);
+    await (bundlerInitialization ??= esbuild.initialize({ wasmModule, worker: false })
       .catch(error => { bundlerInitialization = undefined; throw error; }));
-    const scriptURL = new URL(options.z3ScriptURL, globalThis.location.href).href;
-    const response = await fetch(scriptURL);
-    if (!response.ok) throw Error(`Cannot load Z3: ${response.status} ${response.statusText}`);
-    const source = await response.text();
-    // Emscripten's distribution is a classic script. Returning its factory also works from a module worker;
-    // pthreads load the original same-origin classic script through mainScriptUrlOrBlob.
+    // Emscripten's distribution is a classic script, which its threads load again.
     const globals = globalThis as typeof globalThis & { initZ3: unknown; global?: typeof globalThis };
-    // z3-solver's browser wrapper reads global.initZ3, while module workers expose globalThis.
+    // z3-solver's browser wrapper reads global.initZ3, while workers expose globalThis.
     globals.global ??= globalThis;
-    globals.initZ3 = new Function(`${source}\nreturn initZ3;`)();
+    globals.initZ3 = new Function(`${assets.z3Script}\nreturn initZ3;`)();
     await initializeVerification({
-      mainScriptUrlOrBlob: scriptURL,
-      locateFile: path => path.endsWith(".wasm") ? new URL(options.z3WasmURL ?? "z3-built.wasm", scriptURL).href : new URL(path, scriptURL).href,
+      mainScriptUrlOrBlob: new Blob([assets.z3Script], { type: "text/javascript" }), wasmBinary: assets.z3Wasm,
     });
   })().catch(error => { initialization = undefined; throw error; });
 }

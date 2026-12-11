@@ -10,7 +10,7 @@ import type { BuildOptions } from "../analysis/game-compiler.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
 const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
-const use = `import { defineGame as define, definePackage, deviceClass, local, global, random, sequence, setup } from ${JSON.stringify(authoring)};\n`;
+const use = `import { defineGame as define, definePackage, deviceClass, local, global, random, runtime, sequence, setup } from ${JSON.stringify(authoring)};\n`;
 const params = `
   fields: { resources: 1, applied: 0 },
   targets: { visits: "counter", factory: "flag" },
@@ -217,23 +217,31 @@ test("device class rejects forged stable actions and dynamic registrations", asy
 test("the build writes the admin's names table beside the package, naming that package by its SHA-256", async () => {
   await scenario(async build => {
     const { result, generated } = await build(`
-      export const pack = deviceClass({ name: "pack", state: {
+      export const boss = deviceClass({ name: "boss", singleton: true, state: {} });
+      export const pack = deviceClass({ name: "pack", params: {
+        capacity: setup.number({ min: 0, max: 100 }),
+        luck: setup.random.u32(0, 9),
+        drain: runtime.number({ min: 0, max: 9 }, 1),
+      }, state: {
         charge: local.number({ min: 0, max: 100 }, 5),
         team: local.number(setup.number({ min: 0, max: 1 }, { values: { red: 0, blue: 1 } })),
       } });
       pack.on("drain", pack.state.charge.subtract(1)).precondition(pack.state.charge.atLeast(1));
-      export default definePackage({ classes: [pack] });
+      export default definePackage({ root: "full", classes: [boss, pack] });
     `);
     assert.equal(result.namesFile, join(generated, "names.txt"), diagnostics(result));
     const bytes = await readFile(join(generated, "package.bin"));
     const names = await readFile(result.namesFile!, "utf8");
     assert.equal(names.split("\n")[0], `TETNAMES1 ${createHash("sha256").update(bytes).digest("hex")}`);
-    assert.match(names, /^class 0 pack$/m);
-    assert.match(names, /^value 0 65537 charge$/m);
-    assert.match(names, /^value 0 65538 team$/m);
-    assert.match(names, /^event 0 1 drain$/m);
-    assert.match(names, /^label 0 65538 0 red$/m);
-    assert.match(names, /^label 0 65538 1 blue$/m);
+    const code = (name: string) => new RegExp(`^value 1 (\\d+) ${name}$`, "m").exec(names)![1];
+    assert.match(names, /^class 1 pack$/m);
+    assert.match(names, /^value 1 131073 /m);
+    assert.deepEqual([...names.matchAll(/^label .*$/gm)].map(match => match[0]),
+      [`label 1 ${code("team")} 0 red`, `label 1 ${code("team")} 1 blue`]);
+    // A param says where its value comes from; a state field the setup starts is none.
+    assert.deepEqual([...names.matchAll(/^param .*$/gm)].map(match => match[0]).sort(),
+      [`param 1 ${code("capacity")} setup`, `param 1 ${code("drain")} runtime`, `param 1 ${code("luck")} random`].sort());
+    assert.match(names, /^event 1 1 drain$/m);
     // The names stay off the devices: this game has no device adapter, so no field name is in its package.
     assert.ok(!bytes.includes(Buffer.from("charge")));
   });

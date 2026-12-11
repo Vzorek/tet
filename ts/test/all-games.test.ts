@@ -40,16 +40,12 @@ test("every game builds to its recorded bytes", async () => {
     for (const build of builds) {
       const result = await buildGame(build.project, join(out, build.name), build.options);
       assert.ok(result.files.length, `${build.name} builds`);
-      // Z3 does not give the same counterexample, or finish its checks in the same order, from run to run; on the stress
-      // games its precondition-stability checks time out or not with the machine's load, so their results are not pinned.
-      const unstable = (item: ts.Diagnostic) => build.name.startsWith("stress-games/") && (item.code === 1001 || item.code === 1003) &&
-        / -> \S+: (A concurrent operation can invalidate|Precondition stability is unverified)/.test(String(item.messageText)) ||
-        /^Not checked: whether the game's classes load/.test(String(item.messageText)); // Studio's engine is not built.
+      // Studio's engine is not built.
+      const unstable = (item: ts.Diagnostic) => /^Not checked: whether the game's classes load/.test(String(item.messageText));
       lines.push(...result.diagnostics.filter(item => !unstable(item)).map(item => {
         const where = item.file && item.start !== undefined ? item.file.getLineAndCharacterOfPosition(item.start) : undefined;
         const at = item.file && where ? `${relative(tet, item.file.fileName)}:${where.line + 1}:${where.character + 1}` : "package";
-        const message = ts.flattenDiagnosticMessageText(item.messageText, " ").replace(/\n/g, " ")
-          .replace(/Counterexample: \{.*\}$/, "Counterexample: (not pinned)");
+        const message = ts.flattenDiagnosticMessageText(item.messageText, " ").replace(/\n/g, " ");
         return `${build.name} ${ts.DiagnosticCategory[item.category].toLowerCase()} ${item.source ?? "TS"}${item.code} ${at} ${message}`;
       }).sort());
       for (const file of result.files) {

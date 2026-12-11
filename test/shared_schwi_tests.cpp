@@ -749,21 +749,22 @@ void conflicts(Field& field) {
 std::string conflicts_console(Field& field, const std::string& line) {
     std::string out;
     field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
-        char* printed = nullptr;
-        std::size_t size = 0;
-        auto* const console = std::exchange(stdout, open_memstream(&printed, &size));
+        std::string printed;
+        const auto print = [&](const char* format, auto... values) {
+            char text[256];
+            std::snprintf(text, sizeof text, format, values...);
+            printed += text;
+        };
         std::string answer;
 
         try {
             tet::Words words(line);
-            answer = std::to_string(corrections_console::conflicts(n, words, local));
+            answer = std::to_string(corrections_console::conflicts(n, words, local, print));
         } catch (const std::exception& error) {
             answer = error.what();
         }
 
-        std::fclose(std::exchange(stdout, console));
         out = printed + answer;
-        std::free(printed);
     });
     return out;
 }

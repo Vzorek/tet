@@ -632,7 +632,7 @@ void params_relinked(Field& field) {
     require(field.becomes(One, "joined altar"), "joined");
     const auto run = field.run();
     field.console("link shrine " + field.text(One));
-    require(field.run() != run && field.console("params 0") == "TET OK params 1 hit 10 1 1000", "a new run, the value");
+    require(field.run() != run && field.console("params 1") == "TET OK params 3 hit 10 1 1000", "a new run, the value");
     require(field.becomes(One, "joined shrine"), "and again");
     field.start();
     field.pass(3000ms);

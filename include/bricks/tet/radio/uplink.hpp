@@ -183,6 +183,16 @@ class Uplink final : public Airtime::Source {
         return Airtime::Frame{.bytes = written->bytes, .nearby = false};
     }
 
+    /// Writes a frame without events, which tells the root only that this device is there; the root does not answer it.
+    std::optional<Airtime::Frame> alive(std::span<std::uint8_t> output) const {
+        bayou::detail::PacketWriter writer(output);
+
+        if (!m_open || !header(writer, m_acked + 1))
+            return std::nullopt;
+
+        return Airtime::Frame{.bytes = writer.size(), .nearby = false};
+    }
+
     /// Highest sequence the root has acknowledged.
     std::uint32_t acked() const {
         return m_acked;
@@ -243,12 +253,17 @@ class Uplink final : public Airtime::Source {
         std::uint32_t last; ///< Sequence of the last event in the frame.
     };
 
+    /// The header of a frame from event `first` on, of no events yet.
+    bool header(bayou::detail::PacketWriter& writer, std::uint32_t first) const {
+        return m_owner != 0 && writer.byte(UplinkFrame::tag) && writer.number(m_run) &&
+               writer.value(m_owner, device_id_bytes) && writer.number(first) && writer.byte(0);
+    }
+
     /// The frame from event `first` on, as many as fit; nothing if not even the first does.
     std::optional<Written> write(std::span<std::uint8_t> output, std::uint32_t first) const {
         bayou::detail::PacketWriter writer(output);
 
-        if (m_owner == 0 || !writer.byte(UplinkFrame::tag) || !writer.number(m_run) || !writer.value(m_owner, device_id_bytes) ||
-            !writer.number(first) || !writer.byte(0))
+        if (!header(writer, first))
             return std::nullopt;
 
         const auto count_at = writer.size() - 1;

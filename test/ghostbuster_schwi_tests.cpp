@@ -1,8 +1,9 @@
 // GhostBuster (ts/games/ghostbuster, tet/docs/ghostbuster-game.md) through Node over the Schwi radio, in
-// the default mode, the full root playing the rule-less organizer. One device of each class: a charger refills a pack at touch, a beam
-// leaves a ghost untouched, an angry ghost drains a pack in reach and an artefact near it, a beaming pack charges an
-// artefact whose rate its buttons raised, and drains a portal, ten times faster while a charger's button is held,
-// until it closes for good. The root's actual view of every device is the device's state as played.
+// the default mode, the full root playing the organizer. One device of each class and a second pack: a charger refills
+// a pack at touch, a beam leaves a ghost untouched, an angry ghost drains a pack in reach and an artefact near it, two
+// packs beaming together charge an artefact that one alone cannot, which unlocks the portal for good, and a beam drains
+// it, ten times faster while a charger's button is held, until it closes and the players win. The root's actual view of
+// every device is the device's state as played.
 #include "bricks/tet/bayou/root_services.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
@@ -33,10 +34,10 @@ std::optional<std::int8_t> dbm(double rssi) {
     return static_cast<std::int8_t>(std::clamp(std::lround(rssi), -128l, 127l));
 }
 
-enum : std::size_t { Root, Charger, Ghost, Artefact, Portal, Pat, Count };
+enum : std::size_t { Root, Charger, Ghost, Artefact, Portal, Pat, Quin, LateArtefact, LatePortal, Count };
 
 /// The class each device declares.
-constexpr std::array<const char*, Count> classes{"organizer", "charger", "ghost", "artefact", "portal", "pack"};
+constexpr std::array<const char*, Count> classes{"organizer", "charger", "ghost", "artefact", "portal", "pack", "pack", "artefact", "portal"};
 
 std::vector<std::uint8_t> package;
 std::filesystem::path archive;
@@ -107,6 +108,7 @@ struct Field {
     std::vector<schwi::TypedDeviceHandle<State>> nodes;
     std::chrono::milliseconds now{0};
     std::uint64_t setup = 0;
+    std::uint64_t incomplete = 0; ///< A setup that does not say how many there are.
 
     Field() {
         const auto type = sim.add_device_class(
@@ -120,16 +122,16 @@ struct Field {
                 state.resident->transport.handle_radio_receive(event.payload, dbm(event.rssi));
             }));
 
-        // The charger north, the ghost south, the artefact east, the portal west; Pat with the root in the middle.
-        const std::array<schwi::Position, Count> at{{{0, 0}, {0, 9}, {0, -9}, {9, 0}, {-9, 0}, {0, 0}}};
+        // The charger north, the ghost south, the artefact east, the portal west; the packs with the root in the middle;
+        // the late ones are out of reach.
+        const std::array<schwi::Position, Count> at{{{0, 0}, {0, 9}, {0, -9}, {9, 0}, {-9, 0}, {0, 0}, {0, 0}, {100, 0}, {-100, 0}}};
 
         for (std::size_t i = 0; i < Count; ++i) {
             nodes.push_back(sim.add_device(type));
             sim.set_position(nodes[i], at[i]);
         }
 
-        // The thresholds and rates are the setup's, per device; these are the original's
-        // (tet/docs/ghostbuster-game.md).
+        // The original's values (tet/docs/ghostbuster-game.md).
         const auto index = tet::decode_package_index(package);
         const auto values = [&](std::initializer_list<std::pair<const char*, std::uint32_t>> named) {
             std::vector<tet::Setup::Value> out;
@@ -147,24 +149,28 @@ struct Field {
             .name = "ghostbuster",
             .revision = 1,
             .game = index.name,
+            .info = values({{"artefacts", 2}, {"portals", 2}}),
             .rows = {{.match = tet::Setup::Row::mac_match,
                       .id = mac(Artefact),
-                      .values = values({{"goal", 9000},
-                                        {"green", 90},
-                                        {"haunted", 100},
-                                        {"chargeRate", 1},
-                                        {"drainRate", 2}})},
+                      .values = values({{"chargeRate", 1}, {"drainRate", 2}})},
                      {.match = tet::Setup::Row::mac_match,
                       .id = mac(Portal),
-                      .values = values({{"attack", 1}, {"blast", 10}, {"energy", 3333}})},
+                      .values = values({{"energy", 3333}})},
                      {.match = tet::Setup::Row::mac_match,
-                      .id = mac(Pat),
-                      .values = values({{"drain", 1}, {"fireDrain", 5}, {"haunted", 40}})}}};
+                      .id = mac(LateArtefact),
+                      .values = values({{"chargeRate", 2}, {"drainRate", 2}})},
+                     {.match = tet::Setup::Row::mac_match,
+                      .id = mac(LatePortal),
+                      .values = values({{"energy", 1000}})}}};
 
         for (std::size_t i = 0; i < Count; ++i)
             node(i).library().put(package);
 
         setup = node(Root).library().put(tet::encode(plan));
+        auto lacking = plan;
+        lacking.name = "lacking";
+        lacking.info.clear();
+        incomplete = node(Root).library().put(tet::encode(lacking));
     }
 
     static void bind(schwi::Context& ctx, Resident& resident) {
@@ -252,20 +258,30 @@ struct Field {
 
 void play() {
     Field field;
+    bool refused = false;
+    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
+        try {
+            n.create_session(field.incomplete, local);
+        } catch (const std::runtime_error&) {
+            refused = true;
+        }
+    });
+    require(refused, "no game without the numbers of artefacts and portals");
     field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.create_session(field.setup, local); });
     field.pass(3000ms);
 
-    for (std::size_t i = 1; i < Count; ++i)
+    for (std::size_t i = 1; i < LateArtefact; ++i)
         require(field.node(i).status() == tet::test::Node::Status::Loaded && field.node(i).partial(),
                 "every device plays");
 
-    for (const auto i : {Charger, Ghost, Pat})
+    for (const auto i : {Charger, Ghost, Pat, Quin})
         field.hold(i, false);
 
     field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
     field.pass(3000ms);
     require(field.value(Pat, "charge") == 0 && field.shown(Artefact).starts_with("red"), "packs start empty");
-    require(field.value(Portal, "energy") == 3333 && field.shown(Portal).starts_with("open"), "the portal a third open");
+    require(field.value(Portal, "energy") == 3333 && field.shown(Portal).starts_with("locked"), "the portal a third full");
+    require(field.shown(Root) == "locked", "the organizer sees that the portals are locked");
     field.hold(Pat, true);
     field.pass(2000ms);
     require(field.value(Pat, "beam") == 0, "an empty pack does not beam");
@@ -301,26 +317,87 @@ void play() {
     field.hold(Ghost, false);
     require(field.settle([&] { return field.value(Ghost, "angry") == 0; }, 3000ms), "released, it calms");
 
-    // The artefact: its Right button raises the charge rate to 5, so a beam at touch out-charges its fade of 4 a
-    // second (by default it would not: 2 against 4).
-    for (int i = 0; i < 4; ++i)
-        require(field.input(Artefact, "right"), "Right raises the charge rate");
-
-    require(field.value(Artefact, "chargeRate") == 5, "the charge rate is 5");
+    // A portal is locked until the artefacts are charged.
     field.move(Pat, {1, 9});
     require(field.settle([&] { return field.value(Pat, "charge") == 360; }, 15'000ms), "Pat refills");
+    field.move(Pat, {-9, 1});
+    field.hold(Pat, true);
+    field.pass(8000ms);
+    require(field.value(Pat, "beam") == 1 && field.value(Portal, "energy") == 3333, "a locked portal ignores a beam");
+    field.hold(Pat, false);
+
+    // The organizer makes the artefacts smaller, so charged at 90, and Right raises the charge rate to 2. One beam then
+    // adds the 4 a second that the artefact fades, two beams twice as much.
+    const auto change = [&](const char* param, std::uint32_t value) {
+        field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.change(param, value, local); });
+    };
+    change("artefact.capacity", 100);
+    require(field.input(Artefact, "right") && field.value(Artefact, "chargeRate") == 2, "Right raises the charge rate");
+    field.move(Pat, {1, 9});
+    field.move(Quin, {-1, 9});
+    require(field.settle([&] { return field.value(Pat, "charge") == 360 && field.value(Quin, "charge") == 360; }, 15'000ms),
+            "both refill");
     field.move(Pat, {9, 1});
     field.hold(Pat, true);
-    require(field.settle([&] { return field.shown(Artefact).starts_with("green"); }, 30'000ms),
-            "a beam charges the artefact past 90: green");
+    field.pass(10'000ms);
+    require(field.value(Artefact, "charge") <= 8 && field.value(Artefact, "beams") == 1, "one beam does not charge it");
+    field.move(Quin, {9, -1});
+    field.hold(Quin, true);
+    require(field.settle([&] { return field.shown(Artefact).starts_with("green"); }, 30'000ms), "two beams do: green");
+    require(field.value(Artefact, "charge") >= 90, "at 90 % of its capacity");
+    field.pass(10'000ms);
+    require(field.shown(Root) == "locked", "but there are two");
+    change("pack.drain", 0);
+    change("pack.fireDrain", 0);
+    field.move(Charger, {9, 2});
+    field.pass(10'000ms);
+    require(field.shown(Artefact).starts_with("green") && field.shown(Portal).starts_with("locked"),
+            "one that nobody has heard of is missing");
+
+    // The late one is charged alone, while the first fades below the goal: no unlocking.
+    field.move(LateArtefact, {7, 8});
+    require(field.settle([&] { return field.node(LateArtefact).status() == tet::test::Node::Status::Loaded; }, 30'000ms),
+            "it joins");
+    field.move(Pat, {7, 8});
+    field.move(Quin, {7, 8});
+    require(field.settle([&] { return field.shown(LateArtefact).starts_with("green"); }, 60'000ms), "it is charged");
+    require(field.shown(Artefact).starts_with("red"), "the first has faded");
+    field.pass(10'000ms);
+    require(field.shown(LateArtefact).starts_with("green") && field.shown(Portal).starts_with("locked") &&
+                field.shown(Root) == "locked",
+            "both were charged, not at once");
+
+    // Between them both are beamed at.
+    field.move(Pat, {8, 4});
+    field.move(Quin, {8, 4});
+    field.pass(6000ms);
+    require(field.shown(Artefact).starts_with("red") && field.shown(Portal).starts_with("locked"), "not yet");
+    require(field.settle([&] { return field.shown(Portal).starts_with("open"); }, 60'000ms), "both unlock the portals");
+    require(field.shown(Artefact).starts_with("green") && field.shown(LateArtefact).starts_with("green"), "charged");
+    require(field.shown(Root) == "unlocked", "as the organizer sees");
+
+    // Two beams drain a portal twice as fast.
+    field.move(Pat, {-9, 1});
+    field.move(Quin, {-9, -1});
+    require(field.settle([&] { return field.value(Portal, "beams") == 2; }, 10'000ms), "two beams");
+    field.pass(2000ms);
+    const auto full = field.value(Portal, "energy");
+    field.pass(10'000ms);
+    const auto taken = full - field.value(Portal, "energy");
+    require(taken >= 36 && taken <= 44, "two beams take 4 a second");
     field.hold(Pat, false);
-    require(field.input(Artefact, "left") && field.value(Artefact, "chargeRate") == 4, "Left lowers it");
+    field.hold(Quin, false);
+    field.move(Quin, {0, 0});
+    change("pack.drain", 1);
+    change("pack.fireDrain", 5);
 
     // An angry ghost near the artefact empties it at 200 a second.
     field.move(Ghost, {9, -1});
     field.hold(Ghost, true);
     require(field.settle([&] { return field.value(Artefact, "charge") == 0; }, 5000ms), "an angry ghost drains it");
     require(field.shown(Artefact).starts_with("red"), "red again");
+    field.pass(3000ms);
+    require(field.shown(Portal).starts_with("open"), "the portal stays unlocked");
     field.hold(Ghost, false);
     field.move(Ghost, {0, -9});
 
@@ -329,10 +406,11 @@ void play() {
     field.move(Charger, {-9, 2});
     field.move(Pat, {-9, -1});
     require(field.settle([&] { return field.value(Pat, "charge") == 360; }, 15'000ms), "Pat refills beside the portal");
+    const auto before = field.value(Portal, "energy");
     field.hold(Pat, true);
     field.pass(5000ms);
     const auto attacked = field.value(Portal, "energy");
-    require(attacked < 3333 && attacked >= 3333 - 14, "a beam takes 2 a second");
+    require(attacked < before && attacked >= before - 14, "a beam takes 2 a second");
     field.hold(Charger, true);
     require(field.settle([&] { return field.value(Portal, "boost") > 0; }, 3000ms), "the admin button boosts");
     field.pass(5000ms);
@@ -340,9 +418,48 @@ void play() {
     require(field.settle([&] { return field.value(Portal, "energy") == 0; }, 200'000ms), "the portal is drained");
     require(field.shown(Portal).starts_with("closed"), "and closes");
     field.hold(Charger, false);
-    field.pass(5000ms);
+    field.pass(10'000ms);
     require(field.value(Portal, "energy") == 0 && !field.input(Portal, "button"), "a closed portal ignores everything");
+    require(field.shown(Root) == "unlocked", "another portal, not heard of, is open");
+    field.move(LatePortal, {-9, -3});
+    require(field.settle([&] { return field.node(LatePortal).status() == tet::test::Node::Status::Loaded; }, 30'000ms),
+            "it joins");
+    require(field.settle([&] { return field.shown(LatePortal).starts_with("open"); }, 10'000ms), "unlocked as it joins");
+    change("portal.attack", 100);
+    require(field.settle([&] { return field.shown(LatePortal).starts_with("closed"); }, 60'000ms), "it closes");
+    require(field.settle([&] { return field.shown(Root) == "won"; }, 10'000ms), "every portal closed, the players won");
     field.hold(Pat, false);
+
+    // A pack that is empty makes no more ticks, and the root still gets its last ones.
+    require(field.settle([&] { return field.value(Quin, "charge") == 0; }, 400'000ms), "Quin's charge runs out");
+    // Its records give way to shared values, for up to five minutes.
+    require(field.settle([&] { return field.agreed(Quin); }, 400'000ms), "the root knows");
+
+    // A device that makes no records, two hops from the root, still shows that it is there.
+    field.move(Portal, {-18, 0});
+    field.move(Quin, {-9, 0});
+    field.pass(5000ms);
+    const auto silent = field.run(Portal).records().made();
+    std::uint64_t longest = 0;
+
+    for (auto passed = 0s; passed < 20min; passed += 5s) {
+        field.pass(5000ms);
+        const auto heard = field.run(Root).heard(mac(Portal));
+        require(heard.has_value(), "the root has heard it");
+        longest = std::max(longest, field.resident(Root).local() - *heard);
+    }
+
+    require(field.run(Portal).records().made() == silent, "the portal records nothing");
+    require(longest >= 170'000 && longest < 250'000, "but gives a sign of life every three to four minutes");
+
+    // Any frame counts, also one that is no business of the run's.
+    for (const auto tag : {tet::LinkFrame::tag, tet::JoinFrame::tag}) {
+        field.pass(30'000ms);
+        field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
+            n.receive(mac(Portal), std::array<std::uint8_t, 1>{tag}, local);
+            require(field.run(Root).heard(mac(Portal)) == local, "any frame counts");
+        });
+    }
 
     // The root replays every device's records as played.
     field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.pause(local); });
@@ -358,54 +475,6 @@ void play() {
               << ", ghost " << field.run(Ghost).records().made() << "\n";
 }
 
-/**
- * The goal invariant as the root checks it reads each artefact's goal from its setup values (`params`), 9,000 in this
- * setup: it holds while the lowest charge is 9,000 and breaks at 9,001.
- */
-void goal() {
-    using Invariants = tet::partial::Invariants;
-    const auto index = tet::decode_package_index(package);
-    const tet::PackageCode code = [&](tet::PackageIndex::Range range) {
-        return std::string(reinterpret_cast<const char*>(package.data()) + range.offset, range.size);
-    };
-    const auto artefact = *index.find_class("artefact");
-    const auto game =
-        bayou::load_class<bayou::SessionGame>(index, code, artefact, std::nullopt, bayou::SessionGame::arena_bytes);
-    std::vector<bayou::SetupEntry> row;
-
-    for (const auto& [name, value] : {std::pair{"goal", 9000u},
-                                      {"green", 90u},
-                                      {"haunted", 100u},
-                                      {"chargeRate", 1u},
-                                      {"drainRate", 2u}}) {
-        const auto key = std::ranges::find(index.keys, std::string_view(name), [](const auto& k) { return k.name; });
-        require(key != index.keys.end(), "a GhostBuster setup key");
-        row.push_back({.key = key->key, .value = value});
-    }
-
-    // The charge: the one value of up to 10,000 that starts at 0, beside the goal at 9,000 and green at 90.
-    auto state = game->initial({.row = row});
-    std::size_t charge = 0;
-
-    while (game->field(charge).max != 10'000 || game->value(state, charge) != 0)
-        ++charge;
-
-    Invariants invariants(code(index.invariants),
-                          [&](const Invariants::Device&) { return game->initial({.row = row}); });
-    const auto broken = [&](std::uint32_t lowest) {
-        auto other = state;
-        game->assign(state, charge, lowest);
-        game->assign(other, charge, 9'500);
-        const std::vector<Invariants::Device> devices{
-            {.class_index = artefact, .id = mac(Artefact), .game = game.get(), .state = &state},
-            {.class_index = artefact, .id = mac(Artefact) + 100, .game = game.get(), .state = &other}};
-        return invariants.check(devices);
-    };
-    require(broken(9'000).empty(), "the goal holds at a lowest charge of 9,000");
-    require(broken(9'001) == std::vector<Invariants::Violation>{{.name = "goal still open"}}, "and breaks at 9,001");
-    std::cout << "ghostbuster: the root's goal invariant reads the setup's goal\n";
-}
-
 } // namespace
 
 int main(int argc, char** argv) {
@@ -416,7 +485,6 @@ int main(int argc, char** argv) {
     archive = directory;
     package = read_package(argv[1], "ghostbuster");
     play();
-    goal();
     std::filesystem::remove_all(archive);
     std::cout << "GhostBuster over Schwi passed\n";
 }
