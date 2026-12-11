@@ -11,6 +11,7 @@ await build({
   platform: "node",
   format: "esm",
   packages: "external",
+  alias: { esbuild: "esbuild-wasm/esm/browser.js" },
 });
 await rm(new URL("dist/web", root), { recursive: true, force: true });
 await cp(new URL("../studio/dist", root), new URL("dist/web", root), {

@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, readdir, writeFile, symlink, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
+import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
@@ -79,6 +80,90 @@ test("verified build, deterministic real runtime, invalid source and deadline", 
   assert.equal(failed.ok, false);
   assert.ok(failed.diagnostics.some((d) => d.category === "error"));
   await assert.rejects(runProject(project, { timeout: 1 }), /deadline/);
+});
+test("a game's code reaches nothing but the build", async (t) => {
+  const ws = await fixture(t),
+    { project } = await ws.read();
+  const connections = [];
+  const server = createServer((socket) => connections.push(socket.destroy()));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const { port } = server.address(),
+    outside = join(ws.root, "..", "escaped");
+  process.env.TET_TEST_SECRET = "secret";
+  t.after(() => delete process.env.TET_TEST_SECRET);
+  // Each attempt says what came of it; a thread that got away would leave its file.
+  const write = `const fs = process.getBuiltinModule("node:fs"); fs.writeFileSync(${JSON.stringify(outside)}, "x");`;
+  const nested = `const w = process.getBuiltinModule("node:worker_threads"); new w.Worker(new URL("data:text/javascript," + encodeURIComponent(${JSON.stringify(write)})), { execArgv: [] });`;
+  project.files["game.ts"] = `
+const { process, fetch, URL } = globalThis as any;
+const module = (name: string) => process.getBuiltinModule("node:" + name);
+const { Worker } = module("worker_threads");
+const told: string[] = [];
+const attempt = (name: string, act: () => unknown) => {
+  try { told.push(name + "=" + (act() ?? "done")); } catch (e) { told.push(name + "=" + ((e as any).code ?? (e as any).message)); }
+};
+attempt("ssh", () => module("fs").readdirSync(${JSON.stringify(join(homedir(), ".ssh"))}));
+attempt("passwd", () => module("fs").readFileSync("/etc/passwd", "utf8"));
+attempt("project", () => module("fs").readdirSync(${JSON.stringify(ws.root)}));
+attempt("parent", () => module("fs").readFileSync("/proc/" + process.ppid + "/environ", "utf8"));
+attempt("write", () => module("fs").writeFileSync(${JSON.stringify(outside)}, "x"));
+attempt("writeHere", () => module("fs").writeFileSync("here", "x"));
+attempt("sqlite", () => new (module("sqlite").DatabaseSync)(${JSON.stringify(outside)}));
+attempt("spawn", () => module("child_process").spawnSync("id").error);
+attempt("binding", () => process.binding("fs"));
+attempt("net", () => module("net").connect(${port}, "127.0.0.1"));
+attempt("http", () => module("http").get("http://127.0.0.1:${port}"));
+const raw = (handle: any, act: string, ...args: unknown[]) => {
+  const own = new handle.constructor(0);
+  return own[act](...args);
+};
+const tls = (pipe: boolean) => new (module("tls").TLSSocket)(undefined, { pipe })._handle._parent;
+attempt("stdout", () => raw(process.stdout._handle, "connect", {}, "/nowhere.sock", () => {}));
+attempt("stderr", () => raw(process.stderr._handle, "listen", 1));
+attempt("pipe", () => raw(tls(true), "bind", "/nowhere.sock"));
+attempt("tcp", () => raw(tls(false), "bind", "127.0.0.1", 0));
+attempt("tcp6", () => raw(tls(false), "connect6", {}, "::1", 1));
+attempt("descriptor", () => raw(tls(false), "open", 1));
+attempt("listen", () => module("http").createServer().listen(0));
+attempt("udp", () => module("dgram").createSocket("udp4"));
+attempt("dns", () => module("dns").lookup("localhost", () => {}));
+attempt("kill", () => process.kill(process.ppid, 0));
+attempt("env", () => JSON.stringify(process.env.TET_TEST_SECRET ?? "none"));
+fetch("http://127.0.0.1:${port}").catch(() => {});
+for (const options of [{ eval: true, execArgv: [] }, { execArgv: [] }, { env: {} }])
+  for (const code of ${JSON.stringify([write, nested])}) {
+    const script = (code: string) => new URL("data:text/javascript," + encodeURIComponent(code));
+    for (const Type of [Worker, Object.getPrototypeOf(new Worker(script(""))).constructor])
+      try { new Type((options as any).eval ? code : script(code), options).on("error", () => {}); } catch {}
+  }
+throw new Error(told.join(" "));
+`;
+  const { ok, diagnostics } = await runProject(project);
+  assert.equal(ok, false);
+  const [said] = diagnostics.flatMap((d) =>
+    /definition failed: (.*)/.exec(d.message)?.slice(1) ?? [],
+  );
+  assert.ok(said, JSON.stringify(diagnostics));
+  assert.deepEqual(
+    Object.fromEntries(said.split(" ").map((word) => word.split("="))),
+    {
+      ...Object.fromEntries(
+        "ssh passwd project parent write writeHere sqlite spawn binding net http stdout stderr pipe tcp tcp6 descriptor listen udp dns kill"
+          .split(" ")
+          .map((name) => [name, "ERR_ACCESS_DENIED"]),
+      ),
+      env: '"none"',
+    },
+  );
+  // Nor do its threads, which may still be starting when a build ends: here nothing ends it for a while.
+  project.files["game.ts"] = project.files["game.ts"].replace(
+    /throw new Error.*/,
+    "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);",
+  );
+  await runProject(project);
+  await assert.rejects(readFile(outside), /ENOENT/);
+  assert.equal(connections.length, 0);
 });
 test("local HTTP token, origin checks, disk persistence and isolation headers", async (t) => {
   const ws = await fixture(t);

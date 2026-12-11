@@ -1,14 +1,24 @@
 import { readFile, readdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { build } from "esbuild";
+import * as esbuild from "esbuild-wasm/esm/browser.js";
 import {
   buildBrowserGame,
   probeAdapter,
   validateScenario,
 } from "../dist/shared.mjs";
 const require = createRequire(import.meta.url);
+// esbuild itself would be another process; as Wasm it is made for browsers.
+globalThis.self ??= globalThis;
+const bundler = readFile(require.resolve("esbuild-wasm/esbuild.wasm")).then(
+  async (bytes) =>
+    esbuild.initialize({
+      wasmModule: await WebAssembly.compile(bytes),
+      worker: false,
+    }),
+);
 export async function compile(project) {
+  await bundler;
   const lib = dirname(require.resolve("typescript/lib/lib.es2022.d.ts"));
   const libraries = Object.fromEntries(
     await Promise.all(
@@ -44,7 +54,7 @@ export async function compile(project) {
       libraries,
       name: config.name,
       revision: config.revision,
-      platform: { build, probe: probeAdapter },
+      platform: { build: esbuild.build, probe: probeAdapter },
     },
   );
 }

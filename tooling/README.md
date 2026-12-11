@@ -10,3 +10,5 @@ npm --prefix tooling test  # after that
 The package holds all it needs: Studio, the compiler, the simulator and the manual. Whoever installs it needs only Node.js.
 
 [`project-agents.md`](project-agents.md) is the `AGENTS.md` that `tet init` writes into a new game.
+
+Building a game runs its code. [What it can do](../docs/tet.md#what-a-games-code-can-do).

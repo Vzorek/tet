@@ -99,7 +99,11 @@ Start the agent in the folder of the game. Its `AGENTS.md` tells it how to make 
 
 `.mcp.json` also gives it `tet` as an MCP server, with tools to read and write the project, build it, run the scenario and read this manual. For an agent that keeps its settings elsewhere, the command is `tet mcp <folder>`.
 
-NOTE: building a game runs its code on your computer, so let only an agent that you trust do it.
+## What a game's code can do
+
+Building a game runs its code on your computer, in a process of its own (`tooling/src/confine.cjs`). It can read Tet and the npm packages beside it. It cannot read your other files, write any, start programs, use the network or see the environment.
+
+NOTE: this is no wall against an attacker. Node.js does not promise that its permissions hold, and before Node.js 25 they leave out the network, which only JavaScript then blocks. The code can keep the computer busy for two minutes, and make up what the build and the test say. What you do not trust belongs in a container.
 
 ## See
 
