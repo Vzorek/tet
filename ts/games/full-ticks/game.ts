@@ -1,6 +1,6 @@
 import { definePackage, deviceClass, local, neighborhood, physical, all, seconds } from "../authoring.js";
 
-// Ticks under remoteReconciliation "always" (docs/neighborhood-interactions.md#remote-reconciliation): each firing
+// Ticks under remoteReconciliation "always" (docs/state.md): each firing
 // is its own operation, and one the root refuses at commit does nothing. While its trigger is held a pack fires a shot a
 // second for five charges; the base's organizer may empty a pack's charge from the root. A pack also docks at a charger
 // that comes near and undocks when it goes, noting each one's device id: the encounter events of a

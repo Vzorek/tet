@@ -19,7 +19,7 @@ namespace bricks::tet {
  * hears it again. Both game types use it (docs/radio.md). Up to 130 devices go in one `0xc2` frame, by Flood, so
  * residents two hops away hear it as they heard the request. Pending acks queue in a `std::deque`, whose fixed blocks
  * never move, and each device's place in it is a `PerDevice` lookup, so there is no resident limit and no scan. See
- * docs/radio.md#uplink.
+ * docs/radio.md.
  */
 class AckBatch final : public Airtime::Source {
   public:

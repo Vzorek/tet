@@ -33,7 +33,7 @@ export interface AdapterTables {
    */
   lvars: Record<string, [number, number]>;
   environment: Record<string, [number, number]>;
-  /** Shared values by name -> [slot, 5] (docs/shared-state.md), in a class that shows them (`sharedHere`). */
+  /** Shared values by name -> [slot, 5] (docs/state.md), in a class that shows them (`sharedHere`). */
   global: Record<string, [number, number]>;
   sharedHere: boolean;
   /** Its scheduled events by name -> the field of their due time. */

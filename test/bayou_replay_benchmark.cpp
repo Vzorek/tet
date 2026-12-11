@@ -1,6 +1,6 @@
 // Calls into runtime game logic per submission and per commit, counted rather than timed: on a board each call costs
 // a few milliseconds, so the count is what decides how long a submission or a poll blocks. See
-// docs/replication.md#cost-of-admission-and-commitment.
+// docs/full-root.md.
 #include "bricks/tet/bayou/session.hpp"
 #include "bricks/tet/game/js_game.hpp"
 #include "bricks/tet/library.hpp"

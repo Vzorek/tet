@@ -9,7 +9,7 @@
 namespace bricks::tet::partial {
 
 /**
- * @brief A full root's latest encounters, for the organizer's map (admin/docs/live-view.md): the `onEnter` and `onLeave`
+ * @brief A full root's latest encounters, for the organizer's map (docs/admin-internals.md): the `onEnter` and `onLeave`
  * events and card visits among the records it admitted, newest last, at most `capacity`.
  *
  * `RootViews::admit` adds one for each `E` record of an encounter event (its device, and the neighbor its first value

@@ -218,7 +218,7 @@ void counted_writes_are_forgotten() {
     require(held.shown(0) == 190 && held.heard(west) == 6 && places(held) == 1, "an answer stands for unheard writes");
 }
 
-/// The doc's worked example, docs/shared-state.md#worked-example-two-groups-one-health-bar.
+/// The doc's worked example, docs/full-root.md.
 void two_groups() {
     Order order(bar);
     Held at_west(bar), at_east(bar);

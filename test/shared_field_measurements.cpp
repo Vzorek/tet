@@ -1,6 +1,5 @@
-// Shared values (docs/shared-state.md) measured as built: 50 and 100 devices that play raid-boss through `Node`, one
-// write each per 30 s, over ns-3's ESP-NOW MAC and PHY (carrier sense, collisions, hidden terminals, fading). Results in
-// docs/research/2026-12-10-shared-state-built/README.md.
+// Shared values (docs/full-root.md) measured as built: 50 and 100 devices that play raid-boss through `Node`, one
+// write each per 30 s, over ns-3's ESP-NOW MAC and PHY (carrier sense, collisions, hidden terminals, fading).
 //
 // Usage: shared_field_measurements <bayou-js-dir> dense|spread <devices> <seed>
 //   dense   everyone in 10 m: the root on, off for 5 minutes, back, and nothing happening

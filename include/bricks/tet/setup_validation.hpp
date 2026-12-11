@@ -19,7 +19,7 @@ namespace bricks::tet {
 
 /**
  * @brief Why a device cannot join a run with the class it declares, or a setup cannot be played with a game. See
- * docs/distribution.md#joining and docs/scoped-setup.md.
+ * docs/runs.md and docs/state.md.
  */
 struct SetupProblem {
     enum class Code : std::uint8_t {
@@ -133,7 +133,7 @@ void value_problems(const PackageIndex& index, const PackageIndex::Class& type, 
 
 /**
  * Whether an organizer may link class `name` to a device of type `device_type` (none: some type): a class with a
- * device adapter for it that is neither a guest's nor the root's own (docs/distribution.md#linking-by-hand).
+ * device adapter for it that is neither a guest's nor the root's own (docs/runs.md).
  */
 inline bool linkable(const PackageIndex& index, std::string_view name,
                      const std::optional<std::string>& device_type = std::nullopt) {
@@ -183,7 +183,7 @@ inline std::vector<bayou::SetupEntry> setup_entries(std::span<const PackageIndex
  * @brief Why device `mac` of type `device_type`, matched by `row` (none: no row), cannot join a run with class
  * `class_name`: the class must be the game's, a resident class, the singleton only on the root, have a device adapter
  * for the type (the root may run headless), and the row must hold exactly the keys the class takes from it, in range.
- * Each device checks itself before it joins, the root when it lists itself (docs/distribution.md#joining).
+ * Each device checks itself before it joins, the root when it lists itself (docs/runs.md).
  */
 inline std::vector<SetupProblem> join_problems(const PackageIndex& index, std::uint64_t root_mac, std::uint64_t mac,
                                                const Setup::Row* row, std::string_view device_type,
@@ -317,7 +317,7 @@ inline std::vector<SetupProblem> validate_setup(const PackageIndex& index, const
  * @brief One random environment word, from the session nonce and the field code.
  *
  * Reuses the setup randomness `bayou::detail::setup_word`: the nonce's low 32 bits are the run seed, and its high
- * 32 bits, as a big-endian 48-bit MAC, take the device MAC's place. See docs/scoped-setup.md.
+ * 32 bits, as a big-endian 48-bit MAC, take the device MAC's place. See docs/state.md.
  */
 constexpr std::uint32_t environment_word(std::uint64_t nonce, std::uint32_t code) {
     const auto high = static_cast<std::uint32_t>(nonce >> 32);

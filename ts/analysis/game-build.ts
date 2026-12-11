@@ -11,7 +11,7 @@ import { compileGame, type BuildOptions, type CompileResult } from "./game-compi
 import { loadProject } from "./project.js";
 
 // The filesystem build: reads a project's tsconfig from disk, compiles it with the shared in-memory compiler
-// (game-compiler.ts) and writes the runtime package's files (docs/game-build.md).
+// (game-compiler.ts) and writes the runtime package's files (docs/compiler.md).
 
 const authoringFiles = [
   fileURLToPath(new URL("../games/authoring.d.ts", import.meta.url)),
@@ -27,7 +27,7 @@ export interface BuildResult extends Omit<CompileResult, "artifacts" | "runtimeP
 
 /**
  * Builds a game project into a runtime package in `outDir`: each class's JS, its adapters, `package.bin`, and beside it
- * `names.txt`, the names table the organizer's admin reads for its live view (docs/game-build.md#names-table): the
+ * `names.txt`, the names table the organizer's admin reads for its live view (docs/compiler.md): the
  * package's SHA-256 first, so it names this build only. Devices never get it; the package bytes do not change.
  */
 export async function buildGame(project: string, outDir: string, options: BuildOptions = {}): Promise<BuildResult> {

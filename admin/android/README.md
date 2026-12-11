@@ -2,7 +2,7 @@
 
 Foreground-service host for the shared C++ organizer, with app-private persistence,
 an embedded page and optional Espressif USB Serial/JTAG root connection. See the
-[hosting contract](../docs/platform-hosting.md#android) for lifecycle and limits.
+[hosting contract](../../docs/admin-internals.md) for lifecycle and limits.
 
 Build the Wasm web directory first, then build with JDK 21, Android SDK 36,
 NDK 29.0.13113456 and CMake 3.31.6 installed:

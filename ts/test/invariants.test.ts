@@ -8,7 +8,7 @@ import { runInNewContext } from "node:vm";
 import { buildGame } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
-// Game invariants (docs/neighborhood-interactions.md#game-invariants): what the build accepts, refuses and leaves
+// Game invariants (docs/rules.md): what the build accepts, refuses and leaves
 // out, and what the bundle it compiles finds over a root's snapshot rows.
 const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 

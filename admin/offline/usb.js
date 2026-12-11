@@ -1,4 +1,4 @@
-// The root at this computer's USB, for the page without a service (docs/platform-hosting.md#offline).
+// The root at this computer's USB, for the page without a service (docs/admin-internals.md).
 import createRoot from './root.js';
 import { openSerial, rootOver } from './root-link.js';
 

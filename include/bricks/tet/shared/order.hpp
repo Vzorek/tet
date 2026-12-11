@@ -8,7 +8,7 @@ namespace bricks::tet::shared {
 
 /**
  * @brief The root's side of shared values: every write of the run in the order it happened, and the values that gives
- * (docs/shared-state.md#the-order-things-happened).
+ * (docs/full-root.md).
  *
  * A write heard late takes its place in the past. The values are saved before the first write of each minute, and only
  * what follows the save before a late write is computed again, until the values come out as they were. The tables that

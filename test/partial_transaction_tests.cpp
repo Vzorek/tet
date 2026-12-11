@@ -1,6 +1,6 @@
 // Transactions between neighbors in games with a partial root, on the partial-packs example's `sale` (loss: a pack buys
 // 100 charge for 10 points at a charger) and `trap` (doubling: a ghost hands a pack its ectoplasm). Every scenario of
-// docs/neighborhood-interactions.md#the-transaction-protocol, asserted by conservation counts (loss never
+// docs/architecture.md, asserted by conservation counts (loss never
 // doubles, doubling never loses); reboots, which abandon open transactions but for a
 // giving responder's held part, which a boot ends given up, the known double they allow, torn records and
 // snapshots mid-transaction; the escrow ring and the responder table. Then reservations against the holders' own rules
@@ -1893,7 +1893,7 @@ void confirm_lost_both_ways(const Loader& load) {
 }
 
 /**
- * The crash table of a transaction in two halves (docs/neighborhood-interactions.md#the-crash-table): either side
+ * The crash table of a transaction in two halves (docs/architecture.md): either side
  * leaves or dies at each step. `vend` (loss) and `ward` (doubling) give the stall 2 of the trader's coins for a good.
  */
 void crash_table(const Loader& load) {

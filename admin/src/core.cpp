@@ -176,7 +176,7 @@ void sort_values(std::vector<bricks::tet::Setup::Value>& values) {
 
 /**
  * One device row, `MAC|name=NAME [class] [key=value ...]`: the device whose MAC or persistent name it names plays the
- * class, else the one it declares, with the values (docs/distribution.md#setup).
+ * class, else the one it declares, with the values (docs/storage.md).
  */
 bricks::tet::Setup::Row device_row(std::istringstream& row, const std::string& first, Keys& keys) {
     using Row = bricks::tet::Setup::Row;
@@ -211,7 +211,7 @@ bricks::tet::Setup::Row device_row(std::istringstream& row, const std::string& f
 
 /**
  * One card row, `[uid=UID] [colour=N] [marking=N] class [key=value ...]`: the match tokens before the class word, the
- * values after it (docs/guests.md#provisioning). A row matches by UID alone or by colour and/or marking.
+ * values after it (docs/cards.md). A row matches by UID alone or by colour and/or marking.
  */
 bricks::tet::Setup::Row card_row(std::istringstream& row, std::string first, Keys& keys) {
     using Row = bricks::tet::Setup::Row;
@@ -260,7 +260,7 @@ bricks::tet::Setup::Row card_row(std::istringstream& row, std::string first, Key
 
 /**
  * The TET setup of `s`: its device rows, then its card rows in their order, which a host tries them in
- * (docs/guests.md#provisioning), and the game's values.
+ * (docs/cards.md), and the game's values.
  */
 bricks::tet::Setup deployment_setup(const Setup& s) {
     using Row = bricks::tet::Setup::Row;
@@ -370,7 +370,7 @@ std::uint32_t checksum(std::string_view s) {
 
 /**
  * An assignment row of a workspace before BADMIN04, `MAC class [key=value ...]`, without its class: a TET setup no
- * longer carries one, as a device declares its class itself when it joins (docs/distribution.md#joining).
+ * longer carries one, as a device declares its class itself when it joins (docs/runs.md).
  */
 std::string without_classes(const std::string& assignments) {
     std::istringstream input(assignments);
@@ -490,7 +490,7 @@ void map_valid(const Map& map) {
 }
 
 /**
- * A build's names table (`names.txt`, docs/game-build.md#names-table): `TETNAMES1 SHA256` of its package, then
+ * A build's names table (`names.txt`, docs/compiler.md): `TETNAMES1 SHA256` of its package, then
  * `class INDEX NAME`, `value INDEX CODE NAME`, `param INDEX CODE KIND`, `label INDEX CODE VALUE LABEL`,
  * `event INDEX CODE NAME` and `shared NUMBER NAME` lines. Returns the game's object id,
  * the digest's first 16 hex digits.

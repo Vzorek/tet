@@ -1,4 +1,4 @@
-// Forward the debug WebView socket to localhost first; see android/README.md.
+// Forward the debug WebView socket to localhost first; see admin/android/README.md.
 import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
 const endpoint = process.env.WEBVIEW_CDP || 'http://127.0.0.1:9223';

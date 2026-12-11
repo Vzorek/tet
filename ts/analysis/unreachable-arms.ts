@@ -2,7 +2,7 @@ import { located, type Capture, type GameModel, type Operand, type Operation, ty
 
 /**
  * Warning: an arm of a `guards` or `match` that can never run, as the arms before it hold whenever it does
- * (docs/neighborhood-interactions.md#encounters).
+ * (docs/rules.md).
  */
 export const unreachableArmCode = 1020;
 

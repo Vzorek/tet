@@ -30,7 +30,7 @@ enum class Distance : std::uint8_t { Touch, Near, Far };
  * makes room, and is entered again when it is heard again. A neighbor is present until its class's leave time passes
  * without an advertisement; frames of classes not in the plan are ignored. Each owner's latest advertisement replaces
  * its earlier one (a larger sequence wins; the same sequence only says it is still there). See
- * docs/neighborhood-interactions.md#neighbors-and-distance.
+ * docs/rules.md.
  */
 class Neighborhood {
   public:

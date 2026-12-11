@@ -22,8 +22,8 @@ namespace bricks::tet::partial {
  * that advertises also when its values changed or its advertisement period passed. Only a class another class hears
  * advertises, and only a class that hears others keeps a neighbor table (`Plan`, from the package). It is an `Airtime`
  * source and sends nearby only. See
- * docs/partial-root-games.md#the-state-carrier-neighborhood-and-lvars-on-one-frame and
- * docs/neighborhood-interactions.md#who-advertises-and-who-listens.
+ * docs/radio.md and
+ * docs/rules.md.
  */
 class StateCarrier final : public Airtime::Source {
   public:

@@ -13,12 +13,12 @@
 #include <vector>
 
 /// A root's console commands for the organizer's pause corrections
-/// (docs/neighborhood-interactions.md#pause-corrections) and changes of shared values
-/// (docs/shared-state.md#the-organizers-change), shared by the devices. Those also tests use print as `print` does.
+/// (docs/full-root.md) and changes of shared values
+/// (docs/full-root.md), shared by the devices. Those also tests use print as `print` does.
 namespace corrections_console {
 
 /// Prints one line per game invariant that `preview()` says a change would break, `TET INVARIANT invariant "<name>" ...`:
-/// a warning, the change is made all the same (docs/neighborhood-interactions.md#game-invariants).
+/// a warning, the change is made all the same (docs/full-root.md).
 template <class Preview, class Print = decltype(&printf)> void warn(Preview&& preview, Print&& print = printf) {
     try {
         for (const auto& violation : preview())
@@ -120,7 +120,7 @@ std::uint64_t share(Node& node, bricks::tet::Words& in, std::uint64_t now, Print
 
 /**
  * `conflicts`: one line for each event whose condition did not hold where it happened (its format is in
- * docs/shared-state.md#the-console-of-the-root); `conflicts apply|dismiss <mac> <time>` decides about one. Answers
+ * docs/console.md); `conflicts apply|dismiss <mac> <time>` decides about one. Answers
  * how many are undecided.
  */
 template <class Node, class Print = decltype(&printf)>

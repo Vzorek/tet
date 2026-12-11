@@ -8,4 +8,4 @@ sends only the state carrier's `0xc0` frames.
 The C++ suites use it as the plain partial-root package: `node_loading_tests` and
 `node_loading_schwi_tests` load and play it, and `bayou_node_tests` checks that a partial
 root hosts it. See
-[games with a partial root](../../../docs/partial-root-games.md#local-state-and-journal).
+[games with a partial root](../../../docs/storage.md).

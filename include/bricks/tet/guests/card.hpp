@@ -41,7 +41,7 @@ class CardSession {
 
 /**
  * @brief A card's persistent page (page 4): physical properties an organizer gives it, kept across runs. See
- * docs/guests.md#the-persistent-page.
+ * docs/storage.md.
  */
 struct CardLabel {
     static constexpr std::size_t page = 4;
@@ -56,7 +56,7 @@ struct CardLabel {
 /**
  * @brief A guest class's data on one card: the header and the newer valid state slot.
  *
- * See docs/guests.md#card-layout.
+ * See docs/storage.md.
  */
 struct CardImage {
     /// Words of a slot's state: the class's state bytes four a page.
@@ -92,7 +92,7 @@ struct CardImage {
  *
  * Every word is little endian in one page. A commit writes the inactive slot, its checksum page last: that page is
  * the commit point. Every page is read back. See
- * docs/guests.md#a-visit and #card-layout.
+ * docs/cards.md and #card-layout.
  */
 class CardStore {
   public:

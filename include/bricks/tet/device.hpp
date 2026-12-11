@@ -26,7 +26,7 @@ namespace bricks::tet {
  * timer (RFC 6206), which goes quiet while they agree. A command is a start, a pause, a new run, or a timeline event the
  * game's root pushes (`push`): all are entries of the register's timeline. The run's members (`join`) travel in their
  * own packet, pushed when they change and passed on at a Trickle turn to a neighbour that has fewer. See
- * distribution.md, run control, the timeline and joining. Frames go out through the resident's `Airtime`, from two
+ * docs/runs.md, run control, the timeline and joining. Frames go out through the resident's `Airtime`, from two
  * sources: `commands` and `neighbours`.
  */
 template <chronicler::Journal Log>
@@ -192,7 +192,7 @@ class BasicDevice {
     }
 
     /**
-     * @brief The root lists a device that joined the run (docs/distribution.md#joining). The members are pushed
+     * @brief The root lists a device that joined the run (docs/runs.md). The members are pushed
      * again, also for a device already listed, which asks again because it missed them; the register's `seq` stays.
      * @return False if no run is loaded, the members fill their packet, or the journal refused it.
      */
@@ -210,7 +210,7 @@ class BasicDevice {
      * @brief The root pushes a game timeline event into the register: a command, numbered and spread like a pause.
      *
      * Its record was journaled once `fits` admitted it, so the event is owed: only the timeline's capacity refuses it,
-     * not the reserves, which a root restart's pause may have used since (docs/distribution.md#the-timeline).
+     * not the reserves, which a root restart's pause may have used since (docs/runs.md).
      * @return False if it is not a game event, exceeds the capacity or the journal refused it; nothing changed.
      */
     bool push(std::uint8_t type, std::span<const std::uint8_t> args, std::uint64_t local_ms) {
@@ -241,7 +241,7 @@ class BasicDevice {
 
     /**
      * @brief Whether a root that lost the clock resumes it about where it stopped, rather than 7 days on, and moves to a
-     * later one it hears of: for games that count events by when they happened (docs/distribution.md#game-clock).
+     * later one it hears of: for games that count events by when they happened (docs/runs.md).
      */
     void resume_clock(bool on) {
         m_resumes = on;
@@ -413,7 +413,7 @@ class BasicDevice {
 
     /// An organizer's start or pause. It leaves room for a root restart's pause, the start after it and one more
     /// restart's pause; a start right after a restart pause leaves room for the last of these only. See
-    /// docs/distribution.md#the-timeline.
+    /// docs/runs.md.
     void organizer_toggle(Timeline& timeline, std::uint64_t local_ms) {
         const bool after_restart = m_restart_paused && !timeline.running();
         const auto reserve = after_restart ? Timeline::boundary_bytes : Timeline::restart_reserve;
@@ -487,7 +487,7 @@ class BasicDevice {
 
     /**
      * A register of this run came; `is_new` if with a command not known yet. The whole rule is
-     * docs/distribution.md#game-clock: a device has the time once someone who has it has told it since the latest
+     * docs/runs.md: a device has the time once someone who has it has told it since the latest
      * command. A clock later than its own it only passes on, for the root to move there; that also one without a part does.
      */
     void hear_clock(const RegisterPacket& packet, std::uint64_t local_ms, bool is_new) {

@@ -10,7 +10,7 @@ building their WASM assets:
 npm --prefix studio run build
 npm --prefix tooling ci
 (cd tooling && npm pack)
-npm install -g ./tet/tooling/tet-tooling-0.1.0.tgz
+npm install -g ./tooling/tet-tooling-0.1.0.tgz
 ```
 
 The tarball includes Studio, the compiler adapter, simulator WASM and RootProxy
@@ -50,5 +50,4 @@ If the client cannot find globally installed npm executables, use its absolute
 path or launch `node` with the absolute path to this package's `src/cli.mjs`.
 The agent retains its own authentication; TET does not use provider credentials.
 
-See [the feature design](../docs/local-tooling.md) for storage, tests, MCP,
-security constraints, platform evidence and extraction boundaries.
+See [the `tet` command](../docs/tet.md).

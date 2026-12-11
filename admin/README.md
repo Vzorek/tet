@@ -1,17 +1,8 @@
 # Tet organizer admin
 
-The organizer's pages for running a game:
-[one screen with a map](docs/organizer-menu.md), backed by one C++ core. Devices join a game by
-themselves; optionally give some named numeric values (`020000000001 team=1`) and cards a class
-and values by UID or label (`colour=2 truck load=1`, [card rows](docs/workspace.md#card-rows)), then export a
-TET setup or the frozen setup from a session draft. Runs in a browser using
-WebAssembly + IndexedDB or through a native local service using disk storage.
-To try the pages against a simulated root, with no boards and one command, see
-[workflows](docs/workflows.md#trying-them).
-See the [workspace contract](docs/workspace.md), [root controls](docs/root-control.md)
-and [package installer](docs/game-packages.md) for behavior and limits.
-See [Android/ESP32-S3 hosting](docs/platform-hosting.md) for platform builds and
-[session associations](docs/session-associations.md) for durable runtime history.
+The page by which an organizer runs a game, backed by one C++ core. In a browser it uses
+WebAssembly and IndexedDB, or else a native service with files on disk. [How to use
+it](../docs/admin.md), and [how it works](../docs/admin-internals.md).
 
 Build the laptop service and host tests:
 
@@ -31,7 +22,7 @@ emcmake cmake -S admin -B /tmp/bricks-admin-wasm
 cmake --build /tmp/bricks-admin-wasm -j 4
 ```
 
-This also makes `/tmp/bricks-admin-wasm/static`: the [page that needs no service](docs/platform-hosting.md#offline), for
+This also makes `/tmp/bricks-admin-wasm/static`: the [page that needs no service](../docs/admin-internals.md), for
 any web host with https, which works offline with the root at the computer's USB. To try it on this computer,
 open `http://localhost:8080` in Chrome, Edge or Firefox after
 
@@ -66,9 +57,7 @@ Wasm/IndexedDB and HTTP/file modes, not mocked domain logic. The build copies we
 assets at CMake configure time: rerun configuration after editing web files.
 
 Admin 0.22.1, like 0.17.0, reads BADMIN01 through BADMIN07 workspaces and writes BADMIN08, which has the live view's maps without device placements (now in the setup on the root) and
-names tables, on the next save; older admin binaries cannot read it, so upgrade all writers together. The
-[workspace doc](docs/workspace.md#current-workflow) describes the setup rows and the format history. Draft seeds are planning metadata; TET’s root still
-chooses the actual session nonce. Exports require root validation before deployment.
+names tables, on the next save; older admin binaries cannot read it, so upgrade all writers together.
 
 To connect a root, append the root's serial path to the service command:
 
@@ -79,9 +68,8 @@ To connect a root, append the root's serial path to the service command:
 Close other serial monitors first. Both workspace modes can refresh root status,
 upload a draft's frozen setup, create a paused runtime session and start/pause it.
 Use *Install a game from a file* while setting up to inspect and install a compiled TET game (up to
-64 KiB) while the root is paused. See [package installation](docs/game-packages.md)
-for verification and revision-selection rules. No commands are retried automatically;
-see [uncertain outcomes and recovery](docs/root-control.md#ambiguity-and-recovery).
+64 KiB) while the root is paused. No commands are retried automatically;
+see [talking to the root](../docs/admin-internals.md#talking-to-the-root).
 
 Test the HTTP/serial proxy without hardware (add `--browser` with Wasm assets and
 Playwright installed to exercise both page modes):
@@ -94,13 +82,13 @@ python3 admin/test/root_service.py /tmp/bricks-admin-native/admin-service /tmp/b
 Creation records the verified runtime association in the chosen workspace. If that
 save fails, reload and let *Make ready* take up the run, or link it there;
 do not create another runtime session merely to retry a workspace save.
-Catalog and session readback require TET firmware with the
-[library-query extension](../docs/console-library.md).
+Catalog and session readback use the root's
+[console](../docs/console.md).
 
 The map screen shows a running game's devices with their values, named by the game build's
 `names.txt`, and playing-field maps where you place static devices over an optional
 background image; it needs a full root with the
-[live-view queries](../docs/console-library.md#live-views). See the [live view](docs/live-view.md),
+[live-view queries](../docs/console.md). See the [live view](../docs/admin-internals.md),
 which also explains how to try it against a simulated root with no boards.
 
 The optional [Game Studio](../studio/README.md) edits, verifies and simulates game

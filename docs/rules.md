@@ -1,0 +1,247 @@
+# Rules
+
+A game is a set of *device classes*: the roles that devices play, such as player or charger. A class has [state](state.md), params and rules. A rule says what its devices do when something happens.
+
+```ts
+export const base = deviceClass({ name: "base", singleton: true });
+
+export const player = deviceClass({
+  name: "player",
+  params: { team: setup.number({ min: 0, max: 1 }, { values: { red: 0, blue: 1 } }) },
+  state: {
+    power: neighborhood.number({ min: 0, max: 100 }, 50),
+    gold: local.number({ min: 0, max: 500 }, 20),
+    potions: local.number({ min: 0, max: 5 }, 0),
+  },
+});
+
+player.on("jump", player.state.power.subtract(10)).precondition(player.state.power.atLeast(10));
+```
+
+A player's button `jump` costs 10 power. With less, nothing happens.
+
+Rules run when the game is built, once, to describe the game. So `if` and `&&` cannot look at state: use `guards()`, `all()` or [JavaScript](screens.md#javascript-in-rules).
+
+## Classes
+
+### `deviceClass({ name, singleton, guest, params, physical, state })`
+
+Only `name` is needed, unlike any other in the game.
+
+- **`singleton: true`**: the class of the root, the one device that runs the game. A game has at most one. It is nobody's neighbor, and has no `every`.
+- **`guest: true`**: a class of [cards](cards.md).
+- **`physical`**: readings of buttons and sensors, such as `{ trigger: physical.Flag() }`. See [screens](screens.md#readings).
+
+### Params
+
+Numbers that rules read and do not change: `player.params.team`.
+
+- **`setup.number([range], [{ values }])`**, **`setup.Flag()`**: given to each device before the run. `values` names them for the organizer.
+- **`setup.random.u32(<min>, <max>)`**: drawn for each device as the run starts.
+- **`setup.number(range, setup.fromIdentifier(<name>, { values }))`**: from the device's identifier, or a card's colour.
+- **`runtime.number(range, <value>)`**, **`runtime.Flag(<value>)`**: the organizer can change it during the run.
+- **`literal.number(<n>)`**: fixed in the game.
+
+`defineGameParams({ ... })` declares params that all classes share:
+
+```ts
+const game = defineGameParams({ price: runtime.number({ min: 1, max: 100 }, 10) });
+```
+
+State can also begin from a `setup` value: `local.number(setup.number({ min: 1, max: 9 }))`.
+
+NOTE: two setup values with one name are one value, also in different classes.
+
+### `definePackage({ classes, adapters, ... })`
+
+The game itself: `export default definePackage(...)`. Other settings: [`root`, `remoteReconciliation`](state.md#settings), [`neighborhood`](#distance), `deviceTypes`, `invariants`, `expectedHours` (how long you expect a run to last; 8 if not given).
+
+## When
+
+### `<class>.on(<event>, <action>)`
+
+- **`"name"`**: a [device adapter](screens.md) says it happened.
+- **`<class>.input("name", { ... })`**: the same, with values: `event.u32(<min>, <max>)`, `event.device()`, `event.list(<length>, <element>)`.
+- **`<class>.timer("name")`**: a timer ran out.
+- **a timeline event or a request**: see [the root](#the-root).
+
+```ts
+const pay = player.input("pay", { amount: event.u32(1, 50) });
+player.on(pay, player.state.gold.subtract(pay.amount)).precondition(player.state.gold.atLeast(pay.amount));
+```
+
+### `<class>.every(<period>, <action>)`
+
+Again and again, at least a second apart. `seconds(5)` and `minutes(2)` are periods. Nothing happens while the game is paused.
+
+### `<class>.onEnter(<reach>, <action>)`, `<class>.onLeave(<reach>, <action>)`
+
+A device of a class [comes near or goes away](#devices-near-each-other).
+
+NOTE: when two devices of one class meet, only the one with the lower id runs the rule. The same goes for an `every` that names its own class.
+
+### Timers
+
+- **`<timer>.start(<delay>)`**: at least a second, or a param. Starting again begins anew.
+- **`<timer>.cancel()`**
+
+```ts
+const rest = player.timer("rest");
+player.on("sleep", rest.start(seconds(30)));
+player.on(rest, player.state.power.set(100));
+```
+
+## What
+
+An action changes state: `<field>.<change>(...)`. An array of actions is done as a whole or not at all.
+
+- **number**: `set`, `add`, `subtract`. They stop at the field's limits.
+- **`Flag`**: `raise`. **`GCounter`**: `add`.
+- **`device`**: `set`, `clear`.
+- **`ring`**, **`stack`**: `append`, `pop`, `clear`. A full ring forgets its oldest; a full stack refuses the event. **`array`**: `set(<index>, <value>)`.
+
+An amount is a number, a field, a param or an input.
+
+NOTE: every amount is read before the event. `[x.add(1), y.set(x)]` sets `y` to the old `x`.
+
+### Chance
+
+`random.capture({ roll: random.u32(1, 6) })` draws when the event happens. In an event with inputs, put the `random.u32` among them.
+
+```ts
+const dice = random.capture({ roll: random.u32(1, 6) });
+player.on("dig", player.state.gold.add(dice.roll));
+```
+
+## If
+
+### `.precondition(<test>)`
+
+If it does not hold, nothing happens. For `on` and `every`; in `onEnter` and `onLeave`, use `guards()`. [More](state.md#conditions) about conditions, and what they do to shared values.
+
+- **number**: `atLeast`, `atMost`, `is`, `isNot`.
+- **`device`**: `is`, `isNot`, `present()`, `absent()`.
+- **`Flag`**: the device's own, or a param, has no test. Use a number from 0 to 1.
+- **lists**: `size()`, `at(<index>)` and `last()` to test, `has(<value>)`.
+- **`all(<test>, ...)`**: all of them hold.
+- **`elapsed(<time>)`**: the game has run this long.
+
+### `guards().when(<test>, <action>)...[.else(<action>)]`
+
+Does the first action whose test holds. `match(<field>).when(<value>, <action>)` compares with values.
+
+```ts
+player.on("gamble", guards()
+  .when(player.state.gold.atLeast(100), player.state.gold.set(0))
+  .else(player.state.gold.add(5)));
+```
+
+## Devices near each other
+
+Devices notice each other by radio, and read each other's `neighborhood` state (with a full root, only numbers and ids).
+
+```ts
+export const charger = deviceClass({ name: "charger", state: { open: neighborhood.number({ min: 0, max: 1 }, 1) } });
+
+player.every(seconds(1), player.state.power.add(1)).precondition(charger.near);
+player.onEnter(charger.touch, player.state.gold.add(1));
+```
+
+### `<class>.touch`, `<class>.near`, `<class>.far`
+
+The nearest device of that class, at most this far. Far is anything in reach. As a condition: there is one. A rule can name only one such device, and none if it has inputs or `random`.
+
+- **`.state.<field>`**, **`.id`**: what it shows, and its id.
+- **`.where(<test>)`**: only those that pass: `charger.near.where(charger.state.open.atLeast(1))`. Compares with plain numbers only.
+- **`.count()`**, **`.sum(<field>)`**, **`.max(<field>)`**: over all of them. To test or to use as an amount.
+- **`absent(<reach>)`**: there is none.
+- **`.heardWithin(<time>)`** on a value: it is this fresh.
+
+NOTE: `onLeave` knows only the `id` of the one that left.
+
+NOTE: of two classes, only one may have `onEnter`, `onLeave` or `every` that names the other.
+
+### Distance
+
+Distance is judged by the strength of the radio, so a body or a wall makes a device seem farther. Try it where you play.
+
+```
+neighborhood: {
+  advertiseEvery: seconds(5),
+  leaveAfter: seconds(20),
+  distance: { rg_box: { touch: -45, near: -65 } },
+  pairs: [{ listener: player, neighbor: charger, advertiseEvery: seconds(2), leaveAfter: seconds(8) }],
+}
+```
+
+A device says where it is every `advertiseEvery`, and is gone when silent for `leaveAfter`. `distance` gives signal strengths in dBm for a device type; -50 and -70 if not given. `pairs` changes the times for two classes.
+
+### Transactions
+
+A trade between two devices of different classes: both change or neither.
+
+```ts
+export const shop = deviceClass({
+  name: "shop",
+  state: { gold: local.number({ min: 0, max: 9999 }, 0), stock: local.number({ min: 0, max: 50 }, 10) },
+});
+
+player.on("buy", transaction({ onPart: "loss" })
+  .request(player.state.gold.atLeast(10), [player.state.gold.subtract(10), player.state.potions.add(1)])
+  .response([shop.state.gold.add(10), shop.state.stock.subtract(1)]))
+  .precondition(shop.near);
+```
+
+- **`onPart`**: what may go wrong if they part in the middle: `"loss"`, the buyer pays for nothing; `"doubling"`, the buyer keeps the gold, though the shop got it too.
+- **`giveUpAfter`**: how long to wait for an answer; 20 seconds.
+- **`.request([<test>], <action>)`**, **`.response([<test>], <action>)`**: this device's half, and the neighbor's.
+- **`.move(<from>, <to>, <n>)`**: moves an amount between two fields; instead of halves, or beside them.
+- **`.error(<action>)`**: when it was refused or not answered.
+
+A half changes only numbers; a `move` only those in `local` state. A change past a field's limit refuses the trade.
+
+NOTE: a trade that is still open with a neighbor cannot be started again. A fifth open trade gives up the oldest.
+
+## The root
+
+### `<singleton>.timelineEvent("name", { ... })`
+
+A message to all devices. Each gets it, also one that was away. The root sends it in a rule with `.send({ ... })`; a class reacts with `on`.
+
+```ts
+export const alarm = base.timelineEvent("alarm", { team: event.u32(0, 1) });
+base.on("red", alarm.send({ team: 0 }));
+player.on(alarm, player.state.power.set(100)).precondition(player.params.team.is(alarm.data.team));
+```
+
+`{ once: true }` as a third argument: the build proves that it is sent at most once.
+
+NOTE: a run has room for some hundred of them. Use them for what matters: a winner, a new round.
+
+### `<singleton>.request("name", { ... })`
+
+A question to the root, with a partial root. A device sends it with `.send({ ... })`; the root's `on` decides. There is no answer: the root can send a timeline event.
+
+```
+const claim = base.request("claim", { team: event.u32(0, 1) });
+player.on("claim", claim.send({ team: player.params.team }));
+base.on(claim, won.send({ team: claim.data.team })).precondition(...);
+```
+
+### Invariants
+
+What must always be true, with a full root. A broken one warns the organizer and changes nothing.
+
+```ts
+player.invariant("no rich potions", state => state.gold < 400 || state.potions === 0);
+const fair = invariant("gold", total(player.state.gold, shop.state.gold).atMost(5000));
+```
+
+Game-wide ones go in `definePackage({ invariants: [fair] })`: `total`, `highest`, `lowest`, `count`, `exactlyOne`, `conserved`, or a function of the game.
+
+## See
+
+- [State](state.md): kinds of state and who decides.
+- [Screens](screens.md): buttons, screens, JavaScript.
+- [Errors](errors.md): what the build says; the limits.
+- The example games in `ts/games/`.

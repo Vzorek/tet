@@ -30,7 +30,7 @@ root.on("storm", storm).precondition(root.state.storm.atLeast(0), storm);
 
 export default definePackage({
   root: "full",
-  // bayou_js_tests runs it on Bayou histories until stage 5 of docs/commitment-engine.md moves it.
+  // bayou_js_tests runs it on Bayou histories (docs/full-root.md).
   remoteReconciliation: "always",
   classes: [root, player],
   // Device type "generic"; the device adapter and its helper module bundle into one script.

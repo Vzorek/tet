@@ -162,7 +162,7 @@ def run():
     measure('seconds from create to the root showing its part', round(time.monotonic() - began, 2))
     s = memory('after load')
     check('the session is loaded', s['session'] == f'{session:016x}' and s['error'] == 'none', s)
-    # Organizer buttons work while paused (docs/partial-root-games.md): this storm counts.
+    # Organizer buttons work while paused (docs/architecture.md): this storm counts.
     check('an organizer input before the start is an event', command(root, 'in tap') == 1)
     began = time.monotonic()
     command(root, 'start')

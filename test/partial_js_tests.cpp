@@ -1,5 +1,5 @@
 // JsGame in the partial-root runtime (package ABI 2), run on the golden package the TypeScript build pins
-// (ts/test/partial-package.test.ts). See docs/partial-root-games.md, step 4.
+// (ts/test/partial-package.test.ts). See docs/architecture.md, step 4.
 
 #include "bricks/tet/bayou/session.hpp"
 #include "bricks/tet/game/js_game.hpp"
@@ -379,7 +379,7 @@ void package_bytes(bricks::tet::Library& library, std::vector<std::uint8_t> byte
 }
 
 /**
- * Atomic events (docs/neighborhood-interactions.md#atomic-events) in the partial-root runtime: the guard and every
+ * Atomic events (docs/storage.md) in the partial-root runtime: the guard and every
  * operand read the state before the event; writes apply in order, so a field written twice composes.
  */
 void atomic_events() {
@@ -409,7 +409,7 @@ void atomic_events() {
 }
 
 /**
- * Byte state (docs/state-layout.md#packing): a u8, a u16, a u32 and a device id
+ * Byte state (docs/storage.md): a u8, a u16, a u32 and a device id
  * field packed little endian at offsets 0, 1, 3 and 7. A write past a number's range clamps to it,
  * as the clamped operations do; an id field takes the device's own id
  * whole, and its guard compares it.
@@ -468,7 +468,7 @@ void widths() {
 }
 
 /**
- * A request rule whose action branches (docs/game-build.md): after its own guard, the first of its arms whose
+ * A request rule whose action branches (docs/compiler.md): after its own guard, the first of its arms whose
  * guard holds runs, and none refuses it; the guard phase alone answers the rule's own guard. A branched reaction's
  * arms are its own.
  */
@@ -570,7 +570,7 @@ void arms_past_a_container() {
 }
 
 /**
- * A device's class and one it hosts in one engine (docs/guests.md#memory-and-timing): each keeps its own
+ * A device's class and one it hosts in one engine (docs/architecture.md): each keeps its own
  * registrations, state and adapter whichever runs, one that does not load leaves the others whole, and they run on
  * once it is gone.
  */
@@ -665,7 +665,7 @@ void clamps() {
 }
 
 /**
- * Containers (docs/state-layout.md#containers): a ring of 3 four-bit numbers at byte 1, a stack of 2 device ids at
+ * Containers (docs/storage.md): a ring of 3 four-bit numbers at byte 1, a stack of 2 device ids at
  * byte 3 and an array of 3 six-bit numbers, all 7 at first, at byte 15, packed from bit 0, the all-ones pattern an
  * empty slot. A full ring drops its oldest element, a full stack or empty one fails the action, a read past the size
  * refuses the guard, and a device adapter reads past it as undefined.
@@ -846,7 +846,7 @@ struct Alone final : bricks::tet::partial::StateCarrier::Directory {
 };
 
 /**
- * A device of a game with a full root in the default mode on `LocalPlay` (docs/commitment-engine.md#on-the-device):
+ * A device of a game with a full root in the default mode on `LocalPlay` (docs/full-root.md):
  * local `ecto`, global `score` (at most 3) and `late`. `bust` adds to ecto and score; `copy`, guarded on score, sets
  * late to score, adds to score and to ecto. The device is the only writer of its global fields: a global write that
  * breaks a bound clamps to it and the event applies, and a restart shows the same.
@@ -906,7 +906,7 @@ void global_device() {
 }
 
 /**
- * Random captures on `LocalPlay` (docs/game-build.md): `hit` draws a damage of 5 to 20 and a list of three loot
+ * Random captures on `LocalPlay` (docs/compiler.md): `hit` draws a damage of 5 to 20 and a list of three loot
  * values of 1 to 10, and stores the damage and the list's first and last elements. Each draw is `capture_word` keyed by
  * the run, the device, the event's sequence, the capture and the element, so a restart replays the same values.
  */
@@ -1043,7 +1043,7 @@ struct Viewed {
 };
 
 /**
- * A full root's view of a device of `views_logic` (docs/commitment-engine.md#the-engine-on-the-root). Random play
+ * A full root's view of a device of `views_logic` (docs/full-root.md). Random play
  * (busts and copies while the lights go on and off, merged drain runs, timeline events, restarts) replays into a view
  * equal to the device's state. A responder's rule replays as
  * the device ran it, whatever the root heard published since.
@@ -1214,7 +1214,7 @@ const std::string played_adapter = R"(
     })(__mjaculusModules["tet-bayou"]);
 )";
 
-/// The partial-callbacks example (docs/callback-handlers.md#the-api): what a callback's api sends, pushes, starts and
+/// The partial-callbacks example (docs/screens.md): what a callback's api sends, pushes, starts and
 /// schedules, clamped, and its LVar writes, on the runtime's mQuickJS.
 void callbacks(const char* directory) {
     using Message = Emitted::Message;
@@ -1446,7 +1446,7 @@ constexpr auto copier_logic = R"(
     })(__mjaculusModules["tet-bayou"]);
 )";
 
-/// `load` and `store` (docs/callback-handlers.md#the-state-a-callback-sees): what a callback reads, how each kind of
+/// `load` and `store` (docs/screens.md): what a callback reads, how each kind of
 /// field is written back, and the writes each mode refuses.
 void callback_copies() {
     Game game(copier_logic, std::nullopt);

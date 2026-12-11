@@ -14,8 +14,8 @@ namespace bricks::tet::partial {
 /**
  * @brief A device's side of the timeline: applies the game's timeline events in the order of the register's timeline.
  *
- * The root pushes each event into the register, which every device stores and passes on (docs/distribution.md
- * #the-timeline). A device numbers the timeline's game events from 1 in order and applies event n only once it has
+ * The root pushes each event into the register, which every device stores and passes on (docs/runs.md,
+ * the timeline). A device numbers the timeline's game events from 1 in order and applies event n only once it has
  * applied n − 1, at the game time the timeline gives the event's position (`Timeline::elapsed`), so its reaction is the
  * same on every device and in every replay, whether it came before or after a pause. An event not applied (the
  * device's journal or outbox is full) is tried again at the next poll.
@@ -67,7 +67,7 @@ class TimelineEvents {
             if (done == per_poll)
                 return;
 
-            // The arguments are the timeline event's data at their widths (docs/state-layout.md#records).
+            // The arguments are the timeline event's data at their widths (docs/storage.md).
             if (m_data_bytes(event.type) != event.args.size())
                 throw HardError(Error::Package, "a timeline event this package does not declare");
 

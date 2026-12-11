@@ -21,7 +21,7 @@
 namespace bricks::tet::partial {
 
 /**
- * @brief A full root's game invariants (docs/neighborhood-interactions.md#game-invariants): the package's bundle,
+ * @brief A full root's game invariants (docs/full-root.md): the package's bundle,
  * run in a JS machine of its own over a snapshot of every device's state. Warnings only: it refuses nothing.
  *
  * The bundle evaluates to `{names, shared, classes, check}`: the invariants' names, the shared values' by slot, each class's `{name, fields}` with its

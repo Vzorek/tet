@@ -1,6 +1,6 @@
 // Neighbor bindings, stale reads, and onEnter and onLeave in games with a partial root, on the charging example: the
 // neighbor table's choice of the nearest, and a player's own play as chargers come and go
-// (docs/neighborhood-interactions.md).
+// (docs/rules.md).
 
 #include "support/payloads.hpp"
 #include "bricks/tet/device_journal.hpp"
@@ -373,7 +373,7 @@ void bindings(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
 }
 
 /**
- * A device id field on a device (docs/state-layout.md#packing): `arrive` sets
+ * A device id field on a device (docs/storage.md): `arrive` sets
  * `station` from the dock binding's id, six bytes at its offset; `home` compares it with the draw binding's; and the
  * player's state, a u8, u16s, a u32, the id and its counter component, comes back the same from a `P` snapshot and from
  * the records after it.

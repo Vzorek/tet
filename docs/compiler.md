@@ -1,0 +1,57 @@
+# Compiler
+
+How a game is checked and built: from `game.ts` to the package that devices play. What its messages mean is in [Errors and limits](errors.md).
+
+Studio and [`tet`](tet.md) run it for you. From this repository:
+
+```sh
+npm ci --prefix ts
+npm run compile --prefix ts
+node ts/dist/analysis/game-build-cli.js --project ts/games/ghostbuster/tsconfig.json --out-dir out
+```
+
+`out/package.bin` is the game, `out/names.txt` the names of its values.
+
+## Steps
+
+It is in `ts/analysis/`; `compileGame` in `game-compiler.ts` does all after the types, in Node and in the browser.
+
+1. **Types.** TypeScript checks the project against `ts/games/authoring.d.ts`, which is the whole game language.
+2. **Run.** The program is run once (`definition.ts`), with a library that notes each call, such as `player.on(...)`, instead of doing it (`authoring.ts`). So a game may use loops and functions to declare its rules.
+3. **Read.** `device-class.ts` reads the notes and makes a `GameModel` (`game-model.ts`) of each class: its fields, and its events with their conditions and actions. Most refusals come from here. It also decides whether the game needs a full root.
+4. **Prove.** The solver Z3 tries to prove things of each event (`scoped-verification.ts`): that a test is always true, that an event is sent at most once. With `"always"` also that its condition survives being reordered.
+5. **Measure.** Limits of devices (`device-limits.ts`), of one radio message (`partial-frames.ts`), of the timeline (`timeline-budget.ts`), of a card (`card-layout.ts`), and each class is loaded into a device's JavaScript engine: in Studio, and by the command above when Studio's simulator is built, but not by `tet`.
+6. **Write.** Rules become JavaScript for mQuickJS (`runtime-game.ts`), screens are bundled (`adapter-core.ts`), and all goes into a [package](storage.md#game) (`runtime-package.ts`).
+
+NOTE: building a game runs its code on your computer.
+
+## JavaScript in games
+
+Screens and `run()` are the game's own code. They are bundled with what they import from the project, and changed to the old JavaScript that mQuickJS knows. In `run()`, `callbacks.ts` refuses what would differ between devices, such as `Math.random` or `Date`.
+
+A `run()` says in its parameters which parts of the state it uses, `({ local, inputs }) => ...`; the build reads only that, and nothing is proved of what is inside.
+
+## In the browser
+
+Studio's worker calls `buildBrowserGame` (`browser-game.ts`) with the project's files, TypeScript's library, and WebAssembly builds of esbuild and Z3. Z3 needs a page with the headers `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`, which the local servers send.
+
+Studio then plays the package on the runtime itself, built as WebAssembly from `simulator/`, with Schwi as the radio.
+
+## The command
+
+`game-build-cli.js --project <tsconfig.json> --out-dir <folder>`, and
+
+- **`--name`**, **`--revision`**: of the package; else the folder's name and 1. `game.build.json` is not read.
+- **`--proof-limit <n>`**: how much work Z3 may do; 0 for none.
+- **`--adapter <class>:<device type>=<file>`**: a screen from elsewhere.
+- **`--allow-pause --paused-events discard`**: for games with `"always"`.
+
+## The same bytes
+
+A game gives the same package on every computer. `test/fixtures/game-build-hashes.txt` has the hash of each example; a change of the compiler that changes them must change the file.
+
+## See
+
+- [Development](development.md): its tests.
+- [Storage](storage.md#game): the package.
+- [Architecture](architecture.md): what plays it.

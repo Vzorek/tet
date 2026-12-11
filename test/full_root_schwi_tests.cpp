@@ -1,5 +1,5 @@
 // A game with a full root and a root class through Node over the Schwi radio
-// (docs/partial-root-games.md#timeline-events-in-games-with-a-full-root): the full-claims example, its referee on a
+// (docs/full-root.md): the full-claims example, its referee on a
 // full root and three player devices. A claim is a stable event of the player's history that adds to the claims LVar;
 // the organizer's call is a root event that reads it and pushes a timeline event for every resident, and each
 // resident's reaction is an operation of its own history. Covers the root event's LVar threshold, reactions committed

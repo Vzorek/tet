@@ -1,7 +1,7 @@
 import { definePackage, deviceClass, local, neighborhood, environment, event, setup, all }
   from "../authoring.js";
 
-// The example of docs/partial-root-games.md (step 9): two teams race for points. A player device picks up the flag, which
+// The example of docs/rules.md (step 9): two teams race for points. A player device picks up the flag, which
 // its neighbours see; a player device that scores next to a flag carrier adds a point to its team's LVar. Once its team has
 // 10 points a player device claims the win with a request; the referee's rule lets the first claim to arrive win, and every
 // device reacts to the one `won`. The organizer's `award`, a root event, gives a team 5 points and announces it.

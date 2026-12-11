@@ -5,7 +5,7 @@ import { closureName, rewriteClosures, topLevelName, type Closure } from "./clos
 import { InvalidDefinition } from "./game-model.js";
 import { dirname, extname, resolve } from "./virtual-path.js";
 
-// Runs a game's definition (docs/game-build.md#running-the-definition): esbuild bundles the project's root files
+// Runs a game's definition (docs/compiler.md): esbuild bundles the project's root files
 // from the type-checked program's sources, with imports of the authoring declarations resolved to the authoring
 // library (authoring.ts), and the bundle runs once. What it built is the trace; each call's site maps through the
 // bundle's source map back to the call in the TypeScript source, where diagnostics point. Uses no Node API: the

@@ -1,0 +1,65 @@
+# Development
+
+How to build and test Tet itself.
+
+```sh
+npm install --prefix ts
+npm run build --prefix ts
+cmake -S test -B build
+cmake --build build -j3
+ctest --test-dir build --output-on-failure
+npm test --prefix ts
+```
+
+The first line comes first: with the compiler, CMake builds the games that the C++ tests play.
+
+## Needs
+
+- Node.js 24 or newer
+- CMake, a C++20 compiler, and Python 3
+- Emscripten, for Studio and the pages that need no service
+- ESP-IDF 6.1, for firmware
+- JDK 21 and the Android SDK, for the Android app
+
+CMake fetches what else it needs: bricks, and mQuickJS, which runs JavaScript on devices.
+
+## Where things are
+
+- **`ts/`**: the compiler, and the example games in `ts/games`.
+- **`include/`**: the runtime, in C++ headers.
+- **`devices/`**: the [firmwares](devices.md).
+- **`simulator/`**: the runtime on a simulated field, for Studio.
+- **`studio/`**: the editor and simulator in a browser.
+- **`tooling/`**: the [`tet`](tet.md) command.
+- **`admin/`**: the [admin page](admin-internals.md) and its hosts.
+- **`test/`**: the tests of the runtime.
+
+## Bricks
+
+Tet uses components of [bricks](https://github.com/haberturdeur/bricks), at the commit in `bricks.commit`. Builds fetch it by themselves.
+
+- **To move to another commit**: `scripts/bricks.py pin <commit>`, then `idf.py reconfigure` in each folder of `devices/`.
+- **To try a change in bricks**: `export BRICKS_DIR=<checkout>` before configuring. Do not commit the `dependencies.lock` that a firmware's build then writes.
+
+## Tests
+
+- **The runtime**: `ctest`, as above. `-DTET_BUILD_RUNTIME_TESTS=OFF` leaves out those that need games. [`test/`](../test/README.md) says what most of them play.
+- **The compiler**: `npm test --prefix ts`. It builds every game and compares the packages with `test/fixtures/game-build-hashes.txt`; `TET_UPDATE_BUILD_HASHES=1` before it rewrites the file.
+- **One of them**: `npm run compile --prefix ts`, then `node --test ts/dist/test/<name>.test.js`.
+- **Studio**: [built](../studio/README.md) first, `npm --prefix studio test`; those in a browser are `npm --prefix studio run test:<name>`.
+- **`tet`**: [prepared](tet.md#install) as for `npm pack`, `npm --prefix tooling test`.
+- **The admin**: [its README](../admin/README.md).
+- **These pages**: `docs.test.ts`, of the compiler's tests, checks that links lead somewhere.
+
+Most tests that end in `schwi_tests` play whole games on a simulated radio, Schwi. Their devices are the real runtime.
+
+## Changing a format
+
+Nothing reads old formats: after a change, rebuild the games, and erase the devices. Change also the marker by which devices refuse the old one: `control_format` in `device.hpp` for the journal, `s_version` in `replicator.hpp` for giving out games. Byte-for-byte examples of packages are in `test/fixtures`.
+
+The number of the firmware is in `devices/VERSION`.
+
+## See
+
+- [Architecture](architecture.md): how the parts work together.
+- [Compiler](compiler.md), [Radio](radio.md), [Storage](storage.md): each in detail.

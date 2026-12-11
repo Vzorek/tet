@@ -9,7 +9,7 @@
 namespace bricks::tet {
 
 /**
- * A device's 6-byte id (docs/neighborhood-interactions.md#the-6-byte-id): a resident's MAC, a card's six UID serial
+ * A device's 6-byte id (docs/architecture.md): a resident's MAC, a card's six UID serial
  * bytes. Held as the 48-bit number its bytes spell, the first byte most significant, as a setup holds a MAC; sent as
  * those six bytes in order. 0 is no device.
  */
@@ -54,7 +54,7 @@ template <class T, std::size_t Bytes = sizeof(T)> class Packed {
     std::array<std::uint8_t, Bytes> m_bytes{};
 };
 
-/// A device id in its six bytes, as tables keep it (docs/neighborhood-interactions.md#limits).
+/// A device id in its six bytes, as tables keep it (docs/errors.md).
 using PackedId = Packed<DeviceId, device_id_bytes>;
 
 } // namespace bricks::tet

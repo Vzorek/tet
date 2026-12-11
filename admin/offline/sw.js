@@ -1,4 +1,4 @@
-// Keeps the whole page, for when there is no network (docs/platform-hosting.md#offline). A new version comes as a whole, exactly as it was
+// Keeps the whole page, for when there is no network (docs/admin-internals.md). A new version comes as a whole, exactly as it was
 // built or not at all, and is taken as the page is next opened: none that is open has any of it.
 const files = {
 @FILES@};

@@ -45,7 +45,7 @@ inline std::vector<std::uint8_t> bytes(std::initializer_list<Value> values) {
     return out;
 }
 
-/// A full root's event payload (docs/state-layout.md#payloads): its code, the event mark, then its values.
+/// A full root's event payload (docs/storage.md): its code, the event mark, then its values.
 template <class Payload> Payload event_payload(std::uint8_t code, std::initializer_list<Value> values = {}) {
     return pack<std::tuple_size_v<Payload>>({code, static_cast<std::uint8_t>(bayou::PayloadMark::Event)}, values);
 }

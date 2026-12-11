@@ -21,7 +21,7 @@ struct AirtimeConfig {
     std::uint32_t burst = 4;
     std::uint32_t transfer_share = 4; ///< The transfer is asked first at least once in this many tokens.
     /// Bytes one token pays for: an ESP-NOW v1 frame, larger than every frame of the budget's time. A frame costs
-    /// ⌈bytes / token_bytes⌉ tokens, at least one (docs/runtime.md#airtime).
+    /// ⌈bytes / token_bytes⌉ tokens, at least one (docs/radio.md).
     std::size_t token_bytes = 250;
     FloodTtlConfig flood{};
 };
@@ -35,11 +35,11 @@ struct AirtimeConfig {
  * source and takes every token the others leave; while it has data it is also asked first at every
  * `Config::transfer_share`-th token, so it neither starves the session sources nor is starved by them. Frames are
  * counted per source. Frames not sent to neighbours only go by Flood with the TTL of `flood()`. See
- * docs/runtime.md#airtime.
+ * docs/radio.md.
  */
 class Airtime {
   public:
-    /// Fixed priorities, highest first, as in docs/partial-root-games.md#5-radio.
+    /// Fixed priorities, highest first, as in docs/radio.md.
     enum class Priority : std::uint8_t {
         Command = 1,      ///< The root's register push, by Flood: a start, a pause, a run, a timeline event.
         Ack = 2,          ///< The root's acknowledgements of uplink events.

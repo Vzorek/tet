@@ -1,7 +1,7 @@
 # Context Map
 
-Glossaries of the domain language, one per component that has one. Feature docs
-are indexed from the [component doc index](README.md#documentation).
+Glossaries of the domain language, one per component that has one. The docs
+are listed in [docs/README.md](docs/README.md).
 
 ## Contexts
 

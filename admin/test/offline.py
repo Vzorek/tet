@@ -1,4 +1,4 @@
-"""The page built to work without a service (docs/platform-hosting.md#offline), with a simulated root at a fake USB of the browser.
+"""The page built to work without a service (docs/admin-internals.md), with a simulated root at a fake USB of the browser.
 
     python3 admin/test/offline.py <a Wasm build>/static
 """

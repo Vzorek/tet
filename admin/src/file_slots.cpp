@@ -16,7 +16,7 @@ std::optional<std::string> FileSlots::read(unsigned slot) {
     }
 
     // Reserve the file's size up front: growing by appends would hold up to three times a
-    // full slot while reallocating (docs/platform-hosting.md#esp32-s3--sd).
+    // full slot while reallocating (docs/admin-internals.md).
     std::string bytes;
     if (fseek(file, 0, SEEK_END) == 0) {
         const long size = ftell(file);

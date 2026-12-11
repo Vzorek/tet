@@ -15,7 +15,7 @@ import { probeAdapter } from "../analysis/adapter-bundle.js";
 import { pollIsolation } from "../analysis/adapter-core.js";
 import type { GameModel } from "../analysis/game-model.js";
 
-// docs/neighborhood-interactions.md: ticks, physical state and the poll function.
+// docs/rules.md: ticks, physical state and the poll function.
 
 const here = dirname(fileURLToPath(import.meta.url));
 const authoring = join(here, "../../games/authoring.d.ts");

@@ -1,6 +1,6 @@
 import { definePackage, deviceClass, local, event, self, all } from "../authoring.js";
 
-// One class with every width (docs/state-layout.md#widths) and device id guards; bayou_js_tests' widths::run runs it and
+// One class with every width (docs/storage.md) and device id guards; bayou_js_tests' widths::run runs it and
 // checks its state bytes.
 export const player = deviceClass({
   name: "player",
@@ -33,7 +33,7 @@ player.on("release", release).precondition(all(player.state.owner.present(), pla
 
 export default definePackage({
   root: "full",
-  // bayou_js_tests runs its payloads through a Bayou journal until stage 5 of docs/commitment-engine.md moves it.
+  // bayou_js_tests runs its payloads through a Bayou journal (docs/full-root.md).
   remoteReconciliation: "always",
   classes: [player],
 });

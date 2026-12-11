@@ -12,7 +12,7 @@ namespace bricks::tet {
  *
  * A period extends the run when its firings and their recorded values are the run's and it comes next, within the run's
  * `span`; anything else closes the run. Every reader replays a run firing by firing. See
- * docs/neighborhood-interactions.md#tick-merging.
+ * docs/storage.md.
  */
 template <class Firing> struct TickRun {
     std::uint64_t first = 0;

@@ -50,7 +50,7 @@ std::optional<Record> decode(std::optional<std::string> bytes) {
 }
 } // namespace
 // Memory: at most one copy of each slot is alive, the slot not chosen is dropped before the
-// command runs, and the chosen one before the new record is built (docs/platform-hosting.md).
+// command runs, and the chosen one before the new record is built (docs/admin-internals.md).
 Result JournalStore::transact(std::string_view command) {
     try {
         auto first = slots_.read(0);

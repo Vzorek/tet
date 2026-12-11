@@ -20,13 +20,13 @@ using TimePoint = std::uint32_t;
 inline constexpr Target no_target = 0xff;
 
 /// Where a value lies in a class's state bytes or a record's values: its offset and width, 1, 2, 4 or 6 bytes, little
-/// endian (docs/state-layout.md#packing).
+/// endian (docs/storage.md).
 struct Placement {
     std::uint16_t offset = 0;
     std::uint8_t width = 0;
 };
 
-/// Bytes of a value whose declared maximum is `max`: 1, 2 or 4, or a device id's 6 (docs/state-layout.md#widths).
+/// Bytes of a value whose declared maximum is `max`: 1, 2 or 4, or a device id's 6 (docs/storage.md).
 constexpr std::uint8_t value_width(std::uint64_t max) {
     return max <= 0xff ? 1 : max <= 0xffff ? 2 : max <= 0xffff'ffff ? 4 : device_id_bytes;
 }
@@ -58,7 +58,7 @@ struct FieldBounds {
     FieldValue max = std::numeric_limits<FieldValue>::max();
 };
 
-/// A param the organizer may change during a run (docs/scoped-setup.md#runtime-params), as the root class gives it.
+/// A param the organizer may change during a run (docs/rules.md), as the root class gives it.
 struct RuntimeParam {
     std::string name;
     std::uint8_t event = 0; ///< The root class's event that changes it, its only input the value.
@@ -69,7 +69,7 @@ struct RuntimeParam {
 
 /**
  * An event's capture: `count` values drawn at random, or recorded in its payload, each at the width its declared
- * maximum needs, a device id's (2⁴⁸ − 1) six bytes (docs/state-layout.md#widths).
+ * maximum needs, a device id's (2⁴⁸ − 1) six bytes (docs/storage.md).
  */
 struct RandomCapture {
     std::uint32_t code;
@@ -102,10 +102,10 @@ enum class LvarKind : std::uint8_t { Flag = 0, Max = 1, Counter = 2, Keyed = 3 }
  * What a recorded read takes (`observe`): an LVar's value, the max or sum over the neighbours in a range, or their
  * number, the owner id a neighbor binding bound (`Neighbor`, 0 for none), a value the bound neighbor advertised (`NeighborValue`), or the game
  * time at which another read's value was heard (`Heard`), or a physical value the device's poll function reported
- * (`Physical`). See docs/neighborhood-interactions.md#neighbor-bindings and #physical-state.
+ * (`Physical`). See docs/rules.md and #physical-state.
  * A game with a full root also records a global field of a singleton class as this device heard it published
  * (`Global`), with the owner's game time at publishing as its heard time; see
- * docs/neighborhood-interactions.md#global-reads.
+ * docs/state.md.
  */
 enum class Observation : std::uint8_t {
     Environment = 1,
@@ -132,7 +132,7 @@ enum class TransactionMode : std::uint8_t { Loss = 0, Doubling = 1 };
  * A leg names this side's field: `gives` when the units leave it, otherwise they arrive in it. It moves its literal
  * `amount`, or the data word `datum` (from 1) says how many; an `up_to` leg moves as much as fits, at most that word,
  * which then holds what moved. Legs keep their declaration order on both sides. See
- * docs/neighborhood-interactions.md#transactions.
+ * docs/rules.md.
  */
 struct TransactionSide {
     struct Leg {
@@ -224,7 +224,7 @@ struct ExecutionContext {
     DeviceId owner_identity = 0;
     /// Partial-root runtime, by state field: the units the device's open transactions reserve to give, which its own
     /// rules may not spend, and the room they reserve for units to come, which its own rules may not fill
-    /// (docs/neighborhood-interactions.md#the-transaction-protocol). Empty: none.
+    /// (docs/architecture.md). Empty: none.
     std::span<const std::uint32_t> outgoing{};
     std::span<const std::uint32_t> incoming{};
     /// Partial-root runtime: in a transaction's rules, the other side's id (`counterpart` in the rules); else 0.

@@ -1,5 +1,5 @@
 // The failure log: append-only, once per run and code, torn slots skipped, full stops
-// (docs/runtime.md#failure-log).
+// (docs/storage.md).
 
 #include "bricks/tet/failure_log.hpp"
 

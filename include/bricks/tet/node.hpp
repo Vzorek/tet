@@ -52,7 +52,7 @@ using NodeStorage = BasicNodeStorage<chronicler::Chronicler>;
  * kind of `Hardware`.
  *
  * Fetches the session that run control names, with its game and setup, joins the run with the class this device
- * declares (docs/distribution.md#joining), and once the register lists it plays that class through a `Run`: a
+ * declares (docs/runs.md), and once the register lists it plays that class through a `Run`: a
  * `partial::PartialRun` for a package of ABI 2 (a partial root, or a full root in the default mode), a `FullRun` for a
  * game with a full root under `remoteReconciliation: "always"` (ABI 1). A device that declares
  * no class reports itself unassigned without waiting for the game. The
@@ -60,7 +60,7 @@ using NodeStorage = BasicNodeStorage<chronicler::Chronicler>;
  * reads changed, a visit finished or its period passed, and hands its result to the hardware, or, while a hard error
  * stops the game, the error. The device journal is a `Log`
  * (`chronicler::Journal`); games with a full root need `chronicler::Chronicler`, as their Bayou histories write to it
- * directly. See docs/runtime.md.
+ * directly. See docs/architecture.md.
  */
 template <Hardware H, chronicler::Journal Log = chronicler::Chronicler>
     requires std::constructible_from<typename H::State, std::optional<std::string>>
@@ -172,7 +172,7 @@ class Node {
     }
 
     /**
-     * @brief Sets this device's persistent name, by which a setup row may match it (docs/device-linking.md). Its
+     * @brief Sets this device's persistent name, by which a setup row may match it (docs/runs.md). Its
      * MAC stays its identity on the network and in journals.
      */
     void set_identifier(std::string identifier) {
@@ -288,7 +288,7 @@ class Node {
 
     /**
      * @brief Root: the devices it knows of, by MAC: the run's members, those waiting for a class and those the setup
-     * names (docs/distribution.md#linking-by-hand).
+     * names (docs/runs.md).
      * @throws std::runtime_error If no session is loaded or this device is not the root.
      */
     std::vector<ListedDevice> listed_devices() const {
@@ -352,7 +352,7 @@ class Node {
     /**
      * @brief Root: link a class to devices, or unlink them with an empty one: saved in a new revision of the session's
      * setup. A device that has not joined is told and joins; one that has may change only before the first start, by a
-     * new session of the new revision, which is loaded (docs/distribution.md#linking-by-hand).
+     * new session of the new revision, which is loaded (docs/runs.md).
      * @return The new session's id, or 0 if the session stays.
      * @throws std::runtime_error If the class or a device does not allow it; nothing is changed then.
      */
@@ -453,7 +453,7 @@ class Node {
     /**
      * @brief Root: start the run.
      * @throws std::runtime_error If no session is loaded, this device does not command it, or the timeline has no
-     * room for it beside a root restart's (docs/distribution.md#the-timeline).
+     * room for it beside a root restart's (docs/runs.md).
      */
     void start(std::uint64_t local_ms) {
         m_device.start(local_ms);
@@ -463,8 +463,8 @@ class Node {
     /**
      * @brief Root: pause the run.
      * @throws std::runtime_error If no session is loaded, this device does not command it, its game does not allow
-     * pausing (`allowPause`, see docs/runtime.md#paused-events), or the timeline has no
-     * room for it beside a root restart's (docs/distribution.md#the-timeline).
+     * pausing (`allowPause`, see docs/runs.md), or the timeline has no
+     * room for it beside a root restart's (docs/runs.md).
      */
     void pause(std::uint64_t local_ms) {
         const auto& control = m_device.state();
@@ -479,7 +479,7 @@ class Node {
     /**
      * @brief Root of a game with a full root: the organizer's pause correction of device `device`, absolute values
      * (`PartialRun::correct`); returns its number. See
-     * docs/neighborhood-interactions.md#pause-corrections.
+     * docs/full-root.md.
      * @throws std::invalid_argument If no such run is loaded, the run is not paused, or the correction is refused.
      */
     std::uint32_t correct(DeviceId device, std::span<const partial::Correction::Write> writes, std::uint64_t local_ms) {
@@ -494,7 +494,7 @@ class Node {
 
     /**
      * @brief Root of a game with a full root: the organizer's change of shared values (`PartialRun::change`), at any
-     * time; returns its number. See docs/shared-state.md#the-roots-own-writes.
+     * time; returns its number. See docs/full-root.md.
      * @throws std::invalid_argument If no such run is loaded or the change is refused.
      */
     std::uint32_t change(std::span<const shared::Part> parts, std::uint64_t local_ms) {
@@ -515,7 +515,7 @@ class Node {
     };
 
     /**
-     * @brief Root: the loaded game's runtime params and their values (docs/scoped-setup.md#runtime-params).
+     * @brief Root: the loaded game's runtime params and their values (docs/rules.md).
      * @throws std::runtime_error If no session is loaded or this device is not the root.
      */
     std::vector<Param> params(std::uint64_t local_ms) {
@@ -562,7 +562,7 @@ class Node {
 
     /**
      * @brief Root of a game with a full root: the organizer's decision about a conflict (`PartialRun::decide`). See
-     * docs/shared-state.md#conditions-and-merges.
+     * docs/full-root.md.
      * @throws std::invalid_argument If no such run is loaded or there is no such conflict.
      */
     void decide(DeviceId device, std::uint32_t when, shared::Decision decision, std::uint64_t local_ms) {
@@ -586,7 +586,7 @@ class Node {
     /**
      * @brief Root of a game with a full root: the game invariants that would not hold were device `device` corrected
      * with `writes` (`PartialRun::preview`). The organizer is warned; the correction may be issued all the same. See
-     * docs/neighborhood-interactions.md#game-invariants.
+     * docs/full-root.md.
      * @throws std::invalid_argument If no such run is loaded or no device of the run has that id.
      * @throws std::runtime_error If the check itself fails: out of memory or time.
      */
@@ -709,7 +709,7 @@ class Node {
         if (m_run)
             guard([&] { m_run->poll(local_ms); });
 
-        // A guest that entered has left once the reader reports none: its host's `onLeave` (docs/guests.md).
+        // A guest that entered has left once the reader reports none: its host's `onLeave` (docs/cards.md).
         if (m_run && !m_hardware.guest())
             guard([&] { m_run->left(local_ms); });
 
@@ -744,7 +744,7 @@ class Node {
      * @brief Run one visit of a card to this host: the card's class executes `input` against the card's state.
      *
      * While paused no event runs; from the run's first start on a card is still provisioned. In labelling mode the
-     * card's persistent page is written instead, and no game runs. Both runs host guests (`Run::visit`). See docs/guests.md.
+     * card's persistent page is written instead, and no game runs. Both runs host guests (`Run::visit`). See docs/cards.md.
      */
     bayou::Host::Visit visit(bayou::CardSession& card, const std::string& input, std::uint64_t local_ms) {
         const auto id = bayou::CardStore::id(card).value_or(0);
@@ -777,7 +777,7 @@ class Node {
 
     /**
      * @brief Labelling mode: each card a visit reads gets `next` on its persistent page, its marking one more than the
-     * last card's; none ends the mode. Needs no session. See docs/guests.md#the-persistent-page.
+     * last card's; none ends the mode. Needs no session. See docs/storage.md.
      */
     void label(std::optional<bayou::CardLabel> next) {
         m_label = next;
@@ -823,7 +823,7 @@ class Node {
         return !m_full || m_full->checkpoint();
     }
 
-    /// Other devices' frames this resident carries in a full-root session; see relays.md.
+    /// Other devices' frames this resident carries in a full-root session; see docs/radio.md.
     const bayou::Relay& relay() const {
         static const bayou::Relay closed;
 
@@ -849,7 +849,7 @@ class Node {
         return m_full ? m_full->environment(code) : std::nullopt;
     }
 
-    /// Publications of this run: tables and counters; see publications.md.
+    /// Publications of this run: tables and counters; see docs/full-root.md.
     const bayou::PublicationTraffic& publications() const {
         static const bayou::PublicationTraffic closed;
         return m_full ? m_full->publications() : closed;
@@ -862,7 +862,7 @@ class Node {
      * the device's time and game time, so it can show clocks and animations, `reason`, why it runs now (`tick` says;
      * a direct call, as the console's `status`, renders as for a change), and the guest the hardware says is on its
      * reader: its type, then its card id and why it was refused once the last `visit` read it. See
-     * docs/runtime.md#presentation and docs/guests.md#rendering-a-visit.
+     * docs/screens.md.
      */
     std::optional<std::string> render(std::uint64_t local_ms, RenderReason reason = RenderReason::Changed) {
         m_now = local_ms;
@@ -919,7 +919,7 @@ class Node {
 
     /**
      * @brief What the organizer should know while the game goes on, or empty: not a hard error, the run renders and
-     * takes input as before. Today only the root's refused timeline events (docs/distribution.md#the-timeline).
+     * takes input as before. Today only the root's refused timeline events (docs/runs.md).
      */
     std::string warning() const {
         return m_run ? m_run->warning() : std::string{};
@@ -1155,7 +1155,7 @@ class Node {
         const auto session = decode_session(m_library.read(session_id));
         const auto index = decode_package_index(m_library.package_source(session.game));
 
-        // Every game with a partial root may be paused (docs/partial-root-games.md#pause).
+        // Every game with a partial root may be paused (docs/runs.md).
         if (!index.allow_pause && index.execution != PackageIndex::Execution::Partial)
             throw std::runtime_error("game " + index.name + " does not allow pausing");
     }

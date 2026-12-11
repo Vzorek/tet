@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { buildGame } from "../analysis/game-build.js";
 
-// docs/neighborhood-interactions.md#tick-merging: the package carries each tick's merge bound; a device merges
+// docs/rules.md: the package carries each tick's merge bound; a device merges
 // consecutive identical firings with no verifier proof.
 
 const here = dirname(fileURLToPath(import.meta.url));

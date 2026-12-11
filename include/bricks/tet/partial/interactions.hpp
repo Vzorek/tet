@@ -25,7 +25,7 @@ namespace bricks::tet::partial {
  * (`due`). It makes no event itself: under a partial root `LocalPlay` journals them, under a full root `FullRun`
  * submits them to the device's own history. A binding keeps the neighbor it bound last while that one is among the
  * nearest; the poll function runs only when the hardware's version changed since the last poll. Replay never uses it.
- * See docs/neighborhood-interactions.md#both-kinds-of-root.
+ * See docs/full-root.md.
  */
 class Interactions {
   public:

@@ -1,5 +1,5 @@
 // The bell and the shared values in Chromium against a service whose root is tet's `live_console_demo … raid-boss`
-// (docs/organizer-menu.md#to-decide), so what the page asks and reads is what tet's own code takes and says. Needs
+// (docs/admin-internals.md), so what the page asks and reads is what tet's own code takes and says. Needs
 // ADMIN_URL with an empty workspace and NAMES_FILE, the demo's bayou_js/raid-boss/names.txt.
 import assert from 'node:assert/strict';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');

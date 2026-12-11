@@ -1,4 +1,4 @@
-// The routing game (ts/games/routing-game, docs/routing-game.md, rules in docs/routing-game-rules.md)
+// The routing game (ts/games/routing-game)
 // through Node over the Schwi radio, in the default mode, the full root playing the organizer. The round is Robotabor_v3.1:
 // sixteen routers A–P on a 4 × 4 grid, the root in its middle, reaching only the four central
 // routers. Each router's setup row matches its persistent name, its letter, and gives its class: a source, a factory or
@@ -121,7 +121,7 @@ struct Resident {
     std::size_t index;
     std::uint64_t skew;
     std::chrono::milliseconds now{0};
-    // As on a device: a 576 KiB journal (docs/runtime.md#journal).
+    // As on a device: a 576 KiB journal (docs/storage.md).
     esp_partition_t journal{144 * 4096}, first{32 * 4096}, second{32 * 4096};
     std::mt19937_64 random;
     SchwiTransport transport;
@@ -168,7 +168,7 @@ struct State {
     std::unique_ptr<Resident> resident;
 };
 
-/// A truck card's state as its class lays it out (docs/state-layout.md): one byte a number, info then state, each
+/// A truck card's state as its class lays it out (docs/storage.md): one byte a number, info then state, each
 /// by name, then the ring.
 enum TruckField : std::size_t { CardColour, Duty, Intact, Load, Visits };
 
@@ -455,7 +455,7 @@ void load(Field& field) {
 
 /**
  * A factory whose input and output are one colour: an empty truck of that colour skips the unload, whose guards then
- * hold no arm, and loads (docs/routing-game.md). F makes gray from no gray here, its input amount 0.
+ * hold no arm, and loads (ts/games/routing-game/README.md). F makes gray from no gray here, its input amount 0.
  */
 void same_colour_in_and_out() {
     auto processes = round_processes();
@@ -653,7 +653,7 @@ void play() {
 }
 
 /// The class loads with its `rg_box` device adapter, the largest, within a session's arena, a router with the truck it hosts
-/// (docs/guests.md#memory-and-timing).
+/// (docs/architecture.md).
 void arena(const char* name, const char* guest = nullptr) {
     const auto index = tet::decode_package_index(package);
     const tet::PackageCode code = [&](tet::PackageIndex::Range range) {
@@ -728,7 +728,7 @@ void duration() {
     const auto finish = game->scheduled(game->due(state, 13'000)->code, state, 13'000, reads, early);
     require(finish && finish->values.size() >= 4, "a finish records its game time");
     const auto judged = [&](std::uint32_t time) {
-        // The recorded game time is the first word of a record without inputs (docs/game-time.md#representation).
+        // The recorded game time is the first word of a record without inputs (docs/rules.md).
         std::ranges::copy(std::array{static_cast<std::uint8_t>(time), static_cast<std::uint8_t>(time >> 8),
                                      static_cast<std::uint8_t>(time >> 16), static_cast<std::uint8_t>(time >> 24)},
                           early.begin());

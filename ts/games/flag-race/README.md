@@ -1,6 +1,6 @@
 # Flag race
 
-The example game of [games with a partial root](../../../docs/partial-root-games.md#1-authoring-api), a
+The example game of [games with a partial root](../../../docs/rules.md), a
 partial-root package (execution ABI 2). Two teams, set per device by the setup's `team` key. A
 `player` picks up the flag (`carrying`, a neighborhood field its neighbours see); a score
 made next to a carrier adds a point to its team in `points`, a KeyedCounter LVar. Once its
@@ -17,4 +17,4 @@ and `light` blue. Console output is JSON.
 
 `test/flag-race.test.ts` checks the build; `flag_race_schwi_tests` plays it over Schwi
 (`scenarios`, six devices; `congestion`, twenty). Results are in the spec's
-[step 9](../../../docs/partial-root-games.md#8-implementation-steps).
+[rules](../../../docs/rules.md).

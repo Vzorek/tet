@@ -1,5 +1,5 @@
 // Peak heap use of one SD journal transaction at the workspace's limits
-// (docs/platform-hosting.md#esp32-s3--sd): a full workspace with a 32 KiB background image,
+// (docs/admin-internals.md): a full workspace with a 32 KiB background image,
 // saved again with a full-size image command. The ESP32-S3 host allocates all of it in PSRAM and
 // checks for 2 MiB at startup, so the transaction must stay well under that.
 #include "bricks/admin/journal_store.hpp"

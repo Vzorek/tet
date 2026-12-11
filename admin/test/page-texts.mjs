@@ -1,4 +1,4 @@
-// The pages' texts and colours (docs/organizer-menu.md#languages): the languages have the same keys, forms and fillings; nothing
+// The pages' texts and colours (docs/admin-internals.md): the languages have the same keys, forms and fillings; nothing
 // visible is written outside their tables; and the colours of text meet WCAG AA in the light and in the dark.
 // Usage: node admin/test/page-texts.mjs
 import assert from 'node:assert/strict';

@@ -1,9 +1,8 @@
 # TET simulator engine
 
 The engine runs real TET nodes with mJaculus/mQuickJS, Chronicler's host NOR flash
-shim, Disnet Flood and Schwi. Behaviour and rationale live in the
-[Studio feature doc](../studio/docs/development-environment.md), and those of the simulated players in
-[Tet's](../docs/simulator.md).
+shim, Disnet Flood and Schwi. How to use it, and its
+simulated players, is in the [tutorial](../docs/tutorial.md).
 
 Build native checks:
 
@@ -52,7 +51,7 @@ The starter package argument is optional; export it from Studio's unchanged
 example project to run that check. The compiler command requires the TypeScript
 compiler's existing build and dependencies under `ts`.
 
-Play Studio's [GhostBuster example](../docs/simulator-example.md), with its simulated players:
+Play Studio's [GhostBuster example](../docs/tutorial.md), with its simulated players:
 
 ```sh
 node ts/dist/analysis/game-build-cli.js \

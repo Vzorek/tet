@@ -1,4 +1,4 @@
-// Every field has one writer, its own device (docs/commitment-engine.md), through Node over the Schwi radio: the
+// Every field has one writer, its own device (docs/full-root.md), through Node over the Schwi radio: the
 // lights-score example, its house (the singleton, with the global `lights`) played on the root and two player devices,
 // in the default mode: each device plays its class in `LocalPlay` and sends every record to the root, which keeps its
 // view of each (`RootViews`). A bust reads the lights as the player last heard them published (`observe.global`, with
@@ -10,7 +10,7 @@
 // the pause, sent until delivered, kept across a root restart, undelivered at resume. The root checks the
 // game's invariants (full-invariants): raised and cleared as play goes on, again after a restart, and warned of before
 // a correction is issued. A device out of the root's reach sends its records and hears their acks through another that
-// walks between them, playing or only relaying (docs/relays.md).
+// walks between them, playing or only relaying (docs/radio.md).
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 #include "support/schwi_common.hpp"
@@ -364,7 +364,7 @@ Write write(Field& field, std::size_t index, std::uint64_t value) {
 }
 
 /**
- * Pause corrections (docs/neighborhood-interactions.md#pause-corrections): the organizer's absolute values for one
+ * Pause corrections (docs/full-root.md): the organizer's absolute values for one
  * device, delivered while paused and applied by the root's views as by the device.
  */
 void corrections(const std::vector<std::uint8_t>& package) {
@@ -467,7 +467,7 @@ Broken broken(std::span<const Violation> violations) {
 }
 
 /**
- * Game invariants (docs/neighborhood-interactions.md#game-invariants), full-invariants: a per-device one, a total,
+ * Game invariants (docs/full-root.md), full-invariants: a per-device one, a total,
  * an escrow token held by exactly one player, gems conserved and a function of the whole game, checked by the root at
  * most once a second and warned of once two checks in a row find them; raised and cleared, never refusing; checked
  * again after a restart; and over a correction's result before it is issued.
@@ -524,7 +524,7 @@ void invariants(const std::vector<std::uint8_t>& package) {
 }
 
 /**
- * The check at scale (docs/neighborhood-interactions.md#game-invariants): 200 players of 8 fields, with `conserved`
+ * The check at scale (docs/full-root.md): 200 players of 8 fields, with `conserved`
  * reading their initial states, in the MCU's arena of words (`Invariants::arena_bytes`). Prints the time of a check and
  * the smallest arena that holds it.
  */

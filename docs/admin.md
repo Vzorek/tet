@@ -1,0 +1,91 @@
+# Run a game
+
+The *admin page* is where the organizer prepares a game, starts it and watches it. It needs the [root](devices.md#one-of-them-is-the-root), connected by USB.
+
+## Open it
+
+- **In a browser**: the page that needs no service, in Chrome, Edge or a new Firefox. Once opened, it works without internet. Press the plug and choose the root.
+- **On a laptop**: the admin service, at `http://127.0.0.1:8787/?mode=service`. It connects by itself.
+- **On a phone**: the Tet Organizer app for Android. Press **USB root**.
+
+[How it works](admin-internals.md) says how to build each. What you prepare stays where you prepared it. To move it, use **Save everything to a file** under **More**, in the browser.
+
+The bar on top has the buttons for playing, the panel on the right those for preparing. Pointing at one says what it does.
+
+## Prepare
+
+Press **Prepare**, the wrench.
+
+1. **Install the game**: the file icon, then the file that Studio exported, then the arrow beside its name. Once for each root, while no game runs.
+2. **Make it ready**: press the game. It loads on the root, paused.
+3. **Switch the devices on**. They join by themselves.
+4. **Give each a class**: in the list on the left, such as player or charger. Tick several to give all of them one. The lamp makes a device blink.
+5. **Place them**: drag what stays in one place from the list onto the map. The picture icon adds a picture of the place.
+
+Only devices that nobody told what they are need step 4, also during the game. Once the game has begun, one that plays keeps its class.
+
+### Setups
+
+A *setup* holds what a game needs to know beforehand: its values, and which devices and cards get their own. Without values, you need none: press the game itself.
+
+**New setup**, the plus, asks for a name, the game, and:
+
+- **Game values**: `duty=1 rounds=3`
+- **Devices with their own values**, one a line: the device, its class if it is to play another than its own, its values:
+
+  ```
+  020000000001 player team=1
+  name=B charger
+  ```
+
+- **Cards with their own values**, one a line; the class is needed:
+
+  ```
+  uid=0a0b0c0d0e0f truck load=3
+  colour=2 truck
+  ```
+
+`uid` is the card's number without the `04` at its start. The row with its number counts; else the first that fits. You can also add a card with the plus over the list of devices.
+
+NOTE: the root checks a setup only as it is made ready, and then says what is wrong.
+
+## Play
+
+**Game**, the eye, goes back from preparing.
+
+- **Start**: starts the game. Press it again to pause. Pausing reaches the devices one after another, as they hear of it.
+- **New run**: the same game from the beginning, once paused. What was played is lost. Then press **Start**.
+
+Both ask first. Every [card](cards.md) begins anew too.
+
+A device that is switched on later joins by itself, if it has a class. One that is switched off and on again goes on where it was.
+
+## Watch
+
+The list on the left shows who plays. One not heard for a minute shows how long it has been.
+
+The map shows where devices are. A square stays in its place. A circle walks; it is drawn at the last square it met, and fades as time passes.
+
+Press a dot to see its state. Without a file of names, added under **More**, its values are only numbered. The pencil gives it a nickname for this run.
+
+NOTE: the state of devices, and where they walk, show only in a game with a full root.
+
+## Change
+
+In the panel on the right, which the last button of the bar opens:
+
+- **Game values**: numbers the game lets you change while it runs. Type a new one and press Enter.
+- **To decide**: a bell shows in the bar when a device did something that turned out to be wrong, such as hitting a monster that was dead already.
+  - **Fix**: what the game suggests instead, if anything. The row says what it changes.
+  - **Keep**: leave it as it is.
+
+All can be undone for half a minute.
+
+## When something goes wrong
+
+A red **!** in the bar says that the root has stopped, or lost track of a device. Other errors show only on the device. See [troubleshooting](troubleshooting.md).
+
+## See
+
+- [State](state.md#conflicts): where conflicts come from, for who makes games.
+- [Cards](cards.md): which card becomes what.

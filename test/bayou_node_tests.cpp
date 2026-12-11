@@ -20,7 +20,7 @@ void require(bool ok, std::source_location where = std::source_location::current
     }
 }
 
-/// Value `index` of owner `id`'s history on `node`, read by its class's layout (docs/state-layout.md#packing).
+/// Value `index` of owner `id`'s history on `node`, read by its class's layout (docs/storage.md).
 std::uint32_t owner_value(const tet::test::Node& node, std::uint32_t id, std::size_t index) {
     return node.owner_game(id)->value(node.owner(id)->view(), index);
 }

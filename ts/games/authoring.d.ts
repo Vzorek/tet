@@ -60,7 +60,7 @@ declare const branchBrand: unique symbol;
 /** A JS callback `C`, as a handler or a guard takes it: only `run` makes one. It is no action: no `sequence` takes one. */
 export interface Run<C> { readonly [runBrand]: C }
 /**
- * Marks `callback` as a JS callback (docs/callback-handlers.md), which runs on every device that applies the event;
+ * Marks `callback` as a JS callback (docs/screens.md), which runs on every device that applies the event;
  * any other function in a game runs once, in the build. Its one argument holds the parts it names, typed by the handler
  * or guard it is written in: `player.on("pay", run(({ local }) => { local.gold -= 5; }))`. Nothing of the
  * definition (a class, a field, an encounter's `self` or neighbor) exists in it.
@@ -144,7 +144,7 @@ export interface NeighborAggregate extends RecordedRead, Stale {
 /**
  * A recorded read of a singleton's global value, as this device last heard it published (games with a full root). Its
  * heard time is the owner's game time when it published the value. The root judges the event's global writes again at
- * commit with the committed value in its place (docs/neighborhood-interactions.md#global-reads).
+ * commit with the committed value in its place (docs/state.md).
  */
 export interface GlobalRead extends RecordedRead, Stale { readonly [globalReadBrand]: true }
 /** A shared value as the device showed it, recorded with the event. */
@@ -248,7 +248,7 @@ export interface Arms<T, C = LooseCallback> extends Branch<C> {
  * Ordered guards, `guards().when(condition, action).when(condition, action).else(action)`: the first arm whose condition
  * holds runs its action, and no other; without one, `else` runs, which is optional. An action, allowed wherever an
  * action is. Arms nest and sequence; an
- * event's, a tick's and an encounter's arms are events of their own (docs/neighborhood-interactions.md#encounters).
+ * event's, a tick's and an encounter's arms are events of their own (docs/rules.md).
  *
  * When no arm holds and it has no `else`:
  * - as a step of a sequence with other steps (`[log, guards().when(...)]`), it does nothing and the other steps still run;
@@ -281,7 +281,7 @@ export interface TransactionOptions {
 }
 /**
  * An exchange with the neighbor its rule binds, which changes both or ends in its declared failure
- * (docs/neighborhood-interactions.md#transactions): an action of a device's event or tick, or an arm of one, once each.
+ * (docs/rules.md): an action of a device's event or tick, or an arm of one, once each.
  * A half is an action, or a condition and an action; what it leaves out always holds.
  *
  * The response and the error may read what the neighbor advertised, and the response this class's number fields, as
@@ -329,7 +329,7 @@ export declare namespace literal {
   function number(n: number): number;
 }
 /**
- * Params the organizer may change during the run, from the console (docs/scoped-setup.md#runtime-params); they start
+ * Params the organizer may change during the run, on the admin page (docs/rules.md); they start
  * at `value`. A change reaches every device as a timeline event, so all rules after it see the new value. The game then
  * has a singleton class, which the root plays.
  */
@@ -350,8 +350,8 @@ export declare namespace setup {
   function number(from?: SetupLabels): SetupValue<number>;
   function Flag(labels?: { readonly values: Readonly<Record<string, boolean>> }): SetupValue<boolean>;
   /**
-   * Read an initializer from the identifier the device's setup row matched it by (docs/distribution.md#setup): a
-   * device's persistent name (docs/device-linking.md), as the value of the label that is the name, e.g.
+   * Read an initializer from the identifier the device's setup row matched it by (docs/storage.md): a
+   * device's persistent name (docs/runs.md), as the value of the label that is the name, e.g.
    * `setup.fromIdentifier("letter", { values: { A: 0, B: 1 } })` gives 1 to a device matched by name `B`; for a card,
    * the colour of the row that matched it (a colour row, which matches the colour on the card's persistent page), as
    * the number it is, which must be one of the labels' values. A card matched by a UID or marking-only row has no
@@ -425,7 +425,7 @@ export interface U32Field<S extends FieldScope = FieldScope> extends ReadableU32
   addClamped(value: U32Operand): Action;
 }
 /**
- * A device's 6-byte id (docs/state-layout.md#device-ids-as-values), or none. It is compared only for equality: no
+ * A device's 6-byte id (docs/state.md), or none. It is compared only for equality: no
  * arithmetic, no ordering, no use as an amount, a slot or any other number.
  */
 export type DeviceId = number & { readonly [deviceIdBrand]: true };
@@ -461,7 +461,7 @@ export interface ElementValue extends ReadableU32Field, Captured<number> {
   notInBits(mask: U32PredicateOperand): Predicate;
 }
 type ElementOperand<T> = T extends DeviceId ? DeviceIdOperand : U32Operand;
-/** Elements packed from index 0: the size counts them up to the first empty slot (docs/state-layout.md#containers). */
+/** Elements packed from index 0: the size counts them up to the first empty slot (docs/state.md). */
 export interface ContainerField<T> extends Scoped<"local"> {
   size(): ReadableU32Field & Captured<number>;
   /** Element `index`, a literal below the capacity. */
@@ -514,7 +514,7 @@ export interface KeyedCounterField extends ReadableField<number>, Scoped<"enviro
   at(slot: U32Operand): LvarThreshold;
 }
 /**
- * A shared value (docs/shared-state.md), under a full root: any device's event may change it, and reads what its
+ * A shared value (docs/state.md), under a full root: any device's event may change it, and reads what its
  * device knows of it. Only events of device classes read and change it; a screen reads `game.global.<name>`.
  */
 export interface SharedField {
@@ -560,7 +560,7 @@ export interface DeviceCodec<S extends DeviceScope = DeviceScope> extends Codec<
   readonly [scopeBrand]: S;
   readonly kind: "device";
 }
-/** A container of local state (docs/state-layout.md#containers) of elements of type `T`. */
+/** A container of local state (docs/state.md) of elements of type `T`. */
 export interface ContainerCodec<K extends "ring" | "stack" | "array", T> extends Codec<readonly T[]> {
   readonly [scopeBrand]: "local";
   readonly kind: K;
@@ -616,13 +616,13 @@ export interface GameParams<I extends ParamMap> {
   readonly params: ParamHandles<I>;
 }
 /**
- * Declares the game-wide params (docs/distribution.md#setup): one set per setup, which every class, device and guest
+ * Declares the game-wide params (docs/storage.md): one set per setup, which every class, device and guest
  * reads, e.g. `export const game = defineGameParams({ duty: setup.number({ min: 0, max: 15 }) })` and then
  * `game.params.duty` in any class's rules. The setup's game-wide values give them, not a row; at most one per package.
  */
 export declare function defineGameParams<const I extends ParamMap>(params: I): GameParams<I>;
 /**
- * A part of a JS callback's state (docs/callback-handlers.md): a plain object of values, copied in before the call;
+ * A part of a JS callback's state (docs/screens.md): a plain object of values, copied in before the call;
  * what the callback changed is written back after it. Each value keeps its field's kind: a number clamps to its
  * declared bounds, a Flag only raises, a GCounter only grows (the difference is the class's contribution); one that
  * cannot be (lowering a Flag, writing a param, a field the part lacks) stops the game with the hard error Logic.
@@ -786,7 +786,7 @@ export type EventOf<B> = [B] extends [undefined] ? unknown : B extends Reach<inf
 export type CallbackPredicateOf<C, B = undefined> = ClassPredicate<C, EventOf<B>>;
 /**
  * A number's declared range, which also gives its width in the class's state: a u8 up to 255, a u16 up to 65,535, else a
- * u32, as is a number declared without one (docs/state-layout.md#widths). A class's state holds at most 256 B.
+ * u32, as is a number declared without one (docs/storage.md). A class's state holds at most 256 B.
  */
 export interface NumberRange {
   readonly min: number;
@@ -805,7 +805,7 @@ export declare namespace local {
   function device(): DeviceCodec<"local">;
   /**
    * Up to `capacity` elements (1 to 255), empty at first; appending to a full ring drops its oldest element. Local
-   * state of a class that runs ABI 2 only: not in invariants or corrections (docs/state-layout.md#containers).
+   * state of a class that runs ABI 2 only: not in invariants or corrections (docs/state.md).
    */
   function ring(capacity: number, element: ElementRange): ContainerCodec<"ring", number>;
   function ring(capacity: number, element: DeviceCodec<"local">): ContainerCodec<"ring", DeviceId>;
@@ -833,7 +833,7 @@ export declare namespace global {
   function device(): DeviceCodec<"global">;
   /**
    * Shared values, in the singleton class's state: many devices change one, and the root puts the changes in the order they
-   * happened (docs/shared-state.md). They replace `environment` under a full root.
+   * happened (docs/state.md). They replace `environment` under a full root.
    */
   function Sum(initial?: number): SharedValueCodec<SumField>;
   function Bounded(range: NumberRange, initial?: number): SharedValueCodec<BoundedField>;
@@ -891,22 +891,22 @@ export declare function deviceClass<const S extends CodecMap = Record<never, nev
   const P extends CodecMap = Record<never, never>>(definition: DeviceClassDefinition<I, S, P>): DeviceClass<S, I, P>;
 /**
  * Without `root` the build derives it: partial when every construct is allowed in a game with a partial root, else full (it says which,
- * GAME1010). `"partial"` asserts it, refusing each construct a game with a partial root cannot have (GAME1011); `"full"` forces Bayou.
+ * GAME1010). `"partial"` asserts it, refusing each construct a game with a partial root cannot have (GAME1011); `"full"` asks for a full root.
  */
 export type RootRequirement = "partial" | "full";
 /**
  * What becomes of events a device created while the run was paused, before it heard of the pause. Only for a pausable
  * game, which must say so: `discard`. Under remoteReconciliation `"always"` the commitment authority skips them, judged
  * by the root's timeline; in the default mode and under a partial root it changes nothing, since a device ignores
- * inputs once it hears of the pause and keeps what it made before (docs/commitment-engine.md#on-the-device). It
- * goes with Bayou (commitment engine, stage 7).
+ * inputs once it hears of the pause and keeps what it made before (docs/full-root.md).
  */
 export type PausedEvents = "discard";
 /**
  * Whether the root may reconcile local and neighborhood state in a game with a full root
- * (docs/neighborhood-interactions.md#remote-reconciliation). `"never"`, the default: every field has one writer,
- * its own device, and an event applies once, on the device; the root judges nothing, an event takes no merge action, and
- * the root reaches devices only through timeline events and the organizer's corrections (docs/commitment-engine.md).
+ * (docs/state.md). `"never"`, the default: every field has one writer,
+ * its own device, and an event applies once, on the device. Only its tests of shared values are judged again by the root,
+ * and a merge changes shared values only (docs/state.md). The root reaches devices only through timeline events, shared
+ * values and the organizer's corrections.
  * `"always"`: the root
  * replays whole events in commit order, local writes included; a tick, onEnter or onLeave takes no merge action, and
  * a refused one does nothing. A game with a partial root has only `"never"`.
@@ -957,11 +957,11 @@ export interface DeviceTypeBudget {
   readonly transactionBytes?: number;
   /**
    * The interfaces by which devices of this type host guests; the build knows the repo's own device types, so only another
-   * type says it (docs/guests.md#device-types). A guest is a card, so it needs a host that hosts "nfc".
+   * type says it (docs/cards.md). A guest is a card, so it needs a host that hosts "nfc".
    */
   readonly hosts?: readonly "nfc"[];
 }
-// Game invariants (docs/neighborhood-interactions.md#game-invariants): checked by a full root in the default mode
+// Game invariants (docs/rules.md): checked by a full root in the default mode
 // over every device's state, as warnings to the organizer; never refusing anything. Under a partial root, or under
 // remoteReconciliation "always", the build warns (GAME1017) and leaves them out.
 declare const invariantCheckBrand: unique symbol;
@@ -1093,7 +1093,7 @@ export interface AdapterGame<C> {
   readonly global: AdapterShared;
   /**
    * The game time at which this class's timer `timer` ends, from the rules' own record of it, or undefined
-   * while it is not running (docs/game-time.md#scheduled-events).
+   * while it is not running (docs/rules.md).
    */
   scheduled(timer: string): AdapterValue<number | undefined>;
 }
@@ -1161,7 +1161,7 @@ export declare function definePoll<C>(poll: (now: number, hardware: HardwareRead
 export declare function defineAdapter<C>(factory: (game: AdapterGame<C>) => Adapter): void;
 /**
  * A timeline event's data: named event inputs (`event.u32`, `event.list`). One timeline event must fit the run's timeline,
- * 1,363 bytes for the game's events (docs/distribution.md#the-timeline).
+ * 1,362 bytes for the game's events (docs/runs.md).
  */
 export type TimelineEventDataMap = Readonly<Record<string, EventSpec<unknown>>>;
 /** What a timeline event or request is sent with: one argument per name of its data. */
@@ -1193,7 +1193,7 @@ export interface Request<D extends TimelineEventDataMap> {
 }
 /**
  * Who applies a merge once the precondition turns out not to have held: the game itself, or the organizer, warned of it
- * or not (docs/authoring.md#conditions).
+ * or not (docs/rules.md).
  */
 export type Application = "auto" | "manualHighSeverity" | "manualLowSeverity";
 /** What a rule may be on: an event's name, its input, a timer, a timeline event or a request. */
@@ -1206,7 +1206,7 @@ export interface Rule<S extends CodecMap, I extends ParamMap, E> {
   /**
    * What must hold when the event is made: otherwise it does not happen. The root tests it again when it hears late what
    * happened before (in the default mode only its tests of shared values), and `merge` is what then happens instead, `[]`
-   * for nothing. In the default mode both the action and the merge change only shared values (docs/authoring.md#conditions).
+   * for nothing. In the default mode both the action and the merge change only shared values (docs/rules.md).
    * Without an `application`, `"manualHighSeverity"`.
    */
   precondition(test: Guard<CallbackPredicate<S, I, E>>, merge?: Handler<Callback<S, I, E>>, application?: Application): Rule<S, I, E>;
@@ -1235,7 +1235,7 @@ export interface TickOptions {
   /**
    * The longest span of game time, in ms, that one merged run of the tick may cover: at least its period, at most the
    * longer of its period and `seconds(10)`, which is the default. Equal to the period, the tick never merges
-   * (docs/neighborhood-interactions.md#a-bound-on-merged-firings).
+   * (docs/errors.md).
    */
   readonly maxMerge?: number;
 }
@@ -1253,7 +1253,7 @@ export interface DeviceClass<S extends CodecMap, I extends ParamMap = Record<nev
   readonly far: Reach<DeviceClass<S, I, P>>;
   /**
    * `cls.on(event, action)`: what the class does when something happens, with its conditions chained after it
-   * (docs/authoring.md#events): `pack.on("fire", pack.state.charge.subtract(5)).precondition(pack.state.charge.atLeast(5))`.
+   * (docs/rules.md): `pack.on("fire", pack.state.charge.subtract(5)).precondition(pack.state.charge.atLeast(5))`.
    *
    * - `"fire"`: an event its device adapter makes (`game.events.fire()`). With values, declare an input first.
    *   The root class's are its organizer inputs: they run on the root against its own state, may read LVar thresholds,
@@ -1300,7 +1300,7 @@ export interface DeviceClass<S extends CodecMap, I extends ParamMap = Record<nev
   request<const D extends TimelineEventDataMap>(name: string, data: D): Request<D>;
   /**
    * Declare a timer of this class, whose `on` says what happens when its time comes
-   * (docs/game-time.md#scheduled-events): `const ring = player.timer("ring"); player.on(ring, action);`.
+   * (docs/rules.md): `const ring = player.timer("ring"); player.on(ring, action);`.
    */
   timer(name: string): Timer;
   /**
@@ -1317,13 +1317,13 @@ export interface DeviceClass<S extends CodecMap, I extends ParamMap = Record<nev
    * the action; it declares nothing. No device runs it (a JS callback, which devices run, is `run(...)`, returned or
    * given in its place), so JavaScript cannot branch on a condition, a field or an id:
    * the build refuses an `if`, `?:`, `switch`, `!`, `&&` or comparison on one
-   * (docs/neighborhood-interactions.md#encounters). Its first parameter stands for this class, its second for the
+   * (docs/rules.md). Its first parameter stands for this class, its second for the
    * neighbor (for a guest, its host), in this encounter only: `other.state.f` reads the neighbor's advertised field,
    * `other.id` is its id, `self.state.f` and `self.id` are this device's. An array of actions is a sequence.
    *
    * Each arm of its `guards` and `match` is an event of its own, numbered on the wire, so its record says which arm
    * ran; the build names it from its source, `enter(<class>, <start of the arm's conditions>…)`, for the build output
-   * and diagnostics only (docs/neighborhood-interactions.md#encounters). The runtime tries the arms in order and
+   * and diagnostics only (docs/rules.md). The runtime tries the arms in order and
    * runs the first whose conditions hold, applied or refused; when none holds, nothing happens (a guest's visit is
    * refused). The build warns of an arm that never runs.
    *
@@ -1356,7 +1356,7 @@ export interface DeviceClass<S extends CodecMap, I extends ParamMap = Record<nev
   provisions(guest: DeviceClass<any, any, any>): void;
   /**
    * A game invariant over one device's state and setup values, checked for every device of this class
-   * (docs/neighborhood-interactions.md#game-invariants); not on a guest class. The function may use only its parameter, its own
+   * (docs/rules.md); not on a guest class. The function may use only its parameter, its own
    * variables and the library mQuickJS provides; it is lowered to ES5 syntax and runs on the root.
    */
   invariant(name: string, check: (state: InvariantState<S> & { readonly [K in keyof I as I[K] extends number ? never : K]: number }) => boolean): void;

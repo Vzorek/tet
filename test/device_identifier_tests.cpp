@@ -1,4 +1,4 @@
-// A device's persistent name (docs/device-linking.md): its advertisement, and the setup rows that match it.
+// A device's persistent name (docs/runs.md): its advertisement, and the setup rows that match it.
 #include "bricks/tet/setup_validation.hpp"
 #include "support/recording_hardware.hpp"
 

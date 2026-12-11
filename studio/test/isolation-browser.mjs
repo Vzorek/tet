@@ -1,5 +1,5 @@
 // A project's code (players.ts, game.ts as built, device adapters) reaches neither the network nor what Studio's origin
-// stores: docs/simulator.md#why. STUDIO_URL is Studio.
+// stores: docs/tutorial.md. STUDIO_URL is Studio.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";

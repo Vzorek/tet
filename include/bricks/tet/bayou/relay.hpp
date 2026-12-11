@@ -17,7 +17,7 @@ namespace bricks::tet::bayou {
  *
  * Entries are variable-sized and packed in one byte array of `Bytes`; storing a new entry drops those worth least until
  * it fits. Identical datagrams travelling the same way are stored once. Nothing is written to flash. See
- * docs/relays.md for the size.
+ * docs/radio.md for the size.
  */
 template <std::size_t Bytes> class RelayRing {
   public:
@@ -217,7 +217,7 @@ template <std::size_t Bytes> class RelayRing {
  * frame to an owner it carried for while that owner is out of reach, in a `RelayRing`; it sends each on when the
  * destination is in reach again, a history datagram wrapped as a carried frame, an uplink or ack frame unchanged, as
  * it names its owners itself. An uplink frame is kept, and sent again every few seconds, until an ack frame heard
- * covers it. See docs/relays.md.
+ * covers it. See docs/radio.md.
  */
 class Relay final : public TrafficClass {
   public:

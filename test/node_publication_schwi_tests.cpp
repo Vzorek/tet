@@ -449,7 +449,7 @@ std::uint32_t lvar(Field& field, std::size_t i, std::uint8_t slot) {
 /**
  * A pings while B stands next to it and C two hops away. B hears A's beacon; C, out of A's reach, never does, as nobody
  * passes an advertisement on. Once B walks away, it forgets the beacon after the leave time. The same under either kind
- * of root: neighborhood values travel on the advertisement (docs/neighborhood-interactions.md#both-kinds-of-root).
+ * of root: neighborhood values travel on the advertisement (docs/full-root.md).
  */
 void neighborhood_seen_in_reach_and_expiring(bool full) {
     enum : std::size_t { Root, A, B, C, Count };

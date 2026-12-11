@@ -15,7 +15,7 @@
 
 /**
  * The radio frames of shared values: `0xc8` writes, `0xc9` the root's answer and `0xca` a digest of what the sender has
- * (docs/shared-state.md#the-frames). Each names its run, by number.
+ * (docs/radio.md). Each names its run, by number.
  */
 namespace bricks::tet::shared {
 
@@ -163,7 +163,7 @@ class Store {
 
 /**
  * @brief Spreads shared values: floods a device's own new writes and the root's answers, and repairs what neighbours
- * missed (docs/shared-state.md#how-writes-spread).
+ * missed (docs/radio.md).
  *
  * A digest goes out on a Trickle timer. Whoever hears one that lacks something at least `settle_ms` old sends it to
  * the neighbours after a random wait, leaving out what a neighbour is heard sending first.

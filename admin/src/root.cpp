@@ -350,7 +350,7 @@ std::string from_hex(std::string_view word) {
     return out;
 }
 
-/// The setup by which the root goes now: the newest revision of the loaded session's (docs/root-control.md#devices).
+/// The setup by which the root goes now: the newest revision of the loaded session's (docs/admin-internals.md).
 std::uint64_t current_setup(RootConsole& console) {
     const auto words = live_query(console, "devices 0");
     if (words.size() < 4)
@@ -368,7 +368,7 @@ bool plain_word(std::string_view word) {
 
 /**
  * The devices the root knows of, also those waiting for a class, the current setup's id, whether the run was ever
- * started, and per device type the classes that can be linked to it (docs/root-control.md#devices).
+ * started, and per device type the classes that can be linked to it (docs/admin-internals.md).
  */
 std::string devices(RootConsole& root, std::chrono::milliseconds budget) {
     constexpr std::size_t max_devices = 512;
@@ -455,7 +455,7 @@ bool param_name(std::string_view word) {
     });
 }
 
-/// The loaded game's runtime params and their limits (docs/root-control.md#params).
+/// The loaded game's runtime params and their limits (docs/admin-internals.md).
 std::string params(RootConsole& root, std::chrono::milliseconds budget) {
     constexpr std::size_t max_params = 64;
     Budgeted console(root, budget);
@@ -578,7 +578,7 @@ std::string conflicts(RootConsole& console) {
 }
 
 /// The game's shared values by number, the number of the organizer's last change of them, and the conflicts over them
-/// (docs/root-control.md#shared-values-and-conflicts).
+/// (docs/admin-internals.md).
 std::string shared(RootConsole& root, std::chrono::milliseconds budget) try {
     Budgeted console(root, budget);
     std::vector<std::string> lines;
@@ -636,7 +636,7 @@ tet::Setup read_setup(RootConsole& console, std::uint64_t id) {
 
 /**
  * Stores a setup, as the newest revision of its name and game and with what is said of the devices there, as far as
- * the root has one: of the loaded session's setup (docs/root-control.md#devices). Returns its id.
+ * the root has one: of the loaded session's setup (docs/admin-internals.md). Returns its id.
  */
 std::uint64_t store_setup(RootConsole& console, std::span<const std::uint8_t> bytes) {
     auto sent = tet::decode_setup(bytes);
@@ -752,7 +752,7 @@ std::uint64_t say(RootConsole& console, const std::vector<Change>& changes, bool
 }
 
 /**
- * The live view of a full root's run (docs/live-view.md): every device with its values (`device`), the descriptions of
+ * The live view of a full root's run (docs/admin-internals.md): every device with its values (`device`), the descriptions of
  * the classes they play (`fields`), and the encounters after `since` (`encounters`). At most 1 + 128 devices.
  */
 std::string live(RootConsole& root, std::uint64_t since, std::chrono::milliseconds budget) {
@@ -877,7 +877,7 @@ std::string live(RootConsole& root, std::uint64_t since, std::chrono::millisecon
 /**
  * The session's game for the live view: its object id, name and revision, and each class's name and whether it is a
  * guest, from the package index. Field names are not in the package: the page reads them from the workspace's names
- * table for this game id (docs/live-view.md#where-the-names-come-from).
+ * table for this game id (docs/admin-internals.md).
  */
 std::string labels(RootConsole& console, const Status& observed) {
     const auto session = tet::decode_session(read_object(console, number(observed.session, 16)));

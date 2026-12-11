@@ -26,7 +26,7 @@ const score = player.state.score.add(1);
 player.on("score", score).precondition(player.state.score.atLeast(0), score);
 player.on("trophy", player.state.trophies.add(1));
 // Players read each other's beacon, so the build has them advertise and keep a neighbor table, as under a partial root
-// (docs/neighborhood-interactions.md#both-kinds-of-root). The beacon is not published.
+// (docs/full-root.md). The beacon is not published.
 player.on("echo", score)
   .precondition(all(player.far.max(player.state.beacon).atLeast(1), player.state.score.atLeast(0)), score);
 player.on("alarm", root.state.alarms.add(1));

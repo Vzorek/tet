@@ -1,5 +1,5 @@
 // The uplink: a resident's unacknowledged events to the root, shared by games with a partial or a full root
-// (docs/radio.md#uplink).
+// (docs/radio.md).
 #include "bricks/tet/radio/uplink.hpp"
 
 #include <cstdint>

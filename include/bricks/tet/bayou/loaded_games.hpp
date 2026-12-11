@@ -20,7 +20,7 @@ struct LoadedGameLimits {
  *
  * Loaded runtimes hold class logic only, never a device adapter: the root replays
  * other owners' recorded events and runs only generated code. A root that plays
- * a part itself loads that class again with its device adapter (see docs/runtime.md).
+ * a part itself loads that class again with its device adapter (see docs/architecture.md).
  *
  * Class callbacks are serialized. This catalog must outlive all its replicas.
  * It owns code only, never per-owner setup, histories, or archive storage.

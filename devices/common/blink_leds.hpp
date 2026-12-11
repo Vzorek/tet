@@ -10,7 +10,7 @@ namespace bricks::tet {
 
 /**
  * The board's chain of WS2812 LEDs, flashed white for 5 s when the organizer looks for the device
- * (docs/distribution.md#linking-by-hand). Otherwise it leaves them alone, dark. Never asks the game anything.
+ * (docs/runs.md). Otherwise it leaves them alone, dark. Never asks the game anything.
  */
 template <std::size_t Count> class BlinkLeds {
   public:

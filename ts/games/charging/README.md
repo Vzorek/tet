@@ -1,6 +1,6 @@
 # Charging
 
-The example game of [neighborhood interactions](../../../docs/neighborhood-interactions.md#what-exists-today)
+The example game of [neighborhood interactions](../../../docs/rules.md)
 in a game with a partial root: neighbor bindings, how old a neighborhood read is, and
 entering and leaving. A `base` (the root) counts arrivals in an environment counter.
 A `charger` advertises whether it is `open` and its `level`; its buttons close, open and

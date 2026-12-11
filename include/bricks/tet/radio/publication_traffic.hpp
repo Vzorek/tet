@@ -25,7 +25,7 @@ namespace bricks::tet::bayou {
  * (`PackageIndex::published`, codes ascending, each value at its width), with no code, width or count; each block is
  * preceded by its length, a transport length that only delimits entries. A frame packs as many entries as fit one
  * datagram. A resident without the package keeps and passes entries on
- * whole, by owner, kind and revision (docs/publications.md#frames).
+ * whole, by owner, kind and revision (docs/radio.md).
  */
 struct PublicationFrame {
     enum class Kind : std::uint8_t { Global = 2, Environment = 3 };
@@ -127,7 +127,7 @@ struct PublicationFrame {
  * refreshes. Entries are kept and passed on as they were heard; only a resident with the package reads values from them
  * (`Run::layout`). Neighborhood values are not publications: they travel on each device's advertisement
  * (`partial::StateCarrier`), under either kind of root. Frames go to neighbours only. Time is the resident's local
- * clock. See docs/publications.md.
+ * clock. See docs/full-root.md.
  */
 class PublicationTraffic final : public TrafficClass {
   public:

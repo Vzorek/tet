@@ -106,7 +106,7 @@ option(TET_BUILD_RUNTIME_TESTS "Build real mJaculus/Chronicler/Schwi integration
 if (TET_BUILD_RUNTIME_TESTS)
     enable_language(C)
     add_subdirectory(${bricks_SOURCE_DIR}/mjaculus mjaculus_build)
-    # Game packages are built by the TypeScript build (docs/game-build.md).
+    # Game packages are built by the TypeScript build (docs/compiler.md).
     find_program(TET_NPM_EXECUTABLE npm REQUIRED)
     find_program(NODE_EXECUTABLE node REQUIRED)
     file(GLOB_RECURSE game_build_sources CONFIGURE_DEPENDS
@@ -230,7 +230,7 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/games/charging/game.ts ../ts/games/charging/player-generic.ts
             ../ts/games/charging/charger-generic.ts
         VERBATIM)
-    # GhostBuster, ported (docs/ghostbuster-game.md).
+    # GhostBuster, ported.
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/ghostbuster/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/ghostbuster/tsconfig.json
@@ -277,7 +277,7 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/games/lights-score/game.ts ../ts/games/lights-score/house-generic.ts
             ../ts/games/lights-score/player-generic.ts ../ts/games/lights-score-paused/game.ts
         VERBATIM)
-    # Shared values under a full root (docs/shared-state.md).
+    # Shared values under a full root (docs/full-root.md).
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/raid-boss/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/raid-boss/tsconfig.json
@@ -312,14 +312,14 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/games/full-ticks/game.ts ../ts/games/full-ticks/base-generic.ts
             ../ts/games/full-ticks/charger-generic.ts ../ts/games/full-ticks/pack-generic.ts
         VERBATIM)
-    # The widths example: every width and device id guards on the runtime's JS (docs/state-layout.md#widths).
+    # The widths example: every width and device id guards on the runtime's JS (docs/storage.md).
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/widths/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/widths/tsconfig.json
             --out-dir ${BAYOU_JS_DIR}/widths
         DEPENDS game_build ${game_build_sources} ../ts/games/widths/tsconfig.json
         VERBATIM)
-    # The callbacks example: JS callbacks as actions and guards, with library code (docs/callback-handlers.md).
+    # The callbacks example: JS callbacks as actions and guards, with library code (docs/screens.md).
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/callbacks/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/callbacks/tsconfig.json
@@ -510,7 +510,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_test(NAME ghostbuster_schwi_tests COMMAND ghostbuster_schwi_tests ${BAYOU_JS_DIR})
     set_tests_properties(ghostbuster_schwi_tests PROPERTIES TIMEOUT 600)
 
-    # The routing game through Node over the Schwi radio, in the default mode (docs/routing-game.md).
+    # The routing game through Node over the Schwi radio, in the default mode (ts/games/routing-game/README.md).
     add_executable(routing_game_schwi_tests routing_game_schwi_tests.cpp)
     add_dependencies(routing_game_schwi_tests bayou_js_packages)
     target_include_directories(routing_game_schwi_tests PRIVATE
@@ -522,7 +522,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_test(NAME routing_game_schwi_tests COMMAND routing_game_schwi_tests ${BAYOU_JS_DIR})
     set_tests_properties(routing_game_schwi_tests PROPERTIES TIMEOUT 900)
 
-    # The routing game's rg_box router adapter in the runtime, with the box's card workflow (docs/rg-box.md).
+    # The routing game's rg_box router adapter in the runtime, with the box's card workflow (docs/devices.md).
     add_executable(routing_game_rg_box_tests routing_game_rg_box_tests.cpp)
     add_dependencies(routing_game_rg_box_tests bayou_js_packages)
     target_link_libraries(routing_game_rg_box_tests PRIVATE tet_runtime)
@@ -591,7 +591,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_test(NAME full_neighbor_schwi_tests COMMAND full_neighbor_schwi_tests ${BAYOU_JS_DIR})
     set_tests_properties(full_neighbor_schwi_tests PROPERTIES TIMEOUT 600)
 
-    # Not a test: a full root's console on a pseudo-terminal for trying the admin's live view (admin/docs/live-view.md).
+    # Not a test: a full root's console on a pseudo-terminal for trying the admin's live view (docs/admin-internals.md).
     add_executable(live_console_demo live_console_demo.cpp)
     add_dependencies(live_console_demo bayou_js_packages)
     target_include_directories(live_console_demo PRIVATE ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
@@ -615,15 +615,15 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_test(NAME flag_race_area_tests COMMAND flag_race_schwi_tests ${BAYOU_JS_DIR} area 2 adapted adapted/2)
     set_tests_properties(flag_race_area_tests PROPERTIES TIMEOUT 1200)
     # The same on ns-3's ESP-NOW MAC and PHY, with collisions: configure with -DSCHWI_WITH_NS3=ON and ns-3 3.44 on
-    # CMAKE_PREFIX_PATH (schwi/README.md).
+    # CMAKE_PREFIX_PATH (Schwi's README, in bricks).
     if (TARGET schwi_ns3)
         target_link_libraries(flag_race_schwi_tests PRIVATE schwi_ns3)
         target_compile_definitions(flag_race_schwi_tests PRIVATE TET_SCHWI_NS3)
         add_test(NAME flag_race_area_ns3_tests COMMAND flag_race_schwi_tests ${BAYOU_JS_DIR} area --ns3 2 adapted)
         set_tests_properties(flag_race_area_ns3_tests PROPERTIES TIMEOUT 3600)
 
-        # The shared-state measurements (docs/research/2026-12-09-shared-state-measurements/README.md): minutes
-        # each, so only `ctest -C Measurements` runs them; run_all.sh there runs them with the seeds the doc reports.
+        # The shared-state measurements: minutes
+        # each, so only `ctest -C Measurements` runs them.
         add_executable(shared_state_measurements shared_state_measurements.cpp)
         target_include_directories(shared_state_measurements PRIVATE
             ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
@@ -693,7 +693,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_test(NAME node_loading_schwi_tests COMMAND node_loading_schwi_tests ${BAYOU_JS_DIR})
     set_tests_properties(node_loading_schwi_tests PROPERTIES TIMEOUT 300)
 
-    # Classes linked to devices by hand, on the raid-boss example (docs/distribution.md#linking-by-hand).
+    # Classes linked to devices by hand, on the raid-boss example (docs/runs.md).
     add_executable(linking_schwi_tests linking_schwi_tests.cpp)
     add_dependencies(linking_schwi_tests bayou_js_packages)
     target_include_directories(linking_schwi_tests PRIVATE

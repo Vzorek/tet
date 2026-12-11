@@ -1,0 +1,262 @@
+# Console
+
+For debugging. To run a game, use the [admin page](admin.md); to build and install one, Studio or the [`tet` tool](tet.md).
+
+Connect the device to a computer by USB (an `s3-root` at its UART connector) and open its serial port, at 115200 baud.
+
+One command per line, its words separated by spaces. A line ends with a newline; a carriage return alone does nothing.
+
+Numbers are hexadecimal without `0x`, in commands and in `TET OK` answers. An entry says where they are decimal. A `<mac>` is a device's id, 12 digits.
+
+A command marked *root* works only on the root, with a session loaded (not for `create` and `load`). One marked *full root* also needs a full root: an `s3-root` set as root, playing a game without `remoteReconciliation: "always"`.
+
+## Answers
+
+- **`TET OK <command> <result>`**: done. The result is `0` where the entry names none.
+- **`TET ERROR <command>: <reason>`**: refused.
+
+Some commands print more lines first; [others](#lines-a-device-prints-by-itself) may come in between.
+
+NOTE: `TET ERROR <Name>` without a colon is no answer: a hard error stopped the game ([troubleshooting](troubleshooting.md)).
+
+## State of the device
+
+### `status`
+
+Prints one line, `TET STATUS <field>=<value> ...`, and no `TET OK`. Numbers are decimal unless marked.
+
+- **`mac`**, **`root`**: the device's id; 1 if it is the root.
+- **`seq`**: the number of the root's last command that it knows, 0 before the first.
+- **`session`**, **`run`**: what is loaded, hexadecimal; 0 for nothing.
+- **`running`**: 0 while paused.
+- **`timeline`**: entries/bytes.
+- **`clock`**, **`time`**: 1 if it knows the run's clock; that clock, in ms.
+- **`error`**: the hard error that stopped the game, or `none`.
+- **`problem`**, **`warning`**: in quotes: why nothing plays here; what the organizer should know.
+- **`output`**: what the screen shows now. The last field, to the end of the line.
+- **`items`**: objects in the library.
+- **`received`**, **`overflowed`**: packets heard; packets lost because too many came at once.
+- **`sent`**: packets sent, `<kind>:<count>,...`, the kind (first byte) hexadecimal.
+- **`ttl`**: how many times a flooded packet is repeated at most.
+- **`heap`**, **`minheap`**, **`block`**, **`stack`**: bytes free: now, the least ever, in the largest block, the least ever on the main task's stack.
+- **`loop_us`**: longest pass of the main loop since the last `status`, in µs.
+- **`uptime`**: ms since boot.
+- **`reset`**: why it booted, as ESP-IDF's `esp_reset_reason_t`.
+- **`node_us`**, **`tick_us`**, **`command_us`**: not on `rg_box`: the longest radio and game pass, the longest drawing of the screen, the last command.
+- **`internal`**, **`mininternal`**, **`psram`**, **`journal`**, **`archive`**, **`archived`**: `s3-root` only: internal RAM free now and at least; PSRAM free/total; the journal's records/bytes; the archive's bytes used/total and files/bytes.
+
+### `peers`
+
+Prints `TET PEER <mac> <type> root=<0|1> <n> ms ago` for each device heard. `rg_box` also prints `TET IDENTIFIED <mac> <name>` for each. Result: how many.
+
+### `failures`
+
+Prints the failure log, oldest first: `TET FAILURE <error> run=<run> uptime=<ms> <reason>`. Result: how many places of the log are used.
+
+### `root <0|1>`
+
+Makes the device the root, or not, from the next restart.
+
+### `class [<name>]`
+
+The class it asks for when it joins a game, from the next restart; none without a name. Forgets the class the organizer linked.
+
+### `identifier [<name>|off]`
+
+`rg_box` only. Sets, clears or only prints its persistent name: `TET IDENTIFIER <name>`. Up to 12 letters, digits, `-` or `_`.
+
+### `label <colour> <marking>`
+
+Labels each card read next, one marking higher each time. `label off` ends it. Decimal.
+
+### `in <event>`
+
+Acts as if the hardware made the event. Result: 1 if the game took it.
+
+- `semaphore`, `s3-root`: `tap`, `light`.
+- `rg_box`: also `primary`, `secondary`, `back`, `tick`.
+
+### `set <reading> <value>`
+
+Sets a reading that the game can ask for: `button` (0 at first) or `battery` (100). The value is decimal. Not on `rg_box`.
+
+### `restart`
+
+Restarts. The only answer is `TET RESTARTING`.
+
+## Running a game
+
+### `create <setup>`
+
+*Root.* Creates a session of the setup and loads it, paused. Result: the session.
+
+### `load <session>`
+
+*Root.* Loads a session, paused. The session already loaded keeps its run.
+
+### `start`, `pause`
+
+*Root.* Starts or continues the run; pauses it.
+
+### `params <index>`
+
+*Root.* A runtime param of the game, from 0, all decimal: `TET OK params <count> <name> <value> <min> <max>`, or only the count past the last.
+
+### `param <name> <value>`
+
+*Root.* Changes a runtime param. Decimal, also in the answer: `TET OK param <name> <value>`.
+
+### `devices <index>`
+
+*Root.* A device the root knows, from 0:
+
+```
+TET OK devices <count> <setup> <started> <mac> <state> <class> <type> <heard> <name>
+    <map> <x> <y> <nickname> <card> <card class> <colour> <marking> <card heard>
+```
+
+on one line. Past the last: `TET OK devices <count> <setup> <started> 0`. `-` stands for what is unknown or empty.
+
+- **`started`**: 1 once the run was started.
+- **`state`**: `joined`, `linked` (has a class, has not joined yet), `waiting` (wants a class) or `known` (only named in the setup).
+- **`heard`**, **`card heard`**: how many ms ago.
+- **`map`**, **`nickname`**: UTF-8 bytes as hexadecimal digits.
+
+### `classes [<type>]`
+
+*Root.* The classes that can be linked, to a device of that type: `TET OK classes <type> <class>,<class>,...`, with `-` for none.
+
+### `link <class> <mac>...`, `unlink <mac>...`
+
+*Root.* Gives devices a class, or takes it away, and saves that in the setup. Result: the new session if a device that had joined changed class, else 0.
+
+After the first start, a device that joined keeps its class.
+
+### `blink <mac>...`
+
+*Root.* The devices show themselves for some seconds. Result: how many.
+
+## The library
+
+### `games <index> <version>`
+
+A game in the library, from 0: `TET OK games <version> <id> <size>`, or `<version> 0 0` past the last. The first `<version>` is `-`, then what it answered: refused if the library changed meanwhile.
+
+### `read <id> <offset> <count>`
+
+Bytes of an object, at most 100 (256): `TET OK read <size> <bytes>`, with `-` for none.
+
+### `has <id>`
+
+Result: 1 if the object is in the library.
+
+### `drop`, `data <bytes>`, `put`
+
+Upload an object of up to 64 KiB: `drop` clears the buffer, each `data` adds hexadecimal digits to it, `put` stores it. Result of `data`: bytes in the buffer; of `put`: the object's id.
+
+## Looking at a game
+
+*Full root*, all three.
+
+### `device <index>`
+
+A device's state as the root knows it: `TET OK device <count> <mac> <class> <kind> <records> <heard> <broken> <values>`, or only the count and `0` past the last.
+
+- **`class`**: its number in the game.
+- **`kind`**: `root` (index 0), `member` or `guest`.
+- **`records`**: how many of its records the root has; a guest's event number.
+- **`heard`**: ms ago, or `-`.
+- **`broken`**: 1 if the root can no longer follow it.
+- **`values`**: with commas, in the order of `fields`.
+
+### `fields <class>`
+
+What those values are: `TET OK fields <class> <fields> <components> <list>`. Each field is `<code>.<scope>.<min>.<max>`, scope 1 local, 2 neighborhood, 3 global; then each component of an environment value, `<code>.<kind>.<slot>`.
+
+### `encounters <since>`
+
+Up to 16 meetings numbered after `since`: `TET OK encounters <newest> <oldest> <list>`, each `<number>.<mac>.<neighbor>.<e|l|v>.<time>`: entered, left, or visited (a card). The root keeps the newest 64.
+
+## Changing a game
+
+`share` and `correct` first print `TET INVARIANT <text>` for each invariant the change breaks. They make it all the same.
+
+### `share`
+
+*Full root.* Prints `TET SHARED <value> <amount>` for each [shared value](state.md#shared-values), decimal. Result: the number of the organizer's last change.
+
+### `share [after <number>] (set|add) <value> <amount> [(set|add) ...]`
+
+*Full root.* Changes up to 4 shared values at once. `<value>` is its number from `share`; both are decimal. Result: the change's number.
+
+`after <number>` refuses it unless the last change had that number: safe to repeat.
+
+### `conflicts`
+
+*Full root.* Prints the [conflicts](state.md#conflicts), in the order they happened. Result: how many are undecided.
+
+```
+TET CONFLICT <mac> <time> <ago> <class> <event> <value> atLeast|atMost <bound>
+    auto|high|low merge|none open|merged|unneeded <fix>
+```
+
+on one line. All but the mac is decimal.
+
+- **`time`**, **`ago`**: when, on the session's clock, and how long ago, in ms.
+- **`class`**, **`event`**, **`value`**: their numbers in the game.
+- **`atLeast|atMost <bound>`**: the test that failed.
+- **`auto|high|low`**: who applies its merge.
+- **`merge|none`**: whether it has one.
+- **`open`**: undecided; **`merged`**: the merge took its place; **`unneeded`**: merged, but the test holds again.
+- **`fix`**: what `apply` would make of the values, `<value>:<amount>,...`; `same` for no change; `-` if it cannot be applied.
+
+### `conflicts apply|dismiss <mac> <time>`
+
+*Full root.* Puts the event's merge in its place, or lets the event stand, also after a merge. Result: how many are undecided.
+
+### `correct <mac> <code>[:<slot>] <value> ...`
+
+*Full root*, paused. Sets up to 16 values of a device. Codes and values are decimal, or a code hexadecimal with `0x`. Result: the correction's number.
+
+NOTE: `fields` prints codes in hexadecimal without `0x`. A value that is no number, and all after it, is ignored.
+
+### `corrections`
+
+*Full root.* Prints `TET CORRECTION <number> <mac> pending|delivered|undelivered` for each, the number decimal. Result: how many.
+
+## For tests
+
+- **`isolate <0|1>`**: 1 turns the radio off; 0, or a restart, on.
+- **`hear [<mac>...]`**: hears only these devices, also after a restart. Alone: everyone.
+- **`loss <percent>`**: loses this many of the packets it hears, until a restart. NOTE: hexadecimal, `32` is half.
+- **`crash`**: aborts.
+
+## Erasing
+
+- **`wipe`**: erases the run and the library, and restarts.
+- **`wipelib`**: erases the library, and restarts.
+
+Both keep the root setting, class, name, `hear` list and failure log.
+
+## Lines a device prints by itself
+
+- **`TET READY <mac> root=<0|1> reset=<n>`**: booted.
+- **`TET ARCHIVE mounted in <n> ms`**: `s3-root`, at boot.
+- **`TET LASTFAIL <error> run=<run> uptime=<ms> <reason>`**: at boot: the last failure logged.
+- **`TET OUTPUT <ms> <output>`**: the screen changed; `null` without a game.
+- **`TET ERROR <Name>`**: a hard error stopped the game.
+- **`TET FAIL <reason>`**: an unexpected error. On `rg_box` it also stops the game.
+- **`TET BLINK`**: the organizer asked it to show itself. Not on `rg_box`.
+
+## If the device does not boot
+
+- **`TET FAIL boot: <reason>`**, every second: only these commands work, and only with a plain newline, no carriage return:
+  - **`wipe`**, **`restart`**: as above.
+  - **`clearlegacy`**: erases the run of an older firmware and keeps the library. Not on a root.
+  - **`identifier off`**: `rg_box` only.
+- **`TET FAILURES FULL <n> records ...`**, every 5 seconds: no command works. Erase the log from a computer: `parttool.py erase_partition --partition-name tet_failures`.
+
+## See
+
+- [Troubleshooting](troubleshooting.md): hard errors and warnings.
+- [Admin page](admin.md): running a game.

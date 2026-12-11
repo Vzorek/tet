@@ -1,4 +1,4 @@
-// The live view's page logic (docs/live-view.md#where-a-device-is-drawn) in Node, against scripted `live` replies and
+// The live view's page logic (docs/admin-internals.md) in Node, against scripted `live` replies and
 // a minimal DOM: a device still docked at one placed device is drawn beside it after leaving another; a new run in the
 // same session reads its encounter log from the start; values are named and labelled by the build's names table, or
 // `field N` without one; the map shown is one of the workspace's maps; a hard error, a gap in the log, a card and a

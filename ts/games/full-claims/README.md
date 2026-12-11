@@ -6,4 +6,4 @@ LVar. The organizer's `call` button is a root event that reads the LVar: once th
 have claimed three times in all, each call counts a round and pushes a timeline event every device, and
 each player's reaction counts the timeline event in its own history. A game with a full root has no requests.
 `full_root_schwi_tests` plays it over Schwi. See
-[timeline events in games with a full root](../../../docs/partial-root-games.md#timeline-events-in-games-with-a-full-root).
+[timeline events in games with a full root](../../../docs/full-root.md).

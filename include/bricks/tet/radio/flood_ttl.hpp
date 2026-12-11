@@ -26,7 +26,7 @@ struct FloodTtlConfig {
  * Adapts only while a run says so (`adapt`), as runs report failed deliveries: a resident each uplink frame it sends
  * again because the last went unacknowledged, the root each uplink frame repeating an event it held, as its ack was
  * lost. Counting misses since the last change rather than in a row keeps a far resident's failures from being hidden by
- * near residents' successes at the root. See docs/radio.md#flood-ttl.
+ * near residents' successes at the root. See docs/radio.md.
  */
 class FloodTtl {
   public:

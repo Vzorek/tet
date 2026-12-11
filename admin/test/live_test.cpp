@@ -1,4 +1,4 @@
-// The live view through RootProxy (docs/live-view.md): `live` reads every device, the classes' field descriptions and
+// The live view through RootProxy (docs/admin-internals.md): `live` reads every device, the classes' field descriptions and
 // the encounters from a scripted root; `labels` gives the session's game id and class names from its package. A root that
 // refuses a query (`TET ERROR`) answers 409 and blocks nothing; a malformed reply blocks the console.
 #include "bricks/admin/root.hpp"

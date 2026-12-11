@@ -7,4 +7,4 @@ pushes a timeline event `rang`, which every panel counts in `heard`. `light` tog
 `lit` and records what the device hears of the others' in `near`. Outputs are JSON. `sensor`
 has only a `generic` device adapter, so a console board assigned it stops with `Error::Setup`, which
 the run uses to check the failure log. `test/partial-bench.test.ts` checks the build. Results:
-[board run](../../../docs/runtime.md#board-run-2026-12-03).
+[devices](../../../docs/devices.md).

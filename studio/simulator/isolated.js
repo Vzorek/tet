@@ -1,5 +1,5 @@
 // Code from a project runs here: it can compute and answer, and reach neither the network nor anything this page's
-// origin stores or may command (docs/simulator.md#why). The frame has an origin of its own, and the worker in it
+// origin stores or may command (docs/tutorial.md). The frame has an origin of its own, and the worker in it
 // keeps that and the frame's policy.
 const policy = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob: data:; worker-src blob:";
 const page = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}"><script>

@@ -1,4 +1,4 @@
-"""Starts the organizer's page against a simulated root, in one of the workflows' situations (docs/workflows.md).
+"""Starts the organizer's page against a simulated root, in one of the workflows' situations (docs/admin-internals.md).
 
     python3 admin/test/try_page.py [SCENARIO] [--port 8787] [--lan]
 

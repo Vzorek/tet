@@ -1,4 +1,4 @@
-// Gossip of shared values (docs/shared-state.md#how-writes-spread) at its largest: 100 devices in one place that
+// Gossip of shared values (docs/radio.md) at its largest: 100 devices in one place that
 // lose half of what they hear. All end on the root's value, also after the root was off for minutes and
 // for a device that comes late, and the frames it takes stay few. No radio: a frame is heard at once or not at all.
 #include "bricks/tet/shared/gossip.hpp"

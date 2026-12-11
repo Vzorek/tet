@@ -1,43 +1,46 @@
 # Tet
 
-Outdoor games played on ESP32 devices.
+Outdoor games on small devices that talk by radio.
 
-TypeScript declares games; JavaScript executes runtime game logic and rendering;
-C++ owns datatypes, state, replication and persistence. Start with the
-[documentation](docs/README.md).
+A game is written in TypeScript, tried in a simulator, and played by people who carry the devices around. The [documentation](docs/README.md) says how; [start with a game](docs/tutorial.md).
 
-## Build and test
+## Building
+
+Needs Node.js 24 or newer, CMake and a C++20 compiler. From this folder, first what the rest is built with:
 
 ```sh
 npm install --prefix ts
 npm run build --prefix ts
-cmake -S test -B /tmp/tet-full-build -DCMAKE_BUILD_TYPE=Debug
-cmake --build /tmp/tet-full-build -j3
-ctest --test-dir /tmp/tet-full-build --output-on-failure
+```
+
+Then Studio, where games are made; this also needs [Emscripten](https://emscripten.org/):
+
+```sh
+npm install --prefix studio
+npm --prefix studio run build:wasm
+npm --prefix studio run build:deployment
+npm --prefix studio run dev
+```
+
+Or the tests:
+
+```sh
+cmake -S test -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build -j3
+ctest --test-dir build --output-on-failure
 npm test --prefix ts
 ```
 
-CMake fetches pinned mQuickJS; offline builds can provide
-`FETCHCONTENT_SOURCE_DIR_MQUICKJS`. `TET_BUILD_RUNTIME_TESTS=OFF` excludes JS
-integration tests. See [test usage](test/README.md) and
-[mJaculus usage](https://github.com/haberturdeur/bricks/blob/feat/components/mjaculus/README.md).
+More is in [development](docs/development.md): the folders, the tests, the firmware.
 
-[Game builds](docs/game-build.md) lower TypeScript games into runtime packages.
-[Runtime Bayou games](docs/bayou-runtime.md) documents the current JS
-execution boundary and the full root's loaded classes. [Runtime sessions](docs/runtime.md)
-connect `Node`/`Device` to cached JS and owner histories, and document remaining
-partial root, publication and device-validation limits.
+## The parts
 
-## Documentation
-
-What each feature does and how it is used is in its component's `docs/` folder. Why, and the decisions behind it, is in
-the tet-wiki repo.
-
-| Component | What it is | Feature docs |
-| --- | --- | --- |
-| Tet | the game language, its build, and the runtime (`ts/`, `include/`, `devices/`, `simulator/`, `tooling/`) | [index](docs/README.md) |
-| Admin | the organizer's page, its C++ core and its hosts | [index](admin/docs/README.md) |
-| Studio | game development in a browser, with a simulator | [index](studio/docs/README.md) |
+- [`ts/`](ts): the game language and its compiler
+- [`include/`](include): the runtime
+- [`devices/`](devices/README.md): the firmwares
+- [`studio/`](studio/README.md): the editor, with a [`simulator/`](simulator/README.md)
+- [`tooling/`](tooling/README.md): the `tet` command
+- [`admin/`](admin/README.md): the organizer's page
 
 ## Bricks
 

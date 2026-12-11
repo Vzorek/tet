@@ -237,7 +237,7 @@ class Replica {
 
     /**
      * Continue a pending rebuild of the view, executing at most `budget` operations. Returns whether the view is
-     * complete. See docs/replication.md#cost-of-admission-and-commitment.
+     * complete. See docs/full-root.md.
      */
     bool refresh(std::size_t budget) {
         require_initial_state();
@@ -1597,7 +1597,7 @@ class Replica {
         // When the operation is the first in the view's order and executes, the view already holds its effect, executed
         // against the same state with the same lateness, and every operation after it stays late exactly when it was:
         // the view stands, and the committed state needs one execution, or none when the view holds nothing else. Any
-        // other commit rebuilds the view; see docs/replication.md#cost-of-admission-and-commitment.
+        // other commit rebuilds the view; see docs/full-root.md.
         const auto key = order_key(entry.operation);
         const auto greatest = std::max(m_greatest_commit, key);
         const bool first = next_tentative(std::nullopt) == index;

@@ -457,7 +457,7 @@ void session_clock_exhaustion() {
     field.pass(3000ms);
     field.start();
     require(field.clock(Root) > UINT32_MAX, "the session clock has passed u32");
-    // A hard error (docs/runtime.md#hardware): the input is refused, the run stops, and each render tick indicates
+    // A hard error (docs/porting.md): the input is refused, the run stops, and each render tick indicates
     // the error instead of rendering.
     require(!field.input(North), "an input is refused");
     require(field.node(North).error() == tet::Error::Clock &&

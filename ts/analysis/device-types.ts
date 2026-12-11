@@ -23,7 +23,7 @@ const guestType = "card";
 
 /**
  * Refuses a class that meets its guests on a device type they cannot visit: each adapter of a host class, and of a guest
- * class, whose adapters are by its hosts' device types (docs/guests.md#device-types). `declared` is what
+ * class, whose adapters are by its hosts' device types (docs/cards.md). `declared` is what
  * `definePackage({ deviceTypes })` says that types host.
  */
 export function interfaceProblems(games: readonly GameModel[],

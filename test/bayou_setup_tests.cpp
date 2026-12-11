@@ -46,7 +46,7 @@ constexpr bool resolves_known_values() {
 
 static_assert(resolves_known_values());
 
-// An event's random draws (docs/game-build.md): fixed vectors, as the key order and the mixing must stay the same for
+// An event's random draws (docs/compiler.md): fixed vectors, as the key order and the mixing must stay the same for
 // a history to replay.
 constexpr bayou::ExecutionContext draw{.id = {.origin = 1, .sequence = 1}, .timestamp = 7, .epoch = 42, .origin_identity = 102};
 constexpr std::uint32_t drawn(std::uint32_t event, std::uint32_t capture, std::uint32_t element, std::uint32_t min,

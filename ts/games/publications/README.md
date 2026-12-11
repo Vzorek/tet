@@ -7,4 +7,4 @@ draws) and `siren` (a Flag) that player devices contribute to. Global and enviro
 are publications; the beacon travels on each player's advertisement, as under a partial
 root, because the `echo` event reads the largest beacon in reach. `node_publication_schwi_tests` plays it under
 a full root. Its partial-root port, [`partial-publications`](../partial-publications/README.md), plays the
-same cases on the partial-root runtime. See [publications](../../../docs/publications.md).
+same cases on the partial-root runtime. See [publications](../../../docs/full-root.md).

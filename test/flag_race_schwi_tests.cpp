@@ -1,12 +1,12 @@
-// The flag-race example (ts/games/flag-race; docs/partial-root-games.md, step 9) through Node over the Schwi
+// The flag-race example (ts/games/flag-race; docs/architecture.md) through Node over the Schwi
 // radio: a referee on a partial root and red and blue player devices. `scenarios` plays six residents: two claims at
 // once give one `won`, a resident away for ten timeline events catches up in order, a root restart applies retried
 // requests once, LVars converge along a four-hop line at 20 % loss, and a pause refuses input but keeps earlier events.
 // `congestion` plays twenty residents in range at 30 % loss while one of them downloads the package, and prints what it
 // measured. `area` plays fifty devices on a grid 11 hops across, once per Flood TTL given or with the adapted one
 // (`adapted`), and prints by hop what arrived and when; `area --ns3` does so on ns-3's ESP-NOW MAC and PHY, with
-// collisions, in a build with SCHWI_WITH_NS3=ON. `crowd` and `clock` are measurements for the shared-state design
-// (docs/research/2026-12-09-shared-state-measurements/README.md): 50 or 100 devices playing in one collision domain,
+// collisions, in a build with SCHWI_WITH_NS3=ON. `crowd` and `clock` are measurements for shared values
+// (docs/full-root.md): 50 or 100 devices playing in one collision domain,
 // and the session clock's skew under crystal drift across partitions.
 #include "bricks/tet/node.hpp"
 #include "support/recording_hardware.hpp"
@@ -1191,8 +1191,8 @@ std::string spread(std::vector<double> values) {
  * at a random time (a request to the root and an LVar component the state carriers gossip), the organizer awards
  * every 10 s, and in the last 30 s two players a second claim. Measures what the real runtime puts on the air, Flood's
  * rebroadcasts included: frames and airtime per second, the busiest second, the share of frames each other device
- * received, and how long scores and awards take to reach every device. For the shared-state measurements
- * (docs/research/2026-12-09-shared-state-measurements/README.md); requires only that play went on.
+ * received, and how long scores and awards take to reach every device. A measurement:
+ * requires only that play went on.
  */
 void crowd(std::size_t devices, std::uint64_t seed) {
     const auto players = devices - 1;

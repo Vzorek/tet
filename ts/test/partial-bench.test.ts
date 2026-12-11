@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { buildGame } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
-// The board run's game (docs/partial-root-games.md, step 10; devices/semaphore/partial_bench_test.py): a partial-root package of
+// The board run's game (docs/rules.md, step 10; devices/semaphore/partial_bench_test.py): a partial-root package of
 // execution ABI 2 whose panel and referee have device adapters for the bench console's device type, `semaphore`, and
 // whose sensor has none, so a device assigned it stops with Error::Setup.
 const project = fileURLToPath(new URL("../../games/partial-bench/tsconfig.json", import.meta.url));

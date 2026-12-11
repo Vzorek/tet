@@ -13,7 +13,7 @@ if(EMSCRIPTEN)
     target_link_libraries(admin-wasm PRIVATE admin-core)
     set_target_properties(admin-wasm PROPERTIES OUTPUT_NAME core SUFFIX .js RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/web")
     target_link_options(admin-wasm PRIVATE --no-entry "-sEXPORTED_FUNCTIONS=['_admin_execute','_malloc','_free']" "-sEXPORTED_RUNTIME_METHODS=['lengthBytesUTF8','stringToUTF8','UTF8ToString']" -sMODULARIZE=1 -sEXPORT_ES6=1 -sALLOW_MEMORY_GROWTH=1 -sENVIRONMENT=web,node -sDISABLE_EXCEPTION_CATCHING=0)
-    # The root's proxy, whose console waits for JavaScript (docs/platform-hosting.md#offline).
+    # The root's proxy, whose console waits for JavaScript (docs/admin-internals.md).
     add_executable(admin-root-wasm src/root_wasm.cpp)
     target_link_libraries(admin-root-wasm PRIVATE admin-core)
     target_compile_options(admin-root-wasm PRIVATE -fexceptions)

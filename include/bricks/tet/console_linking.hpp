@@ -41,7 +41,7 @@ inline std::string hex_text(std::string_view text) {
 
 /**
  * @brief A root's console verbs for linking classes to devices by hand: `devices`, `classes`, `link`, `unlink` and
- * `blink` (docs/distribution.md#linking-by-hand has their formats). Answers nothing for any other.
+ * `blink` (docs/runs.md has their formats). Answers nothing for any other.
  * @throws std::runtime_error For a malformed or refused one; nothing is changed then.
  */
 template <class Node>

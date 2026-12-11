@@ -1,4 +1,4 @@
-// GhostBuster (ts/games/ghostbuster, docs/ghostbuster-game.md) through Node over the Schwi radio, in
+// GhostBuster (ts/games/ghostbuster) through Node over the Schwi radio, in
 // the default mode, the full root playing the organizer. One device of each class and a second pack: a charger refills
 // a pack at touch, a beam leaves a ghost untouched, an angry ghost drains a pack in reach and an artefact near it, two
 // packs beaming together charge an artefact that one alone cannot, which unlocks the portal for good, and a beam drains
@@ -54,7 +54,7 @@ struct Resident {
     std::size_t index;
     std::uint64_t skew;
     std::chrono::milliseconds now{0};
-    // As on a device: a 576 KiB journal (docs/runtime.md#journal).
+    // As on a device: a 576 KiB journal (docs/storage.md).
     esp_partition_t journal{144 * 4096}, first{32 * 4096}, second{32 * 4096};
     std::mt19937_64 random;
     SchwiTransport transport;
@@ -131,7 +131,7 @@ struct Field {
             sim.set_position(nodes[i], at[i]);
         }
 
-        // The original's values (docs/ghostbuster-game.md).
+        // The original's values.
         const auto index = tet::decode_package_index(package);
         const auto values = [&](std::initializer_list<std::pair<const char*, std::uint32_t>> named) {
             std::vector<tet::Setup::Value> out;

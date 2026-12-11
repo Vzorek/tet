@@ -1,5 +1,5 @@
 import { ago, askRoot, errorText, eventName, heardText, icons, initLive, language, locale, neverStarted, noRootText, openTrouble, renderMap, renewing, sharedName, shortName, t, texts, translate, withoutClass } from './live.js';
-/// In a page built to work without a service, the root is at this computer's USB (docs/platform-hosting.md#offline).
+/// In a page built to work without a service, the root is at this computer's USB (docs/admin-internals.md).
 const usb = 'offline' in document.documentElement.dataset ? await import('./usb.js') : null;
 const mode = !usb && new URLSearchParams(location.search).get('mode') === 'service' ? 'service' : 'browser';
 const $ = id => document.getElementById(id);
@@ -118,7 +118,7 @@ function lock(value, devices = false) {
   else if (focused && focused !== document.body) [...document.querySelectorAll('#tools button')].find(b => b.offsetParent)?.focus();
 }
 
-/// The page has one layout and two states: running a game, and setting one up (docs/organizer-menu.md).
+/// The page has one layout and two states: running a game, and setting one up (docs/admin-internals.md).
 const preparing = () => location.hash === '#prepare';
 function view() {
   const was = document.body.classList.contains('setting'), name = t(preparing() ? 'setUp' : 'details');
@@ -481,7 +481,7 @@ const hasRun = () => !!observedRoot && observedRoot.session !== '000000000000000
 const installed = () => rootGames?.games.find(game => game.selected && game.name === chosenSession()?.setup.game);
 const sent = () => !!observedRoot && uploadedSetup?.mac === observedRoot.mac && uploadedSetup.draft === chosenSession()?.id;
 
-/// The steps that get a game ready (docs/organizer-menu.md#getting-ready), in order. `act` returns whether it worked, having said so in the notice.
+/// The steps that get a game ready (docs/admin-internals.md), in order. `act` returns whether it worked, having said so in the notice.
 const steps = [
   { id: 'connect', title: 'stepConnect', act: async () => !!await rootCommand('status'), done: () => !!observedRoot },
   { id: 'game', title: 'stepGame', act: checkGame, done: () => loadedHere() || (!!observedRoot && rootGames?.mac === observedRoot.mac && !!installed()) },
@@ -673,7 +673,7 @@ async function saveCards(lines, started) {
   notice(t('reloaded'));
   return true;
 }
-/// The numbers that the game on the root lets be changed as it runs (docs/organizer-menu.md#values), as last read.
+/// The numbers that the game on the root lets be changed as it runs (docs/admin-internals.md), as last read.
 let params = [], paramsFor = '', paramsAt = 0;
 async function readParams() {
   const mark = rootMark;
@@ -755,7 +755,7 @@ async function share(slot, change, amount, run = runKey(), after = '') {
   arrived('shared ' + slot, amount); showParams();
   notice([t('valueSet', { name, was, now }), result.warnings && t('warned')].filter(Boolean).join(' '), false, result.warnings?.join('\n'), { name: t('undo'), still: () => run === runKey() && shared?.change === own, act: () => share(slot, 'add', was - now, run, own) });
 }
-/// The bell in the bar, and what it tells of in the panel (docs/organizer-menu.md#to-decide).
+/// The bell in the bar, and what it tells of in the panel (docs/admin-internals.md).
 const conflictKey = c => `${c.device} ${c.time} ${c.event}`;
 function undecided() { return (shared?.conflicts ?? []).filter(c => c.state === 'open' && !keeping.has(conflictKey(c))); }
 function showBell() {

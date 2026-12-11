@@ -24,7 +24,7 @@ struct RunResident {
  *
  * `Node` creates one when a run's routing opens and destroys it when the run changes, fails to load or stops on a hard
  * error. `Node` keeps run control and the object cache, and passes a run every other frame. See
- * docs/runtime.md#class-split.
+ * docs/architecture.md.
  */
 class Run {
   public:

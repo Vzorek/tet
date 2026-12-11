@@ -1,5 +1,5 @@
 // The Wasm core at the workspace's limits, called the way the browser store calls it
-// (docs/workspace.md#one-core-multiple-hosts): a 32 KiB background image plus setups and sessions until the
+// (docs/admin-internals.md): a 32 KiB background image plus setups and sessions until the
 // workspace refuses more (128 KiB decoded, a snapshot near 256 KiB of hex), and a full-size
 // image command (near 72 KiB) against that snapshot. Strings passed on the Emscripten stack
 // corrupted memory here, so this guards the heap path in web/browser-store.js.

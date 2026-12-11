@@ -7,7 +7,7 @@ a fixed four-device roster: root, A, B and C.
 The game declares `remoteReconciliation: "always"`: the root sends an operation
 (`storm`) down into a player's history and its merge actions write local fields,
 both of which only that setting allows ([remote
-reconciliation](../../../docs/neighborhood-interactions.md#remote-reconciliation)).
+reconciliation](../../../docs/state.md)).
 Under the default, `"never"`, the storm would be a timeline event and a reaction of
 each player.
 
@@ -21,9 +21,6 @@ Local admission then rejects further fire from A. C's history stays independent.
 Its four-device Schwi regression (`bayou_owner_schwi_tests`: five schedules of
 partitions, loss, duplication, reordering, background load and a reboot before hit
 delivery) ran on the C++ tables of the deleted reference backend and went with it.
-Today only `root-mode.test.ts` builds the game; stage 5 of the
-commitment engine moves it to the default mode, where `storm` becomes a timeline
-event and a reaction.
+Only `root-mode.test.ts` builds the game.
 
-See [owner replication](../../../docs/owner-replication.md) for capacity,
-commitment, setup, publication and clock assumptions.
+See [full root](../../../docs/full-root.md#always).

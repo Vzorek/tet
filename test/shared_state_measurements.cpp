@@ -1,5 +1,5 @@
-// Measurements for the shared-state design round, taken before any of it is built
-// (docs/research/2026-12-09-shared-state-measurements/README.md). Devices run tet's real radio sources over ns-3's
+// Measurements for shared values (docs/full-root.md), taken before they
+// were built. Devices run tet's real radio sources over ns-3's
 // ESP-NOW MAC and PHY (CSMA, collisions, hidden terminals, frame-size dependent loss): the `Airtime` token bucket, the
 // `StateCarrier` (beacon plus LVar news and rotation, the gossip the design builds on), the `Uplink` and the root's
 // `AckBatch`, all through disnet's `Flood`. What the runtime has no code for is a model, named as such: the events the
@@ -441,7 +441,7 @@ struct Device {
         }
 
         if (options.background) {
-            // The register under Trickle at its longest interval, and the cache advert every 2 s (docs/runtime.md).
+            // The register under Trickle at its longest interval, and the cache advert every 2 s (docs/architecture.md).
             background._periodic.push_back({.period_ms = 32'000, .bytes = 60, .next_ms = random() % 32'000});
             background._periodic.push_back({.period_ms = 2'000, .bytes = 40, .next_ms = random() % 2'000});
         }

@@ -19,7 +19,7 @@ when storage fills. Its fixed contribution table is a small test model, not the
 TypeScript Bayou engine. These three targets also build with
 `-DTET_BUILD_RUNTIME_TESTS=OFF`; they do not require mQuickJS.
 
-`shared_tests` covers the values and order of the [shared state](../docs/shared-state.md) proposal
+`shared_tests` covers the values and order of the [shared state](../docs/full-root.md)
 without radio or a game; `shared_play_tests` the writes one device of the `raid-boss` example makes
 and journals, and `full_final_schwi_tests` the same through `Node`.
 
@@ -30,22 +30,19 @@ history's replay depends on. `bayou_js_tests`' `widths::run` runs the `widths` e
 every width and device id guards, on runtime JS and checks its state bytes after each
 event and its payloads through a journal.
 
-Games run on runtime JS only; what the deleted reference backend's suites covered is
-listed in the [commitment engine](../docs/commitment-engine.md)'s stage 5a.
-
 `full_final_schwi_tests` runs `ts/games/lights-score` through `Node` over Schwi in the
 default mode: a bust made on a stale `observe.global` read stays whole on the device and at
 the root, which never judges an event and publishes the player's score; a player's power cut
 before its records went out loses none, and a restarted root rebuilds its views from its
 archive. With `lights-score-paused`, a bust made in a pause the player did not hear is kept, and the
-organizer's [pause corrections](../docs/neighborhood-interactions.md#pause-corrections) are
+organizer's [pause corrections](../docs/full-root.md) are
 delivered while paused, sent until delivered and across a root restart, undelivered at a
 resume, an environment value lowered at a new generation reaches every table by gossip and
 stays low, and a value's 128th correction is refused. With `full-invariants`, the root's
-[game invariants](../docs/neighborhood-interactions.md#game-invariants) are raised and
+[game invariants](../docs/full-root.md) are raised and
 cleared as play goes on, found again after a restart, and warned of before a correction;
 200 players of 8 fields are checked in the MCU's arena, timed. See
-[local effects are final](../docs/neighborhood-interactions.md#local-effects-are-final).
+[local effects are final](../docs/full-root.md).
 
 `full_neighbor_schwi_tests` runs `ts/games/full-charging` through `Node` over Schwi: the
 charging and partial-packs walks under a full root. Packs dock and undock by signal
@@ -57,13 +54,13 @@ pack's ticks merged and unmerged: equal after every step of 20 random seeds, rep
 equal by the root, and measured for records and flash written; a pack out of the root's
 reach for ten minutes sends every record once back. `always_ticks` plays `full-ticks`
 under `"always"` on Bayou histories. `console_views` reads the root's views through the
-[live-view console queries](../docs/console-library.md#live-views): every device and its
+[live-view console queries](../docs/console.md): every device and its
 values, field descriptions, and the packs' `onEnter` and `onLeave` at a charger with the
 charger's full id. See
-[both kinds of root](../docs/neighborhood-interactions.md#both-kinds-of-root) and [tick
-merging under a full root](../docs/neighborhood-interactions.md#under-a-full-root).
+[both kinds of root](../docs/full-root.md) and [tick
+merging under a full root](../docs/full-root.md).
 
-`ghostbuster_schwi_tests` plays the [GhostBuster example](../docs/ghostbuster-game.md),
+`ghostbuster_schwi_tests` plays the GhostBuster example (`ts/games/ghostbuster`),
 through `Node` over Schwi in the default mode: a charger refills a pack
 at touch, a beam leaves a ghost untouched, an angry ghost drains a pack from 9 m and an
 artefact beside it, a beam charges the artefact once its buttons raise its rate and
@@ -74,35 +71,35 @@ checks the package and its rules.
 `bayou_owner_link_tests` and `bayou_evidence_tests` cover bounded routing and input
 references. The companion `bayou_compaction_tests`, `bayou_compact_journal_tests` and
 `bayou_root_archive_tests` check stable summaries, proof retention, power-cut
-recovery and exact historical lookup. See [history compaction](../design/history-compaction.md).
+recovery and exact historical lookup.
 
 `bayou_window_tests` fills the device session's operation window with worst-case
 records (every varint at five bytes) and checks that it compacts into one
 4,079-byte checkpoint while one operation more does not. It prints the host RAM
-of a device session. See [device limits](../docs/runtime.md#device-limits).
+of a device session. See [device limits](../docs/errors.md).
 
 `bayou_host_tests` carries fake NTAG cards of the `card-trucks` example
 between two box hosts and an office root, full and partial: state continuity and the
 root's card views, removal during every write of a visit, a host dying before its
 record, host reboot, refused cards, and guest requests through a host's outbox until
 it is full. It prints the host RAM of a guest class, and how often an idle host's renderer
-runs ([presentation](../docs/runtime.md#presentation)). See [guests](../docs/guests.md).
+runs ([presentation](../docs/screens.md)). See [guests](../docs/cards.md).
 
 `run_control_schwi_tests` runs `Device` over real Chronicler, Flood and Schwi with
 receiver-side loss, sending through an `Airtime` budget as `Node` does. It measures
 register packets per second in agreeing neighbourhoods and how long commands, rejoins,
 restarts and newcomers take, and bounds them against the previous fixed 2 s broadcast.
-See [register dissemination](../docs/distribution.md#register-dissemination). It also
+See [register dissemination](../docs/runs.md). It also
 checks the organizer's starts and pauses stopping at the timeline's restart reserve, and a
-root restart's pauses using it ([paused events](../docs/runtime.md#paused-events)), that run control and the clock save
+root restart's pauses using it ([paused events](../docs/runs.md)), that run control and the clock save
 survive a restart in the device journal, and that a full journal stops input without
-throwing ([restart and session switch](../docs/runtime.md#restart-and-session-switch)).
+throwing ([restart and session switch](../docs/runs.md)).
 
-`airtime_tests` checks the resident's [airtime](../docs/runtime.md#airtime) token bucket:
+`airtime_tests` checks the resident's [airtime](../docs/radio.md) token bucket:
 burst, rate, priority, Flood versus nearby, the transfer's share of one token in four,
-detaching, and the adapted [Flood TTL](../docs/radio.md#flood-ttl).
+detaching, and the adapted [Flood TTL](../docs/radio.md).
 
-`uplink_tests` checks the [uplink](../docs/radio.md#uplink) both game types send events
+`uplink_tests` checks the [uplink](../docs/radio.md) both game types send events
 to the root with: the window, backoff and misses, cumulative acks by run and owner,
 streaming, and the `0xc1` frame's bounds.
 
@@ -191,13 +188,13 @@ recovery and object validation with envelope-only fixtures. `bayou_node_tests`
 also runs a laptop root that has no device adapter for its device type and replays the
 player device's state exactly, and a scoped session whose random environment start value
 is the same for the root's own headless part, the loaded classes it replays the players with, and both player devices.
-`routing_game_schwi_tests` plays the v3 round of the [routing game example](../docs/routing-game.md)
+`routing_game_schwi_tests` plays the v3 round of the [routing game example](../ts/games/routing-game/README.md)
 through `Node` over the Schwi radio in the default mode: sixteen routers, truck guests on
 NTAG213 cards, a crash, a refused early `finish` and a win every router shows, the twelve
 out of the root's reach too, with the root's view of every router equal to its state.
 `routing_game_rg_box_tests` plays a short round with one router on the routing box's
 `rg_box` adapter, linked by its identifier: its screen, touch buttons and card workflow
-([RG box](../docs/rg-box.md)).
+([RG box](../docs/devices.md)).
 
 Runtime tests read the `package.bin` that CMake builds with the TypeScript CLI
 (`read_package` in `support/runtime_packages.hpp`). The scoped example's setup keys
@@ -216,7 +213,7 @@ orders beacons, expires and evicts; `StateCarrier` converges a 4-resident line a
 session traffic.
 
 `partial_neighbor_tests <charging/package.bin>` checks neighbor bindings
-([neighborhood interactions](../docs/neighborhood-interactions.md#neighbor-bindings)) on
+([neighborhood interactions](../docs/rules.md)) on
 the charging example's player: `Neighborhood::nearest` with its ties, an aggregate's
 oldest heard time and visit stamps; `onEnter` and `onLeave` by range, `where`, leave time,
 flapping, pause and restart; the recorded owner id, values and heard times; replay from
@@ -225,7 +222,7 @@ plays the example over Schwi: players walk up to chargers and away, a charger cl
 opens, a pause holds entering back until the run resumes.
 
 `partial_tick_tests <partial-packs/package.bin>` checks ticks and physical state
-([neighborhood interactions](../docs/neighborhood-interactions.md#ticks)) on the
+([neighborhood interactions](../docs/rules.md)) on the
 partial-packs example's pack: a drain at exactly each period over 30 s asked every 337 ms, a
 gap that fires once at its latest period, a boot that makes up nothing, a false guard not
 journaled; the poll function polled only after the hardware's `update()`, once for two
@@ -233,7 +230,7 @@ ticks of a period, values clamped to their ranges and recorded, a reaction's bat
 its timeline event's data, replay with no hardware at all; a recharge tick bound to the nearest
 near charger. These run with
 merging off, one `E` per firing. With it on ([tick
-merging](../docs/neighborhood-interactions.md#tick-merging)): a released pack's drain and
+merging](../docs/storage.md)): a released pack's drain and
 idle merged in RAM and closed as one `C` record at the 10 s bound, before a check's `E` and
 a timeline event's `L` (a run of one period is its `E` records instead), and at a pause; a period with a fire (an LVar contribution) or the
 idle that turns the advertised beam off journaled as events; a drain whose guard stops
@@ -251,7 +248,7 @@ over five minutes of play with its ticks merging and not.
 
 `partial_transaction_tests <partial-packs/package.bin> <barter/package.bin> [seeds]` checks
 transactions between neighbors ([the transaction
-protocol](../docs/neighborhood-interactions.md#the-transaction-protocol)) on the example's
+protocol](../docs/architecture.md)) on the example's
 `sale` (loss) and `trap` (doubling), with packs, chargers and ghosts on a simulated line
 whose frames a test can drop: the normal sale; a lost offer, accept and confirm in both
 modes; a refusal; a request a broken-off visit staged, which the next ending does not send; a restart after each record, a responder's restart between its accept
@@ -263,7 +260,7 @@ ring giving up its oldest, and the table rebuilt at boot; and snapshots written
 mid-transaction, which replay with no escrow and are followed by the open parts' held marks. On the barter test game
 ([`ts/games/barter`](../ts/games/barter/game.ts): `swap`, doubling, and `sell`, loss,
 each with legs both ways) it checks
-[reservations](../docs/neighborhood-interactions.md#reservations) against the holders' own
+[reservations](../docs/architecture.md) against the holders' own
 rules: a doubling give-up after the holder's rule filled the field loses nothing;
 `subtract` cannot spend reserved units, and a merged tick whose `subtractClamped` or
 `addClamped` would clamp into a reservation is refused, equal in replay; a lost confirm in
@@ -305,7 +302,7 @@ restart's reserve, then one more pause and resume (`timeline_budget`).
 ABI 2, pinned by `ts/test/partial-package.test.ts`) and runs its classes through `JsGame`'s
 partial-root entry points: recorded reads, LVar thresholds and contributions, requests, the
 root's rule and timeline events, a reaction's schedule, refusals and failures; see
-[partial-root runtime exports](../docs/bayou-runtime.md#partial-root-runtime-exports).
+[partial-root runtime exports](../docs/architecture.md).
 
 `partial_run_schwi_tests` plays the golden partial-root package through `Node` and `PartialRun` over
 Schwi: a referee root and three player devices on `RecordingHardware`. Neighborhood reads and
@@ -344,22 +341,21 @@ proves that rendering in either phase cannot alter replay or admission, and that
 all 23 payload words, each at its five-byte worst case, replay equal on the root, after
 the trimmed wire, and after recovery from the journal.
 
-`bayou_relay_tests` and `node_relay_schwi_tests` cover [relays](../docs/relays.md):
+`bayou_relay_tests` and `node_relay_schwi_tests` cover [relays](../docs/radio.md):
 the relay ring's byte capacity, eviction order and dedupe, carried routing and the
 turns between histories and traffic classes; then, through `Node` over Schwi, an owner
 committing through a walking relaying resident, a relaying resident that keeps its own history's share, and
-three relaying residents under 20 % loss. Their device-gossip and clock-announcement cases went
-with those mechanisms in step 7 of [games with a partial root](../docs/partial-root-games.md#6-deletions).
+three relaying residents under 20 % loss.
 
 `bayou_publication_traffic_tests` and `node_publication_schwi_tests` cover
-[publications](../docs/publications.md): frames, tables and passing values on between
+[publications](../docs/full-root.md): frames, tables and passing values on between
 residents; then, through `Node` over Schwi with the `publications` package, a neighborhood
 value in and out of reach, a global value crossing three hops under loss and
 reordering, identical environment values on every resident and the root, and publications
 sharing the budget with a resident's history and its relay, all under a full root since
 step 7 (games with a partial root share state through the state carrier instead).
 
-`node_loading_tests` wires devices directly and checks [session loading](../docs/runtime.md#loading-a-session)
+`node_loading_tests` wires devices directly and checks [session loading](../docs/runs.md)
 with the runtime `partial` and `combat` packages:
 
 - An unassigned device reports `unassigned` without the game and runs no JS, yet
@@ -405,20 +401,20 @@ ctest --test-dir /tmp/rg-box-ui-build --output-on-failure
 ```
 
 It writes main, popup, closed and error PPM previews into the build directory.
-See [RG box hardware and interaction](../docs/rg-box.md) for UI ownership,
+See [RG box hardware and interaction](../docs/devices.md) for UI ownership,
 input rules and validation limits.
 
 Persistent device identifiers are covered by `device_identifier_tests` (real
 discovery frames, freshness/duplicates and setup linking), `rg_box_settings_tests`
 (NVS persistence and failed commits using a host shim), and the native LVGL
-settings dialog. See [device linking](../docs/device-linking.md) for the API.
+settings dialog. See [device linking](../docs/runs.md) for the API.
 
 `shared_state_measurements` and `flag_race_schwi_tests`' `crowd` and `clock` take the
-[shared-state measurements](../docs/research/2026-12-09-shared-state-measurements/README.md):
+shared-state measurements:
 channel load and loss, gossip, reconnects, floods, the session clock and the root's tables,
 over Schwi's ns-3 backend. They build with `-DSCHWI_WITH_NS3=ON` and take minutes, so only
-`ctest -C Measurements -L measurements` runs them; the doc's `run_all.sh` reruns its numbers.
+`ctest -C Measurements -L measurements` runs them.
 
 `live_console_demo` is not a test: it runs `full-charging` in real time over Schwi, packs
 walking between two chargers, and serves the root's console on a pseudo-terminal for the
-admin's [live view](../admin/docs/live-view.md#trying-it-without-boards).
+admin's [live view](../docs/admin-internals.md).

@@ -22,7 +22,7 @@ for (const [source, target] of [
     ),
     new URL("public/compiler/" + target, root),
   );
-// The simulated game is the admin's own page (docs/simulator.md), so that it changes with it.
+// The simulated game is the admin's own page (docs/tutorial.md), so that it changes with it.
 const page = new URL("public/simulator/", root), admin = new URL("../admin/web/", root);
 await rm(page, { recursive: true, force: true });
 await mkdir(page, { recursive: true });

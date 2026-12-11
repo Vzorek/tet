@@ -63,7 +63,7 @@ truck.on("inspect", [truck.state.inspections.add(1), truck.state.watched.set(hos
 // The box owns a visit: it counts its trucks as they dock and leave, and notes the cargo of each that docks (its
 // onLeave sees only the truck's id). A truck applies the shifts it missed, each scheduling a rest that a card never
 // reaches: the pending time shows when the last shift applied.
-// Wares change hands within a visit, each trade whole (docs/guests.md): a box takes up to two wares from each truck
+// Wares change hands within a visit, each trade whole (docs/cards.md): a box takes up to two wares from each truck
 // that docks, as many as it has, and a truck buys one from the box it visits.
 // A laden truck keeps its wares; one with none refuses rather than give none.
 const trade = transaction({ onPart: "loss" })

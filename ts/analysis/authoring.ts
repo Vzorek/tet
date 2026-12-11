@@ -2,7 +2,7 @@
 // against it, and it records what the definition built. Each function and method returns a record of its call, its
 // kind, arguments and receiver, and where it was called; registrations are also kept in order in the trace. Nothing
 // is checked here but what only a call can tell (a timer's unit): the class reader (device-class.ts) judges the records.
-// See docs/game-build.md#running-the-definition. Uses no Node API: Studio's worker runs it too.
+// See docs/compiler.md. Uses no Node API: Studio's worker runs it too.
 
 /** The key of a record's call on every value the API returns. */
 const callKey = Symbol("tet.call");
@@ -72,7 +72,7 @@ const deviceMethods: Methods = {
   present: "DeviceField.present", absent: "DeviceField.absent",
 };
 const threshold: Methods = { atLeast: "LvarThreshold.atLeast" };
-/** A shared value's methods by its codec's kind (docs/shared-state.md). */
+/** A shared value's methods by its codec's kind (docs/state.md). */
 const sharedMethods: Record<string, Methods> = {
   Sum: { add: "SharedValue.add" }, Bounded: { add: "SharedValue.add", subtract: "SharedValue.subtract" },
   Max: { max: "SharedValue.max" }, Min: { min: "SharedValue.min" }, Latest: { set: "SharedValue.set" },
@@ -351,7 +351,7 @@ export function createAuthoring(): Authoring {
 
   /**
    * `cls.onEnter(other, (self, other) => action)`: recorded, and its callback called once, when the definition has run
-   * (`runCallbacks`), its return kept as the encounter's action (docs/neighborhood-interactions.md#encounters); an
+   * (`runCallbacks`), its return kept as the encounter's action (docs/rules.md); an
    * action in its place, which names the neighbor by its class, is the action already.
    * `self` is this class, the second parameter this encounter's binding, so that its handles mean nothing in another
    * rule. An `onLeave`'s neighbor records its reads too, so that the reader refuses them (GAME1018) rather than the run

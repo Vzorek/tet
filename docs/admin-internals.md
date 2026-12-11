@@ -1,0 +1,66 @@
+# Admin page, inside
+
+How the [admin page](admin.md) works, how to build it, and where it can run. The code is in `admin/`.
+
+```sh
+cmake -S admin -B build-admin
+cmake --build build-admin -j3
+build-admin/admin-service workspace build-admin/web 8787 /dev/ttyACM0
+```
+
+## The parts
+
+- **The page** (`web/`): `app.js` the setups and commands, `live.js` the list and the map, and all texts, in English and Czech.
+- **The workspace** (`src/core.cpp`): setups, maps, and which run belonged to what. One command in, one new state out.
+- **The root's side** (`src/root.cpp`): `RootProxy` turns what the page asks into lines of the [console](console.md), one at a time, and checks the answers.
+- **A host**: gives both to the page.
+
+Both cores are C++, native or as WebAssembly.
+
+## The hosts
+
+- **The service** (`admin-service`), on a laptop. The workspace is a folder. Only this computer can open it, at `http://127.0.0.1:8787/?mode=service`. The root must be plugged in when it starts; unplugged later, it is found again.
+- **Without a service**: a Wasm build makes `static/`, a folder for any web host, at an `https` address. The workspace is in the browser, and the root at its USB. After the first visit it works offline.
+
+  ```sh
+  emcmake cmake -S admin -B build-admin-wasm
+  cmake --build build-admin-wasm -j3
+  ```
+
+- **Android** (`android/`): an app that runs the service on the phone. The root is at the phone's USB. [How to build it](../admin/android/README.md).
+- **A board** (`esp/`): the service on an ESP32-S3 with an SD card and its own Wi-Fi. [How to build it](../admin/esp/README.md).
+
+Only one program may hold the root's console.
+
+## Talking to the root
+
+The page posts to `/api/root`: `status`, `upload`, `create`, `start`, `pause`, `link`, `place`, `param`, `conflict` and others. There is no way to send the root an arbitrary line.
+
+A request that changes something says which root, session, run and counter the page saw last. If the root's are others, nothing is done. A command is never sent twice: if its answer got lost, the page reads the root's status, and the organizer decides.
+
+## Where things are kept
+
+- **In the workspace**: setups, maps with their pictures, names of games' values.
+- **In the setup on the root**: classes given by hand, places, nicknames.
+- **In the browser**: nicknames for one run, unsaved edits, language, colours.
+
+Every save in the workspace names the version it changes, so that two pages cannot undo each other unseen.
+
+## Seeing the game
+
+Every 5 seconds the page reads the root's copy of each device, and who met whom (`device` and `encounters` on the console). A device is drawn at the last placed one it met, as told by the game's `onEnter` and `onLeave` and by cards: a game without them shows no one walking. Only a [full root](full-root.md) has these copies.
+
+## Tests
+
+`ctest --test-dir build-admin`. Some need a browser; see [its README](../admin/README.md).
+
+```sh
+python3 admin/test/try_page.py ready
+```
+
+prints the address of a page with a simulated root and a game ready to play, to try the page without devices. `running`, `fifty`, `device-error`, `unplug` and others are other situations.
+
+## See
+
+- [Console](console.md): what the root understands.
+- [Runs](runs.md): sessions, the register, joining.

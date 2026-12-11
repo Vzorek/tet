@@ -1,4 +1,4 @@
-// The live view in Chromium against a service whose root is tet's live_console_demo (docs/live-view.md#validation):
+// The live view in Chromium against a service whose root is tet's live_console_demo (docs/admin-internals.md):
 // the devices' state with field names, placing both chargers by dragging them onto the map, a dot's box of state, a background image,
 // a pack drawn beside the charger it met, and the map surviving a reload and
 // coming to a browser that never saw it, from the setup on the root. Field names come from the game build's names

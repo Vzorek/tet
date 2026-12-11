@@ -12,7 +12,7 @@ import { partialGameSource, runtimeGameSource } from "../analysis/runtime-game.j
 import { frameProblems } from "../analysis/partial-frames.js";
 import { InvalidDefinition, type GameModel } from "../analysis/game-model.js";
 
-// docs/neighborhood-interactions.md: neighbor bindings, stale reads (heardWithin), and onEnter and onLeave.
+// docs/rules.md: neighbor bindings, stale reads (heardWithin), and onEnter and onLeave.
 
 const here = dirname(fileURLToPath(import.meta.url));
 const authoring = join(here, "../../games/authoring.d.ts");
@@ -711,7 +711,7 @@ test("the full-charging example builds under a full root: bindings, encounters, 
       .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
     assert.deepEqual(errors, []);
     // The pack is a Bayou class (ABI 1) that registers what an ABI 2 class does
-    // (neighborhood-interactions.md#under-a-full-root).
+    // (docs/full-root.md).
     const pack = await readFile(join(dir, "class-3.js"), "utf8");
     assert.match(pack, /api\.physical\(0, 0, 100\);/);
     assert.match(pack, /api\.encounter\(\d+, 1, 0\);/);

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { buildBrowserGame, type BrowserDiagnostic } from "../analysis/browser-game.js";
 
-// What running a game's definition refuses and where it reports it (docs/game-build.md#running-the-definition).
+// What running a game's definition refuses and where it reports it (docs/compiler.md).
 
 const source = fileURLToPath(new URL("../../", import.meta.url));
 const libDirectory = join(source, "node_modules/typescript/lib");

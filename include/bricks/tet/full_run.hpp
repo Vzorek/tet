@@ -41,18 +41,18 @@ struct RootSessionServices {
 
 /**
  * @brief A full-root run of a game under `remoteReconciliation: "always"`, played through Bayou owner histories:
- * routing, relays and publications. A host's visits keep its half in its own history (`Hosting`, docs/guests.md).
+ * routing, relays and publications. A host's visits keep its half in its own history (`Hosting`, docs/cards.md).
  *
  * Opened by `Node` once the register's session (and, on a member, its game) is stored; it opens the run's routing and
  * its histories, one per member of the register, owner number its position plus two. A device that joins mid-run is
  * added at the next poll: every resident learns its owner number and class, and the root opens its history
- * (docs/distribution.md#joining). A game with a root class (a singleton with timeline events, built for the partial-root
+ * (docs/runs.md). A game with a root class (a singleton with timeline events, built for the partial-root
  * runtime) runs it on the root in a `partial::RootPlay` instead of a history, which pushes its timeline events into the
  * register's timeline; devices apply them in order (`partial::TimelineEvents`), each becoming an operation of the
  * device's own history. Requests are partial-root only. A
  * game with a partial root, or with a full root in the default mode (package ABI 2), plays as a `partial::PartialRun`
- * instead. See docs/runtime.md#class-split and
- * docs/partial-root-games.md#timeline-events-in-games-with-a-full-root.
+ * instead. See docs/architecture.md and
+ * docs/full-root.md.
  */
 class FullRun final : public Run {
   public:
@@ -272,7 +272,7 @@ class FullRun final : public Run {
 
     /**
      * An event into `owner`'s history, if this device may write it; the run must be active here. The root may write
-     * another owner's history (docs/neighborhood-interactions.md#remote-reconciliation).
+     * another owner's history (docs/full-root.md).
      */
     bayou::Result submit(std::uint32_t owner, const bayou::SessionGame::Payload& payload, std::uint64_t local_ms) {
         auto* history = m_histories.writable(owner);
@@ -349,7 +349,7 @@ class FullRun final : public Run {
     };
 
     /// A device's own history operations as its uplink's events; the root holding them marks nothing more here, as the
-    /// history retires only what the root committed (docs/radio.md#uplink).
+    /// history retires only what the root committed (docs/radio.md).
     class OwnEvents final : public Uplink::Events {
       public:
         explicit OwnEvents(FullRun& run) : m_run(run) {}
@@ -371,7 +371,7 @@ class FullRun final : public Run {
     using Period = std::span<const std::pair<std::uint64_t, std::size_t>>;
 
     /**
-     * This host's own play in a visit (docs/guests.md#guests-under-always): its `onEnter` for the guest, kept until
+     * This host's own play in a visit (docs/cards.md): its `onEnter` for the guest, kept until
      * the card commits and then submitted to its own history like any of its events, so the root replays it and may
      * refuse it; its `onLeave` once the guest left. The guest's half is final on the card: no `V` record, and the root
      * keeps no view of a card.
@@ -527,7 +527,7 @@ class FullRun final : public Run {
     std::uint64_t m_package = 0;  ///< On a member, the game's version id.
     std::function<std::optional<bool>(bayou::TimePoint, bayou::TimePoint)> m_discard; ///< See `discard_paused`.
     /// Global values of singleton classes (`observe.global`): the latest each owner published, with its game time then
-    /// (docs/neighborhood-interactions.md#global-reads).
+    /// (docs/state.md).
     bayou::PublicationTraffic::Globals m_heard{m_publications};
     // This device's own class among its neighbors, as under a partial root: the roster names the advertisers, the
     // carrier keeps the neighbor table and sends the advertisement, and what the class reads goes through `m_live`.
@@ -660,7 +660,7 @@ class FullRun final : public Run {
 
     /**
      * Routing for a run, with its traffic classes: every resident but the root relays other owners' histories (see
-     * relays.md), and every resident passes publications on (see publications.md). Members are added by
+     * docs/radio.md), and every resident passes publications on (see docs/full-root.md). Members are added by
      * `join_members`. Without the game, `index` is null.
      */
     void open_routing(const Register& control, const Session& session, const PackageIndex* index) {
@@ -676,7 +676,7 @@ class FullRun final : public Run {
         if (index)
             run.layout = index->published;
 
-        // Global values carry the owner's game time at publishing (docs/publications.md).
+        // Global values carry the owner's game time at publishing (docs/full-root.md).
         run.game_time = [this](std::uint64_t local_ms) { return m_device.game_time(local_ms); };
         m_publications.open(std::move(run));
     }
@@ -846,7 +846,7 @@ class FullRun final : public Run {
     }
 
     /**
-     * Both ends of the uplink (docs/radio.md#uplink): a resident sends its own operations through it, and the root
+     * Both ends of the uplink (docs/radio.md): a resident sends its own operations through it, and the root
      * acknowledges what each owner's history holds. Duplicates on the root and retries on a resident are failed
      * deliveries for the resident's Flood TTL, which adapts for the run.
      */
@@ -911,7 +911,7 @@ class FullRun final : public Run {
     }
 
     /**
-     * This device's own class among its neighbors, as under a partial root (docs/neighborhood-interactions.md#both-
+     * This device's own class among its neighbors, as under a partial root (docs/full-root.md
      * kinds-of-root): its neighbor table and its advertisement, attached to the airtime only if its class advertises or
      * hears; its bindings, ticks and physical reads. Not for the root class, which has no neighborhood values.
      */
@@ -953,7 +953,7 @@ class FullRun final : public Run {
      * `onEnter` and `onLeave` events of the neighbors that entered or left a binding, to the device's own history. An
      * event whose guard is false, whose poll fails or that the history refuses is not tried again for the same change
      * or period, as under a partial root. Each firing is its own operation: the root replays whole events
-     * (docs/neighborhood-interactions.md#remote-reconciliation).
+     * (docs/full-root.md).
      */
     void interact(std::uint64_t local_ms) {
         if (!m_interactions || !m_local)

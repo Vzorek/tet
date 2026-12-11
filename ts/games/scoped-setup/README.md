@@ -7,6 +7,4 @@ loads its build and checks that each device resolves its own row, the shared
 environment and its seeded draw.
 
 It keeps `remoteReconciliation: "always"` because `bayou_js_tests` runs it on Bayou
-histories, until stage 5 of the [commitment engine](../../../docs/commitment-engine.md#implementation-plan)
-moves it to the default mode. See [remote
-reconciliation](../../../docs/neighborhood-interactions.md#remote-reconciliation).
+histories. See [full root](../../../docs/full-root.md#always).

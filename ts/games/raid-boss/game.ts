@@ -1,7 +1,7 @@
 import { definePackage, defineGameParams, deviceClass, global, local, runtime, setup } from "../authoring.js";
 
 // A raid boss: one boss's hit points, shown on every altar. One team hits it at altars, the other heals it at shrines,
-// and neither can take them past 0 or 1000, so a heal of an unhurt boss is wasted (docs/shared-state.md).
+// and neither can take them past 0 or 1000, so a heal of an unhurt boss is wasted (docs/state.md).
 
 /**
  * What one hit and one heal do, in hit points; how many a badly hurt boss has at most, and what is left of a nursing that was

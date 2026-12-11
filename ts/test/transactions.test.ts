@@ -13,7 +13,7 @@ import { neighborhoodPlan } from "../analysis/neighborhood.js";
 import { verifyScopedPackage } from "../analysis/scoped-verification.js";
 import type { Capture, GameModel, TransactionRole } from "../analysis/game-model.js";
 
-// docs/neighborhood-interactions.md#transactions: authoring, build rules, generated logic, frames and the package.
+// docs/rules.md: authoring, build rules, generated logic, frames and the package.
 
 const here = dirname(fileURLToPath(import.meta.url));
 const authoring = join(here, "../../games/authoring.d.ts");
@@ -151,7 +151,7 @@ pack.on("pay", transaction({ onPart: "loss" }).move(pack.state.points, charger.s
 });
 
 test("an encounter starts a transaction, given as its action or returned by its function", async () => {
-  // The example of the form (docs/neighborhood-interactions.md#transactions).
+  // The example of the form (docs/rules.md).
   const started = async (action: string) => {
     const { games, errors } = await read(`import { definePackage, deviceClass, local, transaction } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
 const hall = deviceClass({ name: "hall", singleton: true });

@@ -21,7 +21,7 @@ namespace bricks::tet::partial {
 
 /**
  * @brief A full root's views of every device in the default mode
- * (docs/commitment-engine.md#the-engine-on-the-root): each device's records, admitted in its order by upload
+ * (docs/full-root.md): each device's records, admitted in its order by upload
  * number, and its `DeviceView`.
  *
  * `RootPlay` archives each next record as a `DeviceRecord`, then applies it (`admit`), live and when boot replays the
@@ -31,11 +31,11 @@ namespace bricks::tet::partial {
  * (`Values`).
  *
  * A host's `V` record sets the view of the guest it visited, created at its first `V`: it takes the card's state after
- * the event, the highest-numbered event the root has of that card (docs/guests.md#root-view). A malformed `V` marks
+ * the event, the highest-numbered event the root has of that card (docs/full-root.md). A malformed `V` marks
  * its host broken. A guest has no published values and sends no records.
  *
  * Each applied `onEnter` or `onLeave` record and each `V` also goes into `encounters()`, the newest 64, for the
- * organizer's live view (admin/docs/live-view.md#where-encounters-come-from).
+ * organizer's live view (docs/admin-internals.md).
  */
 class RootViews {
   public:

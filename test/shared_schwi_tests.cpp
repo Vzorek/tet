@@ -1,4 +1,4 @@
-// Shared values (docs/shared-state.md) through Node over the Schwi radio, every reception lost one time in three:
+// Shared values (docs/full-root.md) through Node over the Schwi radio, every reception lost one time in three:
 // the raid-boss example with its boss on the root, two altars in the west, a shrine in the east and an altar that
 // comes late. Two groups apart, one of which hands the other's hits to the root, where they count when they happened;
 // everyone converges on the root's value after a device's reboot, the root's, a late joiner, a pause and a long
@@ -242,7 +242,7 @@ struct Field {
     }
 };
 
-/// The worked example, docs/shared-state.md#worked-example-two-groups-one-health-bar, but from 1000.
+/// The worked example, docs/full-root.md, but from 1000.
 void two_groups(Field& field) {
     require(field.show({Root, West, Wing, East}, 1000), "the boss starts whole");
     field.inputs(West, "hit", 1);
@@ -987,7 +987,7 @@ struct Made {
 
 /**
  * Everyone wanders, plays, reboots and is off for a while, at random; the root too. What the game clock promises
- * (docs/distribution.md#game-clock) holds all the time: the session clock never steps back, game time steps back only
+ * (docs/runs.md) holds all the time: the session clock never steps back, game time steps back only
  * with a command, and it does not jump where the time is known. When all have met, all have one clock and one value,
  * that of every write once and in order. Then a new run begins, at the root's clock.
  */

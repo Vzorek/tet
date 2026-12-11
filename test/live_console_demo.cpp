@@ -1,4 +1,4 @@
-// A full root's console on a pseudo-terminal, for trying the organizer's live view (admin/docs/live-view.md) without
+// A full root's console on a pseudo-terminal, for trying the organizer's live view (docs/admin-internals.md) without
 // boards: the full-charging example runs through Node over the Schwi radio in real time, a base root, two chargers and
 // two packs, and the packs keep walking from one charger to the other. Or raid-boss does, a boss root, two altars and two
 // shrines, with conflicts to decide from when the shrines were out of reach (`conflict`). The root's console answers `status`, the

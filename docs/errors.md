@@ -1,0 +1,65 @@
+# Errors and limits
+
+The build checks a game before it can run. What it says has a number, `GAME1005`. An *error* stops the build, a *warning* does not, an *information* just tells. A number beginning with `TS` is a mistake in the TypeScript.
+
+## Messages
+
+- **`GAME1001`**, **`GAME1003`** as a warning: with `remoteReconciliation: "always"`, an event's condition may no longer hold when the root reorders events, or the build cannot tell. Check that its merge puts things right.
+- **`GAME1003`** as an error: the build cannot have this here, or cannot see what it is. The message says what to write instead. Most often:
+  - *"This predicate is not part of any event..."*: a test that nothing uses. Delete it, or give it to a rule.
+  - an `if` or `&&` on a field: use `guards()` or `all()`.
+- **`GAME1004`**: a [device adapter](screens.md) does not build: an unknown event, something a device cannot run, or a missing `defineAdapter`.
+- **`GAME1005`**: too big for a device, or something that cards cannot have. See [limits](#limits). As a warning: the build did not try whether the game fits in a device's memory.
+- **`GAME1010`**: tells which root the game has and why.
+- **`GAME1011`**: this needs a full root, but the game says `root: "partial"`. Or a rule touches the state of another class: read it through [`near`](rules.md#devices-near-each-other), change it in a [transaction](rules.md#transactions).
+- **`GAME1012`**: a timeline event is declared `once`, but may be sent twice. Let its rule remember that it was sent, and test that.
+- **`GAME1013`**: too long for one radio message. Give the numbers smaller ranges, or send fewer.
+- **`GAME1014`**: devices would seem to leave when one message is lost. Make `leaveAfter` at least three times `advertiseEvery`. Or `pairs` names two classes that have nothing to do with each other.
+- **`GAME1015`**: how many timeline events fit in a run. As a warning: the root may send more. Then the rest are refused, and the game goes on.
+- **`GAME1016`**: `remoteReconciliation` does not allow this: with `"always"`, there are no shared values and no transactions.
+- **`GAME1017`**: an invariant is wrong. As a warning: nothing checks the invariants, as the game has a partial root, or `"always"`.
+- **`GAME1018`**: `onLeave` reads or trades with the device that left. It is gone: only its `id` is known. Do it in `onEnter`.
+- **`GAME1019`**: your [JavaScript](screens.md#javascript-in-rules) uses something it cannot, or is not wrapped in `run()`. As a warning: the build does not check what it does.
+- **`GAME1020`**: a `when` that never happens, as those before it always do first. Change their order.
+- **`GAME1021`**: an `environment` value under a full root. Use a [shared value](state.md#shared-values).
+- **`GAME1022`**: tells which classes are hosts of a card.
+- **`GAME1023`**: two setup values have one name and different ranges. Rename one, or make them alike.
+
+## Limits
+
+A game:
+
+- 32 classes, one of them `singleton`
+- 1362 bytes of timeline events in a run. One takes 7 and its values; a pause and resume take 12; a change of a runtime param counts as an event.
+- 64 setup values, counted over all classes
+- 255 [shared values](state.md#shared-values)
+- 64 KB, once built
+
+A class:
+
+- 32 numbers and device ids, with its setup values and timers
+- 8 flags and counters, with the game's `environment` values
+- 256 bytes of state. A number takes one byte up to 255, two up to 65535, else four; a device id six.
+- 32 events, each `when` counted as one
+- 64 values in all its events: inputs, what they read of neighbors, random numbers
+- about 20 KB for its rules, its JavaScript and its device adapter, together with the cards it hosts
+- 4 open transactions
+
+An event:
+
+- 32 inputs
+- 4 changes of shared values
+
+A run:
+
+- 180 devices
+- 65535 requests, or changes of shared values, from each device
+
+A number is whole, from 0 to 4294967295; a shared value's up to 2147483647. A timer or period is at least a second.
+
+A project in Studio has at most 64 files, 64 folders and 2 MB; the simulator, 32 devices.
+
+## See
+
+- [Rules](rules.md), [State](state.md), [Screens](screens.md): what to write.
+- [Troubleshooting](troubleshooting.md): when the game runs and something goes wrong.

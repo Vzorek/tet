@@ -83,10 +83,10 @@ export interface CompileResult {
   verification?: readonly ScopedOperationVerification[];
   /** The root class's `once` timeline events and field reports, when the package has a root class. */
   rootVerification?: ScopedRootVerification;
-  /** The printout of each class's state layout (docs/state-layout.md). */
+  /** The printout of each class's state layout (docs/storage.md). */
   layouts?: string;
   /**
-   * The names table's lines after its header (docs/game-build.md#names-table): for the admin's live view only,
+   * The names table's lines after its header (docs/compiler.md): for the admin's live view only,
    * never in the package. The filesystem build writes it as `names.txt` with the package's SHA-256 first.
    */
   names?: string;
@@ -130,7 +130,7 @@ function pausePolicy(declared: { allowPause?: boolean; pausedEvents?: "discard" 
 
 /**
  * Compiles a type-checked game program into a runtime package in memory: runs its definition, then builds each class's
- * JS, its adapters and `package.bin` from what the definition built (docs/game-build.md). Uses no Node API, so the
+ * JS, its adapters and `package.bin` from what the definition built (docs/compiler.md). Uses no Node API, so the
  * filesystem build and Studio share it.
  */
 export async function compileGame(program: ts.Program, options: BuildOptions, host: GameCompilerHost,
@@ -155,7 +155,7 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
     return { diagnostics };
   }
   if (diagnostics.some(isError)) return { diagnostics };
-  // The whole package at once: what one class sends bounds what another reads (scoped-verification.md).
+  // The whole package at once: what one class sends bounds what another reads (docs/compiler.md).
   const scopedPackage = await verifyScopedPackage(classes ?? [], { resourceLimit: options.resourceLimit });
   const verification = scopedPackage.classes.flat();
   for (const [index, scoped] of (classes ?? []).entries()) applyScopedVerification(scoped, scopedPackage.classes[index], diagnostics);
@@ -165,17 +165,17 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
   // of which not even one fits).
   if (classes?.[0]) diagnostics.push(...timelineDiagnostics(classes[0], scopedPackage.root));
   const rootVerification = scopedPackage.root;
-  // Every partial-root package is emitted for the partial-root runtime, as ABI 2 (docs/partial-root-games.md step 7). A full package
+  // Every partial-root package is emitted for the partial-root runtime, as ABI 2 (docs/rules.md step 7). A full package
   // runs its root class on the partial-root runtime and its device classes' reactions in their histories (step 8); requests are
   // partial-root only, refused while reading the classes.
   const partial = classes?.[0]?.package?.kind === "partial";
   // A game with a full root in the default mode is built for `LocalPlay`: ABI 2 classes with global fields
-  // (docs/neighborhood-interactions.md#the-device-records-and-the-outbox). Only "always" stays on Bayou histories.
+  // (docs/storage.md). Only "always" stays on Bayou histories.
   const local = partial || (classes?.[0]?.package?.kind === "full" &&
     (classes[0].package.remoteReconciliation ?? "never") === "never");
   const unbuilt = (classes ?? []).map(item => fullRootConstruct(item, local)).find(item => item);
   if (unbuilt && !partial) {
-    const message = `${unbuilt.message} A game with a full root cannot have it (docs/game-build.md#partial-or-full).`;
+    const message = `${unbuilt.message} A game with a full root cannot have it (docs/state.md).`;
     diagnostics.push(unbuilt.node ? diagnostic(unbuilt.node, 1003, message) : packageDiagnostic(message));
     return { diagnostics, verification, rootVerification };
   }
@@ -221,13 +221,13 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
     compilerOptions: program.getCompilerOptions(), logicFiles, authoringFiles,
   });
   diagnostics.push(...bundled.diagnostics);
-  // JS callbacks, each bundled with the project code it uses and checked (docs/callback-handlers.md).
+  // JS callbacks, each bundled with the project code it uses and checked (docs/screens.md).
   diagnostics.push(...await bundleCallbacks(games, program, authoringFiles, host.build));
   if (diagnostics.some(isError)) return { diagnostics, verification, rootVerification };
   // Without indentation, as the device adapters (adapter-core.ts `lower`): the package a device caches holds 64 KiB.
   const sources = games.map(g => (onPartial(g) ? partialGameSource(g, requests, !partial, isRootClass(g)) : runtimeGameSource(g))
     .replace(/^[ \t]+/gm, ""));
-  // Whether each resident class loads on a device (docs/runtime.md#device-limits): in one engine after the guest classes
+  // Whether each resident class loads on a device (docs/errors.md): in one engine after the guest classes
   // it hosts, as `bayou::Host` loads them, each with its adapter for the device's type.
   const nameOf = (g: Game) => g.classInfo?.name ?? "game";
   for (const g of host.loadLogic ? games.filter(item => !item.guest) : []) {
@@ -251,7 +251,7 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
       "Studio's engine (studio/scripts/build-wasm.mjs), or name it in TET_ENGINE."), category: ts.DiagnosticCategory.Warning });
   }
   if (diagnostics.some(isError)) return { diagnostics, verification, rootVerification };
-  // Who advertises and who hears, from the reads; each interaction's timing (neighborhood-interactions.md).
+  // Who advertises and who hears, from the reads; each interaction's timing (docs/rules.md).
   const neighborhood = neighborhoodPlan(games, onPartial);
   diagnostics.push(...neighborhood.warnings.map(warning => warning.node
     ? diagnostic(warning.node, neighborhoodTimingCode, warning.message, false)
@@ -272,7 +272,7 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
       ...neighborhood.classes[i],
       ...responds(g, games) ? { responds: responds(g, games) } : {},
     })),
-    // Publications run under a full root only (publications.md).
+    // Publications run under a full root only (docs/full-root.md).
     adapters: bundled.adapters, deviceTypes: deviceTypes(neighborhood.distance, shared?.deviceTypes ?? []),
     ...(partial ? {} : { published: publishedValues(games) }),
     ...(local && shared?.invariants ? { invariants: shared.invariants } : {}),
@@ -306,7 +306,7 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
 }
 
 /**
- * The names table's lines (docs/game-build.md#names-table): per class `class INDEX NAME`, then each of its own
+ * The names table's lines (docs/compiler.md): per class `class INDEX NAME`, then each of its own
  * scalar fields and monotonic fields `value INDEX CODE NAME`, by the code the root's console describes it with, for a
  * param `param INDEX CODE KIND`, where KIND says where its value comes from (`setup`, `runtime` or `random`), and for
  * a value set from a labelled setup key, or a KeyedCounter's slots, `label INDEX CODE VALUE LABEL`. Before them the
@@ -343,7 +343,7 @@ export function namesTable(games: readonly Game[], keys: readonly SetupKey[], sh
 
 /**
  * The mask of the class indexes whose transactions a class responds to by frames (package class flag b5), 0 for none: a
- * visit resolves a guest's transactions with its host, with no frames (docs/guests.md).
+ * visit resolves a guest's transactions with its host, with no frames (docs/cards.md).
  */
 function responds(game: Game, games: readonly Game[]): number {
   return game.guest ? 0 : (game.transactions ?? [])
@@ -354,7 +354,7 @@ function responds(game: Game, games: readonly Game[]): number {
 /**
  * Whether a class of a full package is its root class: the singleton, when the package has timeline events (a game with a full root
  * has no requests). The root runs it on the partial-root runtime (ABI 2 logic in an ABI 1 package), not in a history
- * (docs/partial-root-games.md#timeline-events-in-games-with-a-full-root).
+ * (docs/full-root.md).
  */
 export function isRootClass(game: Game): boolean {
   return !!game.classInfo?.singleton && (game.package?.timelineEvents?.length ?? 0) > 0;
@@ -384,7 +384,7 @@ function fullRootConstruct(game: Game, local: boolean): { node?: ts.Node; messag
 
   for (const operation of game.operations) {
     // Neighborhood, physical and global reads are recorded under both kinds of root; LVars are the partial root's
-    // (neighborhood-interactions.md#both-kinds-of-root), but for an event's threshold guards and contributions in the
+    // (docs/full-root.md), but for an event's threshold guards and contributions in the
     // default mode.
     const uses = operation.captures?.some(capture => capture.observe?.kind === "environment") ? "an LVar read (observe.environment)"
       : local ? undefined
@@ -400,7 +400,7 @@ function fullRootConstruct(game: Game, local: boolean): { node?: ts.Node; messag
 
 /**
  * The root a runtime package needs: a device-class package's derived or declared kind, which also makes a partial-root package
- * ABI 2 (docs/game-build.md#partial-or-full). Legacy single-object games have no device classes and so no partial-root
+ * ABI 2 (docs/state.md). Legacy single-object games have no device classes and so no partial-root
  * runtime: they always need a full root.
  */
 export function requiredRoot(games: readonly Game[]): "partial" | "full" {
@@ -594,8 +594,8 @@ function deviceTypes(distance: readonly DistanceThreshold[], budgets: readonly D
 }
 
 /**
- * Every global value of a class and every environment value, by code, with its width (state-layout.md#widths): the
- * layout of publication frames' blocks (publications.md#frames): a class's own global fields and monotonic globals,
+ * Every global value of a class and every environment value, by code, with its width (docs/storage.md): the
+ * layout of publication frames' blocks (docs/radio.md): a class's own global fields and monotonic globals,
  * and the environment's monotonic fields, which every class that writes one declares alike.
  */
 function publishedValues(games: readonly Game[]): { code: number; width: number }[] {

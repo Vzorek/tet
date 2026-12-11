@@ -48,7 +48,7 @@ export interface RuntimePackage {
   revision: number;
   /** Whether the root may pause a run; a pausable game discards events made during a pause. */
   allowPause?: boolean;
-  /** Whether the full root may reconcile local state; absent means "never" (neighborhood-interactions.md). */
+  /** Whether the full root may reconcile local state; absent means "never" (docs/rules.md). */
   remoteReconciliation?: "never" | "always";
   requiredRoot: "partial" | "full";
   /** How many hours a run is expected to last, 1 to 255; absent means 8 (definePackage's `expectedHours`). */
@@ -83,10 +83,10 @@ export interface RuntimePackage {
   deviceTypes?: readonly DeviceTypeSettings[];
   /**
    * Every global and environment value, by code, with its width: publications carry a class's global values, and a
-   * history's environment components, as one block in this order (docs/publications.md#frames).
+   * history's environment components, as one block in this order (docs/radio.md).
    */
   published?: readonly { code: number; width: number }[];
-  /** The invariant bundle a full root runs over its views of every device (docs/neighborhood-interactions.md#game-invariants). */
+  /** The invariant bundle a full root runs over its views of every device (docs/rules.md). */
   invariants?: string;
 }
 
@@ -163,7 +163,7 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
   out.integer((game.allowPause ? 1 : 0) | reconciliation << 1, 1, "pause");
   out.integer(game.requiredRoot === "full" ? 1 : 0, 1, "root");
   // 1: runtime Bayou JS, never the legacy monotonic modification protocol. 2: the partial-root runtime's exports, which
-  // firmware before them refuses instead of misrunning (docs/partial-root-games.md#6-deletions).
+  // firmware before them refuses instead of misrunning (docs/rules.md).
   out.integer(game.abi ?? 1, 1, "abi");
 
   const keys = [...game.keys].sort((a, b) => a.key - b.key);

@@ -25,13 +25,13 @@ struct Session {
     std::vector<Association> associations;
 };
 /// A playing field: an optional background image (its media type and bytes). Which devices stand where on the map of
-/// that name is in a setup on the root (admin/docs/live-view.md#where-the-map-is-kept).
+/// that name is in a setup on the root (docs/admin-internals.md).
 struct Map {
     std::string id, name;
     std::string image_type, image;
 };
 /// The field names of one game build, as the build's `names.txt` gives them, kept for the game's object id (16 hex
-/// digits) (admin/docs/live-view.md#where-the-names-come-from).
+/// digits) (docs/admin-internals.md).
 struct Names {
     std::string game, text;
 };

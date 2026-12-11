@@ -1,11 +1,11 @@
 import { definePackage, deviceClass, local, environment, event, all, guards } from "../authoring.js";
 
-// A game with a full root and a root class (docs/partial-root-games.md#timeline-events-in-games-with-a-full-root). A player device's claim
+// A game with a full root and a root class (docs/full-root.md). A player device's claim
 // is a stable event of its own history that adds to the `claims` LVar. The organizer calls a round at the referee with a
 // root event, which reads that LVar: once the player devices have claimed three times in all, each call counts a round and
 // pushes a timeline event every device. Each device's reaction to the timeline event is an operation of its own history. A game with a full root has no
 // requests: they are partial-root only. remoteReconciliation is "always": the game covers a root class
-// beside Bayou histories, which only "always" keeps (docs/neighborhood-interactions.md#remote-reconciliation).
+// beside Bayou histories, which only "always" keeps (docs/state.md).
 export const referee = deviceClass({
   name: "referee", singleton: true,
   state: {

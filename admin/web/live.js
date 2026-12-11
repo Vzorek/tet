@@ -1,4 +1,4 @@
-// The map screen's devices (docs/live-view.md): the state of every device of the root's run, named by the game build's
+// The map screen's devices (docs/admin-internals.md): the state of every device of the root's run, named by the game build's
 // names table, in the Devices sidebar, where classes are linked to them; and the playing field, a map of the setup's, where the organizer
 // places static devices and the others are drawn beside the placed device they last met.
 const simulated = globalThis.tetSimulator;
@@ -11,16 +11,16 @@ let status = { text: () => '', bad: false };
 let workspace, refusedFor = '', labels = null, labelsFor = '', runFor = '', live = null, since = 0, polling = false;
 // The names table of the session's game build, parsed; null when the workspace has none for it.
 let table_ = null, tableFor = '';
-// The map shown: its id, chosen by the organizer (docs/live-view.md#which-map-a-run-uses).
+// The map shown: its id, chosen by the organizer (docs/admin-internals.md).
 let mapId = '';
 const mapKey = 'bricks-live-map';
 // The run's encounters the page read, oldest first, each [number, device, neighbor, kind, when it was read (0: from before the page looked)];
-// and from them, per device, where it was last (docs/live-view.md#where-a-device-is-drawn), given the devices fixed as `placesFor`.
+// and from them, per device, where it was last (docs/admin-internals.md), given the devices fixed as `placesFor`.
 let encounters = [], places = new Map(), placesFor = '';
 // Per device of the run, when the page first saw it; 0 if it was there already. Null until the run is read.
 let joined = null;
 
-/// What the root says of its devices (docs/root-control.md#devices), as last read: those waiting for a class too, and the classes, places and
+/// What the root says of its devices (docs/admin-internals.md), as last read: those waiting for a class too, and the classes, places and
 /// nicknames of all. Kept in the browser, to show what it was while the root is not connected.
 let roster = null, rosterTurn = 0, rosterRefused = '';
 const rosterKey = 'bricks-devices';
@@ -314,7 +314,7 @@ async function rename(device, set, typed) {
   try { localStorage.setItem(nicknamesKey, JSON.stringify({ run: runFor, names: [...nicknames] })); } catch { /* not kept */ }
 }
 /// What a device has on itself to tell it by, as far as the root knows: the `name` it keeps, such as the A printed on a box; a row of the setup
-/// for such a name has it before the device comes. A card has a colour and a marking, which the root does not list yet (docs/organizer-menu.md#linking-classes).
+/// for such a name has it before the device comes. A card has a colour and a marking, which the root does not list yet (docs/admin-internals.md).
 function markerOf(device) { return { name: labelOf(device.id) || (!device.id && device.name) || '' }; }
 /// A marker in words: its `name`, or a card's `colour` and `marking`, or else the end of its `uid`.
 function markerText({ colour, name, marking, uid }) { return name || [colour != null && t('colourIs', { n: colour }), marking != null && t('markingIs', { n: marking })].filter(Boolean).join(', ') || uid?.slice(-4) || ''; }
@@ -353,7 +353,7 @@ function placed() { return new Set(placements().map(p => p.device)); }
 
 /// Reads the workspace's names table for `game`, if it has one, and parses it: per class, each value's name and labels
 /// by the field code the root describes it with, which are params, and its events' names by their code; `shared` has those of the game's shared values
-/// (docs/game-build.md#names-table).
+/// (docs/compiler.md).
 async function loadNames(game) {
   tableFor = game; table_ = null;
   if (!(workspace.state().names || []).includes(game)) return;
@@ -451,7 +451,7 @@ function whereabouts(device, fixed) {
   return { anchor: there.anchor, at: device.heard === null ? 0 : live.read.getTime() - device.heard, together: false };
 }
 /// How plainly what is so many milliseconds old shows, the same everywhere.
-const fading = [[300000, 1], [360000, 0.75], [600000, 0.5], [900000, 0.3], [Infinity, 0.15]];  // A silent device still says so every 3 to 4 minutes (docs/radio.md#signs-of-life).
+const fading = [[300000, 1], [360000, 0.75], [600000, 0.5], [900000, 0.3], [Infinity, 0.15]];  // A silent device still says so every 3 to 4 minutes (docs/radio.md).
 function fade(age) { return fading.find(([under]) => age < under || under === Infinity)[1]; }
 /// How long ago the root heard a device, as far as the page knows.
 function heardAge(device) { return bare(device) ? 0 : device.heard === null && device.kind === 'member' ? Infinity : (device.kind === 'member' ? device.heard : 0) + (Date.now() - live.read); }
@@ -603,7 +603,7 @@ function nameCell(device) {
 }
 /// The card on a device's reader, as long as the root says so, under its row; one without a class is no less at home there, as it gets that as the
 /// game begins.
-const guestMs = 150000, guestEveryMs = 60000;  // Its host says so again every minute, and the root forgets it after this (docs/distribution.md).
+const guestMs = 150000, guestEveryMs = 60000;  // Its host says so again every minute, and the root forgets it after this (docs/runs.md).
 function guestOf(device) {
   const guest = said(device.id)?.guest, age = guest ? guest.seen + Date.now() - roster.at : 0;
   return guest && age < guestMs ? { ...guest, age } : null;
@@ -714,7 +714,7 @@ function listRow(device) {
   if (isNew(device)) pick.children[1].append(element('em', t('new')));
   if (set) {
     if (device.id) { pick.draggable = true; pick.ondragstart = e => e.dataTransfer.setData('text/plain', device.id); }
-    // One row per device, for what is to be set of it (docs/organizer-menu.md#where-things-stand).
+    // One row per device, for what is to be set of it (docs/admin-internals.md).
     const its = linkableDevice(device), name = nameOf(device);
     line.className = 'set'; row.append(line);
     if (!its) { line.append(pick, ...unsentOf(device.id).map(([key, one]) => again(one.again, key, '', one.change.nickname ?? t('itsPlace'))), element('span', device.kind === 'planned' && !device.class ? '' : className(device.class))); return row; }
@@ -731,7 +731,7 @@ function listRow(device) {
   return row;
 }
 
-/// Linking classes by hand (docs/organizer-menu.md#linking-classes): the devices ticked, whether only those without a class show, and when a
+/// Linking classes by hand (docs/admin-internals.md): the devices ticked, whether only those without a class show, and when a
 /// drop-down was last opened.
 const ticked = new Set();
 let unlinked = false, picking = 0;
@@ -877,7 +877,7 @@ function named(device, values) {
 }
 
 /// The boxes open over the map: a floating title bar, and whatever `fill` puts under it. Nothing in a box knows of devices, so that
-/// a device's own render can fill one later (docs/organizer-menu.md#boxes). `pinned` ones stay until closed; a box opened by
+/// a device's own render can fill one later (docs/admin-internals.md). `pinned` ones stay until closed; a box opened by
 /// hovering goes when the pointer does. On a phone they stand side by side along the bottom (style.css).
 const boxes = new Map();
 function openBox(key, pinned) {
@@ -973,7 +973,7 @@ function fillBox(key, box) {
 
 const unsentPlace = id => unsent.get('place ' + id)?.change.map;
 /// The devices placed on the map shown: what the setup on the root says, and where this page could not yet tell it, which is marked; or where
-/// they are in a simulated game (docs/live-view.md#a-simulated-game).
+/// they are in a simulated game (docs/admin-internals.md).
 function placements() {
   if (simulated) return simulated.placements();
   const name = currentMap()?.name;
@@ -1347,7 +1347,7 @@ async function uploadImage() {
 
 /// What the pages say, per language, under the same keys in each: English, and Czech. What is in {braces} is filled in. Where a number
 /// decides the form, there is one per form (Intl.PluralRules). The names of games, classes and values are the games' own. The glossary
-/// is in docs/organizer-menu.md#languages.
+/// is in docs/admin-internals.md.
 export const texts = { en: {
   title: 'Tet · Organizer', loading: 'Loading…', close: 'Close', cancel: 'Cancel', details: 'Details', parameters: 'Parameters', more: 'More', copy: 'Copy', export: 'Export',
   inOther: 'Česky', otherCode: 'CZ', themeAuto: 'Colours: as the device', themeLight: 'Colours: light', themeDark: 'Colours: dark',

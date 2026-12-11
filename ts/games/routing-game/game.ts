@@ -2,24 +2,24 @@ import { all, definePackage, defineGameParams, deviceClass, event, global, guard
   neighborhood, setup, transaction } from "../authoring.js";
 
 /*
- * The routing game ("Build a Rocket") from the outdoor game, rules only (docs/routing-game-rules.md): routers
+ * The routing game ("Build a Rocket") from the outdoor game: routers
  * run one process that turns input cargo into output cargo over time, and RFID cards (trucks) carry one colour of cargo
  * between linked routers. A router is a source (an output only), a factory (up to two inputs and an output) or the
  * sink, the goal (up to three inputs, no output), each its own class.
  * The round is won when the sink completes its process once, and
- * every router shows it. See docs/routing-game.md for the mapping and the gaps.
+ * every router shows it. See ts/games/routing-game/README.md for the mapping and the gaps.
  *
- * A truck is a guest (docs/guests.md): a card whose cargo's colour is the colour of the setup row that matched it,
+ * A truck is a guest (docs/cards.md): a card whose cargo's colour is the colour of the setup row that matched it,
  * a colour row matching the colour written on the card's persistent page;
  * a card matched by a UID or marking-only row has none, and its setup fails. Every card
  * plays the one `truck` class for now; white cards are left out.
  * One class per colour waits for class templates
- * (docs/routing-game.md#trucks). Its load, crash and visit log live on the card. The card decides what a
+ * (ts/games/routing-game/README.md). Its load, crash and visit log live on the card. The card decides what a
  * visit does: its `enter` at a router runs the whole visit, and the cargo it moves is one transaction with the router,
  * resolved whole within the visit.
  */
 
-// A router's letter is its persistent name (docs/device-linking.md), which its setup row matches.
+// A router's letter is its persistent name (docs/runs.md), which its setup row matches.
 const letters = { values: { A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6, H: 7, I: 8, J: 9, K: 10, L: 11, M: 12, N: 13, O: 14, P: 15, Q: 16, R: 17, S: 18, T: 19, U: 20, V: 21, W: 22, X: 23, Y: 24, Z: 25 } };
 // A router's colours, and a card's. An input a router does not have is none.
 const colours = { values: { gray: 1, blue: 2, purple: 3, pink: 4, red: 5, orange: 6, yellow: 7, green: 8, brown: 9 } };
@@ -84,7 +84,7 @@ export const sink = deviceClass({
 
 // The process starts when it is not running and storage holds its inputs (`handle_tick`), consuming them; a source has
 // none, so only `busy` guards it. It finishes `duration` after the game time its start recorded: `start` schedules
-// `finish`, which the router then makes itself, and whose guard replay checks (docs/game-time.md#scheduled-events).
+// `finish`, which the router then makes itself, and whose guard replay checks (docs/rules.md).
 const sourceDone = source.timer("finish");
 source.on("start", [source.state.busy.set(1), sourceDone.start(source.params.duration)])
   .precondition(source.state.busy.atMost(0));

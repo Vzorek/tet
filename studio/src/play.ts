@@ -1,4 +1,4 @@
-// Shows a simulated game over the editor: the admin's page with simulated players (docs/simulator.md).
+// Shows a simulated game over the editor: the admin's page with simulated players (docs/tutorial.md).
 import type { buttonsOf } from "../simulator/game.js";
 
 export interface PlayedGame {

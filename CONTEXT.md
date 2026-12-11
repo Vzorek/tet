@@ -155,7 +155,7 @@ _Avoid_: class (alone), role
 **Callback**:
 A JS function a _game definition_ gives as an event's action or guard, in place of the DSL's
 predicates and actions. Every device runs it alike, and the build does not verify it
-([callback handlers](docs/callback-handlers.md)).
+([screens](docs/screens.md)).
 _Avoid_: handler (alone), which also names the generated logic's one entry point
 
 **Device state**:
@@ -167,10 +167,20 @@ devices is a _transaction_.
 _Avoid_: in-game state, shared state, shared field
 
 **Environmental state**:
-State of a _game_ that is no single _device_'s own: values several devices contribute
-to or read. The only state with many contributors: each writes its own component, and
-the components merge monotonically, so they never conflict.
+State of a _game_ with a _partial root_ that is no single _device_'s own: values several
+devices contribute to. Each writes its own component, and the components merge
+monotonically, so they never conflict.
 _Avoid_: shared state
+
+**Shared value**:
+A value of a _game_ with a _full root_ that every _device_ can change and all read. Its
+type says how changes combine: added up, the latest, or both. The _root_ orders the
+changes by when they happened ([shared values](docs/state.md#shared-values)).
+_Avoid_: shared state, global variable
+
+**Conflict**:
+An event whose tests of _shared values_ turn out not to have held, once the _root_ knows
+everything that happened before. Its merge takes its place, or the _organizer_ decides.
 
 **Setup**:
 A _game_, its game-wide values and its rows. A row matches _devices_ by MAC or
@@ -202,8 +212,7 @@ _Avoid_: notification, notice
 **Root**:
 The one _device_ of a _run_ that referees it: it controls the run and keeps what the
 _game_ must agree on. It implements an implicit root _device class_. _Partial root_ and
-_full root_ are its two kinds. Both have the same _device state_ and _environmental
-state_; they differ only in what the root adds.
+_full root_ are its two kinds.
 
 **Partial root**:
 A _root_ that answers _devices_' requests; devices act alone and send it requests. It
@@ -218,7 +227,7 @@ A _root_ that archives and orders every _device_'s history, keeps an _actual vie
 each device's state and publishes their global fields from it. Each device is the only
 writer of its own state. It also checks the _game invariants_ and sends the
 _organizer_'s _corrections_. A game with a full root has no requests
-([commitment engine](docs/commitment-engine.md)).
+([full root](docs/full-root.md)).
 Say "a game with a full root".
 _Avoid_: full game
 
@@ -228,14 +237,9 @@ device's records in its order. It is what the root publishes.
 
 **Correction**:
 The _organizer_'s change to one _device_'s state, sent by a _full root_: the only way
-anything but the device's own events changes its state. The organizer picks its kind: a
-compare-and-set keyed on the device's journal position (the default, so a field the device
-wrote since is skipped), a delta, a force set, or a corrective action the _designer_
-declared for the _device class_, which sees the relationships between its fields. The
-organizer's runtime policy (`auto`, `atPause`, `manual`) decides when the root releases
-it. Being built ([commitment engine](docs/commitment-engine.md)); today it is a pause
-correction, sent and applied only while the _run_ is paused.
-_Avoid_: reconciliation (for this), pause correction
+anything but the device's own events changes its state. It is sent and applied only while
+the _run_ is paused ([full root](docs/full-root.md#corrections)).
+_Avoid_: reconciliation (for this)
 
 **Game invariant**:
 A named condition on _device state_ the _designer_ declares, checked by the _root_; a
@@ -248,7 +252,7 @@ An event of one _device_ that reads or changes state shared with its _neighborho
 such as a _station device_ scoring when a carrier is near, or a truck visiting a box.
 
 **Owner**:
-Ambiguous: in the docs both the project's owner and a _device_'s numeric identity in
+A _device_'s numeric identity in
 a _run_. Say **owner id** for a full root's run-local history number (the root 1, a
 resident its position among the run's members plus two), and **device id** for a _device_'s 6-byte id (a
 resident's MAC), which frames, records and the root's tables carry.

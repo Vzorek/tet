@@ -7,7 +7,7 @@ import type { DistanceThreshold, GameModel, NeighborhoodDeclaration } from "./ga
 /** Warning: a pair's leave time is under three of its neighbor class's advertisement periods, or names no interaction. */
 export const neighborhoodTimingCode = 1014;
 
-/** What the package records for one class, by class index; see docs/neighborhood-interactions.md. */
+/** What the package records for one class, by class index; see docs/rules.md. */
 export interface ClassNeighborhood {
   /** Set when another class hears this one: its advertisement period, and the values it advertises. */
   advertise?: { periodMs: number; values: AdvertisedValue[] };
@@ -71,7 +71,7 @@ export function neighborhoodPlan(games: readonly GameModel[], partial: (game: Ga
   const declared: NeighborhoodDeclaration = games[0]?.package?.neighborhood
     ?? { advertiseEvery: defaultAdvertiseEvery, leaveAfter: defaultLeaveAfter, pairs: [], distance: [] };
   const names = games.map(game => game.classInfo?.name ?? "game");
-  // A guest has no radio: its visit, not the air, makes it and its host neighbors (guests.md).
+  // A guest has no radio: its visit, not the air, makes it and its host neighbors (docs/cards.md).
   const heard = games.map(game => new Set(game.guest ? [] : [...heardClasses(game)].filter(index => !games[index]?.guest)));
   const pair = (listener: number, neighbor: number) =>
     declared.pairs.find(item => item.listener === names[listener] && item.neighbor === names[neighbor]);

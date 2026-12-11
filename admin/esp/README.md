@@ -2,7 +2,7 @@
 
 Standalone shared-C++ host with SD journaling, a private authenticated Wi-Fi AP
 and USB host connection to a separate Espressif TET root. Read the
-[hosting contract](../docs/platform-hosting.md#esp32-s3--sd) before provisioning.
+[hosting contract](../../docs/admin-internals.md) before provisioning.
 
 Requirements: ESP-IDF 6.1, an ESP32-S3 with PSRAM (defaults: 8 MiB octal), sufficient
 flash (defaults: 8 MiB), a preformatted FAT SD card and a powered USB OTG host port.

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { buildGame } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
-// The example of docs/partial-root-games.md (step 9; test/flag_race_schwi_tests.cpp plays it): a partial-root package of
+// The example of docs/rules.md (step 9; test/flag_race_schwi_tests.cpp plays it): a partial-root package of
 // execution ABI 2 whose referee is the root class, with `generic` device adapters for host tests and `semaphore`
 // device adapters for the bench.
 const project = fileURLToPath(new URL("../../games/flag-race/tsconfig.json", import.meta.url));

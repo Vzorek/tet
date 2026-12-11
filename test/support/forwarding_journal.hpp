@@ -15,7 +15,7 @@ namespace bricks::tet::test {
  * @brief A `chronicler::Journal` that is not `Chronicler`: it forwards the concept's API, and only that, to one.
  *
  * Code that reaches past the concept fails to compile against it; tests that run on it show the device journal and
- * the partial-root runtime need nothing else. See chronicler/docs/journal.md.
+ * the partial-root runtime need nothing else. See the journal of Chronicler, in bricks.
  */
 class ForwardingJournal {
   public:

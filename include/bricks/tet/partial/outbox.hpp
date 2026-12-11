@@ -19,10 +19,10 @@ namespace bricks::tet::partial {
  * @brief In a game with a partial root, a device's requests to the root that are not acknowledged yet, at most 64: the
  * events of its `Uplink`.
  *
- * The uplink sends them (docs/radio.md#uplink); a request is one event, its u8 type and data at their widths.
+ * The uplink sends them (docs/radio.md); a request is one event, its u8 type and data at their widths.
  * Sequences count from 1 per run, to `max_request_sequence`. The durable outbox is the device journal's unsynced `R` records: a request that
  * carries its record's handle has it marked synced when acknowledged, and after a restart the outbox is given those
- * records again. See docs/partial-root-games.md#requests.
+ * records again. See docs/rules.md.
  */
 template <chronicler::Journal Log> class BasicOutbox final : public Airtime::Source, private Uplink::Events {
   public:

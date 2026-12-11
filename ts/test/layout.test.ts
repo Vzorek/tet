@@ -12,7 +12,7 @@ import type { GameModel } from "../analysis/game-model.js";
 import { formatDiagnostic } from "../analysis/project.js";
 import { partialGameSource, runtimeGameSource } from "../analysis/runtime-game.js";
 
-// docs/state-layout.md: widths from ranges, device id fields, offsets and the 256 B budget.
+// docs/storage.md: widths from ranges, device id fields, offsets and the 256 B budget.
 
 const here = dirname(fileURLToPath(import.meta.url));
 const authoring = join(here, "../../games/authoring.d.ts");

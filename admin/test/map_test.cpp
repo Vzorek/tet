@@ -1,5 +1,5 @@
-// Playing-field maps and names tables in the workspace (docs/live-view.md#where-the-map-is-kept,
-// docs/live-view.md#where-the-names-come-from): maps are objects of their own, each with a background image,
+// Playing-field maps and names tables in the workspace (docs/admin-internals.md,
+// docs/admin-internals.md): maps are objects of their own, each with a background image,
 // created, listed, read back, renamed, deleted and refused out of bounds; a build's names table is kept per game,
 // replaced by a newer one for the same game, and refused when malformed; a BADMIN07 workspace loads without the placements its
 // maps had, which are in the setups on the root now; a BADMIN05 or BADMIN06 workspace loads with

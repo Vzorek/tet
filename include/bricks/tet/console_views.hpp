@@ -36,8 +36,8 @@ struct Reply {
 };
 
 /**
- * Read-only bounded console queries of a full root's views, for the organizer's live view (docs/console-library.md,
- * admin/docs/live-view.md). `run` is the root's partial run (`Node::partial()`), null when none is loaded; `root` is
+ * Read-only bounded console queries of a full root's views, for the organizer's live view (docs/console.md,
+ * docs/admin-internals.md). `run` is the root's partial run (`Node::partial()`), null when none is loaded; `root` is
  * the root's own id. Answers nothing for a command that is not one of them; throws for a malformed one or when no
  * full root's views are loaded: no run, a partial root, or a full root under `remoteReconciliation: "always"`, which
  * runs as a `FullRun` and keeps no views. All numbers are hexadecimal. A reply is at most about 3 KiB: the longest is

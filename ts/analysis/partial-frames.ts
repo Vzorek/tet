@@ -6,8 +6,8 @@ import { deviceLimits } from "./device-limits.js";
 /**
  * The one-frame size check: an event, request, reaction or beacon must fit one radio frame, without
  * fragmentation. Sizes are worst cases computed from declared ranges: records, requests and timeline
- * events, offers' data and beacons carry each value at its width (docs/state-layout.md#values-in-records-payloads-and-frames),
- * frames' headers are varints at their worst case (run 5 bytes, sequences 5). See docs/partial-root-games.md#one-frame-size-check, whose table these
+ * events, offers' data and beacons carry each value at its width (docs/storage.md),
+ * frames' headers are varints at their worst case (run 5 bytes, sequences 5). See docs/errors.md, whose table these
  * constants are; `partial-authoring.test.ts` checks the datagram and the fixed bytes against C++ (`partial/frames.hpp`).
  */
 export const partialFrames = {
@@ -47,7 +47,7 @@ export const partialFrames = {
   gameTimeBytes: 4,
   /**
    * One event of a `0xc1` uplink frame: the datagram less the frame's 18 header bytes and a two-byte length
-   * (`UplinkFrame::max_event_bytes`). Under a full root every journal record travels as one (neighborhood-interactions.md).
+   * (`UplinkFrame::max_event_bytes`). Under a full root every journal record travels as one (docs/rules.md).
    */
   uplinkEventBytes: 1427,
 } as const;
@@ -69,13 +69,13 @@ function capturedBytes(captures: readonly Capture[]): number {
 
 /**
  * The run's timeline lives in the run-control register, one datagram, so its game events share a byte budget with the
- * organizer's pauses (docs/distribution.md#the-timeline). These constants are `Timeline`'s in
+ * organizer's pauses (docs/runs.md). These constants are `Timeline`'s in
  * include/bricks/tet/run_control.hpp; `timeline.test.ts` checks them against it.
  */
 export const timelineBudget = {
   /**
    * Entry bytes: the datagram less the register's header, four u64 identities, the member and entry counts and the
-   * packet's clock. The members themselves travel in their own packet (docs/distribution.md#joining).
+   * packet's clock. The members themselves travel in their own packet (docs/runs.md).
    */
   capacity: partialFrames.datagramBytes - (1 + 4 * 8 + 2 + 2 + 8),
   /** The first start at its widest: the type and an absolute time of up to 2^60. */
@@ -182,7 +182,7 @@ export function frameProblems(games: readonly GameModel[], kind: "partial" | "fu
         capturedBytes(request.captures), "its data");
     }
     const code = game.classInfo?.code;
-    // The beacon is the advertised values' bytes at their widths, one block (state-layout.md#frames-and-cards).
+    // The beacon is the advertised values' bytes at their widths, one block (docs/radio.md).
     const beacon = [...game.fields, ...game.targets]
       .filter(field => field.scope === "neighborhood" && field.section === "state" && field.ownerClass === code &&
         ("kind" in field || field.advertised !== false))

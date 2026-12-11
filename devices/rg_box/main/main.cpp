@@ -1,7 +1,7 @@
 // RG box ESP32 display/touch firmware, based on the semaphore console.
 // One image for every board: a device plays the class its setup row gives, else the one it declares (`class`, kept in
 // NVS), once it joins. Inputs, outputs and root commands remain available over UART0. BoxHardware connects the native
-// display and touch to the same runtime hardware boundary (docs/rg-box.md).
+// display and touch to the same runtime hardware boundary (docs/devices.md).
 #include "bricks/disnet/esp_now.hpp"
 #include "bricks/disnet/flood.hpp"
 #include "bricks/tet/console_library.hpp"
@@ -165,7 +165,7 @@ const esp_partition_t* find_partition(const char* label) {
 }
 
 /// A root journals the archive of every device's records in `tet_root_journal` where the partition table has one
-/// (docs/neighborhood-interactions.md#storage-and-cost-on-the-root), else in
+/// (docs/full-root.md), else in
 /// the device's `tet_journal`. External flash or an SD card to hold it is not built.
 bricks::tet::NodeStorage storage(bool is_root) {
     const auto* root_journal =

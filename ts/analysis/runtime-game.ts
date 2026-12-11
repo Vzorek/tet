@@ -5,7 +5,7 @@ import { callbackEffects, statePartNames, sharedKinds, containerActions, operati
  * Executable game code, not an action table. Numeric IDs match the wire ABI. In a full package with a root class, a
  * device class's reactions are events of its history after its own: their first recorded word is the timeline event number,
  * the timeline event's data follow, and their guard sits inside the action, so a timeline event is applied once whatever the
- * guard (docs/partial-root-games.md#timeline-events-in-games-with-a-full-root). A game with a full root sends no requests.
+ * guard (docs/full-root.md). A game with a full root sends no requests.
  */
 export function runtimeGameSource(game: GameModel): string {
   const reactions = game.reactions ?? [];
@@ -37,7 +37,7 @@ export function runtimeGameSource(game: GameModel): string {
       lines.push(`  api.captureDefinition(${index + 1}, ${capture.code}, ${capture.min}, ${capture.max}, ${capture.count}, ${Number(capture.payloadWord !== undefined)});`);
     }
     // The device's reads after the inputs, as under a partial root: neighbors, their values and when they were heard,
-    // physical values and global values (neighborhood-interactions.md#both-kinds-of-root).
+    // physical values and global values (docs/full-root.md).
     observe(index + 1, operation.captures ?? []);
     if (operation.timed) lines.push(`  api.recordTime(${index + 1});`);
     if (operation.due !== undefined) lines.push(`  api.schedule(${index + 1}, ${operation.due - 1});`);
@@ -129,7 +129,7 @@ function bayouGuard(predicate: Predicate, game: GameModel): string {
 
 /**
  * Containers after the scalar fields: capacity, element bits, range, an array's fill and offset, then the kind (0 ring,
- * 1 stack, 2 array; docs/state-layout.md#containers).
+ * 1 stack, 2 array; docs/state.md).
  */
 function containerFields(game: GameModel, layout: Layout, lines: string[]): void {
   for (const [index, { capacity, bits, min, max, fill, kind }] of (game.containers ?? []).entries()) {
@@ -150,12 +150,12 @@ const lvarKinds = { flag: 0, max: 1, counter: 2, keyed: 3 } as const;
 /**
  * Which monotonic fields (targets, by index) this class keeps its own component words for: those it contributes to,
  * and its local Flag and GCounter fields, which have one writer and are their own only component. Each takes one
- * state word after the scalar fields, a KeyedCounter one per slot (docs/partial-root-games.md#the-state-carrier).
+ * state word after the scalar fields, a KeyedCounter one per slot (docs/radio.md).
  */
 export function ownComponents(game: GameModel): number[] {
   const contributed = new Set([...ruleActions(game).filter(item => item.kind === "contribute").map(item => item.code),
     ...game.operations.flatMap(operation => operation.contribution ? [operation.contribution.code] : [])]);
-  // A JS callback's api may contribute to any of them (docs/callback-handlers.md), so its class holds every component.
+  // A JS callback's api may contribute to any of them (docs/screens.md), so its class holds every component.
   const callbacks = ruleActions(game).some(item => item.kind === "callback" && game.callbacks![item.code - 1].api);
   return game.targets.flatMap((target, index) =>
     callbacks || contributed.has(index + 1) || target.scope !== "environment" ? [index] : []);
@@ -192,7 +192,7 @@ export function targetSlots(target: Target): number {
  * Executable logic of a partial-root runtime class (package ABI 2): its events, and as further handler entries the root
  * class's request rules or a device class's reactions. Besides the Bayou exports it calls `contribute`, `lvar`,
  * `request` and `pushTimelineEvent` from rules, and registers `rule`, `on`, `observe` and `message`; see
- * docs/bayou-runtime.md#partial-root-runtime-exports. `requests` are the package's request types, which the root class
+ * docs/architecture.md. `requests` are the package's request types, which the root class
  * declares and any class may send.
  *
  * `fullRoot`: the class is of a game with a full root, where its callbacks contribute to no LVar from the root class
@@ -452,7 +452,7 @@ function operand(item: Operand): string {
 }
 
 /**
- * The JS callbacks (docs/callback-handlers.md), each called with the parts of the class's state and of the
+ * The JS callbacks (docs/screens.md), each called with the parts of the class's state and of the
  * event it names.
  */
 function callbackCall(game: GameModel, code: number, mode = 0): string {
@@ -562,8 +562,8 @@ const scopeCodes = { local: 1, neighborhood: 2, global: 3, environment: 4 } as c
 // Bundle initializers carry the stable setup key. Environment fields are external
 // in every class, the singleton included: the root resolves them once per session.
 // The last word is the declared scope, which tells a device what to publish
-// (docs/publications.md); a field without one is local.
-// Last, the value's width and offset in the class's state (docs/state-layout.md); a monotonic field kept outside
+// (docs/full-root.md); a field without one is local.
+// Last, the value's width and offset in the class's state (docs/storage.md); a monotonic field kept outside
 // the state (a full root's ledger, another class's component) has width 0.
 function definition(game: GameModel, field: Field | Target, index: number, place: readonly [number, number]): number[] {
   const init = field.initializer ?? { kind: "literal", value: "value" in field ? field.value : 0 };
@@ -585,7 +585,7 @@ function definition(game: GameModel, field: Field | Target, index: number, place
 /**
  * An onEnter or onLeave event's place among its class's encounter events, from 0: in declaration order, and an
  * encounter's arms in their order. A neighbor's arrival tries its binding's arms in this order, and a guest's visit
- * its host's (docs/guests.md#a-visit), while codes follow the build's internal keys.
+ * its host's (docs/cards.md), while codes follow the build's internal keys.
  */
 function sourceRank(game: GameModel, operation: Operation): number {
   const position = (item: Operation) =>

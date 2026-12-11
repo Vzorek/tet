@@ -1,4 +1,4 @@
-// Plays Studio's GhostBuster example (docs/simulator-example.md) without its page:
+// Plays Studio's GhostBuster example (docs/tutorial.md) without its page:
 // node example_tests.mjs <tet_simulator.js> <folder of the built game>
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";

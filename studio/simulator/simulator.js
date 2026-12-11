@@ -1,5 +1,5 @@
 // Runs the admin's own page (admin/web) against a simulated game: answers what the page asks of the service, moves the
-// dots to where the players are, and adds speed, step and a device's screen and buttons. See docs/simulator.md.
+// dots to where the players are, and adds speed, step and a device's screen and buttons. See docs/tutorial.md.
 import { IsolatedWorker } from "./isolated.js";
 
 const $ = id => document.getElementById(id);
@@ -113,7 +113,7 @@ window.fetch = async (url, init) => {
 localStorage.setItem("bricks-nicknames", JSON.stringify({ run: view.run, names: view.devices.map(d => [d.id, d.name]) }));
 const deviceOf = id => view.devices.find(device => device.id === id);
 
-/// What admin/web looks for (docs/live-view.md#a-simulated-game).
+/// What admin/web looks for (docs/admin-internals.md).
 window.tetSimulator = {
   refreshMs: 1000,
   placements: () => view.devices.filter(d => d.on).map(d => ({ device: d.id, x: d.x * 10000, y: d.y * 10000, kind: d.mobile ? "mobile" : "static" })),

@@ -16,7 +16,7 @@
 namespace bricks::tet {
 
 /**
- * @brief A hard error: it stops the game on this device until a new run. See docs/runtime.md#hardware.
+ * @brief A hard error: it stops the game on this device until a new run. See docs/porting.md.
  */
 enum class Error : std::uint8_t {
     StorageFull, ///< The device journal refused a record.
@@ -86,7 +86,7 @@ constexpr std::string_view name(GuestType) {
  * @brief A guest on this device's reader, as its renderer learns of it: plain arguments after `paused`, `now` and the
  * reason.
  *
- * Presentation only; game rules never see it. See docs/guests.md#rendering-a-visit.
+ * Presentation only; game rules never see it. See docs/screens.md.
  */
 struct Guest {
     GuestType type = GuestType::Card;
@@ -98,7 +98,7 @@ struct Guest {
 
 /**
  * @brief Why the renderer runs: what it reads changed, its period passed, or a visit to this host finished and the
- * guest may leave. See docs/runtime.md#presentation.
+ * guest may leave. See docs/screens.md.
  */
 enum class RenderReason : std::uint8_t { Changed, Periodic, GuestDone };
 
@@ -119,7 +119,7 @@ constexpr std::string_view name(RenderReason reason) {
  * @brief The hardware's physical side as a run reads it: its readings by name, and a version its `update()` raises.
  *
  * The device adapter's poll function reads the readings; the runtime polls again only when the version has changed
- * since its last poll. See docs/neighborhood-interactions.md#physical-state-polled-signalled-by-update.
+ * since its last poll. See docs/rules.md.
  */
 class Sensors {
   public:
@@ -148,7 +148,7 @@ struct named_event : std::bool_constant<events::NamedEvent<Event>> {};
  * `error` takes the hard error instead while one lasts. `guest` says which kind of guest is on the device's reader, if
  * any; hardware without a reader always says none. `reading(name)` is a current physical reading, for the device
  * adapter's poll function, and `physical_version()` counts the hardware's `update()` calls, each saying that a reading may
- * have changed. See docs/runtime.md#hardware.
+ * have changed. See docs/porting.md.
  */
 template <class H>
 concept Hardware = requires(H& hardware, const H& reader, typename H::State state, Error error, std::string_view name) {

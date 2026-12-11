@@ -1,5 +1,5 @@
 // One simulated game: the Wasm engine, the simulated players' movement, and what the admin's page asks of a service and
-// its root. It runs in a worker (worker.js) and in Node's tests. See docs/simulator.md.
+// its root. It runs in a worker (worker.js) and in Node's tests. See docs/tutorial.md.
 
 const stepMs = 100;
 
@@ -42,7 +42,7 @@ function keys(text, start) {
   return out;
 }
 
-/** Each class's values by name, from a names table (docs/game-build.md#names-table). */
+/** Each class's values by name, from a names table (docs/compiler.md). */
 export function valuesOf(names) {
   const classes = new Map(), out = new Map();
 

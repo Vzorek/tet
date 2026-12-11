@@ -1,4 +1,4 @@
-// Tests what docs/simulator.md tells of, on the built Studio: plays the example without a page, then in a browser.
+// Tests what docs/tutorial.md tells of, on the built Studio: plays the example without a page, then in a browser.
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";

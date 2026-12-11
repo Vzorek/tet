@@ -1,0 +1,63 @@
+# Full root
+
+What the root does in a game with a full root: it collects what every device did, orders it, and tells the organizer what does not fit. For what this means in a game, see [State](state.md).
+
+Most of it is in `include/bricks/tet/partial/` (`RootPlay`, `RootViews`) and `shared/` (`Order`, `Held`, `Gossip`).
+
+## Copies of devices
+
+Each device sends the root the records of its [journal](storage.md#the-journal) that say what it did. The root writes each to its own journal (`D`), acknowledges it, and replays it on its copy of that device (`partial/device_view.hpp`). The copy is what the admin page shows, and from it the root publishes the device's `global` values.
+
+The root does not judge an event. A device's own state has one writer, the device, so there is nothing to put right.
+
+A record that does not replay marks the device *broken*: the root stores what it sends but follows it no more. The admin page says it lost track of it.
+
+## Shared values
+
+Many devices change a [shared value](state.md#shared-values), and all see one result:
+
+1. A device's event makes a *write*: which value, how it changes, when. The device counts it on top of what it knows and shows it.
+2. The write is flooded. Others count it too.
+3. The root puts it in its place, by when it happened, and works out the values (`shared/order.hpp`). It keeps the whole run, and the values at each minute, so that a write that comes hours late goes in its right place.
+4. The root's *answer* gives the values, and how many writes of each device are in them.
+5. Each device takes the answer, and counts on top only the writes it does not contain.
+
+A device that misses answers shows the last one and the writes it has heard of. The next answer or a neighbor sets it right.
+
+NOTE: order is as good as the devices' clocks: within a second or so.
+
+## Conflicts
+
+An event may have tests of shared values, and its `merge`. When a late write changes what they were, the root tests each event again, at its place in the order.
+
+If one no longer holds, that is a [conflict](state.md#conflicts). Depending on the `application`, the root puts the merge in its place, or asks. A merge changes shared values only; the device's own state stays as it was.
+
+The admin page shows them; so does `conflicts` on the [console](console.md). What the organizer decides is a record too, so a root that loses its power keeps it.
+
+## Invariants
+
+At most once a second the root checks the game's [invariants](rules.md#invariants) on its copies. One that fails twice in a row is a warning. It stops nothing.
+
+## Corrections
+
+While the game is paused, after its first start, `correct` on the console sets values of a device. The root floods the correction each second until the device's record of it (`X`) comes back. What has not arrived when the game goes on is dropped.
+
+This is the only way to change a device's own state but by the game's rules.
+
+## Publishing
+
+`global` values go from the root from neighbor to neighbor, and again to those who missed them (`radio/publication_traffic.hpp`). A device sees the latest it heard.
+
+## Always
+
+A game with `remoteReconciliation: "always"` works otherwise; it is run by `FullRun` and the code in `bayou/`.
+
+Each device has a history of its events, apart from the others'. The root gets all, decides the order in each, and runs each event again. If its condition no longer holds, its `merge` runs in its place, and the device takes back what it had shown.
+
+There are no shared values, transactions, invariants, views on the admin page, or corrections.
+
+## See
+
+- [State](state.md): scopes, conditions and merges in a game.
+- [Radio](radio.md#with-a-full-root): the messages.
+- [Storage](storage.md): the records.

@@ -1,4 +1,4 @@
-// Game with a partial root frames, LVar table, neighborhood and the state carrier (docs/partial-root-games.md, step
+// Game with a partial root frames, LVar table, neighborhood and the state carrier (docs/architecture.md, step
 // 6).
 
 #include "bricks/tet/airtime.hpp"
@@ -722,7 +722,7 @@ struct Session final : tet::Airtime::Source {
 
 /**
  * 20 devices with pending pause corrections: the root packs them into one frame a second at most, below the session
- * traffic, which still goes out (docs/neighborhood-interactions.md#pause-corrections).
+ * traffic, which still goes out (docs/full-root.md).
  */
 void correction_frames() {
     partial::Corrections corrections;

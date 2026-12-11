@@ -1,8 +1,7 @@
 # Bricks Game Studio
 
 VS Code Explorer and Monaco TypeScript game editor with verified TET builds and an embedded Schwi
-simulator running the real C++ runtime. See the [feature contract](docs/development-environment.md)
-for storage, replay, hosting and verification boundaries.
+simulator running the real C++ runtime. See [the compiler](../docs/compiler.md).
 
 Requires Node.js 24+, npm, CMake and an activated Emscripten SDK. Build dependencies
 are downloaded during installation; the built application uses local assets.
@@ -17,7 +16,7 @@ npm --prefix studio run dev
 ```
 
 Open the development server's localhost URL. Press **▶ Run**: the example plays, with
-[simulated players](../docs/simulator-example.md).
+[simulated players](../docs/tutorial.md).
 Use Projects to create, duplicate or archive games. Expand Scenario editor to
 edit devices, setup values and timed actions on the authoring map. Build problems
 open their source locations. Expand Deploy & monitor devices to connect a host
@@ -27,7 +26,7 @@ bytes installable through the organizer's existing package workflow.
 
 For shared hosting, copy `studio/dist/` to `studio/` within the admin web directory
 and visit `/studio/`. The admin service serves exactly the files listed in the
-build's `dist/hosted-files.txt` ([admin hosting](../admin/docs/platform-hosting.md#optional-game-development-page)).
+build's `dist/hosted-files.txt` ([admin hosting](../docs/admin-internals.md)).
 Remote browser compilation requires HTTPS with
 `Cross-Origin-Opener-Policy: same-origin` and
 `Cross-Origin-Embedder-Policy: require-corp`; ordinary remote HTTP is insufficient.

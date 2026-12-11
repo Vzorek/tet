@@ -21,8 +21,8 @@ namespace bricks::tet::partial {
  *
  * Every game value is written at its declared width, little endian, with no length and no word count: the class
  * gives the size from the record's kind and its event code or type (`Game::record_bytes`), as
- * docs/state-layout.md#records describes. Protocol integers have fixed widths too, each the narrowest its range
- * allows (docs/state-layout.md#protocol-integers): event sequences, times and counters
+ * docs/storage.md describes. Protocol integers have fixed widths too, each the narrowest its range
+ * allows (docs/storage.md): event sequences, times and counters
  * u32, timeline numbers, a `C`'s period count and request sequences u16. An `E` holds the u32 session clock when it was
  * made, then an event's code, in a game with shared values the u16 number of the write it made (0 for none), and its
  * recorded values (a `C` the session clock at its first period), an `L` a
@@ -36,15 +36,15 @@ namespace bricks::tet::partial {
  * nothing, is never synced or sent, and a boot ends the part given up if no ending follows it.
  * A `V`, journaled by a host under a full root, holds a guest's event that a visit committed on its card: the
  * card's 6-byte id, the guest class's index, the card's event number and the card's state after it (the guest class's
- * state bytes) to the record's end; it changes nothing on the host (docs/guests.md#the-hosts-record). A `W`,
+ * state bytes) to the record's end; it changes nothing on the host (docs/storage.md). A `W`,
  * right after the `E` that made it, holds the device's `shared::Write`; it is never synced, and gossip sends it, not the uplink
- * (docs/shared-state.md). An `A` holds the last answer, as its frame does (`shared::AnswerFrame`, of run 0);
+ * (docs/full-root.md). An `A` holds the last answer, as its frame does (`shared::AnswerFrame`, of run 0);
  * only the newest is kept. A `P` holds
  * the device's own play (counters, the number of the newest correction applied and the time of its newest
  * write, then state bytes: the apparent state,
  * with no transaction tables, which are RAM only, and no LVar table). See
- * docs/partial-root-games.md#local-state-and-journal, docs/neighborhood-interactions.md#tick-merging and
- * #the-transaction-protocol.
+ * docs/storage.md and
+ * docs/architecture.md.
  */
 struct LocalRecords {
     static constexpr std::uint8_t event_kind = 'E';

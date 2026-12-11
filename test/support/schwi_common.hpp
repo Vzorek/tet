@@ -30,7 +30,7 @@ inline void require(bool condition, const char* message, std::source_location wh
  * Microseconds a frame of `bytes` tet bytes takes on air as the firmware sends it: ESP-NOW v2 over 802.11b at 1 Mbps
  * with a long preamble (192 µs), a 24-byte MAC header, a 4-byte FCS, ESP-NOW's 8 action bytes (category, OUI, random)
  * and 7 bytes per vendor element of up to 250 bytes, around disnet's 16-byte `EspNow` and 7-byte `Flood` headers. The
- * same model as Schwi's ns-3 radio (schwi/docs/esp-now-wifi-model.md); for measurements, not for scheduling.
+ * same model as Schwi's ns-3 radio; for measurements, not for scheduling.
  */
 inline double air_us(std::size_t bytes) {
     const auto body = bytes + 16 + 7;

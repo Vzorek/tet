@@ -8,7 +8,7 @@ import threading
 import time
 
 def parse_setup(data):
-    """The name, the revision and the devices of an encoded setup (docs/distribution.md), and where its devices begin."""
+    """The name, the revision and the devices of an encoded setup (docs/runs.md), and where its devices begin."""
     at = 1
     def get(n):
         nonlocal at

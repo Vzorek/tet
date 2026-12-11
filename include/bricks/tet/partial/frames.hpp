@@ -11,7 +11,7 @@
 #include <vector>
 
 /**
- * The radio frames of games with a partial root (docs/partial-root-games.md): `0xc0` state, `0xc5` transaction
+ * The radio frames of games with a partial root (docs/architecture.md): `0xc0` state, `0xc5` transaction
  * offers and `0xc6` their answers, and the request events of the shared `0xc1` uplink (docs/radio.md). Each fits one Disnet datagram; numbers are varints, as in the rest of tet.
  */
 namespace bricks::tet::partial {
@@ -25,7 +25,7 @@ inline constexpr std::size_t offer_fixed_bytes = 29;    ///< A `0xc5` frame with
 
 /**
  * A request's sequence in records (`R`, the root's `Q` and `P`) is a u16: a device makes at most 65,535 requests in a
- * run, and one that needs more stops with `Error::Requests` rather than wrap (docs/state-layout.md#protocol-integers).
+ * run, and one that needs more stops with `Error::Requests` rather than wrap (docs/storage.md).
  */
 inline constexpr std::uint8_t request_sequence_width = 2;
 inline constexpr std::uint32_t max_request_sequence = 0xffff;
@@ -83,7 +83,7 @@ struct Messages {
  * @brief `0xc0`: a resident's LVar entries and beacon (its neighborhood values), sent to neighbours only.
  *
  * Each LVar component travels at its slot's width (`LvarTable::width`), with no length
- * (docs/state-layout.md#frames-and-cards). The beacon is last and runs to the frame's end: the sender class's
+ * (docs/radio.md). The beacon is last and runs to the frame's end: the sender class's
  * advertised values as one block, in the package's order at their widths, with no index or count. A reader that knows
  * the class reads it at its placements (`Neighborhood`); one that does not still reads the LVar entries before it.
  */
@@ -205,7 +205,7 @@ struct StateFrame {
 
 /**
  * @brief The `0xc1` uplink frame of a game with a partial root, typed: the requests from `first` on, each one event of
- * its u8 type and data bytes (docs/radio.md#uplink). The event's own length bounds its data; the root's rule
+ * its u8 type and data bytes (docs/radio.md). The event's own length bounds its data; the root's rule
  * checks they are its type's.
  */
 struct RequestFrame {
@@ -280,10 +280,10 @@ struct RequestFrame {
  *
  * It names the transaction type, its responder, the transaction (the initiator's event sequence, which with the
  * sender's device id is unique in the run), the game time at which the initiator gives up, and its data at the widths
- * the type declares (docs/state-layout.md#values-in-records-payloads-and-frames), with no count: the type fixes the
+ * the type declares (docs/storage.md), with no count: the type fixes the
  * data's layout on both sides and the frame's own length bounds it. A device that takes no part in
  * the type does not know its layout, and the offer is not for it. See
- * docs/neighborhood-interactions.md#the-transaction-protocol.
+ * docs/architecture.md.
  */
 struct OfferFrame {
     static constexpr std::uint8_t tag = 0xc5;
@@ -358,7 +358,7 @@ struct OfferFrame {
  *
  * An answer names the device it is for and the transaction's sequence; the initiator is the sender of an accept,
  * refuse or stale, and the receiver of a confirm or abandoned. See
- * docs/neighborhood-interactions.md#the-transaction-protocol.
+ * docs/architecture.md.
  */
 struct AnswerFrame {
     static constexpr std::uint8_t tag = 0xc6;

@@ -8,7 +8,7 @@ import { callbackCode, wrapCallback } from "./device-class.js";
 import { callbackPartNames, type Callback, type GameModel } from "./game-model.js";
 import { dirname, extname, resolve } from "./virtual-path.js";
 
-// JS callbacks (docs/callback-handlers.md): each is bundled with the project code it uses, checked for what would
+// JS callbacks (docs/screens.md): each is bundled with the project code it uses, checked for what would
 // make devices disagree, and lowered to ES5 for mQuickJS. The class's logic then runs it (runtime-game.ts).
 
 /** The globals a callback may use: none differs between devices. `Math` is refused `random` by name below. */
@@ -341,7 +341,7 @@ function sortNames(callback: Callback, values: ReadonlyMap<string, string | unde
                 "device the callback gets its state and its event as the parts it names, as ({ local, neighbor }) => …."
               : `A JS callback cannot use "${node.text}", a local of an enclosing function: only ` +
               "plain data reaches the devices, numbers, strings, booleans, and arrays and objects of them " +
-              "(docs/callback-handlers.md#values-from-an-enclosing-function)." });
+              "(docs/screens.md)." });
           }
         } else if (!declarations.has(unitOf(declaration)) && !constants.has(declaration)) {
           const unit = unitOf(declaration);

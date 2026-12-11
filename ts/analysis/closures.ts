@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { callOf, refOf } from "./authoring.js";
 
-// What the definition's run knows and its source does not (docs/callback-handlers.md#library-code): which function a
+// What the definition's run knows and its source does not (docs/compiler.md): which function a
 // value is, the enclosing locals it was made with, and what the file's top-level variables hold in the end. JS gives no
 // way to ask, so before the definition runs, each function is registered beside a reader of the enclosing locals it
 // names, and each file's top-level variables beside readers of them.
