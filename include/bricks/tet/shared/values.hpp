@@ -29,6 +29,167 @@ struct Slot {
     std::int32_t high = std::numeric_limits<std::int32_t>::max();
 };
 
+/// A number in the `global` state of a class that `all` reads (docs/state.md): each device of the class writes its own
+/// (`Operation::Own`). The fields of a class are next to each other, in the order of its state.
+struct Field {
+    std::uint8_t cls = 0;   ///< The class's index.
+    std::uint8_t index = 0; ///< The field's, in the class's state.
+    std::int32_t low = 0;
+    std::int32_t high = 0;
+
+    /// What it takes in the root's answer.
+    std::uint8_t bytes() const {
+        return high < 0x100 ? 1 : high < 0x10000 ? 2 : 4;
+    }
+};
+
+/// A test that a device's value of `field` is from `low` to `high`.
+struct Bound {
+    std::uint8_t field = 0;
+    std::int32_t low = 0;
+    std::int32_t high = 0;
+};
+
+/// What `cls.all` works out over the devices of a class that have been heard of, of those whose values pass `where`:
+/// how many, or the sum, the largest or the smallest of their `field`.
+struct Count {
+    enum class Of : std::uint8_t { Count, Sum, Max, Min };
+
+    Of of = Of::Count;
+    std::uint8_t cls = 0;
+    std::uint8_t field = 0; ///< Not for `Count`.
+    std::vector<Bound> where;
+};
+
+/// A device's value before it has written one: it is not counted.
+inline constexpr std::int32_t absent = std::numeric_limits<std::int32_t>::min();
+
+/// Where a table of devices' values has a device's: its class, and the first of its values.
+struct Place {
+    static constexpr std::uint8_t none = 0xff;
+
+    std::uint8_t cls = none;
+    std::uint32_t first = 0;
+};
+
+/// The last write of a device that the root has counted. In the root's answer, also the device's own values by then,
+/// packed (`Devices::pack`): `owns` bytes of `own`, none if it has written none.
+struct Counter {
+    DeviceId device = 0;
+    std::uint16_t counted = 0;
+    std::uint8_t owns = 0;
+    std::uint8_t cls = Place::none; ///< The device's class, with its values.
+    std::uint32_t own = 0;
+};
+
+/// The values of devices in a game, and the counts of them that its rules test (docs/full-root.md).
+struct Devices {
+    /// The bytes of a device's values in the root's answer.
+    static constexpr std::size_t max_bytes = 4;
+
+    std::vector<Field> fields;
+    std::vector<Count> counts;
+
+    bool empty() const {
+        return fields.empty() && counts.empty();
+    }
+
+    /// The code of the first field of class `cls`, and how many it has.
+    std::pair<std::size_t, std::size_t> of(std::uint8_t cls) const {
+        const auto first = std::ranges::find(fields, cls, &Field::cls);
+        const auto end = std::find_if(first, fields.end(), [&](const Field& field) { return field.cls != cls; });
+        return {static_cast<std::size_t>(first - fields.begin()), static_cast<std::size_t>(end - first)};
+    }
+
+    /// The place of a device of class `cls` at the end of `values`, which grows by its fields, none written yet.
+    Place place(std::uint8_t cls, std::vector<std::int32_t>& values) const {
+        const Place out{.cls = cls, .first = static_cast<std::uint32_t>(values.size())};
+        values.resize(values.size() + of(cls).second, absent);
+        return out;
+    }
+
+    /// Where `place`'s value of field `field` is in its table.
+    std::size_t at(const Place& place, std::uint8_t field) const {
+        return place.first + field - of(place.cls).first;
+    }
+
+    /// Puts into `counter` the values a device at `place` has in `values`, if it has written them.
+    void pack(const Place& place, std::span<const std::int32_t> values, Counter& counter) const {
+        const auto [first, count] = of(place.cls);
+
+        if (place.cls == Place::none || !count || values[place.first] == absent)
+            return;
+
+        counter.cls = place.cls;
+
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto bytes = fields[first + i].bytes();
+            counter.own = (bytes == 4 ? 0 : counter.own << (8 * bytes)) |
+                          static_cast<std::uint32_t>(std::clamp(values[place.first + i], fields[first + i].low,
+                                                                fields[first + i].high));
+            counter.owns = static_cast<std::uint8_t>(counter.owns + bytes);
+        }
+    }
+
+    /// Takes from `counter` into `values` the values of the device at `place`; false if they are not of its class.
+    bool unpack(const Counter& counter, const Place& place, std::span<std::int32_t> values) const {
+        const auto [first, count] = of(place.cls);
+        std::size_t bytes = 0;
+
+        for (std::size_t i = 0; i < count; ++i)
+            bytes += fields[first + i].bytes();
+
+        if (counter.cls != place.cls || counter.owns != bytes || !count)
+            return false;
+
+        auto own = counter.own;
+
+        for (std::size_t i = count; i-- > 0;) {
+            const auto width = fields[first + i].bytes();
+            values[place.first + i] = static_cast<std::int32_t>(width == 4 ? own : own & ((1u << (8 * width)) - 1));
+            own = width == 4 ? 0 : own >> (8 * width);
+        }
+
+        return true;
+    }
+
+    /// What count `count` gives over the devices at `places` in `values`; none of them: 0, or the field's bound.
+    std::int32_t work_out(std::size_t count, std::span<const Place> places, std::span<const std::int32_t> values) const {
+        const auto& it = counts[count];
+        const auto first = of(it.cls).first;
+        const auto value = [&](const Place& place, std::uint8_t field) { return values[place.first + field - first]; };
+        auto out = std::int64_t{it.of == Count::Of::Min   ? fields[it.field].high
+                                : it.of == Count::Of::Max ? fields[it.field].low
+                                                          : 0};
+
+        for (const auto& place : places) {
+            if (place.cls != it.cls || place.first >= values.size() || values[place.first] == absent ||
+                !std::ranges::all_of(it.where, [&](const Bound& bound) {
+                    const auto held = value(place, bound.field);
+                    return held >= bound.low && held <= bound.high;
+                }))
+                continue;
+
+            switch (it.of) {
+            case Count::Of::Count:
+                ++out;
+                break;
+            case Count::Of::Sum:
+                out += value(place, it.field);
+                break;
+            case Count::Of::Max:
+                out = std::max<std::int64_t>(out, value(place, it.field));
+                break;
+            case Count::Of::Min:
+                out = std::min<std::int64_t>(out, value(place, it.field));
+                break;
+            }
+        }
+
+        return static_cast<std::int32_t>(std::clamp<std::int64_t>(out, 0, std::numeric_limits<std::int32_t>::max()));
+    }
+};
+
 /// One shared value.
 struct Value {
     std::int32_t value = 0;
@@ -37,13 +198,13 @@ struct Value {
     bool operator==(const Value&) const = default;
 };
 
-/// The last four change nothing and are in no write: they are tests of an event's precondition, or, after its own
-/// changes, of its postcondition.
-enum class Operation : std::uint8_t { Add, Raise, Lower, Set, AtLeast, AtMost, AtLeastAfter, AtMostAfter };
+/// `Own` sets a value of the writing device itself (`Field`). The last four change nothing and are in no write: they are
+/// tests of an event's precondition, or, after its own changes, of its postcondition.
+enum class Operation : std::uint8_t { Add, Raise, Lower, Set, Own, AtLeast, AtMost, AtLeastAfter, AtMostAfter };
 
 /// Whether it is a test, not a change.
 constexpr bool tests(Operation operation) {
-    return operation > Operation::Set;
+    return operation > Operation::Own;
 }
 
 /// Whether it is a test that comes after its event's own changes.
@@ -108,6 +269,7 @@ struct Effect {
         case Operation::Lower:
             return {0, slot.low, bound};
         case Operation::Set:
+        case Operation::Own:
             return {0, bound, bound};
         case Operation::AtLeast:
         case Operation::AtMost:
@@ -141,8 +303,8 @@ inline constexpr DeviceId organizer = environment_id;
 struct Write {
     static constexpr std::size_t fixed_bytes = device_id_bytes + 2 + 4 + 1;
     static constexpr std::size_t part_bytes = 1 + 1 + 4;
-    /// What one event may change, so that a write's size is known.
-    static constexpr std::size_t max_parts = 4;
+    /// What one event may change, so that a write's size is known: 4 values of the game, and its device's own values.
+    static constexpr std::size_t max_parts = 8;
 
     DeviceId device = 0;
     std::uint16_t number = 0; ///< From 1, without gaps.
@@ -202,12 +364,6 @@ struct Write {
 
         return out;
     }
-};
-
-/// The last write of a device that the root has counted.
-struct Counter {
-    DeviceId device = 0;
-    std::uint16_t counted = 0;
 };
 
 /**

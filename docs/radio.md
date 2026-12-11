@@ -53,8 +53,8 @@ A flooded message goes through so many devices as its number, the *TTL*, says. W
 | --- | --- | --- |
 | `0xbc` published | run, then each owner's global values | to neighbors |
 | `0xc7` correction | run, device, number, values | flooded by the root, while paused |
-| `0xc8` writes | run, then each change of a value of the game | flooded once, then to neighbors who lack it |
-| `0xc9` answer | run, its number, the values of the game, and which changes of each device are in them | flooded by the root, then to neighbors |
+| `0xc8` writes | run, then each change of a value of the game or of a device's own values that `all` reads | flooded once, then to neighbors who lack it |
+| `0xc9` answer | run, its number, the values of the game, and which changes of each device are in them, with the device's values that `all` reads | flooded by the root, then to neighbors |
 | `0xca` digest | run, the last answer it has, the last change of each device | to neighbors |
 | `0xb4`, `0xb9`, `0xba` | histories of games with `"liveCorrections"`; the last two carried for others | flooded |
 

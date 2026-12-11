@@ -227,7 +227,7 @@ struct LocalRecords {
         if (!reader.value(out.made, number_width) || !reader.byte(out.code))
             throw std::runtime_error("malformed event record");
 
-        if (!game.shared().empty() && !reader.value(out.write.emplace(), 2))
+        if (game.shares() && !reader.value(out.write.emplace(), 2))
             throw std::runtime_error("malformed event record");
 
         out.values = rest(reader, game.record_bytes(Game::Entry::Event, out.code));

@@ -16,7 +16,7 @@ import { neighborhoodPlan, neighborhoodTimingCode } from "./neighborhood.js";
 import { interfaceProblems } from "./device-types.js";
 import { timelineDiagnostics } from "./timeline-budget.js";
 import { verifyScopedPackage, applyScopedVerification, applyRootVerification, type ScopedOperationVerification, type ScopedRootVerification } from "./scoped-verification.js";
-import { InvalidDefinition, operationPredicates, ruleArms, type GameModel as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type SetupKey, type DeviceTypeBudget, type DistanceThreshold } from "./game-model.js";
+import { InvalidDefinition, operationPredicates, ruleArms, type GameModel as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type SetupKey, type DeviceTypeBudget, type DistanceThreshold, type DeviceValues } from "./game-model.js";
 
 const maxU32 = 0xffff_ffff;
 const maxTableSize = 32;
@@ -302,7 +302,7 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
     (g.literals ?? []).map(({ name, value }) => `\n  param ${name} = ${value}, fixed at build`).join("")),
     ...budgets.printout ? [budgets.printout] : []].join("\n");
   return { diagnostics, artifacts, runtimePackage, verification, rootVerification, layouts: printout,
-    names: namesTable(games, shared?.keys ?? [], shared?.shared ?? []) };
+    names: namesTable(games, shared?.keys ?? [], shared?.shared ?? [], shared?.devices) };
 }
 
 /**
@@ -310,10 +310,18 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
  * scalar fields and monotonic fields `value INDEX CODE NAME`, by the code the root's console describes it with, for a
  * param `param INDEX CODE KIND`, where KIND says where its value comes from (`setup`, `runtime` or `random`), and for
  * a value set from a labelled setup key, or the slots of a `keyed` value of fixed names, `label INDEX CODE VALUE LABEL`. Before them the
- * shared values, `shared SLOT NAME`; after each class's fields its events, `event INDEX CODE NAME`.
+ * shared values, `shared SLOT NAME`, and after them the counts of devices, as `artefact.all.where(charged).count()`;
+ * after each class's fields its events, `event INDEX CODE NAME`.
  */
-export function namesTable(games: readonly Game[], keys: readonly SetupKey[], shared: readonly { name: string }[] = []): string {
+export function namesTable(games: readonly Game[], keys: readonly SetupKey[], shared: readonly { name: string }[] = [],
+  devices?: DeviceValues): string {
   const lines = shared.map(({ name }, slot) => `shared ${slot} ${name}`);
+  for (const [at, { of, cls, field, where }] of (devices?.counts ?? []).entries()) {
+    const counted = games.find(game => game.classInfo?.code === cls + 1);
+    const name = (code: number) => counted?.fields[devices!.fields[code].index]?.name ?? code;
+    const narrowed = where.length ? `.where(${where.map(bound => name(bound.field)).join(",")})` : "";
+    lines.push(`shared ${shared.length + at} ${counted?.classInfo?.name}.all${narrowed}.${of}(${of === "count" ? "" : name(field)})`);
+  }
   const labels = (index: number, code: number, key: SetupKey | undefined) => {
     for (const { value, label } of key?.labels ?? []) lines.push(`label ${index} ${code} ${value} ${label}`);
   };

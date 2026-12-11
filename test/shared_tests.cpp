@@ -1,7 +1,9 @@
 // Shared values: the root's order of writes, and a device's held writes on top of the root's answer.
+#include "bricks/tet/shared/gossip.hpp"
 #include "bricks/tet/shared/held.hpp"
 #include "bricks/tet/shared/order.hpp"
 
+#include <chrono>
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -1101,7 +1103,7 @@ void merges_at_random() {
                 const bool merges = random() % 4;
                 events.push_back({.event = {.device = device, .when = when, .write = number, .code = 1,
                                             .application = static_cast<shared::Application>(random() % 3), .merges = merges},
-                                  .test = {static_cast<Operation>((low ? 4 : 5) + random() % 2 * 2), 0, static_cast<std::int32_t>(random() % 1000)},
+                                  .test = {static_cast<Operation>((low ? 5 : 6) + random() % 2 * 2), 0, static_cast<std::int32_t>(random() % 1000)},
                                   .change = static_cast<std::int32_t>(random() % 800) - 400,
                                   .merge = merges && random() % 3 ? std::optional(static_cast<std::int32_t>(random() % 800) - 400) : std::nullopt});
 
@@ -1209,9 +1211,213 @@ void merges_at_random() {
     }
 }
 
+
+/// Artefacts, class 1, each charged or not: its field 3, the count of those charged, and of their charge (class 2's
+/// field 0, two bytes) the sum, largest and smallest of those over 10.
+const shared::Devices artefacts{
+    .fields = {{.cls = 1, .index = 3, .low = 0, .high = 1}, {.cls = 2, .index = 0, .low = 0, .high = 1000}},
+    .counts = {{.of = shared::Count::Of::Count, .cls = 1, .field = 0, .where = {{.field = 0, .low = 1, .high = 1}}},
+               {.of = shared::Count::Of::Sum, .cls = 2, .field = 1, .where = {{.field = 1, .low = 11, .high = 1000}}},
+               {.of = shared::Count::Of::Max, .cls = 2, .field = 1, .where = {{.field = 1, .low = 11, .high = 1000}}},
+               {.of = shared::Count::Of::Min, .cls = 2, .field = 1, .where = {{.field = 1, .low = 11, .high = 1000}}}},
+};
+
+constexpr DeviceId artefact(std::size_t i) {
+    return 0xcc0000000000 + i + 1;
+}
+
+/// A device sets its own value of field `field`.
+Write own(DeviceId device, std::uint16_t number, std::uint32_t when, std::int32_t value, std::uint8_t field = 0) {
+    return {.device = device, .number = number, .when = when, .parts = {{Operation::Own, field, value}}};
+}
+
+/// Of the doc: at 10:00 an artefact sees 10 charged and unlocks; at 10:20 one comes back that lost its charge at 9:50.
+void a_late_loss_makes_a_conflict() {
+    Order order({}, artefacts);
+
+    for (std::size_t i = 0; i < 10; ++i)
+        require(tell(order, own(artefact(i), 1, at(9, i), 1)), "charged by 9:00");
+
+    require(order.work_out(0) == 10, "ten are charged");
+    order.check({.device = artefact(0), .when = at(600), .last = 1, .code = 7}, {Operation::AtLeast, 0, 10});
+    require(order.conflicts() == 0, "the unlock holds");
+
+    require(order.count(own(artefact(9), 2, at(590), 0), at(620)), "one lost its charge at 9:50");
+    require(order.work_out(0) == 9 && order.conflicts() == 1, "at 10:00 there were 9: a conflict");
+
+    require(order.count(own(artefact(9), 3, at(595), 1), at(621)), "and had it back at 9:55");
+    require(order.conflicts() == 0, "so there were 10 after all");
+
+    require(order.count(own(artefact(9), 4, at(600, 1), 0), at(622)), "a loss just after");
+    require(order.conflicts() == 0, "changes nothing");
+}
+
+void counts_sum_max_min() {
+    Order order({}, artefacts);
+    require(order.work_out(1) == 0 && order.work_out(2) == 0 && order.work_out(3) == 1000, "of nobody");
+
+    for (const auto [i, charge] : {std::pair{0, 5}, {1, 300}, {2, 20}, {3, 700}})
+        require(tell(order, own(artefact(i), 1, at(1, i), charge, 1)), "a charge");
+
+    require(order.work_out(1) == 1020 && order.work_out(2) == 700 && order.work_out(3) == 20, "over 10: 300, 20, 700");
+    require(order.work_out(0) == 0, "none of class 1");
+    require(!tell(order, own(artefact(0), 2, at(2), 1, 0)), "a device has one class");
+    require(!tell(order, own(artefact(5), 1, at(2), 1, 2)), "and only its fields");
+}
+
+/// The values of devices travel in the root's answer, and a device counts them with what it holds.
+void counts_on_a_device() {
+    Order order({}, artefacts);
+    Held held({}, artefact(0), artefacts);
+    std::vector<Write> writes{own(artefact(0), 1, at(1), 1), own(artefact(1), 1, at(1, 1), 1),
+                              own(artefact(2), 1, at(1, 2), 1), own(artefact(3), 1, at(1, 3), 700, 1)};
+
+    for (const auto& made : writes) {
+        require(held.hold(made) && tell(order, made), "held and counted");
+    }
+
+    require(held.shown(0) == 3 && held.shown(2) == 700, "three charged, one charge of 700");
+    require(held.hold(own(artefact(1), 2, at(2), 0)) && held.shown(0) == 2, "one less, held");
+
+    std::array<std::uint8_t, 1447> bytes{};
+    const auto size = shared::AnswerFrame::write(bytes, 5, shared::AnswerFrame::tag, order.confirm());
+    const auto answer = size ? shared::AnswerFrame::read(std::span(bytes).first(*size), 5) : std::nullopt;
+    require(answer && answer->counters.size() == 4 && answer->counters[3].owns == 2 && answer->counters[3].own == 700,
+            "the answer carries each device's values, as wide as they are");
+
+    held.confirm(*answer);
+    require(held.writes() == 1 && held.shown(0) == 2 && held.shown(2) == 700, "the root's, and the one it lacks");
+
+    Held other({}, artefact(7), artefacts);
+    other.confirm(*answer);
+    require(other.shown(0) == 3 && other.shown(1) == 700, "a device that heard none of them counts the answer");
+
+    // 100 devices of one byte fit one answer.
+    Order crowd({}, artefacts);
+
+    for (std::size_t i = 0; i < 100; ++i)
+        tell(crowd, own(artefact(i), 1, at(1, i), 1));
+
+    require(shared::AnswerFrame::write(bytes, 5, shared::AnswerFrame::tag, crowd.confirm()).has_value(), "one frame");
+}
+
+/// Writes of values of devices, late and in any order, and tests of a count: the conflicts are those of going through
+/// them sorted.
+void counts_in_any_order() {
+    for (unsigned seed = 0; seed < 200; ++seed) {
+        std::mt19937 random(seed);
+        std::vector<std::vector<Write>> writes(6);
+
+        for (std::size_t i = 0; i < writes.size(); ++i) {
+            std::uint32_t when = random() % at(1);
+
+            for (std::uint16_t number = 1; number <= 6; ++number) {
+                writes[i].push_back(own(artefact(i), number, when, static_cast<std::int32_t>(random() % 2)));
+                when += 1 + random() % at(1);
+            }
+        }
+
+        struct Test {
+            std::uint32_t when;
+            Part part;
+        };
+        std::vector<Test> tests;
+
+        for (int i = 0; i < 20; ++i)
+            tests.push_back({static_cast<std::uint32_t>(random() % at(7)),
+                             {random() % 2 ? Operation::AtLeast : Operation::AtMost, 0, static_cast<std::int32_t>(random() % 7)}});
+
+        // What the doc says: at each test, the last value each device wrote before it.
+        std::size_t expected = 0;
+
+        for (const auto& test : tests) {
+            std::int32_t charged = 0;
+
+            for (const auto& device : writes) {
+                const auto last = std::ranges::find_if(device.rbegin(), device.rend(), [&](const Write& made) {
+                    return made.when <= test.when;
+                });
+                charged += last != device.rend() && last->parts[0].amount == 1;
+            }
+
+            expected += shared::at_least(test.part.operation) ? charged < test.part.amount : charged > test.part.amount;
+        }
+
+        Order order({}, artefacts);
+        std::vector<std::size_t> next(writes.size());
+        std::size_t left = writes.size() * 6, checked = 0;
+
+        while (left || checked < tests.size()) {
+            const auto pick = random() % (writes.size() + 1);
+
+            if (pick == writes.size() && checked < tests.size()) {
+                const auto& test = tests[checked++];
+                order.check({.device = artefact(9), .when = test.when, .code = 1}, test.part);
+            } else if (pick < writes.size() && next[pick] < 6) {
+                require(tell(order, writes[pick][next[pick]++]), "counted");
+                --left;
+            }
+        }
+
+        require(order.conflicts() == expected, "the conflicts of the sorted writes");
+    }
+}
+
+/// A full table counts what comes, last, and tests nothing any more.
+void a_full_table() {
+    Order order({}, artefacts, 4);
+    require(tell(order, own(artefact(0), 1, at(1), 1)) && tell(order, own(artefact(1), 1, at(2), 1)), "two");
+    order.check({.device = artefact(2), .when = at(3), .code = 1}, {Operation::AtLeast, 0, 3});
+    require(order.conflicts() == 1 && order.entries() == 3 && !order.full(), "one conflict");
+    require(tell(order, own(artefact(2), 1, at(4), 1)) && order.entries() == 4, "the last place");
+    require(tell(order, own(artefact(3), 1, at(1), 1)) && order.full() && order.entries() == 4, "full");
+    require(order.work_out(0) == 4 && order.counted(artefact(3)) == 1, "yet counted");
+    order.check({.device = artefact(4), .when = at(5), .code = 1}, {Operation::AtLeast, 0, 9});
+    require(order.conflicts() == 1, "and nothing more tested");
+}
+/// Measured, not tested: a root's table after 8 hours of 100 devices that each change their value every 30 s and test
+/// a count with it, and how long a write 8 hours late takes.
+void eight_hours() {
+    constexpr std::size_t devices = 100;
+    constexpr std::uint32_t hours = 8, every = 30'000;
+    Order order({}, artefacts);
+    std::vector<std::uint16_t> numbers(devices);
+    const auto started = std::chrono::steady_clock::now();
+    std::size_t writes = 0;
+
+    for (std::uint32_t when = 0; when < hours * 3'600'000 && !order.full(); when += every / devices) {
+        const auto i = writes % devices;
+        const auto number = ++numbers[i];
+        const auto value = number % 2;
+        require(tell(order, own(artefact(i), number, when, value)), "counted");
+        order.check({.device = artefact(i), .when = when, .write = number, .code = 1},
+                    {value ? Operation::AtMost : Operation::AtLeast, 0, value ? 100 : 0});
+        ++writes;
+
+        if (when % 60'000 == 0)
+            order.confirm();
+    }
+
+    const auto spent = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    const auto late = std::chrono::steady_clock::now();
+    require(tell(order, own(artefact(devices), 1, 1, 1)), "late");
+    order.check({.device = artefact(devices), .when = 1, .write = 1, .code = 1}, {Operation::AtMost, 0, 100});
+    const auto conflicts = order.conflicts();
+    const auto took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - late).count();
+    std::cout << writes << " writes in " << hours << " h: " << order.entries() << " of " << order.capacity()
+              << " entries, " << order.capacity() * sizeof(shared::Entry) / 1024 << " KB reserved, "
+              << order.saved_bytes() / 1024 << " KB of saved minutes"
+              << (order.full() ? ", full" : "") << "; " << spent << " s to count them; a write 8 h late "
+              << took << " ms, " << conflicts << " conflicts\n";
+}
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc > 1 && std::string_view(argv[1]) == "eight-hours") {
+        eight_hours();
+        return 0;
+    }
+
     every_kind_changes_its_way();
     sums_do_not_wrap();
     write_bytes();
@@ -1239,5 +1445,10 @@ int main() {
     conflicts_come_and_go();
     merges();
     merges_at_random();
+    a_late_loss_makes_a_conflict();
+    counts_sum_max_min();
+    counts_on_a_device();
+    counts_in_any_order();
+    a_full_table();
     std::cout << "Shared value tests passed\n";
 }

@@ -8,7 +8,7 @@ import {
   InvalidDefinition, applications, callbackPartNames, containerActions, ruleArms, type CallbackEffect, type CallbackPart, type Action, type AdapterDeclaration, type Application, type Callback, type Capture, type Container, type DeviceTypeBudget, type EnvironmentInitializer, type FieldScope,
   type Initializer, type GameModel, type NeighborCondition, type NeighborhoodDeclaration, type ObservationKind, type Operand,
   type Operation, type PackageMetadata, type PhysicalField, type Predicate, type TransactionRole,
-  type Corrections, type RuleArm, type RootTimelineEvent, type SetupKey, type SetupSource, type SharedValue, type NamesList, type Nested, sharedKinds, sharedOperations, type Target,
+  type Corrections, type RuleArm, type RootTimelineEvent, type SetupKey, type SetupSource, type SharedValue, type DeviceValues, type NamesList, type Nested, sharedKinds, sharedOperations, type Target,
 } from "./game-model.js";
 import { deviceLimits } from "./device-limits.js";
 import { interfaceNames } from "./device-types.js";
@@ -30,6 +30,17 @@ const maxNestedEntries = 16;
 /** A shared value is an i32, and one event changes shared values at most this often (`shared::Write::max_parts`). */
 const maxShared = 0x7fff_ffff;
 const maxSharedParts = 4;
+/** What `all` works out, by the call that says so. */
+const countKinds: Record<string, DeviceValues["counts"][number]["of"]> = {
+  "Everyone.count": "count", "Everyone.sum": "sum", "Everyone.max": "max", "Everyone.min": "min",
+};
+/** The bytes of numbers in a class's global state that `all` reads, so that one root's answer holds 100 devices. */
+const maxCountBytes = 4;
+
+/** What a number up to `max` takes of them. */
+function countBytes(max: number): number {
+  return max < 0x100 ? 1 : max < 0x10000 ? 2 : 4;
+}
 /** Request or timeline event data: no element fits a frame past one byte each. */
 const maxDataElements = partialFrames.datagramBytes;
 /** Shortest schedule delay: a self-scheduling event submits at most one event per second of game time. */
@@ -59,7 +70,8 @@ const guardKinds = ["elapsed", "ReadableU32Field.atLeast", "ReadableU32Field.atM
   "ReadableU32Field.isNot", "ObservedValue.atLeast",
   "ContainerField.has", "ElementValue.is", "ElementValue.isNot", "ElementValue.inBits", "ElementValue.notInBits",
   "DeviceField.is", "DeviceField.isNot", "DeviceField.present", "DeviceField.absent",
-  "LvarThreshold.atLeast", "SharedValue.atLeast", "SharedValue.atMost", "present", "absent", "Stale.heardWithin"];
+  "LvarThreshold.atLeast", "SharedValue.atLeast", "SharedValue.atMost", "present", "absent", "Stale.heardWithin",
+  "Everyone", "Everyone.where", "DeviceCount.atLeast", "DeviceCount.atMost"];
 /** A container test by the predicate it calls (docs/state.md). */
 const containerTests: Record<string, Predicate["test"]> = { "ContainerField.has": "has", "ReadableU32Field.atLeast": "atLeast",
   "ReadableU32Field.atMost": "atMost", "DeviceField.is": "is", "DeviceField.isNot": "isNot",
@@ -265,6 +277,8 @@ export function readDeviceClasses(
     ["SharedValue.atLeast", 1], ["SharedValue.atMost", 1], ["SharedValue.add", 1],
     ["SharedValue.subtract", 1], ["SharedValue.max", 1], ["SharedValue.min", 1], ["SharedValue.set", 1],
     ["SharedValue.raise", 0], ["Reach.max", 1], ["Reach.sum", 1], ["Reach.count", 0],
+    ["Everyone.where", 1], ["Everyone.count", 0], ["Everyone.sum", 1], ["Everyone.max", 1], ["Everyone.min", 1],
+    ["DeviceCount.atLeast", 1], ["DeviceCount.atMost", 1],
     ["event.key", 1], ["setup.key", 1], ["setup.names", 1],
     ["TimelineEvent.send", 1], ["Request.send", 1], ["absent", 1], ["Stale.heardWithin", 1],
     ["guards", 0], ["match", 1], ["Arms.when", 2], ["Arms.else", 1],
@@ -649,6 +663,8 @@ export function readDeviceClasses(
   const nestedValues = new Map<string, Nested>();
   /** The package's shared values, in slot order. */
   const sharedValues: SharedValue[] = [];
+  /** The values of devices that `all` reads, and its counts of them, whose slots follow the shared values'. */
+  const deviceValues: DeviceValues = { fields: [], counts: [] };
 
   function shortString(node: Where, value: string, label: string): void {
     if (value.length === 0 || utf8Length(value) > maxShortString) {
@@ -1638,6 +1654,73 @@ export function readDeviceClasses(
       return { code: sharedCode(call.owner)! + (at ?? 0), ...slot ? { slot } : {} };
     }
 
+    /**
+     * The slot, 1-based, of what `cls.all` works out (docs/state.md), after the shared values': of `cls.all` or
+     * `cls.all.where(test)` tested alone, how many pass, which is to be at least one; or the `count()`, `sum(field)`,
+     * `max(field)` or `min(field)` of them that `call` tests. The numbers in the class's `global` state become values of
+     * devices, which each of its devices writes.
+     */
+    function countCode(call: Call, context: Context): number {
+      if (!["event", "root"].includes(context) || game.guest) {
+        fail(call, "Only events and ticks test counts of devices: not reactions, request or transaction rules, or guests.");
+      }
+      const aggregate = call.kind.startsWith("DeviceCount.") ? callOf(call.owner) : undefined;
+      const of = aggregate && countKinds[aggregate.kind];
+      if (aggregate && !of) fail(call, "Test a count(), sum, max or min of cls.all.");
+      let reach = aggregate ? callOf(aggregate.owner) : call;
+      let whereNode: Expr | undefined;
+      if (reach?.kind === "Everyone.where") {
+        if (reach.args.length !== 1) fail(reach, "where takes one test, or an all of them.");
+        whereNode = argOf(reach, 0);
+        reach = callOf(reach.owner);
+      }
+      const cls = reach?.owner;
+      const counted = games.find(item => item.definition === cls)?.game;
+      if (!counted || cls === gameClass) fail(call, "all reads the devices of a class of this package.");
+      if (counted.guest) fail(call, `Guest class "${counted.classInfo!.name}" sends nothing: all cannot read it.`);
+      const name = counted.classInfo!.name;
+      fullOnly.push({ node: nodeOf(call), what: `a count of devices (${name}.all)`, why: "only a full root hears of every device" });
+      const numbers = counted.fields.filter(item => item.section === "state" && item.scope === "global" && item.codecKind === "number");
+      if (!numbers.length) fail(call, `all reads numbers in the global state of class "${name}", which has none.`);
+      const wide = numbers.find(item => (item.max ?? maxU32) > maxShared);
+      if (wide) fail(call, `all reads numbers up to ${maxShared}: "${wide.name}" of class "${name}" may hold ${wide.max ?? maxU32}.`);
+      const bytes = numbers.reduce((sum, item) => sum + countBytes(item.max ?? maxU32), 0);
+      if (bytes > maxCountBytes) {
+        fail(call, `all reads at most ${maxCountBytes} bytes of numbers in a class's global state: those of class "${name}" take ${bytes} ` +
+          "(1 up to 255, 2 up to 65535, else 4).");
+      }
+      const index = counted.classInfo!.code - 1;
+      if (!deviceValues.fields.some(item => item.cls === index)) {
+        for (const item of numbers) deviceValues.fields.push({ cls: index, index: counted.fields.indexOf(item), min: item.min ?? 0, max: item.max! });
+      }
+      const fieldCode = (value: Expr | undefined, label: string) => {
+        const ref = fieldOf(value?.value);
+        const field = ref && ref.cls === cls && ref.section === "state" ? numbers.find(item => item.name === ref.name) : undefined;
+        if (!field) fail(value ?? call, `${label} a number in the global state of class "${name}", as ${name}.state.global.<field>.`);
+        return deviceValues.fields.findIndex(item => item.cls === index && item.index === counted.fields.indexOf(field));
+      };
+      const tests: Call[] = [];
+      const visit = (expression: Expr) => {
+        const test = callIn(expression.value);
+        if (test?.kind === "all") return argsOf(test).forEach(visit);
+        if (!test || !["ReadableU32Field.atLeast", "ReadableU32Field.atMost", "ReadableU32Field.is"].includes(test.kind)) {
+          fail(expression, "The where of all is an atLeast, atMost or is test of a literal, or an all of them.");
+        }
+        tests.push(test);
+      };
+      if (whereNode) visit(whereNode);
+      const where = tests.map(test => {
+        const value = u32(argOf(test, 0), "where operand");
+        return { field: fieldCode(ownerOf(test), "The where of all tests"), min: test.kind === "ReadableU32Field.atMost" ? 0 : value,
+          max: test.kind === "ReadableU32Field.atLeast" ? maxShared : value };
+      });
+      const entry = { of: of ?? "count", cls: index, field: of && of !== "count" ? fieldCode(argOf(aggregate!, 0), `${of} reads`) : 0, where };
+      let at = deviceValues.counts.findIndex(item => JSON.stringify(item) === JSON.stringify(entry));
+      if (at < 0) at = deviceValues.counts.push(entry) - 1;
+      if (sharedValues.length + deviceValues.counts.length > 255) fail(call, "A package has at most 255 values of the game and counts of devices.");
+      return sharedValues.length + at + 1;
+    }
+
     function updateCode(call: Call): number {
       const code = scalarCode(call.owner);
       if (code === undefined || game.fields[code - 1].section !== "state") {
@@ -2321,7 +2404,7 @@ export function readDeviceClasses(
         } else {
           if (!call || !guardKinds.includes(call.kind)) {
             fail(call ?? expression, "An event dependency must be a field atLeast or atMost predicate, a recorded read or LVar " +
-              "threshold, heardWithin, a neighbor (cls.near), absent, elapsed, a JS callback in run(), or an all conjunction.");
+              "threshold, heardWithin, a neighbor (cls.near), absent, elapsed, a count of devices (cls.all), a JS callback in run(), or an all conjunction.");
           }
           guards.push(call);
           if (guards.length > maxEntries) fail(expression, `At most ${maxEntries} predicates are supported per event.`);
@@ -2441,6 +2524,11 @@ export function readDeviceClasses(
           const slot = captureSlot(ownerOf(guard), captures);
           const time = heardSlot(captures!, slot, guard);
           return push({ source: "heard", code: time.descriptor.code, value: milliseconds(argOf(guard, 0)) });
+        }
+        if (kind === "DeviceCount.atLeast" || kind === "DeviceCount.atMost" || kind === "Everyone" || kind === "Everyone.where") {
+          const there = kind.startsWith("Everyone");
+          return push({ source: "shared", code: countCode(guard, context), test: kind === "DeviceCount.atMost" ? "atMost" : "atLeast",
+            ...there ? { value: 1 } : operand(argOf(guard, 0), captures), ...conditions?.has(guard) ? { condition: true } : {} });
         }
         if (kind.startsWith("SharedValue.") && sharedCode(guard.owner) !== undefined) {
           return push({ source: "shared", ...usesShared(guard, context, captures), test: kind === "SharedValue.atMost" ? "atMost" : "atLeast",
@@ -3004,6 +3092,9 @@ export function readDeviceClasses(
       const predicateCodes = predicates(guards, captures, eventContext, `${name}Dependency`, due, undefined, conditions);
       const postGuards = post ? readGuards(post) : [];
       const postCodes = predicates(postGuards, captures, eventContext, `${name}Postcondition`, undefined, undefined, new Set(postGuards));
+      if (post && postCodes.some(code => game.predicates[code - 1].source === "shared" && game.predicates[code - 1].code > sharedValues.length)) {
+        fail(post, `The postcondition of event "${labelOf(name)}" tests a count of devices: test it in the precondition.`);
+      }
       if (post && postCodes.some(code => game.predicates[code - 1].source !== "shared")) {
         fail(post, `The postcondition of event "${labelOf(name)}" tests more than values of the game, which is not supported yet.`);
       }
@@ -3262,6 +3353,7 @@ export function readDeviceClasses(
 
   // The package's root byte follows its kind: a game with a partial root is built for the partial-root runtime (ABI 2) and a game with a full root asks
   // for a full root (docs/rules.md step 7).
+  if (deviceValues.counts.length) metadata.devices = deviceValues;
   metadata.kind = classify();
   for (const game of lowered) game.requiredRoot = metadata.kind;
   if (metadata.kind === "full") reconciliationRules();
@@ -3368,6 +3460,9 @@ export function readDeviceClasses(
   function reconciliationRules(): void {
     const error = ts.DiagnosticCategory.Error;
     const setting = reconciliation ?? "pausedCorrectionsOnly";
+    if (deviceValues.counts.length && setting === "liveCorrections") {
+      report(exportNode, reconciliationCode, 'A count of devices (all) needs corrections: "pausedCorrectionsOnly": under "liveCorrections" the root replays whole events.', error);
+    }
     if (sharedValues.length && setting === "liveCorrections") {
       report(exportNode, reconciliationCode, `${sharedValues[0].kind} "${sharedValues[0].name}" of the game needs corrections: "pausedCorrectionsOnly": under "liveCorrections" the root replays whole events.`, error);
     }

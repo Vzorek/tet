@@ -615,6 +615,16 @@ class JsGame final {
         return m_shared;
     }
 
+    /// The package's values of devices and their counts, the same in every class (docs/full-root.md).
+    const shared::Devices& devices() const {
+        return m_devices;
+    }
+
+    /// Whether the game has shared values, or counts of devices: then its devices write and hold them.
+    bool shares() const {
+        return !m_shared.empty() || !m_devices.empty();
+    }
+
     /// Monotonic field `index` as a partial-root runtime LVar.
     LvarDescription lvar_description(std::size_t index) const {
         if (m_abi != partial_abi || index >= m_target_count)
@@ -1639,6 +1649,7 @@ class JsGame final {
     std::array<Lattice, Targets> m_targets{};
     std::array<Lvar, Targets> m_lvars{};
     std::vector<shared::Slot> m_shared;
+    shared::Devices m_devices;
     std::array<Event, Events> m_events{};
     std::array<RandomCapture, Captures> m_captures{};
     std::array<Read, Captures> m_observations{};
@@ -1866,10 +1877,41 @@ class JsGame final {
         // ContainerKind `kind` after the scalar fields (docs/storage.md). Of a container only what
         // keeps it within the state is checked: the build guarantees the rest. field([kind, initial, low, high], 3), the
         // package's next shared value (docs/full-root.md), without an export of its own, as each takes room in
-        // every engine.
+        // every engine. field([class, index, low, high], 4), the next value of devices: a number of a class's global
+        // state; field([of, class, field, bounds, (field, low, high) for each], 5), the next count of them.
         module.addExport("field", ff.newFunction([this](jac::Array data, jac::Value kind) {
             registration(Phase::Logic);
             auto at = [&](unsigned i) { return word(data.get<double>(i)); };
+            if (!kind.isUndefined() && word(kind.to<double>()) == 4) {
+                if (m_devices.fields.size() == 255 || at(0) >= shared::Place::none)
+                    throw std::runtime_error("value of devices capacity");
+
+                m_devices.fields.push_back({.cls = static_cast<std::uint8_t>(at(0)),
+                                            .index = static_cast<std::uint8_t>(at(1)),
+                                            .low = static_cast<std::int32_t>(at(2)),
+                                            .high = static_cast<std::int32_t>(at(3))});
+                return;
+            }
+
+            if (!kind.isUndefined() && word(kind.to<double>()) == 5) {
+                if (at(0) > static_cast<std::uint32_t>(shared::Count::Of::Min) ||
+                    m_shared.size() + m_devices.counts.size() >= 255)
+                    throw std::runtime_error("count of devices capacity or kind");
+
+                shared::Count count{.of = static_cast<shared::Count::Of>(at(0)),
+                                    .cls = static_cast<std::uint8_t>(at(1)),
+                                    .field = static_cast<std::uint8_t>(at(2)),
+                                    .where = {}};
+
+                for (unsigned i = 0; i < at(3); ++i)
+                    count.where.push_back({.field = static_cast<std::uint8_t>(at(4 + 3 * i)),
+                                           .low = static_cast<std::int32_t>(at(5 + 3 * i)),
+                                           .high = static_cast<std::int32_t>(at(6 + 3 * i))});
+
+                m_devices.counts.push_back(std::move(count));
+                return;
+            }
+
             if (!kind.isUndefined() && word(kind.to<double>()) == 3) {
                 if (at(0) > static_cast<std::uint32_t>(shared::Kind::Bounded) || m_shared.size() == 255)
                     throw std::runtime_error("shared value capacity or kind");
@@ -3777,9 +3819,9 @@ class JsGame final {
         throw std::runtime_error("invalid event capture");
     }
 
-    /// Shared value `slot` as the device shows it, where it does.
+    /// Shared value `slot` as the device shows it, where it does; past them, a count of devices.
     std::optional<double> shown(std::uint32_t slot) const {
-        if (slot >= m_shared.size())
+        if (slot >= m_shared.size() + m_devices.counts.size())
             throw std::runtime_error("no such shared value");
 
         const auto value = m_reads ? m_reads->shared(slot) : std::nullopt;

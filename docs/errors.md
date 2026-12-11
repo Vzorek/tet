@@ -31,7 +31,7 @@ A game:
 - 32 classes, the game among them
 - 1362 bytes of timeline events in a run. One takes 7 and its values; a pause and resume take 12; a change of a runtime param counts as an event.
 - 64 setup values, counted over all classes
-- 255 [values of the game](state.md#values-of-the-game)
+- 255 [values of the game](state.md#values-of-the-game) and [counts of devices](state.md#other-devices) together
 - 64 KB, once built
 
 A class:
@@ -43,6 +43,7 @@ A class:
 - 64 values in all its events: inputs, what they read of neighbors, random numbers
 - about 20 KB for its rules, its JavaScript and its device adapter, together with the cards it hosts
 - 4 open transactions
+- 4 bytes of numbers in its `global` state, if [`all`](state.md#other-devices) reads it
 
 An event:
 
@@ -52,9 +53,10 @@ An event:
 A run:
 
 - 180 devices
-- 65535 requests, or changes of values of the game, from each device
+- 65535 requests, or changes of values of the game and of its own values that `all` reads, from each device
+- 390,000 changes and tests that the root keeps: then it tests no more
 
-A number is whole, from 0 to 4294967295; a value of the game's up to 2147483647. A timer or period is at least a second.
+A number is whole, from 0 to 4294967295; a value of the game's, and one that `all` reads, up to 2147483647. A timer or period is at least a second.
 
 A project in Studio has at most 64 files, 64 folders and 2 MB; the simulator, 32 devices.
 

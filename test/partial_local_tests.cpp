@@ -83,8 +83,8 @@ struct Layouts {
         return type == side.type ? &side : nullptr;
     }
 
-    std::span<const bricks::tet::shared::Slot> shared() const {
-        return {};
+    bool shares() const {
+        return false;
     }
 };
 

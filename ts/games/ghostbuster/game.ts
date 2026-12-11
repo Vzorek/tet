@@ -1,5 +1,5 @@
 import {
-  all, definePackage, deviceClass, physical, run, runtime, seconds, setup, Bounded, number, Flag, defineGame,
+  all, definePackage, deviceClass, guards, physical, run, runtime, seconds, setup, number, Flag, defineGame,
 } from "../authoring.js";
 
 /*
@@ -17,21 +17,15 @@ const most = 60_000;
 const mostRate = 1_000;
 
 // How many there are, which the setup says: a device that no one has heard of must not be missed.
-// Its values are what every device must know of the others: how many artefacts are charged, how
-// many portals are closed, and the two things that happen once, for good.
+// Its values are the two things that happen once, for good.
 export const game = defineGame({
   params: {
     artefacts: setup.number({ min: 1, max: mostRate }),
     portals: setup.number({ min: 1, max: mostRate }),
   },
-  state: { global: {
-    charged: Bounded({ min: 0, max: mostRate }, 0),
-    closed: Bounded({ min: 0, max: mostRate }, 0),
-    unlocked: Flag(),
-    won: Flag(),
-  } },
+  state: { global: { unlocked: Flag(), won: Flag() } },
 });
-const { charged, closed, unlocked, won } = game.state.global;
+const { unlocked, won } = game.state.global;
 
 // A charger; its held button is the admin signal.
 export const charger = deviceClass({
@@ -102,15 +96,17 @@ export const artefact = deviceClass({
     goal: runtime.number({ min: 0, max: 100 }, 90), // percent of the capacity
     haunted: runtime.number({ min: 0, max: mostRate }, 100),
   },
-  state: { local: {
-    charge: number({ min: 0, max: most }, 0),
-    // Its buttons change them, which nothing but a device's own state allows.
-    chargeRate: number(setup.number({ min: 0, max: mostRate })),
-    drainRate: number(setup.number({ min: 0, max: mostRate })),
-    beams: number({ min: 0, max: mostRate }, 0),
-    ghosts: number({ min: 0, max: mostRate }, 0),
-    counted: number({ min: 0, max: 2 }, 0), // 1 among the charged, 2 having said that all are
-  } },
+  state: {
+    local: {
+      charge: number({ min: 0, max: most }, 0),
+      // Its buttons change them, which nothing but a device's own state allows.
+      chargeRate: number(setup.number({ min: 0, max: mostRate })),
+      drainRate: number(setup.number({ min: 0, max: mostRate })),
+      beams: number({ min: 0, max: mostRate }, 0),
+      ghosts: number({ min: 0, max: mostRate }, 0),
+    },
+    global: { charged: number({ min: 0, max: 1 }, 0) }, // at its goal
+  },
 });
 const a = artefact.state;
 artefact.every(seconds(1), a.local.beams.set(beaming)).precondition(a.local.beams.isNot(beaming));
@@ -129,15 +125,14 @@ artefact.on("faster", a.local.chargeRate.addClamped(1));
 artefact.on("harder", a.local.drainRate.addClamped(1));
 artefact.on("softer", a.local.drainRate.subtract(1)).precondition(a.local.drainRate.atLeast(1));
 artefact.on("empty", a.local.charge.set(0)).precondition(a.local.charge.atLeast(1));
-// Phase 1: every artefact at its goal at the same time. Each says when it is and when it no longer is; once all of them
-// are, the charged ones unlock the portals. Each says so
-// itself, rather than only the first: of two at once the second would be a conflict for the game.
-artefact.every(seconds(1), [charged.add(1), a.local.counted.set(1)])
-  .precondition(all(a.local.counted.atMost(0), run(({ local, params }) => local.charge * 100 >= params.goal * params.capacity)));
-artefact.every(seconds(1), [charged.subtract(1), a.local.counted.set(0)])
-  .precondition(all(a.local.counted.atLeast(1), run(({ local, params }) => local.charge * 100 < params.goal * params.capacity)));
-artefact.every(seconds(1), [unlocked.raise(), a.local.counted.set(2)])
-  .precondition(all(a.local.counted.is(1), charged.atLeast(game.params.artefacts)));
+// Phase 1: every artefact at its goal at the same time. Each says whether it is; once all of them are, one that hears so
+// unlocks the portals. The root tests the count again.
+artefact.every(seconds(1), a.global.charged.set(1))
+  .precondition(all(a.global.charged.is(0), run(({ local, params }) => local.charge * 100 >= params.goal * params.capacity)));
+artefact.every(seconds(1), a.global.charged.set(0))
+  .precondition(all(a.global.charged.is(1), run(({ local, params }) => local.charge * 100 < params.goal * params.capacity)));
+const charged = artefact.all.where(a.global.charged.atLeast(1)).count();
+artefact.every(seconds(1), guards().when(unlocked.atMost(0), unlocked.raise())).precondition(charged.atLeast(game.params.artefacts));
 
 export const portal = deviceClass({
   name: "portal",
@@ -146,13 +141,15 @@ export const portal = deviceClass({
     boostTimes: runtime.number({ min: 1, max: mostRate }, 10), // how many times as much after an admin signal
     boostFor: runtime.number({ min: 0, max: mostRate }, 5),    // seconds
   },
-  state: { local: {
-    energy: number(setup.number({ min: 0, max: most })),
-    boost: number({ min: 0, max: mostRate }, 0), // seconds of it left
-    beams: number({ min: 0, max: mostRate }, 0),
-    counted: number({ min: 0, max: 2 }, 0), // 1 among the closed, 2 having said that all are
-    hue: number({ min: 0, max: 4 }, 0), // red, orange, yellow, green, blue
-  } },
+  state: {
+    local: {
+      energy: number(setup.number({ min: 0, max: most })),
+      boost: number({ min: 0, max: mostRate }, 0), // seconds of it left
+      beams: number({ min: 0, max: mostRate }, 0),
+      hue: number({ min: 0, max: 4 }, 0), // red, orange, yellow, green, blue
+    },
+    global: { closed: number({ min: 0, max: 1 }, 0) },
+  },
 });
 const o = portal.state;
 const open = o.local.energy.atLeast(1);
@@ -168,9 +165,9 @@ portal.every(seconds(1), o.local.boost.set(portal.params.boostFor))
 portal.on("next", o.local.hue.add(1)).precondition(all(open, o.local.hue.atMost(3)));
 portal.on("wrap", o.local.hue.set(0)).precondition(all(open, o.local.hue.atLeast(4)));
 // Phase 2: the players win when every portal is closed.
-portal.every(seconds(1), [closed.add(1), o.local.counted.set(1)]).precondition(all(o.local.counted.atMost(0), o.local.energy.atMost(0)));
-portal.every(seconds(1), [won.raise(), o.local.counted.set(2)])
-  .precondition(all(o.local.counted.is(1), closed.atLeast(game.params.portals)));
+portal.every(seconds(1), o.global.closed.set(1)).precondition(all(o.global.closed.is(0), o.local.energy.atMost(0)));
+const closed = portal.all.where(o.global.closed.atLeast(1)).count();
+portal.every(seconds(1), guards().when(won.atMost(0), won.raise())).precondition(closed.atLeast(game.params.portals));
 
 export default definePackage({
   root: "full",

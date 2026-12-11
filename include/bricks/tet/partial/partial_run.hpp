@@ -358,13 +358,16 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
                        : std::string{};
     }
 
-    /// Timeline events the timeline refused; under a full root, a journal too small for the game and the devices whose
-    /// records no longer apply.
+    /// Timeline events the timeline refused; under a full root, a journal too small for the game, a full table of shared
+    /// values and the devices whose records no longer apply.
     std::string warning() const override {
         auto out = m_root && m_root->refused() ? timeline_warning(m_root->refused()) : std::string{};
 
         if (!m_capacity.empty())
             out += (out.empty() ? "" : "; ") + m_capacity;
+
+        if (const auto* order = m_root ? m_root->order() : nullptr; order && order->full())
+            out += (out.empty() ? "" : "; ") + std::string("the table of shared values is full: nothing is tested again");
 
         for (const auto& device :
              m_views ? m_views->devices() : std::span<const std::unique_ptr<RootViews::Device>>{}) {
@@ -798,7 +801,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
             start_values(session);
 
-            if (!m_game->shared().empty())
+            if (m_game->shares())
                 m_gossip = std::make_unique<shared::Gossip>(
                     m_local ? static_cast<shared::Store&>(*m_local) : *m_root, run, m_local ? m_resident.mac : 0,
                     m_resident.random, [this](std::uint64_t local_ms) { return time(local_ms).session; });
@@ -979,7 +982,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
      */
     std::string archive_warning(std::size_t devices, std::size_t hours) const {
         const auto hour = devices * (RootViews::archive_bytes_per_hour +
-                                     (m_game->shared().empty() ? 0 : RootViews::shared_bytes_per_hour));
+                                     (m_game->shares() ? RootViews::shared_bytes_per_hour : 0));
         const auto capacity = m_device.journal().capacity();
 
         if (devices == 0 || capacity >= hour * hours)

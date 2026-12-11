@@ -286,6 +286,14 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/games/raid-boss/game.ts ../ts/games/raid-boss/altar-generic.ts
             ../ts/games/raid-boss/game-generic.ts ../ts/games/raid-boss/shrine-generic.ts
         VERBATIM)
+    # Counts of devices under a full root (docs/state.md#other-devices).
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/roll-call/package.bin
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
+            --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/roll-call/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/roll-call
+        DEPENDS game_build ${game_build_sources}
+            ../ts/games/roll-call/game.ts ../ts/games/roll-call/member-generic.ts
+        VERBATIM)
     # Game invariants under a full root, checked by the root over every device's state.
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/full-invariants/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
@@ -338,7 +346,7 @@ if (TET_BUILD_RUNTIME_TESTS)
         ${BAYOU_JS_DIR}/full-charging/package.bin ${BAYOU_JS_DIR}/full-ticks/package.bin
         ${BAYOU_JS_DIR}/lights-score/package.bin ${BAYOU_JS_DIR}/lights-score-paused/package.bin
         ${BAYOU_JS_DIR}/full-invariants/package.bin ${BAYOU_JS_DIR}/raid-boss/package.bin
-        ${BAYOU_JS_DIR}/partial/package.bin ${BAYOU_JS_DIR}/timers/package.bin
+        ${BAYOU_JS_DIR}/roll-call/package.bin ${BAYOU_JS_DIR}/partial/package.bin ${BAYOU_JS_DIR}/timers/package.bin
         ${BAYOU_JS_DIR}/schedule/package.bin ${BAYOU_JS_DIR}/schedule-pausable/package.bin
         ${BAYOU_JS_DIR}/routing/package.bin ${BAYOU_JS_DIR}/trucks/package.bin
         ${BAYOU_JS_DIR}/trucks-partial/package.bin ${BAYOU_JS_DIR}/trucks-always/package.bin
@@ -647,7 +655,10 @@ if (TET_BUILD_RUNTIME_TESTS)
         foreach (layout dense spread)
             add_test(NAME shared_field_${layout} CONFIGURATIONS Measurements
                 COMMAND shared_field_measurements ${BAYOU_JS_DIR} ${layout} 100 1)
-            set_tests_properties(shared_field_${layout} PROPERTIES TIMEOUT 7200 LABELS measurements)
+            add_test(NAME shared_field_${layout}_counts CONFIGURATIONS Measurements
+                COMMAND shared_field_measurements ${BAYOU_JS_DIR} ${layout} 100 1 roll-call)
+            set_tests_properties(shared_field_${layout} shared_field_${layout}_counts
+                PROPERTIES TIMEOUT 7200 LABELS measurements)
         endforeach()
         add_test(NAME flag_race_crowd_ns3 CONFIGURATIONS Measurements
             COMMAND flag_race_schwi_tests ${BAYOU_JS_DIR} crowd --ns3 50 100)

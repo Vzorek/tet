@@ -567,7 +567,7 @@ void organizer(Field& field) {
     field.place(West, 0);
     require(field.show({Root, West, Wing, East, Late}, 50), "a hit from before it no longer matters");
     require(!change({{Operation::Set, 0, 1001}}) && !change({{Operation::Add, 1, 5}}) && !change({}) &&
-                !change({{Operation::Raise, 0, 5}}) && !change(Parts(5, {Operation::Add, 0, 1})),
+                !change({{Operation::Raise, 0, 5}}) && !change(Parts(tet::shared::Write::max_parts + 1, {Operation::Add, 0, 1})),
             "what is no change of the game's values is refused");
 
     require(change({{Operation::Add, 0, 250}}), "an add");

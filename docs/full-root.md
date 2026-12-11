@@ -26,9 +26,19 @@ A device that misses answers shows the last one and the writes it has heard of. 
 
 NOTE: order is as good as the devices' clocks: within a second or so.
 
+An event happens after every write its device has heard, so that the root puts it after them too: at most a second after the device's own clock says.
+
+## Values of devices
+
+A class that [`all`](state.md#other-devices) reads has its devices write the numbers in its `global` state as shared values are written: all of them as the device joins, then each change, beside its event's changes of values of the game. The root keeps each device's values at each moment, as it keeps values of the game. Its answer gives each device's last values beside its counter.
+
+A device works out a count from the root's answer and the writes it holds on top. The root works it out at the moment a test is at.
+
+The table of writes and tests is reserved when the run starts: 390,000 entries (`shared::Order`), 16 bytes each. One write a device every 30 seconds, with one test each, fills half of it in 8 hours at 100 devices. A full table counts what comes, last, and tests nothing any more; the `warning` of `status` on the [console](console.md) says so.
+
 ## Conflicts
 
-An event may have tests of these values, and its `merge`. When a late write changes what they were, the root tests each event again, at its place in the order.
+An event may have tests of these values, or of counts of devices, and its `merge`. When a late write changes what they were, the root tests each event again, at its place in the order.
 
 If one no longer holds, that is a [conflict](state.md#conflicts). Depending on the `application`, the root puts the merge in its place, or asks. A merge changes values of the game only; the device's own state stays as it was.
 

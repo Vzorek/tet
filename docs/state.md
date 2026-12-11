@@ -32,7 +32,7 @@ A class declares what each of its devices has. `defineGame` declares what there 
 
 The [kind of root](#settings) is chosen for the whole game.
 
-NOTE: devices do not read `global` state of each other. Use a [value of the game](#values-of-the-game).
+NOTE: devices read `global` state of each other only through [`all`](#other-devices).
 
 ## Types
 
@@ -164,9 +164,37 @@ NOTE: so a value can still change until the root has heard every device. Let onl
 
 NOTE: the clocks of two devices can differ by a second. Closer changes may be swapped.
 
+## Other devices
+
+`<class>.all` is every device of a class that has been heard of, itself included. A device that is off counts with its last values, so how many there should be comes from the setup.
+
+```ts
+export const artefact = deviceClass({
+  name: "artefact",
+  state: { global: { charged: number({ min: 0, max: 1 }, 0) } },
+});
+const charged = artefact.all.where(artefact.state.global.charged.atLeast(1)).count();
+
+artefact.every(seconds(1), guards().when(game.state.global.unlocked.atMost(0), game.state.global.unlocked.raise()))
+  .precondition(charged.atLeast(game.params.artefacts));
+```
+
+The portals unlock once every artefact is charged.
+
+- **`.where(<test>)`**: those whose values pass `atLeast`, `atMost` or `is` of a number, alone or in `all(...)`.
+- **`.count()`**, **`.sum(<field>)`**, **`.max(<field>)`**, **`.min(<field>)`**: how many, or of a number in the class's `global` state. With none: 0, the field's minimum for `max`, its maximum for `min`.
+- **`.atLeast(<n>)`**, **`.atMost(<n>)`**: tests of them, in a [condition](#conditions) or in the `when` of a `guards()`. `n` is a number, a param or a value the event recorded.
+- **`<class>.all`** or **`.where(<test>)`** alone: a condition that there is one.
+
+They read the numbers in the class's `global` state: at most 4 bytes of them, 1 for a number up to 255, 2 up to 65535, else 4. Each device of the class writes them, as it joins and when they change, like a change of a [value of the game](#values-of-the-game).
+
+With a full root and `corrections: "pausedCorrectionsOnly"`. Not in a postcondition, a reaction, a request's or transaction's rule, or a guest class.
+
+NOTE: a device changes nobody's values but its own. At most one change a device every 30 seconds, of values of the game and its own together, keeps the radio below 75 % at 100 devices.
+
 ## Conditions
 
-The device tests a condition before it acts, whatever the style. With values of the game, the root tests it again.
+The device tests a condition before it acts, whatever the style. With values of the game and counts of devices, the root tests it again.
 
 ### `.precondition(<test>, [<merge>], [<application>])`
 
@@ -186,9 +214,11 @@ A rule has at most one of each; `all(...)` joins several tests.
 
 ## Conflicts
 
-Only with values of the game and a full root. The device tests the value it shows. The root tests again, with the value there was when the event happened. If the test fails there, the event is a conflict.
+Only with values of the game or counts of devices, and a full root. The device tests the value it shows. The root tests again, with the value there was when the event happened. If the test fails there, the event is a conflict.
 
 > The boss has 100 left. Two altars hit it, out of reach of each other. On both, the test holds. The root puts the hits in order: the first leaves 0, so the second is a conflict.
+
+> At 10:00 an artefact sees 10 charged and unlocks. At 10:20 a device comes back: it lost its charge at 9:50. The root puts that in its place. At 10:00 there were 9, so the unlock is now a conflict.
 
 A conflict stands, and is listed for the organizer, unless a merge says otherwise. Conflicts come and go: a change heard late can make a test fail, or hold again.
 

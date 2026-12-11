@@ -158,9 +158,9 @@ void hitting(const Package& package) {
         require(altar.play.shared()->hold(change(other, 1, 50, 100)) && altar.hp() == 900, "a heal of a whole boss");
         require(altar.play.shared()->hold(change(other, 2, 150, 100)) && altar.hp() == 1000, "and of a hurt one");
 
-        // The session clock may step back; a device's writes do not.
-        require(altar.hit(90) == R::Applied && altar.play.shared()->write(own, 2)->when == 100,
-                "a hit at 90, after 100");
+        // An event happens after what its device heard, as the session clock may step back.
+        require(altar.hit(90) == R::Applied && altar.play.shared()->write(own, 2)->when == 151,
+                "a hit at 90, after the heal heard at 150");
         require(altar.play.shared()->hold(change(other, 3, 200, -850)) && altar.hp() == 50, "nearly dead");
         require(altar.hit(300) == R::Applied && altar.hp() == 0, "it stops at 0");
         require(altar.hit(400) == R::Refused && altar.play.value(hits) == 3 && altar.hp() == 0,
