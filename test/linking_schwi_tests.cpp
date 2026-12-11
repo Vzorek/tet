@@ -550,7 +550,7 @@ void told_again(Field& field) {
         field.resident(Root).off = true;
     });
     field.pass(90'000ms);
-    require(field.node(Two).error() == tet::Error::Setup, "nobody lists it");
+    require(!field.node(Two).error() && field.node(Two).problem() == "waiting for the root", "nobody lists it");
     field.resident(Root).off = false;
     field.pass(5000ms);
     field.console("link altar " + field.text(Two));

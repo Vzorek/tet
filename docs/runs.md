@@ -57,12 +57,13 @@ The root's clock can count 49 days. A new run does not set it back.
 1. The device gets the session, its setup and the game from its neighbors.
 2. It picks its class: the one the organizer gave it, else that of its row in the setup, else the one its `class` command set. Without any it is `unassigned` and waits.
 3. It checks that it can play it: that the class has a screen for its type, and that the values it needs are there.
-4. It sends a join, every 2 seconds, until it finds itself among the members. After a minute it stops with the error `Setup`, until the next run or until the organizer gives it a class.
+4. It sends a join, every 2 seconds, and after a minute every 60 to 90, until it finds itself among the members.
 
 Why a device does not play is under `problem` in its [`status`](console.md#status):
 
 - **`waiting for ...`**: the game has not arrived yet.
 - **`joining`**: it asks to be let in.
+- **`waiting for the root`**: nobody has answered for a minute. It goes on asking.
 - **`unassigned`**: it waits for a class.
 - **anything else**: its class cannot be played here, or an error stopped it.
 

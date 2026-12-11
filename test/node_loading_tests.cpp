@@ -647,12 +647,17 @@ void devices_join_mid_run(const Packages& packages, bool full) {
     require(control.seq == seq && control.members.size() == 1, "a join with a class the game lacks is not listed");
 }
 
-/// A device the root does not list gives up after `Joiner::max_tries` joins and reports why.
-void refused_joins_stop(const Packages& packages) {
+/// A device the root does not list goes on asking, after a minute only now and then, says that it waits for the root, and
+/// joins once the root answers.
+void unanswered_joins_go_on(const Packages& packages) {
     Resident spare(spare_mac);
-    std::size_t joins = 0;
-    spare.node->send = [&](const std::vector<std::uint8_t>& bytes, std::uint8_t) {
-        joins += bytes[0] == tet::JoinFrame::tag;
+    std::vector<std::uint64_t> joins;
+    std::uint64_t now = 0;
+    spare.node->send = [&](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
+        if (bytes[0] == tet::JoinFrame::tag) {
+            joins.push_back(now);
+            require(ttl >= 10, "heard far away");
+        }
     };
     const auto game = spare.put(packages.partial);
     const auto setup = spare.put(tet::encode(lineup(packages.partial_name, 1, {})));
@@ -661,12 +666,47 @@ void refused_joins_stop(const Packages& packages) {
     spare.follow(1, session, 1);
     require(spare.node->status() == Status::Waiting && spare.node->problem() == "joining", "the device joins");
 
-    for (std::uint64_t now = 0; now <= 70'000; now += 100)
+    for (; now <= 60'000; now += 100)
         spare.node->poll(now);
 
-    require(joins == 30 && spare.node->status() == Status::Invalid && spare.node->problem() == "join refused" &&
-                spare.node->error() == tet::Error::Setup,
-            "after 30 unanswered joins it stops and shows the refusal");
+    require(joins.size() >= 25 && joins.size() <= 30, "every 2 seconds for a minute");
+
+    for (; now <= 1'800'000; now += 100)
+        spare.node->poll(now);
+
+    require(joins.size() >= 48 && joins.size() <= 59, "then at most once a minute");
+    require(spare.node->status() == Status::Waiting && spare.node->problem() == "waiting for the root" &&
+                !spare.node->error(),
+            "which is no error");
+
+    spare.node->receive(
+        root_mac, tet::encode(tet::MembersPacket{.run = 1, .members = {{.id = player_mac}, {.id = spare_mac}}}), now);
+    spare.node->poll(now);
+    require(spare.node->status() == Status::Loaded && spare.node->problem().empty(), "it plays once it is listed");
+}
+
+/// A device of the run goes on without the root, also after it restarts.
+void members_play_without_the_root(const Packages& packages, bool full) {
+    Pair pair(packages, full);
+    pair.create();
+    pair.run(15'000);
+    pair.root->start(pair.now);
+    pair.run(1000);
+    require(pair.play(pair.now), "the device plays");
+
+    pair.root.reset();
+
+    for (const bool restarted : {false, true}) {
+        if (restarted)
+            pair.boot_player();
+
+        for (const auto end = pair.now + 300'000; pair.now < end; pair.now += 100)
+            pair.player->poll(pair.now);
+
+        require(pair.player->status() == Status::Loaded && pair.player->problem().empty() && !pair.player->error(),
+                "five minutes without the root stop nothing");
+        require(pair.play(pair.now), "and it plays on");
+    }
 }
 
 void legacy_control_storage_is_cleared_explicitly(const Packages& packages) {
@@ -743,7 +783,9 @@ int main(int argc, char** argv) {
     restarts_never_reuse_event_identities(packages);
     devices_join_mid_run(packages, false);
     devices_join_mid_run(packages, true);
-    refused_joins_stop(packages);
+    unanswered_joins_go_on(packages);
+    members_play_without_the_root(packages, false);
+    members_play_without_the_root(packages, true);
     legacy_control_storage_is_cleared_explicitly(packages);
     std::cout << "Node loading, retry, validation and restart tests passed\n";
 }

@@ -502,7 +502,7 @@ inline std::optional<MembersPacket> decode_members_packet(std::span<const std::u
 
 /**
  * @brief `0xc3`: a device asks the root to join the run with its class and the setup row that matched it, by Flood
- * until the register lists it or the root has not listed it after `max_tries` (docs/runs.md); or it
+ * until the register lists it, more rarely after the first minute (docs/runs.md); or it
  * has no class, and waits until the organizer links one to it (docs/runs.md).
  *
  * Wire format, little endian: the tag, u32 run, the 6-byte id, u8 class index, u8 setup row, str8 device type, str8

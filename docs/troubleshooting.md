@@ -3,7 +3,7 @@
 ## A device does not join
 
 - It says `unassigned`: nobody told it what it plays. Give it a class on the [admin page](admin.md#prepare).
-- It is too far. Within reach of the root, or of a device that has joined, it joins by itself.
+- It says `waiting for the root`: the root is off, or it is too far. Within reach of the root, or of a device that has joined, it joins by itself.
 - It has another version of Tet, which speaks differently. [Install](devices.md#building) the same on all.
 - Its firmware is for the test bench, with a weak radio.
 - The game has no [screen](screens.md) for its type.
@@ -23,7 +23,7 @@ The game on that device has stopped. The others go on. A new run brings it back;
 - **`Journal`**: that record is damaged.
 - **`Clock`**: the run lasts too long.
 - **`Requests`**: it asked the root too often.
-- **`Setup`**: its class or values do not fit: give it another class, or correct the setup. Or the root did not answer for a minute: restart it near the root.
+- **`Setup`**: its class or values do not fit: give it another class, or correct the setup.
 - **`Package`**: the game does not load here. Install it again, or update the device.
 - **`Memory`**: the game is too big for this device.
 - **`Logic`**: a mistake in the JavaScript of the game's rules. It stops every device that comes to it.

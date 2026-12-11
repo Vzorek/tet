@@ -701,10 +701,8 @@ class Node {
         if (m_device.full() && !m_error && m_run)
             fail(Error::StorageFull, m_device._error);
 
-        if (m_joining && m_joiner.refused()) {
-            stop_joining();
-            fail(Error::Setup, "join refused");
-        }
+        if (m_joining && m_joiner.unanswered())
+            m_problem = "waiting for the root";
 
         if (m_run)
             guard([&] { m_run->poll(local_ms); });
@@ -957,15 +955,18 @@ class Node {
 
   private:
     /**
-     * A device's join, by Flood every `period_ms` while it is joining and the register does not list it, at most
-     * `max_tries` times. Each join sent again is a failed delivery for the Flood TTL, which adapts while the device
+     * A device's join, by Flood while it is joining and the register does not list it: `quick_tries` times every
+     * `period_ms`, then every `slow_ms` and up to `slow_spread_ms` more, so that a hundred devices without a root do
+     * not fill the air. Each join sent again is a failed delivery for the Flood TTL, which adapts while the device
      * joins, as an uplink's retries are. A device without a class says by the same frame that it waits for one, ever
      * less often, as nothing answers that until the organizer links it.
      */
     class Joiner final : public Airtime::Source {
       public:
         static constexpr std::uint64_t period_ms = 2000;
-        static constexpr std::size_t max_tries = 30;
+        static constexpr std::size_t quick_tries = 30;
+        static constexpr std::uint64_t slow_ms = 60'000;
+        static constexpr std::uint64_t slow_spread_ms = 30'000;
         static constexpr std::uint64_t first_wait_ms = 10'000;
         static constexpr std::uint64_t longest_wait_ms = 60'000;
         static constexpr std::uint64_t spread_ms = 4000;
@@ -988,16 +989,17 @@ class Node {
                 return frame(JoinFrame::no_class, Member::no_row, output);
             }
 
-            if (!m_node.m_joining || control.member(m_node.m_mac) || local_ms < m_next || refused())
+            if (!m_node.m_joining || control.member(m_node.m_mac) || local_ms < m_next)
                 return std::nullopt;
 
-            if (m_next)
+            // Slow tries are too rare to raise the TTL again, so each starts it over.
+            if (unanswered())
+                m_node.m_airtime.flood().adapt(true);
+            else if (m_tries)
                 m_node.m_airtime.flood().missed(local_ms);
 
-            m_next = local_ms + period_ms;
-
-            if (++m_tries > max_tries)
-                return std::nullopt;
+            ++m_tries;
+            m_next = local_ms + (unanswered() ? slow_ms + m_node.m_random() % slow_spread_ms : period_ms);
 
             return frame(m_member.class_index, m_member.row, output);
         }
@@ -1015,9 +1017,9 @@ class Node {
             m_wait_ms = first_wait_ms;
         }
 
-        /// The last try went unanswered for a period: the root did not list this device.
-        bool refused() const {
-            return m_tries > max_tries;
+        /// The quick tries are spent: the root is off or too far, or lists no more devices.
+        bool unanswered() const {
+            return m_tries >= quick_tries;
         }
 
       private:
@@ -1318,7 +1320,7 @@ class Node {
 
         load();
 
-        // Told again after the root did not list it, it tries again.
+        // Told again after its class did not fit, it tries again.
         if (m_linked == frame.class_name && m_error != Error::Setup)
             return;
 
@@ -1614,7 +1616,7 @@ class Node {
     /**
      * Root: lists a device whose join names this run, a class another device may play: a resident class, not the
      * singleton, and a row of the setup or none. Devices are trusted to have checked the rest themselves. A refused
-     * device is not listed and gives up after `Joiner::max_tries`. One whose class is not the one the organizer linked
+     * device is not listed. One whose class is not the one the organizer linked
      * to it, or that waits for one, is told its class instead. The members' push is the device's acknowledgement,
      * pushed again to a listed device.
      */
