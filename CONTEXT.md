@@ -94,13 +94,18 @@ _visit_ is the card held to the reader. Its _device type_ is the tag's model.
 
 **Hop**:
 One edge of the _network_: two _residents_ within radio reach, or a _guest_ and the
-_host_ it is visiting. A link between two parts of one device, such as a phone on a
-box's USB, is not a hop. A flooded message carries how many hops it may still travel,
-and which kinds of link (radio, USB, Bluetooth, Ethernet) it may cross.
+_host_ it is visiting. Each has a cost, which exists only to define the _neighborhood_:
+
+| Cost | Between | Networks |
+| --- | --- | --- |
+| 0 | parts of one device | USB |
+| 1 | devices close in the world | ESP-NOW, Bluetooth, NFC |
+| 2 | devices anywhere | Ethernet, the internet |
 
 **Neighborhood**:
-The set of _devices_ one _hop_ from a given device. A _guest_'s neighborhood during a
-_visit_ is its _host_ alone; a host's neighborhood includes the guests visiting it.
+The set of _devices_ that a given device reaches at a cost of at most 1 in all. A
+_guest_'s neighborhood during a _visit_ is its _host_ alone; a host's neighborhood
+includes the guests visiting it.
 _Avoid_: nearby, in range
 
 **Neighbor**:
