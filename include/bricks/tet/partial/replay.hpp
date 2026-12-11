@@ -50,10 +50,10 @@ class Replay {
         }
     };
 
-    /// Replays the records of device `owner` in `run`; what its rules emit goes to `effects`, their values through
+    /// Replays the records of device `owner` in `session`; what its rules emit goes to `effects`, their values through
     /// `values`.
-    Replay(Game& game, std::uint32_t run, DeviceId owner, bayou::Effects& effects, Game::RecordBytes values)
-        : m_game(game), m_run(run), m_owner(owner), m_effects(effects), m_values(values) {}
+    Replay(Game& game, std::uint32_t session, DeviceId owner, bayou::Effects& effects, Game::RecordBytes values)
+        : m_game(game), m_session(session), m_owner(owner), m_effects(effects), m_values(values) {}
 
     Replay(const Replay&) = delete;
     Replay& operator=(const Replay&) = delete;
@@ -156,7 +156,7 @@ class Replay {
 
   private:
     Game& m_game;
-    std::uint32_t m_run = 0;
+    std::uint32_t m_session = 0;
     DeviceId m_owner = 0;
     bayou::Effects& m_effects;
     Game::RecordBytes m_values;
@@ -167,7 +167,7 @@ class Replay {
              DeviceId counterpart = 0) const {
         const bayou::ExecutionContext context{
             .id = {.origin = static_cast<bayou::Origin>(m_owner), .sequence = played.sequence},
-            .epoch = m_run,
+            .epoch = m_session,
             .origin_identity = m_owner,
             .owner_identity = m_owner,
             .counterpart = counterpart};

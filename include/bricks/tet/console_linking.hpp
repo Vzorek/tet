@@ -40,8 +40,8 @@ inline std::string hex_text(std::string_view text) {
 } // namespace detail
 
 /**
- * @brief A root's console verbs for linking classes to devices by hand: `devices`, `classes`, `link`, `unlink` and
- * `blink` (docs/runs.md has their formats). Answers nothing for any other.
+ * @brief A root's console verbs for the classes the organizer stores on devices: `devices`, `classes`, `link`, `unlink` and
+ * `blink` (docs/sessions.md has their formats). Answers nothing for any other.
  * @throws std::runtime_error For a malformed or refused one; nothing is changed then.
  */
 template <class Node>
@@ -61,14 +61,14 @@ std::optional<std::string> linking_command(Node& node, std::string_view command,
 
         const auto index = detail::read_hex_number(word);
         const auto devices = node.listed_devices();
-        const auto head = detail::hex_number(devices.size()) + " " + detail::hex_number(node.current_setup_id(), 16) +
+        const auto head = detail::hex_number(devices.size()) + " " + detail::hex_number(node.current_setup(), 4) +
                           " " + (node.started() ? "1" : "0") + " ";
 
         if (index >= devices.size())
             return answer(head + "0");
 
         const auto& device = devices[static_cast<std::size_t>(index)];
-        const auto place = device.place.value_or(Setup::Place{});
+        const auto place = device.place.value_or(Notes::Place{});
         const auto heard = device.heard_ms && *device.heard_ms <= now_ms
                                ? detail::hex_number(now_ms - *device.heard_ms)
                                : std::string("-");
@@ -123,7 +123,8 @@ std::optional<std::string> linking_command(Node& node, std::string_view command,
         return answer(detail::hex_number(devices.size()));
     }
 
-    return answer(detail::hex_number(node.link(devices, class_name, now_ms)));
+    node.link(devices, class_name, now_ms);
+    return answer(detail::hex_number(devices.size()));
 }
 
 } // namespace bricks::tet

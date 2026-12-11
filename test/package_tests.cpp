@@ -184,7 +184,7 @@ void malformed_packages() {
                 "a LocalPlay package reconciles nothing"),
             "LocalPlay (ABI 2) only reconciles never");
 
-    require(rejects([](auto& s) { s.expected_hours = 0; }, "invalid package expected hours"), "a run of no hours");
+    require(rejects([](auto& s) { s.expected_hours = 0; }, "invalid package expected hours"), "a session of no hours");
     require(decode_package_index(from_hex(golden_hex)).expected_hours == 8, "the golden game expects 8 hours");
     require(rejects([](auto& s) { s.adapters[0].class_index = 2; }, "package device adapter for unknown class"),
             "a device adapter for a class index past the classes");
@@ -393,19 +393,19 @@ void library_ranges() {
 
 /// A setup whose devices section breaks a rule, and link frames that do not read.
 void check_linking_formats() {
-    const auto refused = [](const Setup& setup) {
+    const auto refused = [](const Notes& notes) {
         try {
-            return encode(setup).empty();
+            return encode(notes).empty();
         } catch (const std::runtime_error&) {
             return true;
         }
     };
-    Setup setup{.name = "s", .revision = 1, .game = "golden", .devices = {{.id = 1, .link = "player"}}};
-    require(!refused(setup), "a link");
-    setup.devices[0].place = Setup::Place{.map = std::string(300, 'm')};
-    require(refused(setup), "a map's name is at most 255 bytes");
+    Notes notes{.setup = 1, .devices = {{.id = 1, .link = "player"}}};
+    require(!refused(notes), "a link");
+    notes.devices[0].place = Notes::Place{.map = std::string(300, 'm')};
+    require(refused(notes), "a map's name is at most 255 bytes");
 
-    const auto bytes = LinkFrame{.run = 1, .id = 2, .what = LinkFrame::What::Link, .class_name = "player"}.encode();
+    const auto bytes = LinkFrame{.session = 1, .id = 2, .what = LinkFrame::What::Link, .class_name = "player"}.encode();
     require(LinkFrame::read(bytes).has_value(), "a frame");
 
     for (std::size_t size = 0; size < bytes.size(); ++size)
@@ -415,10 +415,18 @@ void check_linking_formats() {
     wrong.push_back(0);
     require(!LinkFrame::read(wrong), "longer");
     wrong = bytes;
-    wrong[1 + 4 + device_id_bytes] = 3;
+    wrong[1 + 4 + device_id_bytes] = 4;
     require(!LinkFrame::read(wrong), "of an unknown kind");
 
-    const JoinFrame join{.run = 1, .id = 2, .class_index = 0, .type = "generic", .name = "box-3"};
+    const auto answer = LinkFrame{.session = 1, .id = 2, .what = LinkFrame::What::Joined, .class_index = 3, .owner = 9};
+    const auto answers = answer.encode();
+    require(answers.size() == 1 + 4 + device_id_bytes + 1 + 1 + 4, "an answer: 17 bytes");
+    const auto back = LinkFrame::read(answers);
+    require(back && back->class_index == 3 && back->owner == 9 && !back->nearby() && bytes.size() &&
+                LinkFrame::read(bytes)->nearby(),
+            "an answer goes by Flood, a link to neighbours");
+
+    const JoinFrame join{.session = 1, .id = 2, .class_index = 0, .type = "generic", .name = "box-3"};
     const auto joins = join.encode();
     require(JoinFrame::read(joins).has_value(), "a join");
 
@@ -445,7 +453,7 @@ void check_linking_formats() {
     nobody.id = 0;
     require(!JoinFrame::read(nobody.encode()), "from nobody");
 
-    const GuestFrame guest{.run = 1, .card = 2, .class_index = 3, .label = bayou::CardLabel{.colour = 4, .marking = 5}};
+    const GuestFrame guest{.session = 1, .card = 2, .class_index = 3, .label = bayou::CardLabel{.colour = 4, .marking = 5}};
     const auto guests = guest.encode();
     require(GuestFrame::read(guests) == guest, "a guest");
 
@@ -453,66 +461,29 @@ void check_linking_formats() {
         require(!GuestFrame::read(std::span(guests).first(size)), "cut short");
 }
 
-/// Every link by hand makes a revision of the setup, and every relink before the start a session of it: many times more
-/// than fit. One setup is of an older format, which this firmware does not read.
+/// The organizer's notes and setups replace those of their number: storing them many times never fills the library.
 void links_never_fill_the_library() {
     esp_partition_t first(8 * 4096), second(8 * 4096);
     Library library(&first, &second);
     const auto game = library.put(test::encode_package(golden_spec()));
+    const auto setup = library.put(encode(Setup{.number = 1, .name = "s", .game = "golden"}));
+    Notes notes{.setup = 1};
+    library.pin({game, setup});
 
-    Setup setup{.name = "s", .revision = 1, .game = "golden", .devices = {{.id = 1, .link = "player"}}};
-    const auto played = library.put(encode(setup));
-    const auto session = library.put(encode(Session{.nonce = 1, .game = game, .setup = played, .root = 1}));
-    library.touch(session);
-    const auto other = library.put(encode(Setup{.name = "s", .revision = 1, .game = "other"}));
-    std::uint64_t newest = 0, last = 0;
-
-    for (setup.revision = 2; setup.revision < 1000; ++setup.revision) {
-        newest = library.put(encode(setup));
-        last = library.put(encode(Session{.nonce = setup.revision, .game = game, .setup = newest, .root = 1}));
-        library.pin({last, newest, game});
+    for (std::uint16_t x = 0; x < 1000; ++x) {
+        notes.at(1).place = Notes::Place{.map = "yard", .x = x, .y = 0};
+        library.put(encode(notes));
     }
 
-    require(library.newest_setup("s", "golden") == newest && library.contains(last), "the newest is kept");
-    require(library.contains(game) && library.contains(session) && library.contains(played),
-            "and what a session that was started uses");
-    require(library.contains(other), "and another game's only revision");
+    require(library.contains(game) && library.contains(setup) && library.contains(notes_id(1)) &&
+                decode_notes(library.read(notes_id(1))) == notes,
+            "the newest notes, the setup and its game");
 }
 
-/// A full library drops what was played long ago.
-void played_sessions() {
-    esp_partition_t first(8 * 4096), second(8 * 4096);
-    Library library(&first, &second);
-    const auto game = library.put(test::encode_package(golden_spec()));
-    std::vector<std::uint64_t> setups, sessions;
-
-    // The last three stay, when a put drops others too.
-    const auto last_stay = [&] {
-        for (std::size_t i = sessions.size() - std::min<std::size_t>(sessions.size(), 3); i < sessions.size(); ++i)
-            require(library.contains(sessions[i]) && library.contains(setups[i]), "the last three stay");
-    };
-
-    // The loaded one is older than them.
-    for (std::uint32_t i = 0; i < 1000; ++i) {
-        const auto setup = library.put(encode(Setup{.name = "s", .revision = i + 1, .game = "golden"}));
-        last_stay();
-        const auto session = library.put(encode(Session{.nonce = i, .game = game, .setup = setup, .root = 1}));
-        last_stay();
-        setups.push_back(setup);
-        sessions.push_back(session);
-        library.touch(session);
-        library.pin({sessions.front(), setups.front(), game});
-    }
-
-    require(library.contains(sessions[0]) && library.contains(setups[0]), "the loaded one stays");
-    require(library.contains(game) && !library.contains(sessions[1]) && !library.contains(setups[1]),
-            "an old one is dropped");
-}
-
-void setups_and_sessions() {
+void setups() {
     const Setup setup{
+        .number = 1,
         .name = "evening",
-        .revision = 2,
         .game = "golden",
         .rows = {{.match = Setup::Row::mac_match, .id = 0x10, .values = {{.key = 0x80000002, .value = 1}}},
                  {.match = Setup::Row::mac_match, .id = 0x20, .values = {{.key = 0x80000001, .value = 0}}}}};
@@ -581,7 +552,7 @@ void setup_validation() {
     };
 
     for (const auto& c : joins) {
-        Setup setup{.name = "s", .revision = 1, .game = "golden", .rows = {root_entry}};
+        Setup setup{.number = 1, .name = "s", .game = "golden", .rows = {root_entry}};
 
         if (!c.values.empty())
             setup.rows.push_back({.match = Setup::Row::mac_match, .id = c.mac, .values = c.values});
@@ -590,8 +561,8 @@ void setup_validation() {
                c.expected);
     }
 
-    const Setup with_root{.name = "s", .revision = 1, .game = "golden", .rows = {root_entry}};
-    const Setup empty{.name = "s", .revision = 1, .game = "golden"};
+    const Setup with_root{.number = 1, .name = "s", .game = "golden", .rows = {root_entry}};
+    const Setup empty{.number = 1, .name = "s", .game = "golden"};
     expect("valid setup", validate_setup(index, with_root), {});
     // The root's own class is its own join's to check, as any device's.
     expect("no rows", validate_setup(index, empty), {});
@@ -604,8 +575,8 @@ void setup_validation() {
     auto headless = golden_spec();
     headless.classes[1].root = false;
     headless.environment.pop_back();
-    const Setup root_plays{.name = "s",
-                           .revision = 1,
+    const Setup root_plays{.number = 1,
+                           .name = "s",
                            .game = "golden",
                            .rows = {{.match = Setup::Row::mac_match, .id = root, .values = {team(0)}}}};
     require(join_problems(decode_package_index(test::encode_package(headless)), root, root, row_of(root_plays, root),
@@ -639,8 +610,8 @@ void setup_names() {
     constexpr std::uint64_t root = 0x10, button = 0x20;
     const auto team = [](std::uint32_t value) { return Setup::Value{.key = 0x80000001, .value = value}; };
     const auto setup = [&](std::vector<std::string> names, std::uint32_t value) {
-        return Setup{.name = "s",
-                     .revision = 1,
+        return Setup{.number = 1,
+                     .name = "s",
                      .game = "golden",
                      .names = {{.key = 0x80000003, .names = std::move(names)}},
                      .rows = {{.match = Setup::Row::mac_match, .id = root, .values = {{.key = 0x80000002, .value = 1}}},
@@ -673,8 +644,8 @@ void setup_names() {
 void environment_start_values() {
     const auto index = decode_package_index(from_hex(golden_hex));
     const Setup setup{
+        .number = 1,
         .name = "s",
-        .revision = 1,
         .game = "golden",
         .info = {{.key = 0x80000002, .value = 1}}};
     const auto values = resolve_environment(index, setup, 0x0123456789abcdefull);
@@ -686,7 +657,7 @@ void environment_start_values() {
     // The derivation the TypeScript reference must reproduce; see docs/state.md.
     const auto word = environment_word(0x0123456789abcdefull, 131074);
     std::cout << "environment_word(0x0123456789abcdef, 131074) = " << word << ", in 1..10: " << values[0].value << '\n';
-    require(word == bayou::detail::setup_word({.mac = {0, 0, 0x01, 0x23, 0x45, 0x67}, .run_seed = 0x89abcdef}, 131074),
+    require(word == bayou::detail::setup_word({.mac = {0, 0, 0x01, 0x23, 0x45, 0x67}, .session_seed = 0x89abcdef}, 131074),
             "the setup randomness with the nonce in place of MAC and run seed");
     require(values[0].value == bayou::detail::bounded_capture(word, 1, 10), "bounded as setup randomness is");
 
@@ -746,8 +717,8 @@ void partial_header() {
 
     constexpr std::uint64_t root = 0x10;
     const auto team = Setup::Value{.key = 0x80000001, .value = 1};
-    Setup setup{.name = "s",
-                .revision = 1,
+    Setup setup{.number = 1,
+                .name = "s",
                 .game = "golden",
                 .rows = {{.match = Setup::Row::mac_match, .id = root, .values = {{.key = 0x80000002, .value = 1}}}}};
 
@@ -769,9 +740,8 @@ int main(int argc, char** argv) {
     index_read_cost();
     library_ranges();
     links_never_fill_the_library();
-    played_sessions();
     check_linking_formats();
-    setups_and_sessions();
+    setups();
     setup_validation();
     setup_names();
     environment_start_values();

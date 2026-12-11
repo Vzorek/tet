@@ -155,7 +155,7 @@ schwi::Config radio(std::uint64_t seed) {
                                                        .rng_run = seed,
                                                        .path_loss_exponent = path_loss_exponent,
                                                        .fading_m = fading_m}),
-            // Schwi's log and trace would hold every reception of a run: gigabytes at 100 devices.
+            // Schwi's log and trace would hold every reception of a session: gigabytes at 100 devices.
             .record = schwi::Config::Record::Off};
 }
 
@@ -328,7 +328,7 @@ class VectorFlood final : public tet::Airtime::Source {
             return std::nullopt;
 
         _next_ms = now + _period_ms;
-        partial::StateFrame frame{.run = _run, .owner = _owner, .sequence = ++_sequence, .digest = _table->digest()};
+        partial::StateFrame frame{.session = _run, .owner = _owner, .sequence = ++_sequence, .digest = _table->digest()};
         const auto widths = _table->widths();
 
         for (std::size_t i = 0; i < _table->size(); ++i) {
@@ -344,17 +344,8 @@ class VectorFlood final : public tet::Airtime::Source {
     }
 };
 
-/// Every device plays in the run; class 0.
-class EveryDevice final : public partial::StateCarrier::Directory {
-  public:
-    bool has(std::uint64_t) const override {
-        return true;
-    }
-
-    std::optional<std::size_t> class_of(tet::DeviceId) const override {
-        return 0;
-    }
-};
+/// Every device plays in the session; class 0.
+struct EveryDevice final {};
 
 const EveryDevice directory;
 const std::array<partial::LvarTable::Slot, 1> slots{{{.code = 1, .key = 1, .kind = tet::bayou::LvarKind::Counter}}};
@@ -406,7 +397,7 @@ struct Device {
     Device(std::size_t i, bool root, const Options& options, std::uint64_t seed)
         : index(i), random(seed * 1000 + i), transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}),
           airtime(Flood::max_payload_size, tet::AirtimeConfig{.frames_per_second = options.tokens, .burst = 4}),
-          carrier([this] { return random(); }, directory, slots, partial::StateCarrier::Plan{.advertise_ms = options.advertise_ms, .neighbors = {}}),
+          carrier([this] { return random(); }, slots, partial::StateCarrier::Plan{.advertise_ms = options.advertise_ms, .neighbors = {}}),
           is_root(root) {
         transport._random = &random;
         transport._redundant = options.redundant;
@@ -872,7 +863,7 @@ struct Spread {
 // ---------------------------------------------------------------------------------------------------------------- channel
 
 void channel(const std::vector<std::uint64_t>& seeds) {
-    // Play: the sources a run has (beacon every 5 s, one write per device per 30 s with its uplink event, the root's
+    // Play: the sources a session has (beacon every 5 s, one write per device per 30 s with its uplink event, the root's
     // acks, register and cache adverts). Budget k: the same plus a filler that spends every token left at k tokens/s,
     // in frames of 250 B (one token each).
     // Uniform k: only the filler, at k tokens/s, nothing flooded or passed on: the same budget spent without the

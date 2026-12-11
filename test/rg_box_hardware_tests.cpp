@@ -46,7 +46,7 @@ int main(int argc, char** argv) {
         require(!presence.observe(std::nullopt));
     require(!presence.present());
     require(presence.observe(b));
-    presence.again(); // A run starts: the card that lies there is visited once more, once the screen visits cards.
+    presence.again(); // A session starts: the card that lies there is visited once more, once the screen visits cards.
     require(!presence.observe(b, false) && presence.present());
     require(presence.observe(b) && presence.present() && !presence.observe(b));
 

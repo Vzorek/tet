@@ -15,7 +15,7 @@
 
 /**
  * The radio frames of shared values: `0xc8` writes, `0xc9` the root's answer and `0xca` a digest of what the sender has
- * (docs/radio.md). Each names its run, by number.
+ * (docs/radio.md). Each names its session, by number.
  */
 namespace bricks::tet::shared {
 
@@ -26,11 +26,11 @@ struct WriteFrame {
 
     /// Writes into `output` what `next` gives, until it gives none; the writes `take` is told of are in the frame.
     template <class Next, class Take>
-    static std::optional<std::size_t> write(std::span<std::uint8_t> output, std::uint32_t run, Next&& next,
+    static std::optional<std::size_t> write(std::span<std::uint8_t> output, std::uint32_t session, Next&& next,
                                             Take&& take) {
         bayou::detail::PacketWriter writer(output.first(std::min(output.size(), max_bytes)));
         writer.byte(tag);
-        writer.number(run);
+        writer.number(session);
         std::optional<std::size_t> out;
 
         while (const auto item = next()) {
@@ -46,12 +46,12 @@ struct WriteFrame {
         return out;
     }
 
-    /// Calls `visit` with each write of a frame of `run`, up to a malformed one.
-    template <class Visit> static void read(std::span<const std::uint8_t> bytes, std::uint32_t run, Visit&& visit) {
+    /// Calls `visit` with each write of a frame of `session`, up to a malformed one.
+    template <class Visit> static void read(std::span<const std::uint8_t> bytes, std::uint32_t session, Visit&& visit) {
         bayou::detail::PacketReader reader(bytes.subspan(1));
         std::uint32_t of = 0;
 
-        if (!reader.number(of) || of != run)
+        if (!reader.number(of) || of != session)
             return;
 
         while (reader.remaining()) {
@@ -74,11 +74,11 @@ struct AnswerFrame {
     static constexpr std::uint8_t tag = 0xc9;
     static constexpr std::uint8_t digest_tag = 0xca;
 
-    static std::optional<std::size_t> write(std::span<std::uint8_t> output, std::uint32_t run, std::uint8_t tag,
+    static std::optional<std::size_t> write(std::span<std::uint8_t> output, std::uint32_t session, std::uint8_t tag,
                                             const Confirmation& answer) {
         bayou::detail::PacketWriter writer(output.first(std::min(output.size(), frame_bytes)));
         writer.byte(tag);
-        writer.number(run);
+        writer.number(session);
         writer.value(answer.number, 4);
 
         if (tag != digest_tag) {
@@ -99,7 +99,7 @@ struct AnswerFrame {
         return writer.ok() ? std::optional(writer.size()) : std::nullopt;
     }
 
-    static std::optional<Confirmation> read(std::span<const std::uint8_t> bytes, std::uint32_t run) {
+    static std::optional<Confirmation> read(std::span<const std::uint8_t> bytes, std::uint32_t session) {
         bayou::detail::PacketReader reader(bytes);
         Confirmation out;
         std::uint32_t of = 0;
@@ -125,7 +125,7 @@ struct AnswerFrame {
             reader.value(counter.counted, 2);
         }
 
-        return reader.ok() && of == run ? std::optional(std::move(out)) : std::nullopt;
+        return reader.ok() && of == session ? std::optional(std::move(out)) : std::nullopt;
     }
 };
 
@@ -184,12 +184,12 @@ class Gossip final : public Airtime::Source {
     };
 
     /**
-     * In `run`, on the device `own`, whose writes so far are not flooded again, or on the root, 0.
-     * @param session The session clock at a local time.
+     * In `session`, on the device `own`, whose writes so far are not flooded again, or on the root, 0.
+     * @param session_time The session clock at a local time.
      */
-    Gossip(Store& store, std::uint32_t run, DeviceId own, const std::function<std::uint64_t()>& random,
-           std::function<std::uint32_t(std::uint64_t local_ms)> session)
-        : m_store(store), m_run(run), m_own(own), m_random(random), m_session(std::move(session)),
+    Gossip(Store& store, std::uint32_t session, DeviceId own, const std::function<std::uint64_t()>& random,
+           std::function<std::uint32_t(std::uint64_t local_ms)> session_time)
+        : m_store(store), m_session(session), m_own(own), m_random(random), m_session_time(std::move(session_time)),
           m_trickle(random, timing), m_flooded(own ? store.heard(own) : 0), m_sample(store.number()),
           m_settled(m_sample) {}
 
@@ -199,11 +199,11 @@ class Gossip final : public Airtime::Source {
             return false;
 
         if (bytes[0] == WriteFrame::tag) {
-            WriteFrame::read(bytes, m_run, [&](const Write& write) { heard(write, now); });
+            WriteFrame::read(bytes, m_session, [&](const Write& write) { heard(write, now); });
             return true;
         }
 
-        const auto frame = AnswerFrame::read(bytes, m_run);
+        const auto frame = AnswerFrame::read(bytes, m_session);
 
         if (!frame)
             return true;
@@ -230,7 +230,7 @@ class Gossip final : public Airtime::Source {
         if (!bytes && m_trickle.due(now)) {
             Confirmation digest{.number = m_store.number(), .values = {}, .counters = m_store.uncounted()};
             digest.counters.resize(std::min(digest.counters.size(), max_devices));
-            bytes = AnswerFrame::write(output, m_run, AnswerFrame::digest_tag, digest);
+            bytes = AnswerFrame::write(output, m_session, AnswerFrame::digest_tag, digest);
         }
 
         return bytes ? std::optional(Airtime::Frame{.bytes = *bytes, .nearby = true}) : std::nullopt;
@@ -252,10 +252,10 @@ class Gossip final : public Airtime::Source {
     };
 
     Store& m_store;
-    std::uint32_t m_run;
+    std::uint32_t m_session;
     DeviceId m_own;
     std::function<std::uint64_t()> m_random;
-    std::function<std::uint32_t(std::uint64_t)> m_session;
+    std::function<std::uint32_t(std::uint64_t)> m_session_time;
     Trickle m_trickle;
     std::uint16_t m_flooded;             ///< A device's last own write flooded.
     std::vector<std::uint32_t> m_answers; ///< The numbers of the root's last answers, oldest first.
@@ -278,7 +278,7 @@ class Gossip final : public Airtime::Source {
         if (m_repair)
             m_repair->sent(write);
 
-        if (m_store.take(write, m_session(now)))
+        if (m_store.take(write, m_session_time(now)))
             m_learnt_ms = now;
     }
 
@@ -287,7 +287,7 @@ class Gossip final : public Airtime::Source {
             m_repair->number = std::max(m_repair->number, answer.number);
 
         const auto before = m_store.number();
-        m_store.take(answer, m_session(now));
+        m_store.take(answer, m_session_time(now));
 
         if (m_store.number() != before)
             m_learnt_ms = now;
@@ -329,7 +329,7 @@ class Gossip final : public Airtime::Source {
     /// ahead counts as long ago, or it would not be handed over until then.
     bool settled(DeviceId device, std::uint16_t number, std::uint64_t now) const {
         const auto write = m_store.held(device, number);
-        return write && m_session(now) - write->when >= settle_ms;
+        return write && m_session_time(now) - write->when >= settle_ms;
     }
 
     /// Adds what a neighbour lacks to what is to be sent.
@@ -354,7 +354,7 @@ class Gossip final : public Airtime::Source {
     std::optional<std::size_t> repair(std::span<std::uint8_t> output) {
         if (m_repair->number < m_settled) {
             m_repair->number = m_store.number();
-            return AnswerFrame::write(output, m_run, AnswerFrame::tag, m_store.answer(0));
+            return AnswerFrame::write(output, m_session, AnswerFrame::tag, m_store.answer(0));
         }
 
         const auto next = [&]() -> std::optional<Write> {
@@ -367,7 +367,7 @@ class Gossip final : public Airtime::Source {
 
             return std::nullopt;
         };
-        const auto out = WriteFrame::write(output, m_run, next, [&](const Write& write) { m_repair->sent(write); });
+        const auto out = WriteFrame::write(output, m_session, next, [&](const Write& write) { m_repair->sent(write); });
 
         if (!out)
             m_repair.reset();
@@ -387,7 +387,7 @@ class Gossip final : public Airtime::Source {
 
             return std::nullopt;
         };
-        return WriteFrame::write(output, m_run, next, [&](const Write& write) { m_flooded = write.number; });
+        return WriteFrame::write(output, m_session, next, [&](const Write& write) { m_flooded = write.number; });
     }
 
     std::optional<std::size_t> own_answer(std::uint64_t now, std::span<std::uint8_t> output) {
@@ -404,7 +404,7 @@ class Gossip final : public Airtime::Source {
 
         m_answers.push_back(number);
         m_answered_ms = now;
-        return AnswerFrame::write(output, m_run, AnswerFrame::tag, m_store.answer(since));
+        return AnswerFrame::write(output, m_session, AnswerFrame::tag, m_store.answer(since));
     }
 };
 

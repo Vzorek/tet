@@ -3,7 +3,7 @@
 #include "bricks/tet/hardware.hpp"
 #include "bricks/tet/partial/frames.hpp"
 #include "bricks/tet/partial/root_records.hpp"
-#include "bricks/tet/run_control.hpp"
+#include "bricks/tet/session_control.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -14,7 +14,7 @@ namespace bricks::tet::partial {
 /**
  * @brief A device's side of the timeline: applies the game's timeline events in the order of the register's timeline.
  *
- * The root pushes each event into the register, which every device stores and passes on (docs/runs.md,
+ * The root pushes each event into the register, which every device stores and passes on (docs/sessions.md,
  * the timeline). A device numbers the timeline's game events from 1 in order and applies event n only once it has
  * applied n − 1, at the game time the timeline gives the event's position (`Timeline::elapsed`), so its reaction is the
  * same on every device and in every replay, whether it came before or after a pause. An event not applied (the

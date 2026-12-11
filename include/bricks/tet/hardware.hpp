@@ -16,13 +16,13 @@
 namespace bricks::tet {
 
 /**
- * @brief A hard error: it stops the game on this device until a new run. See docs/porting.md.
+ * @brief A hard error: it stops the game on this device until a new session. See docs/porting.md.
  */
 enum class Error : std::uint8_t {
     StorageFull, ///< The device journal refused a record.
     Journal,     ///< A journaled record is malformed or no longer replays the same.
     Clock,       ///< The session clock passed `UINT32_MAX`.
-    Requests,    ///< A game with a partial root needed a request past the run's 65,535 (`max_request_sequence`).
+    Requests,    ///< A game with a partial root needed a request past the session's 65,535 (`max_request_sequence`).
     Setup,       ///< This device's part cannot run in the setup.
     Package,     ///< The package or class cannot be loaded here.
     Memory,      ///< An allocation failed (`std::bad_alloc`): the game outgrew this device's memory.
@@ -57,7 +57,7 @@ constexpr std::string_view name(Error error) {
 
 /**
  * @brief A failure that knows its hard error; `std::bad_alloc` is `Error::Memory`; any other exception that stops a
- * run is `Error::Internal`.
+ * session is `Error::Internal`.
  */
 class HardError : public std::runtime_error {
   public:
@@ -116,7 +116,7 @@ constexpr std::string_view name(RenderReason reason) {
 }
 
 /**
- * @brief The hardware's physical side as a run reads it: its readings by name, and a version its `update()` raises.
+ * @brief The hardware's physical side as a session reads it: its readings by name, and a version its `update()` raises.
  *
  * The device adapter's poll function reads the readings; the runtime polls again only when the version has changed
  * since its last poll. See docs/rules.md.
@@ -163,7 +163,7 @@ concept Hardware = requires(H& hardware, const H& reader, typename H::State stat
     { reader.physical_version() } -> std::same_as<std::uint32_t>;
 };
 
-/// A `Hardware`'s physical side as `Sensors`, for the run that polls it.
+/// A `Hardware`'s physical side as `Sensors`, for the session that polls it.
 template <Hardware H> class HardwareSensors final : public Sensors {
   public:
     explicit HardwareSensors(const H& hardware) : m_hardware(hardware) {}

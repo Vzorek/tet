@@ -5,7 +5,7 @@
 #include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/game_clock.hpp"
 #include "bricks/tet/hardware.hpp"
-#include "bricks/tet/run_control.hpp"
+#include "bricks/tet/session_control.hpp"
 #include "bricks/tet/trickle.hpp"
 
 #include <algorithm>
@@ -19,14 +19,13 @@
 namespace bricks::tet {
 
 /**
- * Durable run control and clock, kept in the device's one journal, which also holds the run's game records. Gameplay
+ * Durable session control and clock, kept in the device's one journal, which also holds the session's game records. Gameplay
  * and owner histories are owned by Node.
  *
  * A command is pushed once over the network; neighbours then pass the register on under a Trickle
- * timer (RFC 6206), which goes quiet while they agree. A command is a start, a pause, a new run, or a timeline event the
- * game's root pushes (`push`): all are entries of the register's timeline. The run's members (`join`) travel in their
- * own packet, pushed when they change and passed on at a Trickle turn to a neighbour that has fewer. See
- * docs/runs.md, run control, the timeline and joining. Frames go out through the resident's `Airtime`, from two
+ * timer (RFC 6206), which goes quiet while they agree. A command is a start, a pause, a new session, or a timeline event the
+ * game's root pushes (`push`): all are entries of the register's timeline. The root also keeps the devices it admitted
+ * (`admit`), which it never sends. See docs/sessions.md. Frames go out through the resident's `Airtime`, from two
  * sources: `commands` and `neighbours`.
  */
 template <chronicler::Journal Log>
@@ -39,13 +38,13 @@ class BasicDevice {
      * @param random Source of random numbers, for the timing of neighbour broadcasts.
      */
     BasicDevice(typename Log::Partition journal, std::uint64_t writer, std::size_t limit, bool is_root,
-           std::function<std::uint64_t()> random, std::function<void(std::uint64_t)> authorize)
+           std::function<std::uint64_t()> random, std::function<void(const Register&)> authorize)
         : m_authorize_root_session(std::move(authorize)), m_journal(journal), m_writer(writer), m_limit(limit),
           m_is_root(is_root), m_trickle(std::move(random)), m_commands(*this), m_neighbours(*this) {
         const auto format = stored_format(m_journal.log());
 
         if (format && *format != control_format)
-            throw std::runtime_error("unsupported run-control journal; clear legacy storage explicitly");
+            throw std::runtime_error("unsupported session-control journal; clear legacy storage explicitly");
 
         if (const auto& control = m_journal.control()) {
             detail::Reader in{.bytes = *control, .offset = 4};
@@ -54,7 +53,7 @@ class BasicDevice {
             m_restart_paused = in.get(1) != 0;
 
             if (in.remaining() != 0)
-                throw std::runtime_error("trailing bytes in run control");
+                throw std::runtime_error("trailing bytes in session control");
 
             for (const auto& increment : m_journal.take_increments())
                 apply_increment(increment);
@@ -74,52 +73,51 @@ class BasicDevice {
      *
      * Only on an explicit organizer request. Formatting erases the journal's metadata first, so an interrupted clear
      * leaves the old journal, which still refuses to boot, or an empty one.
-     * @throws std::runtime_error If run control is in the current format, whose run binding protects event
+     * @throws std::runtime_error If session control is in the current format, whose session binding protects event
      * identities.
      */
     static void clear_legacy_storage(typename Log::Partition journal) {
         if (const auto log = Log::load(journal, 0, false);
             log && stored_format(*log) == control_format)
-            throw std::runtime_error("run-control storage is current; refusing to clear it");
+            throw std::runtime_error("session-control storage is current; refusing to clear it");
 
         Log::create(journal, 0, false);
     }
 
-    /// @param self The root's own membership, listed in the same command if it is not listed yet.
-    void load_session(std::uint64_t session, std::uint64_t run, std::uint64_t local_ms,
-                      std::optional<Member> self = std::nullopt) {
-        m_authorize_root_session(session);
-        if (m_register.seq && m_register.session == session)
-            require_binding();
+    /**
+     * @brief Root: a new session, paused, in place of the loaded one. Its number is one past the root's last command.
+     * @param self The root's own admission, if it plays a class of its own.
+     * @return The session's number.
+     */
+    std::uint32_t begin_session(std::uint64_t game, std::uint16_t setup, RootType root_type, std::uint64_t local_ms,
+                                std::optional<Admission> self = std::nullopt) {
+        const auto number = m_register.seq + 1;
 
-        if (run == 0 || run > UINT32_MAX)
-            throw std::runtime_error("run identity must be nonzero u32");
+        if (number > UINT32_MAX)
+            throw std::runtime_error("the root has no session numbers left");
 
-        begin_command(local_ms);
-        auto next = m_register;
-        const bool switched = !next.seq || next.session != session;
+        Register next{.seq = m_register.seq,
+                      .session = static_cast<std::uint32_t>(number),
+                      .root = m_writer,
+                      .game = game,
+                      .setup = setup,
+                      .root_type = root_type};
 
-        if (switched) {
-            next.session = session;
-            next.run = run;
-            next.root = m_writer;
-            next.members = {};
-            next.timeline = {};
-        } else if (next.timeline.running()) {
-            organizer_toggle(next.timeline, local_ms);
+        if (self) {
+            next.admitted.push_back(*self);
+            next.admitted.back().owner = 2;
         }
 
-        if (self && !next.member(self->id))
-            next.members.push_back(*self);
+        m_authorize_root_session(next);
+        begin_command(local_ms);
 
         if (!command(std::move(next), local_ms))
             throw std::runtime_error(_error);
 
-        // The run's clock starts with it.
-        if (switched) {
-            m_later.reset();
-            m_clock = {._offset = -static_cast<std::int64_t>(local_ms), ._synchronized = true};
-        }
+        // The session's clock starts with it.
+        m_later.reset();
+        m_clock = {._offset = -static_cast<std::int64_t>(local_ms), ._synchronized = true};
+        return static_cast<std::uint32_t>(number);
     }
 
     void start(std::uint64_t now) {
@@ -131,16 +129,13 @@ class BasicDevice {
     }
 
     /**
-     * @brief A register or members packet.
+     * @brief A register.
      * @param sender Original transport sender, if known.
      */
     Receive receive(std::span<const std::uint8_t> bytes, std::uint64_t now,
                     std::optional<std::uint64_t> sender = std::nullopt) {
         if (bytes.size() > m_limit || bytes.empty())
             return Receive::Rejected;
-
-        if (bytes[0] == MembersPacket::magic)
-            return receive_members(bytes, now);
 
         if (bytes[0] != detail::register_magic)
             return Receive::Rejected;
@@ -198,17 +193,49 @@ class BasicDevice {
     }
 
     /**
-     * @brief The root lists a device that joined the run (docs/runs.md). The members are pushed
-     * again, also for a device already listed, which asks again because it missed them; the register's `seq` stays.
-     * @return False if no run is loaded, the members fill their packet, or the journal refused it.
+     * @brief Notes the class and setup row a device joined with, kept with the register and never sent
+     * (docs/sessions.md): on the root, any device's, which it numbers; on another device, its own, with the owner number
+     * the root answered. A device already admitted so is not admitted again.
+     * @return False if no session is loaded, the admissions fill a journal record, or the journal refused it.
      */
-    bool join(Member member, std::uint64_t local_ms) {
+    bool admit(Admission admission) {
         require_binding();
 
-        if (m_register.seq == 0 || (!m_register.member(member.id) && !add_member(member, local_ms)))
+        if (m_register.seq == 0)
             return false;
 
-        m_members_push_due = true;
+        if (const auto* known = m_register.admission(admission.id); known && known->same(admission))
+            return true;
+
+        auto next = m_register;
+
+        // The root numbers its admissions; another device keeps the number the root gave it.
+        if (commands_session())
+            admission.owner = static_cast<std::uint32_t>(next.admitted.size() + 2);
+
+        next.admitted.push_back(admission);
+
+        if (control_record(next, m_restart_paused, m_saved_time).size() > m_journal.max_record_size())
+            return false;
+
+        return adopt(std::move(next), m_restart_paused);
+    }
+
+    /**
+     * @brief A device whose class the organizer changed starts it over: a new session of the journal, holding the same
+     * register, so that its records of the old class are released (docs/sessions.md).
+     * @return False if the journal refused it; the records stay then.
+     */
+    bool begin_again() {
+        if (m_register.seq == 0)
+            return false;
+
+        if (!m_journal.start_session(control_record(m_register, m_restart_paused, m_saved_time))) {
+            refused("session control");
+            return false;
+        }
+
+        m_event_floor = 0;
         return true;
     }
 
@@ -216,7 +243,7 @@ class BasicDevice {
      * @brief The root pushes a game timeline event into the register: a command, numbered and spread like a pause.
      *
      * Its record was journaled once `fits` admitted it, so the event is owed: only the timeline's capacity refuses it,
-     * not the reserves, which a root restart's pause may have used since (docs/runs.md).
+     * not the reserves, which a root restart's pause may have used since (docs/sessions.md).
      * @return False if it is not a game event, exceeds the capacity or the journal refused it; nothing changed.
      */
     bool push(std::uint8_t type, std::span<const std::uint8_t> args, std::uint64_t local_ms) {
@@ -264,7 +291,7 @@ class BasicDevice {
     }
 
     /**
-     * @brief Game time now: how long the run has been running, by the timeline this device knows.
+     * @brief Game time now: how long the session has been running, by the timeline this device knows.
      *
      * Measured at the time `time` would stamp, without advancing it. A pause this device has not heard of
      * is not subtracted; events record this value, so time it counted keeps counting for them.
@@ -288,7 +315,7 @@ class BasicDevice {
     /**
      * @brief Note the latest time in a recovered history.
      *
-     * Recovered records were written before this boot: a new run starts an empty session of the journal, and a run
+     * Recovered records were written before this boot: a new session starts an empty session of the journal, and a session
      * is never loaded twice in one boot. So the time had passed at local time 0.
      */
     void recovered_time(std::uint32_t time) {
@@ -297,14 +324,14 @@ class BasicDevice {
     }
 
     /**
-     * @brief The device journal, open in the register's run: adopting a register of another run started a new
-     * session of it, so a history opened on it sees only this run's records.
+     * @brief The device journal, open in the register's session: adopting a register of another session started a new
+     * session of it, so a history opened on it sees only this session's records.
      */
     BasicDeviceJournal<Log>& journal() {
         return m_journal;
     }
 
-    /// The journal refused a control or clock record: input stops until a new run starts; `_error` says why.
+    /// The journal refused a control or clock record: input stops until a new session starts; `_error` says why.
     bool full() const {
         return m_full;
     }
@@ -326,11 +353,11 @@ class BasicDevice {
     static constexpr std::uint64_t s_reference_delay_ms = 2000;
     static constexpr std::uint64_t s_save_period_ms = 10'000;
     static constexpr std::uint32_t control_format = 0x35435942;
-    std::function<void(std::uint64_t)> m_authorize_root_session;
+    std::function<void(const Register&)> m_authorize_root_session;
     BasicDeviceJournal<Log> m_journal;
     Register m_register;
     GameClock m_clock;
-    std::optional<std::int64_t> m_later; ///< The latest clock of this run that another had, minus the local one.
+    std::optional<std::int64_t> m_later; ///< The latest clock of this session that another had, minus the local one.
     std::uint64_t m_writer;
     std::size_t m_limit;
     bool m_is_root;
@@ -343,16 +370,14 @@ class BasicDevice {
     std::uint64_t m_event_floor = 0;
     Trickle m_trickle;
     bool m_restart_paused = false; ///< The register's last pause was a root restart's; stored with it.
-    bool m_full = false;           ///< The journal refused a control or clock record in this run.
+    bool m_full = false;           ///< The journal refused a control or clock record in this session.
     bool m_push_due = false;       ///< A command not pushed yet.
     bool m_register_due = false;   ///< The Trickle timer's turn came and found too few agreeing neighbours.
-    bool m_members_push_due = false; ///< The members changed on the root and are not pushed yet.
-    bool m_members_due = false;      ///< A neighbour has fewer members; they go at the next Trickle turn.
     Sender<true> m_commands;
     Sender<false> m_neighbours;
 
     /**
-     * The format marker of the newest control record of any run; 0 if the journal holds records but no control record
+     * The format marker of the newest control record of any session; 0 if the journal holds records but no control record
      * with a marker, as the separate control journal of older firmware does; nothing if it holds no record at all.
      */
     static std::optional<std::uint64_t> stored_format(const Log& log) {
@@ -387,7 +412,7 @@ class BasicDevice {
 
     void set_running(bool running, std::uint64_t local_ms) {
         if (running && m_register.seq != 0 && m_authorize_root_session)
-            m_authorize_root_session(m_register.session);
+            m_authorize_root_session(m_register);
 
         if (m_register.seq != 0)
             require_binding();
@@ -409,7 +434,7 @@ class BasicDevice {
 
     /// An organizer's start or pause. It leaves room for a root restart's pause, the start after it and one more
     /// restart's pause; a start right after a restart pause leaves room for the last of these only. See
-    /// docs/runs.md.
+    /// docs/sessions.md.
     void organizer_toggle(Timeline& timeline, std::uint64_t local_ms) {
         const bool after_restart = m_restart_paused && !timeline.running();
         const auto reserve = after_restart ? Timeline::boundary_bytes : Timeline::restart_reserve;
@@ -454,14 +479,14 @@ class BasicDevice {
         m_clock.define(earliest, local_ms);
     }
 
-    /// The latest clock of this run that this device knows of: its own, which is never too late, or another's.
+    /// The latest clock of this session that this device knows of: its own, which is never too late, or another's.
     std::uint64_t latest(std::uint64_t local_ms) const {
         return std::max(m_clock.now(local_ms),
                         m_later ? static_cast<std::uint64_t>(std::max<std::int64_t>(static_cast<std::int64_t>(local_ms) + *m_later, 1)) : 0);
     }
 
     /// The root: if someone had a later clock, the root had resumed its own too early. Moves it there and tells
-    /// everyone. A run that is going is paused in between, if those two boundaries leave the room that game events
+    /// everyone. A session that is going is paused in between, if those two boundaries leave the room that game events
     /// leave, so that game time does not count what was skipped.
     void move_clock(std::uint64_t local_ms) {
         const auto now = m_clock.now(local_ms);
@@ -483,8 +508,8 @@ class BasicDevice {
     }
 
     /**
-     * A register of this run came; `is_new` if with a command not known yet. The whole rule is
-     * docs/runs.md: a device has the time once someone who has it has told it since the latest
+     * A register of this session came; `is_new` if with a command not known yet. The whole rule is
+     * docs/sessions.md: a device has the time once someone who has it has told it since the latest
      * command. A clock later than its own it only passes on, for the root to move there.
      */
     void hear_clock(const RegisterPacket& packet, std::uint64_t local_ms, bool is_new) {
@@ -560,58 +585,13 @@ class BasicDevice {
      */
     bool command(Register next, std::uint64_t local_ms, bool restart_pause = false) {
         ++next.seq;
-        const bool members = next.members != m_register.members;
 
         if (!adopt(std::move(next), restart_pause))
             return false;
 
         m_trickle.reset(local_ms);
         m_push_due = true;
-        m_members_push_due = m_members_push_due || members;
         return true;
-    }
-
-    /// One more member in this run.
-    bool add_member(Member member, std::uint64_t local_ms) {
-        if (m_register.members.size() >= MembersPacket::max_members)
-            return false;
-
-        auto next = m_register;
-        next.members.push_back(member);
-        return extend(std::move(next), local_ms);
-    }
-
-    /// More members in this run, at the same `seq`; spread like a new register.
-    bool extend(Register next, std::uint64_t local_ms) {
-        if (!adopt(std::move(next), m_restart_paused))
-            return false;
-
-        m_trickle.reset(local_ms);
-        return true;
-    }
-
-    /// A neighbour's members of this run: adopted if they extend this device's, answered at the next turn if fewer.
-    Receive receive_members(std::span<const std::uint8_t> bytes, std::uint64_t local_ms) {
-        const auto packet = decode_members_packet(bytes);
-
-        if (!packet || m_register.seq == 0 || packet->run != m_register.run)
-            return Receive::Rejected;
-
-        const auto& known = m_register.members;
-        const auto& received = packet->members;
-        const auto shared = std::min(known.size(), received.size());
-
-        if (!std::equal(known.begin(), known.begin() + shared, received.begin()))
-            return Receive::Rejected;
-
-        if (received.size() <= known.size()) {
-            m_members_due = m_members_due || received.size() < known.size();
-            return Receive::Duplicate;
-        }
-
-        auto next = m_register;
-        next.members = received;
-        return extend(std::move(next), local_ms) ? Receive::Accepted : Receive::Rejected;
     }
 
     Receive receive_register(std::span<const std::uint8_t> bytes, std::uint64_t local_ms,
@@ -625,27 +605,19 @@ class BasicDevice {
         }
 
         auto& received = packet.state;
-        const bool same = received.session == m_register.session || received.run == m_register.run;
-
-        if (m_register.seq != 0 && same && received.root != m_register.root)
-            return Receive::Rejected;
-
-        if (received.run == 0 || received.run > UINT32_MAX)
-            return Receive::Rejected;
-
+        const bool same = same_session(received);
         const bool is_new = received.seq > m_register.seq;
 
         if (is_new) {
-            // The members come in their own packet; those of this run are kept.
-            if (received.run == m_register.run)
-                received.members = m_register.members;
+            const bool switched = !same;
 
-            const bool switched = received.run != m_register.run;
+            if (!switched)
+                received.admitted = m_register.admitted;
 
             if (!adopt(received))
                 return Receive::Rejected;
 
-            // Another run's clock says nothing, nor does how long this device is on.
+            // Another session's clock says nothing, nor does how long this device is on.
             if (switched) {
                 m_later.reset();
 
@@ -659,7 +631,7 @@ class BasicDevice {
                 m_clock.passed(m_register.timeline.last_time(), local_ms);
         }
 
-        if (m_register.seq != 0 && received.run == m_register.run)
+        if (m_register.seq != 0 && same_session(received))
             hear_clock(packet, local_ms, is_new);
         else if (m_register.seq == 0 && !m_clock._synchronized)
             m_clock.set(packet.time, local_ms);
@@ -671,7 +643,7 @@ class BasicDevice {
     static std::optional<Airtime::Frame> write(const std::vector<std::uint8_t>& bytes, std::span<std::uint8_t> output,
                                                bool nearby) {
         if (bytes.size() > output.size())
-            throw std::runtime_error("run-control frame exceeds the airtime frame");
+            throw std::runtime_error("session-control frame exceeds the airtime frame");
 
         std::copy(bytes.begin(), bytes.end(), output.begin());
         return Airtime::Frame{.bytes = bytes.size(), .nearby = nearby};
@@ -681,34 +653,25 @@ class BasicDevice {
         return encode(RegisterPacket{.state = m_register, .time = m_clock.stamp(local_ms), .latest = latest(local_ms)});
     }
 
-    std::vector<std::uint8_t> members_packet() const {
-        return encode(MembersPacket{.run = static_cast<std::uint32_t>(m_register.run), .members = m_register.members});
-    }
-
-    /// The register, then the members if they changed.
+    /// The register, once.
     std::optional<Airtime::Frame> transmit_command(std::uint64_t local_ms, std::span<std::uint8_t> output) {
-        if (m_push_due) {
-            m_push_due = false;
-            return write(register_packet(local_ms), output, false);
-        }
-
-        if (!m_members_push_due)
+        if (!std::exchange(m_push_due, false))
             return std::nullopt;
 
-        m_members_push_due = false;
-        return write(members_packet(), output, false);
+        return write(register_packet(local_ms), output, false);
     }
 
-    /// At its turn the register, after the members if a neighbour has fewer.
+    /// The register, at its turn.
     std::optional<Airtime::Frame> transmit_nearby(std::uint64_t local_ms, std::span<std::uint8_t> output) {
-        if (m_register.seq == 0 || !m_register_due)
+        if (m_register.seq == 0 || !std::exchange(m_register_due, false))
             return std::nullopt;
 
-        if (std::exchange(m_members_due, false))
-            return write(members_packet(), output, true);
-
-        m_register_due = false;
         return write(register_packet(local_ms), output, true);
+    }
+
+    /// Whether `other` is a register of the loaded session: its number from the same root.
+    bool same_session(const Register& other) const {
+        return m_register.seq != 0 && other.session == m_register.session && other.root == m_register.root;
     }
 
     /// Whether a neighbour with the register `packet` would learn from this device's clock, or of a later one.
@@ -729,43 +692,39 @@ class BasicDevice {
         }
 
         // Equal counters of different sessions are two roots' commands; neither wins, so neither repeats.
-        if (received.session != m_register.session || received.run != m_register.run) {
+        if (!same_session(received)) {
             m_trickle.heard(local_ms);
             return;
         }
 
-        // A neighbour with fewer members gets them at the next turn; one with more sends them on hearing this.
-        if (packet.members != m_register.members.size()) {
-            m_members_due = m_members_due || packet.members < m_register.members.size();
-            m_trickle.inconsistent(local_ms);
-        } else if (tells_time(packet, local_ms))
+        if (tells_time(packet, local_ms))
             m_trickle.inconsistent(local_ms);
         else
             m_trickle.consistent(local_ms);
     }
 
     /**
-     * A change of the register within its run, an `I` record's payload, if `next` only adds members and timeline
+     * A change of the register within its session, an `I` record's payload, if `next` only adds admissions and timeline
      * entries to the stored register: the new seq as a varint, whether its last pause was a root restart's, a varint
-     * count of the new members and the members, a varint count of the new entries and the entries, as the register
+     * count of the new admissions and the admissions, a varint count of the new entries and the entries, as the register
      * encodes them, the first entry's time after the stored last. Nothing if `next` changes anything else, which a `K`
      * of the whole state then stores.
      */
     std::optional<std::vector<std::uint8_t>> increment_record(const Register& next, bool restart_paused) const {
         const auto& before = m_register.timeline._entries;
         const auto& after = next.timeline._entries;
-        const auto& members = m_register.members;
+        const auto& admitted = m_register.admitted;
 
-        if (next.session != m_register.session || next.root != m_register.root || next.seq < m_register.seq ||
-            after.size() < before.size() || !std::equal(before.begin(), before.end(), after.begin()) ||
-            next.members.size() < members.size() || !std::equal(members.begin(), members.end(), next.members.begin()))
+        if (!same_session(next) || next.seq < m_register.seq || after.size() < before.size() ||
+            !std::equal(before.begin(), before.end(), after.begin()) || next.admitted.size() < admitted.size() ||
+            !std::equal(admitted.begin(), admitted.end(), next.admitted.begin()))
             return std::nullopt;
 
         std::vector<std::uint8_t> bytes;
         detail::put_varint(bytes, next.seq);
         detail::put(bytes, restart_paused, 1);
-        detail::put_varint(bytes, next.members.size() - members.size());
-        detail::put_members(bytes, std::span(next.members).subspan(members.size()));
+        detail::put_varint(bytes, next.admitted.size() - admitted.size());
+        detail::put_admissions(bytes, std::span(next.admitted).subspan(admitted.size()));
         detail::put_varint(bytes, after.size() - before.size());
         detail::put_entries(bytes, std::span(after).subspan(before.size()),
                             before.empty() ? std::nullopt : std::optional(before.back().time));
@@ -777,20 +736,19 @@ class BasicDevice {
         detail::Reader in{.bytes = bytes};
         const auto seq = detail::get_varint(in, 64);
         m_restart_paused = in.get(1) != 0;
-        detail::get_members(in, detail::get_varint(in, 14), m_register.members);
+        detail::get_admissions(in, detail::get_varint(in, 32), m_register.admitted);
         detail::get_entries(in, detail::get_varint(in, 14), m_register.timeline._entries);
 
-        if (in.remaining() != 0 || seq < m_register.seq || !m_register.timeline.valid() ||
-            m_register.members.size() > MembersPacket::max_members)
-            throw std::runtime_error("invalid run-control increment");
+        if (in.remaining() != 0 || seq < m_register.seq || !m_register.timeline.valid())
+            throw std::runtime_error("invalid session-control increment");
 
         m_register.seq = seq;
     }
 
     /**
      * The whole control state, an `S` or `K` record's payload: the format marker, the time saved last, the register,
-     * and one byte, whether the register's last pause was a root restart's. The run of the journal is not stored:
-     * the journal's session is the register's run.
+     * and one byte, whether the register's last pause was a root restart's. The session of the journal is not stored:
+     * the journal's session is the register's session.
      */
     std::vector<std::uint8_t> control_record(const Register& state, bool restart_paused, std::uint64_t saved_time) const {
         std::vector<std::uint8_t> bytes;
@@ -803,10 +761,10 @@ class BasicDevice {
         return bytes;
     }
 
-    /// The journal refused a record: the device stops input and says so until a new run starts.
+    /// The journal refused a record: the device stops input and says so until a new session starts.
     void refused(const char* what) {
         m_full = true;
-        _error = std::string("device journal full: ") + what + " not stored; input stops until a new run";
+        _error = std::string("device journal full: ") + what + " not stored; input stops until a new session";
     }
 
     /// Remember the time, for a restart that loses the clock: a small clock record every `s_save_period_ms`.
@@ -827,18 +785,17 @@ class BasicDevice {
 
     /**
      * Stored before it takes effect, so a restart never falls back to the previous command. A register of another
-     * run starts a new session of the journal, whose start record holds it; the previous run's records are released
-     * only once that record is durable, so a crash before keeps the previous run in force with its records. Within a
-     * run, a register that only adds timeline entries is stored as an `I` of the new entries, anything else as a `K` of
-     * the whole state, so a run's timeline is written about once, not once per command.
+     * session starts a new session of the journal, whose start record holds it; the previous session's records are released
+     * only once that record is durable, so a crash before keeps the previous session in force with its records. Within a
+     * session, a register that only adds timeline entries is stored as an `I` of the new entries, anything else as a `K` of
+     * the whole state, so a session's timeline is written about once, not once per command.
      * @return False if the journal refused it; nothing changed.
      */
     bool adopt(Register next, bool restart_pause = false) {
-        if (next.run == 0 || next.run > UINT32_MAX || next.members.size() > MembersPacket::max_members ||
-            encode(RegisterPacket{.state = next, .time = m_saved_time}).size() > m_limit)
-            throw std::runtime_error("run register exceeds packet or identity limit");
+        if (next.session == 0 || encode(RegisterPacket{.state = next, .time = m_saved_time}).size() > m_limit)
+            throw std::runtime_error("session register exceeds packet or identity limit");
 
-        const bool switched = next.run != m_register.run;
+        const bool switched = !same_session(next);
         const auto increment = switched ? std::nullopt : increment_record(next, restart_pause);
 
         // In force while it is stored, so a copy-forward the write sets off compacts the new state, not the old.
@@ -851,7 +808,7 @@ class BasicDevice {
         bool stored = false;
 
         try {
-            stored = switched    ? m_journal.start_run(control_record(next, restart_pause, 0))
+            stored = switched    ? m_journal.start_session(control_record(next, restart_pause, 0))
                      : increment ? m_journal.store_increment(*increment)
                                  : m_journal.store_control(control_record(next, restart_pause, m_saved_time));
         } catch (...) {
@@ -861,7 +818,7 @@ class BasicDevice {
 
         if (!stored) {
             restore();
-            refused("run control");
+            refused("session control");
             return false;
         }
 

@@ -1,6 +1,6 @@
 // The charging example through Node over the Schwi radio (docs/rules.md): players walk up to
 // chargers and away, so chargers enter and leave their neighborhood by signal strength, open and close, and a pause
-// holds entering back until the run resumes. A button binds the nearest open charger; another copies the device id a
+// holds entering back until the session resumes. A button binds the nearest open charger; another copies the device id a
 // charger advertises into a device id field.
 #include "bricks/tet/node.hpp"
 #include "support/recording_hardware.hpp"
@@ -96,7 +96,7 @@ struct Field {
                                      .delivery_delay = 2ms}}};
     std::vector<schwi::TypedDeviceHandle<State>> nodes;
     std::chrono::milliseconds now{0};
-    std::uint64_t setup = 0;
+    std::uint16_t setup = 1;
 
     Field() {
         const auto type = sim.add_device_class(
@@ -119,12 +119,12 @@ struct Field {
         }
 
         const auto index = tet::decode_package_index(package);
-        const tet::Setup plan{.name = "charging", .revision = 1, .game = index.name};
+        const tet::Setup plan{.number = 1, .name = "charging", .game = index.name};
 
         for (std::size_t i = 0; i < Count; ++i)
             node(i).library().put(package);
 
-        setup = node(Root).library().put(tet::encode(plan));
+        node(Root).library().put(tet::encode(plan));
     }
 
     static void bind(schwi::Context& ctx, Resident& resident) {
@@ -223,7 +223,7 @@ void walk() {
     field.pass(3000ms);
     require(field.player(Quin, "docked") == 1, "Quin docks once it is open");
 
-    // Paused: Pat walks to charger B and docks only when the run resumes.
+    // Paused: Pat walks to charger B and docks only when the session resumes.
     field.act(Root, [](Node& n, std::uint64_t local) { n.pause(local); });
     field.pass(1000ms);
     field.move(Pat, {1, -5});

@@ -40,7 +40,7 @@ class CardSession {
 };
 
 /**
- * @brief A card's persistent page (page 4): physical properties an organizer gives it, kept across runs. See
+ * @brief A card's persistent page (page 4): physical properties an organizer gives it, kept across sessions. See
  * docs/storage.md.
  */
 struct CardLabel {
@@ -64,7 +64,7 @@ struct CardImage {
 
     struct Header {
         std::uint32_t layout = 0; ///< Class code and state words (`CardStore::layout_word`).
-        std::uint32_t run = 0;
+        std::uint32_t session = 0;
         DeviceId card = 0;
 
         std::uint32_t class_id() const {
@@ -104,7 +104,7 @@ class CardStore {
         Unreadable,  ///< A read failed: the card left or the field is weak.
         WrongLayout, ///< Another class or another layout of this class.
         WrongCard,   ///< The header belongs to a card with another UID.
-        NoState,     ///< No valid slot under a whole header of this run; a damaged header counts as none.
+        NoState,     ///< No valid slot under a whole header of this session; a damaged header counts as none.
         Conflict,    ///< Both slots claim one revision with different contents.
     };
 
@@ -118,8 +118,8 @@ class CardStore {
     static constexpr std::uint32_t magic = 0x6354'4554; ///< "TETc".
     static constexpr unsigned attempts = 4;
 
-    CardStore(CardSession& card, const PackageIndex::Guest& layout, std::uint32_t class_id, std::uint32_t run)
-        : m_card(card), m_layout(layout), m_class_id(class_id), m_run(run) {}
+    CardStore(CardSession& card, const PackageIndex::Guest& layout, std::uint32_t class_id, std::uint32_t session)
+        : m_card(card), m_layout(layout), m_class_id(class_id), m_session(session) {}
 
     /// The card's id, its UID's six serial bytes; none unless the UID is NXP's seven bytes.
     static std::optional<DeviceId> id(const CardSession& card) {
@@ -143,17 +143,17 @@ class CardStore {
         return found == pages.end() ? std::nullopt : std::optional(std::size_t(found - pages.begin()));
     }
 
-    /// A run's tag on cards: FNV-1a 32 over the session id, which names the root, and the run, little endian.
-    static std::uint32_t run_tag(std::uint64_t session, std::uint64_t run) {
+    /// A session's tag on cards: FNV-1a 32 over the root's MAC and the session number, little endian.
+    static std::uint32_t session_tag(std::uint64_t root, std::uint64_t session) {
         std::uint32_t hash = 0x811c'9dc5;
 
         for (unsigned byte = 0; byte < 16; ++byte)
-            hash = (hash ^ static_cast<std::uint8_t>((byte < 8 ? session : run) >> (8 * (byte % 8)))) * 0x0100'0193u;
+            hash = (hash ^ static_cast<std::uint8_t>((byte < 8 ? root : session) >> (8 * (byte % 8)))) * 0x0100'0193u;
 
         return hash;
     }
 
-    /// Read the header into `out` if it is whole (magic and checksum), of whichever run; false if a read failed.
+    /// Read the header into `out` if it is whole (magic and checksum), of whichever session; false if a read failed.
     static bool read_header(CardSession& card, std::optional<CardImage::Header>& out) {
         std::array<std::uint32_t, PackageIndex::Guest::header_words> words{};
         out.reset();
@@ -164,7 +164,7 @@ class CardStore {
         }
 
         if (words[0] == magic && plain_checksum(std::span(words).first(5)) == words[5] && words[4] <= 0xffff)
-            out = CardImage::Header{.layout = words[1], .run = words[2], .card = DeviceId{words[4]} << 32 | words[3]};
+            out = CardImage::Header{.layout = words[1], .session = words[2], .card = DeviceId{words[4]} << 32 | words[3]};
 
         return true;
     }
@@ -223,7 +223,7 @@ class CardStore {
         return Status::Ok;
     }
 
-    /// Read and validate everything a visit needs, under `header`, a header of this run.
+    /// Read and validate everything a visit needs, under `header`, a header of this session.
     Status load(const CardImage::Header& header, CardImage& image) {
         if (header.layout != layout_word())
             return Status::WrongLayout;
@@ -254,13 +254,13 @@ class CardStore {
     }
 
     /**
-     * Provision the card for this run with the initial `state`: invalidate both slots, write slot A,
-     * then the header, its checksum page last, the commit point. Until it lands the card holds no header of this run;
+     * Provision the card for this session with the initial `state`: invalidate both slots, write slot A,
+     * then the header, its checksum page last, the commit point. Until it lands the card holds no header of this session;
      * a write that fails leaves the card to be provisioned again.
      */
     Commit provision(const CardImage::Slot& state, CardImage::Header& header) {
-        header = {.layout = layout_word(), .run = m_run, .card = *id(m_card)};
-        const std::uint32_t words[] = {magic, header.layout, header.run, static_cast<std::uint32_t>(header.card),
+        header = {.layout = layout_word(), .session = m_session, .card = *id(m_card)};
+        const std::uint32_t words[] = {magic, header.layout, header.session, static_cast<std::uint32_t>(header.card),
                                        static_cast<std::uint32_t>(header.card >> 32)};
 
         for (std::size_t i = 0; i < 2; ++i) {
@@ -293,7 +293,7 @@ class CardStore {
     CardSession& m_card;
     PackageIndex::Guest m_layout;
     std::uint32_t m_class_id;
-    std::uint32_t m_run;
+    std::uint32_t m_session;
 
     static std::uint32_t load_page(std::span<const std::uint8_t> bytes) {
         return bytes[0] | bytes[1] << 8 | bytes[2] << 16 | static_cast<std::uint32_t>(bytes[3]) << 24;
@@ -408,9 +408,9 @@ class CardStore {
         return ~crc;
     }
 
-    /// Slots are bound to the run and card, so a stale slot of another run or card never validates.
+    /// Slots are bound to the session and card, so a stale slot of another session or card never validates.
     static std::uint32_t checksum(const CardImage::Header& header, std::span<const std::uint32_t> content) {
-        return plain_checksum(content, {header.run, static_cast<std::uint32_t>(header.card),
+        return plain_checksum(content, {header.session, static_cast<std::uint32_t>(header.card),
                                         static_cast<std::uint32_t>(header.card >> 32)});
     }
 };

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bricks/tet/package.hpp"
+#include "bricks/tet/sha256.hpp"
 #include "bricks/tet/wire.hpp"
 
 #include <algorithm>
@@ -19,29 +20,30 @@ namespace bricks::tet {
  * @brief Kind of an immutable object, given by its first byte.
  */
 enum class ObjectKind : std::uint8_t {
-    Game = 'G', ///< A package.
-    Setup = 'S',
-    Session = 'N',
+    Game = 'G', ///< A package, named by the hash of its bytes.
+    Setup = 'S', ///< Named by its number.
+    Notes = 'D', ///< The root's notes of the devices of one setup, named by the setup's number; never sent.
 };
 
 /**
- * @brief A reusable lineup: a game, its game-wide values (`info`) and its rows. A row matches devices or cards by an
- * inherent identifier and gives them a class and values (docs/storage.md): a device by its MAC or its
- * persistent name, a card by its UID or by its persistent page's colour and/or marking. A device that no row matches,
- * or whose row names no class, plays the class it declares; a card no row matches gets its host's default.
+ * @brief A preset of a game with a number the organizer chose: the game, its game-wide values (`info`) and its rows. A
+ * new setup under a number replaces the one stored there; a device that holds a setup under that number keeps it and
+ * does not learn of the new one (docs/sessions.md).
  *
- * Wire format, little endian: 'S', str16 name, u32 revision, str16 game, values info,
+ * A row matches devices or cards by an inherent identifier and gives them a class and values (docs/storage.md): a device
+ * by its MAC or its persistent name, a card by its UID or by its persistent page's colour and/or marking. A device plays
+ * the class the organizer stored on it, else its row's, else the one it declares; a card no row matches gets its host's
+ * default.
+ *
+ * Wire format, little endian: 'S', u16 number, str16 name, str16 game, values info,
  * u8 lists x {u32 key, u8 names x str8 name}, u16 rows x {u8 match, [6 B MAC or UID], [str8 name], [u8 colour], [u16 marking], str8 class, values};
  * values are u8 x {u32 key, u32 value}. A row's match bits say which of MAC (b0), name (b1), UID (b2), colour (b3) and
- * marking (b4) follow, in that order: one of MAC, name or UID alone, or colour and/or marking. After the rows,
- * u8 devices x {6 B MAC, u8 has, [str8 class], [str8 map, u16 x, u16 y], [str8 nickname]} by ascending MAC, whose has
- * bits say which of link (b0), place (b1) and nickname (b2) follow, in that order.
+ * marking (b4) follow, in that order: one of MAC, name or UID alone, or colour and/or marking.
  */
 struct Setup {
     static constexpr std::size_t max_values = 64; ///< Per row and for `info`, as `bayou::max_setup_entries`.
-    static constexpr std::size_t max_rows = 255;  ///< So that a member names its row in one byte.
-    static constexpr std::size_t max_devices = 255;
-    static constexpr std::size_t max_text = 32; ///< Bytes of a map's name or a nickname.
+    static constexpr std::size_t max_text = 32;   ///< Bytes of a name in a list of names.
+    static constexpr std::size_t max_rows = 255;  ///< So that an admission names its row in one byte.
 
     struct Value {
         std::uint32_t key;
@@ -60,7 +62,7 @@ struct Setup {
 
         std::uint8_t match = 0;
         std::uint64_t id = 0; ///< A device's MAC, or a card's id: its UID's six serial bytes.
-        std::string name{};   ///< A device's persistent name (docs/runs.md).
+        std::string name{};   ///< A device's persistent name (docs/sessions.md).
         std::uint8_t colour = 0;
         std::uint16_t marking = 0;
         std::string class_name{}; ///< Empty in a device row: the device plays the class it declares.
@@ -74,32 +76,8 @@ struct Setup {
         bool operator==(const Row&) const = default;
     };
 
-    /// Where a device stands: on the map of that name, in ten-thousandths of its width and height.
-    struct Place {
-        static constexpr std::uint16_t max = 10'000;
-
-        std::string map{};
-        std::uint16_t x = 0;
-        std::uint16_t y = 0;
-
-        bool operator==(const Place&) const = default;
-    };
-
-    /**
-     * @brief What the organizer says of one device: the class linked to it by hand, which the device reads, and its
-     * place and nickname, which only people do (docs/runs.md).
-     */
-    struct Device {
-        std::uint64_t id = 0;              ///< Its MAC.
-        std::optional<std::string> link{}; ///< The class, or empty: unlinked, whatever class it has of its own.
-        std::optional<Place> place{};
-        std::string nickname{};
-
-        bool operator==(const Device&) const = default;
-    };
-
-    std::string name;           ///< Stable across revisions.
-    std::uint32_t revision = 0; ///< Increases per revision of the same name.
+    std::uint16_t number = 0;  ///< From 1; the setup's id.
+    std::string name;
     std::string game;           ///< Game name, not a version.
     std::vector<Value> info{};  ///< Game-wide values, which every class reads (`game.params`).
 
@@ -131,6 +109,58 @@ struct Setup {
         return find([&](const Row& row) { return row.match == Row::name_match && row.name == device_name; });
     }
 
+    /// Row `index`, or none for `Admission::no_row` or an index past the rows.
+    const Row* row(std::uint8_t index) const {
+        return index < rows.size() ? &rows[index] : nullptr;
+    }
+
+    bool operator==(const Setup&) const = default;
+};
+
+/// The library id of setup `number`.
+constexpr std::uint64_t setup_id(std::uint16_t number) {
+    return 0x5345'5455'0000'0000u | number;
+}
+
+/// The library id of the root's notes of setup `number`.
+constexpr std::uint64_t notes_id(std::uint16_t number) {
+    return 0x4e4f'5445'0000'0000u | number;
+}
+
+/**
+ * @brief What the root keeps of the devices of one setup: the class the organizer stored on each, and where it stands
+ * and its nickname, which only people read (docs/sessions.md). A library object only the root has.
+ *
+ * Wire format, little endian: 'D', u16 setup number, u16 devices x {6 B MAC, u8 has, [str8 class], [str8 map, u16 x,
+ * u16 y], [str8 nickname]} by ascending MAC, whose has bits say which of class (b0), place (b1) and nickname (b2)
+ * follow, in that order.
+ */
+struct Notes {
+    static constexpr std::size_t max_devices = 2000;
+    static constexpr std::size_t max_text = 32; ///< Bytes of a map's name or a nickname.
+
+    /// Where a device stands: on the map of that name, in ten-thousandths of its width and height.
+    struct Place {
+        static constexpr std::uint16_t max = 10'000;
+
+        std::string map{};
+        std::uint16_t x = 0;
+        std::uint16_t y = 0;
+
+        bool operator==(const Place&) const = default;
+    };
+
+    /// What the organizer says of one device.
+    struct Device {
+        std::uint64_t id = 0;              ///< Its MAC.
+        std::optional<std::string> link{}; ///< The class stored on it; empty: none.
+        std::optional<Place> place{};
+        std::string nickname{};
+
+        bool operator==(const Device&) const = default;
+    };
+
+    std::uint16_t setup = 0;
     std::vector<Device> devices{}; ///< By ascending MAC.
 
     /// What is said of the device with MAC `mac`, if anything.
@@ -139,39 +169,24 @@ struct Setup {
         return it == devices.end() ? nullptr : &*it;
     }
 
-    /// Row `index`, or none for `Member::no_row` or an index past the rows.
-    const Row* row(std::uint8_t index) const {
-        return index < rows.size() ? &rows[index] : nullptr;
+    /// The entry of `mac`, added if there is none.
+    Device& at(std::uint64_t mac) {
+        auto it = std::ranges::lower_bound(devices, mac, {}, &Device::id);
+
+        if (it == devices.end() || it->id != mac)
+            it = devices.insert(it, Device{.id = mac});
+
+        return *it;
     }
 
-    bool operator==(const Setup&) const = default;
-};
+    /// Drops entries that say nothing.
+    void tidy() {
+        std::erase_if(devices, [](const Device& device) {
+            return (!device.link || device.link->empty()) && !device.place && device.nickname.empty();
+        });
+    }
 
-/**
- * @brief One playthrough of a setup, pinning exact versions and bound to one root.
- *
- * Little endian: 'N', u64 nonce, u64 game, u64 setup, u64 root, u8 root type, u8 environment x {u32 code,
- * u32 value}. The environment start values are resolved once by the root that created the session, so that every
- * device starts from the same ones.
- */
-struct Session {
-    static constexpr std::size_t max_environment = PackageIndex::max_environment;
-
-    struct Value {
-        std::uint32_t code;
-        std::uint32_t value;
-
-        bool operator==(const Value&) const = default;
-    };
-
-    std::uint64_t nonce = 0;             ///< Random, so that every session is a distinct object.
-    std::uint64_t game = 0;              ///< Game version id.
-    std::uint64_t setup = 0;             ///< Setup version id.
-    std::uint64_t root = 0;              ///< MAC of the root that created it.
-    RootType root_type = RootType::Partial; ///< Whether this session has archival owner histories.
-    std::vector<Value> environment{};    ///< Resolved environment start values, by field code.
-
-    bool operator==(const Session&) const = default;
+    bool operator==(const Notes&) const = default;
 };
 
 /**
@@ -182,7 +197,7 @@ inline ObjectKind object_kind(std::span<const std::uint8_t> bytes) {
     if (!bytes.empty()) {
         const auto kind = static_cast<ObjectKind>(bytes[0]);
 
-        if (kind == ObjectKind::Game || kind == ObjectKind::Setup || kind == ObjectKind::Session)
+        if (kind == ObjectKind::Game || kind == ObjectKind::Setup || kind == ObjectKind::Notes)
             return kind;
     }
 
@@ -209,9 +224,12 @@ inline void put_setup_values(std::vector<std::uint8_t>& out, const std::vector<S
  * @throws std::runtime_error If a field is too long.
  */
 inline std::vector<std::uint8_t> encode(const Setup& setup) {
+    if (setup.number == 0)
+        throw std::runtime_error("a setup's number is from 1");
+
     std::vector<std::uint8_t> out{static_cast<std::uint8_t>(ObjectKind::Setup)};
+    detail::put(out, setup.number, 2);
     detail::put_string(out, setup.name, 2);
-    detail::put(out, setup.revision, 4);
     detail::put_string(out, setup.game, 2);
     detail::put_setup_values(out, setup.info);
 
@@ -255,12 +273,21 @@ inline std::vector<std::uint8_t> encode(const Setup& setup) {
         detail::put_setup_values(out, row.values);
     }
 
-    if (setup.devices.size() > Setup::max_devices)
-        throw std::runtime_error("setup device capacity exceeded");
+    return out;
+}
 
-    detail::put(out, setup.devices.size(), 1);
+/**
+ * @throws std::runtime_error If a field is too long or there are too many devices.
+ */
+inline std::vector<std::uint8_t> encode(const Notes& notes) {
+    if (notes.devices.size() > Notes::max_devices)
+        throw std::runtime_error("too many devices in the notes");
 
-    for (const auto& device : setup.devices) {
+    std::vector<std::uint8_t> out{static_cast<std::uint8_t>(ObjectKind::Notes)};
+    detail::put(out, notes.setup, 2);
+    detail::put(out, notes.devices.size(), 2);
+
+    for (const auto& device : notes.devices) {
         const auto named = !device.nickname.empty();
         detail::put(out, device.id, 6);
         detail::put(out, (device.link ? 1u : 0u) | (device.place ? 2u : 0u) | (named ? 4u : 0u), 1);
@@ -276,30 +303,6 @@ inline std::vector<std::uint8_t> encode(const Setup& setup) {
 
         if (named)
             detail::put_string(out, device.nickname, 1);
-    }
-
-    return out;
-}
-
-/**
- * @throws std::runtime_error If there are too many environment values.
- */
-inline std::vector<std::uint8_t> encode(const Session& session) {
-    std::vector<std::uint8_t> out{static_cast<std::uint8_t>(ObjectKind::Session)};
-    detail::put(out, session.nonce, 8);
-    detail::put(out, session.game, 8);
-    detail::put(out, session.setup, 8);
-    detail::put(out, session.root, 8);
-    detail::put(out, static_cast<std::uint8_t>(session.root_type), 1);
-
-    if (session.environment.size() > Session::max_environment)
-        throw std::runtime_error("session environment capacity exceeded");
-
-    detail::put(out, session.environment.size(), 1);
-
-    for (const auto& value : session.environment) {
-        detail::put(out, value.code, 4);
-        detail::put(out, value.value, 4);
     }
 
     return out;
@@ -343,9 +346,12 @@ inline Setup decode_setup(std::span<const std::uint8_t> bytes) {
         throw std::runtime_error("unknown setup format");
 
     Setup out;
+    out.number = static_cast<std::uint16_t>(in.get(2));
     out.name = in.get_string(2);
-    out.revision = static_cast<std::uint32_t>(in.get(4));
     out.game = in.get_string(2);
+
+    if (out.number == 0)
+        throw std::runtime_error("a setup's number is from 1");
 
     out.info = detail::read_setup_values(in);
     const auto lists = in.get(1);
@@ -394,15 +400,33 @@ inline Setup decode_setup(std::span<const std::uint8_t> bytes) {
         out.rows.push_back(std::move(row));
     }
 
-    const auto devices = in.get(1);
-    out.devices.reserve(static_cast<std::size_t>(devices));
+    if (in.remaining() != 0)
+        throw std::runtime_error("trailing bytes in a setup");
+
+    return out;
+}
+
+/**
+ * @throws std::runtime_error If the bytes are malformed or a device is out of order.
+ */
+inline Notes decode_notes(std::span<const std::uint8_t> bytes) {
+    detail::Reader in{.bytes = bytes};
+
+    if (in.get(1) != static_cast<std::uint8_t>(ObjectKind::Notes))
+        throw std::runtime_error("unknown notes format");
+
+    Notes out{.setup = static_cast<std::uint16_t>(in.get(2))};
+    const auto devices = in.get(2);
+
+    if (devices > Notes::max_devices)
+        throw std::runtime_error("too many devices in the notes");
 
     for (std::uint64_t i = 0; i < devices; ++i) {
-        Setup::Device device{.id = in.get(6)};
+        Notes::Device device{.id = in.get(6)};
         const auto has = in.get(1);
 
         if (has > 7 || (!out.devices.empty() && device.id <= out.devices.back().id))
-            throw std::runtime_error("invalid setup device");
+            throw std::runtime_error("invalid notes device");
 
         if (has & 1)
             device.link = in.get_string(1);
@@ -418,54 +442,15 @@ inline Setup decode_setup(std::span<const std::uint8_t> bytes) {
 
         const auto& place = device.place;
 
-        if ((has & 4 && device.nickname.empty()) || device.nickname.size() > Setup::max_text ||
-            (place && (place->map.size() > Setup::max_text || place->x > Setup::Place::max || place->y > Setup::Place::max)))
-            throw std::runtime_error("invalid setup device");
+        if ((has & 4 && device.nickname.empty()) || device.nickname.size() > Notes::max_text ||
+            (place && (place->map.size() > Notes::max_text || place->x > Notes::Place::max || place->y > Notes::Place::max)))
+            throw std::runtime_error("invalid notes device");
 
         out.devices.push_back(std::move(device));
     }
 
     if (in.remaining() != 0)
-        throw std::runtime_error("trailing bytes in a setup");
-
-    return out;
-}
-
-/**
- * @throws std::runtime_error If the bytes are malformed.
- */
-inline Session decode_session(std::span<const std::uint8_t> bytes) {
-    detail::Reader in{.bytes = bytes};
-
-    if (in.get(1) != static_cast<std::uint8_t>(ObjectKind::Session))
-        throw std::runtime_error("unknown session format");
-
-    Session out{.nonce = in.get(8), .game = in.get(8), .setup = in.get(8), .root = in.get(8)};
-    const auto root_type = in.get(1);
-
-    if (root_type > static_cast<std::uint8_t>(RootType::Full))
-        throw std::runtime_error("invalid session root type");
-
-    out.root_type = static_cast<RootType>(root_type);
-    const auto count = in.get(1);
-
-    if (count > Session::max_environment)
-        throw std::runtime_error("session environment capacity exceeded");
-
-    for (std::uint64_t i = 0; i < count; ++i) {
-        const Session::Value value{.code = static_cast<std::uint32_t>(in.get(4)),
-                                   .value = static_cast<std::uint32_t>(in.get(4))};
-        const auto duplicate = std::any_of(out.environment.begin(), out.environment.end(),
-                                           [&](const auto& other) { return other.code == value.code; });
-
-        if (duplicate)
-            throw std::runtime_error("duplicate session environment code");
-
-        out.environment.push_back(value);
-    }
-
-    if (in.remaining() != 0)
-        throw std::runtime_error("trailing bytes in a session");
+        throw std::runtime_error("trailing bytes in notes");
 
     return out;
 }
@@ -484,10 +469,24 @@ inline void validate_object(std::span<const std::uint8_t> bytes) {
         decode_setup(bytes);
         break;
 
-    case ObjectKind::Session:
-        decode_session(bytes);
+    case ObjectKind::Notes:
+        decode_notes(bytes);
         break;
     }
+}
+
+/**
+ * @brief The library id of an encoded object: a game's hash, or the number of a setup or of the setup that notes are of.
+ * @throws std::runtime_error If it is too short.
+ */
+inline std::uint64_t stored_id(std::span<const std::uint8_t> bytes) {
+    const auto kind = object_kind(bytes);
+
+    if (kind == ObjectKind::Game)
+        return object_id(bytes);
+
+    const auto number = static_cast<std::uint16_t>(detail::Reader{.bytes = bytes, .offset = 1}.get(2));
+    return kind == ObjectKind::Setup ? setup_id(number) : notes_id(number);
 }
 
 } // namespace bricks::tet

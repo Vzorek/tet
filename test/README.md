@@ -85,22 +85,22 @@ record, host reboot, refused cards, a held card as its host's neighbor, and gues
 it is full. It prints the host RAM of a guest class, and how often an idle host's renderer
 runs ([presentation](../docs/screens.md)). See [guests](../docs/cards.md).
 
-`run_control_schwi_tests` runs `Device` over real Chronicler, Flood and Schwi with
+`session_control_schwi_tests` runs `Device` over real Chronicler, Flood and Schwi with
 receiver-side loss, sending through an `Airtime` budget as `Node` does. It measures
 register packets per second in agreeing neighbourhoods and how long commands, rejoins,
 restarts and newcomers take, and bounds them against the previous fixed 2 s broadcast.
-See [register dissemination](../docs/runs.md). It also
+See [register dissemination](../docs/sessions.md). It also
 checks the organizer's starts and pauses stopping at the timeline's restart reserve, and a
-root restart's pauses using it ([paused events](../docs/runs.md)), that run control and the clock save
+root restart's pauses using it ([paused events](../docs/sessions.md)), that session control and the clock save
 survive a restart in the device journal, and that a full journal stops input without
-throwing ([restart and session switch](../docs/runs.md)).
+throwing ([restart and session switch](../docs/sessions.md)).
 
 `airtime_tests` checks the resident's [airtime](../docs/radio.md) token bucket:
 burst, rate, priority, Flood versus nearby, the transfer's share of one token in four,
 detaching, and the adapted [Flood TTL](../docs/radio.md).
 
 `uplink_tests` checks the [uplink](../docs/radio.md) both game types send events
-to the root with: the window, backoff and misses, cumulative acks by run and owner,
+to the root with: the window, backoff and misses, cumulative acks by session and owner,
 streaming, and the `0xc1` frame's bounds.
 
 The board run of a game with a partial root is `devices/semaphore/partial_bench_test.py`.
@@ -219,7 +219,7 @@ oldest heard time and visit stamps; `onEnter` and `onLeave` by range, `where`, l
 flapping, pause and restart; the recorded owner id, values and heard times; replay from
 the journal with an empty table; `heardWithin` on recorded words. `charging_schwi_tests`
 plays the example over Schwi: players walk up to chargers and away, a charger closes and
-opens, a pause holds entering back until the run resumes.
+opens, a pause holds entering back until the session resumes.
 
 `partial_tick_tests <partial-packs/package.bin>` checks ticks and physical state
 ([neighborhood interactions](../docs/rules.md)) on the
@@ -232,9 +232,9 @@ near charger. These run with
 merging off, one `E` per firing. With it on ([tick
 merging](../docs/storage.md)): a released pack's drain and
 idle merged in RAM and closed as one `C` record at the 10 s bound, before a check's `E` and
-a timeline event's `L` (a run of one period is its `E` records instead), and at a pause; a period with a fire (an LVar contribution) or the
+a timeline event's `L` (a session of one period is its `E` records instead), and at a pause; a period with a fire (an LVar contribution) or the
 idle that turns the advertised beam off journaled as events; a drain whose guard stops
-holding closing its run; a power cut that loses the firings since the last `C` and hands
+holding closing its session; a power cut that loses the firings since the last `C` and hands
 their sequences out again; and 12 seeds of 400 random steps (presses, a charger coming
 and going, checks, timeline events, pauses) whose states and sequences equal those
 of the same play unmerged at every step, and whose journals replay the same state.
@@ -254,7 +254,7 @@ whose frames a test can drop: the normal sale; a lost offer, accept and confirm 
 modes; a refusal; a request a broken-off visit staged, which the next ending does not send; a restart after each record, a responder's restart between its accept
 and its ending (its held mark brings the part back to end given up by its mode, the
 initiator's units credited, one ending journaled; in both modes) and its ending torn at
-each of its first four flash writes; two packs at one charger and one pack's sales in order; a pause; a new run;
+each of its first four flash writes; two packs at one charger and one pack's sales in order; a pause; a new session;
 the responder table's duplicates, stale answers, silence when full and expiry; the escrow
 ring giving up its oldest, and the table rebuilt at boot; and snapshots written
 mid-transaction, which replay with no escrow and are followed by the open parts' held marks. On the barter test game
@@ -271,7 +271,7 @@ once: loss never doubles but for what an initiator's reboot allows, doubling nev
 across reboots too.
 
 `partial_local_tests` covers a device's own play on a device journal (one partition, a
-`DeviceJournal` with a started run): `Outbox` backoff (1, 2, 4, 8, 8 s), cumulative acks
+`DeviceJournal` with a started session): `Outbox` backoff (1, 2, 4, 8, 8 s), cumulative acks
 and restart resend; the `E`, `L`, `R` and `P` records round-trip at their worst and a
 record torn at every write position is dropped whole; `LocalPlay` on the golden package
 (recorded reads, LVar thresholds, requests, timeline events in order, a reaction's schedule),
@@ -304,15 +304,15 @@ partial-root entry points: recorded reads, LVar thresholds and contributions, re
 root's rule and timeline events, a reaction's schedule, refusals and failures; see
 [partial-root runtime exports](../docs/architecture.md).
 
-`partial_run_schwi_tests` plays the golden partial-root package through `Node` and `PartialRun` over
+`partial_session_schwi_tests` plays the golden partial-root package through `Node` and `PartialSession` over
 Schwi: a referee root and three player devices on `RecordingHardware`. Neighborhood reads and
 LVars converge, a claim is acknowledged and pushes a timeline event once, a second does not, paused devices
 refuse their buttons while the organizer's still work; a device and the root restart from
 their journals; and a device filling an 8-sector journal stops with `Error::StorageFull`,
-indicated on every tick, until a new run clears it. Every host test runs `Node` as
+indicated on every tick, until a new session clears it. Every host test runs `Node` as
 `tet::test::Node`, on the recording hardware of
 [`support/recording_hardware.hpp`](support/recording_hardware.hpp).
-`partial_run_journal_tests` is the same source built on
+`partial_session_journal_tests` is the same source built on
 [`ForwardingJournal`](support/forwarding_journal.hpp), a second `chronicler::Journal` that
 offers only the concept's API: the device journal and the partial-root runtime compile and play
 on it, so they reach for nothing past the concept.
@@ -322,19 +322,19 @@ TypeScript build (`fixtures/package-golden.hex`) and a hand-assembled one,
 rejects truncated, trailing, unsorted, duplicate and out-of-range packages and
 pause bytes,
 counts the reads of decoding an index while skipping 50 KB of code, round-trips
-setups and sessions, runs `validate_setup` over a table
+setups and the root's notes, runs `validate_setup` over a table
 with every problem code, checks that an ABI 2 header is ABI 1's with another ABI byte and
 that a 301-device setup is valid (no device limit), and checks the environment derivation's
 test vector.
 
-`node_clock_schwi_tests` ports the clock-recovery scenarios of the removed run-control
+`node_clock_schwi_tests` ports the clock-recovery scenarios of the removed session-control
 suites to runtime `Node`. A full root with file archives and two player devices run the cached
 combat package over Schwi radio and Disnet Flood. It checks that a restarted root
 resumes its clock from neighbours and pauses at its boot, refusing local input until
 then; that a lonely root goes on from its last save, and takes its neighbours' later clock when it meets them;
-that a disconnected, restarted player device keeps its run and phase and is never ahead;
+that a disconnected, restarted player device keeps its session and phase and is never ahead;
 repeated player-device, root and whole-field restarts without losing committed events; and
-that u32 session-clock exhaustion stops the run with the hard error `Error::Clock`,
+that u32 session-clock exhaustion stops the session with the hard error `Error::Clock`,
 indicated on the next render tick, without admitting an event. The
 renderer's pause argument is checked along the way. `bayou_js_tests` additionally
 proves that rendering in either phase cannot alter replay or admission, and that events of
@@ -355,28 +355,28 @@ reordering, identical environment values on every resident and the root, and pub
 sharing the budget with a resident's history and its relay, all under a full root since
 step 7 (games with a partial root share state through the state carrier instead).
 
-`node_loading_tests` wires devices directly and checks [session loading](../docs/runs.md)
+`node_loading_tests` wires devices directly and checks [session loading](../docs/sessions.md)
 with the runtime `partial` and `combat` packages:
 
 - An unassigned device reports `unassigned` without the game and runs no JS, yet
   still asks for the game. Unknown classes, missing device adapters, unused setup keys
-  report their reason and are not evaluated again in the same run.
+  report their reason and are not evaluated again in the same session.
 - Ranged loading: the heap peak while a device loads the partial-root package grows by
   less than 2 KiB when the package gains a 40,000-byte device adapter for another device type.
-- Missing session, setup and game are awaited one by one, evaluated only when
+- Missing setup and game are awaited one by one, evaluated only when
   the library changes, and the part loads when the last one arrives.
 - A bundle that throws fails the load; unrelated library activity does not run it
-  again, and a new run is evaluated afresh.
+  again, and a new session is evaluated afresh.
 - The root refuses unknown classes, listing every problem, before
-  touching run control, also through `Device::load_session`; duplicate MACs are never stored.
-- A crash storing a new run's register (read-only host flash), and power cut at
-  each write of a run switch: the previous run stays in force with its events, or
-  the new run starts empty. Reloads keep the run, new sessions start paused, and a
+  touching session control; duplicate MACs are never stored.
+- A crash storing a new session's register (read-only host flash), and power cut at
+  each write of a session switch: the previous session stays in force with its events, or
+  the new session starts empty. New sessions start paused, and a
   full-root player device's sequence numbers continue across compaction and restarts and
   are all committed.
 - Legacy control storage, including older firmware's `tet_control` journal at the
   start of the merged `tet_journal` partition, is refused at boot and cleared only by
-  `Node::clear_legacy_run_control`, which keeps the library and refuses current storage.
+  `Node::clear_legacy_session_control`, which keeps the library and refuses current storage.
 
 `node_loading_schwi_tests` runs a root, two player devices and an unassigned resident in a
 Schwi line, where the far player device reaches the root only through the unassigned
@@ -407,7 +407,7 @@ input rules and validation limits.
 Persistent device identifiers are covered by `device_identifier_tests` (real
 discovery frames, freshness/duplicates and setup linking), `rg_box_settings_tests`
 (NVS persistence and failed commits using a host shim), and the native LVGL
-settings dialog. See [device linking](../docs/runs.md) for the API.
+settings dialog. See [device linking](../docs/sessions.md) for the API.
 
 `shared_state_measurements` and `flag_race_schwi_tests`' `crowd` and `clock` take the
 shared-state measurements:

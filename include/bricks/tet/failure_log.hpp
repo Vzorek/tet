@@ -17,7 +17,7 @@ namespace bricks::tet {
  * @brief Why the device stopped, kept across restarts on a small raw partition the firmware never erases.
  *
  * Fixed-size records are appended into erased flash and never rewritten; only a PC clears the partition (esptool).
- * A full log stops the boot. A record is written only when a hard error stops a run, at most once per run and code,
+ * A full log stops the boot. A record is written only when a hard error stops a session, at most once per session and code,
  * and writing allocates nothing. See docs/storage.md.
  */
 class FailureLog {
@@ -27,7 +27,7 @@ class FailureLog {
 
     struct Failure {
         Error error{};
-        std::uint64_t run = 0;
+        std::uint64_t session = 0;
         std::uint32_t uptime_ms = 0;
         std::array<char, detail_size> detail{}; ///< The problem's first bytes, zero-padded.
     };
@@ -54,11 +54,11 @@ class FailureLog {
     }
 
     /**
-     * Appends a failure, unless the newest record already holds this run and code (a cause that persists across
+     * Appends a failure, unless the newest record already holds this session and code (a cause that persists across
      * restarts is logged once). False if the log is full or the write failed.
      */
-    bool record(Error error, std::uint64_t run, std::uint32_t uptime_ms, std::string_view detail) {
-        if (const auto last = newest(); last && last->error == error && last->run == run)
+    bool record(Error error, std::uint64_t session, std::uint32_t uptime_ms, std::string_view detail) {
+        if (const auto last = newest(); last && last->error == error && last->session == session)
             return true;
 
         if (full())
@@ -69,7 +69,7 @@ class FailureLog {
         bytes[1] = static_cast<std::uint8_t>(error);
 
         for (std::size_t i = 0; i < 8; ++i)
-            bytes[2 + i] = static_cast<std::uint8_t>(run >> (8 * i));
+            bytes[2 + i] = static_cast<std::uint8_t>(session >> (8 * i));
 
         for (std::size_t i = 0; i < 4; ++i)
             bytes[10 + i] = static_cast<std::uint8_t>(uptime_ms >> (8 * i));
@@ -127,7 +127,7 @@ class FailureLog {
         Failure out{.error = static_cast<Error>(bytes[1])};
 
         for (std::size_t i = 0; i < 8; ++i)
-            out.run |= std::uint64_t{bytes[2 + i]} << (8 * i);
+            out.session |= std::uint64_t{bytes[2 + i]} << (8 * i);
 
         for (std::size_t i = 0; i < 4; ++i)
             out.uptime_ms |= std::uint32_t{bytes[10 + i]} << (8 * i);

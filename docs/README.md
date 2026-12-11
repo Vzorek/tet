@@ -42,7 +42,7 @@ How Tet works, for who changes it:
 
 - [development.md](development.md): build and test Tet
 - [architecture.md](architecture.md): the parts, and the way of one event from a button to the root
-- [runs.md](runs.md): starting, pausing, joining, the clock
+- [sessions.md](sessions.md): starting, pausing, joining, the clock
 - [radio.md](radio.md): every radio message
 - [storage.md](storage.md): what devices keep, and the formats of games and setups
 - [full-root.md](full-root.md): how a full root orders and corrects

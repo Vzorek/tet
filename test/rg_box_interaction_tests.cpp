@@ -46,7 +46,7 @@ int main() {
     require(!ui.next());
     require(!ui.press(0)); // A native error has no actionable game controls.
     require(ui.show(view));
-    require(ui.press(0)); // A new run can recover from the error screen.
+    require(ui.press(0)); // A new session can recover from the error screen.
     const auto main_revision = ui.revision();
     view.status.label = "A";
     view.status.countdown_seconds = 12;

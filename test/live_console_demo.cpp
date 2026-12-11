@@ -112,7 +112,7 @@ struct Field {
                                      .delivery_delay = 2ms}}};
     std::vector<schwi::TypedDeviceHandle<State>> nodes;
     std::chrono::milliseconds now{0};
-    std::uint64_t setup = 0;
+    std::uint16_t setup = 1;
 
     explicit Field(const std::vector<std::uint8_t>& game) {
         const auto type = sim.add_device_class(
@@ -141,11 +141,11 @@ struct Field {
         for (std::size_t i = 0; i < Count; ++i)
             node(i).library().put(game);
 
-        tet::Setup plan{.name = "live demo", .revision = 1, .game = index.name};
+        tet::Setup plan{.number = 1, .name = "live demo", .game = index.name};
         for (const auto& key : index.keys)
             plan.info.push_back({.key = key.key, .value = 100});
 
-        setup = node(Root).library().put(tet::encode(plan));
+        node(Root).library().put(tet::encode(plan));
     }
 
     static void bind(schwi::Context& ctx, Resident& resident) {

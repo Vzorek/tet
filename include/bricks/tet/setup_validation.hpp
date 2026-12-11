@@ -18,8 +18,8 @@
 namespace bricks::tet {
 
 /**
- * @brief Why a device cannot join a run with the class it declares, or a setup cannot be played with a game. See
- * docs/runs.md and docs/state.md.
+ * @brief Why a device cannot join a session with the class it declares, or a setup cannot be played with a game. See
+ * docs/sessions.md and docs/state.md.
  */
 struct SetupProblem {
     enum class Code : std::uint8_t {
@@ -171,7 +171,7 @@ void pick_problems(const PackageIndex& index, const Setup& setup, const Setup::V
 
 /**
  * Whether an organizer may link class `name` to a device of type `device_type` (none: some type): a class with a
- * device adapter for it that is neither a guest's nor the game's (docs/runs.md).
+ * device adapter for it that is neither a guest's nor the game's (docs/sessions.md).
  */
 inline bool linkable(const PackageIndex& index, std::string_view name,
                      const std::optional<std::string>& device_type = std::nullopt) {
@@ -218,10 +218,10 @@ inline std::vector<bayou::SetupEntry> setup_entries(std::span<const PackageIndex
 }
 
 /**
- * @brief Why device `mac` of type `device_type`, matched by `row` (none: no row), cannot join a run with class
+ * @brief Why device `mac` of type `device_type`, matched by `row` (none: no row), cannot join a session with class
  * `class_name`: the class must be one of the game, a resident class, the game's own only on the root, have a device adapter
  * for the type (the root may run headless), and the row must hold exactly the keys the class takes from it, in range.
- * Each device checks itself before it joins, the root when it lists itself (docs/runs.md).
+ * Each device checks itself before it joins, the root when it lists itself (docs/sessions.md).
  */
 inline std::vector<SetupProblem> join_problems(const PackageIndex& index, std::uint64_t root_mac, std::uint64_t mac,
                                                const Setup::Row* row, std::string_view device_type,
@@ -338,18 +338,13 @@ inline std::vector<SetupProblem> validate_setup(const PackageIndex& index, const
             detail::value_problems(index, type, &row, add);
     }
 
-    for (const auto& device : setup.devices) {
-        if (device.link && !device.link->empty() && !linkable(index, *device.link))
-            out.push_back({.code = Code::Row, .mac = device.id, .text = "class " + *device.link + " cannot be linked"});
-    }
-
     return out;
 }
 
 /**
- * @brief One random environment word, from the session nonce and the field code.
+ * @brief One random environment word, from the session's seed (`Register::seed`) and the field code.
  *
- * Reuses the setup randomness `bayou::detail::setup_word`: the nonce's low 32 bits are the run seed, and its high
+ * Reuses the setup randomness `bayou::detail::setup_word`: the seed's low 32 bits are the session seed, and its high
  * 32 bits, as a big-endian 48-bit MAC, take the device MAC's place. See docs/state.md.
  */
 constexpr std::uint32_t environment_word(std::uint64_t nonce, std::uint32_t code) {
@@ -357,17 +352,26 @@ constexpr std::uint32_t environment_word(std::uint64_t nonce, std::uint32_t code
     const bayou::SetupContext context{.mac = {0, 0, static_cast<std::uint8_t>(high >> 24),
                                               static_cast<std::uint8_t>(high >> 16),
                                               static_cast<std::uint8_t>(high >> 8), static_cast<std::uint8_t>(high)},
-                                      .run_seed = static_cast<std::uint32_t>(nonce)};
+                                      .session_seed = static_cast<std::uint32_t>(nonce)};
     return bayou::detail::setup_word(context, code);
 }
 
+/// An environment field's start value.
+struct EnvironmentValue {
+    std::uint32_t code;
+    std::uint32_t value;
+
+    bool operator==(const EnvironmentValue&) const = default;
+};
+
 /**
- * @brief The environment start values of a new session, resolved once by its root.
+ * @brief The environment start values of a session, which every device resolves alike from the setup and the session's
+ * seed.
  * @throws std::runtime_error If the setup lacks a value that one comes from; `validate_setup` reports that.
  */
-inline std::vector<Session::Value> resolve_environment(const PackageIndex& index, const Setup& setup,
-                                                       std::uint64_t nonce) {
-    std::vector<Session::Value> out;
+inline std::vector<EnvironmentValue> resolve_environment(const PackageIndex& index, const Setup& setup,
+                                                         std::uint64_t nonce) {
+    std::vector<EnvironmentValue> out;
 
     for (const auto& initializer : index.environment) {
         std::uint32_t value = initializer.a;

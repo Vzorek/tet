@@ -44,7 +44,7 @@ constexpr std::array fields{
         .code = 4, .bounds = {.min = 0, .max = 1}, .initializer = {.kind = bayou::InitKind::Literal, .first = 1}},
 };
 constexpr std::array row{bayou::SetupEntry{.key = 20, .value = 4}, bayou::SetupEntry{.key = 30, .value = 7}};
-constexpr bayou::SetupContext setup{.mac = {1, 2, 3, 4, 5, 6}, .run_seed = 21, .row = row};
+constexpr bayou::SetupContext setup{.mac = {1, 2, 3, 4, 5, 6}, .session_seed = 21, .row = row};
 
 void require(bool condition, const char* message, std::source_location where = std::source_location::current()) {
     if (!condition) {
@@ -102,7 +102,7 @@ void baseline_survives_without_operations_and_with_a_checkpoint() {
         Journal journal(*log, epoch.epoch);
         Replica replica(epoch, 0, application, targets, policy, Journal::persist, &journal);
         bool resolved = false;
-        const bayou::SetupContext missing_row{.mac = setup.mac, .run_seed = setup.run_seed + 1};
+        const bayou::SetupContext missing_row{.mac = setup.mac, .session_seed = setup.session_seed + 1};
         const auto original = flash.bytes;
         require(journal.recover(
                     replica,

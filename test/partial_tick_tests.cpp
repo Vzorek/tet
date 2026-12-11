@@ -49,15 +49,7 @@ enum Word : std::size_t { Beam, Busted, Cell, Charge, Points, Shielded, Shots, T
 enum Event : std::uint32_t { Alarm = 1, Buy, Check, Drain, Fire, Idle, Recharge };
 
 /// Owners 3 to 5 play chargers.
-struct Setup final : partial::StateCarrier::Directory {
-    bool has(std::uint64_t mac) const override {
-        return mac >= 3 && mac <= 5;
-    }
-
-    std::optional<std::size_t> class_of(bricks::tet::DeviceId) const override {
-        return 0;
-    }
-};
+struct Setup final {};
 
 /// The pack's hardware: readings a test sets, and `update()` calls it counts.
 struct Sensors final : tet::Sensors {
@@ -98,19 +90,19 @@ struct Resident {
         journal.emplace(&flash);
 
         if (fresh)
-            require(journal->start_run(Bytes{1}), "a run starts");
+            require(journal->start_session(Bytes{1}), "a session starts");
 
         // A charger's beacon is its `open`, here a u32.
         const partial::Neighborhood::Plan chargers{.capacity = 3,
                                                    .leave_ms = {4000, 0, 0},
                                                    .fields = {{{.code = open, .width = 4, .min = 0}}, {}, {}},
                                                    .thresholds = {.touch = -31, .near = -33}};
-        carrier = std::make_unique<partial::StateCarrier>([] { return std::uint64_t{3}; }, setup, slots,
+        carrier = std::make_unique<partial::StateCarrier>([] { return std::uint64_t{3}; }, slots,
                                                           partial::StateCarrier::Plan{.neighbors = chargers});
         play = std::make_unique<Play>(*game, *journal, *carrier, outbox);
         play->interactions().sensors = sensors;
         play->merging = merging;
-        play->open(5, 2, {.mac = {0, 0, 0, 0, 0, 2}, .run_seed = 9});
+        play->open(5, 2, {.mac = {0, 0, 0, 0, 0, 2}, .session_seed = 9});
     }
 
     /// Ticks at `game`, with the device clock 7 ms ahead of game time.
@@ -197,7 +189,7 @@ struct Resident {
 
     /// The full root's view of the pack from its records, as a root replays them, and the next number.
     std::pair<Play::State, std::uint32_t> actual() const {
-        partial::DeviceView view(*game, 5, 2, {.mac = {0, 0, 0, 0, 0, 2}, .run_seed = 9});
+        partial::DeviceView view(*game, 5, 2, {.mac = {0, 0, 0, 0, 0, 2}, .session_seed = 9});
 
         journal->records([&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
             view.admit(bytes);
@@ -210,7 +202,7 @@ struct Resident {
     /// A frame of open charger `from` at signal strength `rssi`.
     void hear(std::uint32_t from, std::int8_t rssi, std::uint64_t now, std::uint32_t sequence = 1,
               std::uint8_t is_open = 1) {
-        partial::StateFrame frame{.run = 5, .owner = from, .sequence = sequence};
+        partial::StateFrame frame{.session = 5, .owner = from, .sequence = sequence};
         frame.advertise(Bytes{is_open, 0, 0, 0});
         Bytes bytes(tet::frame_bytes);
         bytes.resize(*frame.write(bytes, carrier->lvars().widths()));
@@ -218,7 +210,7 @@ struct Resident {
     }
 };
 
-/// The drain tick fires once per period at exactly its game time, however unevenly the run asks; a gap fires once,
+/// The drain tick fires once per period at exactly its game time, however unevenly the session asks; a gap fires once,
 /// at the latest period, without catching up; a boot starts with the first period after its game time.
 void periods(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     esp_partition_t flash(64 * 4096);
@@ -367,9 +359,9 @@ void bindings(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
     require(r[Charge] == 68 - 1, "drain alone once it left");
 }
 
-/// A released pack drains and idles each second: the periods merge in RAM into one run, journaled as one `C` record
+/// A released pack drains and idles each second: the periods merge in RAM into one session, journaled as one `C` record
 /// when it closes, at its 10 s bound, before any other record and at a pause. Firings with an outward
-/// effect, or that change an advertised value, are journaled alone, and a firing that stops applying closes the run.
+/// effect, or that change an advertised value, are journaled alone, and a firing that stops applying closes the session.
 void merging(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     esp_partition_t flash(64 * 4096);
     Sensors sensors;
@@ -381,30 +373,30 @@ void merging(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
 
     require(r.kinds().empty() && r.play->merged() == 18 && r[Charge] == 51, "nine periods applied in RAM, none journaled");
 
-    // The 10 s bound: the tenth period closes the run as one record, the eleventh opens another.
+    // The 10 s bound: the tenth period closes the session as one record, the eleventh opens another.
     require(r.tick(10'000) == 2 && r.kinds() == "C" && r.play->merged() == 0 && r[Charge] == 50, "closed at its bound");
     require(r.play->sequence() == 21, "each merged firing took its event sequence");
     require(r.tick(11'000) == 2 && r.kinds() == "C" && r.play->merged() == 2, "and another opens");
     const auto first = r.runs().front();
     require(first.count == 10 && (first.codes == std::vector<std::uint32_t>{Drain, Idle}), "ten periods of two ticks");
 
-    // Any other record closes the run first: the check's E follows the run's C, and a timeline event's L likewise.
+    // Any other record closes the session first: the check's E follows the session's C, and a timeline event's L likewise.
     r.tick(12'000);
     r.tick(13'000);
     require(r.play->input("check", {.now = 13'507, .game = 13'500}) == Play::Result::Applied, "check applies");
-    require(r.kinds() == "CCE" && r.runs().back().count == 3, "the run, then the check");
+    require(r.kinds() == "CCE" && r.runs().back().count == 3, "the session, then the check");
     r.tick(14'000);
     r.tick(15'000);
     const std::array<std::uint8_t, 1> level{1};
     require(r.play->timeline_event(1, storm, level, {.now = 15'507, .game = 15'500}) == Play::Result::Applied,
             "a timeline event");
-    require(r.kinds() == "CCECL", "the run, then the timeline event");
+    require(r.kinds() == "CCECL", "the session, then the timeline event");
 
-    // A pause closes the run; a run of one period is journaled as its E records.
+    // A pause closes the session; a session of one period is journaled as its E records.
     r.tick(16'000);
     r.tick(17'000);
     r.play->control();
-    require(r.kinds() == "CCECLC", "a pause closes the run");
+    require(r.kinds() == "CCECLC", "a pause closes the session");
     r.tick(18'000);
     r.play->control();
     require(r.kinds() == "CCECLCEE", "one period: two E records");
@@ -424,8 +416,8 @@ void merging(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     r.tick(23'000);
     require(r.kinds() == "CCECLCEECEEEE" && r.play->merged() == 2, "unchanged since: merged");
 
-    // A firing that stops applying closes the run: once the charge is gone the drain's guard fails, the period's
-    // firings differ, and the idle alone opens a new run.
+    // A firing that stops applying closes the session: once the charge is gone the drain's guard fails, the period's
+    // firings differ, and the idle alone opens a new session.
     const auto charge = r[Charge];
     std::uint64_t at = 23'000;
 
@@ -436,10 +428,10 @@ void merging(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     const auto closed = r.runs().size();
     r.tick(at += 1000);
     require(r.runs().size() == closed + 1 && r.runs().back().codes == std::vector<std::uint32_t>{Drain, Idle},
-            "the drain's last run closed");
-    require(r.play->merged() == 1, "the idle alone opens a new run");
+            "the drain's last session closed");
+    require(r.play->merged() == 1, "the idle alone opens a new session");
 
-    // A period in which no tick applies closes the run too, as nothing can extend it: no later firing has to come.
+    // A period in which no tick applies closes the session too, as nothing can extend it: no later firing has to come.
     sensors.set("button", 1);
     const auto before = r.kinds().size();
     require(r.tick(at += 1000) == 0 && r.play->merged() == 0 && r.kinds().size() == before + 1, "ticks that stop close it");

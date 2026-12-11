@@ -168,7 +168,7 @@ class Bench:
                 raise BoardError(f'{board.name}: no status')
         head, output = found[0].split(' output=', 1)
         values = dict(re.findall(r'(\w+)=("[^"]*"|\S+)', head))
-        out = {k: int(v) if re.fullmatch(r'\d+', v) and k not in ('mac', 'session', 'run') else v.strip('"')
+        out = {k: int(v) if re.fullmatch(r'\d+', v) and k not in ('mac', 'session', 'setup', 'game') else v.strip('"')
                for k, v in values.items()}
         out['sent'] = {k: int(n) for k, n in re.findall(r'(\w+):(\d+)', values.get('sent', ''))}
         out['output'] = output
@@ -198,17 +198,17 @@ def string(text):
     return struct.pack('<H', len(raw)) + raw
 
 
-def setup(name, revision, game, entries):
-    """A setup, as `tet::encode(const Setup&)`: rows of (mac, {key code: value}, class), without the class for a board
-    that declares its own."""
-    out = b'S' + string(name) + struct.pack('<I', revision) + string(game) + struct.pack('<BH', 0, len(entries))
+def setup(name, number, game, entries):
+    """A setup with the number the organizer chose, as `tet::encode(const Setup&)`: rows of (mac, {key code: value},
+    class), without the class for a board that declares its own."""
+    out = b'S' + struct.pack('<H', number) + string(name) + string(game) + struct.pack('<BBH', 0, 0, len(entries))
     for mac, values, *name in entries:
         row_class = name[0].encode() if name else b''
         out += struct.pack('<B', 1) + struct.pack('<Q', mac)[:6]
         out += struct.pack('<B', len(row_class)) + row_class + struct.pack('<B', len(values))
         for key, value in values.items():
             out += struct.pack('<II', key, value)
-    return out + struct.pack('<B', 0)  # Nothing said of devices.
+    return out
 
 
 def leased_boards(log):

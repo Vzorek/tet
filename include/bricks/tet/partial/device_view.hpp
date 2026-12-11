@@ -33,15 +33,15 @@ class DeviceView {
         shared::Part part;
     };
 
-    /// The view of device `owner` playing `game` in `run`, at the class's initial state.
-    DeviceView(Game& game, std::uint32_t run, DeviceId owner, const bayou::SetupContext& setup = {},
+    /// The view of device `owner` playing `game` in `session`, at the class's initial state.
+    DeviceView(Game& game, std::uint32_t session, DeviceId owner, const bayou::SetupContext& setup = {},
                std::span<const bayou::SetupEntry> external = {})
-        : DeviceView(game, run, owner, game.initial(setup, external)) {}
+        : DeviceView(game, session, owner, game.initial(setup, external)) {}
 
     /// The view of a device that starts at `start`: a guest, whose card the root first sees in a visit, after its
     /// setup row (which the root does not resolve for cards) gave its first values.
-    DeviceView(Game& game, std::uint32_t run, DeviceId owner, const State& start)
-        : m_replay(game, run, owner, m_ignored, m_values), m_played{.state = start} {
+    DeviceView(Game& game, std::uint32_t session, DeviceId owner, const State& start)
+        : m_replay(game, session, owner, m_ignored, m_values), m_played{.state = start} {
         if (game.abi() != 2)
             throw std::invalid_argument("not a partial-root runtime class");
     }

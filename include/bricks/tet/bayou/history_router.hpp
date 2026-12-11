@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <stdexcept>
 #include <vector>
@@ -20,7 +21,7 @@ namespace bricks::tet::bayou {
 /**
  * @brief Routes a resident's radio traffic for its owner histories and shares one send budget between them.
  *
- * Holds the owner histories of the loaded run, checks the addressing and physical sender of history datagrams, and
+ * Holds the owner histories of the loaded session, checks the addressing and physical sender of history datagrams, and
  * sends at most one packet per interval. Owner histories are the first sources; further traffic classes (relays,
  * publications, later interactions) attach as `TrafficClass` and share the same budget and packet
  * buffer. When both have something, histories and traffic classes take turns, so traffic for others never takes more
@@ -28,7 +29,7 @@ namespace bricks::tet::bayou {
  */
 class HistoryRouter {
   public:
-    /// One owner history of the loaded run.
+    /// One owner history of the loaded session.
     struct Owner {
         std::uint64_t mac; ///< The owner's resident.
         std::uint32_t id;  ///< Logical owner identity; the root is 1.
@@ -69,14 +70,14 @@ class HistoryRouter {
         : m_mac(mac), m_is_root(is_root), m_interval_ms(interval_ms) {}
 
     /**
-     * @brief Starts a run's routing. Histories are linked when a full root commits them; in a partial-root session each
+     * @brief Starts a session's routing. Histories are linked when a full root commits them; in a partial-root session each
      * owner commits its own history, so history datagrams are neither sent nor accepted.
      */
-    void open(std::uint64_t root, bool linked, std::uint32_t run = 0) {
+    void open(std::uint64_t root, bool linked, std::uint32_t session = 0) {
         clear();
         m_root = root;
         m_linked = linked;
-        m_run = run;
+        m_session = session;
         m_open = true;
     }
 
@@ -137,7 +138,7 @@ class HistoryRouter {
         return false;
     }
 
-    /// Notes the sender of a frame, also of one that went elsewhere (run control, cache), so this resident and its
+    /// Notes the sender of a frame, also of one that went elsewhere (session control, cache), so this resident and its
     /// traffic classes learn who is in reach.
     void heard(std::uint64_t sender, std::uint64_t local_ms) {
         if (!m_open)
@@ -242,7 +243,7 @@ class HistoryRouter {
     bool m_is_root;
     std::uint32_t m_interval_ms;
     std::uint64_t m_root = 0;
-    std::uint32_t m_run = 0;
+    std::uint32_t m_session = 0;
     bool m_linked = false;
     bool m_open = false;
     std::optional<std::uint64_t> m_root_heard; ///< Local time a frame the root sent itself last arrived.
@@ -287,10 +288,11 @@ class HistoryRouter {
 
         const auto frame = UplinkFrame::read(bytes);
 
-        if (!frame || frame->run != m_run)
+        if (!frame || frame->session != m_session)
             return true;
 
-        for (auto& owner : m_owners) {
+        // A device the root admitted again, with another class, plays its newest history.
+        for (auto& owner : std::views::reverse(m_owners)) {
             if (owner.mac != frame->owner)
                 continue;
 

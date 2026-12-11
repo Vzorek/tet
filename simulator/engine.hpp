@@ -48,7 +48,7 @@ class Engine {
 
     void advance_to(double ms);
 
-    /// Switches a device on or off; whoever carries it stops walking. It keeps its flash, so it comes back to its run.
+    /// Switches a device on or off; whoever carries it stops walking. It keeps its flash, so it comes back to its session.
     void power(std::size_t device, bool on);
 
     /// The hardware posts `input`; whether it became an event.

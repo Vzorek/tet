@@ -147,11 +147,12 @@ class Field {
             place(i, 0.5 * static_cast<double>(i));
         }
 
-        const tet::Setup setup{.name = "publications", .revision = 1, .game = tet::decode_package_index(game).name};
+        const tet::Setup setup{.number = 1, .name = "publications", .game = tet::decode_package_index(game).name};
 
         for (std::size_t i = 0; i < count; ++i) {
             node(i).library().put(game);
-            m_setup = node(i).library().put(tet::encode(setup));
+            node(i).library().put(tet::encode(setup));
+            m_setup = setup.number;
         }
     }
 
@@ -252,7 +253,7 @@ class Field {
                                        .reachability_threshold = -36.0,
                                        .delivery_delay = 2ms}}};
     std::vector<schwi::TypedDeviceHandle<State>> m_nodes;
-    std::uint64_t m_setup = 0;
+    std::uint16_t m_setup = 0;
     std::mt19937_64 m_random{42};
 
     static void bind(schwi::Context& ctx, Resident& resident) {
@@ -276,7 +277,7 @@ std::uint32_t heard(Field& field, std::size_t i, std::uint32_t code) {
     const auto* partial = field.node(i).partial();
     const auto* full = field.node(i).full();
     const auto* carrier = partial ? partial->carrier() : full ? full->neighbors() : nullptr;
-    require(carrier != nullptr, "a run with a neighbor table");
+    require(carrier != nullptr, "a session with a neighbor table");
     return heard_by(carrier->neighborhood(), bayou::Observation::NeighborhoodMax, code, field.local(i));
 }
 
@@ -415,7 +416,7 @@ void publications_share_the_budget() {
         published += tag == bayou::PublicationFrame::tag;
         other += !routed;
 
-        // Run control and cache traffic keep their own schedules.
+        // Session control and cache traffic keep their own schedules.
         if (!routed)
             continue;
 
@@ -433,7 +434,7 @@ void publications_share_the_budget() {
             "the relaying resident's own events commit");
     require(field.node(Root).global(field.owner(Relaying), score)->value == 10, "and the root reads its score");
     std::cout << "shared budget near the root in 23 s: " << own << " own history, " << carried << " carried, "
-              << published << " publication frames (" << other << " run control and cache)\n";
+              << published << " publication frames (" << other << " session control and cache)\n";
 }
 
 // The partial-root port's codes: player fields as above; the root's LVar slots in declaration order.
@@ -441,9 +442,9 @@ enum : std::uint8_t { AlarmSlot, SirenSlot, TrophySlot };
 
 /// LVar slot `slot` as device `i` reads it.
 std::uint32_t lvar(Field& field, std::size_t i, std::uint8_t slot) {
-    const auto* run = field.node(i).partial();
-    require(run != nullptr, "a partial-root run");
-    return run->root() ? run->root()->lvar(slot) : run->carrier()->lvars().value(slot);
+    const auto* session = field.node(i).partial();
+    require(session != nullptr, "a partial-root session");
+    return session->root() ? session->root()->lvar(slot) : session->carrier()->lvars().value(slot);
 }
 
 /**
@@ -549,11 +550,14 @@ void partial_environment_identical_on_every_device() {
         require(lvar(field, i, SirenSlot) == 1, "and the raised siren");
     }
 
-    const auto session =
-        tet::decode_session(field.node(Root).library().read(field.node(Root).device().state().session));
-    const auto start = std::find_if(session.environment.begin(), session.environment.end(),
+    const auto& library = field.node(Root).library();
+    const auto& control = field.node(Root).device().state();
+    const auto environment =
+        tet::resolve_environment(tet::decode_package_index(library.package_source(control.game)),
+                                 tet::decode_setup(library.read(tet::setup_id(control.setup))), control.seed());
+    const auto start = std::find_if(environment.begin(), environment.end(),
                                     [](const auto& value) { return value.code == alarms; });
-    require(start != session.environment.end() && start->value >= 1, "the session drew the alarm count's start");
+    require(start != environment.end() && start->value >= 1, "the session drew the alarm count's start");
     require(expected == start->value + 3, "the alarm count is the session's start value plus three alarms");
     std::cout << "partial-root environment: " << expected << " alarms on every device\n";
 }

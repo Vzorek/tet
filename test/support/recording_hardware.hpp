@@ -132,10 +132,9 @@ class BasicNode : private NodeHardware, public tet::Node<GenericHardware, Log> {
 
 using Node = BasicNode<>;
 
-/// Member `mac`'s owner number under a full root: its position among the members `control` lists, plus two.
+/// Device `mac`'s owner number under a full root, from the root's register `control`: its admission's place plus two.
 inline std::uint32_t owner_of(const tet::Register& control, std::uint64_t mac) {
-    const auto& members = control.members;
-    return static_cast<std::uint32_t>(std::ranges::find(members, mac, &tet::Member::id) - members.begin() + 2);
+    return control.owner(mac);
 }
 
 /// Sends every frame `node` sends, by Flood or to neighbours alike, to `out`: for tests whose links are explicit, where

@@ -3,6 +3,7 @@
 #include "bricks/tet/device_identifier.hpp"
 #include "bricks/tet/codec.hpp"
 #include "bricks/tet/device_id.hpp"
+#include "bricks/tet/root_type.hpp"
 #include "bricks/tet/wire.hpp"
 
 #include <algorithm>
@@ -55,14 +56,17 @@ inline std::uint64_t get_varint(Reader& in, unsigned max_bits) {
 
 } // namespace detail
 
+/// Bytes of a register packet before its entry count: the magic, seq, session, root, game, setup and root type.
+inline constexpr std::size_t register_header_bytes = 1 + 8 + 4 + device_id_bytes + 8 + 2 + 1;
+
 /**
- * @brief One entry of a run's timeline: a start, a pause, or an event the game's root pushed, with its arguments.
+ * @brief One entry of a session's timeline: a start, a pause, or an event the game's root pushed, with its arguments.
  *
  * `time` is the game clock time the root pushed it at. Starts and pauses carry no arguments. See
- * docs/runs.md.
+ * docs/sessions.md.
  */
 struct TimelineEntry {
-    static constexpr std::uint8_t start = 0xfe; ///< The run runs from here: its first start, or a resume.
+    static constexpr std::uint8_t start = 0xfe; ///< The session runs from here: its first start, or a resume.
     static constexpr std::uint8_t pause = 0xff;
     /// Game types are 1 to this; the build numbers them by name from 1.
     static constexpr std::uint8_t last_game_type = 0xfd;
@@ -75,7 +79,7 @@ struct TimelineEntry {
     /// passes on without it: docs/storage.md.
     std::vector<std::uint8_t> args{};
 
-    /// Whether a start or a pause, which decide when the run was running.
+    /// Whether a start or a pause, which decide when the session was running.
     bool boundary() const {
         return type == start || type == pause;
     }
@@ -94,21 +98,21 @@ struct TimelineEntry {
 };
 
 /**
- * @brief The ordered list of what the root pushed in one run: its starts and pauses, and the game's own events.
+ * @brief The ordered list of what the root pushed in one session: its starts and pauses, and the game's own events.
  *
- * A run loads paused; starts and pauses alternate, the first a start. Times never decrease, a start or pause comes
+ * A session loads paused; starts and pauses alternate, the first a start. Times never decrease, a start or pause comes
  * strictly after the start or pause before it, and no entry comes more than a u32 of milliseconds after the one before.
- * The list lives in the run-control register, so one datagram bounds it in bytes (`capacity`). Order is position:
+ * The list lives in the session-control register, so one datagram bounds it in bytes (`capacity`). Order is position:
  * a device applies the entries in order, so whether a game event came before or after a pause is the same everywhere.
  */
 struct Timeline {
-    /// Bytes the register packet leaves in one datagram for its entries: 1,447 less the header, four identities, the
-    /// member and entry counts and the packet's clock (45). The members themselves travel in their own packet.
-    static constexpr std::size_t capacity = bayou::max_datagram_bytes - (1 + 4 * 8 + 2 + 2 + 8);
+    /// Bytes the register packet leaves in one datagram for its entries: 1,447 less its header, the entry count and
+    /// the packet's clock (40).
+    static constexpr std::size_t capacity = bayou::max_datagram_bytes - (register_header_bytes + 2 + 8);
     /// Bytes of a start or pause after another entry, at its widest: the type and a difference of up to a u32.
     static constexpr std::size_t boundary_bytes = 1 + 5;
     /// Room an organizer's start or pause leaves: a root restart's pause, the start after it and one more restart's
-    /// pause, which only the root's own run control pushes.
+    /// pause, which only the root's own session control pushes.
     static constexpr std::size_t restart_reserve = 3 * boundary_bytes;
     /// Room a game event leaves besides: one more organizer pause and resume.
     static constexpr std::size_t organizer_reserve = 2 * boundary_bytes;
@@ -199,7 +203,7 @@ struct Timeline {
     }
 
     /**
-     * @brief Whether the run was running at a time. An unknown time (0) counts as running.
+     * @brief Whether the session was running at a time. An unknown time (0) counts as running.
      */
     bool running_at(std::uint64_t time) const {
         if (time == 0)
@@ -216,7 +220,7 @@ struct Timeline {
     }
 
     /**
-     * @brief Game time at a time: for how long the run had been running.
+     * @brief Game time at a time: for how long the session had been running.
      */
     std::uint64_t elapsed(std::uint64_t time) const {
         std::uint64_t out = 0;
@@ -249,7 +253,7 @@ struct Timeline {
 
     /**
      * @brief Appends a start or a pause, whichever comes next, at `time` or just after the last one.
-     * @throws std::runtime_error If it does not fit with `reserve` bytes left, or the run lasted too long.
+     * @throws std::runtime_error If it does not fit with `reserve` bytes left, or the session lasted too long.
      */
     void toggle(std::uint64_t time, std::size_t reserve = 0) {
         const auto last = last_boundary();
@@ -258,10 +262,10 @@ struct Timeline {
                            .time = std::max(time, earliest)};
 
         if (!_entries.empty() && next.time - last_time() > std::numeric_limits<std::uint32_t>::max())
-            throw std::runtime_error("run lasted too long");
+            throw std::runtime_error("the session lasted too long");
 
         if (!fits(next, reserve))
-            throw std::runtime_error("the timeline is full: too many pauses in one run");
+            throw std::runtime_error("the timeline is full: too many pauses in one session");
 
         _entries.push_back(std::move(next));
     }
@@ -270,74 +274,81 @@ struct Timeline {
 };
 
 /**
- * @brief A device that joined the run, with its class and the setup row that matched it, by which every device finds
- * its values (docs/runs.md). Under a full root its owner number is its position among the members
- * plus two.
+ * @brief A device the root admitted to the session, with its class and the setup row that matched it, as its join said
+ * (docs/sessions.md). Only the root keeps them. Under a full root its owner number is its position among them plus two;
+ * a device whose class the organizer changed is admitted again, and its latest admission counts.
  */
-struct Member {
+struct Admission {
     static constexpr std::size_t bytes = device_id_bytes + 2;
     static constexpr std::uint8_t no_row = 0xff; ///< No setup row matched the device.
 
     DeviceId id = 0;
     std::uint8_t class_index = 0;
     std::uint8_t row = no_row;
+    std::uint32_t owner = 0; ///< Under a full root, the device's owner number: its place among the root's admissions plus 2.
 
-    bool operator==(const Member&) const = default;
+    /// Whether `other` admits the same device with the same class and row, whatever its owner number.
+    bool same(const Admission& other) const {
+        return id == other.id && class_index == other.class_index && row == other.row;
+    }
+
+    bool operator==(const Admission&) const = default;
 };
 
 /**
- * @brief What the network plays. Written only by the root: the highest `seq` wins, and within a run the longer member
- * list, which only grows.
+ * @brief What the network plays: one session of a setup. Written only by the root: the highest `seq` wins.
  *
- * Journal format, little endian: 'R', u64 seq, u64 session, u64 run, u64 root, a varint count of members, each a 6-byte
- * id, a u8 class index and a u8 setup row, then a varint count of timeline entries, each: u8 type, the time as a varint
- * (the first absolute, the others the difference from the one before), and for a game event a u8 argument count and the
- * arguments. On the air the members go in their own `MembersPacket`, so they take nothing from `Timeline::capacity`.
+ * Journal format, little endian: 'R', u64 seq, u32 session, the root's 6-byte id, u64 game, u16 setup, u8 root type, a
+ * varint count of admissions, each a 6-byte id, a u8 class index, a u8 setup row and the owner number as a varint, then a varint count of timeline
+ * entries, each: u8 type, the time as a varint (the first absolute, the others the difference from the one before), and
+ * for a game event a u8 argument count and the arguments. On the air the admissions are left out (`RegisterPacket`).
  */
 struct Register {
-    std::uint64_t seq = 0; ///< Zero before the first command.
-    std::uint64_t session = 0;
-    std::uint64_t run = 0;  ///< One loading of the session.
-    std::uint64_t root = 0; ///< The root the session is bound to, the only one that may command it.
-    std::vector<Member> members{}; ///< In the order they joined; none leaves within a run.
+    std::uint64_t seq = 0;     ///< Zero before the first command.
+    std::uint32_t session = 0; ///< The root's number for the session; a new one is higher.
+    std::uint64_t root = 0;    ///< The root the session is bound to, the only one that may command it.
+    std::uint64_t game = 0;    ///< The game's id in the library.
+    std::uint16_t setup = 0;   ///< The setup's number.
+    RootType root_type = RootType::Partial;
+    /// On the root, the devices in the order it admitted them; on another device, its own admissions, from the root's
+    /// answers.
+    std::vector<Admission> admitted{};
     Timeline timeline{};
 
-    const Member* member(DeviceId id) const {
-        const auto found = std::ranges::find(members, id, &Member::id);
-        return found == members.end() ? nullptr : &*found;
+    /// The latest admission of device `id`, or null.
+    const Admission* admission(DeviceId id) const {
+        const auto found = std::ranges::find(admitted.rbegin(), admitted.rend(), id, &Admission::id);
+        return found == admitted.rend() ? nullptr : &*found;
+    }
+
+    /// Under a full root: the owner number of device `id`'s latest admission, or 0.
+    std::uint32_t owner(DeviceId id) const {
+        const auto* found = admission(id);
+        return found ? found->owner : 0;
+    }
+
+    /// The seed of the session's random start values, the same on every device.
+    std::uint64_t seed() const {
+        return root << 16 ^ session;
     }
 
     bool operator==(const Register&) const = default;
 };
 
 /**
- * @brief A register as sent to other devices, with the sender's clock and its count of members, but not the members.
+ * @brief A register as sent to other devices, with the sender's clock, without the admissions.
  *
- * Wire format: the register's journal format with the members left out, then u32 time, 0 if unknown, and u32 latest, little endian.
+ * Wire format: the register's journal format without the admissions and their count, then u32 time, 0 if unknown, and
+ * u32 latest, little endian.
  */
 struct RegisterPacket {
     /// Bytes of a packet whose timeline is full: one datagram.
-    static constexpr std::size_t max_bytes = 1 + 4 * 8 + 2 + 2 + Timeline::capacity + 8;
+    static constexpr std::size_t max_bytes = register_header_bytes + 2 + Timeline::capacity + 8;
     static_assert(max_bytes == bayou::max_datagram_bytes);
 
-    Register state{}; ///< Without members when decoded.
+    Register state{}; ///< Without admissions when decoded.
     std::uint64_t time = 0;   ///< The sender's clock; 0 if it does not have the time.
     std::uint64_t latest = 0; ///< The latest clock it knows of, in a game that keeps time across a root's reboot, or 0.
-    std::size_t members = 0;  ///< The sender's count of members, when decoded.
-};
-
-/**
- * @brief The run's members, all of them, as the root and every device pass them on (docs/runs.md).
- *
- * Wire format, little endian: 'M', u32 run, then each member's 6-byte id, u8 class index and u8 setup row.
- */
-struct MembersPacket {
-    static constexpr std::uint8_t magic = 'M';
-    /// Members one datagram holds.
-    static constexpr std::size_t max_members = (bayou::max_datagram_bytes - 1 - 4) / Member::bytes;
-
-    std::uint32_t run = 0;
-    std::vector<Member> members{};
 };
 
 namespace detail {
@@ -364,19 +375,21 @@ inline void put_entries(std::vector<std::uint8_t>& out, std::span<const Timeline
     }
 }
 
-inline void put_members(std::vector<std::uint8_t>& out, std::span<const Member> members) {
-    for (const auto& member : members) {
-        put(out, member.id, device_id_bytes);
-        out.push_back(member.class_index);
-        out.push_back(member.row);
+inline void put_admissions(std::vector<std::uint8_t>& out, std::span<const Admission> admitted) {
+    for (const auto& admission : admitted) {
+        put(out, admission.id, device_id_bytes);
+        out.push_back(admission.class_index);
+        out.push_back(admission.row);
+        put_varint(out, admission.owner);
     }
 }
 
-inline void get_members(Reader& in, std::uint64_t count, std::vector<Member>& members) {
+inline void get_admissions(Reader& in, std::uint64_t count, std::vector<Admission>& admitted) {
     for (std::uint64_t i = 0; i < count; ++i) {
-        Member member{.id = in.get(device_id_bytes), .class_index = static_cast<std::uint8_t>(in.get(1))};
-        member.row = static_cast<std::uint8_t>(in.get(1));
-        members.push_back(member);
+        Admission admission{.id = in.get(device_id_bytes), .class_index = static_cast<std::uint8_t>(in.get(1))};
+        admission.row = static_cast<std::uint8_t>(in.get(1));
+        admission.owner = static_cast<std::uint32_t>(get_varint(in, 32));
+        admitted.push_back(admission);
     }
 }
 
@@ -398,17 +411,20 @@ inline void get_entries(Reader& in, std::uint64_t count, std::vector<TimelineEnt
     }
 }
 
-/// The register, with its members or only their count.
-inline std::vector<std::uint8_t> put_register(const Register& state, bool members) {
+/// The register, with its admissions or without them.
+inline std::vector<std::uint8_t> put_register(const Register& state, bool admitted) {
     std::vector<std::uint8_t> out{register_magic};
     put(out, state.seq, 8);
-    put(out, state.session, 8);
-    put(out, state.run, 8);
-    put(out, state.root, 8);
-    put_varint(out, state.members.size());
+    put(out, state.session, 4);
+    put(out, state.root, device_id_bytes);
+    put(out, state.game, 8);
+    put(out, state.setup, 2);
+    out.push_back(static_cast<std::uint8_t>(state.root_type));
 
-    if (members)
-        put_members(out, state.members);
+    if (admitted) {
+        put_varint(out, state.admitted.size());
+        put_admissions(out, state.admitted);
+    }
 
     put_varint(out, state.timeline._entries.size());
     put_entries(out, state.timeline._entries, std::nullopt);
@@ -416,34 +432,37 @@ inline std::vector<std::uint8_t> put_register(const Register& state, bool member
 }
 
 /**
- * The register, with its members or only their count, which `count` receives.
+ * The register, with its admissions or without them.
  * @throws std::runtime_error If the bytes are malformed.
  */
-inline Register get_register(Reader& in, bool members, std::size_t& count) {
+inline Register get_register(Reader& in, bool admitted) {
     if (in.get(1) != register_magic)
         throw std::runtime_error("unknown register format");
 
     Register out;
     out.seq = in.get(8);
-    out.session = in.get(8);
-    out.run = in.get(8);
-    out.root = in.get(8);
-    count = get_varint(in, 14);
+    out.session = static_cast<std::uint32_t>(in.get(4));
+    out.root = in.get(device_id_bytes);
+    out.game = in.get(8);
+    out.setup = static_cast<std::uint16_t>(in.get(2));
+    const auto root_type = in.get(1);
 
-    if (members)
-        get_members(in, count, out.members);
+    if (admitted)
+        get_admissions(in, get_varint(in, 32), out.admitted);
 
     get_entries(in, get_varint(in, 14), out.timeline._entries);
 
-    if (out.seq == 0 || out.root == 0 || count > MembersPacket::max_members || !out.timeline.valid())
+    if (out.seq == 0 || out.session == 0 || out.root == 0 || root_type > 1 ||
+        !out.timeline.valid())
         throw std::runtime_error("invalid register");
 
+    out.root_type = static_cast<RootType>(root_type);
     return out;
 }
 
 } // namespace detail
 
-/// The register as the device journal stores it, with its members.
+/// The register as the device journal stores it, with its admissions.
 inline std::vector<std::uint8_t> encode(const Register& state) {
     return detail::put_register(state, true);
 }
@@ -452,8 +471,7 @@ inline std::vector<std::uint8_t> encode(const Register& state) {
  * @throws std::runtime_error If the bytes are malformed.
  */
 inline Register decode_register(detail::Reader& in) {
-    std::size_t count = 0;
-    return detail::get_register(in, true, count);
+    return detail::get_register(in, true);
 }
 
 inline std::vector<std::uint8_t> encode(const RegisterPacket& packet) {
@@ -471,7 +489,7 @@ inline std::vector<std::uint8_t> encode(const RegisterPacket& packet) {
 inline RegisterPacket decode_register_packet(std::span<const std::uint8_t> bytes) {
     detail::Reader in{.bytes = bytes};
     RegisterPacket out;
-    out.state = detail::get_register(in, false, out.members);
+    out.state = detail::get_register(in, false);
     out.time = in.get(4);
     out.latest = in.get(4);
 
@@ -481,47 +499,28 @@ inline RegisterPacket decode_register_packet(std::span<const std::uint8_t> bytes
     return out;
 }
 
-inline std::vector<std::uint8_t> encode(const MembersPacket& packet) {
-    std::vector<std::uint8_t> out{MembersPacket::magic};
-    detail::put(out, packet.run, 4);
-    detail::put_members(out, packet.members);
-    return out;
-}
-
-/// Nothing if the bytes are malformed.
-inline std::optional<MembersPacket> decode_members_packet(std::span<const std::uint8_t> bytes) {
-    if (bytes.size() < 5 || bytes[0] != MembersPacket::magic || (bytes.size() - 5) % Member::bytes != 0 ||
-        bytes.size() > bayou::max_datagram_bytes)
-        return std::nullopt;
-
-    detail::Reader in{.bytes = bytes, .offset = 1};
-    MembersPacket out{.run = static_cast<std::uint32_t>(in.get(4))};
-    detail::get_members(in, in.remaining() / Member::bytes, out.members);
-    return out;
-}
-
 /**
- * @brief `0xc3`: a device asks the root to join the run with its class and the setup row that matched it, by Flood
- * until the register lists it, more rarely after the first minute (docs/runs.md); or it
- * has no class, and waits until the organizer links one to it (docs/runs.md).
+ * @brief `0xc3`: a device tells the root the class it plays and the setup row that matched it, by Flood until the root
+ * answers, more rarely after the first minute (docs/sessions.md); or it has no class, and waits until the organizer
+ * stores one on it.
  *
- * Wire format, little endian: the tag, u32 run, the 6-byte id, u8 class index, u8 setup row, str8 device type, str8
+ * Wire format, little endian: the tag, u32 session, the 6-byte id, u8 class index, u8 setup row, str8 device type, str8
  * persistent name.
  */
 struct JoinFrame {
     static constexpr std::uint8_t tag = 0xc3;
     static constexpr std::uint8_t no_class = 0xff; ///< It waits for one.
 
-    std::uint32_t run = 0;
+    std::uint32_t session = 0;
     DeviceId id = 0;
     std::uint8_t class_index = 0;
-    std::uint8_t row = Member::no_row;
+    std::uint8_t row = Admission::no_row;
     std::string type{};
     std::string name{};
 
     std::vector<std::uint8_t> encode() const {
         std::vector<std::uint8_t> out{tag};
-        detail::put(out, run, 4);
+        detail::put(out, session, 4);
         detail::put(out, id, device_id_bytes);
         out.push_back(class_index);
         out.push_back(row);
@@ -537,7 +536,7 @@ struct JoinFrame {
             if (in.get(1) != tag)
                 return std::nullopt;
 
-            JoinFrame out{.run = static_cast<std::uint32_t>(in.get(4)), .id = in.get(device_id_bytes)};
+            JoinFrame out{.session = static_cast<std::uint32_t>(in.get(4)), .id = in.get(device_id_bytes)};
             out.class_index = static_cast<std::uint8_t>(in.get(1));
             out.row = static_cast<std::uint8_t>(in.get(1));
             out.type = in.get_string(1);

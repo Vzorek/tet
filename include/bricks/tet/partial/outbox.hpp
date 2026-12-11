@@ -20,7 +20,7 @@ namespace bricks::tet::partial {
  * events of its `Uplink`.
  *
  * The uplink sends them (docs/radio.md); a request is one event, its u8 type and data at their widths.
- * Sequences count from 1 per run, to `max_request_sequence`. The durable outbox is the device journal's unsynced `R` records: a request that
+ * Sequences count from 1 per session, to `max_request_sequence`. The durable outbox is the device journal's unsynced `R` records: a request that
  * carries its record's handle has it marked synced when acknowledged, and after a restart the outbox is given those
  * records again. See docs/rules.md.
  */
@@ -39,16 +39,16 @@ template <chronicler::Journal Log> class BasicOutbox final : public Airtime::Sou
     };
 
     /**
-     * Starts a run for `owner`; `made` and `acked` are the request sequences the journal holds. Acknowledged requests
+     * Starts a session for `owner`; `made` and `acked` are the request sequences the journal holds. Acknowledged requests
      * that carry a handle are marked synced in `journal`.
      */
-    void open(std::uint32_t run, DeviceId owner, std::uint32_t made = 0, std::uint32_t acked = 0,
+    void open(std::uint32_t session, DeviceId owner, std::uint32_t made = 0, std::uint32_t acked = 0,
               BasicDeviceJournal<Log>* journal = nullptr) {
         m_journal = journal;
         m_made = made;
         m_count = 0;
         m_open = true;
-        m_uplink.open(run, owner, *this, acked);
+        m_uplink.open(session, owner, *this, acked);
     }
 
     void close() {
@@ -111,7 +111,7 @@ template <chronicler::Journal Log> class BasicOutbox final : public Airtime::Sou
         return std::span(m_requests).first(m_count);
     }
 
-    /// Sequence of the last request made in this run.
+    /// Sequence of the last request made in this session.
     std::uint32_t made() const override {
         return m_made;
     }

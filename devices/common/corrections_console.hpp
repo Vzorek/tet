@@ -50,10 +50,10 @@ std::uint64_t correct(Node& node, std::uint64_t device, bricks::tet::Words& in, 
     return node.correct(device, writes, now);
 }
 
-/// `corrections`: one line per correction of the run, `TET CORRECTION <number> <mac> <status>`; answers the count.
+/// `corrections`: one line per correction of the session, `TET CORRECTION <number> <mac> <status>`; answers the count.
 template <class Node> std::uint64_t list(const Node& node) {
-    const auto* run = node.partial();
-    const auto* root = run ? run->root() : nullptr;
+    const auto* session = node.partial();
+    const auto* root = session ? session->root() : nullptr;
     constexpr const char* statuses[] = {"pending", "delivered", "undelivered"};
     std::uint64_t count = 0;
 
@@ -77,8 +77,8 @@ template <class Node> std::uint64_t list(const Node& node) {
 template <class Node, class Print = decltype(&printf)>
 std::uint64_t share(Node& node, bricks::tet::Words& in, std::uint64_t now, Print&& print = printf) {
     namespace shared = bricks::tet::shared;
-    const auto* run = node.partial();
-    auto* order = run && run->root() ? run->root()->order() : nullptr;
+    const auto* session = node.partial();
+    auto* order = session && session->root() ? session->root()->order() : nullptr;
     const std::uint64_t last = order ? order->counted(shared::organizer) : 0;
     std::vector<shared::Part> parts;
     std::string operation;
@@ -143,14 +143,14 @@ std::uint64_t conflicts(Node& node, bricks::tet::Words& in, std::uint64_t now, P
                     verb == "apply" ? shared::Decision::Apply : shared::Decision::Dismiss, now);
     }
 
-    const auto* run = node.partial();
-    auto* order = run && run->root() ? run->root()->order() : nullptr;
+    const auto* session = node.partial();
+    auto* order = session && session->root() ? session->root()->order() : nullptr;
 
     if (!order)
         return 0;
 
     if (verb.empty()) {
-        const auto session = node.device().session_time(now);
+        const auto session_time = node.device().session_time(now);
         constexpr const char* severities[] = {"auto", "high", "low"};
 
         order->list([&](bricks::tet::DeviceId id, const shared::Entry& entry, const std::vector<std::int32_t>& fixed) {
@@ -166,11 +166,11 @@ std::uint64_t conflicts(Node& node, bricks::tet::Words& in, std::uint64_t now, P
             if (fix.empty())
                 fix = fixed.empty() ? "-" : "same";
 
-            const auto* of = run->views() ? run->views()->device(id) : nullptr;
+            const auto* of = session->views() ? session->views()->device(id) : nullptr;
             print("TET CONFLICT %012llx %lu %lu %u %u %u %s %ld %s %s %s %s\n", static_cast<unsigned long long>(id),
                    static_cast<unsigned long>(entry.when),
-                   static_cast<unsigned long>(session > entry.when ? session - entry.when : 0),
-                   static_cast<unsigned>(of ? of->class_index : run->class_index()), static_cast<unsigned>(entry.event),
+                   static_cast<unsigned long>(session_time > entry.when ? session_time - entry.when : 0),
+                   static_cast<unsigned>(of ? of->class_index : session->class_index()), static_cast<unsigned>(entry.event),
                    static_cast<unsigned>(entry.slot),
                    shared::at_least(entry.operation) ? "atLeast" : "atMost",
                    static_cast<long>(entry.amount), severities[static_cast<std::size_t>(entry.application)],

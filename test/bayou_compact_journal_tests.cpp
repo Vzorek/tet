@@ -83,7 +83,7 @@ void compact_in_the_device_journal() {
     esp_partition_t flash(8 * 4096);
     {
         bricks::tet::DeviceJournal device(&flash);
-        require(device.start_run(std::vector<std::uint8_t>{0}), "the run starts");
+        require(device.start_session(std::vector<std::uint8_t>{0}), "the session starts");
     }
 
     for (std::uint32_t round = 1; round <= 2000; ++round) {
@@ -94,7 +94,7 @@ void compact_in_the_device_journal() {
         require(replica.compacted_count() == round - 1 && replica.view() == round - 1,
                 "recover the compacted state and position");
         require(*device.control() == std::vector<std::uint8_t>{static_cast<std::uint8_t>((round - 1) / 10)},
-                "and run control");
+                "and session control");
 
         bayou::OperationId id;
         auto submit = replica.submit({1}, round, increment, &id);

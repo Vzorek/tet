@@ -20,12 +20,12 @@ namespace bricks::tet::partial {
 inline constexpr std::size_t event_fixed_bytes = 6; ///< Journal record `E`: u8 kind, u32 session clock, u8 event code.
 inline constexpr std::size_t reaction_fixed_bytes = 9;  ///< Journal record `L`: its fixed values.
 inline constexpr std::size_t request_fixed_bytes = 20;  ///< A request alone in a `0xc1` frame.
-inline constexpr std::size_t beacon_fixed_bytes = 22;   ///< A `0xc0` frame with no beacon and no LVar entries.
-inline constexpr std::size_t offer_fixed_bytes = 29;    ///< A `0xc5` frame without its data.
+inline constexpr std::size_t beacon_fixed_bytes = 23;   ///< A `0xc0` frame with no beacon and no LVar entries.
+inline constexpr std::size_t offer_fixed_bytes = 30;    ///< A `0xc5` frame without its data.
 
 /**
  * A request's sequence in records (`R`, the root's `Q` and `P`) is a u16: a device makes at most 65,535 requests in a
- * run, and one that needs more stops with `Error::Requests` rather than wrap (docs/storage.md).
+ * session, and one that needs more stops with `Error::Requests` rather than wrap (docs/storage.md).
  */
 inline constexpr std::uint8_t request_sequence_width = 2;
 inline constexpr std::uint32_t max_request_sequence = 0xffff;
@@ -86,10 +86,11 @@ struct Messages {
  * (docs/radio.md). The beacon is last and runs to the frame's end: the sender class's
  * advertised values as one block, in the package's order at their widths, with no index or count. A reader that knows
  * the class reads it at its placements (`Neighborhood`); one that does not still reads the LVar entries before it.
+ * The sender names the class it plays, so that no device needs a list of the others.
  */
 struct StateFrame {
     static constexpr std::uint8_t tag = 0xc0;
-    static constexpr std::size_t header_bytes = 1 + run_bytes + device_id_bytes + sequence_bytes + 4 + 1;
+    static constexpr std::size_t header_bytes = 1 + session_bytes + device_id_bytes + 1 + sequence_bytes + 4 + 1;
     /// An LVar entry at its widest: the writer's id, the slot and a u32 component.
     static constexpr std::size_t component_bytes = device_id_bytes + 1 + 4;
     /// A beacon at its largest: a class's whole state.
@@ -106,9 +107,10 @@ struct StateFrame {
         bool operator==(const Component&) const = default;
     };
 
-    std::uint32_t run = 0;
+    std::uint32_t session = 0;
     DeviceId owner = 0;
-    std::uint32_t sequence = 0; ///< The sender's local sequence; orders its beacons.
+    std::uint8_t class_index = 0; ///< The class the sender plays.
+    std::uint32_t sequence = 0;   ///< The sender's local sequence; orders its beacons.
     std::uint32_t digest = 0;   ///< The sender's LVar digest.
     std::uint16_t beacon_size = 0;
     std::uint8_t component_count = 0;
@@ -143,7 +145,7 @@ struct StateFrame {
 
     /// The frame's size, its LVar components at the widths `slots` gives each slot; 0 for a slot it does not have.
     std::size_t bytes(std::span<const std::uint8_t> slots) const {
-        std::size_t out = 1 + varint_bytes(run) + device_id_bytes + varint_bytes(sequence) + 4 + 1 + beacon_size;
+        std::size_t out = 1 + varint_bytes(session) + device_id_bytes + 1 + varint_bytes(sequence) + 4 + 1 + beacon_size;
 
         for (const auto& component : entries())
             out += bytes(component, slots);
@@ -158,8 +160,9 @@ struct StateFrame {
     /// The frame's size, or nothing if it does not fit `output` or a component does not fit its width.
     std::optional<std::size_t> write(std::span<std::uint8_t> output, std::span<const std::uint8_t> slots) const {
         bayou::detail::PacketWriter writer(output.first(std::min(output.size(), frame_bytes)));
-        bool fits = writer.byte(tag) && writer.number(run) && writer.value(owner, device_id_bytes) && writer.number(sequence) &&
-                    writer.value(digest, 4) && writer.byte(component_count);
+        bool fits = writer.byte(tag) && writer.number(session) && writer.value(owner, device_id_bytes) &&
+                    writer.byte(class_index) && writer.number(sequence) && writer.value(digest, 4) &&
+                    writer.byte(component_count);
 
         for (const auto& component : entries())
             fits = fits && component.slot < slots.size() && writer.value(component.owner, device_id_bytes) &&
@@ -179,8 +182,8 @@ struct StateFrame {
         bayou::detail::PacketReader reader(bytes.subspan(1));
         StateFrame out;
 
-        if (!reader.number(out.run) || !reader.value(out.owner, device_id_bytes) || out.owner == 0 || !reader.number(out.sequence) ||
-            !reader.value(out.digest, 4))
+        if (!reader.number(out.session) || !reader.value(out.owner, device_id_bytes) || out.owner == 0 ||
+            !reader.byte(out.class_index) || !reader.number(out.sequence) || !reader.value(out.digest, 4))
             return std::nullopt;
 
         std::uint8_t components = 0;
@@ -212,13 +215,13 @@ struct RequestFrame {
     static constexpr std::uint8_t tag = UplinkFrame::tag;
     static_assert(UplinkFrame::header_bytes + 2 == request_fixed_bytes);
 
-    std::uint32_t run = 0;
+    std::uint32_t session = 0;
     DeviceId owner = 0;
     std::uint32_t first = 0; ///< Sequence of the first request; the others follow it.
     Messages requests{};
 
     std::size_t bytes() const {
-        std::size_t out = 1 + varint_bytes(run) + device_id_bytes + varint_bytes(first) + 1;
+        std::size_t out = 1 + varint_bytes(session) + device_id_bytes + varint_bytes(first) + 1;
 
         for (std::size_t i = 0; i < requests.count(); ++i) {
             const auto event = 1 + requests.data(i).size();
@@ -235,7 +238,7 @@ struct RequestFrame {
             return std::nullopt;
 
         writer.byte(tag);
-        writer.number(run);
+        writer.number(session);
         writer.value(owner, device_id_bytes);
         writer.number(first);
         writer.byte(static_cast<std::uint8_t>(requests.count()));
@@ -262,7 +265,7 @@ struct RequestFrame {
         if (!frame)
             return false;
 
-        out.run = frame->run;
+        out.session = frame->session;
         out.owner = frame->owner;
         out.first = frame->first;
 
@@ -279,7 +282,7 @@ struct RequestFrame {
  * @brief `0xc5`: one transaction offer of one initiator to one of its neighbors, sent to neighbours only.
  *
  * It names the transaction type, its responder, the transaction (the initiator's event sequence, which with the
- * sender's device id is unique in the run), the game time at which the initiator gives up, and its data at the widths
+ * sender's device id is unique in the session), the game time at which the initiator gives up, and its data at the widths
  * the type declares (docs/storage.md), with no count: the type fixes the
  * data's layout on both sides and the frame's own length bounds it. A device that takes no part in
  * the type does not know its layout, and the offer is not for it. See
@@ -287,14 +290,15 @@ struct RequestFrame {
  */
 struct OfferFrame {
     static constexpr std::uint8_t tag = 0xc5;
-    /// Tag, run, sender and type, then the responder, sequence and give-up time, worst case.
+    /// Tag, session, sender, its class and the type, then the responder, sequence and give-up time, worst case.
     static constexpr std::size_t fixed_bytes =
-        1 + run_bytes + device_id_bytes + 1 + device_id_bytes + sequence_bytes + 5;
+        1 + session_bytes + device_id_bytes + 1 + 1 + device_id_bytes + sequence_bytes + 5;
     static constexpr std::size_t max_data_bytes = bayou::device_limits::transaction_data_bytes;
     static_assert(fixed_bytes == offer_fixed_bytes);
 
-    std::uint32_t run = 0;
+    std::uint32_t session = 0;
     DeviceId sender = 0;
+    std::uint8_t class_index = 0; ///< The class the sender plays.
     std::uint8_t type = 0;
     DeviceId responder = 0;
     std::uint32_t sequence = 0;
@@ -309,8 +313,9 @@ struct OfferFrame {
     std::optional<std::size_t> write(std::span<std::uint8_t> output) const {
         bayou::detail::PacketWriter writer(output.first(std::min(output.size(), frame_bytes)));
         writer.byte(tag);
-        writer.number(run);
+        writer.number(session);
         writer.value(sender, device_id_bytes);
+        writer.byte(class_index);
         writer.byte(type);
         writer.value(responder, device_id_bytes);
         writer.number(sequence);
@@ -331,8 +336,8 @@ struct OfferFrame {
         bayou::detail::PacketReader reader(bytes.subspan(1));
         OfferFrame out;
 
-        if (!reader.number(out.run) || !reader.value(out.sender, device_id_bytes) || out.sender == 0 || !reader.byte(out.type) ||
-            out.type == 0)
+        if (!reader.number(out.session) || !reader.value(out.sender, device_id_bytes) || out.sender == 0 ||
+            !reader.byte(out.class_index) || !reader.byte(out.type) || out.type == 0)
             return std::nullopt;
 
         const std::optional<std::size_t> data = data_bytes(out.type);
@@ -362,7 +367,7 @@ struct OfferFrame {
  */
 struct AnswerFrame {
     static constexpr std::uint8_t tag = 0xc6;
-    static constexpr std::size_t header_bytes = 1 + run_bytes + device_id_bytes + 1;
+    static constexpr std::size_t header_bytes = 1 + session_bytes + device_id_bytes + 1;
     static constexpr std::size_t answer_bytes = device_id_bytes + sequence_bytes + 1;
     /// Answers of one frame: more than a device's transaction tables ever owe at once.
     static constexpr std::size_t max_answers = 64;
@@ -382,7 +387,7 @@ struct AnswerFrame {
         bool operator==(const Answer&) const = default;
     };
 
-    std::uint32_t run = 0;
+    std::uint32_t session = 0;
     DeviceId sender = 0;
     std::uint8_t count = 0;
     std::array<Answer, max_answers> answers{};
@@ -396,7 +401,7 @@ struct AnswerFrame {
     }
 
     std::size_t bytes() const {
-        auto out = 1 + varint_bytes(run) + device_id_bytes + 1;
+        auto out = 1 + varint_bytes(session) + device_id_bytes + 1;
 
         for (const auto& answer : items())
             out += bytes(answer);
@@ -414,7 +419,7 @@ struct AnswerFrame {
 
     std::optional<std::size_t> write(std::span<std::uint8_t> output) const {
         bayou::detail::PacketWriter writer(output.first(std::min(output.size(), frame_bytes)));
-        bool fits = sender != 0 && count != 0 && writer.byte(tag) && writer.number(run) && writer.value(sender, device_id_bytes) &&
+        bool fits = sender != 0 && count != 0 && writer.byte(tag) && writer.number(session) && writer.value(sender, device_id_bytes) &&
                     writer.byte(count);
 
         for (const auto& answer : items())
@@ -434,7 +439,7 @@ struct AnswerFrame {
         bayou::detail::PacketReader reader(bytes.subspan(1));
         AnswerFrame out;
 
-        if (!reader.number(out.run) || !reader.value(out.sender, device_id_bytes) || out.sender == 0 || !reader.byte(out.count) ||
+        if (!reader.number(out.session) || !reader.value(out.sender, device_id_bytes) || out.sender == 0 || !reader.byte(out.count) ||
             out.count == 0 || out.count > max_answers)
             return std::nullopt;
 

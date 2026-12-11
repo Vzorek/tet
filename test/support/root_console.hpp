@@ -46,9 +46,10 @@ class RootConsole {
             const auto& state = root.device().state();
             char out[256];
             std::snprintf(out, sizeof out,
-                          "TET STATUS mac=%012llx root=1 seq=%llu session=%016llx run=%016llx running=%d error=%s",
+                          "TET STATUS mac=%012llx root=1 seq=%llu session=%08llx setup=%04x game=%016llx running=%d error=%s",
                           static_cast<unsigned long long>(mac), static_cast<unsigned long long>(state.seq),
-                          static_cast<unsigned long long>(state.session), static_cast<unsigned long long>(state.run),
+                          static_cast<unsigned long long>(state.session), static_cast<unsigned>(state.setup),
+                          static_cast<unsigned long long>(state.game),
                           state.timeline.running(),
                           root.error() ? std::string(tet::name(*root.error())).c_str() : "none");
             return out + (" problem=\"" + root.problem() + "\" warning=\"" + root.warning() + "\"");
@@ -91,10 +92,7 @@ class RootConsole {
         m_act([&](Node& node, std::uint64_t at) {
             try {
                 if (verb == "create") {
-                    out = done(node.create_session(detail::read_hex_number(rest), at));
-                } else if (verb == "load") {
-                    node.load_session(detail::read_hex_number(rest), at);
-                    out = done(0);
+                    out = done(node.create_session(static_cast<std::uint16_t>(detail::read_hex_number(rest)), at));
                 } else if (verb == "start" || verb == "pause") {
                     verb == "start" ? node.start(at) : node.pause(at);
                     out = done(0);

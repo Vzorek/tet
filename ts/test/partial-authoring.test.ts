@@ -329,14 +329,14 @@ ${player}export default definePackage({ classes: [player] });\n`);
   // data ≤ 1,438, a timeline event's ≤ 1,355, which the timeline's game events share.
   assert.deepEqual(frameProblems([game(338)], "partial"), []);
   assert.deepEqual(frameProblems([game(339)], "partial").map(item => item.message), [
-    'Timeline event "tell" in the timeline may take 1363 bytes (7 fixed + 1356 for its data); the timeline holds 1362 for game events.',
+    'Timeline event "tell" in the timeline may take 1363 bytes (7 fixed + 1356 for its data); the timeline holds 1367 for game events.',
   ]);
   assert.deepEqual(frameProblems([game(357)], "partial").map(item => item.message), [
-    'Timeline event "tell" in the timeline may take 1435 bytes (7 fixed + 1428 for its data); the timeline holds 1362 for game events.',
+    'Timeline event "tell" in the timeline may take 1435 bytes (7 fixed + 1428 for its data); the timeline holds 1367 for game events.',
     'Request "ask" in a 0xc1 request frame may take 1448 bytes (20 fixed + 1428 for its data); one radio frame holds 1447.',
   ]);
   assert.deepEqual(frameProblems([game(360)], "partial").map(item => item.message), [
-    'Timeline event "tell" in the timeline may take 1447 bytes (7 fixed + 1440 for its data); the timeline holds 1362 for game events.',
+    'Timeline event "tell" in the timeline may take 1447 bytes (7 fixed + 1440 for its data); the timeline holds 1367 for game events.',
     'Timeline event "tell" in a device\'s journal (L record) may take 1449 bytes (9 fixed + 1440 for its data); one radio frame holds 1447.',
     'Request "ask" in a 0xc1 request frame may take 1460 bytes (20 fixed + 1440 for its data); one radio frame holds 1447.',
   ]);
@@ -464,14 +464,15 @@ test("a partial-root package has no device limit: memory follows the LVar entrie
   assert.deepEqual(errors(free.found), [], free.formatted);
 });
 
-test("the timeline budget's constants are run_control.hpp's", async () => {
-  const header = await readFile(fileURLToPath(new URL("../../../include/bricks/tet/run_control.hpp", import.meta.url)), "utf8");
-  for (const line of ["capacity = bayou::max_datagram_bytes - (1 + 4 * 8 + 2 + 2 + 8);", "boundary_bytes = 1 + 5;",
+test("the timeline budget's constants are session_control.hpp's", async () => {
+  const header = await readFile(fileURLToPath(new URL("../../../include/bricks/tet/session_control.hpp", import.meta.url)), "utf8");
+  for (const line of ["register_header_bytes = 1 + 8 + 4 + device_id_bytes + 8 + 2 + 1;",
+    "capacity = bayou::max_datagram_bytes - (register_header_bytes + 2 + 8);", "boundary_bytes = 1 + 5;",
     "restart_reserve = 3 * boundary_bytes;", "organizer_reserve = 2 * boundary_bytes;", "event_fixed_bytes = 1 + 5 + 1;"]) {
     assert.ok(header.includes(line), line);
   }
   assert.deepEqual([timelineBudget.capacity, timelineBudget.restartReserve, timelineBudget.organizerReserve,
-    timelineBudget.eventFixedBytes, timelineShare], [1402, 18, 12, 7, 1362]);
+    timelineBudget.eventFixedBytes, timelineShare], [1407, 18, 12, 7, 1367]);
 });
 
 test("the build reports the timeline's room and warns of overuse (GAME1015)", async () => {
@@ -480,7 +481,7 @@ test("the build reports the timeline's room and warns of overuse (GAME1015)", as
   // flag-race's "won" is proven once: the information line only.
   const once = await build(`${flagRace}export default definePackage({ classes: [player] });\n`);
   assert.deepEqual(timeline(once.found), [[Message, 'The timeline holds at least 170 timeline events of the widest type, "won" ' +
-    "(8 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them."]]);
+    "(8 bytes each), in 1367 bytes; each organizer pause and resume takes 12 of them."]]);
 
   // A timeline event every claim may push has no bound: a warning at it.
   const root = `const game = defineGame({ state: { local: { n: number({ min: 0, max: 1000 }, 0) } } });
@@ -492,9 +493,9 @@ ${player}export default definePackage({ classes: [player] });\n`);
   const unbounded = timeline(every.found);
   assert.equal(unbounded.length, 2);
   assert.deepEqual(unbounded[0], [Message, 'The timeline holds at least 123 timeline events of the widest type, "scored" ' +
-    "(11 bytes each), in 1362 bytes; each organizer pause and resume takes 12 of them."]);
+    "(11 bytes each), in 1367 bytes; each organizer pause and resume takes 12 of them."]);
   assert.equal(unbounded[1][0], Warning);
-  assert.match(String(unbounded[1][1]), /^Timeline event "scored" may be pushed an unbounded number of times in one run \(.+\); once the timeline is full the root refuses further pushes and the game goes on without them\.$/);
+  assert.match(String(unbounded[1][1]), /^Timeline event "scored" may be pushed an unbounded number of times in one session \(.+\); once the timeline is full the root refuses further pushes and the game goes on without them\.$/);
 
   // Few fit: large data. Two of them, each proven once, may take more than the timeline holds together.
   const list = (n: number) => `event.list(${n}, event.u32(0, 4294967295))`;
@@ -507,11 +508,11 @@ game.on(b, sequence(game.state.local.n.set(1), huge.send({ l: b.data.l }))).prec
 ${player}export default definePackage({ classes: [player] });\n`);
   assert.deepEqual(errors(wide.found).map(item => item.text), []);
   assert.deepEqual(timeline(wide.found), [
-    [Message, 'The timeline holds at least 1 timeline events of the widest type, "big" (807 bytes each), in 1362 bytes; ' +
+    [Message, 'The timeline holds at least 1 timeline events of the widest type, "big" (807 bytes each), in 1367 bytes; ' +
       "each organizer pause and resume takes 12 of them."],
     [Warning, 'Only 1 timeline events of type "big" are guaranteed to fit the timeline (fewer than 16); ' +
       "once it is full the root refuses further pushes and the game goes on without them."],
-    [Warning, "The timeline events the root may push take up to 1614 bytes in one run; the timeline holds 1362, so the root " +
+    [Warning, "The timeline events the root may push take up to 1614 bytes in one session; the timeline holds 1367, so the root " +
       "may refuse some of them."],
   ]);
 });

@@ -38,9 +38,9 @@ class BasicRecordUplink final : public Airtime::Source,
                kind != DeviceJournal::increment_kind;
     }
 
-    /// Starts a run for `owner` from `journal`'s current run: the records it holds are made, the synced ones acked.
+    /// Starts a session for `owner` from `journal`'s current session: the records it holds are made, the synced ones acked.
     /// `random` spreads the devices' signs of life.
-    void open(std::uint32_t run, DeviceId owner, DeviceJournal& journal, std::uint64_t random) {
+    void open(std::uint32_t session, DeviceId owner, DeviceJournal& journal, std::uint64_t random) {
         m_journal = &journal;
         m_buffer.resize(journal.max_record_size() + 1);
 
@@ -84,7 +84,7 @@ class BasicRecordUplink final : public Airtime::Source,
             m_oldest->number = reclaimed + synced + 1;
 
         m_cursor = m_oldest;
-        m_uplink.open(run, owner, *this, reclaimed + synced);
+        m_uplink.open(session, owner, *this, reclaimed + synced);
         m_alive_ms.reset();
         m_random = static_cast<std::uint32_t>(random);
     }
@@ -149,7 +149,7 @@ class BasicRecordUplink final : public Airtime::Source,
         return frame;
     }
 
-    /// Records journaled to be sent in this run.
+    /// Records journaled to be sent in this session.
     std::uint32_t journaled() const {
         return m_made;
     }

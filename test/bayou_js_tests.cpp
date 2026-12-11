@@ -162,7 +162,7 @@ void scoped_setup(const Stored& package) {
     {
         const auto owned = package.load("player");
         auto& game = *owned;
-        const bayou::SetupContext setup{.mac = {1, 2, 3, 4, 5, 6}, .run_seed = 42, .row = row};
+        const bayou::SetupContext setup{.mac = {1, 2, 3, 4, 5, 6}, .session_seed = 42, .row = row};
         original = game.initial(setup, external);
         require(game.value(original, 1) >= 1 && game.value(original, 1) <= 10 && game.value(original, 2) == 1 &&
                 game.value(original, 3) == 100);
@@ -182,7 +182,7 @@ void scoped_setup(const Stored& package) {
     const std::array different_row{bayou::SetupEntry{.key = team_key, .value = 0}, bayou::SetupEntry{.key = season_key, .value = 77}};
     const auto owned = package.load("player");
     auto& game = *owned;
-    const bayou::SetupContext changed{.mac = {1, 2, 3, 4, 5, 6}, .run_seed = 999, .row = different_row};
+    const bayou::SetupContext changed{.mac = {1, 2, 3, 4, 5, 6}, .session_seed = 999, .row = different_row};
     require(game.value(game.initial(changed, external), 2) == 0);
     auto log = bricks::chronicler::Chronicler::load(&flash, 1, false);
     require(log.has_value());
@@ -202,8 +202,8 @@ void root_with_loaded_classes(const Stored& package) {
     const std::array first_row{bayou::SetupEntry{.key = team_key, .value = 0}, bayou::SetupEntry{.key = season_key, .value = 77}};
     const std::array second_row{bayou::SetupEntry{.key = team_key, .value = 1}, bayou::SetupEntry{.key = season_key, .value = 77}};
     const std::array external{bayou::SetupEntry{.key = 131075, .value = 3}};
-    const bayou::SetupContext first_setup{.mac = {1, 2, 3, 4, 5, 6}, .run_seed = 42, .row = first_row};
-    const bayou::SetupContext second_setup{.mac = {6, 5, 4, 3, 2, 1}, .run_seed = 42, .row = second_row};
+    const bayou::SetupContext first_setup{.mac = {1, 2, 3, 4, 5, 6}, .session_seed = 42, .row = first_row};
+    const bayou::SetupContext second_setup{.mac = {6, 5, 4, 3, 2, 1}, .session_seed = 42, .row = second_row};
     esp_partition_t first_flash(8 * 4096), second_flash(8 * 4096);
     Game::State first_final{}, second_final{};
     {
@@ -218,7 +218,7 @@ void root_with_loaded_classes(const Stored& package) {
         const auto second_initial = player.initial(second_setup, external);
         require(player.value(first_initial, 2) == 0 && player.value(second_initial, 2) == 1);
         const std::array root_row{bayou::SetupEntry{.key = season_key, .value = 77}};
-        require(loaded.at(2).value(loaded.at(2).initial({.mac = {}, .run_seed = 0, .row = root_row}), 0) == 77);
+        require(loaded.at(2).value(loaded.at(2).initial({.mac = {}, .session_seed = 0, .row = root_row}), 0) == 77);
         require(player.initial(first_setup, external) == first_initial);
 
         auto first_log = bricks::chronicler::Chronicler::create(&first_flash, 1, false);
@@ -253,7 +253,7 @@ void root_with_loaded_classes(const Stored& package) {
         const std::array invalid_row{bayou::SetupEntry{.key = team_key, .value = 2}, bayou::SetupEntry{.key = season_key, .value = 77}};
         bool failed = false;
         try {
-            player.initial({.mac = {}, .run_seed = 0, .row = invalid_row}, external);
+            player.initial({.mac = {}, .session_seed = 0, .row = invalid_row}, external);
         } catch (const std::exception&) {
             failed = true;
         }
@@ -844,7 +844,7 @@ void discarding(const Stored& package) {
     require(game.record(payload(press), 700, 9000) == payload(press, {{700}, {9000}}));
     require(game.created(payload(press, {{700}, {9000}})) == 9000u);
 
-    // The run was paused from 1000 to 1999 of the session clock; nothing is known from 3000 on.
+    // The session was paused from 1000 to 1999 of the session clock; nothing is known from 3000 on.
     struct Decision {
         static std::optional<bool> paused(void*, const Replica::OperationType& operation, bayou::TimePoint) {
             const auto created = bayou::load_value(operation.payload, {.offset = 6, .width = 4});
@@ -928,7 +928,7 @@ void budgeted_admission(const Stored& package) {
         .local = 1,
         .class_id = static_cast<std::uint32_t>(*package.index.find_class("player") + 1),
         .package_id = package.id,
-        .setup = {.mac = {0, 0, 0, 0, 0, 2}, .run_seed = 42},
+        .setup = {.mac = {0, 0, 0, 0, 0, 2}, .session_seed = 42},
         .can_forget = [](void*, const Replica::OperationType&) { return true; }};
 
     esp_partition_t flash(16 * 4096);
@@ -1152,7 +1152,7 @@ void atomic_events() {
     require(game.value(merged, 0) == 3 && game.value(merged, 1) == 3);
 }
 
-/// The widths example (ts/games/widths): one class with every width and device id guards, run on the runtime's JS
+/// The widths example (ts/games/widths): one class with every width and device id guards, session on the runtime's JS
 /// (docs/storage.md).
 namespace widths {
 

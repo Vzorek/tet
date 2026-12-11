@@ -166,7 +166,7 @@ void device_journal_wraps_with_control() {
     esp_partition_t flash(8 * 4096);
     {
         DeviceJournal device(&flash);
-        require(device.start_run(Bytes{0}), "the run starts");
+        require(device.start_session(Bytes{0}), "the session starts");
     }
 
     for (unsigned round = 1; round <= 60; ++round) {
@@ -200,12 +200,12 @@ void device_journal_wraps_with_control() {
     }
 }
 
-/// Recovery skips the run's records of other kinds. A Bayou journal writes only in the run it was opened in; the next
-/// run's history starts empty.
+/// Recovery skips the session's records of other kinds. A Bayou journal writes only in the session it was opened in; the next
+/// session's history starts empty.
 void device_journal_run_ends() {
     esp_partition_t flash(8 * 4096);
     DeviceJournal device(&flash);
-    require(device.start_run(Bytes{1}), "the run starts");
+    require(device.start_session(Bytes{1}), "the session starts");
     {
         BayouJournal journal(device, limits);
         journal.recover([](bool, auto) {});
@@ -220,14 +220,14 @@ void device_journal_run_ends() {
         unsigned recovered = 0;
         journal.recover([&](bool, auto bytes) { require(bytes[0] == ++recovered, "the frames, in order"); });
         require(recovered == 2 && journal.serial() == 2, "around the other record");
-        require(device.start_run(Bytes{2}), "the next run starts");
+        require(device.start_session(Bytes{2}), "the next session starts");
         rejects([&] { journal.append(record(2)); });
     }
 
     BayouJournal next(device, limits);
     unsigned recovered = 0;
     next.recover([&](bool, auto) { ++recovered; });
-    require(recovered == 0 && next.serial() == 0, "the next run's history is empty");
+    require(recovered == 0 && next.serial() == 0, "the next session's history is empty");
     next.append(record(3));
 }
 

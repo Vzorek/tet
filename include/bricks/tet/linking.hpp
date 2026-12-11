@@ -3,7 +3,7 @@
 #include "bricks/tet/airtime.hpp"
 #include "bricks/tet/guests/card.hpp"
 #include "bricks/tet/objects.hpp"
-#include "bricks/tet/run_control.hpp"
+#include "bricks/tet/session_control.hpp"
 #include "bricks/tet/wire.hpp"
 
 #include <algorithm>
@@ -16,32 +16,46 @@
 #include <utility>
 #include <vector>
 
-// Classes linked to devices by hand (docs/runs.md).
+// Classes the organizer stores on devices, and the root's answers to joins (docs/sessions.md).
 namespace bricks::tet {
 
 /**
- * @brief `0xcb`: the root tells one device its class by Flood, that it has none any more, or to show itself.
+ * @brief `0xcb`: the root tells one device in its reach the class the organizer stored on it, or that it has none any
+ * more; or tells a device by Flood that it admitted it with its class, or to show itself.
  *
- * Wire format, little endian: the tag, u32 run, the device's 6-byte id, u8 what, and for a link str8 class.
+ * Wire format, little endian: the tag, u32 session, the device's 6-byte id, u8 what, and for a link str8 class, for an
+ * answer u8 class index and u32 owner number (0 but under a full root).
  */
 struct LinkFrame {
     static constexpr std::uint8_t tag = 0xcb;
 
-    enum class What : std::uint8_t { Unlink, Link, Blink };
+    enum class What : std::uint8_t { Unlink, Link, Blink, Joined };
 
-    std::uint32_t run = 0;
+    std::uint32_t session = 0;
     DeviceId id = 0;
     What what = What::Unlink;
-    std::string class_name{}; ///< A link's.
+    std::string class_name{};     ///< A link's.
+    std::uint8_t class_index = 0; ///< An answer's: the class the root admitted the device with.
+    std::uint32_t owner = 0;      ///< An answer's.
+
+    /// Whether it goes to neighbours only: what the organizer stores on a device reaches it only in the root's reach.
+    bool nearby() const {
+        return what == What::Link || what == What::Unlink;
+    }
 
     std::vector<std::uint8_t> encode() const {
         std::vector<std::uint8_t> out{tag};
-        detail::put(out, run, 4);
+        detail::put(out, session, 4);
         detail::put(out, id, device_id_bytes);
         out.push_back(static_cast<std::uint8_t>(what));
 
         if (what == What::Link)
             detail::put_string(out, class_name, 1);
+
+        if (what == What::Joined) {
+            out.push_back(class_index);
+            detail::put(out, owner, 4);
+        }
 
         return out;
     }
@@ -53,16 +67,21 @@ struct LinkFrame {
             if (in.get(1) != tag)
                 return std::nullopt;
 
-            LinkFrame out{.run = static_cast<std::uint32_t>(in.get(4)), .id = in.get(device_id_bytes)};
+            LinkFrame out{.session = static_cast<std::uint32_t>(in.get(4)), .id = in.get(device_id_bytes)};
             const auto what = in.get(1);
 
-            if (what > static_cast<std::uint8_t>(What::Blink))
+            if (what > static_cast<std::uint8_t>(What::Joined))
                 return std::nullopt;
 
             out.what = static_cast<What>(what);
 
             if (out.what == What::Link)
                 out.class_name = in.get_string(1);
+
+            if (out.what == What::Joined) {
+                out.class_index = static_cast<std::uint8_t>(in.get(1));
+                out.owner = static_cast<std::uint32_t>(in.get(4));
+            }
 
             return in.remaining() == 0 ? std::optional(std::move(out)) : std::nullopt;
         } catch (const std::runtime_error&) {
@@ -71,8 +90,8 @@ struct LinkFrame {
     }
 };
 
-/// The root's `LinkFrame`s on their way, each sent a few times, as nothing acknowledges them; a device that missed all
-/// is told again when it next says that it waits.
+/// The root's `LinkFrame`s on their way, each sent a few times, as nothing acknowledges them, and an answer once; a
+/// device that missed all is told again when it next joins or says that it waits.
 class LinkSender final : public Airtime::Source {
   public:
     static constexpr std::uint64_t period_ms = 2000;
@@ -84,7 +103,8 @@ class LinkSender final : public Airtime::Source {
         std::erase_if(m_due, [&](const Due& due) {
             return due.frame.id == frame.id && (due.frame.what == LinkFrame::What::Blink) == blink;
         });
-        m_due.push_back({.frame = std::move(frame)});
+        const auto left = frame.what == LinkFrame::What::Joined ? 1u : times;
+        m_due.push_back({.frame = std::move(frame), .left = left});
     }
 
     std::optional<Airtime::Frame> poll(std::uint64_t local_ms, std::span<std::uint8_t> output) override {
@@ -95,13 +115,14 @@ class LinkSender final : public Airtime::Source {
             return std::nullopt;
 
         const auto bytes = due->frame.encode();
+        const auto nearby = due->frame.nearby();
         std::ranges::copy(bytes, output.begin());
         due->next_ms = local_ms + period_ms;
 
         if (--due->left == 0)
             m_due.erase(due);
 
-        return Airtime::Frame{.bytes = bytes.size(), .nearby = false};
+        return Airtime::Frame{.bytes = bytes.size(), .nearby = nearby};
     }
 
   private:
@@ -117,21 +138,21 @@ class LinkSender final : public Airtime::Source {
 /**
  * @brief `0xcc`: a device tells the root by Flood which card is on its reader, or that none is any more.
  *
- * Wire format, little endian: the tag, u32 run, the card's 6-byte id (0: none), u8 class index (`no_class`: it has none
- * in this run, or not one the device hosts), u8 1 if it is labelled, u8 colour, u16 marking.
+ * Wire format, little endian: the tag, u32 session, the card's 6-byte id (0: none), u8 class index (`no_class`: it has none
+ * in this session, or not one the device hosts), u8 1 if it is labelled, u8 colour, u16 marking.
  */
 struct GuestFrame {
     static constexpr std::uint8_t tag = 0xcc;
     static constexpr std::uint8_t no_class = 0xff;
 
-    std::uint32_t run = 0;
+    std::uint32_t session = 0;
     DeviceId card = 0;
     std::uint8_t class_index = no_class;
     std::optional<bayou::CardLabel> label{};
 
     std::vector<std::uint8_t> encode() const {
         std::vector<std::uint8_t> out{tag};
-        detail::put(out, run, 4);
+        detail::put(out, session, 4);
         detail::put(out, card, device_id_bytes);
         out.push_back(class_index);
         out.push_back(label.has_value());
@@ -147,7 +168,7 @@ struct GuestFrame {
             if (in.get(1) != tag)
                 return std::nullopt;
 
-            GuestFrame out{.run = static_cast<std::uint32_t>(in.get(4)),
+            GuestFrame out{.session = static_cast<std::uint32_t>(in.get(4)),
                            .card = in.get(device_id_bytes),
                            .class_index = static_cast<std::uint8_t>(in.get(1))};
             const auto labelled = in.get(1);
@@ -210,9 +231,9 @@ class GuestSender final : public Airtime::Source {
 struct ListedDevice {
     enum class State : std::uint8_t {
         Waiting, ///< Has no class here and wants one.
-        Linked,  ///< Was given one and has not joined yet.
+        Linked,  ///< The organizer stored one on it; it has not joined with it yet.
         Joined,  ///< Plays.
-        Known,   ///< Is only named in the setup.
+        Known,   ///< Is only named in the root's notes.
     };
 
     DeviceId id = 0;
@@ -221,7 +242,7 @@ struct ListedDevice {
     std::string type{};
     std::optional<std::uint64_t> heard_ms{}; ///< The local time.
     std::string name{};                      ///< Its persistent name.
-    std::optional<Setup::Place> place{};
+    std::optional<Notes::Place> place{};
     std::string nickname{};
 
     /// The card on its reader.

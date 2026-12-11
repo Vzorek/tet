@@ -40,7 +40,7 @@ enum class PayloadMark : std::uint8_t { Event, TimelineEvent };
  */
 struct DeviceTime {
     std::uint64_t now = 0;  ///< The device's local clock in ms, a hardware value.
-    std::uint32_t game = 0; ///< Game time: how long the run has been running, by this device's timeline.
+    std::uint32_t game = 0; ///< Game time: how long the session has been running, by this device's timeline.
     std::uint32_t session = 0; ///< The session clock in ms, which `E` and `C` records hold (`partial::LocalRecords`).
 };
 
@@ -838,7 +838,7 @@ class JsGame final {
 
     /**
      * Write what the creating device records: its game time into a timed event, and, in a pausable game, which
-     * discards events made while paused, the session clock into every event. See docs/runs.md.
+     * discards events made while paused, the session clock into every event. See docs/sessions.md.
      */
     Payload record(Payload payload, std::uint32_t game_time, TimePoint session_time) const {
         payload = record_time(payload, game_time);
@@ -851,7 +851,7 @@ class JsGame final {
 
     /**
      * Every event of a Bayou history records the session clock at its creation, so an authority can tell whether the
-     * run was paused then, in its payload after its inputs and its game time. Called once after loading, for pausable
+     * session was paused then, in its payload after its inputs and its game time. Called once after loading, for pausable
      * games under `"liveCorrections"`.
      * @throws std::runtime_error If an event leaves no room for it in its payload.
      */

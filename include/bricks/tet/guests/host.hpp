@@ -3,7 +3,7 @@
 #include "bricks/tet/game/js_game.hpp"
 #include "bricks/tet/guests/card.hpp"
 #include "bricks/tet/objects.hpp"
-#include "bricks/tet/run_control.hpp"
+#include "bricks/tet/session_control.hpp"
 #include "bricks/tet/setup_validation.hpp"
 
 #include <memory>
@@ -17,8 +17,8 @@ namespace bricks::tet::bayou {
 /**
  * @brief Runs guest classes on a host: one card per visit, executed against the card's own state.
  *
- * A visit provisions a card that holds no header of this run and loads the card. For the visit's input it then runs,
- * against the card's state (a partial-root runtime class): the run's timeline events the card missed, each at its own
+ * A visit provisions a card that holds no header of this session and loads the card. For the visit's input it then runs,
+ * against the card's state (a partial-root runtime class): the session's timeline events the card missed, each at its own
  * game time; the host's `onEnter` for the guest's class (on the host's own play, `Own`), the guest's `onEnter` for the
  * host's class, and the class's device adapter and logic; a transaction between the two the host's play resolves
  * whole at once. It commits the card and only then hands the visit to the host's own play, which journals it as one
@@ -160,13 +160,13 @@ class Host {
         std::uint32_t class_index;
         const Reads& reads;
         CardImage::Slot& slot;
-        std::uint32_t run;
+        std::uint32_t session;
 
         /// The context of the guest's next card event, with `counterpart`.
         ExecutionContext context(DeviceId counterpart = 0) const {
             return {.id = {.origin = 1, .sequence = slot.events + 1},
                     .timestamp = slot.events + 1,
-                    .epoch = run,
+                    .epoch = session,
                     .origin_identity = card,
                     .owner_identity = card,
                     .counterpart = counterpart};
@@ -253,16 +253,16 @@ class Host {
      * into `engine`, the JS engine of the host's own class, when the session loads: a visit then needs no flash read and
      * no load, which could fail at tap time. They load before the host's own class, the order that needs least arena
      * (docs/architecture.md).
-     * @param run The run's tag on cards (`CardStore::run_tag`).
+     * @param run The session's tag on cards (`CardStore::session_tag`).
      * @param host This host's MAC, the device adapter's `host` argument.
      * @param setup The setup, kept by reference: its card rows give a provisioned card its class and values, beside
      * its game-wide values. None: every card gets this host's default.
      * @throws std::runtime_error If a class's code disagrees with its card layout.
      */
     Host(const PackageIndex& index, const PackageCode& code, std::size_t host_class, std::string_view device_type,
-         std::uint32_t run, DeviceId host, const std::shared_ptr<JsEngine>& engine,
+         std::uint32_t session, DeviceId host, const std::shared_ptr<JsEngine>& engine,
          const tet::Setup* setup = nullptr)
-        : m_index(index), m_run(run), m_host(host),
+        : m_index(index), m_session(session), m_host(host),
           m_class(static_cast<std::uint32_t>(host_class)), m_setup(setup) {
         if (const auto provisions = index.classes[host_class].provisions)
             m_default = *provisions + 1u;
@@ -290,8 +290,8 @@ class Host {
     }
 
     /**
-     * One visit in the run of `timeline`. `input` names the host's hardware event for the card's device adapter.
-     * `active` false runs nothing and writes nothing but a provisioning, and before the run's first start not that.
+     * One visit in the session of `timeline`. `input` names the host's hardware event for the card's device adapter.
+     * `active` false runs nothing and writes nothing but a provisioning, and before the session's first start not that.
      * Whatever applied is committed: the missed timeline events and both `onEnter`s also without an event, or before a refused one.
      */
     Visit visit(CardSession& card, const std::string& input, DeviceTime time, bool active, Own& own,
@@ -336,7 +336,7 @@ class Host {
                     .class_index = class_index,
                     .reads = reads,
                     .slot = next,
-                    .run = m_run};
+                    .session = m_session};
 
         if (!run(guest, image, input, time, timeline, turn, own, result))
             return result;
@@ -378,11 +378,11 @@ class Host {
     };
 
     CardStore store(CardSession& card, const Hosted& hosted) const {
-        return {card, hosted.layout, hosted.class_id, m_run};
+        return {card, hosted.layout, hosted.class_id, m_session};
     }
 
     PackageIndex m_index;
-    std::uint32_t m_run;
+    std::uint32_t m_session;
     DeviceId m_host;
     std::uint32_t m_class; ///< The host's class index.
     const tet::Setup* m_setup;
@@ -464,7 +464,7 @@ class Host {
     }
 
     /**
-     * The class of the card under its header of this run; a card that has none is provisioned first, if it
+     * The class of the card under its header of this session; a card that has none is provisioned first, if it
      * `provisions`, with the class and values of its first matching row or this host's default. None, with `result`
      * saying why, if the card cannot be used here.
      */
@@ -487,7 +487,7 @@ class Host {
         if (!CardStore::read_header(card, found))
             return reject(CardStore::Status::Unreadable);
 
-        const auto current = found && found->run == m_run;
+        const auto current = found && found->session == m_session;
 
         if (!current && !CardStore::read_label(card, label))
             return reject(CardStore::Status::Unreadable);
@@ -514,9 +514,9 @@ class Host {
 
         const auto values = m_setup ? tet::setup_entries(m_index.keys, *m_setup, matched) : std::vector<SetupEntry>{};
 
-        const SetupContext setup{.mac = id_bytes(*id), .run_seed = m_run, .row = values};
+        const SetupContext setup{.mac = id_bytes(*id), .session_seed = m_session, .row = values};
 
-        // A card provisioned mid-run has missed no timeline event: it starts with the run's state of play.
+        // A card provisioned mid-session has missed no timeline event: it starts with the session's state of play.
         const CardImage::Slot state{.timeline = timeline, .state = game(*hosted).initial(setup)};
         const auto commit = store(card, *hosted).provision(state, header);
 

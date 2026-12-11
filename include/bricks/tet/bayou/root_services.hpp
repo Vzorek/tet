@@ -1,6 +1,6 @@
 #pragma once
 
-#include "bricks/tet/full_run.hpp"
+#include "bricks/tet/full_session.hpp"
 #include "bricks/tet/bayou/root_session.hpp"
 
 namespace bricks::tet::bayou {

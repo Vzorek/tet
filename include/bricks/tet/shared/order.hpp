@@ -7,12 +7,12 @@
 namespace bricks::tet::shared {
 
 /**
- * @brief The root's side of shared values: every write of the run in the order it happened, and the values that gives
+ * @brief The root's side of shared values: every write of the session in the order it happened, and the values that gives
  * (docs/full-root.md).
  *
  * A write heard late takes its place in the past. The values are saved before the first write of each minute, and only
  * what follows the save before a late write is computed again, until the values come out as they were. The tables that
- * grow with the run are single blocks, which an s3-root puts in its PSRAM; smaller ones would take its internal RAM.
+ * grow with the session are single blocks, which an s3-root puts in its PSRAM; smaller ones would take its internal RAM.
  */
 class Order {
   public:
@@ -237,7 +237,7 @@ class Order {
         return m_values;
     }
 
-    /// What gives a new run the values of this one.
+    /// What gives a new session the values of this one.
     std::vector<Part> changes() {
         std::vector<Part> out;
 

@@ -37,11 +37,11 @@ Only `name` is needed, unlike any other in the game, and not `game`.
 
 Numbers that rules read and do not change: `player.params.team`.
 
-- **`setup.number([range], [{ values }])`**, **`setup.Flag()`**: given to each device before the run. `values` names them for the organizer.
+- **`setup.number([range], [{ values }])`**, **`setup.Flag()`**: given to each device before the session. `values` names them for the organizer.
 - **`setup.key(<names>)`**: one of a list of names, as `["red", "blue"] as const` or a `setup.names({ min, max })`, which the setup gives for the whole game. It picks an [entry](state.md#entries).
-- **`setup.random.u32(<min>, <max>)`**: drawn for each device as the run starts.
+- **`setup.random.u32(<min>, <max>)`**: drawn for each device as the session starts.
 - **`setup.number(range, setup.fromIdentifier(<name>, { values }))`**: from the device's identifier, or a card's colour.
-- **`runtime.number(range, <value>)`**, **`runtime.Flag(<value>)`**: the organizer can change it during the run.
+- **`runtime.number(range, <value>)`**, **`runtime.Flag(<value>)`**: the organizer can change it during the session.
 - **`literal.number(<n>)`**: fixed in the game.
 
 Params of the [game](#the-game) are for all classes: `game.params.price`.
@@ -223,7 +223,7 @@ player.on(alarm, player.state.neighborhood.power.set(100)).precondition(player.p
 
 `{ once: true }` as a third argument: the build proves that it is sent at most once.
 
-NOTE: a run has room for some hundred of them. Use them for what matters: a winner, a new round.
+NOTE: a session has room for some hundred of them. Use them for what matters: a winner, a new round.
 
 ### `game.request("name", { ... })`
 

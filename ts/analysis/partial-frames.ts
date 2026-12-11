@@ -32,12 +32,12 @@ export const partialFrames = {
    * A `0xc0` state frame with the class's beacon and no LVar entries: tag, run, the 6-byte id, sequence, digest and
    * the entry count; the beacon runs to the frame's end.
    */
-  beaconFixedBytes: 22,
+  beaconFixedBytes: 23,
   /**
    * A `0xc5` offer frame: tag, run, the sender's 6-byte id, u8 type (13); the responder's 6-byte id, transaction
    * sequence and give-up time (16). The data carry no count: the type fixes their layout.
    */
-  offerFixedBytes: 29,
+  offerFixedBytes: 30,
   /**
    * The responder's ending, its one journal record (`R`): u8 kind, u16 request sequence, u8 type 0 and the 28-byte
    * report, which holds the data; then the physical values its rule read, or 6 B for each of at most 8 changes it held back. It travels to a full root as one uplink event.
@@ -68,16 +68,16 @@ function capturedBytes(captures: readonly Capture[]): number {
 }
 
 /**
- * The run's timeline lives in the run-control register, one datagram, so its game events share a byte budget with the
- * organizer's pauses (docs/runs.md). These constants are `Timeline`'s in
- * include/bricks/tet/run_control.hpp; `timeline.test.ts` checks them against it.
+ * The session's timeline lives in the session-control register, one datagram, so its game events share a byte budget with the
+ * organizer's pauses (docs/sessions.md). These constants are `Timeline`'s in
+ * include/bricks/tet/session_control.hpp; `timeline.test.ts` checks them against it.
  */
 export const timelineBudget = {
   /**
-   * Entry bytes: the datagram less the register's header, four u64 identities, the member and entry counts and the
-   * packet's clock. The members themselves travel in their own packet (docs/runs.md).
+   * Entry bytes: the datagram less the register's header (format, counter, session, root, game, setup number, kind of
+   * root), the entry count and the packet's clock (docs/sessions.md).
    */
-  capacity: partialFrames.datagramBytes - (1 + 4 * 8 + 2 + 2 + 8),
+  capacity: partialFrames.datagramBytes - (1 + 8 + 4 + 6 + 8 + 2 + 1 + 2 + 8),
   /** The first start at its widest: the type and an absolute time of up to 2^60. */
   firstStartBytes: 1 + 9,
   /** Kept for a root restart's pause, the start after it and one more restart's pause. */

@@ -236,7 +236,7 @@ struct PackageIndex {
 
     std::string name;
     std::uint32_t revision = 0;
-    /// Whether the root may pause a run. A pausable game discards events made during a pause; see docs/architecture.md.
+    /// Whether the root may pause a session. A pausable game discards events made during a pause; see docs/architecture.md.
     bool allow_pause = false;
     /// Whether the full root may reconcile local state; a game with a partial root has only `Never`. See
     /// docs/full-root.md.
@@ -262,7 +262,7 @@ struct PackageIndex {
     };
 
     std::vector<Published> published; ///< Every global and environment value, by code.
-    std::uint8_t expected_hours = 8; ///< How long a run is expected to last; a full root checks its journal against it.
+    std::uint8_t expected_hours = 8; ///< How long a session is expected to last; a full root checks its journal against it.
     Range invariants{}; ///< The game invariants' code, empty for none; only a full root runs it.
 
     /// What the game sets for `device_type`, or the defaults.

@@ -1,6 +1,6 @@
 // The root's side of games with a partial root: its journal records, RootPlay on the device journal, AckBatch, and the
-// run's timeline (the register's entries, their spread and order, its budget), on the golden package
-// (docs/architecture.md, steps 6 and 6b; docs/runs.md).
+// session's timeline (the register's entries, their spread and order, its budget), on the golden package
+// (docs/architecture.md, steps 6 and 6b; docs/sessions.md).
 
 #include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/library.hpp"
@@ -10,7 +10,7 @@
 #include "bricks/tet/partial/root_play.hpp"
 #include "bricks/tet/partial/root_records.hpp"
 #include "bricks/tet/partial/state_carrier.hpp"
-#include "bricks/tet/run_control.hpp"
+#include "bricks/tet/session_control.hpp"
 #include "support/payloads.hpp"
 
 #include <fstream>
@@ -158,15 +158,7 @@ const std::array slots{
     partial::LvarTable::Slot{.code = points, .key = 1, .kind = bayou::LvarKind::Counter},
 };
 
-struct Setup final : partial::StateCarrier::Directory {
-    bool has(std::uint64_t) const override {
-        return true;
-    }
-
-    std::optional<std::size_t> class_of(bricks::tet::DeviceId) const override {
-        return std::nullopt;
-    }
-};
+struct Setup final {};
 
 /// The root, its carrier, acks and play over a device journal that outlives restarts; the root is owner 1.
 struct Root {
@@ -183,10 +175,10 @@ struct Root {
         journal.emplace(&flash);
 
         if (fresh)
-            require(journal->start_run(Bytes{1}), "a run starts");
+            require(journal->start_session(Bytes{1}), "a session starts");
 
         // The root advertises, as if a class heard it, so its frames show its sequence.
-        carrier = std::make_unique<partial::StateCarrier>([] { return std::uint64_t{5}; }, setup, slots,
+        carrier = std::make_unique<partial::StateCarrier>([] { return std::uint64_t{5}; }, slots,
                                                           partial::StateCarrier::Plan{.advertise_ms = 5000});
         play = std::make_unique<partial::RootPlay>(*game, *journal, *carrier, acks);
         play->on_timeline_event = [this](const partial::TimelineEvent& timeline_event) {
@@ -197,7 +189,7 @@ struct Root {
 
     /// Owner `from`'s blue points, as heard from a device.
     void hear(std::uint32_t from, std::uint32_t blue) {
-        partial::StateFrame frame{.run = 5, .owner = from, .sequence = 1};
+        partial::StateFrame frame{.session = 5, .owner = from, .sequence = 1};
         frame.add(partial::StateFrame::Component{.owner = from, .slot = 2, .value = blue});
         Bytes bytes(tet::frame_bytes);
         bytes.resize(*frame.write(bytes, carrier->lvars().widths()));
@@ -259,7 +251,7 @@ void root_play(const std::function<std::unique_ptr<bayou::SessionGame>()>& load)
                 "out-of-range data consume the sequence and do nothing");
 
         // A request frame: in order, stopping at a gap.
-        partial::RequestFrame frame{.run = 5, .owner = 6, .first = 1};
+        partial::RequestFrame frame{.session = 5, .owner = 6, .first = 1};
         frame.requests.add(1, std::array<std::uint8_t, 1>{0});
         frame.requests.add(1, std::array<std::uint8_t, 1>{1});
         Bytes bytes(tet::frame_bytes);
@@ -280,7 +272,7 @@ void root_play(const std::function<std::unique_ptr<bayou::SessionGame>()>& load)
         before = play.state();
     }
 
-    // A restart replays the run (no snapshot yet) to the same root; LVar reads never decrease, as the floors hold what
+    // A restart replays the session (no snapshot yet) to the same root; LVar reads never decrease, as the floors hold what
     // records read even though the restarted table is empty.
     Root root(load, flash, false);
     auto& play = *root.play;
@@ -527,7 +519,7 @@ void full_root(const std::function<std::unique_ptr<bayou::SessionGame>()>& load)
             "a full root acknowledges nothing, not even duplicates");
 }
 
-/// How many requests one run holds on the firmware's journal partition (576 KiB): 20 devices' claims, round robin.
+/// How many requests one session holds on the firmware's journal partition (576 KiB): 20 devices' claims, round robin.
 void capacity(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     esp_partition_t flash(0x90000);
     Root root(load, flash, true);
@@ -547,7 +539,7 @@ void capacity(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) 
             break;
     }
 
-    std::cout << "root capacity: " << applied << " requests from 20 devices in one run of a 576 KiB journal\n";
+    std::cout << "root capacity: " << applied << " requests from 20 devices in one session of a 576 KiB journal\n";
     require(root.play->full() && applied >= 10'000, "at least 10,000 requests");
 }
 
@@ -601,7 +593,7 @@ bool refused(std::span<const std::uint8_t> bytes) {
 
 /// A register whose timeline is a start at 1,000 and `events` game events of type 2 with three arguments, one a second.
 Register with_events(std::size_t events) {
-    Register state{.seq = 3, .session = 9, .run = 4, .root = 0x100};
+    Register state{.seq = 3, .session = 4, .root = 0x100, .game = 9};
     auto& timeline = state.timeline;
     timeline._entries.push_back({.type = TimelineEntry::start, .time = 1'000});
 
@@ -621,7 +613,7 @@ void register_timeline() {
     const auto bytes = bricks::tet::encode(RegisterPacket{.state = state, .time = 50});
     const auto back = bricks::tet::decode_register_packet(bytes);
     require(back.state == state && back.time == 50, "a timeline with pauses and game events round-trips");
-    require(bytes.size() == 1 + 32 + 1 + 1 + 8 + state.timeline.bytes(), "the entries take what bytes() says");
+    require(bytes.size() == tet::register_header_bytes + 1 + 8 + state.timeline.bytes(), "the entries take what bytes() says");
     require(state.timeline.game_events() == 3 && state.timeline.boundaries() == 3 && state.timeline.running(),
             "events and boundaries are counted apart");
     require(state.timeline.elapsed(3'000) == 2'000 && state.timeline.elapsed(5'000) == 2'500,
@@ -632,12 +624,11 @@ void register_timeline() {
         std::cout << "register with " << events << " timeline events (3 arguments each): " << size << " B\n";
     }
 
-    require(bricks::tet::encode(RegisterPacket{.state = with_events(10), .time = 50}).size() == 1 + 32 + 1 + 1 + 3 + 10 * 11 + 8,
+    require(bricks::tet::encode(RegisterPacket{.state = with_events(10), .time = 50}).size() == tet::register_header_bytes + 1 + 3 + 10 * 11 + 8,
             "ten events take 11 bytes each: type, a second's difference (2), the byte count and 1 + 2 + 4 bytes of "
             "arguments at their widths");
 
-    // A timeline filled to its capacity is one datagram but the byte the capacity keeps for a member count past 127;
-    // one byte more is refused. An event at the same time takes its type, a difference of 0, the byte count and its
+    // A timeline filled to its capacity is one datagram; one byte more is refused. An event at the same time takes its type, a difference of 0, the byte count and its
     // argument bytes: of six, so that over 127 entries take two bytes of the count, as the capacity assumes.
     Register full = with_events(0);
 
@@ -652,9 +643,9 @@ void register_timeline() {
     }
 
     const auto widest = bricks::tet::encode(RegisterPacket{.state = full, .time = 1});
-    require(full.timeline.bytes() == Timeline::capacity && widest.size() + 1 == RegisterPacket::max_bytes &&
-                widest.size() + 1 == tet::frame_bytes,
-            "a full timeline fills one datagram but a member count's second byte");
+    require(full.timeline.bytes() == Timeline::capacity && widest.size() == RegisterPacket::max_bytes &&
+                widest.size() == tet::frame_bytes,
+            "a full timeline fills one datagram");
     require(bricks::tet::decode_register_packet(widest).state == full, "and decodes");
     full.timeline._entries.push_back({.type = 1, .time = 1'000, .args = {}});
     require(refused(bricks::tet::encode(RegisterPacket{.state = full, .time = 1})), "past the capacity it is refused");
@@ -672,8 +663,8 @@ void register_timeline() {
     require(bad([](auto& events) { events[1].type = 0; }), "type 0 is refused");
     require(bad([](auto& events) { events[5].time = 3'000; }), "a start at its pause's time is refused");
     auto padded = bricks::tet::encode(RegisterPacket{.state = with_events(0), .time = 1});
-    padded[34] = 0x81; // The count as 0x81 0x00: not canonical.
-    padded.insert(padded.begin() + 35, 0x00);
+    padded[tet::register_header_bytes] = 0x81; // The count as 0x81 0x00: not canonical.
+    padded.insert(padded.begin() + tet::register_header_bytes + 1, 0x00);
     require(refused(padded), "a non-canonical varint is refused");
 }
 
@@ -693,15 +684,15 @@ struct Listener {
     }
 };
 
-/// Two real `Device`s, wired as a run wires them: the root pushes timeline events and pauses, the other device stores
+/// Two real `Device`s, wired as a session wires them: the root pushes timeline events and pauses, the other device stores
 /// and passes on the register, and its `TimelineEvents` apply the events in order, at the game time of their place.
 struct Pair {
     std::uint64_t seed = 11;
     std::function<std::uint64_t()> random = [this] { return seed = seed * 6364136223846793005u + 1442695040888963407u; };
     esp_partition_t root_flash{64 * 4096}, device_flash{64 * 4096};
     static constexpr std::uint64_t root_mac = 0x100, device_mac = 0x200;
-    tet::Device root{&root_flash, root_mac, tet::frame_bytes, true, random, [](std::uint64_t) {}};
-    tet::Device device{&device_flash, device_mac, tet::frame_bytes, false, random, [](std::uint64_t) {}};
+    tet::Device root{&root_flash, root_mac, tet::frame_bytes, true, random, [](const tet::Register&) {}};
+    tet::Device device{&device_flash, device_mac, tet::frame_bytes, false, random, [](const tet::Register&) {}};
     std::size_t lost = 0; ///< Frames from the root to drop, the next ones.
     std::size_t frames = 0;
     Bytes buffer = Bytes(tet::frame_bytes);
@@ -742,7 +733,7 @@ void timeline_flood() {
     Pair pair;
     auto& root = pair.root;
     root.poll(0);
-    root.load_session(9, 1, 0);
+    root.begin_session(9, 1, tet::RootType::Partial, 0);
     root.start(10);
     const auto& args = won_args;
     std::uint64_t now = 20;
@@ -804,18 +795,14 @@ void timeline_flood() {
 }
 
 /// Budget: game events stop leaving room for an organizer pause and resume and a root restart's boundaries; the root's
-/// `fits` refuses before anything changes. A full member list takes none of it.
+/// `fits` refuses before anything changes.
 void timeline_budget() {
     Pair pair;
     auto& root = pair.root;
     root.poll(0);
-    root.load_session(9, 1, 0);
+    root.begin_session(9, 1, tet::RootType::Partial, 0);
     root.start(10);
 
-    for (std::uint64_t id = 1; id <= bricks::tet::MembersPacket::max_members; ++id)
-        require(root.join({.id = id}, 15), "a member is listed");
-
-    require(!root.join({.id = 1'000}, 15), "the members fill one datagram");
     const Bytes args(200, 0xff); // 207 bytes an event at its widest time difference.
     std::size_t pushed = 0;
     std::uint64_t now = 20;
@@ -849,7 +836,7 @@ void timeline_budget() {
               << owed << " owed pushes to the capacity\n";
 }
 
-/// Flash bytes the root and a device write for a run's timeline: fifty game events of three small arguments, and a
+/// Flash bytes the root and a device write for a session's timeline: fifty game events of three small arguments, and a
 /// timeline filled with organizer pauses and resumes. Each step passes the register on, so the device adopts every
 /// command; clock saves are included. A reboot of either rebuilds the register from its journal.
 void timeline_flash() {
@@ -857,7 +844,7 @@ void timeline_flash() {
         Pair pair;
         auto& root = pair.root;
         root.poll(0);
-        root.load_session(9, 1, 0);
+        root.begin_session(9, 1, tet::RootType::Partial, 0);
         root.start(10);
         std::uint64_t now = 20;
 
@@ -881,7 +868,7 @@ void timeline_flash() {
         for (auto* flash : {&pair.root_flash, &pair.device_flash}) {
             esp_partition_t copy = *flash;
             const tet::Device again{&copy, flash == &pair.root_flash ? Pair::root_mac : Pair::device_mac,
-                                    tet::frame_bytes, flash == &pair.root_flash, pair.random, [](std::uint64_t) {}};
+                                    tet::frame_bytes, flash == &pair.root_flash, pair.random, [](const tet::Register&) {}};
             require(again.state() == root.state(), "a reboot rebuilds the same register");
         }
         std::cout << "timeline flash, " << what << ": " << commands << " commands, register "

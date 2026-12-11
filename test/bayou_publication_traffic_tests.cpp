@@ -48,7 +48,12 @@ Bytes global(std::uint32_t owner, std::uint32_t revision, std::uint32_t score, s
                       static_cast<std::uint8_t>(score >> 16), static_cast<std::uint8_t>(score >> 24), level};
     return encode(
         {.epoch = epoch,
-         .entries = {{.kind = Kind::Global, .owner = owner, .revision = revision, .time = time, .block = block}}});
+         .entries = {{.kind = Kind::Global,
+                      .owner = owner,
+                      .revision = revision,
+                      .class_id = player_class,
+                      .time = time,
+                      .block = block}}});
 }
 
 /// A history's environment frame: its component of the one environment field, a u32, at committed count `revision`.
@@ -59,13 +64,10 @@ Bytes environment(std::uint32_t owner, std::uint32_t revision, std::uint32_t com
                    .entries = {{.kind = Kind::Environment, .owner = owner, .revision = revision, .block = block}}});
 }
 
-/// Owners 2 to 5 on residents with MACs 102 to 105, playing the player class; the environment field starts at 10.
-Traffic::Run run(std::uint32_t player = player_class) {
-    Traffic::Run out{.epoch = epoch,
+/// The player class's layout; the environment field starts at 10.
+Traffic::Session session() {
+    Traffic::Session out{.epoch = epoch,
                      .layout = {{.code = environment_code, .width = 4}, {.code = code(1), .width = 4}, {.code = code(3), .width = 1}}};
-
-    for (std::uint32_t owner = 2; owner <= 5; ++owner)
-        out.roster.push_back({.owner = owner, .mac = 100 + owner, .class_id = player});
 
     out.environment.push_back({.key = environment_code, .value = 10});
     return out;
@@ -82,10 +84,10 @@ std::optional<Bytes> poll(Traffic& traffic, std::uint64_t now) {
 }
 
 void frames_round_trip_and_reject_malformed_bytes() {
-    // Tag and epoch, then each entry: kind, owner, revision, time, the block's length and the block, a u32 and a u8,
-    // with no codes or widths.
+    // Tag and epoch, then each entry: kind, owner, revision, class, time, the block's length and the block, a u32 and a
+    // u8, with no codes or widths.
     const auto bytes = global(3, 41, 90'000, 7, 5);
-    require(bytes.size() == 2 + 5 + 5);
+    require(bytes.size() == 2 + 6 + 5);
     const auto decoded = Frame::decode(bytes);
     require(decoded && decoded->epoch == epoch && decoded->entries.size() == 1);
     const auto& entry = decoded->entries[0];
@@ -111,14 +113,14 @@ void frames_round_trip_and_reject_malformed_bytes() {
     // Entries of several owners and kinds in one frame.
     const Bytes score{1, 0, 0, 0, 2}, component{1, 0, 0, 0};
     const auto both = encode({.epoch = epoch,
-                              .entries = {{.kind = Kind::Global, .owner = 2, .revision = 1, .block = score},
+                              .entries = {{.kind = Kind::Global, .owner = 2, .revision = 1, .class_id = player_class, .block = score},
                                           {.kind = Kind::Environment, .owner = 3, .revision = 4, .block = component}}});
     const auto two = Frame::decode(both);
     require(two && two->entries.size() == 2 && two->entries[1].owner == 3 && two->entries[1].revision == 4);
 
     // A resident with the package reads nothing from a block that is not the layout's size.
     Traffic traffic;
-    traffic.open(run());
+    traffic.open(session());
     const Bytes cut{1, 2, 3, 4};
     traffic.receive(103, encode({.epoch = epoch, .entries = {{.owner = 3, .revision = 41, .block = cut}}}), 0);
     require(!traffic.global(3, code(1)));
@@ -138,7 +140,7 @@ void frames_are_kept_by_revision() {
     for (int round = 0; round < 20; ++round) {
         std::shuffle(updates.begin(), updates.end(), random);
         Traffic traffic;
-        traffic.open(run());
+        traffic.open(session());
 
         for (const auto& [revision, score] : updates)
             traffic.receive(102, global(2, revision, score, 0), 0);
@@ -151,7 +153,7 @@ void frames_cross_several_hops() {
     std::array<Traffic, 4> line;
 
     for (auto& traffic : line)
-        traffic.open(run());
+        traffic.open(session());
 
     const auto send = [&](std::size_t from, const Bytes& bytes, std::uint64_t now) {
         for (const auto to : {from - 1, from + 1}) {
@@ -196,7 +198,7 @@ void frames_cross_several_hops() {
 
 /// A resident without the package keeps and passes frames on as they are, and reads nothing from them.
 void residents_without_the_package_relay_opaquely() {
-    auto blind = run(0);
+    auto blind = session();
     blind.layout.clear();
     Traffic traffic;
     traffic.open(std::move(blind));
@@ -211,8 +213,8 @@ void residents_without_the_package_relay_opaquely() {
  */
 void older_neighbours_are_answered_and_equal_ones_postpone_refresh() {
     Traffic a, b;
-    a.open(run());
-    b.open(run());
+    a.open(session());
+    b.open(session());
     a.receive(102, global(2, 4, 9, 0), 0);
     b.receive(102, global(2, 4, 9, 0), 0);
     const auto first = poll(a, 0);
@@ -234,11 +236,11 @@ void older_neighbours_are_answered_and_equal_ones_postpone_refresh() {
 
 void environment_frames_order_by_committed_count() {
     Traffic traffic;
-    traffic.open(run());
+    traffic.open(session());
 
-    // Owners outside the setup are rejected; each history's frame with the larger committed count wins.
+    // Every owner's is kept; each history's frame with the larger committed count wins.
     traffic.receive(1, environment(9, 1, 5), 0);
-    require(traffic._rejected == 1);
+    require(traffic.component(9, environment_code) == 5u);
     traffic.receive(1, environment(2, 2, 5), 0);
     traffic.receive(1, environment(2, 1, 3), 0);
     traffic.receive(1, environment(3, 1, 1), 0);
@@ -247,10 +249,8 @@ void environment_frames_order_by_committed_count() {
 
 void frames_refused_past_capacity() {
     Traffic traffic;
-    auto many = run();
+    auto many = session();
 
-    for (std::uint32_t owner = 6; owner < 6 + Traffic::slots; ++owner)
-        many.roster.push_back({.owner = owner, .mac = 1000 + owner, .class_id = player_class});
 
     traffic.open(std::move(many));
 
@@ -284,17 +284,16 @@ struct Fixed final : Traffic::Values {
  */
 void own_values_are_packed_and_batched() {
     constexpr std::uint32_t devices = 200;
-    auto many = run();
+    auto many = session();
     std::vector<Fixed> values(devices);
     Traffic traffic;
 
-    for (std::uint32_t owner = 6; owner < 2 + devices; ++owner)
-        many.roster.push_back({.owner = owner, .mac = 1000 + owner, .class_id = player_class});
 
     traffic.open(std::move(many));
 
     for (std::uint32_t i = 0; i < devices; ++i)
         traffic.add({.owner = 2 + i,
+                     .class_id = player_class,
                      .values = &values[i],
                      .fields = {{.code = code(1), .index = 0, .place = {.offset = 0, .width = 4}},
                                 {.code = code(3), .index = 1, .place = {.offset = 4, .width = 1}}},

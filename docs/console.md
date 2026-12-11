@@ -8,7 +8,7 @@ One command per line, its words separated by spaces. A line ends with a newline;
 
 Numbers are hexadecimal without `0x`, in commands and in `TET OK` answers. An entry says where they are decimal. A `<mac>` is a device's id, 12 digits.
 
-A command marked *root* works only on the root, with a session loaded (not for `create` and `load`). One marked *full root* also needs a full root: an `s3-root` set as root, playing a game without `corrections: "liveCorrections"`.
+A command marked *root* works only on the root, with a session loaded (not for `create`). One marked *full root* also needs a full root: an `s3-root` set as root, playing a game without `corrections: "liveCorrections"`.
 
 ## Answers
 
@@ -27,10 +27,10 @@ Prints one line, `TET STATUS <field>=<value> ...`, and no `TET OK`. Numbers are 
 
 - **`mac`**, **`root`**: the device's id; 1 if it is the root.
 - **`seq`**: the number of the root's last command that it knows, 0 before the first.
-- **`session`**, **`run`**: what is loaded, hexadecimal; 0 for nothing.
+- **`session`**, **`setup`**, **`game`**: the session's number, its setup's number and its game's id, hexadecimal; 0 for nothing.
 - **`running`**: 0 while paused.
 - **`timeline`**: entries/bytes.
-- **`clock`**, **`time`**: 1 if it knows the run's clock; that clock, in ms.
+- **`clock`**, **`time`**: 1 if it knows the session's clock; that clock, in ms.
 - **`error`**: the hard error that stopped the game, or `none`.
 - **`problem`**, **`warning`**: in quotes: why nothing plays here; what the organizer should know.
 - **`output`**: what the screen shows now. The last field, to the end of the line.
@@ -51,7 +51,7 @@ Prints `TET PEER <mac> <type> root=<0|1> <n> ms ago` for each device heard. `rg_
 
 ### `failures`
 
-Prints the failure log, oldest first: `TET FAILURE <error> run=<run> uptime=<ms> <reason>`. Result: how many places of the log are used.
+Prints the failure log, oldest first: `TET FAILURE <error> session=<session> uptime=<ms> <reason>`. Result: how many places of the log are used.
 
 ### `root <0|1>`
 
@@ -86,17 +86,13 @@ Restarts. The only answer is `TET RESTARTING`.
 
 ## Running a game
 
-### `create <setup>`
+### `create <setup number>`
 
-*Root.* Creates a session of the setup and loads it, paused. Result: the session.
-
-### `load <session>`
-
-*Root.* Loads a session, paused. The session already loaded keeps its run.
+*Root.* Begins a new session of the setup stored under that number, paused. Result: the session's number.
 
 ### `start`, `pause`
 
-*Root.* Starts or continues the run; pauses it.
+*Root.* Starts or continues the session; pauses it.
 
 ### `params <index>`
 
@@ -117,8 +113,9 @@ TET OK devices <count> <setup> <started> <mac> <state> <class> <type> <heard> <n
 
 on one line. Past the last: `TET OK devices <count> <setup> <started> 0`. `-` stands for what is unknown or empty.
 
-- **`started`**: 1 once the run was started.
-- **`state`**: `joined`, `linked` (has a class, has not joined yet), `waiting` (wants a class) or `known` (only named in the setup).
+- **`setup`**: the session's setup number.
+- **`started`**: 1 once the session was started.
+- **`state`**: `joined`, `linked` (has a class, has not joined yet), `waiting` (wants a class) or `known` (only in the root's notes).
 - **`heard`**, **`card heard`**: how many ms ago.
 - **`map`**, **`nickname`**: UTF-8 bytes as hexadecimal digits.
 
@@ -128,9 +125,9 @@ on one line. Past the last: `TET OK devices <count> <setup> <started> 0`. `-` st
 
 ### `link <class> <mac>...`, `unlink <mac>...`
 
-*Root.* Gives devices a class, or takes it away, and saves that in the setup. Result: the new session if a device that had joined changed class, else 0.
+*Root.* Stores a class on devices, or takes it away, in the root's notes of the setup; each device near the root stores it too. Result: how many devices.
 
-After the first start, a device that joined keeps its class.
+Also while the session runs or is paused. A device whose class changes starts the new class over: what it played of the old one is dropped. One without a stored class plays its row's class, else the one it declares.
 
 ### `blink <mac>...`
 
@@ -233,7 +230,7 @@ NOTE: `fields` prints codes in hexadecimal without `0x`. A value that is no numb
 
 ## Erasing
 
-- **`wipe`**: erases the run and the library, and restarts.
+- **`wipe`**: erases the session and the library, and restarts.
 - **`wipelib`**: erases the library, and restarts.
 
 Both keep the root setting, class, name, `hear` list and failure log.
@@ -242,7 +239,7 @@ Both keep the root setting, class, name, `hear` list and failure log.
 
 - **`TET READY <mac> root=<0|1> reset=<n>`**: booted.
 - **`TET ARCHIVE mounted in <n> ms`**: `s3-root`, at boot.
-- **`TET LASTFAIL <error> run=<run> uptime=<ms> <reason>`**: at boot: the last failure logged.
+- **`TET LASTFAIL <error> session=<session> uptime=<ms> <reason>`**: at boot: the last failure logged.
 - **`TET OUTPUT <ms> <output>`**: the screen changed; `null` without a game.
 - **`TET ERROR <Name>`**: a hard error stopped the game.
 - **`TET FAIL <reason>`**: an unexpected error. On `rg_box` it also stops the game.
@@ -252,7 +249,7 @@ Both keep the root setting, class, name, `hear` list and failure log.
 
 - **`TET FAIL boot: <reason>`**, every second: only these commands work, and only with a plain newline, no carriage return:
   - **`wipe`**, **`restart`**: as above.
-  - **`clearlegacy`**: erases the run of an older firmware and keeps the library. Not on a root.
+  - **`clearlegacy`**: erases the session of an older firmware and keeps the library. Not on a root.
   - **`identifier off`**: `rg_box` only.
 - **`TET FAILURES FULL <n> records ...`**, every 5 seconds: no command works. Erase the log from a computer: `parttool.py erase_partition --partition-name tet_failures`.
 

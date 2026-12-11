@@ -112,8 +112,8 @@ std::vector<std::uint32_t> sequences(const Bytes& bytes) {
     return out;
 }
 
-Bytes ack(std::uint32_t run, std::uint32_t owner, std::uint32_t sequence) {
-    tet::AckFrame frame{.run = run};
+Bytes ack(std::uint32_t session, std::uint32_t owner, std::uint32_t sequence) {
+    tet::AckFrame frame{.session = session};
     frame.add({.owner = owner, .sequence = sequence});
     Bytes out(tet::frame_bytes);
     out.resize(*frame.write(out));
@@ -139,7 +139,7 @@ void outbox() {
 
     // Acks are cumulative and for this owner and run only; what is left goes out again at once.
     require(box.push(1, one) == 3u, "a third");
-    require(box.receive(ack(4, 7, 3)) && box.requests().size() == 3, "another run's ack is ignored");
+    require(box.receive(ack(4, 7, 3)) && box.requests().size() == 3, "another session's ack is ignored");
     require(box.receive(ack(3, 8, 3)) && box.requests().size() == 3, "another owner's ack is ignored");
     require(box.receive(ack(3, 7, 2)) && box.requests().size() == 1 && box.acked() == 2, "acked up to 2");
     require(sequences(*sent(box, 23'001)) == std::vector<std::uint32_t>{3}, "the rest at once");
@@ -168,10 +168,10 @@ void outbox() {
             "no request past 65,535");
 }
 
-/// A device: one partition and its journal, with a started run.
+/// A device: one partition and its journal, with a started session.
 DeviceJournal& started(std::optional<DeviceJournal>& journal, esp_partition_t& flash) {
     journal.emplace(&flash);
-    require(journal->start_run(Bytes{1}), "a run starts");
+    require(journal->start_session(Bytes{1}), "a session starts");
     return *journal;
 }
 
@@ -281,15 +281,7 @@ const std::array slots{
 };
 
 /// Residents' MACs are their owner ids; class 1 (player) is owners 1–8.
-struct Setup final : partial::StateCarrier::Directory {
-    bool has(std::uint64_t mac) const override {
-        return mac >= 1 && mac <= 8;
-    }
-
-    std::optional<std::size_t> class_of(bricks::tet::DeviceId) const override {
-        return 0;
-    }
-};
+struct Setup final {};
 
 /// A player hears players, which advertise every 5 s and leave after 20 s, as the defaults are; a player's beacon is
 /// its `carrying`, `width` bytes.
@@ -315,16 +307,16 @@ struct Resident {
             journal.emplace(&flash);
 
         carrier = std::make_unique<partial::StateCarrier>(
-            [] { return std::uint64_t{3}; }, setup, slots,
+            [] { return std::uint64_t{3}; }, slots,
             partial::StateCarrier::Plan{.advertise_ms = 5000, .neighbors = players(game->placement(Carrying).width)});
         play = std::make_unique<Play>(*game, *journal, *carrier, outbox);
         const std::array row{bayou::SetupEntry{.key = team_key, .value = 1}};
-        play->open(5, 2, {.mac = {0, 0, 0, 0, 0, 2}, .run_seed = 9, .row = row});
+        play->open(5, 2, {.mac = {0, 0, 0, 0, 0, 2}, .session_seed = 9, .row = row});
     }
 
     /// A frame from owner `from` (heard from its own device) with a carrying value and a points component.
     void hear(std::uint32_t from, std::uint32_t carrying, std::uint32_t blue_points, std::uint64_t now) {
-        partial::StateFrame frame{.run = 5, .owner = from, .sequence = 1};
+        partial::StateFrame frame{.session = 5, .owner = from, .sequence = 1};
         const auto width = game->placement(Carrying).width;
         std::array<std::uint8_t, 4> beacon{};
         bayou::store_value(beacon, {.offset = 0, .width = width}, carrying);
@@ -483,7 +475,7 @@ void outbox_bounds(const std::function<std::unique_ptr<bayou::SessionGame>()>& l
     require(resident.play->input("claim", {.now = 300, .game = 0}) == R::Full, "and still no more");
 }
 
-/// A device that made the run's 65,535 requests stops at the next one with `Error::Requests`: a record's u16
+/// A device that made the session's 65,535 requests stops at the next one with `Error::Requests`: a record's u16
 /// sequence never wraps. The count comes from a `P` record forged at 65,534.
 void requests_exhausted(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     esp_partition_t flash(64 * 4096);
@@ -597,7 +589,7 @@ void power_cut_before_request(const std::function<std::unique_ptr<bayou::Session
 }
 
 void full_journal(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
-    // A game with a partial root keeps its records for the run, so the ring fills; then the resident refuses input and
+    // A game with a partial root keeps its records for the session, so the ring fills; then the resident refuses input and
     // says so.
     esp_partition_t flash(4 * 4096);
     std::uint32_t applied = 0;
@@ -619,16 +611,16 @@ void full_journal(const std::function<std::unique_ptr<bayou::SessionGame>()>& lo
     Resident again(load, flash, false);
     require(again.play->state() == state && again.play->value(Picks) == applied, "every accepted pick survives");
     require(again.play->input("pick", {.now = 0, .game = 0}) == Play::Result::Full && again.play->full(),
-            "still full after a restart, until a new run");
+            "still full after a restart, until a new session");
 }
 
 void reopen(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
-    // Opening again in the same run rebuilds the same play from the journal, as RootPlay does.
+    // Opening again in the same session rebuilds the same play from the journal, as RootPlay does.
     esp_partition_t flash(32 * 4096);
     Resident resident(load, flash, true);
     auto& play = *resident.play;
     const std::array row{bayou::SetupEntry{.key = team_key, .value = 1}};
-    const bayou::SetupContext setup{.mac = {0, 0, 0, 0, 0, 2}, .run_seed = 9, .row = row};
+    const bayou::SetupContext setup{.mac = {0, 0, 0, 0, 0, 2}, .session_seed = 9, .row = row};
     resident.hear(3, 1, 10, 0);
     require(play.input("pick", {.now = 1, .game = 1}) == Play::Result::Applied &&
                 play.input("claim", {.now = 2, .game = 2}) == Play::Result::Applied &&
@@ -649,16 +641,16 @@ void reopen(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     require(play.input("pick", {.now = 4, .game = 4}) == Play::Result::Applied && play.sequence() == 5,
             "and it plays on");
 
-    // A session switch: the journal starts a new run, and opening in it starts from the setup with nothing made.
-    require(resident.journal->start_run(Bytes{2}), "a new run starts");
+    // A session switch: the journal starts a new session, and opening in it starts from the setup with nothing made.
+    require(resident.journal->start_session(Bytes{2}), "a new session starts");
     play.open(6, 2, setup, row);
     require(play.sequence() == 1 && play.timeline_events() == 0 && play.replayed() == 0 && play.value(Picks) == 0 &&
                 play.value(Team) == 1,
-            "a fresh play in the new run");
+            "a fresh play in the new session");
     require(resident.outbox.requests().empty() && resident.outbox.made() == 0 && !sent(resident.outbox, 0),
-            "an empty outbox: the previous run's requests stay behind");
+            "an empty outbox: the previous session's requests stay behind");
     require(play.input("pick", {.now = 5, .game = 5}) == Play::Result::Applied && play.value(Picks) == 1,
-            "it plays in the new run");
+            "it plays in the new session");
 }
 
 } // namespace

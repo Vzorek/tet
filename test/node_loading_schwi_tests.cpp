@@ -5,8 +5,10 @@
 #include "support/runtime_packages.hpp"
 #include "support/schwi_common.hpp"
 
+#include <cmath>
 #include <functional>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <random>
 #include <string>
@@ -144,6 +146,24 @@ struct Field {
         sim.set_position(nodes[i], {.x = 5.0 * static_cast<double>(i), .y = 0.0});
     }
 
+    /// Places `i` beside the root, in its reach, where devices are prepared: each at its own spot around it.
+    void bring_near(std::size_t i) {
+        const double angle = 2.0 * static_cast<double>(i);
+        sim.set_position(nodes[i], {.x = 4.0 * std::cos(angle), .y = 4.0 * std::sin(angle)});
+    }
+
+    /// Brings every resident near the root.
+    void gather() {
+        for (std::size_t i = Near; i < Count; ++i)
+            bring_near(i);
+    }
+
+    /// Puts every resident back in the line.
+    void spread() {
+        for (std::size_t i = Near; i < Count; ++i)
+            connect(i);
+    }
+
     void isolate(std::size_t i) {
         sim.set_position(nodes[i], {.x = 1000.0 * static_cast<double>(i + 1), .y = 0.0});
     }
@@ -175,9 +195,12 @@ struct Field {
         return node(i).library().put(bytes);
     }
 
-    std::uint64_t create(std::uint64_t setup) {
-        std::uint64_t session = 0;
-        act(Root, [&](Node& n, std::uint64_t local) { session = n.create_session(setup, local); });
+    /// A session of the setup stored under library id `setup` (`tet::setup_id`), whose low 16 bits are its number.
+    std::uint32_t create(std::uint64_t setup) {
+        std::uint32_t session = 0;
+        act(Root, [&](Node& n, std::uint64_t local) {
+            session = n.create_session(static_cast<std::uint16_t>(setup & 0xffff), local);
+        });
         return session;
     }
 
@@ -210,27 +233,41 @@ struct Games {
     }
 };
 
-Setup lineup(const std::string& game, std::uint32_t revision) {
-    return {.name = game + "-lineup", .revision = revision, .game = game};
+/// A setup of `game`, numbered after the game: each game's has a number of its own.
+Setup lineup(const std::string& game, std::uint16_t) {
+    static std::map<std::string, std::uint16_t> numbers;
+    const auto number = numbers.try_emplace(game, static_cast<std::uint16_t>(numbers.size() + 1)).first->second;
+    return {.number = number, .name = game + "-lineup", .game = game};
 }
 
-void blank_residents_fetch_everything(const Games& games, double loss) {
+/// Blank residents in the line get nothing from each other; brought near the root, they get the setup and the game.
+void blank_residents_fetch_near_the_root(const Games& games, double loss) {
     Field field;
     field.set_loss(loss);
     const auto game = field.put(Root, games.named("alpha"));
     const auto setup = field.put(Root, tet::encode(lineup("alpha", 1)));
     field.create(setup);
     field.pass(loss > 0 ? 180'000ms : 60'000ms);
+    require(field.node(Near).library().contains(game) && !field.node(Far).library().contains(game) &&
+                !field.node(Far).library().contains(setup),
+            "only the root's neighbor gets the game; nobody passes it on");
+
+    field.gather();
+    field.pass(loss > 0 ? 180'000ms : 60'000ms);
 
     for (std::size_t i = 0; i < Count; ++i)
         require(field.node(i).library().contains(game) && field.node(i).library().contains(setup),
-                "every resident holds the game and the setup");
+                "near the root, every resident gets the game and the setup");
 
+    for (std::size_t i = Near; i < Count; ++i)
+        require(field.resident(i).chunks_sent == 0, "and only the root sends them");
+
+    field.spread();
+    field.pass(5000ms);
     require(field.node(Near).status() == Status::Loaded && field.node(Far).status() == Status::Loaded,
-            "assigned residents take their parts");
+            "assigned residents take their parts, also beyond the root's reach");
     require(field.node(Spare).status() == Status::Unassigned && field.node(Spare).problem() == "unassigned",
             "a resident that declares no class is unassigned");
-    require(field.resident(Spare).chunks_sent > 0, "and served the game to the resident beyond it");
 
     require(!field.plays(Far), "the session loads paused");
     field.start();
@@ -240,11 +277,14 @@ void blank_residents_fetch_everything(const Games& games, double loss) {
     require(field.plays(Far) && field.plays(Near), "the parts are played once started");
 }
 
-void neighbours_serve_without_the_root(const Games& games) {
+/// A restart needs nothing new; an erased resident waits until it is brought near the root.
+void erased_resident_waits_for_the_root(const Games& games) {
     Field field;
     const auto game = field.put(Root, games.named("alpha"));
+    field.gather();
     field.create(field.put(Root, tet::encode(lineup("alpha", 1))));
     field.pass(60'000ms);
+    field.spread();
     field.start();
     field.isolate(Root);
 
@@ -260,13 +300,18 @@ void neighbours_serve_without_the_root(const Games& games) {
             "an erased resident waits for its objects");
 
     field.pass(30'000ms);
-    require(field.node(Far).status() == Status::Loaded && field.plays(Far),
-            "neighbours serve the session, setup and game without the root");
+    require(field.node(Far).status() == Status::Waiting, "neighbours do not serve it");
+
+    field.connect(Root);
+    field.bring_near(Far);
+    field.pass(30'000ms);
+    require(field.node(Far).status() == Status::Loaded && field.plays(Far), "near the root it gets them again");
 }
 
 void restarts_during_a_transfer(const Games& games) {
     Field field;
     const auto game = field.put(Root, games.named("alpha", 6'000));
+    field.gather();
     field.create(field.put(Root, tet::encode(lineup("alpha", 1))));
 
     field.pass(600ms);
@@ -283,22 +328,24 @@ void restarts_during_a_transfer(const Games& games) {
             "a restart only starts the unfinished object over");
 }
 
-/// Far declares no class at first; once it declares one and restarts, it joins the run under way and plays.
+/// Far declares no class at first; once it declares one and restarts, it joins the session under way and plays.
 void late_join(const Games& games) {
     Field field;
     field.resident(Far).class_name = "";
     field.restart(Far);
     field.put(Root, games.named("alpha"));
+    field.gather();
     field.create(field.put(Root, tet::encode(lineup("alpha", 1))));
     field.pass(60'000ms);
+    field.spread();
     field.start();
     require(field.node(Far).status() == Status::Unassigned && field.plays(Near), "Far has no part at first");
 
     field.resident(Far).class_name = "player";
     field.restart(Far);
     field.pass(10'000ms);
-    require(field.node(Far).status() == Status::Loaded && field.node(Root).device().state().members.size() == 3,
-            "Far joins the running run, beside the root");
+    require(field.node(Far).status() == Status::Loaded && field.node(Root).device().state().admitted.size() == 3,
+            "Far joins the running session, beside the root");
     require(field.plays(Far), "and Far plays");
 }
 
@@ -312,6 +359,8 @@ void cache_pressure_drops_unused_games(const Games& games) {
         ids.push_back(field.put(Root, games.named(name, padding)));
         setups.push_back(field.put(Root, tet::encode(lineup(name, 1))));
     }
+
+    field.gather();
 
     for (std::size_t i = 0; i < ids.size(); ++i) {
         sessions.push_back(field.create(setups[i]));
@@ -327,7 +376,7 @@ void cache_pressure_drops_unused_games(const Games& games) {
             "only the least recently used game was dropped to make room");
 
     for (std::size_t i = 0; i < ids.size(); ++i)
-        require(library.contains(setups[i]) && library.contains(sessions[i]), "sessions and their setups stay");
+        require(library.contains(setups[i]), "setups stay");
 
     for (const auto id : ids)
         require(field.node(Near).library().contains(id), "a large library keeps every game");
@@ -339,6 +388,7 @@ void cache_pressure_drops_unused_games(const Games& games) {
 
 void a_game_uploaded_during_play(const Games& games) {
     Field field;
+    field.gather();
     field.put(Root, games.named("alpha"));
     field.create(field.put(Root, tet::encode(lineup("alpha", 1))));
     field.pass(60'000ms);
@@ -363,9 +413,10 @@ void a_game_uploaded_during_play(const Games& games) {
     require(field.node(Far).status() == Status::Loaded, "the next session loads");
 }
 
-/// A game of nearly the largest object size, from the root along the line: when each resident first holds it.
+/// A game of nearly the largest object size, from the root to residents in its reach: when each first holds it.
 void download_time(const Games& games) {
     Field field;
+    field.gather();
     const auto padding = (tet::Library::max_object_size - games.partial.size() - 1024) / 2;
     const auto game = field.put(Root, games.named("alpha", padding));
     const auto size = field.node(Root).library().find(game)->size;
@@ -392,10 +443,10 @@ void download_time(const Games& games) {
         }
     }
 
-    require(held[Far] != 0ms, "the game reaches the far end of the line");
+    require(held[Far] != 0ms, "the game reaches every resident near the root");
     require(busiest <= 8, "no resident sends more than its burst and its rate in one second");
-    std::cout << "download of " << size << " B: one hop " << held[Near].count() / 1000.0 << " s, two hops "
-              << held[Spare].count() / 1000.0 << " s, three hops " << held[Far].count() / 1000.0 << " s; at most "
+    std::cout << "download of " << size << " B to three residents near the root: " << held[Near].count() / 1000.0
+              << " s, " << held[Spare].count() / 1000.0 << " s, " << held[Far].count() / 1000.0 << " s; at most "
               << busiest << " frames in one second from one resident\n";
 }
 
@@ -406,9 +457,9 @@ int main(int argc, char** argv) {
     const auto partial = read_package(argv[1], "partial");
     const Games games{.partial = partial, .name = tet::decode_package_index(partial).name};
 
-    blank_residents_fetch_everything(games, 0);
-    blank_residents_fetch_everything(games, 0.3);
-    neighbours_serve_without_the_root(games);
+    blank_residents_fetch_near_the_root(games, 0);
+    blank_residents_fetch_near_the_root(games, 0.3);
+    erased_resident_waits_for_the_root(games);
     restarts_during_a_transfer(games);
     late_join(games);
     cache_pressure_drops_unused_games(games);

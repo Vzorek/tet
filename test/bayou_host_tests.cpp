@@ -158,13 +158,13 @@ class Lost final : public bayou::Host::Own {
     std::array<std::uint8_t, bayou::SessionGame::max_record_bytes> m_values{};
 };
 
-/// The guest classes host A would load, outside any run.
+/// The guest classes host A would load, outside any session.
 std::unique_ptr<bayou::Host> host_a(const std::vector<std::uint8_t>& bytes, const tet::PackageIndex& index,
-                                    std::uint32_t run_tag, const tet::Setup* setup = nullptr) {
+                                    std::uint32_t session_tag, const tet::Setup* setup = nullptr) {
     const auto code = [&bytes](tet::PackageIndex::Range range) {
         return std::string(reinterpret_cast<const char*>(bytes.data()) + range.offset, range.size);
     };
-    return std::make_unique<bayou::Host>(index, code, box_class, "reader", run_tag, a_mac,
+    return std::make_unique<bayou::Host>(index, code, box_class, "reader", session_tag, a_mac,
                                          std::make_shared<bayou::JsEngine>(bayou::SessionGame::arena_bytes), setup);
 }
 
@@ -178,8 +178,8 @@ class Field {
     Flash _root_flash, _a_flash, _b_flash;
     std::unique_ptr<tet::test::Node> _root, _a, _b;
     std::uint64_t _now = 0;
-    std::uint64_t _setup = 0;
-    std::uint64_t _nonce = 7; ///< Every session differs, so that each gets a run of its own.
+    std::uint16_t _setup = 0;
+    std::uint64_t _nonce = 7; ///< Every session differs, so that each gets a session of its own.
     bool _b_deaf = false;     ///< Host B hears nothing from the root.
 
     Field(const std::string& packages, const std::string& game, tet::RootType root_type,
@@ -204,8 +204,9 @@ class Field {
         });
         boot(_a, _a_flash, a_mac);
         boot(_b, _b_flash, b_mac);
-        const tet::Setup setup{.name = "trucks", .revision = 1, .game = _index.name};
-        _setup = _root->library().put(tet::encode(setup));
+        const tet::Setup setup{.number = 1, .name = "trucks", .game = _index.name};
+        _root->library().put(tet::encode(setup));
+        _setup = setup.number;
         _root->library().put(_bytes);
 
         for (auto* host : {_a.get(), _b.get()}) {
@@ -234,9 +235,6 @@ class Field {
         const auto session = _root->create_session(_setup, _now);
         require(session != 0);
 
-        for (auto* host : {_a.get(), _b.get()})
-            host->library().put(_root->library().read(session));
-
         run(_now + 3000);
         require(_root->problem().empty() && _a->problem().empty() && _b->problem().empty());
         require(_a->status() == tet::test::Node::Status::Loaded && _b->status() == tet::test::Node::Status::Loaded);
@@ -261,9 +259,9 @@ class Field {
         require(_a->status() == tet::test::Node::Status::Loaded);
     }
 
-    std::uint32_t run_tag() const {
+    std::uint32_t session_tag() const {
         const auto& control = _root->device().state();
-        return bayou::CardStore::run_tag(control.session, control.run);
+        return bayou::CardStore::session_tag(control.root, control.session);
     }
 
     bayou::Host::Visit visit(tet::test::Node& host, bayou::CardSession& card, const std::string& input) {
@@ -328,8 +326,8 @@ void setup_card_rows(const std::string& packages) {
     using Code = tet::SetupProblem::Code;
     const auto index = tet::decode_package_index(tet::test::read_package(packages, "trucks"));
     const tet::Setup setup{
+        .number = 1,
         .name = "cards",
-        .revision = 1,
         .game = index.name,
         .rows = {
             {.match = Card::uid_match, .id = 0x1122'3344'5566, .class_name = "truck"},
@@ -397,7 +395,7 @@ void card_store_checks_cards(const std::string& packages) {
     FakeCard card(7);
     require(bayou::CardStore(card, layout, 2, 9).provision(state, header) == Commit::Committed);
     std::optional<bayou::CardImage::Header> read;
-    require(bayou::CardStore::read_header(card, read) && read && read->run == 9 && read->card == card.id());
+    require(bayou::CardStore::read_header(card, read) && read && read->session == 9 && read->card == card.id());
     require(bayou::CardStore(card, layout, 1, 9).load(header, image) == Status::WrongLayout);
 
     // A copy of the pages on a card with another UID.
@@ -478,7 +476,7 @@ void host_dies_before_its_record(Field& field) {
     FakeCard card(200);
     require(field.visit(field.a(), card, "load").journaled);
 
-    auto dying = host_a(field._bytes, field._index, field.run_tag());
+    auto dying = host_a(field._bytes, field._index, field.session_tag());
     Lost lost;
     const auto visit = dying->visit(card, "visit", {.now = field._now, .game = 0}, true, lost, {});
     require(visit.outcome == Outcome::Committed && visit.number == 2 && !visit.journaled);
@@ -516,18 +514,18 @@ void provisioning_torn_at_every_write(Field& field) {
     }
 }
 
-/// A card of another session's run of one number, as another root's would be, is provisioned anew under this run's tag.
+/// A card of another session's run of one number, as another root's would be, is provisioned anew under this session's tag.
 void card_of_another_session(Field& field) {
     const auto& control = field.root().device().state();
     FakeCard card(800);
     bayou::CardImage::Header header;
-    const auto tag = bayou::CardStore::run_tag(control.session + 1, control.run);
+    const auto tag = bayou::CardStore::session_tag(control.root, control.session + 1);
     bayou::CardStore other(card, *field._index.classes[truck_class].guest, truck_class + 1, tag);
     require(other.provision({.state = {9}}, header) == Commit::Committed);
     require(field.visit(field.a(), card, "load").slot.state[Truck::cargo] == 2);
 
     std::optional<bayou::CardImage::Header> read;
-    require(bayou::CardStore::read_header(card, read) && read->run == field.run_tag());
+    require(bayou::CardStore::read_header(card, read) && read->session == field.session_tag());
 }
 
 /**
@@ -540,8 +538,8 @@ void card_leaves_during_every_write(Field& field) {
     std::uint16_t serial = 100;
     std::vector<std::uint64_t> cards;
     const auto docked = box(field.a(), Box::docked);
-    // A host outside the run provisions and reads cards, running nothing.
-    const auto reader = host_a(field._bytes, field._index, field.run_tag());
+    // A host outside the session provisions and reads cards, running nothing.
+    const auto reader = host_a(field._bytes, field._index, field.session_tag());
     Lost lost;
     const auto read = [&](FakeCard& card) {
         return reader->visit(card, "", {.now = field._now}, false, lost, field.root().device().state().timeline);
@@ -574,18 +572,18 @@ void card_leaves_during_every_write(Field& field) {
 /**
  * A card's class at its first visit: a row naming its UID, else the first row matching its persistent page, else the
  * host's default; the first match decides, and a class this host does not run leaves the card unhosted. A card keeps
- * its class for the run when it is relabelled.
+ * its class for the session when it is relabelled.
  */
 void precedence(Field& field) {
     using Card = tet::Setup::Row;
     FakeCard named(600), red(601), marked(602), plain(603);
-    const tet::Setup setup{.name = "cards",
-                           .revision = 1,
+    const tet::Setup setup{.number = 1,
+                           .name = "cards",
                            .game = field._index.name,
                            .rows = {{.match = Card::uid_match, .id = named.id(), .class_name = "box"},
                                     {.match = Card::colour_match, .colour = 3, .class_name = "truck"},
                                     {.match = Card::marking_match, .marking = 7, .class_name = "box"}}};
-    const auto host = host_a(field._bytes, field._index, field.run_tag(), &setup);
+    const auto host = host_a(field._bytes, field._index, field.session_tag(), &setup);
     Lost own;
     const auto visit = [&](bayou::Host& host, FakeCard& card) {
         return host.visit(card, "load", {.now = field._now, .game = 0}, true, own, {});
@@ -603,19 +601,19 @@ void precedence(Field& field) {
     require(visit(*host, marked).outcome == Outcome::NotHosted);
     require(visit(*host, plain).outcome == Outcome::Committed);
 
-    // Relabelled to match the box row, the truck stays a truck for the run.
+    // Relabelled to match the box row, the truck stays a truck for the session.
     require(bayou::CardStore::write_label(red, {.colour = 1, .marking = 7}) == Status::Ok);
     require(visit(*host, red).outcome == Outcome::Committed && visit(*host, red).slot.events == 3);
 
     // Without the box's default nothing matches an unlabelled card.
     auto index = field._index;
     index.classes[box_class].provisions.reset();
-    const auto bare = host_a(field._bytes, index, field.run_tag());
+    const auto bare = host_a(field._bytes, index, field.session_tag());
     FakeCard unmatched(604);
     require(visit(*bare, unmatched).outcome == Outcome::NotHosted && unmatched._writes == 0);
 }
 
-/// Paused runs no event; an unknown card and a host without guest classes refuse; a new run reprovisions.
+/// Paused runs no event; an unknown card and a host without guest classes refuse; a new session reprovisions.
 void refusals(Field& field) {
     FakeCard card(400);
     require(field.visit(field.a(), card, "load").outcome == Outcome::Committed);
@@ -652,7 +650,7 @@ void refusals(Field& field) {
     field.run(field._now + 2000);
     require(field.visit(field.a(), card, "load").outcome == Outcome::Committed);
 
-    // A new run: the card belongs to the old one and is provisioned again at its first visit.
+    // A new session: the card belongs to the old one and is provisioned again at its first visit.
     field.new_session();
     field.root().start(field._now);
     field.run(field._now + 2000);
@@ -663,7 +661,7 @@ void refusals(Field& field) {
 /**
  * A visit first applies the timeline events the card missed, in order, each at the game time of its place in the
  * timeline: a shift's rest is due 60 s after the last shift, not after the visit. A card up to date applies none, and
- * one provisioned mid-run starts at the run's count. While paused a visit runs nothing.
+ * one provisioned mid-session starts at the session's count. While paused a visit runs nothing.
  */
 void missed_timeline_events(Field& field) {
     FakeCard card(900);
@@ -715,7 +713,7 @@ void missed_timeline_events(Field& field) {
  * The box owns a visit: its `onEnter` reads the truck's cargo before the event, journaled as the box's `E` with what
  * it read, so the root's view of the box and the box's replay after a reboot match its state. The box's `onLeave` runs
  * at the first poll after its reader empties, seeing only the truck's id; before the next visit if the reader never
- * empties; and only once the run resumes if it empties while paused.
+ * empties; and only once the session resumes if it empties while paused.
  */
 void the_host_enters_and_leaves(Field& field) {
     auto& reader = field.a().hardware();
@@ -741,7 +739,7 @@ void the_host_enters_and_leaves(Field& field) {
     require(box(field.a(), Box::undocked) == undocked + 2 && box(field.a(), Box::docked) == docked + 3);
     require(box(field.a(), Box::seen) == 4);
 
-    // It leaves while the run is paused: the box's `onLeave` waits for the resume.
+    // It leaves while the session is paused: the box's `onLeave` waits for the resume.
     field.root().device().pause(field._now);
     field.run(field._now + 2000);
     reader._guest.reset();
@@ -777,7 +775,7 @@ void truck_reads_its_box(Field& field) {
 /**
  * A visit resolves a transaction between the truck and its box whole: the truck's `buy` takes a ware from the box (host
  * to guest, started by the guest's event), and the box's `onEnter` takes up to two from a truck that docks (guest to
- * host, `moveUpTo`): its most of 2 fits down to the 1 ware the truck has; a truck with none refuses. Wares are conserved over a run of visits; the root's views of the boxes and of the card agree with both
+ * host, `moveUpTo`): its most of 2 fits down to the 1 ware the truck has; a truck with none refuses. Wares are conserved over a session of visits; the root's views of the boxes and of the card agree with both
  * endings, and so does a box's replay after a reboot.
  */
 void transactions_within_a_visit(Field& field) {
@@ -813,7 +811,7 @@ void transactions_within_a_visit(Field& field) {
  * in the box (`Ambiguous`).
  */
 void transaction_torn_at_every_write(Field& field) {
-    const auto reader = host_a(field._bytes, field._index, field.run_tag());
+    const auto reader = host_a(field._bytes, field._index, field.session_tag());
     Lost lost;
     const auto read = [&](FakeCard& card) {
         return reader->visit(card, "", {.now = field._now}, false, lost, field.root().device().state().timeline);
@@ -900,7 +898,7 @@ void guest_on_a_host(Field& field) {
     // Started, it is.
     field.root().start(field._now);
     field.run(field._now + 2000);
-    require(field.a().started_run() == field.root().device().state().run);
+    require(field.a().started_session() == field.root().device().state().session);
     require(field.visit(field.a(), card, "load").outcome == Outcome::Committed);
     field.run(field._now + 3000);
     require(guest_at_a(field) == id + " truck 2 11 now");
@@ -913,7 +911,7 @@ void guest_on_a_host(Field& field) {
     field.run(field._now + 3000);
     require(guest_at_a(field) == tet::detail::hex_number(other.id(), 12) + " truck - - now");
 
-    // In a pause a card of this run reads as before.
+    // In a pause a card of this session reads as before.
     field.root().device().pause(field._now);
     field.run(field._now + 2000);
     require(field.visit(field.a(), card, "load").outcome == Outcome::NoEvent);
@@ -937,10 +935,10 @@ void guest_on_a_host(Field& field) {
         require(guest_at_a(field) == "- - - - -");
     }
 
-    // Another run's word, and a stranger's, is none.
+    // Another session's word, and a stranger's, is none.
     for (const auto& [sender, other_run] : {std::pair{a_mac, 1u}, std::pair{a_mac + 100, 0u}}) {
-        const auto run = static_cast<std::uint32_t>(field.root().device().state().run) + other_run;
-        field.root().receive(sender, tet::GuestFrame{.run = run, .card = card.id()}.encode(), field._now);
+        const auto session = static_cast<std::uint32_t>(field.root().device().state().session) + other_run;
+        field.root().receive(sender, tet::GuestFrame{.session = session, .card = card.id()}.encode(), field._now);
         require(guest_at_a(field) == "- - - - -");
     }
 
@@ -1026,7 +1024,7 @@ void rendering_a_visit(Field& field) {
     require(reader._renders == idle + 1);
 }
 
-/// A hard error drops a finished visit's "done": the next run's first render is a change.
+/// A hard error drops a finished visit's "done": the next session's first render is a change.
 void done_ends_with_a_hard_error(Field& field) {
     auto& reader = field.a().hardware();
     FakeCard card(36);
@@ -1047,7 +1045,7 @@ void done_ends_with_a_hard_error(Field& field) {
 }
 
 /**
- * A guest class that does not load in its host's arena fails the run's opening on the host, which stops with a hard
+ * A guest class that does not load in its host's arena fails the session's opening on the host, which stops with a hard
  * error and keeps polling: the failed run left no airtime source or journal pointer to itself behind (it crashed the
  * host's next poll; docs/architecture.md). The truck's logic holds a large array as it loads.
  */
@@ -1065,14 +1063,13 @@ void oversized_guest_class(const std::string& packages) {
                       [] { return a_mac; }, tet::RootType::Full);
     tet::test::wire(root, [&](const auto& packet) { a.receive(root_mac, packet, now); });
     tet::test::wire(a, [&](const auto& packet) { root.receive(a_mac, packet, now); });
-    const tet::Setup setup{.name = "oversized", .revision = 1, .game = spec.name};
-    const auto id = root.library().put(tet::encode(setup));
+    const tet::Setup setup{.number = 1, .name = "oversized", .game = spec.name};
+    root.library().put(tet::encode(setup));
     root.library().put(bytes);
     a.library().put(bytes);
     a.library().put(tet::encode(setup));
-    const auto session = root.create_session(id, now);
+    const auto session = root.create_session(setup.number, now);
     require(session != 0);
-    a.library().put(root.library().read(session));
 
     for (; now < 5000; now += 100) {
         root.poll(now);
@@ -1186,7 +1183,7 @@ void guest_requests_under_a_partial_root(Field& field) {
     require(box.outbox().requests().empty() && delivered() == 2 * 66);
 }
 
-/// The kinds of the records of host A's current run, oldest first.
+/// The kinds of the records of host A's current session, oldest first.
 std::vector<std::uint8_t> kinds(Field& field) {
     std::vector<std::uint8_t> out;
     tet::DeviceJournal(&field._a_flash.journal).records([&](const auto&, std::span<const std::uint8_t> bytes, auto) {
@@ -1350,7 +1347,7 @@ void laden_truck_refuses_a_trade(Field& field) {
  */
 void cut_between_host_records(Field& field) {
     using Records = tet::partial::LocalRecords;
-    const auto reader = host_a(field._bytes, field._index, field.run_tag());
+    const auto reader = host_a(field._bytes, field._index, field.session_tag());
     Lost lost;
     auto cut_short = false;
 
@@ -1400,9 +1397,7 @@ const bayou::SessionGame::State& view(Field& field, std::uint64_t mac, bool root
     if (!root)
         return (mac == a_mac ? field.a() : field.b()).full()->own()->view();
 
-    const auto& members = field.root().device().state().members;
-    const auto found = std::ranges::find_if(members, [&](const auto& member) { return member.id == mac; });
-    return field.root().full()->owner(static_cast<std::uint32_t>(found - members.begin() + 2))->view();
+    return field.root().full()->owner(field.root().device().state().owner(mac))->view();
 }
 
 /// Field `offset` of host `mac`'s state under "liveCorrections", as `view` reads it.
@@ -1461,8 +1456,7 @@ void guests_under_always(Field& field) {
     require(list(field, a_mac, AlwaysBox::leaves, true) == std::vector<std::uint64_t>{0, 1, 2});
     require(list(field, b_mac, AlwaysBox::docks, true) == std::vector<std::uint64_t>{2});
     require(field.root().partial() == nullptr);
-    require(std::ranges::none_of(field.root().device().state().members,
-                                 [&](const auto& member) { return member.id == card.id(); }));
+    require(!field.root().device().state().admission(card.id()));
 
     // A plain tap whose dock A refuses writes nothing; its end renders `guestDone` at the next tick.
     auto& reader = field.a().hardware();
@@ -1597,11 +1591,11 @@ void ticks_by_a_held_truck(Field& field) {
     require(served() == after);
 }
 
-/// What a host holds, its run with its guest classes, measured on the build machine by dropping it.
+/// What a host holds, its session with its guest classes, measured on the build machine by dropping it.
 void host_node_memory(Field& field, const char* game) {
     const auto before = heap::held;
     field._a.reset();
-    std::cout << "a host's node with its run of " << game << " (build machine, " << sizeof(void*) * 8
+    std::cout << "a host's node with its session of " << game << " (build machine, " << sizeof(void*) * 8
               << "-bit): " << before - heap::held << " B, its JS arena " << bayou::SessionGame::arena_bytes << " B\n";
 }
 

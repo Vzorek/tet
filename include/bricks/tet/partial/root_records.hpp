@@ -13,7 +13,7 @@
 
 namespace bricks::tet::partial {
 
-/// A timeline event of the root: its number in the run, type and data at their widths.
+/// A timeline event of the root: its number in the session, type and data at their widths.
 struct TimelineEvent {
     std::uint32_t number = 0;
     std::uint8_t type = 0;
@@ -32,13 +32,13 @@ struct LvarRead {
  * @brief A root's `Q` (a device request it consumed) or `E` (a root event) record in the device journal.
  *
  * Each holds the LVar values its rule read, whether it applied, the timeline event count after it and the timeline
- * event it emitted, if any, so the timeline event list is part of the journal. A timeline event the run's timeline
+ * event it emitted, if any, so the timeline event list is part of the journal. A timeline event the session's timeline
  * could not take is kept, marked `refused`: it has no number and does not count, and replay refuses it again from the
  * mark. Values are at their widths with no counts, sized by the root class: a request's data by its rule (a
  * transaction report's `Report::bytes`), a root event's by its captures, the emitted timeline event's by its layout;
  * the sequence and the timeline count are u16s (docs/storage.md), an LVar value a u32, and
  * the reads keep their one-byte count. See docs/architecture.md and
- * docs/runs.md.
+ * docs/sessions.md.
  */
 struct RootRecord {
     static constexpr std::uint8_t request_kind = 'Q';

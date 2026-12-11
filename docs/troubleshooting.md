@@ -17,11 +17,11 @@
 
 ## A device shows an error
 
-The game on that device has stopped. The others go on. A new run brings it back; a restart alone helps where the reason is gone.
+The game on that device has stopped. The others go on. A new session brings it back; a restart alone helps where the reason is gone.
 
 - **`StorageFull`**: its memory for the game's record is full. Ask the designer for a game with fewer events.
 - **`Journal`**: that record is damaged.
-- **`Clock`**: the run lasts too long.
+- **`Clock`**: the session lasts too long.
 - **`Requests`**: it asked the root too often.
 - **`Setup`**: its class or values do not fit: give it another class, or correct the setup.
 - **`Package`**: the game does not load here. Install it again, or update the device.
@@ -29,7 +29,7 @@ The game on that device has stopped. The others go on. A new run brings it back;
 - **`Logic`**: a mistake in the JavaScript of the game's rules. It stops every device that comes to it.
 - **`Internal`**: anything else, such as a mistake in a screen.
 
-If it shows on the root, the others play on, but without what needs the root. Make a new run.
+If it shows on the root, the others play on, but without what needs the root. Make a new session.
 
 ## A warning
 
@@ -37,7 +37,7 @@ The game goes on. The bell of the admin page shows:
 
 - *A check objects*: something that must always be true is not. The designer knows what it means.
 - *The timeline is full*: the root can send no more messages to all. The rest of the game works.
-- *Lost track of a device*: until a new run, the root does not know its state. The device itself plays on.
+- *Lost track of a device*: until a new session, the root does not know its state. The device itself plays on.
 
 ## A device does not start
 

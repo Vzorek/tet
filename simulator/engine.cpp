@@ -252,7 +252,7 @@ struct Engine::Impl {
     std::vector<schwi::TypedDeviceHandle<State>> devices;
     std::vector<std::uint64_t> macs;
     tet::test::RootConsole console{[this](auto run) { act(0, std::move(run)); }};
-    std::uint64_t setup = 0;
+    std::uint16_t setup = 1;
     std::uint64_t now = 0;
     std::uint64_t next_poll = 0;
     std::unique_ptr<Resident> added; ///< The device being added, for the type's factory.
@@ -353,7 +353,7 @@ struct Engine::Impl {
     }
 
     void create_session() {
-        Setup plan{.name = "Browser simulation", .revision = 1, .game = index.name};
+        Setup plan{.number = setup, .name = "Browser simulation", .game = index.name};
 
         for (const auto& [name, number] : scenario.values)
             plan.info.push_back(value(name, number));
@@ -381,7 +381,7 @@ struct Engine::Impl {
                 plan.rows.push_back(std::move(entry));
         }
 
-        setup = node(0).library().put(encode(plan));
+        node(0).library().put(encode(plan));
         act(0, [&](Node& root, std::uint64_t local) { root.create_session(setup, local); });
         tick();
     }
@@ -589,7 +589,7 @@ std::string Engine::read_frame() const {
                 class_index = std::to_string(partial->class_index());
             }
         } else {
-            // A history's owner is the device's position among the register's members, plus two; the root is 1.
+            // A history's owner is the place of the device's admission on the root, plus two; the root is 1.
             auto* control = engine.resident(0).node();
             const auto owner = i == 0      ? 1u
                                : control ? tet::test::owner_of(control->device().state(), resident.config.mac)

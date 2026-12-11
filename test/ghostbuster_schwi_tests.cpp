@@ -107,8 +107,8 @@ struct Field {
                                      .delivery_delay = 2ms}}};
     std::vector<schwi::TypedDeviceHandle<State>> nodes;
     std::chrono::milliseconds now{0};
-    std::uint64_t setup = 0;
-    std::uint64_t incomplete = 0; ///< A setup that does not say how many there are.
+    std::uint16_t setup = 1;
+    std::uint16_t incomplete = 2; ///< A setup that does not say how many there are.
 
     Field() {
         const auto type = sim.add_device_class(
@@ -146,8 +146,8 @@ struct Field {
             return out;
         };
         const tet::Setup plan{
+            .number = 1,
             .name = "ghostbuster",
-            .revision = 1,
             .game = index.name,
             .info = values({{"artefacts", 2}, {"portals", 2}}),
             .rows = {{.match = tet::Setup::Row::mac_match,
@@ -163,14 +163,17 @@ struct Field {
                       .id = mac(LatePortal),
                       .values = values({{"energy", 1000}})}}};
 
-        for (std::size_t i = 0; i < Count; ++i)
+        // Every device was prepared near the root: it has the game and the setup.
+        for (std::size_t i = 0; i < Count; ++i) {
             node(i).library().put(package);
+            node(i).library().put(tet::encode(plan));
+        }
 
-        setup = node(Root).library().put(tet::encode(plan));
         auto lacking = plan;
+        lacking.number = incomplete;
         lacking.name = "lacking";
         lacking.info.clear();
-        incomplete = node(Root).library().put(tet::encode(lacking));
+        node(Root).library().put(tet::encode(lacking));
     }
 
     static void bind(schwi::Context& ctx, Resident& resident) {
@@ -241,9 +244,9 @@ struct Field {
         return true;
     }
 
-    const tet::test::Node::PartialRun& run(std::size_t i) {
+    const tet::test::Node::PartialSession& run(std::size_t i) {
         const auto* out = node(i).partial();
-        require(out != nullptr, "the default mode plays as a partial run");
+        require(out != nullptr, "the default mode plays as a partial session");
         return *out;
     }
 
@@ -452,7 +455,7 @@ void play() {
     require(field.run(Portal).records().made() == silent, "the portal records nothing");
     require(longest >= 170'000 && longest < 250'000, "but gives a sign of life every three to four minutes");
 
-    // Any frame counts, also one that is no business of the run's.
+    // Any frame counts, also one that is no business of the session's.
     for (const auto tag : {tet::LinkFrame::tag, tet::JoinFrame::tag}) {
         field.pass(30'000ms);
         field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {

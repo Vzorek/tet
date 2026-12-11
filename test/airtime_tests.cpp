@@ -142,7 +142,7 @@ void priority_and_routing() {
     require(resident.flooded == std::vector<bool>{true, false, false, false},
             "each frame goes the way its source says");
     require(resident.ttls == std::vector<std::uint8_t>{bricks::tet::fixed_flood_ttl},
-            "without a partial-root run adapting it, Flood gets the fixed TTL");
+            "without a partial-root session adapting it, Flood gets the fixed TTL");
 }
 
 /// The Flood TTL starts at 10 once adapting, rises by 2 after 3 misses since it last changed up to 16, drops by 1
@@ -150,7 +150,7 @@ void priority_and_routing() {
 void flood_ttl_adapts() {
     using bricks::tet::FloodTtl;
     FloodTtl flood;
-    require(flood.ttl() == bricks::tet::fixed_flood_ttl, "fixed until a partial-root run adapts it");
+    require(flood.ttl() == bricks::tet::fixed_flood_ttl, "fixed until a partial-root session adapts it");
     flood.missed(0);
     flood.missed(0);
     flood.missed(0);

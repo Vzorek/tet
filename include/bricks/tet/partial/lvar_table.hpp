@@ -26,7 +26,7 @@ namespace bricks::tet::partial {
  * The table has no fixed capacity: it holds the entries actually heard, in a `std::deque`, whose
  * fixed-size blocks never move, so a new entry never copies the others. A fixed array of hash buckets chains entries
  * by (owner, slot), and each slot keeps its running sum, so neither a join nor a read scans the table. A failed
- * allocation throws `std::bad_alloc`, which stops the run with `Error::Memory`. See
+ * allocation throws `std::bad_alloc`, which stops the session with `Error::Memory`. See
  * docs/radio.md.
  */
 class LvarTable {
@@ -187,7 +187,7 @@ class LvarTable {
         --m_news;
     }
 
-    /// Forgets every entry, for a new run.
+    /// Forgets every entry, for a new session.
     void clear() {
         m_entries.clear();
         m_heads.fill(0);

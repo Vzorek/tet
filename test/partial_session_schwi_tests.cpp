@@ -1,7 +1,7 @@
 // Games with a partial root through Node over the Schwi radio (docs/architecture.md, step 7): the golden
 // package's referee on the root and three player devices. Neighborhood reads and LVars on the state carrier, a claim to
 // the root and its one timeline event, organizer events while paused, restarts, and a full journal as a hard error.
-// Built twice: on Chronicler, and as partial_run_journal_tests on a ForwardingJournal (TET_FORWARDING_JOURNAL), a
+// Built twice: on Chronicler, and as partial_session_journal_tests on a ForwardingJournal (TET_FORWARDING_JOURNAL), a
 // second `chronicler::Journal` that offers nothing beyond the concept.
 #include "bricks/tet/node.hpp"
 #include "support/forwarding_journal.hpp"
@@ -123,7 +123,7 @@ struct Field {
                                      .delivery_delay = 2ms}}};
     std::vector<schwi::TypedDeviceHandle<State>> nodes;
     std::chrono::milliseconds now{0};
-    std::uint64_t setup = 0;
+    std::uint16_t setup = 1;
     std::uint64_t session = 0;
 
     /// Red's journal may be small, to fill it.
@@ -155,15 +155,15 @@ struct Field {
             return tet::Setup::Row{
                 .match = tet::Setup::Row::mac_match, .id = mac(i), .values = {{.key = key->key, .value = team}}};
         };
-        const tet::Setup plan{.name = "flags",
-                              .revision = 1,
+        const tet::Setup plan{.number = 1,
+                              .name = "flags",
                               .game = index.name,
                               .rows = {player(Red, 0), player(Rose, 0), player(Blue, 1)}};
 
         for (std::size_t i = 0; i < Count; ++i)
             node(i).library().put(package);
 
-        setup = node(Root).library().put(tet::encode(plan));
+        node(Root).library().put(tet::encode(plan));
     }
 
     static void bind(schwi::Context& ctx, Resident& resident) {
@@ -228,9 +228,9 @@ struct Field {
     }
 
     std::uint32_t timeline_events(std::size_t i) {
-        const auto* run = node(i).partial();
-        require(run != nullptr, "a partial-root run is loaded");
-        return i == Root ? run->root()->timeline_events() : run->local()->timeline_events();
+        const auto* session = node(i).partial();
+        require(session != nullptr, "a partial-root session is loaded");
+        return i == Root ? session->root()->timeline_events() : session->local()->timeline_events();
     }
 
     /// The organizer pauses and resumes until a timeline event of one small argument no longer fits beside the
@@ -283,7 +283,7 @@ void claim_round_trip() {
 
     for (std::size_t i = 0; i < Count; ++i)
         require(field.node(i).status() == Status::Loaded && field.node(i).partial(),
-                "every device plays a partial-root run");
+                "every device plays a partial-root session");
 
     require(field.shown(Red) == "finished 0" && field.shown(Root) == "open 1", "each renders its own state");
     require(field.press<Pick>(Red) == 0, "no input before the start");
@@ -331,7 +331,7 @@ void claim_round_trip() {
               << field.resident(Root).sent[0xc2] << " acks, " << field.resident(Root).sent['R'] << " register frames\n";
 }
 
-/// A restarted resident and root come back from their journals, in the same run.
+/// A restarted resident and root come back from their journals, in the same session.
 void restarts() {
     Field field;
     field.create();
@@ -343,7 +343,7 @@ void restarts() {
     field.restart(Red);
     field.restart(Root);
     field.pass(5000ms);
-    // A restarted root pauses the run; its organizer starts it again.
+    // A restarted root pauses the session; its organizer starts it again.
     field.start();
     field.pass(5000ms);
 
@@ -438,7 +438,7 @@ void crash_before_push() {
     std::cout << "crash before push: the restarted root pushed the replayed timeline event\n";
 }
 
-/// A full journal is a hard error: the device stops, each render tick indicates it, and a new run clears it.
+/// A full journal is a hard error: the device stops, each render tick indicates it, and a new session clears it.
 void full_journal() {
     Field field(8);
     field.create();
@@ -451,15 +451,15 @@ void full_journal() {
     require(presses > 10, "red played until its journal was full");
     require(field.node(Red).error() == tet::Error::StorageFull && field.node(Red).status() == Status::Failed,
             "a full journal stops the game on the device");
-    require(!field.node(Red).problem().empty() && field.node(Red).partial() == nullptr, "with a reason, run unloaded");
+    require(!field.node(Red).problem().empty() && field.node(Red).partial() == nullptr, "with a reason, session unloaded");
     require(!field.shown(Red) && field.node(Red).hardware()._error == tet::Error::StorageFull,
             "each render tick indicates the error instead of rendering");
     require(field.press<Pick>(Rose) == 1, "the others play on");
 
-    // A new run clears it.
+    // A new session clears it.
     field.create();
     require(field.node(Red).error() == std::nullopt && field.node(Red).status() == Status::Loaded,
-            "a new run clears the error");
+            "a new session clears the error");
     field.start();
     require(field.press<Pick>(Red) == 1, "red plays again");
     require(field.shown(Red) == "finished 0" && !field.node(Red).hardware()._error, "and renders again");
@@ -469,7 +469,7 @@ void full_journal() {
 } // namespace
 
 int main(int argc, char** argv) {
-    require(argc == 2, "usage: partial_run_schwi_tests <package-partial-golden.hex>");
+    require(argc == 2, "usage: partial_session_schwi_tests <package-partial-golden.hex>");
     package = read_hex(argv[1]);
     claim_round_trip();
     full_timeline();

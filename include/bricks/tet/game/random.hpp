@@ -15,7 +15,7 @@ constexpr std::uint32_t mix_random_word(std::uint32_t value) {
     return value ^ (value >> 16);
 }
 
-/// An identity's high bits are mixed in only when set, so a run-local number keys a draw as it did as a word.
+/// An identity's high bits are mixed in only when set, so a session-local number keys a draw as it did as a word.
 constexpr std::uint32_t mix_identity(std::uint32_t key, DeviceId identity) {
     key = mix_random_word(key ^ static_cast<std::uint32_t>(identity));
     return identity >> 32 ? mix_random_word(key ^ static_cast<std::uint32_t>(identity >> 32)) : key;

@@ -54,9 +54,9 @@ std::vector<std::uint8_t> beacon(std::uint8_t revision) {
     return out;
 }
 
-Setup lineup(std::uint32_t revision) {
-    return {.name = "evening",
-            .revision = revision,
+Setup lineup(std::uint16_t number) {
+    return {.number = number,
+            .name = "evening",
             .game = "beacon",
             .rows = {{.match = Setup::Row::mac_match, .id = 1},
                      {.match = Setup::Row::mac_match, .id = 2, .values = {{.key = 0x80000001u, .value = 1}}}}};
@@ -91,15 +91,14 @@ void hashes() {
 void objects() {
     auto setup = lineup(3);
     setup.rows[0].values = {{.key = 7, .value = 42}};
-    const Session session{.nonce = 1,
-                          .game = 2,
-                          .setup = 3,
-                          .root = 4,
-                          .root_type = RootType::Full,
-                          .environment = {{.code = 131074, .value = 9}}};
-    require(decode_setup(encode(setup)) == setup && decode_session(encode(session)) == session, "round trip");
+    Notes notes{.setup = 3};
+    notes.at(5).link = "player";
+    notes.at(2).place = Notes::Place{.map = "yard", .x = 10, .y = 20};
+    notes.at(2).nickname = "Gate";
+    require(decode_setup(encode(setup)) == setup && decode_notes(encode(notes)) == notes, "round trip");
+    require(notes.devices.front().id == 2, "devices by ascending MAC");
 
-    for (const auto& bytes : {encode(setup), encode(session)}) {
+    for (const auto& bytes : {encode(setup), encode(notes)}) {
         for (std::size_t size = 0; size < bytes.size(); ++size)
             require(throws([&] { validate_object(std::span(bytes).first(size)); }), "every truncation is rejected");
 
@@ -108,25 +107,20 @@ void objects() {
         require(throws([&] { validate_object(longer); }), "trailing bytes are rejected");
     }
 
-    auto plain = session;
-    plain.environment.clear();
-    auto invalid_session = encode(plain);
-    invalid_session[invalid_session.size() - 2] = 2;
-    require(throws([&] { decode_session(invalid_session); }), "invalid root role rejected");
+    require(stored_id(encode(setup)) == setup_id(3) && stored_id(encode(notes)) == notes_id(3),
+            "a setup and its notes are named by the setup's number");
+    require(throws([&] { encode(lineup(0)); }), "a setup's number is from 1");
 
     auto invalid_values = setup;
     invalid_values.rows[0].values.push_back({.key = 7, .value = 9});
     require(throws([&] { decode_setup(encode(invalid_values)); }), "duplicate setup key rejected");
-
-    auto repeated = session;
-    repeated.environment.push_back({.code = 131074, .value = 1});
-    require(throws([&] { decode_session(encode(repeated)); }), "an environment code is resolved once");
 }
 
 void stores_and_reads() {
     Flash flash;
     auto library = flash.open();
     const auto setup = library->put(encode(lineup(1)));
+    require(setup == setup_id(1), "a setup is stored under its number");
     const auto small = library->put(beacon_package::package);
     const auto large = library->put(radio_line_package::package);
     require(library->put(beacon_package::package) == small && library->items().size() == 3, "stored once");
@@ -154,22 +148,26 @@ void stores_and_reads() {
 void newest_versions() {
     Flash flash;
     auto library = flash.open();
-    require(!library->newest_game("beacon") && !library->newest_setup("evening", "beacon"), "nothing stored");
+    require(!library->newest_game("beacon"), "nothing stored");
     library->put(beacon(3));
     library->put(beacon(9));
     library->put(beacon(5));
-    library->put(encode(lineup(2)));
-    library->put(encode(lineup(1)));
     require(library->newest_game("beacon") == object_id(beacon(9)), "highest game revision");
-    require(library->newest_setup("evening", "beacon") == object_id(encode(lineup(2))), "highest setup revision");
+
+    // A setup under a number used already replaces the one stored there.
+    auto setup = lineup(2);
+    library->put(encode(setup));
+    setup.name = "late";
+    library->put(encode(setup));
+    require(decode_setup(library->read(setup_id(2))).name == "late" && library->items().size() == 4,
+            "the newest setup of a number replaces the one before");
 }
 
 void games_are_a_cache() {
     Flash flash(6);
     auto library = flash.open();
     const auto setup = library->put(encode(lineup(1)));
-    const auto session = library->put(encode(Session{.nonce = 1, .game = 2, .setup = 3, .root = 4}));
-    library->touch(session);
+    const auto notes = library->put(encode(Notes{.setup = 1}));
     const auto pinned = library->put(beacon(200));
     library->pin({pinned});
     const auto favourite = library->put(beacon(201));
@@ -184,7 +182,7 @@ void games_are_a_cache() {
             library->pin({pinned});
         }
 
-        require(library->contains(setup) && library->contains(session), "setups and sessions that were started stay");
+        require(library->contains(setup) && library->contains(notes), "setups and notes stay");
         require(library->contains(pinned), "the current game stays");
         require(library->contains(favourite), "a recently used game stays");
     }
@@ -232,7 +230,7 @@ void a_full_library_refuses() {
         const auto before = library->items().size();
 
         try {
-            pinned.insert(library->put(encode(Session{.nonce = i, .game = 2, .setup = 3, .root = 4})));
+            pinned.insert(library->put(encode(lineup(static_cast<std::uint16_t>(i + 1)))));
             library->pin(pinned);
         } catch (const std::runtime_error&) {
             full = true;
@@ -247,8 +245,8 @@ void a_full_library_refuses() {
     require(library->items().size() == count && std::ranges::equal(library->read(game), beacon(1)), "still intact");
 
     // Use records must not break a full library.
-    const auto other = object_id(encode(Session{.nonce = 0, .game = 2, .setup = 3, .root = 4}));
-    require(library->contains(other), "the first session is stored");
+    const auto other = setup_id(1);
+    require(library->contains(other), "the first setup is stored");
 
     for (int i = 0; i < 3000; ++i) {
         library->touch(game);
@@ -311,7 +309,7 @@ void power_loss_at_any_write() {
         }
 
         for (const auto id : found)
-            require(object_id(victim->read(id)) == id, "no object is ever damaged");
+            require(stored_id(victim->read(id)) == id, "no object is ever damaged");
 
         require(decode_setup(victim->read(setup)) == lineup(1), "the setup survives");
         require(failed || victim->contains(object_id(wanted)), "a stored game survives a restart");

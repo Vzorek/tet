@@ -46,7 +46,7 @@ namespace bricks::tet::partial {
  * firings, with the same recorded values and no outward effect, are applied in RAM and journaled as one `C` record
  * (`TickRun`) when the run closes: before any other record, at a pause, or once nothing can extend it, at the ticks'
  * merge bound or when its next period's firings differ or there are none. An event that starts a transaction reserves its legs in RAM as its `E` record
- * applies; offers and answers (`exchange`, `offer`, `answer`) and give-ups (`expire`) go on while the run is paused,
+ * applies; offers and answers (`exchange`, `offer`, `answer`) and give-ups (`expire`) go on while the session is paused,
  * each step journaled before the frame that depends on it: a part's ending, an `R` record of type 0, which is also its
  * report to the root. A responder applies nothing until its ending: its accept is RAM, and the
  * ending applies the initiator's legs, its rule's action and its own legs at once. Open transactions live in RAM only,
@@ -112,16 +112,16 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     }
 
     /**
-     * Starts this device's play in `run` as the device with 6-byte id `owner`, from the journal's current run (whose
+     * Starts this device's play in `session` as the device with 6-byte id `owner`, from the journal's current session (whose
      * `S` is durable): replays its records, or starts from the class's initial state. Opens the carrier and the outbox,
-     * which then holds the run's unsynced requests. It may run again, as `RootPlay::open` does: everything is rebuilt
-     * from the journal's current run, the same run (the same play) or a new one after a session switch (a fresh play).
+     * which then holds the session's unsynced requests. It may run again, as `RootPlay::open` does: everything is rebuilt
+     * from the journal's current session, the same session (the same play) or a new one after a session switch (a fresh play).
      */
-    void open(std::uint32_t run, DeviceId owner, const bayou::SetupContext& setup = {},
+    void open(std::uint32_t session, DeviceId owner, const bayou::SetupContext& setup = {},
               std::span<const bayou::SetupEntry> external = {}) {
-        m_run = run;
+        m_session = session;
         m_owner = owner;
-        m_carrier.open(run, owner);
+        m_carrier.open(session, owner);
         m_state = m_game.initial(setup, external);
         m_sequence = 1;
         m_timeline_events = 0;
@@ -406,10 +406,10 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     /**
      * The ticks whose period has come by `time.game`, each made at its period's exact game time, in order of those
      * times and then of code. A tick that missed several periods (the device was busy) fires once, at the latest; the
-     * first period after a boot or a new run is the first after the game time then, so periods that passed while the
+     * first period after a boot or a new session is the first after the game time then, so periods that passed while the
      * device was off are not made up. A firing whose guard is false, or whose poll fails, is not journaled and waits
      * for the next period. The firings of one period merge into the open run, or open one, when they may
-     * (`merge`); otherwise each is its own event. Call it only while the run is active. Returns the firings applied.
+     * (`merge`); otherwise each is its own event. Call it only while the session is active. Returns the firings applied.
      */
     std::size_t tick(bayou::DeviceTime time) {
         const auto due = m_interactions.due(time.game);
@@ -469,8 +469,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
      * call: a neighbor is in a binding while it is present, at most the binding's range away and its advertised values
      * pass the binding's `where`. Each change is its event, made for that neighbor, in the order found; an event whose
      * guard is false, or that finds the journal full, is not tried again for the same change. Call it only while the
-     * run is active: a change during a pause is found at the first call after it, so a neighbor still there is entered
-     * then and nothing fires late. `resumed` says the run was paused since the last call: a neighbor in a binding that
+     * session is active: a change during a pause is found at the first call after it, so a neighbor still there is entered
+     * then and nothing fires late. `resumed` says the session was paused since the last call: a neighbor in a binding that
      * left and came back meanwhile is then the same visit, not a leave and an enter.
      */
     void meet(bayou::DeviceTime time, bool resumed = false) {
@@ -484,8 +484,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     }
 
     /**
-     * Applies the root's pause correction `correction`; `PartialRun` passes one only while the
-     * run is paused at the pause it names. One newer than the last applied is journaled as an `X` record, which goes to
+     * Applies the root's pause correction `correction`; `PartialSession` passes one only while the
+     * session is paused at the pause it names. One newer than the last applied is journaled as an `X` record, which goes to
      * the root like any record and is its delivery, and sets the values it names
      * (docs/full-root.md). Ignored: applied already, or another device's.
      */
@@ -546,7 +546,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         return m_timeline_events;
     }
 
-    /// Whether the journal refused a record: the device takes no input until a new run; for `Node::problem()`.
+    /// Whether the journal refused a record: the device takes no input until a new session; for `Node::problem()`.
     bool full() const {
         return m_full;
     }
@@ -566,7 +566,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         return m_interactions;
     }
 
-    /// The run paused or resumed: the open run closes.
+    /// The session paused or resumed: the open run closes.
     void control() {
         close();
     }
@@ -733,7 +733,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
      */
     std::optional<std::size_t> exchange(std::uint64_t now, std::span<std::uint8_t> output) {
         const auto limit = std::min(output.size(), frame_bytes);
-        AnswerFrame answers{.run = m_run, .sender = m_owner};
+        AnswerFrame answers{.session = m_session, .sender = m_owner};
         std::size_t owed = 0;
 
         for (const auto& answer : m_book.owed()) {
@@ -762,8 +762,9 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         }
 
         for (auto& escrow : m_book.escrows()) {
-            OfferFrame offer{.run = m_run,
+            OfferFrame offer{.session = m_session,
                              .sender = m_owner,
+                             .class_index = m_carrier.class_index(),
                              .type = escrow.type,
                              .responder = escrow.counterpart,
                              .sequence = escrow.sequence,
@@ -868,7 +869,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
     /// What boot learns besides the state: requests made, and the requests the outbox holds again.
     struct Boot {
-        std::optional<std::size_t> first_unsynced;        ///< Index of the run's oldest unacknowledged `R`.
+        std::optional<std::size_t> first_unsynced;        ///< Index of the session's oldest unacknowledged `R`.
         std::uint32_t made = 0;                           ///< Requests made, as replay counts them.
         std::vector<typename Outbox::Request> unsynced{}; ///< `R` records from `first_unsynced` on.
         std::vector<typename Outbox::Request> pending{};  ///< Requests replay made whose `R` record is not seen yet.
@@ -879,7 +880,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     DeviceJournal& m_journal;
     StateCarrier& m_carrier;
     Outbox& m_outbox;
-    std::uint32_t m_run = 0;
+    std::uint32_t m_session = 0;
     DeviceId m_owner = 0;
     State m_state{};
     std::uint32_t m_sequence = 1;
@@ -1122,7 +1123,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     bayou::ExecutionContext context(std::uint32_t ahead = 0, DeviceId counterpart = 0) {
         m_reserve = reserved();
         return {.id = {.origin = static_cast<bayou::Origin>(m_owner), .sequence = m_sequence + ahead},
-                .epoch = m_run,
+                .epoch = m_session,
                 .origin_identity = m_owner,
                 .owner_identity = m_owner,
                 .outgoing = std::span(m_reserve.out).first(m_game.field_count()),
@@ -1141,7 +1142,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             return true;
 
         if (m_outbox.made() + requests > max_request_sequence)
-            throw HardError(Error::Requests, "the run's 65,535 requests are made");
+            throw HardError(Error::Requests, "the session's 65,535 requests are made");
 
         return m_outbox.requests().size() + requests <= Outbox::capacity;
     }
@@ -1665,7 +1666,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
      * the open run when they are the run's next period, with its firings and recorded values and within its merge bound
      * (`TickRun::extends`); otherwise the open run closes and they open a new one. Nothing if a firing that applies has
      * an outward effect: it makes requests, starts a transaction, contributes to an LVar or changes an advertised
-     * value, its ticks' periods differ, or the run would not fit one record. Its firings are then made as events.
+     * value, its ticks' periods differ, or the session would not fit one record. Its firings are then made as events.
      * Returns the firings applied.
      */
     std::optional<std::size_t> merge(std::span<const std::pair<std::uint64_t, std::size_t>> group,
@@ -1761,7 +1762,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         return false;
     }
 
-    /// Whether a run of `firings` fits one `C` record, whatever its count, and so one uplink event, as which a device
+    /// Whether a session of `firings` fits one `C` record, whatever its count, and so one uplink event, as which a device
     /// under a full root sends it to the root.
     bool fits(const std::vector<Firing>& firings) const {
         std::vector<LocalRecords::Firing> view;
@@ -1778,7 +1779,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     /**
      * Journals the open run, if any: one `C` record, or for a run of one period its firings' `E`
      * records. A refusal leaves the device full; the run's firings stay applied in RAM, as nothing more is journaled
-     * until a new run.
+     * until a new session.
      */
     void close() {
         if (!m_merge)
@@ -1911,7 +1912,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         const auto last = std::max(m_written, m_held->heard(m_owner));
 
         if (last == std::numeric_limits<std::uint16_t>::max())
-            throw HardError(Error::Requests, "the run's 65,535 writes to shared values are made");
+            throw HardError(Error::Requests, "the session's 65,535 writes to shared values are made");
 
         return last + 1;
     }
@@ -2066,11 +2067,11 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     }
 
     /**
-     * Rebuilds the device from its run: newest first to the newest `P`, then forward from it, replaying its records
+     * Rebuilds the device from its session: newest first to the newest `P`, then forward from it, replaying its records
      * through the class as `Replay` does, guards included, with no reservations. The outbox
      * gets the `R` records from the oldest unsynced one on (acks are cumulative and marked in order); a request replay
      * makes whose `R` record is missing (power cut right after its event) is journaled again, and so is a write whose
-     * `W` is; every `W` of the run is held again. A boot restores no open
+     * `W` is; every `W` of the session is held again. A boot restores no open
      * transaction, and its reserved units stay in its fields, but for a giving responder's: each
      * `H` after the newest `P` with no ending after it is ended given up, by its mode, at the first `expire`.
      * The responder table is rebuilt from the responders' endings and held marks after the
@@ -2110,7 +2111,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         m_interactions.shared_values = m_held.get();
         const auto after = from ? *from + 1 : 0;
         const auto start = std::min(after, boot.first_unsynced.value_or(after));
-        const Replay replay(m_game, m_run, m_owner, m_staged, m_values);
+        const Replay replay(m_game, m_session, m_owner, m_staged, m_values);
         Replay::Played played{.state = m_state,
                               .sequence = m_sequence,
                               .timeline_events = m_timeline_events,
@@ -2221,7 +2222,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             return;
 
         const auto acked = boot.unsynced.empty() ? boot.made : boot.unsynced.front().sequence - 1;
-        m_outbox.open(m_run, m_owner, boot.made, acked, &m_journal);
+        m_outbox.open(m_session, m_owner, boot.made, acked, &m_journal);
 
         for (const auto& request : boot.unsynced) {
             if (!m_outbox.restore(request))

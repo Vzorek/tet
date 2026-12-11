@@ -102,7 +102,7 @@ struct Field {
                                      .delivery_delay = 2ms}}};
     std::vector<schwi::TypedDeviceHandle<State>> nodes;
     std::chrono::milliseconds now{0};
-    std::uint64_t setup = 0;
+    std::uint16_t setup = 1;
 
     explicit Field(const std::vector<std::uint8_t>& package, const std::string& ben = "player",
                    std::size_t count = 3) {
@@ -126,12 +126,12 @@ struct Field {
         }
 
         const auto index = tet::decode_package_index(package);
-        const tet::Setup plan{.name = "lights-score", .revision = 1, .game = index.name};
+        const tet::Setup plan{.number = 1, .name = "lights-score", .game = index.name};
 
         for (std::size_t i = 0; i < count; ++i)
             node(i).library().put(package);
 
-        setup = node(Root).library().put(tet::encode(plan));
+        node(Root).library().put(tet::encode(plan));
     }
 
     static void bind(schwi::Context& ctx, Resident& resident) {
@@ -201,9 +201,9 @@ struct Field {
         return applied;
     }
 
-    const tet::test::Node::PartialRun& run(std::size_t i) {
+    const tet::test::Node::PartialSession& run(std::size_t i) {
         const auto* out = node(i).partial();
-        require(out != nullptr, "the game with a full root plays as a partial run");
+        require(out != nullptr, "the game with a full root plays as a partial session");
         return *out;
     }
 
@@ -375,10 +375,10 @@ void corrections(const std::vector<std::uint8_t>& package) {
 
     std::string refused;
     require(correct(field, Ann, {write(field, Ecto, 5)}, &refused) == 0 &&
-                refused == "a device is corrected only while the run is paused",
+                refused == "a device is corrected only while the session is paused",
             "a running game is not corrected");
 
-    // Ben is out of reach when the root pauses the run.
+    // Ben is out of reach when the root pauses the session.
     field.away(Ben);
     field.pass(2000ms);
     field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.pause(local); });
@@ -404,7 +404,7 @@ void corrections(const std::vector<std::uint8_t>& package) {
     require(field.run(Root).root()->corrections()._sent >= sent + 2, "sent again every second while undelivered");
     std::vector<std::uint8_t> frame(tet::frame_bytes);
     const tet::partial::CorrectionFrame lost{
-        .run = static_cast<std::uint32_t>(field.node(Root).device().state().run),
+        .session = static_cast<std::uint32_t>(field.node(Root).device().state().session),
         .corrections = {field.run(Root).root()->corrections().entries().back().correction}};
     frame.resize(*lost.write(frame));
     field.act(Ben, [&](tet::test::Node& n, std::uint64_t local) { n.receive(mac(Root), frame, local); });
@@ -432,7 +432,7 @@ void corrections(const std::vector<std::uint8_t>& package) {
 
 /**
  * A full root warns when its journal (256 KiB here) cannot hold its members' records for the game's expected hours; it
- * checks when a run loads, so a restart after the players joined counts them.
+ * checks when a session loads, so a restart after the players joined counts them.
  */
 void expected_hours(const std::vector<std::uint8_t>& package) {
     const auto warning = [](const std::vector<std::uint8_t>& bytes) {
@@ -448,7 +448,7 @@ void expected_hours(const std::vector<std::uint8_t>& package) {
 
     spec.expected_hours = 12;
     require(warning(encode_package(spec)) == "the root's journal holds about 7 h of 2 devices' records, under the "
-                                             "game's expected 12 h; a full journal stops the run",
+                                             "game's expected 12 h; a full journal stops the session",
             "not for 12");
     std::cout << "a full root checks its journal against the game's expected hours\n";
 }
@@ -692,7 +692,7 @@ void carried_copies_keep_the_flood_ttl(const std::vector<std::uint8_t>& package)
     std::vector<std::uint8_t> again(32);
     bayou::detail::PacketWriter writer(again);
     require(writer.byte(tet::UplinkFrame::tag) &&
-                writer.number(static_cast<std::uint32_t>(field.node(Root).device().state().run)) &&
+                writer.number(static_cast<std::uint32_t>(field.node(Root).device().state().session)) &&
                 writer.value(mac(Ann), tet::device_id_bytes) && writer.number(1) && writer.byte(1) &&
                 writer.number(1) && writer.byte('x'),
             "a frame of her first record fits");

@@ -114,7 +114,7 @@ struct Field {
                                      .delivery_delay = 2ms}}};
     std::vector<schwi::TypedDeviceHandle<State>> nodes;
     std::chrono::milliseconds now{0};
-    std::uint64_t setup = 0;
+    std::uint16_t setup = 1;
 
     explicit Field(const std::filesystem::path& directory) {
         const auto type = sim.add_device_class(
@@ -136,12 +136,12 @@ struct Field {
         }
 
         const auto index = tet::decode_package_index(package);
-        const tet::Setup plan{.name = "claims", .revision = 1, .game = index.name};
+        const tet::Setup plan{.number = 1, .name = "claims", .game = index.name};
 
         for (std::size_t i = 0; i < Count; ++i)
             node(i).library().put(package);
 
-        setup = node(Root).library().put(tet::encode(plan));
+        node(Root).library().put(tet::encode(plan));
     }
 
     static void bind(schwi::Context& ctx, Resident& resident) {
@@ -162,9 +162,9 @@ struct Field {
         return tet::test::owner_of(node(Root).device().state(), mac(i));
     }
 
-    const tet::FullRun& run(std::size_t i) {
+    const tet::FullSession& run(std::size_t i) {
         const auto* out = node(i).full();
-        require(out != nullptr, "a full run is loaded");
+        require(out != nullptr, "a full session is loaded");
         return *out;
     }
 
@@ -305,7 +305,7 @@ void claims(const std::filesystem::path& directory) {
     field.create();
 
     for (std::size_t i = 0; i < Count; ++i)
-        require(field.node(i).status() == Status::Loaded && field.node(i).full(), "every device plays a full run");
+        require(field.node(i).status() == Status::Loaded && field.node(i).full(), "every device plays a full session");
 
     require(field.node(Root).owner(field.owner(Root)) == nullptr, "the root class is no history");
     field.start();
@@ -375,7 +375,7 @@ void full_timeline(const std::filesystem::path& directory) {
     field.start();
     std::size_t toggles = 0;
 
-    // The game is not pausable, so run control fills it as many root restarts would: a pause and a start each.
+    // The game is not pausable, so session control fills it as many root restarts would: a pause and a start each.
     for (; field.node(Root).device().fits(1, std::array<std::uint8_t, 1>{0}); ++toggles) {
         field.act(Root, [](tet::test::Node& n, std::uint64_t local) {
             n.device().state().timeline.running() ? n.device().pause(local) : n.device().start(local);

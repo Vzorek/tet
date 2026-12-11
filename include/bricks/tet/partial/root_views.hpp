@@ -45,14 +45,14 @@ class RootViews {
     /**
      * What the archive takes per device and hour of play: `full-charging`'s pack measured 13.6 KB of records an hour
      * with merged ticks (54 KB unmerged), plus each record's `D` header. With the package's expected hours, the size a
-     * root's journal is checked against when a run loads.
+     * root's journal is checked against when a session loads.
      */
     static constexpr std::size_t archive_bytes_per_hour = 14'000;
 
     /// And its `W` records, in a game with shared values: 21 bytes each, one every 30 s.
     static constexpr std::size_t shared_bytes_per_hour = 2'520;
 
-    /// Next: admit it. Duplicate: admitted already. Gap: a record before it is missing. Unlisted: no device of the run
+    /// Next: admit it. Duplicate: admitted already. Gap: a record before it is missing. Unlisted: no device of the session
     /// yet, so it is retried once the device joins.
     enum class Result : std::uint8_t { Next, Duplicate, Gap, Unlisted };
 
@@ -90,7 +90,7 @@ class RootViews {
     /// One device: its view, its published values and the records admitted.
     struct Device {
         DeviceId id = 0;
-        std::uint32_t owner = 0; ///< Its publication key: its place among the members plus two; 0 for a guest.
+        std::uint32_t owner = 0; ///< Its publication key: its admission's place plus two; 0 for a guest.
         std::size_t class_index = 0;
         std::unique_ptr<DeviceView> view{};
         std::unique_ptr<Values> values{}; ///< None for a guest.
@@ -99,24 +99,32 @@ class RootViews {
         std::string broken{};             ///< Why a record of it no longer applied; its later records are not applied.
     };
 
-    /// The views of a run.
-    RootViews(std::uint32_t run, Load load, std::vector<bayou::SetupEntry> external)
-        : m_run(run), m_load(std::move(load)), m_external(std::move(external)) {}
+    /// The views of a session.
+    RootViews(std::uint32_t session, Load load, std::vector<bayou::SetupEntry> external)
+        : m_session(session), m_load(std::move(load)), m_external(std::move(external)) {}
 
     RootViews(const RootViews&) = delete;
     RootViews& operator=(const RootViews&) = delete;
 
-    /// A member of the run that plays a class of its own, with its setup row: its view starts at its initial state.
+    /**
+     * A device the root admitted with a class of its own, with its setup row: its view starts at its initial state. A
+     * device admitted again, with another class, starts over in its place.
+     */
     Device& add(DeviceId id, std::uint32_t owner, std::size_t class_index, std::span<const bayou::SetupEntry> row) {
         auto& game = class_game(class_index);
-        auto& device = *m_devices.emplace_back(
-            std::make_unique<Device>(Device{.id = id, .owner = owner, .class_index = class_index}));
+        auto added = std::make_unique<Device>(Device{.id = id, .owner = owner, .class_index = class_index});
+        auto* known = find(id);
+        auto& device = known ? *(m_devices[m_index.at(id) - 1] = std::move(added))
+                             : *m_devices.emplace_back(std::move(added));
         auto& view = *(device.view = std::make_unique<DeviceView>(
-                           game, m_run, id,
-                           bayou::SetupContext{.mac = id_bytes(id), .run_seed = m_run, .row = row}, m_external));
+                           game, m_session, id,
+                           bayou::SetupContext{.mac = id_bytes(id), .session_seed = m_session, .row = row}, m_external));
         device.values = std::make_unique<Values>(
             game, view.actual(), [&view] { return view.sequence() - 1; }, [&view] { return view.covered(); });
-        m_index.at(id) = m_devices.size();
+
+        if (!known)
+            m_index.at(id) = m_devices.size();
+
         return device;
     }
 
@@ -135,13 +143,13 @@ class RootViews {
 
     /**
      * Applies an archived record, live once it is durable and when boot replays the archive.
-     * @throws std::runtime_error If it names no device of the run.
+     * @throws std::runtime_error If it names no device of the session.
      */
     void admit(const DeviceRecord& record) {
         auto* found = find(record.device);
 
         if (!found)
-            throw std::runtime_error("an archived record of a device not in the run");
+            throw std::runtime_error("an archived record of a device not in the session");
 
         ++found->admitted;
         ++m_admissions;
@@ -196,7 +204,7 @@ class RootViews {
     }
 
   private:
-    std::uint32_t m_run;
+    std::uint32_t m_session;
     Load m_load;
     std::vector<bayou::SetupEntry> m_external;
     std::map<std::size_t, std::unique_ptr<Game>> m_games;
@@ -266,7 +274,7 @@ class RootViews {
         if (!guest) {
             guest = m_devices.emplace_back(std::make_unique<Device>(Device{.id = visit.card, .class_index = visit.class_index}))
                         .get();
-            guest->view = std::make_unique<DeviceView>(game, m_run, visit.card, state);
+            guest->view = std::make_unique<DeviceView>(game, m_session, visit.card, state);
             m_index.at(visit.card) = m_devices.size();
         }
 

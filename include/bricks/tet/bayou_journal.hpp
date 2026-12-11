@@ -22,10 +22,10 @@ namespace bricks::tet {
  * an acknowledgement, or Chronicler's advisory flags.
  *
  * On a `DeviceJournal` (a device's history): one serialized owner, the device
- * journal, in its run's session. Recovery skips the journal's other records;
+ * journal, in its session's session. Recovery skips the journal's other records;
  * the discard rule (a frame older than the newest checkpoint) is the journal's
  * `Records` policy while this journal lives, and writes are refused once the
- * device has started another run. On a Chronicler log of its own (`LocalLog`,
+ * device has started another session. On a Chronicler log of its own (`LocalLog`,
  * until it moves onto the device journal): one serialized owner, one session,
  * and every record must be a frame. Recover before appending. Callbacks run
  * under the Chronicler lock and must not re-enter it. Publish/acknowledge only
@@ -48,7 +48,7 @@ class BayouJournal {
         check(limits);
     }
 
-    /// Frames in the device journal's current run.
+    /// Frames in the device journal's current session.
     BayouJournal(DeviceJournal& journal, Limits limits)
         : m_log(journal.log()), m_device(&journal), m_limits(limits), m_session(journal.log().session_id()) {
         check(limits);
@@ -178,8 +178,8 @@ class BayouJournal {
             throw std::invalid_argument("invalid Bayou journal limits");
     }
 
-    /// Calls `visit(bytes)` for each frame of the run, in `order`, until it returns false. In the device journal the
-    /// run's other records are skipped; a log of its own holds nothing else.
+    /// Calls `visit(bytes)` for each frame of the session, in `order`, until it returns false. In the device journal the
+    /// session's other records are skipped; a log of its own holds nothing else.
     template <class Visit> void each(Visit&& visit, chronicler::Chronicler::IterationOrder order) {
         if (m_device) {
             m_device->records([&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes,
@@ -213,14 +213,14 @@ class BayouJournal {
     static bool discard(const chronicler::Chronicler::IterationEntry& entry, std::span<const std::uint8_t> bytes,
                         void* raw) {
         auto& self = *static_cast<BayouJournal*>(raw);
-        // Never retire another run/session's data as a side effect.
+        // Never retire another session/session's data as a side effect.
         if (entry.session_id != self.m_session)
             return false;
 
         return self.parse(bytes).serial < self.m_checkpoint;
     }
 
-    /// On the device journal: the run this journal was opened in.
+    /// On the device journal: the session this journal was opened in.
     std::uint8_t m_session = 0;
 
     void write(std::span<const std::uint8_t> bytes, bool checkpoint) {
@@ -244,9 +244,9 @@ class BayouJournal {
         std::copy(bytes.begin(), bytes.end(), frame.begin() + header_size);
         const auto reserve = checkpoint ? 0 : m_limits.max_checkpoint_bytes + header_size;
 
-        // A frame of a run that has ended would be the first of the next run's history.
+        // A frame of a session that has ended would be the first of the next session's history.
         if (m_device && m_device->log().session_id() != m_session)
-            throw std::runtime_error("the device journal has moved to another run");
+            throw std::runtime_error("the device journal has moved to another session");
 
         if (!m_device)
             m_session = m_log.session_id();

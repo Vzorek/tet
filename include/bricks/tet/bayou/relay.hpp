@@ -211,8 +211,8 @@ template <std::size_t Bytes> class RelayRing {
 /**
  * @brief Carries other owners' history datagrams and uplink frames between residents that do not hear each other at the same time.
  *
- * Open on every resident of a full-root session except the root: a traffic class of a `FullRun`'s `HistoryRouter`, or
- * part of a `PartialRun`. It stores an
+ * Open on every resident of a full-root session except the root: a traffic class of a `FullSession`'s `HistoryRouter`, or
+ * part of a `PartialSession`. It stores an
  * owner's datagram or uplink frame it overhears while the root is out of its reach, and the root's datagram or ack
  * frame to an owner it carried for while that owner is out of reach, in a `RelayRing`; it sends each on when the
  * destination is in reach again, a history datagram wrapped as a carried frame, an uplink or ack frame unchanged, as
@@ -239,28 +239,17 @@ class Relay final : public TrafficClass {
     Relay() {}
     explicit Relay(Config config) : m_config(config) {}
 
-    /// One owner of the run and its resident.
-    struct Member {
-        std::uint32_t owner;
-        std::uint64_t mac;
-    };
-
     /**
-     * Starts relaying for run `run`, whose root is `root`; uplink and ack frames of other runs are ignored. These name
-     * residents by MAC, the ring keeps owners by their history's number, so the roster (`join`) maps one to the other;
-     * an uplink frame is stored only from the resident it names: copies other residents send on are not stored again.
+     * Starts relaying for session `session`, whose root is `root`; uplink and ack frames of other sessions are ignored.
+     * These name residents by MAC, which the ring keeps under a key of its own (`key_of`), apart from the histories'
+     * owner numbers; an uplink frame is stored only from the resident it names: copies other residents send on are not
+     * stored again.
      */
-    void open(std::uint64_t root, std::uint32_t run) {
+    void open(std::uint64_t root, std::uint32_t session) {
         close();
         m_root = root;
-        m_run = run;
-        m_roster.clear();
+        m_session = session;
         m_open = true;
-    }
-
-    /// A member of the run, also one that joins mid-run.
-    void join(Member member) {
-        m_roster.push_back(member);
     }
 
     void close() {
@@ -277,40 +266,33 @@ class Relay final : public TrafficClass {
             return false;
 
         if (const auto uplink = UplinkFrame::read(bytes)) {
-            const auto owner = owner_of(uplink->owner);
+            const auto owner = key_of(uplink->owner);
 
             // One without events is a sign of life, stale when carried.
-            if (!owner || uplink->run != m_run || uplink->count == 0)
+            if (uplink->session != m_session || uplink->count == 0)
                 return false;
 
             if (uplink->owner == sender)
-                up(*owner, sender, bytes, now);
+                up(owner, sender, bytes, now);
             else
-                overheard(Carried::Up, *owner, bytes, now);
+                overheard(Carried::Up, owner, bytes, now);
 
             return false;
         }
 
         if (const auto acks = AckFrame::read(bytes)) {
-            if (acks->run != m_run)
+            if (acks->session != m_session)
                 return false;
 
-            for (const auto& entry : acks->entries()) {
-                const auto owner = owner_of(entry.owner);
-
-                if (owner)
-                    acknowledged(*owner, entry.sequence);
-            }
+            for (const auto& entry : acks->entries())
+                acknowledged(key_of(entry.owner), entry.sequence);
 
             for (const auto& entry : acks->entries()) {
-                const auto owner = owner_of(entry.owner);
-
-                if (!owner)
-                    continue;
+                const auto owner = key_of(entry.owner);
 
                 if (sender != m_root)
-                    overheard(Carried::Down, *owner, bytes, now);
-                else if (down(*owner, bytes, now))
+                    overheard(Carried::Down, owner, bytes, now);
+                else if (down(owner, bytes, now))
                     break;
             }
 
@@ -415,8 +397,7 @@ class Relay final : public TrafficClass {
 
     Config m_config;
     std::uint64_t m_root = 0;
-    std::uint32_t m_run = 0;
-    std::vector<Member> m_roster;
+    std::uint32_t m_session = 0;
     bool m_open = false;
     std::optional<std::uint64_t> m_root_heard;
     std::array<Client, max_clients> m_clients{};
@@ -566,14 +547,10 @@ class Relay final : public TrafficClass {
                datagram[LinkEnvelope<>::header_bytes] == 0xb0;
     }
 
-    /// The owner whose resident is `mac` in the roster, if it has one.
-    std::optional<std::uint32_t> owner_of(DeviceId mac) const {
-        for (const auto& member : m_roster) {
-            if (member.mac == mac)
-                return member.owner;
-        }
-
-        return std::nullopt;
+    /// The ring's key for the uplink and ack frames of the resident `mac`: its low 31 bits with the top bit set, which no
+    /// history's owner number has.
+    static std::uint32_t key_of(DeviceId mac) {
+        return 0x8000'0000u | static_cast<std::uint32_t>(mac & 0x7fff'ffffu);
     }
 
     /// Both are uplink frames of the same owner, and `entry` starts at an earlier event.

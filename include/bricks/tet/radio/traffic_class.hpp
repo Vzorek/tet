@@ -23,7 +23,7 @@ class TrafficClass {
     /// Writes at most one frame into `output` and returns its size, or nothing to give up the turn.
     virtual std::optional<std::size_t> poll(std::uint64_t local_ms, std::span<std::uint8_t> output) = 0;
 
-    /// Told the original sender of every frame received while a run is open.
+    /// Told the original sender of every frame received while a session is open.
     virtual void heard(std::uint64_t, std::uint64_t) {}
 
     /// Whether its frames go to neighbours only (`send_nearby`) instead of over the network (`send`).

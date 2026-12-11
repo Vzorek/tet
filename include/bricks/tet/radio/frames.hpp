@@ -27,7 +27,7 @@ constexpr std::size_t varint_bytes(std::uint32_t value) {
     return bytes;
 }
 
-inline constexpr std::size_t run_bytes = 5;      ///< A run id, worst case.
+inline constexpr std::size_t session_bytes = 5;      ///< A session id, worst case.
 inline constexpr std::size_t sequence_bytes = 5; ///< A sequence or timeline event number, worst case.
 
 /**
@@ -38,8 +38,8 @@ inline constexpr std::size_t sequence_bytes = 5; ///< A sequence or timeline eve
  */
 struct UplinkFrame {
     static constexpr std::uint8_t tag = 0xc1;
-    /// Tag, run, device id, first sequence and the event count, worst case.
-    static constexpr std::size_t header_bytes = 1 + run_bytes + device_id_bytes + sequence_bytes + 1;
+    /// Tag, session, device id, first sequence and the event count, worst case.
+    static constexpr std::size_t header_bytes = 1 + session_bytes + device_id_bytes + sequence_bytes + 1;
     /// The most bytes one event has: alone in a frame, after its length's two bytes.
     static constexpr std::size_t max_event_bytes = frame_bytes - header_bytes - 2;
     /// Events of one frame: a frame of more is refused, and a sender stops there. Far above the 8 requests an outbox
@@ -47,7 +47,7 @@ struct UplinkFrame {
     static constexpr std::size_t max_events = 128;
     static_assert(max_event_bytes < 16'384, "an event's length takes at most two varint bytes");
 
-    std::uint32_t run = 0;
+    std::uint32_t session = 0;
     DeviceId owner = 0;
     std::uint32_t first = 0; ///< Sequence of the first event; the others follow it.
     std::uint8_t count = 0;
@@ -64,7 +64,7 @@ struct UplinkFrame {
         bayou::detail::PacketReader reader(bytes.subspan(1));
         UplinkFrame out;
 
-        if (!reader.number(out.run) || !reader.value(out.owner, device_id_bytes) || out.owner == 0 || !reader.number(out.first) ||
+        if (!reader.number(out.session) || !reader.value(out.owner, device_id_bytes) || out.owner == 0 || !reader.number(out.first) ||
             out.first == 0 || !reader.byte(out.count) || out.count > max_events)
             return std::nullopt;
 
@@ -91,7 +91,7 @@ struct UplinkFrame {
  */
 struct AckFrame {
     static constexpr std::uint8_t tag = 0xc2;
-    static constexpr std::size_t header_bytes = 1 + run_bytes + 1;
+    static constexpr std::size_t header_bytes = 1 + session_bytes + 1;
     static constexpr std::size_t entry_bytes = device_id_bytes + sequence_bytes;
     static constexpr std::size_t max_owners = (frame_bytes - header_bytes) / entry_bytes;
     static_assert(header_bytes + max_owners * entry_bytes <= frame_bytes);
@@ -102,7 +102,7 @@ struct AckFrame {
         bool operator==(const Acked&) const = default;
     };
 
-    std::uint32_t run = 0;
+    std::uint32_t session = 0;
     std::uint8_t count = 0;
     std::array<Acked, max_owners> acked{};
 
@@ -120,7 +120,7 @@ struct AckFrame {
 
     std::optional<std::size_t> write(std::span<std::uint8_t> output) const {
         bayou::detail::PacketWriter writer(output.first(std::min(output.size(), frame_bytes)));
-        bool fits = writer.byte(tag) && writer.number(run) && writer.byte(count);
+        bool fits = writer.byte(tag) && writer.number(session) && writer.byte(count);
 
         for (const auto& entry : entries())
             fits = fits && writer.value(entry.owner, device_id_bytes) && writer.number(entry.sequence);
@@ -139,7 +139,7 @@ struct AckFrame {
         AckFrame out;
         std::uint8_t entries = 0;
 
-        if (!reader.number(out.run) || !reader.byte(entries) || entries > max_owners)
+        if (!reader.number(out.session) || !reader.byte(entries) || entries > max_owners)
             return std::nullopt;
 
         for (std::size_t i = 0; i < entries; ++i) {

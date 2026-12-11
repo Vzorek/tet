@@ -126,7 +126,7 @@ struct Field {
                                      .delivery_delay = 2ms}}};
     std::vector<schwi::TypedDeviceHandle<State>> nodes;
     std::chrono::milliseconds now{0};
-    std::uint64_t setup = 0;
+    std::uint16_t setup = 1;
     std::optional<std::size_t> off; ///< One that has no power.
 
     /// The base, the charger and two packs; with more `devices` a ghost, 5 m beyond the base from the charger, and a tent.
@@ -151,12 +151,12 @@ struct Field {
         }
 
         const auto index = tet::decode_package_index(package);
-        const tet::Setup plan{.name = "partial-packs", .revision = 1, .game = index.name};
+        const tet::Setup plan{.number = 1, .name = "partial-packs", .game = index.name};
 
         for (std::size_t i = 0; i < count; ++i)
             node(i).library().put(package);
 
-        setup = node(Root).library().put(tet::encode(plan));
+        node(Root).library().put(tet::encode(plan));
     }
 
     static void bind(schwi::Context& ctx, Resident& resident) {
@@ -220,7 +220,7 @@ struct Field {
     }
 };
 
-/// What one device's journal holds of the run: game records, `C` records, `T` clock saves, and bytes with Chronicler's
+/// What one device's journal holds of the session: game records, `C` records, `T` clock saves, and bytes with Chronicler's
 /// 3-byte overhead per record.
 struct Usage {
     std::size_t records = 0, runs = 0, clocks = 0, bytes = 0;
@@ -257,7 +257,7 @@ void play() {
     for (std::size_t i = 0; i < field.count; ++i)
         require(field.node(i).status() == Status::Loaded && field.node(i).partial(), "every device plays");
 
-    require(field.pack(Pat, "charge") == 60, "nothing drains before the run starts");
+    require(field.pack(Pat, "charge") == 60, "nothing drains before the session starts");
 
     // The air is measured from the start, after the download.
     const auto started = field.now;
@@ -393,7 +393,10 @@ void lonely_root() {
             const auto game_apart = static_cast<std::int64_t>(game(i)) - game(Root);
             require(std::abs(apart) < 1000 && std::abs(game_apart) < 1000, "one clock and one game time");
             require(field.node(i).device().clock()._synchronized, "known to all");
-            require(field.node(i).device().state() == field.node(Root).device().state(), "one timeline");
+            const auto& state = field.node(i).device().state();
+            const auto& roots = field.node(Root).device().state();
+            require(state.seq == roots.seq && state.session == roots.session && state.timeline == roots.timeline,
+                    "one timeline");
         }
 
         for (std::size_t i = 0; i < field.count; ++i)
@@ -486,7 +489,7 @@ void lonely_root() {
     watch(10'000ms);
     agree();
 
-    // The next run begins with a clock of its own.
+    // The next session begins with a clock of its own.
     field.act(Root, [&](Node& n, std::uint64_t local) { n.create_session(field.setup, local); });
     last = {};
     field.pass(3000ms);
@@ -583,7 +586,7 @@ void trade() {
 }
 
 /// Five minutes of a pack's play, with its ticks merging or not: a minute alone, a minute at the charger, then three
-/// alone, the trigger held for 3 s every 30 s. Returns Pat's journal for the run.
+/// alone, the trigger held for 3 s every 30 s. Returns Pat's journal for the session.
 Usage measure(bool merging) {
     Field field;
     field.act(Root, [&](Node& n, std::uint64_t local) { n.create_session(field.setup, local); });

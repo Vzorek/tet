@@ -10,7 +10,7 @@ namespace bricks::tet {
 /// The TTL of a frame to neighbours only: Flood's TTL counts hops, so 1 reaches the neighbours and nobody repeats it.
 inline constexpr std::uint8_t nearby_ttl = 1;
 
-/// The TTL of every frame sent by Flood while no run adapts it: the hops it travels. 3 keeps the reach it had when Flood's
+/// The TTL of every frame sent by Flood while no session adapts it: the hops it travels. 3 keeps the reach it had when Flood's
 /// TTL counted repeats and this was 2: in a crowd, the third rebroadcast makes up for frames lost to collisions
 /// (linking_schwi_tests' relinked params arrive within 3 s only so).
 inline constexpr std::uint8_t fixed_flood_ttl = 3;
@@ -28,7 +28,7 @@ struct FloodTtlConfig {
 /**
  * @brief The TTL a resident gives Flood: raised while deliveries keep failing, lowered now and then to try less.
  *
- * Adapts only while a run says so (`adapt`), as runs report failed deliveries: a resident each uplink frame it sends
+ * Adapts only while a session says so (`adapt`), as runs report failed deliveries: a resident each uplink frame it sends
  * again because the last went unacknowledged, the root each uplink frame repeating an event it held, as its ack was
  * lost. Counting misses since the last change rather than in a row keeps a far resident's failures from being hidden by
  * near residents' successes at the root. See docs/radio.md.

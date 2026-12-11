@@ -17,7 +17,7 @@ using namespace bricks::tet::test;
 using bricks::tet::Airtime;
 using bricks::tet::Device;
 
-constexpr std::uint64_t session = 7;
+constexpr std::uint64_t game = 7;
 constexpr std::uint64_t poll_ms = 20; ///< The firmware loop period.
 constexpr std::uint64_t trials = 5;
 
@@ -78,7 +78,7 @@ struct Resident {
     void boot() {
         airtime.reset();
         device = std::make_unique<Device>(
-            &journal, mac(), Router::max_payload_size, is_root, [this] { return random(); }, [](std::uint64_t) {});
+            &journal, mac(), Router::max_payload_size, is_root, [this] { return random(); }, [](const bricks::tet::Register&) {});
         airtime = std::make_unique<Airtime>(Router::max_payload_size);
         airtime->attach(device->commands(), Airtime::Priority::Command);
         airtime->attach(device->neighbours(), Airtime::Priority::Register);
@@ -167,7 +167,7 @@ class Field {
             on_resident<Restart>([](bricks::schwi::Context&, Resident& resident) { resident.boot(); }),
             on_resident<Wipe>([](bricks::schwi::Context&, Resident& resident) { resident.wipe(); }),
             on_resident<Load>([](bricks::schwi::Context&, Resident& resident) {
-                resident.command([&](Device& device) { device.load_session(session, 1, resident.local()); });
+                resident.command([&](Device& device) { device.begin_session(game, 1, bricks::tet::RootType::Partial, resident.local()); });
             }),
             on_resident<Toggle>([](bricks::schwi::Context&, Resident& resident) {
                 resident.command([&](Device& device) {
@@ -442,7 +442,7 @@ Latency newcomer_latency(double loss) {
 }
 
 /// The timeline's room: organizer starts and pauses stop while a root restart's pause, the start after it and one more
-/// restart's pause still fit; a root restart still pauses a running run; a full timeline is one datagram.
+/// restart's pause still fit; a root restart still pauses a running session; a full timeline is one datagram.
 void timeline_cap() {
     using bricks::tet::RegisterPacket;
     using bricks::tet::Timeline;
@@ -454,11 +454,11 @@ void timeline_cap() {
         std::unique_ptr<Device> device;
         std::uint64_t now = 0;
 
-        /// Boots and polls until the clock is defined again, which is when a restart pauses a running run.
+        /// Boots and polls until the clock is defined again, which is when a restart pauses a running session.
         void boot() {
             device.reset();
             device = std::make_unique<Device>(
-                &journal, 0x100, Router::max_payload_size, true, [this] { return random(); }, [](std::uint64_t) {});
+                &journal, 0x100, Router::max_payload_size, true, [this] { return random(); }, [](const bricks::tet::Register&) {});
             now = 0;
             device->poll(now);
             now = 2'500;
@@ -503,10 +503,10 @@ void timeline_cap() {
         }
     };
 
-    const std::string full_message = "the timeline is full: too many pauses in one run";
+    const std::string full_message = "the timeline is full: too many pauses in one session";
     Root ordinary;
     ordinary.boot();
-    ordinary.device->load_session(session, 1, ordinary.now);
+    ordinary.device->begin_session(game, 1, bricks::tet::RootType::Partial, ordinary.now);
 
     while (ordinary.refusal().empty())
         ;
@@ -516,17 +516,17 @@ void timeline_cap() {
             "the organizer stops while a restart's three boundaries still fit");
     require(ordinary.refusal() == full_message, "and stays refused");
 
-    // A run the organizer left running at its last start.
+    // A session the organizer left running at its last start.
     Root restarted;
     restarted.boot();
-    restarted.device->load_session(session, 1, restarted.now);
+    restarted.device->begin_session(game, 1, bricks::tet::RootType::Partial, restarted.now);
     const auto last_start = most % 2 == 1 ? most : most - 1;
     restarted.operate(last_start);
     require(restarted.device->active(), "running after the organizer's last start");
 
     restarted.boot();
     require(restarted.boundaries() == last_start + 1 && !restarted.device->active(),
-            "a root restart pauses the run in the kept room");
+            "a root restart pauses the session in the kept room");
 
     // The flag is stored with the register, so another restart while paused keeps it.
     restarted.boot();
@@ -539,27 +539,27 @@ void timeline_cap() {
     // Whether the start after it still fits the kept room depends on the bytes left; the pause after it does not.
     const auto start = restarted.refusal();
     require(start.empty() || start == full_message, "the start after it takes the kept room or is refused");
-    require(restarted.refusal() == full_message, "after which the run needs a new run");
+    require(restarted.refusal() == full_message, "after which it needs a new session");
 
     std::cout << "timeline cap: " << most << " organizer starts and pauses at " << step_ms
               << " ms apart, then a restart's three; " << restarted.left() << " B left\n";
 }
 
-/// Run control and the clock save share the device journal: a restarted root resumes its register and dates its
+/// Session control and the clock save share the device journal: a restarted root resumes its register and dates its
 /// restart pause from the last 10 s clock record, which is newer than the register's own record.
 void control_and_clock_survive_restart() {
     esp_partition_t journal{8 * 4096};
     std::mt19937_64 random{3};
     const auto boot = [&] {
         auto device = std::make_unique<Device>(
-            &journal, 0x100, Router::max_payload_size, true, [&] { return random(); }, [](std::uint64_t) {});
+            &journal, 0x100, Router::max_payload_size, true, [&] { return random(); }, [](const bricks::tet::Register&) {});
         device->poll(0);
         device->poll(2'500);
         return device;
     };
 
     auto device = boot();
-    device->load_session(session, 1, 2'500);
+    device->begin_session(game, 1, bricks::tet::RootType::Partial, 2'500);
     device->start(2'600);
 
     for (std::uint64_t now = 2'600; now <= 25'000; now += poll_ms)
@@ -568,35 +568,35 @@ void control_and_clock_survive_restart() {
     // Saved at 2.6 s, 12.6 s and 22.6 s of local time.
     const auto saved = device->clock().now(22'600);
     const auto before = device->state();
-    require(before.timeline.running() && saved > 20'000, "the run went on for 22 s");
+    require(before.timeline.running() && saved > 20'000, "the session went on for 22 s");
 
     device.reset();
     device = boot();
     const auto& after = device->state();
-    require(after.session == before.session && after.run == before.run && after.seq == before.seq + 1,
-            "the restarted root resumes its run and pauses it");
+    require(after.session == before.session && after.game == before.game && after.seq == before.seq + 1,
+            "the restarted root resumes its session and pauses it");
     require(after.timeline.last_boundary() == saved,
             "the pause is dated to the last clock save, not to the register's own record");
 
     std::cout << "control and clock survive a restart: pause dated at " << after.timeline.last_boundary() << "\n";
 }
 
-/// A journal that refuses run control or the clock save stops input and says so, without throwing; the next run
+/// A journal that refuses session control or the clock save stops input and says so, without throwing; the next session
 /// starts on it again.
 void full_journal_stops_input() {
     using bricks::tet::RegisterPacket;
 
     esp_partition_t journal{8 * 4096};
     std::mt19937_64 random{4};
-    Device resident(&journal, 0x200, Router::max_payload_size, false, [&] { return random(); }, [](std::uint64_t) {});
-    bricks::tet::Register state{.seq = 1, .session = session, .run = 1, .root = 0x100, .timeline = {}};
+    Device resident(&journal, 0x200, Router::max_payload_size, false, [&] { return random(); }, [](const bricks::tet::Register&) {});
+    bricks::tet::Register state{.seq = 1, .session = 1, .root = 0x100, .game = game, .timeline = {}};
     state.timeline.toggle(1'000);
     require(resident.receive(bricks::tet::encode(RegisterPacket{.state = state, .time = 2'000}), 0, 0x100) ==
                 Device::Receive::Accepted,
-            "a running run");
+            "a running session");
     require(resident.active(), "takes input");
 
-    // Game records a game with a partial root keeps for its run, until the ring has no room.
+    // Game records a game with a partial root keeps for its session, until the ring has no room.
     std::vector<std::uint8_t> record(200, 1);
     record[0] = 'E';
     std::size_t kept = 0;
@@ -620,24 +620,24 @@ void full_journal_stops_input() {
                 resident.state() == state,
             "a register that cannot be stored does not take effect");
 
-    auto next = bricks::tet::Register{.seq = 3, .session = session + 1, .run = 3, .root = 0x100, .timeline = {}};
+    auto next = bricks::tet::Register{.seq = 3, .session = 3, .root = 0x100, .game = game, .timeline = {}};
     require(resident.receive(bricks::tet::encode(RegisterPacket{.state = next, .time = 4'000}), 300, 0x100) ==
                     Device::Receive::Accepted &&
                 resident.state() == next,
-            "a new run starts on the full journal");
+            "a new session starts on the full journal");
     require(!resident.full() && resident._error.empty(), "and the journal is usable again");
 }
 
 /// A device, alone, as it hears registers
-/// (docs/runs.md).
+/// (docs/sessions.md).
 void later_clocks() {
     using bricks::tet::RegisterPacket;
 
     esp_partition_t journal{8 * 4096};
     std::mt19937_64 random{4};
-    Device resident(&journal, 0x200, Router::max_payload_size, false, [&] { return random(); }, [](std::uint64_t) {});
+    Device resident(&journal, 0x200, Router::max_payload_size, false, [&] { return random(); }, [](const bricks::tet::Register&) {});
     std::uint64_t now = 600'000; // It is long on.
-    bricks::tet::Register state{.seq = 1, .session = session, .run = 1, .root = 0x100, .timeline = {}};
+    bricks::tet::Register state{.seq = 1, .session = 1, .root = 0x100, .game = game, .timeline = {}};
 
     const auto hear = [&](std::uint64_t time, std::uint64_t latest = 0) {
         resident.receive(bricks::tet::encode(RegisterPacket{.state = state, .time = time, .latest = latest}), now, 0x100);
@@ -657,7 +657,7 @@ void later_clocks() {
     };
 
     hear(0);
-    require(!resident.clock()._synchronized && clock() < 1000, "how long it is on says nothing of the run");
+    require(!resident.clock()._synchronized && clock() < 1000, "how long it is on says nothing of the session");
     hear(50'000);
     require(resident.clock()._synchronized && clock() == 50'000, "told the time");
     hear(90'000);
@@ -678,14 +678,14 @@ void later_clocks() {
     hear(clock(), clock());
     require(said(300).has_value(), "at once");
 
-    // A new run, at its root's clock; the last run's says nothing any more.
+    // A new session, at its root's clock; the last session's says nothing any more.
     auto last = state;
-    state = {.seq = 2, .session = session + 1, .run = 2, .root = 0x100, .timeline = {}};
+    state = {.seq = 2, .session = 2, .root = 0x100, .game = game, .timeline = {}};
     hear(0);
-    require(!resident.clock()._synchronized && clock() < 1000, "a new run's clock is not known yet");
+    require(!resident.clock()._synchronized && clock() < 1000, "a new session's clock is not known yet");
     std::swap(state, last);
     hear(70'000);
-    require(!resident.clock()._synchronized, "nor by one in the last run");
+    require(!resident.clock()._synchronized, "nor by one in the last session");
     std::swap(state, last);
     hear(5000);
     require(resident.clock()._synchronized && clock() == 5000, "only by the new one's");
@@ -709,8 +709,8 @@ void passed_on() {
 
     esp_partition_t journal{8 * 4096};
     std::mt19937_64 random{4};
-    Device resident(&journal, 0x200, Router::max_payload_size, false, [&] { return random(); }, [](std::uint64_t) {});
-    const bricks::tet::Register state{.seq = 1, .session = session, .run = 1, .root = 0x100, .timeline = {}};
+    Device resident(&journal, 0x200, Router::max_payload_size, false, [&] { return random(); }, [](const bricks::tet::Register&) {});
+    const bricks::tet::Register state{.seq = 1, .session = 1, .root = 0x100, .game = game, .timeline = {}};
     std::uint64_t now = 1000;
     resident.receive(bricks::tet::encode(RegisterPacket{.state = state, .time = 50'000, .latest = 90'000}), now, 0x100);
     std::vector<std::uint8_t> bytes(Router::max_payload_size);
@@ -734,12 +734,12 @@ void too_far_ahead() {
     constexpr std::uint64_t hour = 3'600'000;
     esp_partition_t journal{8 * 4096};
     std::mt19937_64 random{4};
-    bricks::tet::Register state{.seq = 1, .session = session, .run = 1, .root = 0x100, .timeline = {}};
+    bricks::tet::Register state{.seq = 1, .session = 1, .root = 0x100, .game = game, .timeline = {}};
     state.timeline.toggle(hour);
 
     const auto boot = [&] {
         return std::make_unique<Device>(&journal, 0x200, Router::max_payload_size, false, [&] { return random(); },
-                                        [](std::uint64_t) {});
+                                        [](const bricks::tet::Register&) {});
     };
     auto resident = boot();
     resident->receive(bricks::tet::encode(RegisterPacket{.state = state, .time = 14 * hour, .latest = 0}), 1000, 0x100);
@@ -771,7 +771,7 @@ int main() {
     // few fixed fields; nothing grows with neighbours or time.
     std::cout << "sizeof(Device) " << sizeof(Device) << " bytes\n";
     require(sizeof(Device) <= 1192 + 128 + 128 + 128,
-            "run control state stays fixed (1192 bytes before Trickle and the device journal)");
+            "session control state stays fixed (1192 bytes before Trickle and the device journal)");
 
     require(agreeing_rate(4, 0.0) <= 1.2, "four agreeing residents are quieter than 2 packets/s");
     require(agreeing_rate(20, 0.0) <= 2.0, "twenty agreeing residents are quieter than 10 packets/s");

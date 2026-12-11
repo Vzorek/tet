@@ -1,4 +1,4 @@
-// Run control and the game clock through the runtime Node entry point, over Schwi radio.
+// Session control and the game clock through the runtime Node entry point, over Schwi radio.
 #include "bricks/tet/bayou/root_services.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
@@ -137,10 +137,11 @@ class Field {
             connect(i);
         }
 
-        const tet::Setup setup{.name = "clock", .revision = 1, .game = tet::decode_package_index(package_bytes).name};
+        const tet::Setup setup{.number = 1, .name = "clock", .game = tet::decode_package_index(package_bytes).name};
         for (std::size_t i = 0; i < Count; ++i) {
             node(i).library().put(package_bytes);
-            m_setup = node(i).library().put(tet::encode(setup));
+            node(i).library().put(tet::encode(setup));
+            m_setup = setup.number;
         }
     }
 
@@ -163,6 +164,12 @@ class Field {
     /// Owner `i`'s number: its position among the members the root lists, plus two.
     std::uint32_t owner(std::size_t i) {
         return tet::test::owner_of(node(Root).device().state(), mac(i));
+    }
+
+    /// Whether device `i` holds the root's register: the root alone keeps every admission.
+    bool agrees(std::size_t i) {
+        return state(i).seq == state(Root).seq && state(i).session == state(Root).session &&
+               state(i).timeline == state(Root).timeline;
     }
 
     const tet::Register& state(std::size_t i) {
@@ -197,7 +204,7 @@ class Field {
         act(Root, [this](tet::test::Node& n, std::uint64_t local) { n.create_session(m_setup, local); });
         pass(5000ms);
         for (std::size_t i = 0; i < Count; ++i)
-            require(node(i).problem().empty() && state(i) == state(Root), "every resident loads the session");
+            require(node(i).problem().empty() && agrees(i), "every resident loads the session");
     }
 
     void start() {
@@ -264,7 +271,7 @@ class Field {
                                        .reachability_threshold = -36.0,
                                        .delivery_delay = 2ms}}};
     std::vector<schwi::TypedDeviceHandle<State>> m_nodes;
-    std::uint64_t m_setup = 0;
+    std::uint16_t m_setup = 0;
 
     static void bind(schwi::Context& ctx, Resident& resident) {
         resident.now = std::chrono::duration_cast<std::chrono::milliseconds>(ctx.now().time_since_epoch());
@@ -281,7 +288,7 @@ void restarted_root_resumes_its_clock() {
     field.pass(5000ms);
     require(field.input(North) && field.input(Root), "play is accepted while running");
 
-    const auto run = field.state(North).run;
+    const auto session = field.state(North).session;
     const auto before = field.clock(Root);
     field.restart(Root);
     require(!field.synchronized(Root), "a restart loses the clock");
@@ -295,7 +302,7 @@ void restarted_root_resumes_its_clock() {
     require(field.synchronized(Root) && field.distance(Root, North) <= 250, "the root resumes the clock it defined");
     require(field.clock(Root) < before + 10'000, "a neighbour answered, so the clock did not skip ahead");
     const auto& timeline = field.state(North).timeline;
-    require(!timeline.running() && field.state(North).run == run, "the root restart pauses the same run");
+    require(!timeline.running() && field.state(North).session == session, "the root restart pauses the same session");
     require(timeline.last_boundary() + 250 >= before && timeline.last_boundary() <= before + 250,
             "the pause is dated to the root's boot");
     require(!field.input(North) && !field.input(Root), "the pause gates local input");
@@ -344,7 +351,7 @@ void lonely_root_resumes_its_clock() {
     field.healthy();
 }
 
-/// A device that misses commands rejoins the same run in the same phase, also after its own restart.
+/// A device that misses commands rejoins the same session in the same phase, also after its own restart.
 void disconnected_device_rejoins() {
     Field field;
     field.load();
@@ -360,21 +367,21 @@ void disconnected_device_rejoins() {
     const auto root_clock = field.clock(Root);
     field.restart(South);
     field.pass(200ms);
-    require(field.state(South) == missed, "a restarted device keeps its run and phase");
+    require(field.state(South) == missed, "a restarted device keeps its session and phase");
     require(!field.synchronized(South) && field.clock(South) <= root_clock + 200,
             "a device without a clock is never ahead");
     require(field.input(South), "it plays before it knows the time");
 
     field.connect(South);
     field.pass(3000ms);
-    require(field.state(South) == field.state(Root), "it learns the pause from its neighbours");
+    require(field.agrees(South), "it learns the pause from its neighbours");
     require(field.synchronized(South) && field.distance(South, Root) <= 250, "and the time");
     require(!field.input(South) && field.node(South).render(0)->starts_with("paused "), "the pause now applies");
     field.converge(South, 3);
     field.healthy();
 }
 
-/// Restarts of player devices, of the root and of everything never change the run or lose events.
+/// Restarts of player devices, of the root and of everything never change the session or lose events.
 void repeated_restarts() {
     Field field;
     field.load();
@@ -382,13 +389,13 @@ void repeated_restarts() {
     require(field.input(North) && field.input(South), "play is accepted while running");
     field.converge(North, 1);
 
-    const auto run = field.state(Root).run;
+    const auto session = field.state(Root).session;
     std::uint32_t events = 1;
     for (unsigned round = 0; round < 3; ++round) {
         field.restart(North);
         field.restart(South);
         field.pass(3000ms);
-        require(field.state(North) == field.state(Root) && field.state(North).timeline.running(),
+        require(field.agrees(North) && field.state(North).timeline.running(),
                 "player device restarts change nothing");
         require(field.input(North), "player devices play on");
         ++events;
@@ -410,7 +417,7 @@ void repeated_restarts() {
 
     field.pass(4000ms);
     for (std::size_t i = 0; i < Count; ++i)
-        require(field.state(i).run == run && field.state(i) == field.state(Root), "everything restarted, same run");
+        require(field.state(i).session == session && field.agrees(i), "everything restarted, same session");
 
     require(!field.state(Root).timeline.running() && field.state(Root).timeline.boundaries() == boundaries + 1,
             "restarting everything pauses the game once");
@@ -424,7 +431,7 @@ void repeated_restarts() {
     field.healthy();
 }
 
-/// Once the run's u32 milliseconds are spent, events fail explicitly.
+/// Once the session's u32 milliseconds are spent, events fail explicitly.
 void session_clock_exhaustion() {
     Field field;
     field.load();
@@ -446,7 +453,7 @@ void session_clock_exhaustion() {
     field.pass(3000ms);
     field.start();
     require(field.clock(Root) > UINT32_MAX, "the session clock has passed u32");
-    // A hard error (docs/porting.md): the input is refused, the run stops, and each render tick indicates
+    // A hard error (docs/porting.md): the input is refused, the session stops, and each render tick indicates
     // the error instead of rendering.
     require(!field.input(North), "an input is refused");
     require(field.node(North).error() == tet::Error::Clock &&
@@ -457,7 +464,7 @@ void session_clock_exhaustion() {
     field.pass(5000ms);
     require(field.node(Root).error() == tet::Error::Clock, "the root stops on the exhausted clock too");
     require(!field.input(North) && field.node(North).owner(field.owner(North)) == nullptr,
-            "no event is stamped with a wrapped time: the run is unloaded until a new one");
+            "no event is stamped with a wrapped time: the session is unloaded until a new one");
 }
 
 } // namespace

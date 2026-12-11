@@ -37,17 +37,17 @@ struct Reply {
 
 /**
  * Read-only bounded console queries of a full root's views, for the organizer's live view (docs/console.md,
- * docs/admin-internals.md). `run` is the root's partial run (`Node::partial()`), null when none is loaded; `root` is
+ * docs/admin-internals.md). `session` is the root's partial session (`Node::partial()`), null when none is loaded; `root` is
  * the root's own id. Answers nothing for a command that is not one of them; throws for a malformed one or when no
- * full root's views are loaded: no run, a partial root, or a full root under `corrections: "liveCorrections"`, which
- * runs as a `FullRun` and keeps no views. All numbers are hexadecimal. A reply is at most about 3 KiB: the longest is
+ * full root's views are loaded: no session, a partial root, or a full root under `corrections: "liveCorrections"`, which
+ * runs as a `FullSession` and keeps no views. All numbers are hexadecimal. A reply is at most about 3 KiB: the longest is
  * `fields` for 64 fields with 64-bit ranges (64 × 45 bytes); a `device` reply holds at most 256 state bytes of values
  * (about 0.7 KiB), an `encounters` reply 16 entries (about 1.1 KiB).
  *
  * - `device INDEX`: `TET OK device COUNT ID CLASS KIND ADMITTED HEARD BROKEN VALUES`. Index 0 is the root's own class
  *   (kind `root`), then every device of the views in the order the root added them (`member` or `guest`). COUNT is
  *   the devices in all; an index past them answers `TET OK device COUNT 0`. HEARD is how many ms ago the root last
- *   heard it (`PartialRun::heard`), `-` if not since boot. VALUES are the class's values in `Game::value` order,
+ *   heard it (`PartialSession::heard`), `-` if not since boot. VALUES are the class's values in `Game::value` order,
  *   comma-separated; `-` for none.
  * - `fields CLASS`: `TET OK fields CLASS FIELDS COMPONENTS LIST`, a scalar field per item `code.scope.min.max`, then an
  *   own LVar component per item `code.kind.slot`; `-` for none. Only for a class whose game the root has loaded.
@@ -55,7 +55,7 @@ struct Reply {
  *   `number.device.neighbor.kind.made`, kind `e` enter, `l` leave or `v` visit (`partial::EncounterLog`); `-` for none.
  */
 template <class Run>
-std::optional<std::string> views_query(const Run* run, std::uint64_t root, std::string_view command,
+std::optional<std::string> views_query(const Run* session, std::uint64_t root, std::string_view command,
                                        std::uint64_t now_ms) {
     Words input(command);
     std::string verb, argument, extra;
@@ -73,11 +73,11 @@ std::optional<std::string> views_query(const Run* run, std::uint64_t root, std::
     if (error != std::errc{} || end != argument.data() + argument.size())
         throw std::runtime_error("invalid query argument");
 
-    const auto* views = run ? run->views() : nullptr;
+    const auto* views = session ? session->views() : nullptr;
 
-    if (!views || !run->root())
+    if (!views || !session->root())
         throw std::runtime_error(
-            "no full root's views are loaded (none without a run, under a partial root, or under corrections "
+            "no full root's views are loaded (none without a session, under a partial root, or under corrections "
             "liveCorrections)");
 
     Reply out;
@@ -103,7 +103,7 @@ std::optional<std::string> views_query(const Run* run, std::uint64_t root, std::
     }
 
     const auto game_of = [&](std::size_t class_index) {
-        return class_index == run->class_index() ? run->game() : views->loaded(class_index);
+        return class_index == session->class_index() ? session->game() : views->loaded(class_index);
     };
 
     if (verb == "fields") {
@@ -151,13 +151,13 @@ std::optional<std::string> views_query(const Run* run, std::uint64_t root, std::
     };
 
     if (number == 0) {
-        out << root << ' ' << run->class_index() << " root 0 0 0 ";
-        values(*run->game(), run->root()->state());
+        out << root << ' ' << session->class_index() << " root 0 0 0 ";
+        values(*session->game(), session->root()->state());
         return out.text;
     }
 
     const auto& device = *devices[number - 1];
-    const auto heard = run->heard(device.id);
+    const auto heard = session->heard(device.id);
     out << device.id << ' ' << device.class_index << ' ' << (device.owner ? "member " : "guest ") << device.admitted
         << ' ';
 

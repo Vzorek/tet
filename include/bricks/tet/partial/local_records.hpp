@@ -38,7 +38,7 @@ namespace bricks::tet::partial {
  * card's 6-byte id, the guest class's index, the card's event number and the card's state after it (the guest class's
  * state bytes) to the record's end; it changes nothing on the host (docs/storage.md). A `W`,
  * right after the `E` that made it, holds the device's `shared::Write`; it is never synced, and gossip sends it, not the uplink
- * (docs/full-root.md). An `A` holds the last answer, as its frame does (`shared::AnswerFrame`, of run 0);
+ * (docs/full-root.md). An `A` holds the last answer, as its frame does (`shared::AnswerFrame`, of session 0);
  * only the newest is kept. A `P` holds
  * the device's own play (counters, the number of the newest correction applied and the time of its newest
  * write, then state bytes: the apparent state,

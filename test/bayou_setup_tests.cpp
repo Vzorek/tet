@@ -14,7 +14,7 @@ using bayou::InitKind;
 
 constexpr auto max_word = std::numeric_limits<std::uint32_t>::max();
 constexpr std::array row{bayou::SetupEntry{.key = 99, .value = 2}, bayou::SetupEntry{.key = 11, .value = 25}};
-constexpr bayou::SetupContext context{.mac = {1, 2, 3, 4, 5, 6}, .run_seed = 42, .row = row};
+constexpr bayou::SetupContext context{.mac = {1, 2, 3, 4, 5, 6}, .session_seed = 42, .row = row};
 constexpr std::array fields{
     bayou::SetupField{
         .code = 12, .bounds = {.min = 5, .max = 15}, .initializer = {.kind = InitKind::Literal, .first = 15}},
@@ -85,9 +85,9 @@ void stable_random_identity() {
     }
 
     auto changed = context;
-    changed.run_seed ^= 0x80000000u;
+    changed.session_seed ^= 0x80000000u;
     require(bayou::resolve_setup(reordered, changed, values) && values[1] != 0x1120bcbfu,
-            "the run seed affects the random draw");
+            "the session seed affects the random draw");
     std::array other_field{fields[1]};
     other_field[0].code++;
     require(bayou::resolve_setup(other_field, context, std::span{values}.first(1)) && values[0] != 0x1120bcbfu,

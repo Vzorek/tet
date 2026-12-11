@@ -41,15 +41,7 @@ void require(bool ok, const char* what, std::source_location where = std::source
     }
 }
 
-struct Directory final : partial::StateCarrier::Directory {
-    bool has(std::uint64_t) const override {
-        return true;
-    }
-
-    std::optional<std::size_t> class_of(tet::DeviceId) const override {
-        return 0;
-    }
-};
+struct Directory final {};
 
 /// What loads the altar's class, and its setup row.
 struct Package {
@@ -69,17 +61,17 @@ struct Altar {
 
     Altar(const Package& package, esp_partition_t& flash, bool fresh, std::size_t snapshot_every = 256)
         : game(package.load()), journal(&flash),
-          carrier([] { return std::uint64_t{3}; }, directory, std::span<const partial::LvarTable::Slot>{},
+          carrier([] { return std::uint64_t{3}; }, std::span<const partial::LvarTable::Slot>{},
                   {.advertise_ms = 5000, .neighbors = {}}),
           play(*game, journal, carrier, outbox) {
         if (fresh)
-            require(journal.start_run(Bytes{1}), "a run starts");
+            require(journal.start_session(Bytes{1}), "a session starts");
 
         uplink.open(5, own, journal, 0);
         journal.use(&uplink);
         play.uploads = &uplink;
         play.snapshot_every = snapshot_every;
-        play.open(5, own, {.mac = {0, 0, 0, 0, 0, own}, .run_seed = 9, .row = package.row});
+        play.open(5, own, {.mac = {0, 0, 0, 0, 0, own}, .session_seed = 9, .row = package.row});
     }
 
     ~Altar() {
@@ -248,7 +240,7 @@ void snapshots(const Package& package) {
     require(altar.hp() == 500 && altar.play.shared()->heard(own) == 5 && altar.play.replayed() == 1,
             "after a snapshot");
     std::optional<bool> event, write;
-    tet::AckFrame frame{.run = 5};
+    tet::AckFrame frame{.session = 5};
     frame.add({.owner = own, .sequence = 5});
     Bytes ack(tet::frame_bytes);
     ack.resize(*frame.write(ack));
@@ -378,7 +370,7 @@ void combined(const Package& package) {
     require(altar.hit(1003) == R::Applied && held.heard(own) == 4 && altar.hp() == 600, "and on");
 }
 
-/// A run much longer than the journal: what the root has and has counted makes room.
+/// A session much longer than the journal: what the root has and has counted makes room.
 void long_run(const Package& package) {
     constexpr std::uint16_t many = 4000;
     esp_partition_t flash(8 * 4096);
@@ -388,7 +380,7 @@ void long_run(const Package& package) {
         for (std::uint16_t i = 1; i <= many; ++i) {
             require(altar.hit(i) == R::Applied, "a hit");
             altar.play.take({.number = i, .values = {{.value = 1000}}, .counters = {{own, i}}}, 1000u * i);
-            tet::AckFrame frame{.run = 5};
+            tet::AckFrame frame{.session = 5};
             frame.add({.owner = own, .sequence = i});
             Bytes ack(tet::frame_bytes);
             ack.resize(*frame.write(ack));
@@ -403,7 +395,7 @@ void long_run(const Package& package) {
     require(altar.play.shared()->heard(own) == many + 1, "with the next number");
 }
 
-/// A run much longer than the journal in which nothing shared happens any more.
+/// A session much longer than the journal in which nothing shared happens any more.
 void quiet_run(const Package& package) {
     constexpr std::uint32_t many = 2000;
     esp_partition_t flash(8 * 4096);
@@ -417,7 +409,7 @@ void quiet_run(const Package& package) {
 
         for (std::uint32_t i = 1; i <= many; ++i) {
             require(altar.play.correct({.device = own, .number = i, .pause = 1}) == R::Applied, "a record");
-            tet::AckFrame frame{.run = 5};
+            tet::AckFrame frame{.session = 5};
             frame.add({.owner = own, .sequence = 2 + i});
             Bytes ack(tet::frame_bytes);
             ack.resize(*frame.write(ack));

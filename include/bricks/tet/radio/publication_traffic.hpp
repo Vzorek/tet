@@ -20,8 +20,8 @@ namespace bricks::tet::bayou {
  * @brief One publication frame: entries of owners' values, each one owner's values of one scope at one revision, as one
  * block.
  *
- * A global entry's block is the owner's class's global values, with the owner's game time when it published them; an
- * environment entry's is one history's components of every environment field. The package lists both layouts
+ * A global entry's block is the owner's class's global values, with the class and the owner's game time when it
+ * published them; an environment entry's is one history's components of every environment field. The package lists both layouts
  * (`PackageIndex::published`, codes ascending, each value at its width), with no code, width or count; each block is
  * preceded by its length, a transport length that only delimits entries. A frame packs as many entries as fit one
  * datagram. A resident without the package keeps and passes entries on
@@ -37,12 +37,13 @@ struct PublicationFrame {
         Kind kind = Kind::Global;
         std::uint32_t owner = 0;
         std::uint32_t revision = 0;
-        std::uint32_t time = 0; ///< A global entry's: the owner's game time when it published; otherwise 0.
+        std::uint8_t class_id = 0; ///< A global entry's: the owner's class index plus one; otherwise 0.
+        std::uint32_t time = 0;    ///< A global entry's: the owner's game time when it published; otherwise 0.
         std::span<const std::uint8_t> block{};
 
         /// Its bytes in a frame.
         std::size_t bytes() const {
-            return 1 + varint(owner) + varint(revision) + (kind == Kind::Global ? varint(time) : 0) +
+            return 1 + varint(owner) + varint(revision) + (kind == Kind::Global ? 1 + varint(time) : 0) +
                    varint(static_cast<std::uint32_t>(block.size())) + block.size();
         }
     };
@@ -50,7 +51,7 @@ struct PublicationFrame {
     std::uint32_t epoch = 0;
     std::vector<Entry> entries{};
 
-    /// Bytes of a frame's tag and run.
+    /// Bytes of a frame's tag and session.
     static std::size_t header_bytes(std::uint32_t epoch) {
         return 1 + varint(epoch);
     }
@@ -63,7 +64,8 @@ struct PublicationFrame {
         for (const auto& entry : entries)
             fits = fits && entry.owner != 0 && (entry.kind == Kind::Global || entry.kind == Kind::Environment) &&
                    writer.byte(static_cast<std::uint8_t>(entry.kind)) && writer.number(entry.owner) &&
-                   writer.number(entry.revision) && (entry.kind != Kind::Global || writer.number(entry.time)) &&
+                   writer.number(entry.revision) &&
+                   (entry.kind != Kind::Global || (writer.byte(entry.class_id) && writer.number(entry.time))) &&
                    writer.number(static_cast<std::uint32_t>(entry.block.size())) && writer.bytes(entry.block);
 
         return fits ? std::optional(writer.size()) : std::nullopt;
@@ -86,7 +88,8 @@ struct PublicationFrame {
             entry.kind = static_cast<Kind>(kind);
 
             if (!read || (entry.kind != Kind::Global && entry.kind != Kind::Environment) || entry.owner == 0 ||
-                (entry.kind == Kind::Global && !reader.number(entry.time)) || !reader.number(size) ||
+                (entry.kind == Kind::Global && (!reader.byte(entry.class_id) || !reader.number(entry.time))) ||
+                !reader.number(size) ||
                 size > reader.remaining())
                 return std::nullopt;
 
@@ -109,7 +112,7 @@ struct PublicationFrame {
 };
 
 /**
- * @brief Publications of a run: a traffic class (`TrafficClass`) that spreads scoped field values between residents.
+ * @brief Publications of a session: a traffic class (`TrafficClass`) that spreads scoped field values between residents.
  *
  * - **Global:** a resident publishes its own global fields when they change, at most every `batch_ms`, and every
  *   `refresh_ms`, with its history's publication revision. Every resident keeps the latest frame of each owner and
@@ -125,7 +128,7 @@ struct PublicationFrame {
  * Every frame packs as many entries as fit: a resident's own changed values
  * together, with any due for refresh, the refresh rotating through its sources; and the kept entries it passes on or
  * refreshes. Entries are kept and passed on as they were heard; only a resident with the package reads values from them
- * (`Run::layout`). Neighborhood values are not publications: they travel on each device's advertisement
+ * (`Session::layout`). Neighborhood values are not publications: they travel on each device's advertisement
  * (`partial::StateCarrier`), under either kind of root. Frames go to neighbours only. Time is the resident's local
  * clock. See docs/full-root.md.
  */
@@ -143,15 +146,8 @@ class PublicationTraffic final : public TrafficClass {
         Placement place{};                  ///< For a scalar: where it lies in the state bytes.
     };
 
-    /// A member of the run.
-    struct Member {
-        std::uint32_t owner = 0;
-        std::uint64_t mac = 0;
-        std::uint32_t class_id = 0;
-    };
-
     /**
-     * What a source publishes: one history's values under Bayou (`FullRun`), or in the default mode of a full root the
+     * What a source publishes: one history's values under Bayou (`FullSession`), or in the default mode of a full root the
      * root's committed values of one device (`partial::RootViews`) or of its own play.
      */
     class Values {
@@ -186,14 +182,14 @@ class PublicationTraffic final : public TrafficClass {
      */
     struct Source {
         std::uint32_t owner = 0;
+        std::uint32_t class_id = 0; ///< The owner's class index plus one.
         const Values* values = nullptr;
         std::vector<Field> fields{};
         bool own = false; ///< Its global fields are published too, as this resident's own.
     };
 
-    struct Run {
+    struct Session {
         std::uint32_t epoch = 0;
-        std::vector<Member> roster{};
         std::vector<SetupEntry> environment{}; ///< Start values the root resolved, by field code.
         /// The package's published values, the blocks' layout; empty on a resident without the game.
         std::vector<PackageIndex::Published> layout{};
@@ -221,15 +217,15 @@ class PublicationTraffic final : public TrafficClass {
     PublicationTraffic(const PublicationTraffic&) = delete;
     PublicationTraffic& operator=(const PublicationTraffic&) = delete;
 
-    void open(Run run) {
+    void open(Session session) {
         close();
-        m_run = std::move(run);
+        m_session = std::move(session);
         m_open = true;
     }
 
     void close() {
         m_open = false;
-        m_run = {};
+        m_session = {};
         m_sources.clear();
         m_lattices.clear();
         m_stored.clear();
@@ -239,12 +235,7 @@ class PublicationTraffic final : public TrafficClass {
         m_next_refresh.reset();
     }
 
-    /// A member of the run, also one that joins mid-run.
-    void join(Member member) {
-        m_run.roster.push_back(member);
-    }
-
-    /// Adds a history to publish from; it must outlive the run.
+    /// Adds a history to publish from; it must outlive the session.
     void add(Source source) {
         for (const auto& field : source.fields) {
             if (field.kind == Kind::Environment && !lattice(field.code))
@@ -252,6 +243,12 @@ class PublicationTraffic final : public TrafficClass {
         }
 
         m_sources.push_back({.source = std::move(source)});
+    }
+
+    /// Stops publishing from `owner`'s sources, before they go.
+    void remove(std::uint32_t owner) {
+        std::erase_if(m_sources, [&](const Publisher& publisher) { return publisher.source.owner == owner; });
+        m_own_cursor = 0;
     }
 
     /// The latest global value of `owner`'s field this resident knows.
@@ -266,8 +263,8 @@ class PublicationTraffic final : public TrafficClass {
             return std::nullopt;
         }
 
-        const auto* member = find_member(owner);
-        const auto* stored = member && code >> 16 == member->class_id ? kept(owner, Kind::Global) : nullptr;
+        const auto* stored = kept(owner, Kind::Global);
+        stored = stored && code >> 16 == stored->class_id ? stored : nullptr;
         const auto value = stored ? value_at(*stored, code) : std::nullopt;
 
         if (!value)
@@ -296,11 +293,11 @@ class PublicationTraffic final : public TrafficClass {
      * Empty when the field is unknown, or when this resident runs no class and so does not know whether it is a Flag.
      */
     std::optional<std::uint32_t> environment(std::uint32_t code) const {
-        const auto baseline = std::find_if(m_run.environment.begin(), m_run.environment.end(),
+        const auto baseline = std::find_if(m_session.environment.begin(), m_session.environment.end(),
                                            [&](const auto& entry) { return entry.key == code; });
         const auto kind = lattice(code);
 
-        if (baseline == m_run.environment.end() || !kind)
+        if (baseline == m_session.environment.end() || !kind)
             return std::nullopt;
 
         std::uint64_t sum = baseline->value;
@@ -331,15 +328,10 @@ class PublicationTraffic final : public TrafficClass {
 
         const auto frame = PublicationFrame::decode(bytes);
 
-        if (!m_open || !frame || frame->epoch != m_run.epoch)
+        if (!m_open || !frame || frame->epoch != m_session.epoch)
             return true;
 
         for (const auto& entry : frame->entries) {
-            if (!find_member(entry.owner)) {
-                ++_rejected;
-                continue;
-            }
-
             ++_received;
 
             // A neighbour holds an older view of this resident's own values: publish them again.
@@ -382,7 +374,6 @@ class PublicationTraffic final : public TrafficClass {
     std::size_t _sent = 0;      ///< Entries of this resident's own global values sent.
     std::size_t _forwarded = 0; ///< Entries kept from others or of environment components, passed on or refreshed.
     std::size_t _received = 0;  ///< Entries accepted.
-    std::size_t _rejected = 0;  ///< Entries of owners not in the setup.
     std::size_t _refused = 0;   ///< Entries dropped because all `slots` were taken.
 
   private:
@@ -410,17 +401,18 @@ class PublicationTraffic final : public TrafficClass {
         std::uint32_t owner = 0;
         Kind kind = Kind::Global;
         std::uint32_t revision = 0;
+        std::uint8_t class_id = 0; ///< A global entry's class index plus one.
         std::uint32_t time = 0;  ///< A global entry's game time at publishing.
         std::uint32_t heard = 0; ///< Local time it was last learnt, confirmed by a neighbour or sent, modulo 2^32.
         bool pending = false;    ///< Learnt or found newer than a neighbour's: pass it on.
         std::vector<std::uint8_t> block{};
 
         PublicationFrame::Entry entry() const {
-            return {.kind = kind, .owner = owner, .revision = revision, .time = time, .block = block};
+            return {.kind = kind, .owner = owner, .revision = revision, .class_id = class_id, .time = time, .block = block};
         }
     };
 
-    Run m_run{};
+    Session m_session{};
     bool m_open = false;
     std::vector<Publisher> m_sources;
     std::vector<EnvironmentLattice> m_lattices;
@@ -430,15 +422,6 @@ class PublicationTraffic final : public TrafficClass {
     std::size_t m_own_cursor = 0;                ///< Source the next frame of own values looks at first.
     std::optional<std::uint64_t> m_published;    ///< Local time the last frame of own values went out.
     std::optional<std::uint64_t> m_next_refresh; ///< Local time of the next refresh of stored entries.
-
-    const Member* find_member(std::uint32_t owner) const {
-        for (const auto& member : m_run.roster) {
-            if (member.owner == owner)
-                return &member;
-        }
-
-        return nullptr;
-    }
 
     std::optional<Lattice> lattice(std::uint32_t code) const {
         for (const auto& entry : m_lattices) {
@@ -450,7 +433,7 @@ class PublicationTraffic final : public TrafficClass {
     }
 
     bool environment_code(std::uint32_t code) const {
-        return std::any_of(m_run.environment.begin(), m_run.environment.end(),
+        return std::any_of(m_session.environment.begin(), m_session.environment.end(),
                            [&](const auto& entry) { return entry.key == code; });
     }
 
@@ -488,7 +471,7 @@ class PublicationTraffic final : public TrafficClass {
         std::uint16_t offset = 0;
         std::optional<Placement> at;
 
-        for (const auto& value : m_run.layout) {
+        for (const auto& value : m_session.layout) {
             if (!in_block(value.code, stored.kind, code >> 16))
                 continue;
 
@@ -506,11 +489,10 @@ class PublicationTraffic final : public TrafficClass {
 
     /// `source`'s block of `kind` into `m_block`: each value the package lists for it, 0 for one the history lacks.
     void read_block(const Source& source, Kind kind) {
-        const auto* member = find_member(source.owner);
         m_block.clear();
 
-        for (const auto& value : m_run.layout) {
-            if (!member || !in_block(value.code, kind, member->class_id))
+        for (const auto& value : m_session.layout) {
+            if (!in_block(value.code, kind, source.class_id))
                 continue;
 
             const auto field = std::find_if(source.fields.begin(), source.fields.end(),
@@ -547,6 +529,7 @@ class PublicationTraffic final : public TrafficClass {
 
         stored->pending = stored->pending || entry.revision > stored->revision || stored->block.empty();
         stored->revision = entry.revision;
+        stored->class_id = entry.class_id;
         stored->time = entry.time;
         stored->heard = now;
         stored->block.assign(entry.block.begin(), entry.block.end());
@@ -609,13 +592,14 @@ class PublicationTraffic final : public TrafficClass {
         if (!due)
             return std::nullopt;
 
-        const auto time = m_run.game_time ? m_run.game_time(local_ms) : 0;
+        const auto time = m_session.game_time ? m_session.game_time(local_ms) : 0;
         const auto bytes = pack(
             m_sources, m_own_cursor, output, wanted,
             [&](const Publisher& publisher) {
                 return PublicationFrame::Entry{.kind = Kind::Global,
                                                .owner = publisher.source.owner,
                                                .revision = publisher.source.values->revision(),
+                                               .class_id = static_cast<std::uint8_t>(publisher.source.class_id),
                                                .time = time,
                                                .block = publisher.outbox.block};
             },
@@ -670,8 +654,8 @@ class PublicationTraffic final : public TrafficClass {
                                     Picked&& picked, Read&& entry, Sent&& sent) {
         const auto limit = std::min(output.size(), link_datagram_bytes);
         const auto start = cursor;
-        PublicationFrame frame{.epoch = m_run.epoch};
-        auto size = PublicationFrame::header_bytes(m_run.epoch);
+        PublicationFrame frame{.epoch = m_session.epoch};
+        auto size = PublicationFrame::header_bytes(m_session.epoch);
         std::vector<Item*> packed;
 
         for (std::size_t offset = 0; offset < items.size(); ++offset) {

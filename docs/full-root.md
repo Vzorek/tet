@@ -18,7 +18,7 @@ Many devices change a [value of the game](state.md#values-of-the-game), and all 
 
 1. A device's event makes a *write*: which value, how it changes, when. The device counts it on top of what it knows and shows it.
 2. The write is flooded. Others count it too.
-3. The root puts it in its place, by when it happened, and works out the values (`shared/order.hpp`). It keeps the whole run, and the values at each minute, so that a write that comes hours late goes in its right place.
+3. The root puts it in its place, by when it happened, and works out the values (`shared/order.hpp`). It keeps the whole session, and the values at each minute, so that a write that comes hours late goes in its right place.
 4. The root's *answer* gives the values, and how many writes of each device are in them.
 5. Each device takes the answer, and counts on top only the writes it does not contain.
 
@@ -50,9 +50,9 @@ This is the only way to change a device's own state but by the game's rules.
 
 ## Always
 
-A game with `corrections: "liveCorrections"` works otherwise; it is run by `FullRun` and the code in `bayou/`.
+A game with `corrections: "liveCorrections"` works otherwise; it is played by `FullSession` and the code in `bayou/`.
 
-Each device has a history of its events, apart from the others'. The root gets all, decides the order in each, and runs each event again. If its condition no longer holds, its `merge` runs in its place, and the device takes back what it had shown.
+Each device has a history of its events, apart from the others', under its *owner number*: the root has 1. When a device joins, the root admits it and answers with its number, the place of its admission plus 2 (`LinkFrame::What::Joined`); the device plays once it has it, and keeps it across reboots. A device whose class changes is admitted again and gets a new number. Published values name each owner's class (`PublicationTraffic`). The root gets all, decides the order in each, and runs each event again. If its condition no longer holds, its `merge` runs in its place, and the device takes back what it had shown.
 
 There are no transactions, invariants, views on the admin page, or corrections.
 

@@ -41,13 +41,13 @@ class Airtime {
   public:
     /// Fixed priorities, highest first, as in docs/radio.md.
     enum class Priority : std::uint8_t {
-        Command = 1,      ///< The root's register push, by Flood: a start, a pause, a run, a timeline event.
+        Command = 1,      ///< The root's register push, by Flood: a start, a pause, a session, a timeline event.
         Ack = 2,          ///< The root's acknowledgements of uplink events.
-        Register = 3,     ///< Run control passed on between neighbours.
+        Register = 3,     ///< Session control passed on between neighbours.
         Shared = 4,       ///< Shared values, before the events that changed them (`shared::Gossip`).
         Requests = 5,     ///< A resident's uplink events to the root.
         Transactions = 6, ///< Offers and answers of transactions between neighbours (games with a partial root).
-        Session = 7,      ///< The run's own traffic: the state carrier, or the router of a game with a full root.
+        Session = 7,      ///< The session's own traffic: the state carrier, or the router of a game with a full root.
         Corrections = 8,  ///< A full root's pause corrections, at most one frame a second.
         Transfer = 9,     ///< Object adverts, wants and chunks; takes what the others leave.
     };
@@ -71,7 +71,7 @@ class Airtime {
         virtual std::optional<Frame> poll(std::uint64_t local_ms, std::span<std::uint8_t> output) = 0;
     };
 
-    /// A full root's device with shared values has the most, ten: five of Node and five of its run.
+    /// A full root's device with shared values has the most, ten: five of Node and five of its session.
     static constexpr std::size_t max_sources = 12;
 
     std::function<void(const std::vector<std::uint8_t>&, std::uint8_t ttl)> send; ///< By Flood; may be empty.

@@ -54,7 +54,7 @@ struct OwnerSessionConfig {
     void* eviction_context = nullptr;
     /**
      * Authority of a pausable game: whether an event created at session time `created` is skipped, judged at session
-     * time `now`; empty while run control does not yet cover `created`. Unset: nothing is skipped.
+     * time `now`; empty while session control does not yet cover `created`. Unset: nothing is skipped.
      */
     std::function<std::optional<bool>(TimePoint created, TimePoint now)> discard_paused{};
     /// The device's own history: what its events' reads of other devices record; null reads none.

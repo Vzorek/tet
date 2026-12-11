@@ -1,4 +1,4 @@
-// A device's persistent name (docs/runs.md): its advertisement, and the setup rows that match it.
+// A device's persistent name (docs/sessions.md): its advertisement, and the setup rows that match it.
 #include "bricks/tet/setup_validation.hpp"
 #include "support/recording_hardware.hpp"
 
@@ -77,8 +77,8 @@ void rows() {
     using Row = tet::Setup::Row;
     using Code = tet::SetupProblem::Code;
     tet::Setup setup{
+        .number = 1,
         .name = "round",
-        .revision = 1,
         .game = "routing",
         .info = {{.key = 9, .value = 2}},
         .rows = {{.match = Row::name_match, .name = "B", .class_name = "factory"},
@@ -87,18 +87,19 @@ void rows() {
                  {.match = Row::colour_match | Row::marking_match, .colour = 2, .marking = 9, .class_name = "truck"}}};
     require(tet::decode_setup(tet::encode(setup)) == setup, "rows and game info round-trip");
 
-    setup.devices = {{.id = 2, .link = "truck"},
-                     {.id = 3, .link = "", .place = tet::Setup::Place{.map = "home", .x = 1, .y = 10'000}},
-                     {.id = 9, .nickname = "Gate"}};
-    require(tet::decode_setup(tet::encode(setup)) == setup, "what is said of devices round-trips");
-    require(setup.device(9)->nickname == "Gate" && !setup.device(4), "and is found by MAC");
+    tet::Notes notes{.setup = 1,
+                     .devices = {{.id = 2, .link = "truck"},
+                                 {.id = 3, .link = "", .place = tet::Notes::Place{.map = "home", .x = 1, .y = 10'000}},
+                                 {.id = 9, .nickname = "Gate"}}};
+    require(tet::decode_notes(tet::encode(notes)) == notes, "the root's notes of devices round-trip");
+    require(notes.device(9)->nickname == "Gate" && !notes.device(4), "and are found by MAC");
 
-    const auto refused_devices = [&](const std::vector<tet::Setup::Device>& devices) {
-        auto bad = setup;
+    const auto refused_devices = [&](const std::vector<tet::Notes::Device>& devices) {
+        auto bad = notes;
         bad.devices = devices;
 
         try {
-            tet::decode_setup(tet::encode(bad));
+            tet::decode_notes(tet::encode(bad));
         } catch (const std::runtime_error&) {
             return true;
         }
@@ -106,10 +107,9 @@ void rows() {
         return false;
     };
     require(refused_devices({{.id = 2}, {.id = 2}}) && refused_devices({{.id = 3}, {.id = 2}}), "once and in order");
-    require(refused_devices({{.id = 2, .place = tet::Setup::Place{.x = 10'001}}}) &&
+    require(refused_devices({{.id = 2, .place = tet::Notes::Place{.x = 10'001}}}) &&
                 refused_devices({{.id = 2, .nickname = std::string(33, 'x')}}),
             "a place on the map and a short nickname");
-    setup.devices.clear();
 
     require(setup.device_row(3, "B") == 1, "a MAC row before a name row");
     require(setup.device_row(4, "B") == 0 && !setup.device_row(4, "") && !setup.device_row(4, "C"), "by name");

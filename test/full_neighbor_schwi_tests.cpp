@@ -127,7 +127,7 @@ struct Field {
                                      .delivery_delay = 2ms}}};
     std::vector<schwi::TypedDeviceHandle<State>> nodes;
     std::chrono::milliseconds now{0};
-    std::uint64_t setup = 0;
+    std::uint16_t setup = 1;
 
     explicit Field(const std::vector<std::uint8_t>& game = package, const Classes& kinds = classes) {
         const auto type = sim.add_device_class(
@@ -153,12 +153,12 @@ struct Field {
         }
 
         const auto index = tet::decode_package_index(game);
-        const tet::Setup plan{.name = "full-charging", .revision = 1, .game = index.name};
+        const tet::Setup plan{.number = 1, .name = "full-charging", .game = index.name};
 
         for (std::size_t i = 0; i < Count; ++i)
             node(i).library().put(game);
 
-        setup = node(Root).library().put(tet::encode(plan));
+        node(Root).library().put(tet::encode(plan));
     }
 
     static void bind(schwi::Context& ctx, Resident& resident) {
@@ -250,9 +250,9 @@ struct Field {
         return true;
     }
 
-    const tet::test::Node::PartialRun& run(std::size_t i) {
+    const tet::test::Node::PartialSession& run(std::size_t i) {
         const auto* out = node(i).partial();
-        require(out != nullptr, "the default mode plays as a partial run");
+        require(out != nullptr, "the default mode plays as a partial session");
         return *out;
     }
 
@@ -342,7 +342,7 @@ void walk() {
     field.pass(3000ms);
     require(field.pack(Quin, "docked") == 1, "Quin docks once it is open");
 
-    // Paused: Pat walks to charger B and docks only when the run resumes; no tick fires meanwhile.
+    // Paused: Pat walks to charger B and docks only when the session resumes; no tick fires meanwhile.
     field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.pause(local); });
     field.pass(1000ms);
     const auto paused = field.pack(Pat, "charge");
@@ -397,7 +397,7 @@ struct Played {
     std::size_t bytes = 0;
 };
 
-/// Opens the run with Pat's ticks merging or not and starts it.
+/// Opens the session with Pat's ticks merging or not and starts it.
 void open(Field& field, bool merging) {
     field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.create_session(field.setup, local); });
     field.pass(3000ms);
@@ -410,7 +410,7 @@ void open(Field& field, bool merging) {
     // A test knob: whether the pack's ticks merge (docs/storage.md); under "liveCorrections"
     // they never do.
     if (!field.node(Pat).full())
-        const_cast<tet::test::Node::PartialRun&>(field.run(Pat)).local()->merging = merging;
+        const_cast<tet::test::Node::PartialSession&>(field.run(Pat)).local()->merging = merging;
 
     field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
 }
@@ -632,7 +632,7 @@ void console_views() {
     };
 
     check(!tet::views_query(field.node(Root).partial(), mac(Root), "status", 0), "other commands are not queries");
-    check(refused("device 0"), "no views before a run loads");
+    check(refused("device 0"), "no views before a session loads");
     open(field, true);
     field.pass(5000ms);
     field.move(Pat, {1, 5});
@@ -718,7 +718,7 @@ void console_views() {
         try {
             return log().first >= before;
         } catch (const std::runtime_error&) {
-            return false; // no views until the run loads again
+            return false; // no views until the session loads again
         }
     }),
           "the restarted root replays its encounters");
@@ -788,7 +788,7 @@ void always_ticks(const std::vector<std::uint8_t>& ticks) {
 }
 
 /**
- * The encounter events of a game that runs as a `FullRun` (full-ticks, under corrections "liveCorrections"): Pat docks
+ * The encounter events of a game that runs as a `FullSession` (full-ticks, under corrections "liveCorrections"): Pat docks
  * at charger A and leaves it, and both events record A's whole 6-byte id, which the root commits. `Interactions::meet`
  * once kept the leaving neighbors in 32-bit words, so the leave recorded 1 for 020000000001.
  */

@@ -15,7 +15,7 @@ The build checks a game before it can run. What it says has a number, `GAME1005`
 - **`GAME1012`**: a timeline event is declared `once`, but may be sent twice. Let its rule remember that it was sent, and test that.
 - **`GAME1013`**: too long for one radio message. Give the numbers smaller ranges, or send fewer.
 - **`GAME1014`**: devices would seem to leave when one message is lost. Make `leaveAfter` at least three times `advertiseEvery`. Or `pairs` names two classes that have nothing to do with each other.
-- **`GAME1015`**: how many timeline events fit in a run. As a warning: the root may send more. Then the rest are refused, and the game goes on.
+- **`GAME1015`**: how many timeline events fit in a session. As a warning: the root may send more. Then the rest are refused, and the game goes on.
 - **`GAME1016`**: `corrections` does not allow this: with `"liveCorrections"`, there are no transactions, and values of the game only grow.
 - **`GAME1017`**: an invariant is wrong. As a warning: nothing checks the invariants, as the game has a partial root, or `"liveCorrections"`.
 - **`GAME1018`**: `onLeave` reads or trades with the device that left. It is gone: only its `id` is known. Do it in `onEnter`.
@@ -29,7 +29,7 @@ The build checks a game before it can run. What it says has a number, `GAME1005`
 A game:
 
 - 32 classes, the game among them
-- 1362 bytes of timeline events in a run. One takes 7 and its values; a pause and resume take 12; a change of a runtime param counts as an event.
+- 1367 bytes of timeline events in a session. One takes 7 and its values; a pause and resume take 12; a change of a runtime param counts as an event.
 - 64 setup values, counted over all classes
 - 255 [values of the game](state.md#values-of-the-game)
 - 64 KB, once built
@@ -49,9 +49,8 @@ An event:
 - 32 inputs
 - 4 changes of values of the game
 
-A run:
+A session:
 
-- 180 devices
 - 65535 requests, or changes of values of the game, from each device
 
 A number is whole, from 0 to 4294967295; a value of the game's up to 2147483647. A timer or period is at least a second.

@@ -18,7 +18,7 @@
 #include "bricks/tet/partial/timeline_events.hpp"
 #include "bricks/tet/radio/ack_batch.hpp"
 #include "bricks/tet/radio/publication_traffic.hpp"
-#include "bricks/tet/run.hpp"
+#include "bricks/tet/session.hpp"
 
 #include <algorithm>
 #include <array>
@@ -65,7 +65,7 @@ inline TimelineEvents::DataBytes timeline_event_bytes(const bayou::SessionGame& 
 }
 
 /**
- * @brief A run of a game with a partial root (package ABI 2): the device's or the root's play, timeline events and the
+ * @brief A session of a game with a partial root (package ABI 2): the device's or the root's play, timeline events and the
  * state carrier.
  *
  * The plan picks components by role, for the class the register lists this device with. A device with a part:
@@ -76,14 +76,14 @@ inline TimelineEvents::DataBytes timeline_event_bytes(const bayou::SessionGame& 
  * refused and the game goes on (`warning`); after a restart, the root pushes those its records hold and the register
  * lacks.
  * Device input is taken only
- * while the run is active; the root's organizer events also while paused. So are a device's `onEnter` and `onLeave`
+ * while the session is active; the root's organizer events also while paused. So are a device's `onEnter` and `onLeave`
  * events, which every advertisement heard and every poll looks for (`LocalPlay::meet`), and its ticks, made before
  * them, before any input and before a timeline event is applied (`LocalPlay::tick`). A run of tick firings closes at a
  * pause (`LocalPlay::control`). An event that reads
  * physical state polls the device adapter's poll function over the hardware's `Sensors`. Transaction offers and answers
- * (`0xc5`, `0xc6`) go to `LocalPlay` from a member that is the frame's sender, also while paused, and its
+ * (`0xc5`, `0xc6`) go to `LocalPlay` from the resident that is the frame's sender, also while paused, and its
  * frames go out as their own airtime source; every poll gives up the transactions past their time.
- * A full journal stops the run with `Error::StorageFull`, a journal that no longer replays with `Error::Journal`. See
+ * A full journal stops the session with `Error::StorageFull`, a journal that no longer replays with `Error::Journal`. See
  * docs/architecture.md.
  *
  * A game with a full root in the default mode runs here too
@@ -91,9 +91,9 @@ inline TimelineEvents::DataBytes timeline_event_bytes(const bayou::SessionGame& 
  * record but a `P` to the root through a `RecordUplink` in place of the outbox, which is also its journal's reclaiming
  * policy; the root keeps `RootViews` of every device, which `RootPlay` archives and replays. Publications
  * (`bayou::PublicationTraffic`) carry the root's committed global values of each device, keyed by its place in the
- * register plus two. Every device relays others' records to the root and its acks back (`bayou::Relay`, docs/radio.md). While the run is
+ * register plus two. Every device relays others' records to the root and its acks back (`bayou::Relay`, docs/radio.md). While the session is
  * paused the organizer may correct a device (`correct`): the root sends the correction (`0xc7`) until the device's `X`
- * record arrives, and a device applies one only while it knows the run is paused at the pause the correction names
+ * record arrives, and a device applies one only while it knows the session is paused at the pause the correction names
  * (docs/full-root.md). The root checks the package's game invariants over every
  * device's actual state at most once a second after a change, warning of one two checks in a row find, and over a
  * correction's result before it is issued (`preview`): warnings, never refusals
@@ -106,7 +106,7 @@ inline TimelineEvents::DataBytes timeline_event_bytes(const bayou::SessionGame& 
  * device's own, its requests go out through its outbox and, under a full root, its `V` record to the root, which keeps
  * the guest's views from it (docs/cards.md).
  */
-template <chronicler::Journal Log> class BasicPartialRun final : public Run {
+template <chronicler::Journal Log> class BasicPartialSession final : public Session {
   public:
     using Device = BasicDevice<Log>;
     using Outbox = BasicOutbox<Log>;
@@ -121,25 +121,23 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
     /**
      * @param index The game, or null on a device that plays no part.
-     * @param sensors The device's hardware, which the poll function reads; it outlives the run.
-     * @throws HardError With `Error::Journal` if the run's records no longer replay; other exceptions if the class
+     * @param sensors The device's hardware, which the poll function reads; it outlives the session.
+     * @throws HardError With `Error::Journal` if the session's records no longer replay; other exceptions if the class
      * cannot be loaded.
      */
-    BasicPartialRun(RunResident resident, Device& device, Airtime& airtime, const Library& library,
-                    const Register& control, const Session& session, const Setup& setup, const PackageIndex* index,
-                    const Sensors& sensors)
-        : m_resident(std::move(resident)), m_device(device), m_airtime(airtime), m_sensors(sensors),
-          m_roster(control) {
-        const auto* own = control.member(m_resident.mac);
+    BasicPartialSession(SessionResident resident, Device& device, Airtime& airtime, const Library& library,
+                        const Register& control, const Setup& setup, const PackageIndex* index,
+                        const Sensors& sensors)
+        : m_resident(std::move(resident)), m_device(device), m_airtime(airtime), m_sensors(sensors) {
+        const auto& own = m_resident.own;
 
         if (!index || !own)
             return;
 
-        const auto code = library.package_code(session.game);
+        const auto code = library.package_code(control.game);
         const auto plan = carrier_plan(*index, own->class_index, m_resident.device_type);
         m_full_root = index->required_root == RootType::Full;
         m_setup = setup;
-        m_setup.devices.clear();
         m_keys = index->keys;
 
         for (const auto& type : index->classes)
@@ -148,26 +146,26 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         const auto engine = std::make_shared<bayou::JsEngine>(Game::arena_bytes);
 
         if (!m_resident.is_root)
-            load_host(*index, code, own->class_index, bayou::CardStore::run_tag(control.session, control.run), engine);
+            load_host(*index, code, own->class_index, bayou::CardStore::session_tag(control.root, control.session), engine);
 
         m_game = bayou::load_class<Game>(*index, code, own->class_index,
                                          index->adapter_range(own->class_index, m_resident.device_type), engine);
         m_slots = lvar_slots(*m_game);
-        m_carrier = std::make_unique<StateCarrier>(m_resident.random, m_roster, m_slots, plan);
+        m_carrier = std::make_unique<StateCarrier>(m_resident.random, m_slots, plan);
 
         if (m_full_root)
-            open_publications(static_cast<std::uint32_t>(control.run), *index);
+            open_publications(static_cast<std::uint32_t>(control.session), *index);
 
         // The root is the relayed frames' destination and relays nothing.
         if (m_full_root && !m_resident.is_root) {
             m_relay = std::make_unique<bayou::Relay>();
-            m_relay->open(control.root, static_cast<std::uint32_t>(control.run));
+            m_relay->open(control.root, static_cast<std::uint32_t>(control.session));
         }
 
-        // A run that cannot open (a journal it cannot replay) leaves no pointer to itself behind: its destructor does
-        // not run. `open_records` hands the journal one, `attach` the airtime.
+        // A session that cannot open (a journal it cannot replay) leaves no pointer to itself behind: its destructor does
+        // not session. `open_records` hands the journal one, `attach` the airtime.
         try {
-            open(static_cast<std::uint32_t>(control.run), session, setup, own->class_index, *index, code);
+            open(control.session, resolve_environment(*index, setup, control.seed()), own->class_index, *index, code);
         } catch (...) {
             if (m_local && m_full_root)
                 m_device.journal().use(nullptr);
@@ -180,12 +178,12 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         if (m_views)
             m_capacity = archive_warning(
                 std::max({static_cast<std::size_t>(std::ranges::count_if(setup.rows, &Setup::Row::device)),
-                          control.members.size(), std::size_t{1}}) -
+                          control.admitted.size(), std::size_t{1}}) -
                     1,
                 index->expected_hours);
     }
 
-    ~BasicPartialRun() override {
+    ~BasicPartialSession() override {
         if (m_local && m_full_root)
             m_device.journal().use(nullptr);
 
@@ -196,10 +194,10 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             m_airtime.flood().adapt(false);
     }
 
-    BasicPartialRun(const BasicPartialRun&) = delete;
-    BasicPartialRun& operator=(const BasicPartialRun&) = delete;
+    BasicPartialSession(const BasicPartialSession&) = delete;
+    BasicPartialSession& operator=(const BasicPartialSession&) = delete;
 
-    /// Device input only while the run is active; the root's organizer events also while it is paused.
+    /// Device input only while the session is active; the root's organizer events also while it is paused.
     bool input(const std::string& hardware_event, std::uint64_t local_ms) override {
         if (m_local) {
             if (!m_device.active())
@@ -288,7 +286,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             m_heard.at(sender) = local_ms + 1;
     }
 
-    /// Pushes or applies the timeline's events, then fires the ticks and a scheduled event that are due while the run is
+    /// Pushes or applies the timeline's events, then fires the ticks and a scheduled event that are due while the session is
     /// active.
     void poll(std::uint64_t local_ms) override {
         m_now = local_ms;
@@ -352,9 +350,9 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
     std::string problem() const override {
         if (m_root && m_root->oversized())
-            return "the root's snapshot outgrew one journal record; input stops until a new run";
+            return "the root's snapshot outgrew one journal record; input stops until a new session";
 
-        return error() ? "device journal full: the run's records are not stored; input stops until a new run"
+        return error() ? "device journal full: the session's records are not stored; input stops until a new session"
                        : std::string{};
     }
 
@@ -399,14 +397,14 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     /**
      * Root, under a full root: the game invariants that would not hold were device `device` corrected with `writes`
      * (`correct`), over a copy of its actual view: a warning, the correction may be issued all the same.
-     * @throws std::invalid_argument If this is not a full root or no device of the run has that id.
+     * @throws std::invalid_argument If this is not a full root or no device of the session has that id.
      * @throws std::runtime_error If the check itself fails: out of memory or time.
      */
     std::vector<Invariants::Violation> preview(DeviceId device, std::span<const Correction::Write> writes) {
         const auto* target = m_views ? m_views->device(device) : nullptr;
 
         if (!target)
-            throw std::invalid_argument("no device of the run has that id");
+            throw std::invalid_argument("no device of the session has that id");
 
         if (!m_invariants)
             return {};
@@ -427,7 +425,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     /**
      * Root, under a full root: the organizer's pause correction of device `device`, `writes` its absolute values
      * (`RootPlay::correct`). Returns its number.
-     * @throws std::invalid_argument If this is not a full root, the run is not paused, or `RootPlay::correct` refuses.
+     * @throws std::invalid_argument If this is not a full root, the session is not paused, or `RootPlay::correct` refuses.
      * @throws std::runtime_error If the journal is full.
      */
     std::uint32_t correct(DeviceId device, std::span<const Correction::Write> writes) {
@@ -437,7 +435,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
             throw std::invalid_argument("only a full root corrects a device");
 
         if (m_device.active() || timeline.boundaries() < 2)
-            throw std::invalid_argument("a device is corrected only while the run is paused");
+            throw std::invalid_argument("a device is corrected only while the session is paused");
 
         return m_root->correct(device, writes, static_cast<std::uint32_t>(timeline.boundaries()));
     }
@@ -492,7 +490,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     }
 
     /// The hardware reports no guest on the reader: the host's guest is no neighbor; its `onLeave` for one that entered,
-    /// once the run is active (`LocalPlay::leave`).
+    /// once the session is active (`LocalPlay::leave`).
     void left(std::uint64_t local_ms) override {
         if (m_host && m_local)
             m_host->left(*m_local, time(local_ms), m_device.active());
@@ -517,7 +515,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         return m_timeline;
     }
 
-    /// This device's class, whose layouts read its records; nothing before a run loads.
+    /// This device's class, whose layouts read its records; nothing before a session loads.
     const Game* game() const {
         return m_game.get();
     }
@@ -604,11 +602,10 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         std::uint64_t m_next_relay = 0;
     };
 
-    RunResident m_resident;
+    SessionResident m_resident;
     Device& m_device;
     Airtime& m_airtime;
     const Sensors& m_sensors;
-    Roster m_roster;
     std::vector<LvarTable::Slot> m_slots;
     // The engine outlives the plays that run it.
     std::unique_ptr<Game> m_game;
@@ -640,12 +637,12 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     /// Records admitted, root events, devices in the views and shared writes counted then.
     std::tuple<std::uint64_t, std::uint32_t, std::size_t, std::uint32_t> m_checked;
     std::size_t m_class_index = 0; ///< This resident's class.
-    std::size_t m_members = 0;                ///< Members of the register joined to the publications.
-    std::uint32_t m_run = 0;
+    std::size_t m_members = 0;                ///< Admissions joined to the views and publications.
+    std::uint32_t m_session = 0;
     std::vector<Airtime::Source*> m_attached;
     std::uint64_t m_now =
         0; ///< Local time of the frame being handled: a timeline event applied from it is stamped with it.
-    bool m_paused = true;    ///< The run was not active at the last `meet`: not started yet, or paused.
+    bool m_paused = true;    ///< The session was not active at the last `meet`: not started yet, or paused.
     std::string m_capacity;  ///< Under a full root, why the root's journal may not hold the game.
 
     /// The device an uplink frame names as its own, 0 if it does not read.
@@ -665,8 +662,8 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     }
 
     /**
-     * The ticks that are due, then neighbors entering and leaving the device's bindings, only while the run is active;
-     * see `LocalPlay::tick` and `LocalPlay::meet`. A pause and a resume raise the run-control version.
+     * The ticks that are due, then neighbors entering and leaving the device's bindings, only while the session is active;
+     * see `LocalPlay::tick` and `LocalPlay::meet`. A pause and a resume raise the session-control version.
      */
     void meet(std::uint64_t local_ms) {
         if (!m_local)
@@ -693,13 +690,13 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         if (bytes[0] != UplinkFrame::tag)
             return;
 
-        if (const auto frame = UplinkFrame::read(bytes); frame && frame->run == m_run && m_views->device(frame->owner))
+        if (const auto frame = UplinkFrame::read(bytes); frame && frame->session == m_session && m_views->device(frame->owner))
             m_heard.at(frame->owner) = local_ms + 1;
     }
 
     /**
-     * A `0xc5` or `0xc6` frame heard from `mac`: taken only from the resident it names as its sender, a member, in
-     * this run, by a device with a part. Ticks whose period has come go first, as before any record.
+     * A `0xc5` or `0xc6` frame heard from `mac`: taken only from the resident it names as its sender, in
+     * this session, by a device with a part. Ticks whose period has come go first, as before any record.
      */
     void exchanged(std::uint64_t mac, std::span<const std::uint8_t> bytes, std::uint64_t local_ms) {
         if (!m_local)
@@ -707,29 +704,28 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
         const auto offer = OfferFrame::read(bytes, [&](std::uint8_t type) { return m_local->offer_bytes(type); });
         const auto answers = offer ? std::nullopt : AnswerFrame::read(bytes);
-        const auto run = offer ? offer->run : answers ? answers->run : 0;
+        const auto session = offer ? offer->session : answers ? answers->session : 0;
         const auto sender = offer ? offer->sender : answers ? answers->sender : 0;
-        const auto sender_class = m_roster.class_of(sender);
 
-        if ((!offer && !answers) || run != m_run || mac != sender || !m_roster.has(mac) || !sender_class)
+        if ((!offer && !answers) || session != m_session || mac != sender)
             return;
 
         if (m_device.active())
             m_local->tick(time(local_ms));
 
         if (offer)
-            m_local->offer(*sender_class, *offer, time(local_ms));
+            m_local->offer(offer->class_index, *offer, time(local_ms));
 
         for (const auto& answer : answers ? answers->items() : std::span<const AnswerFrame::Answer>{})
             m_local->answer(sender, answer, time(local_ms));
     }
 
-    /// A device under a full root: its correction in this run, applied only while it knows the run is paused at the
+    /// A device under a full root: its correction in this session, applied only while it knows the session is paused at the
     /// correction's pause.
     void corrected(std::span<const std::uint8_t> bytes) {
         const auto frame = m_local && m_full_root ? CorrectionFrame::read(bytes) : std::nullopt;
 
-        if (!frame || frame->run != m_run)
+        if (!frame || frame->session != m_session)
             return;
 
         for (const auto& correction : frame->corrections) {
@@ -739,19 +735,19 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         }
     }
 
-    /// Replays the run's records into the role's play. Anything replay throws is the journal's.
-    void open(std::uint32_t run, const Session& session, const Setup& setup, std::size_t own,
+    /// Replays the session's records into the role's play. Anything replay throws is the journal's.
+    void open(std::uint32_t session, const std::vector<EnvironmentValue>& environment, std::size_t own,
               const PackageIndex& index, const PackageCode& code) {
-        m_run = run;
+        m_session = session;
         m_class_index = own;
 
         const auto row = setup_row(m_resident.mac);
         std::vector<bayou::SetupEntry> external;
 
-        for (const auto& value : session.environment)
+        for (const auto& value : environment)
             external.push_back({.key = value.code, .value = value.value});
 
-        const bayou::SetupContext context{.mac = id_bytes(m_resident.mac), .run_seed = run, .row = row};
+        const bayou::SetupContext context{.mac = id_bytes(m_resident.mac), .session_seed = session, .row = row};
 
         try {
             if (m_resident.is_root) {
@@ -765,9 +761,9 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
                 };
 
                 if (m_full_root)
-                    open_views(run, index, code, external);
+                    open_views(session, index, code, external);
 
-                m_root->open(run, m_resident.mac, context, external);
+                m_root->open(session, m_resident.mac, context, external);
                 m_device.recovered_time(m_root->session());
             } else {
                 m_local = std::make_unique<LocalPlay>(*m_game, m_device.journal(), *m_carrier, m_outbox);
@@ -779,9 +775,9 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
                 m_local->interactions().guests = m_host.get();
 
                 if (m_full_root)
-                    open_records(run);
+                    open_records(session);
 
-                m_local->open(run, m_resident.mac, context, external);
+                m_local->open(session, m_resident.mac, context, external);
 
                 // Ticks whose period came before the event go first, so the journal holds what happened in order. The
                 // reaction runs at the game time of the event's place in the timeline, the same on every device.
@@ -796,11 +792,11 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
                                 });
             }
 
-            start_values(session);
+            start_values(environment);
 
             if (!m_game->shared().empty())
                 m_gossip = std::make_unique<shared::Gossip>(
-                    m_local ? static_cast<shared::Store&>(*m_local) : *m_root, run, m_local ? m_resident.mac : 0,
+                    m_local ? static_cast<shared::Store&>(*m_local) : *m_root, session, m_local ? m_resident.mac : 0,
                     m_resident.random, [this](std::uint64_t local_ms) { return time(local_ms).session; });
         } catch (const HardError&) {
             throw;
@@ -809,7 +805,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         } catch (const std::invalid_argument&) {
             throw; // Not a partial-root runtime class: the package's, not the journal's.
         } catch (const std::exception& error) {
-            throw HardError(Error::Journal, std::string("the run's records do not replay: ") + error.what());
+            throw HardError(Error::Journal, std::string("the session's records do not replay: ") + error.what());
         }
     }
 
@@ -817,10 +813,10 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
      * Joins the session's environment start values into the LVar table under `environment_id`, which no device has, as
      * a full root does: every device holds the session, so each joins them itself and none waits for a frame.
      */
-    void start_values(const Session& session) {
+    void start_values(const std::vector<EnvironmentValue>& environment) {
         const auto& table = m_carrier->lvars();
 
-        for (const auto& start : session.environment) {
+        for (const auto& start : environment) {
             const auto slot = table.slot_of(start.code, 0);
 
             if (!slot)
@@ -861,15 +857,15 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         if (m_views)
             add(m_root->corrections(), Airtime::Priority::Corrections);
 
-        // Only a partial-root run reports what Flood failed to deliver, so the TTL adapts while one is loaded.
+        // Only a partial-root session reports what Flood failed to deliver, so the TTL adapts while one is loaded.
         m_outbox.report(m_airtime.flood());
         m_records.report(m_airtime.flood());
         m_airtime.flood().adapt(true);
     }
 
     /// A full root's publications: the package's layout of global values, stamped with the root's game time.
-    void open_publications(std::uint32_t run, const PackageIndex& index) {
-        bayou::PublicationTraffic::Run traffic{.epoch = run, .layout = index.published};
+    void open_publications(std::uint32_t session, const PackageIndex& index) {
+        bayou::PublicationTraffic::Session traffic{.epoch = session, .layout = index.published};
         traffic.game_time = [this](std::uint64_t local_ms) { return m_device.game_time(local_ms); };
         m_publications.open(std::move(traffic));
     }
@@ -885,14 +881,14 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
     }
 
     /// A device's records go to the full root through `m_records`, which also decides what its journal may reclaim.
-    void open_records(std::uint32_t run) {
-        m_records.open(run, m_resident.mac, m_device.journal(), m_resident.random());
+    void open_records(std::uint32_t session) {
+        m_records.open(session, m_resident.mac, m_device.journal(), m_resident.random());
         m_device.journal().use(&m_records);
         m_local->uploads = &m_records;
     }
 
-    /// The root's views of every device, each device's class loaded at its first member; members join them now.
-    void open_views(std::uint32_t run, const PackageIndex& index, const PackageCode& code,
+    /// The root's views of every device, each device's class loaded at its first admission; admissions join them now.
+    void open_views(std::uint32_t session, const PackageIndex& index, const PackageCode& code,
                     const std::vector<bayou::SetupEntry>& external) {
         auto load = [index, code](std::size_t class_index) {
             if (class_index >= index.classes.size())
@@ -900,13 +896,13 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
             return bayou::load_class<Game>(index, code, class_index, std::nullopt, Game::arena_bytes);
         };
-        m_views = std::make_unique<RootViews>(run, std::move(load), external);
+        m_views = std::make_unique<RootViews>(session, std::move(load), external);
         m_root->views = m_views.get();
 
         // A device's initial state, for `conserved`, from the setup as it joined (`join_members`).
-        auto initial = [this, run, external](const Invariants::Device& device) {
+        auto initial = [this, session, external](const Invariants::Device& device) {
             const auto row = setup_row(device.id);
-            return device.game->initial({.mac = id_bytes(device.id), .run_seed = run, .row = row}, external);
+            return device.game->initial({.mac = id_bytes(device.id), .session_seed = session, .row = row}, external);
         };
 
         // Invariants that do not load, even for want of memory, are warned about: they never stop the game.
@@ -955,7 +951,7 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
         m_found = std::move(found);
     }
 
-    /// The root's own class and every device of the run as it shows its state now.
+    /// The root's own class and every device of the session as it shows its state now.
     std::vector<Invariants::Device> snapshot() const {
         std::vector<Invariants::Device> out{
             {.class_index = m_class_index, .id = m_resident.mac, .game = m_game.get(), .state = &m_root->state()}};
@@ -987,53 +983,56 @@ template <chronicler::Journal Log> class BasicPartialRun final : public Run {
 
         return "the root's journal holds about " + std::to_string(capacity / hour) + " h of " +
                std::to_string(devices) + " devices' records, under the game's expected " + std::to_string(hours) +
-               " h; a full journal stops the run";
+               " h; a full journal stops the session";
     }
 
-    /// The setup values of member `mac`, from the row it joined with.
+    /// The setup values of device `mac`, from the row it was admitted with; this device's own from its own row.
     std::vector<bayou::SetupEntry> setup_row(DeviceId mac) const {
-        const auto* member = m_device.state().member(mac);
-        return setup_entries(m_keys, m_setup, member ? m_setup.row(member->row) : nullptr);
+        const auto* admission = mac == m_resident.mac && m_resident.own ? &*m_resident.own
+                                                                         : m_device.state().admission(mac);
+        return setup_entries(m_keys, m_setup, admission ? m_setup.row(admission->row) : nullptr);
     }
 
     /**
-     * The register's members joined to a full root's publications and, on a device, to its relay, each keyed by its
-     * place plus two; on the root,
-     * also to its views, every member but the root and guests, each publishing its committed global values.
+     * A full root's admissions joined to its views and publications, every device but the root and guests, each
+     * publishing its committed global values under its owner number: its admission's place plus two. A device
+     * admitted again, with another class, starts over under its new number.
      */
     void join_members() {
-        if (!m_full_root)
+        if (!m_full_root || !m_views)
             return;
 
-        for (const auto& members = m_device.state().members; m_members < members.size(); ++m_members) {
-            const auto& member = members[m_members];
+        for (const auto& admitted = m_device.state().admitted; m_members < admitted.size(); ++m_members) {
+            const auto& admission = admitted[m_members];
             const auto owner = static_cast<std::uint32_t>(m_members + 2);
-            const auto own = member.id == m_resident.mac;
-            m_publications.join({.owner = owner, .mac = member.id, .class_id = member.class_index + 1u});
+            const auto own = admission.id == m_resident.mac;
+            const auto class_id = admission.class_index + 1u;
 
-            if (m_relay)
-                m_relay->join({.owner = owner, .mac = member.id});
-
-            if (!m_views || (!own && m_guests.at(member.class_index)))
+            if (!own && m_guests.at(admission.class_index))
                 continue;
 
             if (own) {
                 m_publications.add({.owner = owner,
+                                    .class_id = class_id,
                                     .values = m_own_values.get(),
                                     .fields = bayou::PublicationTraffic::globals(*m_game),
                                     .own = true});
                 continue;
             }
 
-            const auto& device = m_views->add(member.id, owner, member.class_index, setup_row(member.id));
+            if (const auto* known = m_views->device(admission.id))
+                m_publications.remove(known->owner);
+
+            const auto& device = m_views->add(admission.id, owner, admission.class_index, setup_row(admission.id));
             m_publications.add({.owner = owner,
+                                .class_id = class_id,
                                 .values = device.values.get(),
-                                .fields = bayou::PublicationTraffic::globals(m_views->class_game(member.class_index)),
+                                .fields = bayou::PublicationTraffic::globals(m_views->class_game(admission.class_index)),
                                 .own = true});
         }
     }
 };
 
-using PartialRun = BasicPartialRun<chronicler::Chronicler>;
+using PartialSession = BasicPartialSession<chronicler::Chronicler>;
 
 } // namespace bricks::tet::partial

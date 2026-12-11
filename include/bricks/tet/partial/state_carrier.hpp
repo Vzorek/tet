@@ -29,6 +29,7 @@ class StateCarrier final : public Airtime::Source {
   public:
     /// What this resident's class advertises and hears, as the package and the setup decide.
     struct Plan {
+        std::uint8_t class_index = 0;   ///< The class this resident plays, which its frames name.
         std::uint64_t advertise_ms = 0; ///< The advertisement period, or 0 if no class hears this one.
         Neighborhood::Plan neighbors;   ///< Empty if this class hears no other.
     };
@@ -41,29 +42,14 @@ class StateCarrier final : public Airtime::Source {
         .redundancy = 2,
     };
 
-    /**
-     * @brief What the setup says about other residents.
-     */
-    class Directory {
-      public:
-        virtual ~Directory() = default;
-
-        /// Whether the resident with this MAC plays in the run; its id is its MAC.
-        virtual bool has(std::uint64_t mac) const = 0;
-
-        /// The class index `owner` plays.
-        virtual std::optional<std::size_t> class_of(DeviceId owner) const = 0;
-    };
-
-    StateCarrier(std::function<std::uint64_t()> random, const Directory& directory,
-                 std::span<const LvarTable::Slot> slots, Plan plan)
-        : m_trickle(std::move(random), timing), m_directory(directory), m_lvars(slots),
+    StateCarrier(std::function<std::uint64_t()> random, std::span<const LvarTable::Slot> slots, Plan plan)
+        : m_trickle(std::move(random), timing), m_lvars(slots), m_class_index(plan.class_index),
           m_advertise_ms(plan.advertise_ms), m_neighborhood(std::move(plan.neighbors)) {}
 
-    /// Starts carrying for this resident as `owner` in `run`, with nothing known.
-    void open(std::uint32_t run, DeviceId owner) {
+    /// Starts carrying for this resident as `owner` in `session`, with nothing known.
+    void open(std::uint32_t session, DeviceId owner) {
         close();
-        m_run = run;
+        m_session = session;
         m_owner = owner;
         m_open = true;
     }
@@ -103,14 +89,13 @@ class StateCarrier final : public Airtime::Source {
 
         const auto frame = StateFrame::read(bytes, m_lvars.widths());
 
-        if (!m_open || !frame || frame->run != m_run || frame->owner == m_owner)
+        if (!m_open || !frame || frame->session != m_session || frame->owner == m_owner)
             return true;
 
-        // Only the owner's own resident speaks for its neighborhood values; LVar entries may come from anyone.
-        const auto class_index = m_directory.class_of(frame->owner);
-
-        if (m_neighborhood.listens() && mac == frame->owner && m_directory.has(mac) && class_index)
-            m_neighborhood.hear(frame->owner, *class_index, frame->sequence, frame->beacon(), rssi, now);
+        // Only the owner's own resident speaks for its neighborhood values, as the class it names; LVar entries may come
+        // from anyone.
+        if (m_neighborhood.listens() && mac == frame->owner)
+            m_neighborhood.hear(frame->owner, frame->class_index, frame->sequence, frame->beacon(), rssi, now);
 
         for (const auto& entry : frame->entries())
             m_lvars.join(entry);
@@ -137,7 +122,11 @@ class StateCarrier final : public Airtime::Source {
         if (!(advertises && m_changed) && !periodic && !m_lvars.has_news() && !trickle)
             return std::nullopt;
 
-        StateFrame frame{.run = m_run, .owner = m_owner, .sequence = m_sequence, .digest = m_lvars.digest()};
+        StateFrame frame{.session = m_session,
+                         .owner = m_owner,
+                         .class_index = m_class_index,
+                         .sequence = m_sequence,
+                         .digest = m_lvars.digest()};
 
         // No class hears a class that does not advertise: its frames carry LVars alone.
         if (advertises)
@@ -185,6 +174,11 @@ class StateCarrier final : public Airtime::Source {
         return m_lvars;
     }
 
+    /// The class this resident plays, which its frames name.
+    std::uint8_t class_index() const {
+        return m_class_index;
+    }
+
     /// The resident this carrier carries for, as `open` named it.
     DeviceId owner() const {
         return m_owner;
@@ -192,6 +186,11 @@ class StateCarrier final : public Airtime::Source {
 
     const Neighborhood& neighborhood() const {
         return m_neighborhood;
+    }
+
+    /// What this resident advertises now.
+    std::span<const std::uint8_t> beacon() const {
+        return m_beacon;
     }
 
     /// The advertisement period of this resident's class, or 0 if it does not advertise.
@@ -206,12 +205,12 @@ class StateCarrier final : public Airtime::Source {
 
   private:
     Trickle m_trickle;
-    const Directory& m_directory;
     LvarTable m_lvars;
+    std::uint8_t m_class_index;
     std::uint64_t m_advertise_ms;
     Neighborhood m_neighborhood;
     bool m_open = false;
-    std::uint32_t m_run = 0;
+    std::uint32_t m_session = 0;
     DeviceId m_owner = 0;
     std::vector<std::uint8_t> m_beacon;
     std::uint32_t m_sequence = 0;

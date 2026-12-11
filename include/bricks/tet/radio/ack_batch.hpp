@@ -23,9 +23,9 @@ namespace bricks::tet {
  */
 class AckBatch final : public Airtime::Source {
   public:
-    /// Starts acknowledging in `run`.
-    void open(std::uint32_t run) {
-        m_run = run;
+    /// Starts acknowledging in `session`.
+    void open(std::uint32_t session) {
+        m_session = session;
         clear();
         m_open = true;
     }
@@ -60,7 +60,7 @@ class AckBatch final : public Airtime::Source {
         if (!m_open || m_pending.empty())
             return std::nullopt;
 
-        AckFrame frame{.run = m_run};
+        AckFrame frame{.session = m_session};
         std::size_t taken = 0;
 
         while (taken < m_pending.size() && frame.add(m_pending[taken]))
@@ -82,7 +82,7 @@ class AckBatch final : public Airtime::Source {
 
   private:
     bool m_open = false;
-    std::uint32_t m_run = 0;
+    std::uint32_t m_session = 0;
     std::deque<AckFrame::Acked> m_pending;
     std::size_t m_sent = 0;         ///< Entries ever taken off `m_pending`'s front.
     PerDevice<std::size_t> m_place; ///< Per device, its place in `m_pending` counted from the first ever, plus one.

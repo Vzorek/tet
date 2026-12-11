@@ -6,7 +6,7 @@
 namespace bricks::tet {
 
 /**
- * @brief The run's clock in milliseconds, within a second of the root's.
+ * @brief The session's clock in milliseconds, within a second of the root's.
  *
  * It runs through pauses; game time follows from it and the timeline. Every register comes with the
  * sender's clock, so a device that learns of a start knows the time as well.

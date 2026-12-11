@@ -108,23 +108,26 @@ void environment_is_shared(const std::string& packages, const std::filesystem::p
     tet::test::Node red(red_flash.storage(), 22, "generic", "player", tet::bayou::link_datagram_bytes, false, [] { return 9; });
     tet::test::Node blue(blue_flash.storage(), 33, "generic", "player", tet::bayou::link_datagram_bytes, false, [] { return 10; });
     const tet::Setup setup{
+        .number = 1,
         .name = "environment",
-        .revision = 1,
         .game = name,
         .info = {{.key = season_key, .value = 5}},
         .rows = {{.match = tet::Setup::Row::mac_match, .id = 22, .values = {{.key = team_key, .value = 0}}},
                  {.match = tet::Setup::Row::mac_match, .id = 33, .values = {{.key = team_key, .value = 1}}}}};
-    const auto setup_id = root.library().put(tet::encode(setup));
+    root.library().put(tet::encode(setup));
+    const std::uint16_t setup_id = setup.number;
     root.library().put(bytes);
 
     require(root.check_setup(setup_id).empty());
 
     auto wrong = setup;
+    wrong.number = 2;
     wrong.name = "wrong";
     wrong.info.clear();
+    root.library().put(tet::encode(wrong));
     std::string refused;
     try {
-        root.create_session(root.library().put(tet::encode(wrong)), 0);
+        root.create_session(wrong.number, 0);
     } catch (const std::runtime_error& error) {
         refused = error.what();
     }
@@ -140,18 +143,20 @@ void environment_is_shared(const std::string& packages, const std::filesystem::p
     wire(red, [&](const auto& packet) { root.receive(22, packet, now); });
     wire(blue, [&](const auto& packet) { root.receive(33, packet, now); });
 
-    const auto session_id = root.create_session(setup_id, 0);
-    const auto session = tet::decode_session(root.library().read(session_id));
-    require(session.environment.size() == 1 && session.environment[0].code == 131075);
-    const auto start = session.environment[0].value;
+    root.create_session(setup_id, 0);
+    const auto& control = root.device().state();
+    const auto environment =
+        tet::resolve_environment(tet::decode_package_index(root.library().package_source(control.game)), setup,
+                                 control.seed());
+    require(environment.size() == 1 && environment[0].code == 131075);
+    const auto start = environment[0].value;
     require(start >= 1000 && start <= 2000);
     require(start ==
-            bricks::tet::bayou::detail::bounded_capture(tet::environment_word(session.nonce, 131075), 1000, 2000));
+            bricks::tet::bayou::detail::bounded_capture(tet::environment_word(control.seed(), 131075), 1000, 2000));
 
     for (auto* player : {&red, &blue}) {
         player->library().put(bytes);
         player->library().put(tet::encode(setup));
-        player->library().put(root.library().read(session_id));
     }
 
     for (; now < 3000; now += 100) {
@@ -205,8 +210,9 @@ void timers_follow_game_time(const std::string& packages, const std::filesystem:
             root_flash.storage(), 11, "laptop", "", tet::bayou::link_datagram_bytes, true, [] { return 7; }, tet::RootType::Full, services());
         tet::test::Node player(player_flash.storage(), 22, "generic", "player", tet::bayou::link_datagram_bytes, false, [] { return 9; });
         const tet::Setup setup{
-            .name = "timers", .revision = 1, .game = name, .rows = {{.match = tet::Setup::Row::mac_match, .id = 22}}};
-        const auto setup_id = root.library().put(tet::encode(setup));
+            .number = 1, .name = "timers", .game = name, .rows = {{.match = tet::Setup::Row::mac_match, .id = 22}}};
+        root.library().put(tet::encode(setup));
+    const std::uint16_t setup_id = setup.number;
         root.library().put(bytes);
         player.library().put(bytes);
         player.library().put(tet::encode(setup));
@@ -227,7 +233,8 @@ void timers_follow_game_time(const std::string& packages, const std::filesystem:
             }
         };
 
-        player.library().put(root.library().read(root.create_session(setup_id, 0)));
+        root.create_session(setup_id, 0);
+        player.library().put(root.library().read(tet::setup_id(setup_id)));
         run(1000);
         require(root.problem().empty() && player.problem().empty());
         root.start(now);
@@ -292,14 +299,14 @@ struct RootField {
               root_flash.storage(), 33, "generic", "", tet::bayou::link_datagram_bytes, true, [] { return 12; }, tet::RootType::Full,
               bayou::file_root_services(archive, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
                                                   .total_arena_bytes = 2 * bayou::SessionGame::arena_bytes})) {
-        const auto setup_id =
-            partial.library().put(tet::encode(tet::Setup{.name = "schedule",
-                                                         .revision = 1,
+        const std::uint16_t setup_id = 1;
+        partial.library().put(tet::encode(tet::Setup{.number = 1,
+                                                         .name = "schedule",
                                                          .game = tet::decode_package_index(bytes).name,
                                                          .rows = {{.match = tet::Setup::Row::mac_match, .id = 44}}}));
         partial.library().put(bytes);
-        session = partial.library().read(partial.create_session(setup_id, 0));
-        setup = partial.library().read(setup_id);
+        partial.create_session(setup_id, 0);
+        setup = partial.library().read(tet::setup_id(setup_id));
         wire(partial, [this](const auto& packet) {
             if (!partition && player)
                 player->receive(33, packet, local());
@@ -325,7 +332,6 @@ struct RootField {
         if (first) {
             player->library().put(bytes);
             player->library().put(setup);
-            player->library().put(session);
         }
     }
 
@@ -354,7 +360,7 @@ struct RootField {
         return owner_value(*player, 3, index);
     }
 
-    std::vector<std::uint8_t> bytes, session, setup;
+    std::vector<std::uint8_t> bytes, setup;
     Flash root_flash, player_flash;
     tet::test::Node partial;
     std::unique_ptr<tet::test::Node> player;
@@ -397,9 +403,10 @@ void schedule_through_node(const std::string& packages, const std::filesystem::p
 
     // Restarted between ticks, the device recovers the pending time and fires on time.
     const auto before = field.history().view();
+    // It kept its owner number, and plays without asking the root again.
     field.boot();
     field.player->poll(field.local());
-    require(field.history().view() == before);
+    require(field.player->owner(3) && field.history().view() == before);
     field.run(54'900);
     require(field.value(ticks) == 1);
     field.run(55'100);
@@ -436,8 +443,7 @@ std::string refusal(const std::function<void()>& action) {
 }
 
 /**
- * A game that does not allow pausing: the root refuses to pause its run, and to reload it while it runs, and run
- * control stays running. Its events record no creation time.
+ * A game that does not allow pausing: the root refuses to pause its session, which stays running. Its events record no creation time.
  */
 void unpausable_session_refuses_pause(const std::string& packages, const std::filesystem::path& directory) {
     const auto bytes = tet::test::read_package(packages, "schedule");
@@ -453,16 +459,13 @@ void unpausable_session_refuses_pause(const std::string& packages, const std::fi
     const auto& pressed = field.history().operation({.origin = 1, .sequence = 1})->payload;
     require(std::all_of(pressed.begin() + 6, pressed.end(), [](std::uint8_t byte) { return byte == 0; }));
 
-    const auto session = field.partial.device().state().session;
     require(refusal([&] { field.partial.pause(field.now); }) == "game " + name + " does not allow pausing");
-    require(refusal([&] { field.partial.load_session(session, field.now); }) ==
-            "game " + name + " does not allow pausing");
     field.run(5000);
     require(field.partial.device().state().timeline.running() && field.player->device().active());
 }
 
 /**
- * Events a partitioned device made while the root had paused the run of a pausable game, under a full root: the root
+ * Events a partitioned device made while the root had paused the session of a pausable game, under a full root: the root
  * commits them as skipped, and the device's history agrees. The device's game time goes back when it hears of the
  * pause, and a later event records the lower time. An event the root submits into the device's history records the
  * root's game time.
@@ -486,8 +489,9 @@ void paused_events_under_full_root(const std::string& packages, const std::files
             root_flash.storage(), 11, "laptop", "", tet::bayou::link_datagram_bytes, true, [] { return 7; }, tet::RootType::Full, services());
         tet::test::Node player(player_flash.storage(), 22, "generic", "player", tet::bayou::link_datagram_bytes, false, [] { return 9; });
         const tet::Setup setup{
-            .name = "paused", .revision = 1, .game = name, .rows = {{.match = tet::Setup::Row::mac_match, .id = 22}}};
-        const auto setup_id = root.library().put(tet::encode(setup));
+            .number = 1, .name = "paused", .game = name, .rows = {{.match = tet::Setup::Row::mac_match, .id = 22}}};
+        root.library().put(tet::encode(setup));
+    const std::uint16_t setup_id = setup.number;
         root.library().put(bytes);
         player.library().put(bytes);
         player.library().put(tet::encode(setup));
@@ -508,7 +512,8 @@ void paused_events_under_full_root(const std::string& packages, const std::files
             }
         };
 
-        player.library().put(root.library().read(root.create_session(setup_id, 0)));
+        root.create_session(setup_id, 0);
+        player.library().put(root.library().read(tet::setup_id(setup_id)));
         run(1000);
         root.start(now);
         run(3000);
@@ -592,13 +597,14 @@ int main(int argc, char** argv) {
 
         tet::test::Node root(flash.storage(), 11, "generic", "", tet::bayou::link_datagram_bytes, true, [] { return 7; }, tet::RootType::Full, services);
         root.library().put(bytes);
-        const tet::Setup setup{.name = "policy",
-                               .revision = 1,
+        const tet::Setup setup{.number = 1,
+                               .name = "policy",
                                .game = package.name,
                                .rows = {{.match = tet::Setup::Row::mac_match, .id = 22}}};
-        root.create_session(root.library().put(tet::encode(setup)), 0);
+        root.library().put(tet::encode(setup));
+        root.create_session(setup.number, 0);
         root.receive(22,
-                     tet::JoinFrame{.run = static_cast<std::uint32_t>(root.device().state().run),
+                     tet::JoinFrame{.session = static_cast<std::uint32_t>(root.device().state().session),
                                     .id = 22,
                                     .class_index = static_cast<std::uint8_t>(*package.find_class("game"))}
                          .encode(),
@@ -642,11 +648,12 @@ int main(int argc, char** argv) {
         tet::test::Node player(player_flash.storage(), 22, "generic", "game", tet::bayou::link_datagram_bytes, false, [] { return 9; });
         const auto game = root.library().put(bytes);
         require(player.library().put(bytes) == game);
-        const tet::Setup setup{.name = "combat",
-                               .revision = 1,
+        const tet::Setup setup{.number = 1,
+                               .name = "combat",
                                .game = package.name,
                                .rows = {{.match = tet::Setup::Row::mac_match, .id = 22}}};
-        const auto setup_id = root.library().put(tet::encode(setup));
+        root.library().put(tet::encode(setup));
+    const std::uint16_t setup_id = setup.number;
         player.library().put(tet::encode(setup));
         std::uint64_t now = 0;
         bool partition = false;
@@ -666,7 +673,7 @@ int main(int argc, char** argv) {
         });
         // Run-control dissemination is Trickle-timed; the root's own command push delivers the register.
         session_id = root.create_session(setup_id, 0);
-        player.library().put(root.library().read(session_id));
+        player.library().put(root.library().read(tet::setup_id(setup_id)));
 
         // The player joins, and the root's register lists it; the root's airtime recovers from those commands.
         for (now = 0; now < 1000; now += 100) {

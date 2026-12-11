@@ -97,7 +97,7 @@ struct Field {
                                      .delivery_delay = 2ms}}};
     std::vector<schwi::TypedDeviceHandle<State>> nodes;
     std::chrono::milliseconds now{0};
-    std::uint64_t setup = 0;
+    std::uint16_t setup = 1;
 
     explicit Field(const std::vector<std::uint8_t>& package) {
         const auto type = sim.add_device_class(
@@ -111,7 +111,7 @@ struct Field {
                 state.resident->transport.handle_radio_receive(event.payload);
             }));
         const auto index = tet::decode_package_index(package);
-        tet::Setup plan{.name = "raid-boss", .revision = 1, .game = index.name};
+        tet::Setup plan{.number = 1, .name = "raid-boss", .game = index.name};
 
         for (const auto& key : index.keys)
             plan.info.push_back({.key = key.key, .value = 100});
@@ -123,7 +123,7 @@ struct Field {
         }
 
         place(Late, 5000);
-        setup = node(Root).library().put(tet::encode(plan));
+        node(Root).library().put(tet::encode(plan));
         act(Root, [this](tet::test::Node& n, std::uint64_t local) { n.create_session(setup, local); });
         pass(6000ms);
         act(Root, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
@@ -167,7 +167,7 @@ struct Field {
     }
 
     /// A power cut: `i` starts again from its journal. A root that does asks its neighbours the time and has paused the
-    /// run, which then goes on.
+    /// session, which then goes on.
     void restart(std::size_t i) {
         act(i, [this, i](tet::test::Node&, std::uint64_t) {
             resident(i).booted = resident(i).now;
@@ -353,18 +353,18 @@ void alone(Field& field) {
     field.restart(Root);
     require(apart(East) > 40'000 && apart(East) < 80'000, "its clock is about a minute behind");
 
-    // A clock that cannot be right moves it not: too far ahead, or of another run.
-    const auto tell = [&](std::uint64_t ahead, std::uint64_t run) {
+    // A clock that cannot be right moves it not: too far ahead, or of another session.
+    const auto tell = [&](std::uint64_t ahead, std::uint64_t session) {
         field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
             tet::RegisterPacket packet{.state = n.device().state(), .time = n.device().clock().now(local) + ahead};
-            packet.state.run = run;
+            packet.state.session = session;
             --packet.state.seq;
             n.receive(mac(East), tet::encode(packet), local);
         });
     };
-    const auto run = field.node(Root).device().state().run;
-    tell(13ULL * 3600 * 1000, run);
-    tell(60'000, run - 1);
+    const auto session = field.node(Root).device().state().session;
+    tell(13ULL * 3600 * 1000, session);
+    tell(60'000, session - 1);
     require(apart(East) > 40'000, "a wrong clock is not taken");
 
     // West comes home, and the root hears its clock.
@@ -485,7 +485,7 @@ void switched_on(Field& field) {
     for (const auto i : others)
         require(std::abs(field.apart(i)) < 1000 && field.node(i).device().clock()._synchronized, "one clock");
 
-    // And a new run starts at its beginning, also for who was on longer than the root and hears only of the new.
+    // And a new session starts at its beginning, also for who was on longer than the root and hears only of the new.
     field.resident(Root).off = true;
     field.pass(60'000ms);
 
@@ -547,7 +547,7 @@ void organizer(Field& field) {
             std::optional<tet::shared::Write> hit{
                 {.device = 77, .number = number, .when = when, .event = 1, .parts = {{Operation::Add, 0, -1}}}};
             bytes.resize(*tet::shared::WriteFrame::write(
-                bytes, static_cast<std::uint32_t>(n.device().state().run), [&] { return std::exchange(hit, std::nullopt); }, [](const auto&) {}));
+                bytes, static_cast<std::uint32_t>(n.device().state().session), [&] { return std::exchange(hit, std::nullopt); }, [](const auto&) {}));
             n.receive(77, bytes, local);
         });
     };
@@ -939,10 +939,10 @@ void visit(Field& field) {
     for (int waited = 0; waited < 180 && !field.agreed(West); ++waited)
         field.pass(1000ms);
 
-    auto& run = *field.node(Root).partial();
-    const auto before = run.root()->order()->conflicts();
-    const auto& device = *run.views()->device(mac(West));
-    const std::vector<std::uint8_t> state(run.views()->loaded(device.class_index)->state_bytes());
+    auto& session = *field.node(Root).partial();
+    const auto before = session.root()->order()->conflicts();
+    const auto& device = *session.views()->device(mac(West));
+    const std::vector<std::uint8_t> state(session.views()->loaded(device.class_index)->state_bytes());
     tet::partial::LocalRecords::Bytes bytes;
     const auto record = tet::partial::LocalRecords::encode(
         tet::partial::LocalRecords::Visit{.card = 0x030000000099,
@@ -954,7 +954,7 @@ void visit(Field& field) {
     std::vector<std::uint8_t> frame(400);
     bricks::tet::bayou::detail::PacketWriter out(frame);
     out.byte(0xc1);
-    out.number(static_cast<std::uint32_t>(field.node(Root).device().state().run));
+    out.number(static_cast<std::uint32_t>(field.node(Root).device().state().session));
     out.value(mac(West), 6);
     out.number(admitted + 1);
     out.byte(1);
@@ -965,7 +965,7 @@ void visit(Field& field) {
 
     frame.resize(out.size());
     field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.receive(mac(West), frame, local); });
-    require(device.admitted == admitted + 1 && run.root()->order()->conflicts() == before, "it made no test");
+    require(device.admitted == admitted + 1 && session.root()->order()->conflicts() == before, "it made no test");
 }
 
 /// A device whose clock is a little ahead of the root's kills the boss: that is no conflict.
@@ -990,7 +990,7 @@ void ahead(Field& field) {
 
 /// What a device showed at `local`.
 struct Seen {
-    std::uint64_t run, local;
+    std::uint64_t number, local;
     bool sure; ///< It had the time, and the game ran.
     std::uint32_t seq, session, game;
 };
@@ -1004,9 +1004,9 @@ struct Made {
 
 /**
  * Everyone wanders, plays, reboots and is off for a while, at random; the root too. What the game clock promises
- * (docs/runs.md) holds all the time: the session clock never steps back, game time steps back only
+ * (docs/sessions.md) holds all the time: the session clock never steps back, game time steps back only
  * with a command, and it does not jump where the time is known. When all have met, all have one clock and one value,
- * that of every write once and in order. Then a new run begins, with a clock of its own.
+ * that of every write once and in order. Then a new session begins, with a clock of its own.
  */
 void clocks(const std::vector<std::uint8_t>& package, unsigned seed) {
     const auto sure = [seed](bool condition, const char* message, std::source_location where = std::source_location::current()) {
@@ -1030,14 +1030,14 @@ void clocks(const std::vector<std::uint8_t>& package, unsigned seed) {
         const auto look = [&](std::size_t i) {
             const auto& device = field.node(i).device();
             const auto local = field.resident(i).local();
-            const Seen now{.run = device.state().run,
+            const Seen now{.number = device.state().session,
                            .local = local,
                            .sure = device.clock()._synchronized && device.state().timeline.running(),
                            .seq = static_cast<std::uint32_t>(device.state().seq),
                            .session = device.session_time(local),
                            .game = device.game_time(local)};
 
-            if (seen[i] && seen[i]->run == now.run && seen[i]->local <= now.local) {
+            if (seen[i] && seen[i]->number == now.number && seen[i]->local <= now.local) {
                 sure(now.session + 1000 >= seen[i]->session, "the clock steps back");
                 sure(now.seq != seen[i]->seq || now.game + 1000 >= seen[i]->game, "game time steps back");
                 sure(!now.sure || !seen[i]->sure || now.game <= seen[i]->game + (now.local - seen[i]->local) + 2000,
@@ -1081,7 +1081,7 @@ void clocks(const std::vector<std::uint8_t>& package, unsigned seed) {
                     boot(i);
             }
 
-            if (i != Root && !field.resident(i).off && field.node(i).device().state().run == field.node(Root).device().state().run) {
+            if (i != Root && !field.resident(i).off && field.node(i).device().state().session == field.node(Root).device().state().session) {
                 // A reboot may step the clock back a few seconds, not below the last write.
                 const auto when = std::max(last[i], field.node(i).device().session_time(field.resident(i).local() + 5));
 
@@ -1121,7 +1121,7 @@ void clocks(const std::vector<std::uint8_t>& package, unsigned seed) {
             sure(field.order().counted(mac(i)) == count[i], "every write once");
         }
 
-        // The next run, by a root with an earlier clock than one has who is away and hears of it late.
+        // The next session, by a root with an earlier clock than one has who is away and hears of it late.
         field.place(East, 1000);
         field.resident(Root).off = true;
         field.pass(30'000ms);
@@ -1141,7 +1141,7 @@ void clocks(const std::vector<std::uint8_t>& package, unsigned seed) {
         field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
         field.place(East, 0);
         field.pass(10'000ms);
-        sure(root() > 16'000 && root() < 17'000, "a run begins with a clock of its own");
+        sure(root() > 16'000 && root() < 17'000, "a session begins with a clock of its own");
     }
 }
 

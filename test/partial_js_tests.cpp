@@ -1,4 +1,4 @@
-// JsGame in the partial-root runtime (package ABI 2), run on the golden package the TypeScript build pins
+// JsGame in the partial-root runtime (package ABI 2), session on the golden package the TypeScript build pins
 // (ts/test/partial-package.test.ts). See docs/architecture.md, step 4.
 
 #include "bricks/tet/bayou/session.hpp"
@@ -200,7 +200,7 @@ void player_events(const Golden& golden) {
     const auto owned = golden.load("player");
     auto& game = *owned;
     const std::array row{bayou::SetupEntry{.key = team_key, .value = 1}};
-    auto state = game.initial({.mac = {1, 2, 3, 4, 5, 6}, .run_seed = 42, .row = row});
+    auto state = game.initial({.mac = {1, 2, 3, 4, 5, 6}, .session_seed = 42, .row = row});
     require(game.value(state, Team) == 1 && game.value(state, Finished) == 0 && game.value(state, Best) == 0 &&
             game.value(state, PointsBlue) == 0 && game.value(state, Picks) == 0);
     require(game.render(state, false, {}) == "finished 0");
@@ -279,7 +279,7 @@ void reactions_and_schedules(const Golden& golden) {
     const auto owned = golden.load("player");
     auto& game = *owned;
     const std::array row{bayou::SetupEntry{.key = team_key, .value = 0}};
-    auto state = game.initial({.mac = {1, 2, 3, 4, 5, 6}, .run_seed = 42, .row = row});
+    auto state = game.initial({.mac = {1, 2, 3, 4, 5, 6}, .session_seed = 42, .row = row});
     std::array<std::uint8_t, Game::max_record_bytes> buffer{};
     const Game::RecordBytes out(buffer);
     Heard heard;
@@ -303,8 +303,8 @@ void reactions_and_schedules(const Golden& golden) {
     require(game.value(state, Cheer) == 1 && game.value(state, CelebrateDue) == 0 &&
             !game.due(state, 7000));
 
-    // A timeline event outside its declared data is refused when run.
-    auto other = game.initial({.mac = {1, 2, 3, 4, 5, 6}, .run_seed = 42, .row = row});
+    // A timeline event outside its declared data is refused when session.
+    auto other = game.initial({.mac = {1, 2, 3, 4, 5, 6}, .session_seed = 42, .row = row});
     const auto wrong = bytes({{7, 2}, {2000, 2}, {1, 1}});
     const auto refused = game.reaction(won, wrong, 5000, out);
     require(refused && game.execute(other, *refused, {}, heard, emitted) == Outcome::Refused &&
@@ -314,7 +314,7 @@ void reactions_and_schedules(const Golden& golden) {
 void referee_rules(const Golden& golden) {
     const auto owned = golden.load("game");
     auto& game = *owned;
-    auto state = game.initial({.mac = {9, 9, 9, 9, 9, 9}, .run_seed = 42});
+    auto state = game.initial({.mac = {9, 9, 9, 9, 9, 9}, .session_seed = 42});
     require(game.value(state, Open) == 1 && game.value(state, RefereeRed) == 0 && game.value(state, RefereeBlue) == 0);
     Heard heard;
     heard.lvars[{points, 1}] = 12;
@@ -338,7 +338,7 @@ void referee_rules(const Golden& golden) {
     require(game.execute(state, {.entry = Entry::Request, .code = 2, .values = blue}, {}, heard, emitted) ==
             Outcome::Refused);
     const std::array<std::uint8_t, 1> third{2};
-    auto open = game.initial({.mac = {9, 9, 9, 9, 9, 9}, .run_seed = 42});
+    auto open = game.initial({.mac = {9, 9, 9, 9, 9, 9}, .session_seed = 42});
     require(game.execute(open, {.entry = Entry::Request, .code = claim_request, .values = third}, {}, heard, emitted) ==
             Outcome::Refused);
 
@@ -832,15 +832,7 @@ bricks::tet::shared::Held lights(bool on) {
 }
 
 /// Nobody else plays.
-struct Alone final : bricks::tet::partial::StateCarrier::Directory {
-    bool has(std::uint64_t) const override {
-        return false;
-    }
-
-    std::optional<std::size_t> class_of(bricks::tet::DeviceId) const override {
-        return std::nullopt;
-    }
-};
+struct Alone final {};
 
 /**
  * A device of a game with a full root in the default mode on `LocalPlay` (docs/full-root.md):
@@ -876,9 +868,9 @@ void global_device() {
     Game game(logic, adapter);
     esp_partition_t flash(16 * 4096);
     bricks::tet::DeviceJournal journal(&flash);
-    require(journal.start_run(Bytes{1}));
+    require(journal.start_session(Bytes{1}));
     const Alone alone;
-    partial::StateCarrier carrier([] { return std::uint64_t{3}; }, alone, {}, {});
+    partial::StateCarrier carrier([] { return std::uint64_t{3}; }, {}, {});
     partial::Outbox outbox;
     partial::LocalPlay play(game, journal, carrier, outbox);
     play.open(5, 2);
@@ -905,7 +897,7 @@ void global_device() {
 /**
  * Random captures on `LocalPlay` (docs/compiler.md): `hit` draws a damage of 5 to 20 and a list of three loot
  * values of 1 to 10, and stores the damage and the list's first and last elements. Each draw is `capture_word` keyed by
- * the run, the device, the event's sequence, the capture and the element, so a restart replays the same values.
+ * the session, the device, the event's sequence, the capture and the element, so a restart replays the same values.
  */
 void random_draws() {
     namespace partial = bricks::tet::partial;
@@ -931,13 +923,13 @@ void random_draws() {
         })(__mjaculusModules["tet-bayou"]);
     )";
     enum Word : std::size_t { Damage, FirstLoot, LastLoot };
-    constexpr std::uint32_t run = 5;
+    constexpr std::uint32_t session = 5;
     constexpr bricks::tet::DeviceId owner = 0x02'00'00'00'12'34;
     // The draw of `element` of capture `code` in the event with `sequence`, as LocalPlay keys it.
     const auto drawn = [](std::uint32_t sequence, std::uint32_t code, std::uint32_t element, std::uint32_t min,
                           std::uint32_t max) {
         const bayou::ExecutionContext context{.id = {.origin = static_cast<bayou::Origin>(owner), .sequence = sequence},
-                                              .epoch = run,
+                                              .epoch = session,
                                               .origin_identity = owner,
                                               .owner_identity = owner};
         return bayou::detail::bounded_capture(bayou::detail::capture_word(context, 1, code, element), min, max);
@@ -946,12 +938,12 @@ void random_draws() {
     Game game(logic, adapter);
     esp_partition_t flash(16 * 4096);
     bricks::tet::DeviceJournal journal(&flash);
-    require(journal.start_run(Bytes{1}));
+    require(journal.start_session(Bytes{1}));
     const Alone alone;
-    partial::StateCarrier carrier([] { return std::uint64_t{3}; }, alone, {}, {});
+    partial::StateCarrier carrier([] { return std::uint64_t{3}; }, {}, {});
     partial::Outbox outbox;
     partial::LocalPlay play(game, journal, carrier, outbox);
-    play.open(run, owner);
+    play.open(session, owner);
     const auto at = [](std::uint64_t now) {
         return bayou::DeviceTime{.now = now, .game = static_cast<std::uint32_t>(now)};
     };
@@ -968,7 +960,7 @@ void random_draws() {
 
     // The next event draws anew; a restart replays both events' draws.
     require(drawn(1, 1, 0, 5, 20) != drawn(2, 1, 0, 5, 20) || drawn(1, 2, 2, 1, 10) != drawn(2, 2, 2, 1, 10));
-    play.open(run, owner);
+    play.open(session, owner);
     require(play.sequence() == 3 && holds(2));
 }
 
@@ -1024,9 +1016,9 @@ struct Viewed {
     bricks::tet::partial::Outbox outbox;
     bricks::tet::partial::LocalPlay play;
 
-    Viewed(Game& game, const bricks::tet::partial::StateCarrier::Directory& directory)
-        : carrier([] { return std::uint64_t{3}; }, directory, {}, {}), play(game, journal, carrier, outbox) {
-        require(journal.start_run(Bytes{1}));
+    Viewed(Game& game, const auto&)
+        : carrier([] { return std::uint64_t{3}; }, {}, {}), play(game, journal, carrier, outbox) {
+        require(journal.start_session(Bytes{1}));
         play.open(5, 2);
     }
 
@@ -1648,11 +1640,11 @@ const std::string stuck_adapter = R"(
 
 /**
  * A refused scheduled event waits its second while a later one fires, and one whose logic throws still stops the game;
- * `play` is a device's or the root's, opened in the first run, and `open` opens it in a run.
+ * `play` is a device's or the root's, opened in the first session, and `open` opens it in a session.
  */
 template <class Play>
 void stuck_events(Game& game, Play& play, bricks::tet::DeviceJournal& journal,
-                  const std::function<void(std::uint32_t run)>& open) {
+                  const std::function<void(std::uint32_t session)>& open) {
     using Result = typename Play::Result;
     const auto at = [](std::uint64_t now) {
         return bayou::DeviceTime{.now = now, .game = static_cast<std::uint32_t>(now)};
@@ -1669,8 +1661,8 @@ void stuck_events(Game& game, Play& play, bricks::tet::DeviceJournal& journal,
     };
 
     require(due(999) == Result::Ignored && due(1000) == Result::Refused);
-    require(due(1010) == Result::Ignored); // Not tried again at once, but in a new run.
-    require(journal.start_run(Bytes{2}));
+    require(due(1010) == Result::Ignored); // Not tried again at once, but in a new session.
+    require(journal.start_session(Bytes{2}));
     open(6);
     require(due(1010) == Result::Refused);
 
@@ -1734,7 +1726,7 @@ void stuck_schedules() {
         require(play.due(at(2003)) == Result::Refused && play.due(at(2004)) == Result::Full);
         require(play.due(at(2005)) == Result::Ignored && !play.full());
 
-        bricks::tet::AckFrame ack{.run = 5};
+        bricks::tet::AckFrame ack{.session = 5};
         ack.add({.owner = 2, .sequence = 1});
         Bytes frame(bricks::tet::frame_bytes);
         frame.resize(*ack.write(frame));
@@ -1745,18 +1737,18 @@ void stuck_schedules() {
 
     {
         Viewed device(game, alone);
-        stuck_events(game, device.play, device.journal, [&](std::uint32_t run) { device.play.open(run, 2); });
+        stuck_events(game, device.play, device.journal, [&](std::uint32_t session) { device.play.open(session, 2); });
     }
 
     {
         esp_partition_t flash(64 * 4096);
         bricks::tet::DeviceJournal journal(&flash);
-        require(journal.start_run(Bytes{1}));
-        partial::StateCarrier carrier([] { return std::uint64_t{3}; }, alone, {}, {});
+        require(journal.start_session(Bytes{1}));
+        partial::StateCarrier carrier([] { return std::uint64_t{3}; }, {}, {});
         bricks::tet::AckBatch acks;
         partial::RootPlay play(game, journal, carrier, acks);
         play.open(5, 1);
-        stuck_events(game, play, journal, [&](std::uint32_t run) { play.open(run, 1); });
+        stuck_events(game, play, journal, [&](std::uint32_t session) { play.open(session, 1); });
     }
 }
 

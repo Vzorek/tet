@@ -185,7 +185,7 @@ struct Field {
     std::vector<schwi::Position> positions;
     std::mt19937_64 random;
     Ms now{0};
-    std::uint64_t setup = 0;
+    std::uint16_t setup = 1;
     bool writing = false;
     std::vector<Write> writes;             ///< Those not everyone has yet.
     std::size_t made = 0;                  ///< In this phase,
@@ -225,7 +225,7 @@ struct Field {
                         ++dropped;
                 }));
         const auto index = tet::decode_package_index(package);
-        tet::Setup plan{.name = "raid-boss", .revision = 1, .game = index.name};
+        tet::Setup plan{.number = 1, .name = "raid-boss", .game = index.name};
 
         // Of 1 hit point each, so that the boss never dies.
         for (const auto& key : index.keys)
@@ -241,7 +241,7 @@ struct Field {
             node(i).library().put(package);
         }
 
-        setup = node(root).library().put(tet::encode(plan));
+        node(root).library().put(tet::encode(plan));
     }
 
     static void bind(schwi::Context& ctx, Resident& resident) {
@@ -258,13 +258,13 @@ struct Field {
     }
 
     const tet::shared::Held* held(std::size_t i) {
-        const auto* run = node(i).partial();
-        return run && run->local() ? run->local()->shared() : nullptr;
+        const auto* session = node(i).partial();
+        return session && session->local() ? session->local()->shared() : nullptr;
     }
 
     const tet::shared::Order* order() {
         const auto* run = resident(root).off ? nullptr : node(root).partial();
-        return run && run->root() ? run->root()->order() : nullptr;
+        return session && session->root() ? session->root()->order() : nullptr;
     }
 
     void act(std::size_t i, std::function<void(tet::test::Node&, std::uint64_t)> what) {

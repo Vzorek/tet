@@ -48,7 +48,7 @@ void fresh_and_control() {
     {
         DeviceJournal journal(&flash);
         require(!journal.control() && !journal.started() && !journal.clock(), "a fresh journal holds nothing");
-        require(journal.start_run(Bytes{1, 2, 3}), "the first run starts");
+        require(journal.start_session(Bytes{1, 2, 3}), "the first session starts");
         require(journal.store_clock(1000) && journal.store_control(Bytes{4}), "control and clock");
     }
 
@@ -62,7 +62,7 @@ void control_never_fills() {
     esp_partition_t flash(8 * 4096);
     {
         DeviceJournal journal(&flash);
-        require(journal.start_run(Bytes{9}), "start");
+        require(journal.start_session(Bytes{9}), "start");
 
         for (std::uint64_t time = 1; time <= 8640; ++time) {
             require(journal.store_clock(time * 10'000), "alone, the clock save always finds room");
@@ -76,11 +76,11 @@ void control_never_fills() {
     require(again.started() && again.clock() == 86'400'000u && *again.control() == Bytes{8},
             "the newest control and clock were carried forward, never lost");
 
-    // A game with a partial root keeps its records for the run: one pins its sector, so clock saves behind it do fill
+    // A game with a partial root keeps its records for the session: one pins its sector, so clock saves behind it do fill
     // the ring.
     esp_partition_t pinned(8 * 4096);
     DeviceJournal journal(&pinned);
-    require(journal.start_run(Bytes{9}) && journal.append(game('E', 40, 1)).has_value(), "a kept game record");
+    require(journal.start_session(Bytes{9}) && journal.append(game('E', 40, 1)).has_value(), "a kept game record");
     std::uint64_t saves = 0;
 
     while (journal.store_clock(++saves * 10'000) && saves < 100'000) {
@@ -93,7 +93,7 @@ void control_never_fills() {
 void full_stops_and_new_run_starts() {
     esp_partition_t flash(8 * 4096);
     DeviceJournal journal(&flash);
-    require(journal.start_run(Bytes{1}), "start");
+    require(journal.start_session(Bytes{1}), "start");
     std::size_t written = 0;
 
     while (journal.append(game('E', 200, static_cast<std::uint8_t>(written))))
@@ -103,23 +103,23 @@ void full_stops_and_new_run_starts() {
     const auto before = flash.bytes;
     require(!journal.append(game('E', 200, 0)) && flash.bytes == before, "full: refused, flash unchanged");
 
-    // A full run can still be ended: the new run's S overwrites the old run, all but its newest control.
-    require(journal.start_run(Bytes{2}), "a new run starts on a full journal");
+    // A full session can still be ended: the new session's S overwrites the old session, all but its newest control.
+    require(journal.start_session(Bytes{2}), "a new session starts on a full journal");
     require(count(journal) == 0 && journal.append(game('E', 200, 0)).has_value(), "with room for its records");
 
     DeviceJournal again(&flash);
-    require(*again.control() == Bytes{2} && count(again) == 1, "after a reopen: the new run only");
+    require(*again.control() == Bytes{2} && count(again) == 1, "after a reopen: the new session only");
 }
 
 void power_cut_before_new_start() {
     esp_partition_t flash(8 * 4096);
     {
         DeviceJournal journal(&flash);
-        require(journal.start_run(Bytes{1}), "start");
-        require(journal.append(game('E', 30, 7)).has_value(), "a record of the first run");
+        require(journal.start_session(Bytes{1}), "start");
+        require(journal.append(game('E', 30, 7)).has_value(), "a record of the first session");
     }
 
-    // Each write position of the next run's start, power lost there.
+    // Each write position of the next session's start, power lost there.
     int kept = 0, started = 0;
 
     for (int cut = 0; cut < 12; ++cut) {
@@ -130,7 +130,7 @@ void power_cut_before_new_start() {
             copy.writes_until_failure = cut;
 
             try {
-                done = journal.start_run(Bytes{2});
+                done = journal.start_session(Bytes{2});
             } catch (const std::exception&) {
             }
 
@@ -141,10 +141,10 @@ void power_cut_before_new_start() {
         const auto control = *again.control();
 
         if (control == Bytes{1}) {
-            require(count(again) == 1, "the old run stays in force with its records");
+            require(count(again) == 1, "the old session stays in force with its records");
             ++kept;
         } else {
-            require(control == Bytes{2} && count(again) == 0, "or the new run has started, empty");
+            require(control == Bytes{2} && count(again) == 0, "or the new session has started, empty");
             ++started;
         }
 
@@ -159,14 +159,14 @@ void game_policy_compacts() {
     esp_partition_t flash(8 * 4096);
     DeviceJournal journal(&flash);
     All all;
-    require(journal.start_run(Bytes{1}), "start");
+    require(journal.start_session(Bytes{1}), "start");
     journal.use(&all);
 
     for (int i = 0; i < 2000; ++i)
         require(journal.append(game('B', 100, 1)).has_value(),
                 "released records of a game with a full root are overwritten");
 
-    require(*journal.control() == Bytes{1}, "the run's control survives");
+    require(*journal.control() == Bytes{1}, "the session's control survives");
     DeviceJournal again(&flash);
     require(again.started() && *again.control() == Bytes{1}, "also after a reopen");
 }
@@ -180,7 +180,7 @@ void increments() {
     {
         DeviceJournal journal(&flash);
         journal.compact_with([&] { return state; });
-        require(journal.start_run(state), "start");
+        require(journal.start_session(state), "start");
 
         for (int i = 0; i < 100; ++i) {
             state.push_back(static_cast<std::uint8_t>(i));
@@ -225,7 +225,7 @@ void increments() {
     DeviceJournal again(&flash);
     require(rebuild(again) == state, "after many laps, the same state");
 
-    // A power cut while the next run starts keeps the previous run's increments with its newest control.
+    // A power cut while the next session starts keeps the previous session's increments with its newest control.
     int kept = 0, started = 0;
 
     for (int cut = 0; cut < 12; ++cut) {
@@ -237,7 +237,7 @@ void increments() {
             copy.writes_until_failure = cut;
 
             try {
-                journal.start_run(Bytes{2});
+                journal.start_session(Bytes{2});
             } catch (const std::exception&) {
             }
 
@@ -250,7 +250,7 @@ void increments() {
         if (found == state)
             ++kept;
         else
-            require(found == Bytes{2} && ++started, "the old state with its increments, or the new run");
+            require(found == Bytes{2} && ++started, "the old state with its increments, or the new session");
     }
 
     require(kept > 0 && started > 0, "both outcomes occur across the cuts");
@@ -258,7 +258,7 @@ void increments() {
     // Without a compaction an increment cannot be carried forward.
     esp_partition_t bare(8 * 4096);
     DeviceJournal journal(&bare);
-    require(journal.start_run(Bytes{1}), "start");
+    require(journal.start_session(Bytes{1}), "start");
     bool thrown = false;
 
     try {
@@ -273,7 +273,7 @@ void increments() {
 void synced_requests() {
     esp_partition_t flash(8 * 4096);
     DeviceJournal journal(&flash);
-    require(journal.start_run(Bytes{1}), "start");
+    require(journal.start_session(Bytes{1}), "start");
     require(journal.append(game('E', 20, 0)).has_value(), "an event");
     const auto first = journal.append(game('R', 20, 1), true);
     const auto second = journal.append(game('R', 20, 2), true);

@@ -245,7 +245,8 @@ def provision():
     everyone_reaches_everyone()
     wait(3)
     bench.put(root, game)
-    plan = bench.put(root, setup('bench', 1, 'full-bench', []))
+    plan = 1
+    bench.put(root, setup('bench', plan, 'full-bench', []))
     measure('package bytes', len(game))
     began = time.monotonic()
     command(root, f'create {plan:x}')
@@ -268,7 +269,7 @@ def linking():
 
     began = time.monotonic()
     check('linking waiting devices keeps the session',
-          command(root, f'link panel {a.mac:012x} {b.mac:012x}') == 0 and command(root, f'link stall {c.mac:012x}') == 0)
+          command(root, f'link panel {a.mac:012x} {b.mac:012x}') == 2 and command(root, f'link stall {c.mac:012x}') == 1)
     check('they join, each with its class',
           poll_until(lambda: is_listed(a, state='joined') and is_listed(b, state='joined') and
                      is_listed(c, state='joined', **{'class': 'stall'}), 90, 1), listed())
@@ -276,18 +277,18 @@ def linking():
     measure('seconds from the link to all three showing their part', round(time.monotonic() - began, 2))
     memory('loaded')
 
-    # Relinking before the start: a new session of which everyone stays a part, with the params as they were.
+    # Relinking before the start: the device starts its new class over in the same session.
     query(root, 'param hit 60')
     began = time.monotonic()
-    check('relinking one that has joined makes a new session', command(root, f'link stall {b.mac:012x}') != 0)
+    check('relinking one that has joined keeps the session', command(root, f'link stall {b.mac:012x}') == 1)
     check('it plays the new class', wait(until=lambda: shown(b) is not None and 'spins' not in shown(b), limit=90), b.output)
     check('all take part again', wait(until=all_show(boards, paused=True), limit=90), [x.output for x in boards])
     measure('seconds from relinking to all showing their part', round(time.monotonic() - began, 2))
     words, _ = query(root, 'params 0')
     check('the param outlives it', words == ['2', 'hit', '60', '1', '1000'], words)
-    check('back to a panel', command(root, f'link panel {b.mac:012x}') != 0 and
+    check('back to a panel', command(root, f'link panel {b.mac:012x}') == 1 and
           wait(until=lambda: shown(b) is not None and 'spins' in shown(b), limit=90), b.output)
-    check('unlinking makes it wait', command(root, f'unlink {a.mac:012x}') != 0 and
+    check('unlinking makes it wait', command(root, f'unlink {a.mac:012x}') == 1 and
           wait(until=lambda: a.output == 'null', limit=60) and
           poll_until(lambda: is_listed(a, state='waiting'), 90, 1), (a.output, listed()))
     command(root, f'link panel {a.mac:012x}')

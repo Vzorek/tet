@@ -35,7 +35,7 @@ struct SetupEntry {
 
 struct SetupContext {
     std::array<std::uint8_t, 6> mac;
-    std::uint32_t run_seed;
+    std::uint32_t session_seed;
     std::span<const SetupEntry> row{};
 };
 
@@ -43,7 +43,7 @@ namespace detail {
 
 constexpr std::uint32_t setup_word(const SetupContext& context, std::uint32_t field) {
     // Keep the domain and input order stable across firmware versions.
-    auto key = mix_random_word(0x73657475u ^ context.run_seed);
+    auto key = mix_random_word(0x73657475u ^ context.session_seed);
     for (const auto byte : context.mac)
         key = mix_random_word(key ^ byte);
 

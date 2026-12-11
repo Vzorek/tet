@@ -50,16 +50,7 @@ enum Word : std::size_t { Best, Charge, Docked, Drawn, Station, Undocked, Ward, 
 enum Event : std::uint32_t { Draw = 1, Arrive, Return, Home, Depart, Away, Survey, Watch };
 
 /// Owners 3 to 5 play chargers, and those whose low 32 bits are so.
-struct Setup final : partial::StateCarrier::Directory {
-    bool has(std::uint64_t mac) const override {
-        const auto low = static_cast<std::uint32_t>(mac);
-        return low >= 3 && low <= 5;
-    }
-
-    std::optional<std::size_t> class_of(bricks::tet::DeviceId) const override {
-        return 0;
-    }
-};
+struct Setup final {};
 
 const std::array slots{partial::LvarTable::Slot{.code = arrivals, .key = 0, .kind = bayou::LvarKind::Counter}};
 
@@ -100,12 +91,12 @@ struct Resident {
         journal.emplace(&flash);
 
         if (fresh)
-            require(journal->start_run(Bytes{1}), "a run starts");
+            require(journal->start_session(Bytes{1}), "a session starts");
 
-        carrier = std::make_unique<partial::StateCarrier>([] { return std::uint64_t{3}; }, setup, slots,
+        carrier = std::make_unique<partial::StateCarrier>([] { return std::uint64_t{3}; }, slots,
                                                           partial::StateCarrier::Plan{.neighbors = chargers()});
         play = std::make_unique<Play>(*game, *journal, *carrier, outbox);
-        play->open(5, 2, {.mac = {0, 0, 0, 0, 0, 2}, .run_seed = 9});
+        play->open(5, 2, {.mac = {0, 0, 0, 0, 0, 2}, .session_seed = 9});
     }
 
     /// A frame of charger `from` at signal strength `rssi`, naming its warden if it has one; `changed` gives it a new
@@ -114,7 +105,7 @@ struct Resident {
               bool changed = false, bricks::tet::DeviceId its_warden = 0) {
         auto& sequence = sequences.at(from % 6);
         sequence += changed || sequence == 0;
-        partial::StateFrame frame{.run = 5, .owner = from, .sequence = sequence};
+        partial::StateFrame frame{.session = 5, .owner = from, .sequence = sequence};
         frame.advertise(beacon(static_cast<std::uint8_t>(its_level), static_cast<std::uint8_t>(is_open), its_warden));
 
         Bytes bytes(tet::frame_bytes);
@@ -458,11 +449,11 @@ void lower_id_owns(const std::function<std::unique_ptr<bayou::SessionGame>()>& l
     const auto entered = [&](bricks::tet::DeviceId self, bricks::tet::DeviceId other) {
         const auto game = load();
         Setup setup;
-        partial::StateCarrier carrier([] { return std::uint64_t{3}; }, setup, {},
+        partial::StateCarrier carrier([] { return std::uint64_t{3}; }, {},
                                       partial::StateCarrier::Plan{.neighbors = chargers()});
         carrier.open(5, self);
         partial::Interactions interactions(*game, carrier);
-        partial::StateFrame frame{.run = 5, .owner = other, .sequence = 1};
+        partial::StateFrame frame{.session = 5, .owner = other, .sequence = 1};
         frame.advertise(beacon(10, 1));
         Bytes bytes(tet::frame_bytes);
         bytes.resize(*frame.write(bytes, carrier.lvars().widths()));

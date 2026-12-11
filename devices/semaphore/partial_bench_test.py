@@ -238,7 +238,7 @@ def run():
     first = bench.put(root, setup('bench', 1, 'partial-bench', []))
     began = time.monotonic()
     sent_before = {b.name: status(b)['sent'] for b in boards}
-    session = command(root, f'create {first:x}')
+    session = command(root, f'create {first & 0xffff:x}')
     arrived = {}
 
     def everyone_has_it():
@@ -256,7 +256,7 @@ def run():
              for n in sent_after})
     check('both panels take their parts, paused', wait(until=all_show(panels, paused=True), limit=60))
     measure('seconds until both panels show their part', round(time.monotonic() - began, 2))
-    check('every board has the session', all(status(b)['session'] == f'{session:016x}' for b in boards),
+    check('every board has the session', all(status(b)['session'] == f'{session:08x}' for b in boards),
           [status(b)['session'] for b in boards])
     check('the root shows its part', shows(root, paused=True, rings=0))
     check('inputs before the start are dropped', command(left, 'in tap') == 0)
@@ -372,10 +372,10 @@ def run():
     check('applied everywhere', wait(until=all_show(panels, heard=total), limit=15), [shown(b) for b in panels])
 
     # 7. A hard error and the failure log: the next run's setup gives right a class the console has no device adapter
-    # for, so it cannot join. (A board that only declares such a class waits for another, docs/runs.md.)
+    # for, so it cannot join. (A board that only declares such a class waits for another, docs/sessions.md.)
     command(right, 'isolate 1')
     second = bench.put(root, setup('bench', 2, 'partial-bench', [(right.mac, {}, 'sensor')]))
-    command(root, f'create {second:x}')
+    command(root, f'create {second & 0xffff:x}')
     began = time.monotonic()
     command(right, 'isolate 0')
     check('right stops with Error::Setup', wait(until=lambda: right.error == 'Setup', limit=60), right.error)
@@ -394,7 +394,7 @@ def run():
     listed = [line for line in right.lines[start:] if line.startswith('TET FAILURE ')]
     check('failures lists it once', count == 1 and len(listed) == 1, listed)
     latest = bench.put(root, setup('bench', 3, 'partial-bench', []))
-    third = command(root, f'create {latest:x}')
+    third = command(root, f'create {latest & 0xffff:x}')
     check('a new run clears it', wait(until=lambda: shown(right) is not None and right.error is None, limit=60),
           (right.error, right.output))
     check('a new run starts from nothing', wait(until=all_show(panels, taps=0, heard=0), limit=30),

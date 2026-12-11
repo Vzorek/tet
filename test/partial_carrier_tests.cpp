@@ -85,7 +85,7 @@ std::optional<partial::StateFrame> read_state(std::span<const std::uint8_t> byte
 
 void state_frames() {
     const auto widths = slot_widths();
-    partial::StateFrame frame{.run = 7, .owner = 3, .sequence = 300, .digest = 0xdeadbeef};
+    partial::StateFrame frame{.session = 7, .owner = 3, .sequence = 300, .digest = 0xdeadbeef};
     require(frame.advertise(beacon(1, 70, 0x9abc'def0'1234)), "a beacon fits");
     require(frame.add(partial::StateFrame::Component{.owner = 4, .slot = 2, .value = 9}) &&
                 frame.add(partial::StateFrame::Component{.owner = 0, .slot = 0, .value = 1}) &&
@@ -94,10 +94,10 @@ void state_frames() {
 
     // Components by their slots' widths, then the beacon's eight bytes as they are, with no count.
     const auto bytes = encode(frame);
-    require(bytes.size() == frame.bytes(widths) && bytes.size() == 1 + 1 + 6 + 2 + 4 + 1 + (7 + 4 + 7 + 1 + 7 + 2) + 8,
+    require(bytes.size() == frame.bytes(widths) && bytes.size() == 1 + 1 + 6 + 1 + 2 + 4 + 1 + (7 + 4 + 7 + 1 + 7 + 2) + 8,
             "bytes() is the encoded size, every value at its width");
     const auto read = read_state(bytes);
-    require(read && read->run == 7 && read->owner == 3 && read->sequence == 300 && read->digest == 0xdeadbeef,
+    require(read && read->session == 7 && read->owner == 3 && read->sequence == 300 && read->digest == 0xdeadbeef,
             "the header round-trips");
     require(std::ranges::equal(read->beacon(), frame.beacon()) && std::ranges::equal(read->entries(), frame.entries()),
             "the beacon and components round-trip");
@@ -125,7 +125,7 @@ void state_frames() {
     require(!read_state(padded), "a non-canonical varint is refused");
 
     // The worst case: every header number at its widest, as many widest components as fit.
-    partial::StateFrame worst{.run = 0xffffffffu, .owner = tet::max_device_id, .sequence = 0xffffffffu, .digest = 1};
+    partial::StateFrame worst{.session = 0xffffffffu, .owner = tet::max_device_id, .sequence = 0xffffffffu, .digest = 1};
     require(worst.bytes(widths) == partial::beacon_fixed_bytes, "the widest header is the build's fixed bytes");
     const partial::StateFrame::Component widest{.owner = tet::max_device_id, .slot = 255, .value = 0xffffffffu};
 
@@ -139,7 +139,7 @@ void state_frames() {
 void message_frames() {
     // Request 1 a u8, 2 a u8, a u16 and a u32 at their widths, 3 no data.
     const std::array<std::uint8_t, 7> second{7, 0x2c, 0x01, 0x40, 0x42, 0x0f, 0x00};
-    partial::RequestFrame request{.run = 2, .owner = 9, .first = 5};
+    partial::RequestFrame request{.session = 2, .owner = 9, .first = 5};
     require(request.requests.add(1, std::array<std::uint8_t, 1>{1}) && request.requests.add(2, second) &&
                 request.requests.add(3, {}),
             "requests fit");
@@ -154,7 +154,7 @@ void message_frames() {
     refuses_cuts(bytes, [&](auto span) { return partial::RequestFrame::read(span); });
 
     // Header worst cases are the build's fixed bytes: a lone request with no data.
-    partial::RequestFrame lone{.run = 0xffffffffu, .owner = tet::max_device_id, .first = 0xffffffffu};
+    partial::RequestFrame lone{.session = 0xffffffffu, .owner = tet::max_device_id, .first = 0xffffffffu};
     require(lone.requests.add(3, {}) && lone.bytes() == partial::request_fixed_bytes, "a lone request's widest header");
 }
 
@@ -163,12 +163,12 @@ void offer_frames() {
     // A u16, a u8 and a u32: 60,000, 200 and 100,000.
     const std::array<std::uint8_t, 7> data{0x60, 0xea, 200, 0xa0, 0x86, 0x01, 0x00};
     partial::OfferFrame offer{
-        .run = 2, .sender = 9, .type = 1, .responder = 7, .sequence = 3, .give_up = 9000, .data_bytes = 7};
+        .session = 2, .sender = 9, .type = 1, .responder = 7, .sequence = 3, .give_up = 9000, .data_bytes = 7};
     std::ranges::copy(data, offer.data.begin());
 
     Bytes bytes(tet::frame_bytes);
     bytes.resize(*offer.write(bytes));
-    require(bytes.size() == 1 + 1 + 6 + 1 + 6 + 1 + 2 + 7, "the data at their widths, no count");
+    require(bytes.size() == 1 + 1 + 6 + 1 + 1 + 6 + 1 + 2 + 7, "the class, then the data at their widths, no count");
     const auto data_bytes = [](std::uint8_t type) { return type == 1 ? std::optional<std::size_t>(7) : std::nullopt; };
     const auto read = partial::OfferFrame::read(bytes, data_bytes);
     require(read && read->sender == 9 && read->responder == 7 && read->sequence == 3 && read->give_up == 9000 &&
@@ -182,7 +182,7 @@ void offer_frames() {
 }
 
 void ack_frames() {
-    tet::AckFrame ack{.run = 0xffffffffu};
+    tet::AckFrame ack{.session = 0xffffffffu};
 
     for (std::uint32_t i = 0; i < tet::AckFrame::max_owners; ++i)
         require(ack.add({.owner = tet::max_device_id - i, .sequence = 0xffffffffu}), "an ack entry fits");
@@ -502,15 +502,7 @@ void plan_from_package() {
     require(partial::neighborhood_plan(index, 0, "badge").capacity == 0, "a charger hears nobody");
 }
 /// Residents' MACs are their ids, 1 through 8, each playing class index 0 (`hearing`).
-struct Setup final : partial::StateCarrier::Directory {
-    bool has(std::uint64_t mac) const override {
-        return mac >= 1 && mac <= 8;
-    }
-
-    std::optional<std::size_t> class_of(tet::DeviceId) const override {
-        return 0;
-    }
-};
+struct Setup final {};
 
 /// Residents of a class that hears its own class and advertises every 5 s.
 partial::StateCarrier::Plan advertising_and_hearing() {
@@ -534,7 +526,7 @@ struct Line {
         for (std::uint32_t owner = 1; owner <= count; ++owner) {
             auto random = [state = std::uint64_t{owner}]() mutable { return state = state * 6364136223846793005u + 1; };
             residents.push_back(
-                {.carrier = std::make_unique<partial::StateCarrier>(random, setup, slots, advertising_and_hearing())});
+                {.carrier = std::make_unique<partial::StateCarrier>(random, slots, advertising_and_hearing())});
             residents.back().carrier->open(4, owner);
         }
     }
@@ -615,7 +607,7 @@ void carrier_line() {
 void carrier_checks() {
     Setup setup;
     auto random = [] { return std::uint64_t{7}; };
-    partial::StateCarrier carrier(random, setup, slots, advertising_and_hearing());
+    partial::StateCarrier carrier(random, slots, advertising_and_hearing());
     carrier.open(4, 2);
 
     // Nobody in reach: a max reads the field's declared minimum from the package, a sum reads 0.
@@ -625,18 +617,18 @@ void carrier_checks() {
             "an empty neighborhood reads the declared minimum for a max");
 
     // Owner 1's beacon carried by a resident that is not owner 1 is not taken; its LVar entries are.
-    partial::StateFrame forged{.run = 4, .owner = 1, .sequence = 3, .digest = 0};
+    partial::StateFrame forged{.session = 4, .owner = 1, .sequence = 3, .digest = 0};
     forged.advertise(beacon(9, 0));
     forged.add(partial::StateFrame::Component{.owner = 1, .slot = 2, .value = 6});
     require(carrier.receive(3, encode(forged), 0), "a state frame");
     require(carrier.neighborhood().size() == 0 && carrier.lvars().value(2) == 6,
             "a neighborhood value only from its owner's own device; LVar entries from anyone");
 
-    // Another run, a beacon not of its class's size, and other frame types.
+    // Another session, a beacon not of its class's size, and other frame types.
     auto other_run = forged;
-    other_run.run = 5;
+    other_run.session = 5;
     other_run.components[0].value = 50;
-    require(carrier.receive(1, encode(other_run), 0) && carrier.lvars().value(2) == 6, "another run is ignored");
+    require(carrier.receive(1, encode(other_run), 0) && carrier.lvars().value(2) == 6, "another session is ignored");
     auto unknown = forged;
     unknown.advertise(Bytes{9});
     require(carrier.receive(1, encode(unknown), 0) && carrier.neighborhood().size() == 0,
@@ -647,11 +639,11 @@ void carrier_checks() {
 
     // A differing digest starts the rotation; hearing this resident's digest back ends it.
     require(carrier.rotating(), "the sender's digest differed");
-    partial::StateFrame agreeing{.run = 4, .owner = 1, .sequence = 4, .digest = carrier.lvars().digest()};
+    partial::StateFrame agreeing{.session = 4, .owner = 1, .sequence = 4, .digest = carrier.lvars().digest()};
     carrier.receive(1, encode(agreeing), 10);
     require(!carrier.rotating(), "equal digests end it");
 
-    // A closed carrier sends nothing and forgets the run.
+    // A closed carrier sends nothing and forgets the session.
     carrier.close();
     Bytes output(tet::frame_bytes);
     require(!carrier.poll(100, output) && carrier.lvars().size() == 0, "closed");
@@ -682,7 +674,7 @@ void who_advertises() {
     };
 
     // Advertising every 2 s: 30 frames in a minute, each with its values, and a few of the LVar Trickle's.
-    partial::StateCarrier fast(random, setup, slots, {.advertise_ms = 2000, .neighbors = {}});
+    partial::StateCarrier fast(random, slots, {.advertise_ms = 2000, .neighbors = {}});
     fast.open(4, 2);
     fast.beacon(1, beacon(5, 0));
     const auto [advertised, carried] = frames(fast, 60'000);
@@ -690,14 +682,14 @@ void who_advertises() {
             "an advertising class sends its values every period");
 
     // Not heard by anyone: no periodic frames and no values, only the LVar Trickle's rare frames.
-    partial::StateCarrier quiet(random, setup, slots, {.advertise_ms = 0, .neighbors = {}});
+    partial::StateCarrier quiet(random, slots, {.advertise_ms = 0, .neighbors = {}});
     quiet.open(4, 2);
     quiet.beacon(1, beacon(5, 0));
     const auto [sent, plain] = frames(quiet, 60'000);
     require(sent <= 8 && plain.beacon_size == 0, "a class nobody hears does not advertise");
 
     // Hearing nobody: advertisements of others are not kept, while their LVar entries are.
-    partial::StateFrame frame{.run = 4, .owner = 1, .sequence = 3, .digest = 0};
+    partial::StateFrame frame{.session = 4, .owner = 1, .sequence = 3, .digest = 0};
     frame.advertise(beacon(9, 0));
     frame.add(partial::StateFrame::Component{.owner = 1, .slot = 2, .value = 6});
     require(quiet.receive(1, encode(frame), 0) && quiet.neighborhood().size() == 0 && quiet.lvars().value(2) == 6,

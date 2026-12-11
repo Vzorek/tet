@@ -59,7 +59,7 @@ While the game is paused, a card can be read but nothing happens.
 
 ## Which card is what
 
-The first visit in a run makes a card part of the game. What it becomes, the first that fits:
+The first visit in a session makes a card part of the game. What it becomes, the first that fits:
 
 1. the setup's row with the card's number;
 2. the first row of the setup with its colour or marking;
@@ -67,7 +67,7 @@ The first visit in a run makes a card part of the game. What it becomes, the fir
 
 A card that fits none is refused. So is one whose class has no business with this host.
 
-`provisions` fits only a class that needs no setup values. A run starts every card anew; nothing is left from the run before.
+`provisions` fits only a class that needs no setup values. A session starts every card anew; nothing is left from the session before.
 
 ### `setup.fromIdentifier(<name>, { values })`
 

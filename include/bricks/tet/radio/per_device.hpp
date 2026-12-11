@@ -15,7 +15,7 @@ namespace bricks::tet {
  * Ids are MACs and card ids, too sparse to index, so entries sit in a `std::deque` (fixed-size blocks)
  * and are found through a fixed array of 128 hash buckets chained through them, as `LvarTable` finds its
  * entries. An entry holds the id, the value and its chain link; memory follows the devices actually heard. A default
- * `T` means "none". A failed allocation throws `std::bad_alloc`, which stops the run with `Error::Memory`. See
+ * `T` means "none". A failed allocation throws `std::bad_alloc`, which stops the session with `Error::Memory`. See
  * docs/architecture.md.
  */
 template <class T> class PerDevice {

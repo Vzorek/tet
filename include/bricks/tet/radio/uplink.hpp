@@ -16,10 +16,10 @@ namespace bricks::tet {
  * @brief A resident's events the root has not acknowledged yet, sent to the root until it does: one per resident, for
  * either game type.
  *
- * Events are numbered from 1 per run and owner; the root acknowledges cumulatively, the highest sequence it holds.
+ * Events are numbered from 1 per session and owner; the root acknowledges cumulatively, the highest sequence it holds.
  * Stop-and-wait: a `0xc1` frame holds the oldest unacknowledged event and as many following as fit, sent by Flood. It
  * is sent at once when there is something new, then again after 1 s, doubling to 8 s, until the root acknowledges or
- * the run changes; there is no giving up within a run. A frame sent again because the last one's timer ran out is a
+ * the session changes; there is no giving up within a session. A frame sent again because the last one's timer ran out is a
  * failed delivery, reported to the resident's Flood TTL. While the root is out of reach (`stream`), frames go out every
  * second and each continues after the last event sent, back to the oldest after the newest, so a resident passing by
  * collects the whole backlog. In a game with shared values it gives way to them (`give_way`). What an event is and what an acknowledgment marks are the game type's (`Events`). See
@@ -43,7 +43,7 @@ class Uplink final : public Airtime::Source {
       public:
         virtual ~Events() = default;
 
-        /// Sequence of the last event made in this run.
+        /// Sequence of the last event made in this session.
         virtual std::uint32_t made() const = 0;
 
         /// Writes event `sequence` into `output`; its size, or nothing if it does not fit.
@@ -53,9 +53,9 @@ class Uplink final : public Airtime::Source {
         virtual void acknowledged(std::uint32_t sequence) = 0;
     };
 
-    /// Starts a run for the device with id `owner`, whose events up to `acked` the root holds.
-    void open(std::uint32_t run, DeviceId owner, Events& events, std::uint32_t acked = 0) {
-        m_run = run;
+    /// Starts a session for the device with id `owner`, whose events up to `acked` the root holds.
+    void open(std::uint32_t session, DeviceId owner, Events& events, std::uint32_t acked = 0) {
+        m_session = session;
         m_owner = owner;
         m_events = &events;
         m_acked = acked;
@@ -127,7 +127,7 @@ class Uplink final : public Airtime::Source {
 
         const auto frame = AckFrame::read(bytes);
 
-        if (!m_open || !frame || frame->run != m_run)
+        if (!m_open || !frame || frame->session != m_session)
             return true;
 
         for (const auto& entry : frame->entries()) {
@@ -204,7 +204,7 @@ class Uplink final : public Airtime::Source {
 
   private:
     bool m_open = false;
-    std::uint32_t m_run = 0;
+    std::uint32_t m_session = 0;
     DeviceId m_owner = 0;
     Events* m_events = nullptr;
     std::uint32_t m_acked = 0;
@@ -255,7 +255,7 @@ class Uplink final : public Airtime::Source {
 
     /// The header of a frame from event `first` on, of no events yet.
     bool header(bayou::detail::PacketWriter& writer, std::uint32_t first) const {
-        return m_owner != 0 && writer.byte(UplinkFrame::tag) && writer.number(m_run) &&
+        return m_owner != 0 && writer.byte(UplinkFrame::tag) && writer.number(m_session) &&
                writer.value(m_owner, device_id_bytes) && writer.number(first) && writer.byte(0);
     }
 

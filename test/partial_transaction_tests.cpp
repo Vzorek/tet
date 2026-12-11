@@ -78,19 +78,12 @@ constexpr std::uint32_t stall_open_code = 0x10006;
 using Loader = std::function<std::unique_ptr<bayou::SessionGame>(std::size_t)>;
 
 /// Who plays which class, by owner id, which is also the device's MAC.
-struct Directory final : partial::StateCarrier::Directory {
+struct Directory final {
     std::map<bricks::tet::DeviceId, std::size_t> classes;
     bool barter = false; ///< The barter test game, not partial-packs.
     std::vector<std::vector<partial::Neighborhood::Field>> fields; ///< By class index: what its beacon carries.
 
-    bool has(std::uint64_t mac) const override {
-        return classes.contains(mac);
-    }
 
-    std::optional<std::size_t> class_of(bricks::tet::DeviceId owner) const override {
-        const auto found = classes.find(owner);
-        return found == classes.end() ? std::nullopt : std::optional(found->second);
-    }
 
     /// Learns what class `type`'s beacon carries, as the package would list it: its neighborhood fields in order.
     void learn(std::size_t type, const bayou::SessionGame& game) {
@@ -173,14 +166,14 @@ struct Device {
         return play != nullptr;
     }
 
-    /// Boots with the run going on, or starts run `run` on a fresh journal.
-    void boot(const Loader& load, const Directory& directory, bool fresh = false, std::uint32_t run = 5) {
+    /// Boots with the session going on, or starts session `session` on a fresh journal.
+    void boot(const Loader& load, const Directory& directory, bool fresh = false, std::uint32_t session = 5) {
         play.reset();
         game = load(type);
         journal.emplace(&flash);
 
         if (fresh)
-            require(journal->start_run(Bytes{static_cast<std::uint8_t>(run)}), "a run starts");
+            require(journal->start_session(Bytes{static_cast<std::uint8_t>(session)}), "a session starts");
 
         partial::Neighborhood::Plan plan{.capacity = directory.heard(type),
                                          .leave_ms = {0, 0, 0, 0},
@@ -195,8 +188,9 @@ struct Device {
         else
             plan.leave_ms = {0, 0, 4000};
 
-        carrier = std::make_unique<partial::StateCarrier>([] { return std::uint64_t{3}; }, directory, slots,
-                                                          partial::StateCarrier::Plan{.advertise_ms = 1000,
+        carrier = std::make_unique<partial::StateCarrier>([] { return std::uint64_t{3}; }, slots,
+                                                          partial::StateCarrier::Plan{.class_index = static_cast<std::uint8_t>(type),
+                                                                                      .advertise_ms = 1000,
                                                                                       .neighbors = plan});
         outbox = std::make_unique<partial::Outbox>();
         play = std::make_unique<Play>(*game, *journal, *carrier, *outbox);
@@ -205,13 +199,13 @@ struct Device {
 
         if (full) {
             records = std::make_unique<partial::RecordUplink>();
-            records->open(run, owner, *journal, 0);
+            records->open(session, owner, *journal, 0);
             journal->use(records.get());
             play->uploads = records.get();
         }
 
-        play->open(run, owner,
-                   {.mac = {0, 0, 0, 0, 0, static_cast<std::uint8_t>(owner)}, .run_seed = 9});
+        play->open(session, owner,
+                   {.mac = {0, 0, 0, 0, 0, static_cast<std::uint8_t>(owner)}, .session_seed = 9});
     }
 
     void down() {
@@ -711,7 +705,7 @@ void torn_visit_then_ending(const Loader& load) {
                              .class_index = 0,
                              .reads = turn.reads,
                              .slot = slot,
-                             .run = 1};
+                             .session = 1};
     require(pack.play->take(sent, guest), "the visit's request fits");
     require(world.until([&] { return pack.escrows(sale, Role::Initiator) == 0; }), "the sale is refused");
     require(std::ranges::count(pack.kinds(), 'R') == 1, "the pack journals its ending alone");
@@ -1229,7 +1223,7 @@ void pause(const Loader& load) {
     require(pack.escrows(sale, Role::Initiator) == 0, "it gives up once game time has passed its time");
 }
 
-/// A new run drops every escrow and table with the run's state.
+/// A new session drops every escrow and table with the session's state.
 void new_run(const Loader& load) {
     World world(load);
     auto& pack = world.add(Pack, 10, 0);
@@ -1242,7 +1236,7 @@ void new_run(const Loader& load) {
     require(pack.escrows(sale, Role::Initiator) == 1, "in escrow");
     pack.down();
     pack.boot(load, world.directory, true, 6);
-    require(pack.play->transactions().escrows().empty() && pack[Points] == 30, "a new run starts with nothing open");
+    require(pack.play->transactions().escrows().empty() && pack[Points] == 30, "a new session starts with nothing open");
 }
 
 /// Offers from initiators that are never heard (so nothing is sent again but owed answers), straight to a charger.
@@ -1252,7 +1246,7 @@ struct Offers {
     std::uint32_t game = 0;
 
     Play::Result send(std::uint32_t from, std::uint32_t sequence, std::optional<std::uint32_t> give_up = {}) {
-        const partial::OfferFrame offer{.run = 5,
+        const partial::OfferFrame offer{.session = 5,
                                         .sender = from,
                                         .type = sale,
                                         .responder = charger.owner,
@@ -1301,7 +1295,7 @@ void visit_keeps_the_responder_table(const Loader& load) {
                              .class_index = Pack,
                              .reads = turn.reads,
                              .slot = slot,
-                             .run = 5};
+                             .session = 5};
     require(charger.play->take(sent, guest), "the card buys");
     const bayou::Host::Visit visit{
         .class_id = Pack + 1, .card_id = 99, .number = slot.events, .slot = slot, .game = pack.game.get()};
@@ -1604,7 +1598,7 @@ World::Ledger random_play(World& world, unsigned seed, int steps, int width,
     for (const auto& device : world.devices) {
         device->play->control();
         partial::DeviceView view(*device->game, 5, device->owner,
-                                 {.mac = {0, 0, 0, 0, 0, static_cast<std::uint8_t>(device->owner)}, .run_seed = 9});
+                                 {.mac = {0, 0, 0, 0, 0, static_cast<std::uint8_t>(device->owner)}, .session_seed = 9});
 
         device->journal->records([&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
             view.admit(bytes);

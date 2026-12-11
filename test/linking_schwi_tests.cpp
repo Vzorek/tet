@@ -1,4 +1,4 @@
-// Classes linked to devices by hand (docs/runs.md), through the root's console over the
+// Classes linked to devices by hand (docs/sessions.md), through the root's console over the
 // Schwi radio, which loses a third of the frames: two devices that wait and are linked to different classes, a third
 // that declares its own; one unlinked while it is off, relinks, a blink, places and nicknames, reboots of devices and
 // root before and during the game, and a late device.
@@ -64,12 +64,10 @@ struct Resident {
         router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
         node = std::make_unique<tet::test::Node>(
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
-            mac(index), "generic", linked.empty() ? class_name : linked, Router::max_payload_size, index == Root,
-            [this] { return random(); }, tet::RootType::Full);
-        node->on_link = [this](const std::string& given) {
-            linked = given;
-            return linked.empty() ? class_name : linked;
-        };
+            mac(index), "generic", class_name, Router::max_payload_size, index == Root, [this] { return random(); },
+            tet::RootType::Full);
+        node->set_stored_class(linked);
+        node->on_link = [this](const std::string& given) { linked = given; };
         node->on_blink = [this] { ++blinks; };
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             router->send(packet(bytes), ttl);
@@ -98,7 +96,7 @@ struct Field {
                                      .delivery_delay = 2ms}}};
     std::vector<schwi::TypedDeviceHandle<State>> nodes;
     std::chrono::milliseconds now{0};
-    std::uint64_t setup = 0;
+    std::uint16_t setup = 1;
 
     explicit Field(const std::vector<std::uint8_t>& package) {
         const auto type = sim.add_device_class(
@@ -112,7 +110,7 @@ struct Field {
                 state.resident->transport.handle_radio_receive(event.payload);
             }));
         const auto index = tet::decode_package_index(package);
-        tet::Setup plan{.name = "raid-boss", .revision = 1, .game = index.name};
+        tet::Setup plan{.number = 1, .name = "raid-boss", .game = index.name};
 
         for (const auto& key : index.keys)
             plan.info.push_back({.key = key.key, .value = 100});
@@ -124,7 +122,7 @@ struct Field {
         }
 
         place(Late, 5000);
-        setup = node(Root).library().put(tet::encode(plan));
+        node(Root).library().put(tet::encode(plan));
         act(Root, [this](tet::test::Node& n, std::uint64_t local) { n.create_session(setup, local); });
     }
 
@@ -253,8 +251,8 @@ struct Field {
         return same;
     }
 
-    std::uint64_t run() {
-        return node(Root).device().state().run;
+    std::uint64_t session() {
+        return node(Root).device().state().session;
     }
 
     void start() {
@@ -278,66 +276,63 @@ void linked(Field& field) {
                 field.console("link altar box").starts_with("ERROR not a hexadecimal number"),
             "refused");
 
-    const auto run = field.run();
-    require(field.console("link altar " + field.text(One)) == "TET OK link 0" &&
-                field.console("link shrine " + field.text(Two)) == "TET OK link 0" &&
+    const auto session = field.session();
+    require(field.console("link altar " + field.text(One)) == "TET OK link 1" &&
+                field.console("link shrine " + field.text(Two)) == "TET OK link 1" &&
                 field.listed(Two) == "linked shrine",
             "linked, without a new session");
-    require(field.becomes(One, "joined altar") && field.becomes(Two, "joined shrine") && field.run() == run,
-            "and they join the same run");
+    require(field.becomes(One, "joined altar") && field.becomes(Two, "joined shrine") && field.session() == session,
+            "and they join the same session");
     require(field.resident(One).linked == "altar" && field.resident(Two).linked == "shrine",
             "each keeps its class");
 
     require(field.console("blink " + field.text(One)) == "TET OK blink 1", "a blink");
     field.pass(10'000ms);
-    require(field.resident(One).blinks > 0 && field.resident(Two).blinks == 0 && field.run() == run,
+    require(field.resident(One).blinks > 0 && field.resident(Two).blinks == 0 && field.session() == session,
             "only the one asked blinks");
 }
 
-/// Places and nicknames, in a revision uploaded beside the running session; no device minds.
+/// Places and nicknames, in the root's notes of the setup; no device minds.
 void placed(Field& field) {
     auto& library = field.node(Root).library();
-    auto setup = tet::decode_setup(library.read(field.node(Root).current_setup_id()));
     const auto session = field.node(Root).device().state().session;
-    ++setup.revision;
-    setup.devices.push_back({.id = mac(Own),
-                             .place = tet::Setup::Place{.map = "home", .x = 2500, .y = 10'000},
-                             .nickname = "Br\xc3\xa1na"});
-    const auto id = library.put(tet::encode(setup));
+    auto notes = tet::decode_notes(library.read(tet::notes_id(field.setup)));
+    auto& own = notes.at(mac(Own));
+    own.place = tet::Notes::Place{.map = "home", .x = 2500, .y = 10'000};
+    own.nickname = "Br\xc3\xa1na";
+    library.put(tet::encode(notes));
     const auto line = field.console("devices 3");
-    require(line.starts_with("TET OK devices 4 " + tet::detail::hex_number(id, 16) + " 0 020000000003 joined altar "),
+    require(line.starts_with("TET OK devices 4 0001 0 020000000003 joined altar "),
             ("the device's line: " + line).c_str());
     require(line.find(" generic ") != std::string::npos && line.ends_with(" - 686f6d65 9c4 2710 4272c3a16e61 - - - - -"),
             ("with its place and nickname: " + line).c_str());
     require(field.node(Root).device().state().session == session, "in the same session");
 }
 
-/// Before the start a joined device's class is undone or changed by a new session of a new revision, in one step.
+/// A joined device's class is undone or changed in the same session, once it is in the root's reach.
 void changed(Field& field) {
     field.resident(One).off = true;
-    const auto run = field.run();
-    const auto answer = field.console("unlink " + field.text(One));
-    require(answer == "TET OK unlink " + tet::detail::hex_number(field.node(Root).device().state().session) &&
-                field.run() != run,
-            "unlinking a joined device makes a new session");
-    require(field.becomes(Two, "joined shrine") && field.becomes(Own, "joined altar") &&
-                field.listed(One) == "known -",
-            "the others join it, the one that is off does not");
+    const auto session = field.session();
+    require(field.console("unlink " + field.text(One)) == "TET OK unlink 1" && field.session() == session,
+            "unlinking a joined device keeps the session");
+    require(field.listed(Two) == "joined shrine" && field.listed(Own) == "joined altar" &&
+                field.listed(One) == "joined altar",
+            "the others play on; the one that is off has not heard yet");
 
     field.resident(One).off = false;
+    field.console("unlink " + field.text(One));
     require(field.becomes(One, "waiting -") && field.resident(One).linked.empty(),
-            "once it is on again it learns that it has no class, and waits");
+            "once it is on again and told, it has no class, and waits");
     field.restart(One);
     field.pass(5000ms);
     require(field.node(One).status() == tet::test::Node::Status::Unassigned, "also after a reboot");
 
-    const auto second = field.run();
-    require(field.console("link shrine " + field.text(One)) == "TET OK link 0", "linked again");
-    require(field.becomes(One, "joined shrine") && field.run() == second, "and joins the run");
+    require(field.console("link shrine " + field.text(One)) == "TET OK link 1", "linked again");
+    require(field.becomes(One, "joined shrine") && field.session() == session, "and joins the session");
 
-    // Both change in one command and one new session.
+    // Both change in one command.
     field.console("link altar " + field.text(One) + " " + field.text(Two));
-    require(field.run() == second + 1 && field.becomes(One, "joined altar") && field.becomes(Two, "joined altar"),
+    require(field.session() == session && field.becomes(One, "joined altar") && field.becomes(Two, "joined altar"),
             "two relinked together");
 
     // The self-declared one may be given another class as well.
@@ -345,13 +340,11 @@ void changed(Field& field) {
     require(field.becomes(One, "joined altar") && field.becomes(Two, "joined shrine") &&
                 field.becomes(Own, "joined shrine") && field.resident(Own).linked == "shrine" && field.resident(Own).class_name == "altar",
             "relinked once more");
-
-    const auto third = field.run();
-    require(field.console("link shrine " + field.text(Two)) == "TET OK link 0" && field.run() == third,
-            "the class it has already changes nothing");
+    require(field.session() == session, "all in one session");
 }
 
-/// Reboots of a device and the root, before and during the game; after the start only a new device is linked.
+/// Reboots of a device and the root, before and during the game; a class also changes after the start, and the device
+/// starts it over.
 void played(Field& field) {
     field.restart(Root);
     field.restart(Two);
@@ -364,19 +357,18 @@ void played(Field& field) {
                 field.plays(Own, "heal"),
             "each plays the class linked to it");
 
-    const auto run = field.run();
-    require(field.console("link shrine " + field.text(One)) ==
-                    "ERROR device 020000000001 plays already: the game has started" &&
-                field.console("unlink " + field.text(Two)).starts_with("ERROR device 020000000002 plays already"),
-            "no change after the start");
+    const auto session = field.session();
+    require(field.console("link shrine " + field.text(One)) == "TET OK link 1" && field.becomes(One, "joined shrine") &&
+                field.plays(One, "heal") && field.session() == session,
+            "a change after the start: it plays its new class");
+    require(field.console("link altar " + field.text(One)) == "TET OK link 1" && field.becomes(One, "joined altar") &&
+                field.plays(One, "hit"),
+            "and back");
 
     field.place(Late, 0);
     require(field.becomes(Late, "waiting -"), "a late device waits");
-    require(field.console("link altar " + field.text(Two) + " " + field.text(Late)).starts_with("ERROR device"),
-            "all or none");
-    require(field.listed(Late) == "waiting -", "so the late one still waits");
-    require(field.console("link altar " + field.text(Late)) == "TET OK link 0" &&
-                field.becomes(Late, "joined altar") && field.plays(Late, "hit") && field.run() == run,
+    require(field.console("link altar " + field.text(Late)) == "TET OK link 1" &&
+                field.becomes(Late, "joined altar") && field.plays(Late, "hit") && field.session() == session,
             "and plays once it is linked");
 
     field.restart(One);
@@ -384,7 +376,7 @@ void played(Field& field) {
     field.restart(Root);
     field.pass(5000ms);
     field.start();
-    require(field.plays(One, "hit") && field.plays(Late, "hit") && field.run() == run, "after reboots too");
+    require(field.plays(One, "hit") && field.plays(Late, "hit") && field.session() == session, "after reboots too");
 }
 
 /// A root that restarts forgets who waits; a device linked but not told yet learns its class all the same.
@@ -399,52 +391,29 @@ void told_later(Field& field) {
     require(field.becomes(One, "joined altar"), "it joins when it is on again");
 }
 
-/// What a session goes by: the links of its own setup and those made since, whatever else is uploaded.
-void revisions(Field& field) {
+/// A setup stored under a number used already replaces it on the root; a device that has the old one keeps it.
+void numbers(Field& field) {
     auto& root = field.node(Root);
     auto& library = root.library();
-    require(field.becomes(One, "waiting -") && field.becomes(Own, "joined altar"), "ready");
-    field.console("link altar " + field.text(One));
-    require(field.becomes(One, "joined altar"), "linked");
+    require(field.becomes(Own, "joined altar"), "ready");
 
-    // The organizer's own next revision, with other values and no links, beside the root's; and a setup of that name
-    // of another game.
-    auto edited = tet::decode_setup(library.read(field.setup));
-    edited.revision = 9;
+    auto edited = tet::decode_setup(library.read(tet::setup_id(field.setup)));
     edited.info.front().value = 55;
-    const auto edit = library.put(tet::encode(edited));
-    auto other = edited;
-    other.game = "other";
-    other.revision = 50;
-    other.devices.push_back({.id = mac(Two), .link = "altar"});
-    library.put(tet::encode(other));
-    require(field.listed(One) == "joined altar" && field.listed(Two) == "waiting -" &&
-                root.current_setup_id() != edit,
-            "the session goes on by its own");
+    library.put(tet::encode(edited));
+    require(tet::decode_setup(library.read(tet::setup_id(field.setup))).info.front().value == 55,
+            "the root keeps the new one under the same number");
 
-    std::string refused;
-    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
-        try {
-            n.create_session(field.setup, local);
-        } catch (const std::runtime_error& error) {
-            refused = error.what();
-        }
-    });
-    require(refused == "setup raid-boss is not the newest here: revision 9 is " + tet::detail::hex_number(edit, 16),
-            ("the older cannot be played again: " + refused).c_str());
+    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.create_session(field.setup, local); });
+    require(field.becomes(Own, "joined altar"), "a new session of it");
+    require(tet::decode_setup(field.node(Own).library().read(tet::setup_id(field.setup))).info.front().value == 100,
+            "a device that had the old one keeps it: the organizer must use a new number");
 
-    field.console("link shrine " + field.text(One));
-    const auto relinked = tet::decode_setup(library.read(root.current_setup_id()));
-    require(relinked.revision == 10 && relinked.info.front().value == 100 && relinked.device(mac(One))->link == "shrine",
-            "a relink changes only the links");
-    require(field.becomes(One, "joined shrine"), "which play");
-
-    // What is uploaded is played with its own.
-    edited.revision = 11;
-    edited.devices.push_back({.id = mac(Two), .link = "shrine"});
-    const auto next = library.put(tet::encode(edited));
-    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.create_session(next, local); });
-    require(root.current_setup_id() == next && field.becomes(Two, "joined shrine"), "and then goes by that one");
+    edited.number = 2;
+    library.put(tet::encode(edited));
+    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.create_session(2, local); });
+    require(field.becomes(Own, "joined altar") && root.current_setup() == 2, "a new number");
+    require(tet::decode_setup(field.node(Own).library().read(tet::setup_id(2))).info.front().value == 55,
+            "reaches every device near the root");
 }
 
 /// Unlinked, a device declares again what it declared by itself; a new session does not remember what it was told.
@@ -453,55 +422,51 @@ void declared_again(Field& field) {
     field.console("link shrine " + field.text(Own));
     require(field.becomes(Own, "joined shrine"), "then as linked");
     field.console("unlink " + field.text(Own));
-    require(field.becomes(Own, "waiting -") && field.resident(Own).linked.empty() &&
+    require(field.becomes(Own, "joined altar") && field.resident(Own).linked.empty() &&
                 field.resident(Own).class_name == "altar",
-            "unlinked, it waits");
+            "unlinked, it plays the class it declares");
     field.console("link shrine " + field.text(Own));
     require(field.becomes(Own, "joined shrine"), "and is linked in the running session");
-    field.console("link altar " + field.text(Own));
-    require(field.becomes(Own, "joined altar"), "the next session's word counts, not what it was told in the last");
     field.console("unlink " + field.text(Own));
-    require(field.becomes(Own, "waiting -"), "once more");
+    require(field.becomes(Own, "joined altar"), "once more");
 
     auto& library = field.node(Root).library();
-    auto fresh = tet::decode_setup(library.read(field.setup));
-    fresh.name = "fresh";
-    const auto id = library.put(tet::encode(fresh));
-    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.create_session(id, local); });
-    require(field.becomes(Own, "joined altar"), "a session that says nothing of it takes it as it declares");
+    auto fresh = tet::decode_setup(library.read(tet::setup_id(field.setup)));
+    fresh.number = 3;
+    library.put(tet::encode(fresh));
+    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.create_session(3, local); });
+    require(field.becomes(Own, "joined altar"), "a setup whose notes say nothing of it takes it as it declares");
 }
 
-/// Word of a class only counts from the root, of this run, and for a device that is not listed.
+/// Word of a class only counts from the root and of this session.
 void told_wrongly(Field& field) {
     require(field.becomes(One, "waiting -") && field.becomes(Own, "joined altar"), "ready");
-    const auto run = static_cast<std::uint32_t>(field.run());
+    const auto session = static_cast<std::uint32_t>(field.session());
     const auto told = [&](std::size_t to, std::size_t from, std::uint32_t of) {
         field.act(to, [&](tet::test::Node& n, std::uint64_t local) {
             n.receive(mac(from),
                       tet::LinkFrame{
-                          .run = of, .id = mac(to), .what = tet::LinkFrame::What::Link, .class_name = "shrine"}
+                          .session = of, .id = mac(to), .what = tet::LinkFrame::What::Link, .class_name = "shrine"}
                           .encode(),
                       local);
         });
         field.pass(3000ms);
     };
-    told(One, Two, run);
-    told(One, Root, run + 1);
-    require(field.listed(One) == "waiting -", "from another device, and of another run");
-    told(Own, Root, run);
-    require(field.resident(Own).linked.empty(), "and for a listed one");
-    told(One, Root, run);
+    told(One, Two, session);
+    told(One, Root, session + 1);
+    require(field.listed(One) == "waiting -", "from another device, and of another session");
+    told(One, Root, session);
     require(field.resident(One).linked == "shrine", "unlike this");
 }
 
 /// What devices say is the organizer's text: nothing but words of a sane length; a class must suit the device's type.
 void said_by_radio(Field& field) {
     field.pass(5000ms);
-    const auto run = static_cast<std::uint32_t>(field.run());
+    const auto session = static_cast<std::uint32_t>(field.session());
     const auto say = [&](std::size_t i, const std::string& type, const std::string& name) {
         field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
             n.receive(mac(i),
-                      tet::JoinFrame{.run = run,
+                      tet::JoinFrame{.session = session,
                                      .id = mac(i),
                                      .class_index = tet::JoinFrame::no_class,
                                      .type = type,
@@ -526,9 +491,9 @@ void said_by_radio(Field& field) {
         require(std::ranges::count(line, ' ') == 20 && line.find('\n') == std::string::npos, "one line of 21 words");
     }
 
-    const auto setup = field.node(Root).current_setup_id();
+    require(!field.node(Root).library().contains(tet::notes_id(field.setup)), "no notes yet");
     require(field.console("link altar " + field.text(24)).find("has no device adapter for door") != std::string::npos &&
-                field.node(Root).current_setup_id() == setup,
+                !field.node(Root).library().contains(tet::notes_id(field.setup)),
             "refused before anything is saved");
 }
 
@@ -541,16 +506,16 @@ void told_again(Field& field) {
 
     require(field.becomes(Two, "waiting -"), "another waits");
     field.act(Two, [&](tet::test::Node& n, std::uint64_t local) {
-        const auto run = static_cast<std::uint32_t>(n.device().state().run);
+        const auto session = static_cast<std::uint32_t>(n.device().state().session);
         n.receive(mac(Root),
                   tet::LinkFrame{
-                      .run = run, .id = mac(Two), .what = tet::LinkFrame::What::Link, .class_name = "altar"}
+                      .session = session, .id = mac(Two), .what = tet::LinkFrame::What::Link, .class_name = "altar"}
                       .encode(),
                   local);
         field.resident(Root).off = true;
     });
     field.pass(90'000ms);
-    require(!field.node(Two).error() && field.node(Two).problem() == "waiting for the root", "nobody lists it");
+    require(!field.node(Two).error() && field.node(Two).problem() == "waiting for the root", "nobody answers it");
     field.resident(Root).off = false;
     field.pass(5000ms);
     field.console("link altar " + field.text(Two));
@@ -569,34 +534,15 @@ void told_while_joining(Field& field) {
     field.pass(1000ms);
     field.console("link shrine " + field.text(One));
     field.pass(5000ms);
-    require(field.resident(One).linked == "shrine" && field.node(One).status() == tet::test::Node::Status::Waiting,
-            "told twice, not listed");
+    require(field.resident(One).linked == "shrine" && field.node(One).status() == tet::test::Node::Status::Loaded &&
+                !field.node(Root).device().state().admission(mac(One)),
+            "told twice, it plays its last class, not admitted yet");
     field.resident(Root).deaf = false;
     field.pass(20'000ms);
     require(field.listed(One) == "joined shrine", "the last it was told, at once");
 }
 
-/// The root loses power after it saved a relink's revision and before it made the session of it.
-void cut_before_the_session(Field& field) {
-    require(field.becomes(One, "waiting -"), "a device waits");
-    field.console("link altar " + field.text(One));
-    require(field.becomes(One, "joined altar"), "linked");
-    auto& library = field.node(Root).library();
-    auto saved = tet::decode_setup(library.read(field.node(Root).current_setup_id()));
-    ++saved.revision;
-    saved.devices.front().link = "shrine";
-    const auto id = library.put(tet::encode(saved));
-    const auto run = field.run();
-    field.restart(Root);
-    field.pass(10'000ms);
-    require(field.run() == run && field.listed(One) == "joined altar" && field.node(Root).current_setup_id() == id,
-            "it plays on as it did");
-    field.console("link shrine " + field.text(One));
-    require(field.run() != run && field.becomes(One, "joined shrine") && field.node(Root).current_setup_id() == id,
-            "the same again makes the session, of the revision saved");
-}
-
-/// A power cut between the root's listing it and its hearing so, in a session of which the setup unlinks it.
+/// A power cut between the root's admitting it and its hearing so.
 void cut_before_it_hears(Field& field) {
     require(field.becomes(One, "waiting -"), "a device waits");
     field.console("link altar " + field.text(One));
@@ -610,18 +556,17 @@ void cut_before_it_hears(Field& field) {
 
     field.resident(One).deaf = true;
 
-    for (int i = 0; i < 1000 && !field.node(Root).device().state().member(mac(One)); ++i)
+    for (int i = 0; i < 1000 && !field.node(Root).device().state().admission(mac(One)); ++i)
         field.pass(20ms);
 
-    require(field.node(Root).device().state().member(mac(One)) && !field.node(One).device().state().member(mac(One)),
-            "it is listed and does not know");
+    require(field.node(Root).device().state().admission(mac(One)), "it is admitted and does not know");
     field.restart(One);
     field.resident(One).deaf = false;
     field.start();
     require(field.plays(One, "heal"), "it plays all the same");
 }
 
-/// A relink makes a new session, which keeps the organizer's params; one that was started stays in a full library.
+/// A relink keeps the session and the organizer's params; what is played stays in a full library.
 void params_relinked(Field& field) {
     require(field.console("param hit 10") == "TET OK param hit 10" && field.becomes(One, "waiting -"), "ready");
     const auto bytes = field.node(Root).device().state().timeline.bytes();
@@ -633,27 +578,35 @@ void params_relinked(Field& field) {
     field.act(Root, [](tet::test::Node& n, std::uint64_t local) {
         n.change(std::array{tet::shared::Part{.operation = tet::shared::Operation::Set, .slot = 0, .amount = 777}}, local);
     });
-    const auto run = field.run();
+    const auto session = field.session();
     field.console("link shrine " + field.text(One));
-    require(field.run() != run && field.console("params 1") == "TET OK params 3 hit 10 1 1000", "a new run, the value");
+    require(field.session() == session && field.console("params 1") == "TET OK params 3 hit 10 1 1000",
+            "the same session, the value");
     require(field.becomes(One, "joined shrine"), "and again");
     field.start();
     field.pass(3000ms);
     require(field.plays(Own, "hit") && field.shows(Own, "boss=767"), "played with, and the boss's points");
 
     auto& library = field.node(Root).library();
-    const auto played = field.node(Root).device().state().session;
-    auto setup = tet::decode_setup(library.read(field.setup));
-    setup.revision = 100;
-    const auto newest = library.put(tet::encode(setup));
-    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.create_session(newest, local); });
+    const auto game = field.node(Root).device().state().game;
+    auto setup = tet::decode_setup(library.read(tet::setup_id(field.setup)));
+    setup.number = 100;
+    library.put(tet::encode(setup));
+    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.create_session(100, local); });
     field.pass(100ms);
 
-    for (setup.revision = 101; setup.revision < 3000; ++setup.revision)
-        library.put(tet::encode(setup));
+    bool full = false;
 
-    require(library.items().size() < 2000, "it was full and dropped what nothing needs");
-    require(library.contains(newest) && library.contains(played), "not what was played");
+    for (setup.number = 101; setup.number < 3000 && !full; ++setup.number) {
+        try {
+            library.put(tet::encode(setup));
+        } catch (const std::runtime_error&) {
+            full = true;
+        }
+    }
+
+    require(full, "setups are never dropped: too many fill the library");
+    require(library.contains(tet::setup_id(100)) && library.contains(game), "and what is played stays");
 }
 
 /// The organizer changes a runtime param (docs/rules.md): before the start, during the game,
@@ -721,7 +674,7 @@ void params_changed(Field& field) {
         answer = field.console("param hit " + std::to_string(1 + changes % 2));
 
     require(field.node(Root).device().fits(1, {}, tet::test::Node::param_reserve - 20), "the game keeps its room");
-    require(answer == "ERROR the run's timeline or the root's journal is full" && changes > 100, "until it is full");
+    require(answer == "ERROR the session's timeline or the root's journal is full" && changes > 100, "until it is full");
     std::cout << changes - 1 << " more changes fit\n";
     require(field.console("params 1") == "TET OK params 3 hit " + std::to_string(1 + (changes - 2) % 2) + " 1 1000",
             "the refused one changed nothing");
@@ -744,9 +697,8 @@ int main(int argc, char** argv) {
         played(field);
     }
 
-    for (const auto test : {told_later, revisions, declared_again, told_wrongly, said_by_radio, told_again,
-                            cut_before_it_hears, told_while_joining,
-                            cut_before_the_session, params_relinked, params_changed}) {
+    for (const auto test : {told_later, numbers, declared_again, told_wrongly, said_by_radio, told_again,
+                            cut_before_it_hears, told_while_joining, params_relinked, params_changed}) {
         Field field(package);
         test(field);
     }

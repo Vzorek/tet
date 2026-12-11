@@ -1,4 +1,4 @@
-// The failure log: append-only, once per run and code, torn slots skipped, full stops
+// The failure log: append-only, once per session and code, torn slots skipped, full stops
 // (docs/storage.md).
 
 #include "bricks/tet/failure_log.hpp"
@@ -30,14 +30,14 @@ void records_survive_and_dedupe() {
         FailureLog log(&flash);
         require(!log.full() && log.capacity() == 128 && !log.newest(), "an erased log is empty");
         require(log.record(Error::StorageFull, 7, 1000, "device journal full"), "a failure");
-        require(log.record(Error::StorageFull, 7, 2000, "again"), "the same run and code");
+        require(log.record(Error::StorageFull, 7, 2000, "again"), "the same session and code");
         require(log.used() == 1, "is logged once");
         require(log.record(Error::Memory, 7, 3000, std::string(200, 'x')), "a long detail is cut");
     }
 
     FailureLog again(&flash);
     const auto last = again.newest();
-    require(last && last->error == Error::Memory && last->run == 7 && last->uptime_ms == 3000, "the newest survives");
+    require(last && last->error == Error::Memory && last->session == 7 && last->uptime_ms == 3000, "the newest survives");
     require(detail(*last) == std::string(FailureLog::detail_size, 'x'), "its detail cut to fit");
     int seen = 0;
     again.each([&](const FailureLog::Failure& failure) {
@@ -65,8 +65,8 @@ void full_log() {
     esp_partition_t flash(4096);
     FailureLog log(&flash);
 
-    for (std::uint64_t run = 0; run < log.capacity(); ++run)
-        require(log.record(Error::Internal, run, 0, "x"), "fills");
+    for (std::uint64_t session = 0; session < log.capacity(); ++session)
+        require(log.record(Error::Internal, session, 0, "x"), "fills");
 
     require(log.full() && !log.record(Error::Internal, 999, 0, "x"), "then refuses");
     require(FailureLog(&flash).full(), "and a restart finds it full");

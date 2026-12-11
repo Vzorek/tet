@@ -11,7 +11,7 @@
 #include "bricks/tet/partial/transactions.hpp"
 #include "bricks/tet/radio/ack_batch.hpp"
 #include "bricks/tet/radio/per_device.hpp"
-#include "bricks/tet/run_control.hpp"
+#include "bricks/tet/session_control.hpp"
 #include "bricks/tet/shared/gossip.hpp"
 #include "bricks/tet/shared/order.hpp"
 
@@ -39,7 +39,7 @@ namespace bricks::tet::partial {
  * owner's sequence or the root event count is committed with the state, so a `P` snapshot right after holds it. Boot
  * reads newest first to the newest snapshot and replays forward from it; replay commits the same way but hands out no
  * timeline event. When the journal refuses a record, or a record exceeds its bound, the root stops acknowledging. A
- * timeline event the run's timeline cannot take (`fits`) is refused alone: the record is journaled with it marked
+ * timeline event the session's timeline cannot take (`fits`) is refused alone: the record is journaled with it marked
  * refused, the rule's effects apply and the game goes on (`refused`). Its per-device state grows as devices first send
  * (`PerDevice`), with no device limit; once a snapshot outgrows one journal record the root stops with
  * `Error::StorageFull` (`oversized`).
@@ -50,7 +50,7 @@ namespace bricks::tet::partial {
  *
  * A full root in the default mode plays its own class the same way and has no requests: a device's `0xc1` frame
  * carries its records instead, by upload number (`RecordUplink`). Each next one is journaled as a `D` record, then
- * applied to `views`, then acknowledged; boot replays the run from its start, `D` records through `views` in their
+ * applied to `views`, then acknowledged; boot replays the session from its start, `D` records through `views` in their
  * place among the root's own, and the root writes no `P` (docs/architecture.md). The
  * organizer's pause corrections (`correct`) are journaled as `X` records and sent by `corrections()` until the
  * device's own `X` record arrives (docs/full-root.md).
@@ -79,9 +79,9 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     /// An event's merge applies by itself this long after the event, when most that happened before it is heard.
     std::uint32_t settle_ms = 120'000;
 
-    /// Each timeline event once it is durable, to push into the run's timeline; never for one replayed.
+    /// Each timeline event once it is durable, to push into the session's timeline; never for one replayed.
     std::function<void(const TimelineEvent&)> on_timeline_event;
-    /// Whether a timeline event fits the run's timeline; asked before its record is journaled. Unset: all fit. One that
+    /// Whether a timeline event fits the session's timeline; asked before its record is journaled. Unset: all fit. One that
     /// does not is refused: journaled as refused, never numbered or pushed.
     std::function<bool(const TimelineEvent&)> fits;
     std::size_t _duplicates = 0; ///< Requests received again since boot: their acks were lost.
@@ -96,15 +96,15 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     }
 
     /**
-     * Starts the root's play in `run` as the device with id `owner`, from the journal's current run (whose `S` is
+     * Starts the root's play in `session` as the device with id `owner`, from the journal's current session (whose `S` is
      * durable): replays its records, or starts from the class's initial state.
      */
-    void open(std::uint32_t run, DeviceId owner, const bayou::SetupContext& setup = {},
+    void open(std::uint32_t session, DeviceId owner, const bayou::SetupContext& setup = {},
               std::span<const bayou::SetupEntry> external = {}) {
-        m_run = run;
+        m_session = session;
         m_owner = owner;
-        m_carrier.open(run, owner);
-        m_acks.open(run);
+        m_carrier.open(session, owner);
+        m_acks.open(session);
         m_state = m_game.initial(setup, external);
         m_last.clear();
         m_buffer.resize(m_journal.max_record_size() + 1);
@@ -121,10 +121,10 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         m_replayed = 0;
         m_index.clear();
         m_unindexed.reset();
-        m_corrections.open(run);
+        m_corrections.open(session);
         m_order.reset();
         m_staged = {};
-        m_session = 0;
+        m_session_time = 0;
         m_ahead.reset();
         m_settled = 0;
 
@@ -156,7 +156,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         // A request this class has no rule for drops the whole frame, so nothing applies past it.
         auto& frame = m_frame;
 
-        if (!RequestFrame::read(bytes, frame) || frame.run != m_run)
+        if (!RequestFrame::read(bytes, frame) || frame.session != m_session)
             return true;
 
         for (std::size_t i = 0; i < frame.requests.count(); ++i) {
@@ -220,7 +220,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         if (m_full)
             return Result::Full;
 
-        m_session = std::max(m_session, time.session);
+        m_session_time = std::max(m_session_time, time.session);
         Live reads(*this);
         std::optional<Game::Call> call;
 
@@ -247,12 +247,12 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         if (!m_order || m_full)
             return;
 
-        m_session = std::max(m_session, session);
+        m_session_time = std::max(m_session_time, session);
 
-        if (m_session < std::max(settle_ms, m_settled + settle_ms + 1000))
+        if (m_session_time < std::max(settle_ms, m_settled + settle_ms + 1000))
             return;
 
-        m_settled = m_session - settle_ms;
+        m_settled = m_session_time - settle_ms;
 
         if (m_order->unsettled(m_settled) && journal({.decision = shared::Decision::Settle, .when = m_settled}))
             m_order->settle(m_settled);
@@ -266,7 +266,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         if (m_full)
             return Result::Full;
 
-        m_session = std::max(m_session, time.session);
+        m_session_time = std::max(m_session_time, time.session);
         return event_record(m_game.change(param, value, m_values));
     }
 
@@ -275,7 +275,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         if (m_full)
             return Result::Full;
 
-        m_session = std::max(m_session, time.session);
+        m_session_time = std::max(m_session_time, time.session);
         const auto due = m_scheduled.next(m_game, m_state, time.game, m_changes);
         if (!due)
             return Result::Ignored;
@@ -299,7 +299,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     void records(std::span<const std::uint8_t> bytes) {
         const auto frame = UplinkFrame::read(bytes);
 
-        if (!frame || frame->run != m_run || m_full)
+        if (!frame || frame->session != m_session || m_full)
             return;
 
         for (std::size_t i = 0; i < frame->count; ++i) {
@@ -330,10 +330,10 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
 
     /**
      * Under a full root, the organizer's pause correction of device `device`: `writes` set its values, absolute, at the
-     * run's pause that `pause` counts starts and pauses to. A field of the device's class, or its own component of a
+     * session's pause that `pause` counts starts and pauses to. A field of the device's class, or its own component of a
      * local or neighborhood LVar, goes to it, journaled as one `X` record before it is sent. Returns its number. A shared
      * value is set by `change`.
-     * @throws std::invalid_argument If no device of the run has that id, it is a guest,
+     * @throws std::invalid_argument If no device of the session has that id, it is a guest,
      * a write names no such value of its class, or a value is out of its range.
      * @throws std::runtime_error If the journal is full.
      */
@@ -341,7 +341,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         const auto* target = views ? views->device(device) : nullptr;
 
         if (!target)
-            throw std::invalid_argument("no device of the run has that id");
+            throw std::invalid_argument("no device of the session has that id");
 
         if (target->owner == 0)
             throw std::invalid_argument("a guest is not corrected");
@@ -380,21 +380,21 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         return number;
     }
 
-    /// Under a full root, the run's pause corrections: their status, and the source that sends the pending ones.
+    /// Under a full root, the session's pause corrections: their status, and the source that sends the pending ones.
     Corrections& corrections() {
         return m_corrections;
     }
 
     /// The latest the session clock is known to have been.
     std::uint32_t session() const {
-        return m_session;
+        return m_session_time;
     }
 
     const Corrections& corrections() const {
         return m_corrections;
     }
 
-    /// The shared values of the run, or null in a game without any.
+    /// The shared values of the session, or null in a game without any.
     shared::Order* order() const {
         return m_order.get();
     }
@@ -419,10 +419,10 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
             counted.when = session;
         }
 
-        m_session = std::max(m_session, counted.when);
+        m_session_time = std::max(m_session_time, counted.when);
 
         // First, as it refuses a write of one device too many. One that is not in the journal is never answered.
-        if (!m_order->count(counted, m_session))
+        if (!m_order->count(counted, m_session_time))
             return false;
 
         LocalRecords::Bytes bytes;
@@ -449,15 +449,15 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         if (!changeable(parts))
             throw std::invalid_argument("not a change of this game's shared values, or past their limits");
 
-        m_session = std::max(m_session, session);
+        m_session_time = std::max(m_session_time, session);
         const auto number = static_cast<std::uint16_t>(m_order->counted(shared::organizer) + 1);
 
         if (!take({.device = shared::organizer,
                    .number = number,
-                   .when = m_session,
+                   .when = m_session_time,
                    .event = 0,
                    .parts = {parts.begin(), parts.end()}},
-                  m_session))
+                  m_session_time))
             throw std::runtime_error("the root's journal is full, or the organizer made too many changes");
 
         return number;
@@ -599,13 +599,13 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         return std::max(m_carrier.lvars().value(slot), m_floors[slot]);
     }
 
-    /// Timeline events of this run the timeline refused, replayed ones included; the organizer is told
+    /// Timeline events of this session the timeline refused, replayed ones included; the organizer is told
     /// (`Run::warning`).
     std::uint32_t refused() const {
         return m_refused;
     }
 
-    /// Whether the journal is full, so the root acknowledges nothing more until a new run; for `Node::problem()`.
+    /// Whether the journal is full, so the root acknowledges nothing more until a new session; for `Node::problem()`.
     bool full() const {
         return m_full;
     }
@@ -712,7 +712,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     DeviceJournal& m_journal;
     StateCarrier& m_carrier;
     AckBatch& m_acks;
-    std::uint32_t m_run = 0;
+    std::uint32_t m_session = 0;
     DeviceId m_owner = 0;
     State m_state{};
     /// Per device, the last request sequence applied (0: none yet).
@@ -728,7 +728,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     std::size_t m_since = 0;    ///< `Q` and `E` records since the newest snapshot.
     std::size_t m_replayed = 0; ///< Records the last open replayed.
     /// Entry id of the record of timeline event 1, 17, 33, …, by (number − 1) / 16. Ids, not indices: an index shifts
-    /// if a sector of the run holding only superseded control records is reused.
+    /// if a sector of the session holding only superseded control records is reused.
     mutable std::map<std::uint32_t, std::uint32_t> m_index;
     /// Entry id of the snapshot boot started from, while the records before it are not indexed yet.
     mutable std::optional<std::uint32_t> m_unindexed;
@@ -738,7 +738,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     std::uint32_t m_settled = 0;            ///< Up to when `settle` last looked.
     static constexpr std::uint32_t ahead_ms = 60'000; ///< How long a write of a later clock waits.
     std::optional<std::uint32_t> m_ahead;   ///< When one was last heard first.
-    std::uint32_t m_session = 0;            ///< The latest the session clock is known to have been.
+    std::uint32_t m_session_time = 0;            ///< The latest the session clock is known to have been.
     Corrections m_corrections;            ///< Under a full root, the organizer's pause corrections.
     RootRecord m_record{};                ///< The record being applied; its lists keep their capacity between requests.
     RequestFrame m_frame{};               ///< The frame being applied; its lists keep their capacity between frames.
@@ -749,7 +749,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     /// Requests are seeded by their owner and sequence, root events by the root and their count.
     bayou::ExecutionContext context(DeviceId owner, std::uint32_t sequence) const {
         return {.id = {.origin = static_cast<bayou::Origin>(owner), .sequence = sequence},
-                .epoch = m_run,
+                .epoch = m_session,
                 .origin_identity = owner,
                 .owner_identity = owner};
     }
@@ -795,7 +795,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
             outcome = Game::Outcome::Failed;
 
         const auto applied = outcome == Game::Outcome::Applied;
-        record.made = m_session;
+        record.made = m_session_time;
 
         if (record.kind == RootRecord::event_kind && !applied)
             return Result::Refused;
@@ -882,8 +882,8 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
 
         write.device = m_owner;
         write.number = last + 1;
-        write.when = ++m_session;
-        take(write, m_session);
+        write.when = ++m_session_time;
+        take(write, m_session_time);
     }
 
     /// The state a journaled record leaves, shared by the live path and replay: floors, the owner's sequence or the
@@ -939,7 +939,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         m_since = 0;
     }
 
-    /// Rebuilds the root from its run: newest first to the newest `P`, then forward from it through the class.
+    /// Rebuilds the root from its session: newest first to the newest `P`, then forward from it through the class.
     void recover() {
         std::optional<std::size_t> from;
 
@@ -979,7 +979,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
 
                 if (m_order && bytes[0] == LocalRecords::write_kind) {
                     const auto write = LocalRecords::write(bytes);
-                    m_session = std::max(m_session, write.when);
+                    m_session_time = std::max(m_session_time, write.when);
                     m_order->count(write, write.when);
 
                     if (write.device == m_owner)
@@ -1003,7 +1003,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
                     throw std::runtime_error("an unknown record in a root's journal");
 
                 const auto record = RootRecord::decode(bytes, m_game);
-                m_session = std::max(m_session, record.made);
+                m_session_time = std::max(m_session_time, record.made);
                 replay(record);
                 index_timeline_event(record, entry.handle.entry_id);
                 ++m_replayed;
@@ -1177,7 +1177,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
 
 using RootPlay = BasicRootPlay<chronicler::Chronicler>;
 
-/// The organizer's warning once the timeline refused `refused` timeline events of the run; the game goes on.
+/// The organizer's warning once the timeline refused `refused` timeline events of the session; the game goes on.
 inline std::string timeline_warning(std::uint32_t refused) {
     return "the timeline is full: " + std::to_string(refused) + " timeline event" + (refused == 1 ? "" : "s") +
            " refused; the game goes on";

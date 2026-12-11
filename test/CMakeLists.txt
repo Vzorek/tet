@@ -73,15 +73,15 @@ target_include_directories(bayou_journal_schwi_tests PRIVATE
 target_link_libraries(bayou_journal_schwi_tests PRIVATE tet_chronicler_host schwi)
 add_test(NAME bayou_journal_schwi_tests COMMAND bayou_journal_schwi_tests)
 set_tests_properties(bayou_journal_schwi_tests PROPERTIES TIMEOUT 60)
-add_executable(run_control_schwi_tests run_control_schwi_tests.cpp)
-target_include_directories(run_control_schwi_tests PRIVATE
+add_executable(session_control_schwi_tests session_control_schwi_tests.cpp)
+target_include_directories(session_control_schwi_tests PRIVATE
     ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
-target_link_libraries(run_control_schwi_tests PRIVATE tet_chronicler_host schwi)
+target_link_libraries(session_control_schwi_tests PRIVATE tet_chronicler_host schwi)
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(run_control_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(session_control_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
 endif()
-add_test(NAME run_control_schwi_tests COMMAND run_control_schwi_tests)
-set_tests_properties(run_control_schwi_tests PROPERTIES TIMEOUT 120)
+add_test(NAME session_control_schwi_tests COMMAND session_control_schwi_tests)
+set_tests_properties(session_control_schwi_tests PROPERTIES TIMEOUT 120)
 add_executable(lvar_schwi_tests lvar_schwi_tests.cpp)
 target_include_directories(lvar_schwi_tests PRIVATE
     ../include ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
@@ -474,17 +474,17 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_test(NAME node_publication_schwi_tests COMMAND node_publication_schwi_tests ${BAYOU_JS_DIR})
     set_tests_properties(node_publication_schwi_tests PROPERTIES TIMEOUT 300)
 
-    # Games with a partial root through Node (PartialRun) on the golden package shared with the TypeScript build.
-    add_executable(partial_run_schwi_tests partial_run_schwi_tests.cpp)
-    target_include_directories(partial_run_schwi_tests PRIVATE
+    # Games with a partial root through Node (PartialSession) on the golden package shared with the TypeScript build.
+    add_executable(partial_session_schwi_tests partial_session_schwi_tests.cpp)
+    target_include_directories(partial_session_schwi_tests PRIVATE
         ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
-    target_link_libraries(partial_run_schwi_tests PRIVATE tet_runtime schwi)
+    target_link_libraries(partial_session_schwi_tests PRIVATE tet_runtime schwi)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(partial_run_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
+        target_compile_options(partial_session_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
-    add_test(NAME partial_run_schwi_tests COMMAND partial_run_schwi_tests
+    add_test(NAME partial_session_schwi_tests COMMAND partial_session_schwi_tests
         ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-partial-golden.hex)
-    set_tests_properties(partial_run_schwi_tests PROPERTIES TIMEOUT 300)
+    set_tests_properties(partial_session_schwi_tests PROPERTIES TIMEOUT 300)
 
     # The charging example through Node over Schwi: players walk up to chargers and away, entering and leaving.
     add_executable(charging_schwi_tests charging_schwi_tests.cpp)
@@ -660,17 +660,17 @@ if (TET_BUILD_RUNTIME_TESTS)
     endif()
 
     # The same, on a second chronicler::Journal: the device journal and the partial-root runtime need only the concept.
-    add_executable(partial_run_journal_tests partial_run_schwi_tests.cpp)
-    target_compile_definitions(partial_run_journal_tests PRIVATE TET_FORWARDING_JOURNAL)
-    target_include_directories(partial_run_journal_tests PRIVATE
+    add_executable(partial_session_journal_tests partial_session_schwi_tests.cpp)
+    target_compile_definitions(partial_session_journal_tests PRIVATE TET_FORWARDING_JOURNAL)
+    target_include_directories(partial_session_journal_tests PRIVATE
         ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
-    target_link_libraries(partial_run_journal_tests PRIVATE tet_runtime schwi)
+    target_link_libraries(partial_session_journal_tests PRIVATE tet_runtime schwi)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(partial_run_journal_tests PRIVATE -Wall -Wextra -Wpedantic)
+        target_compile_options(partial_session_journal_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
-    add_test(NAME partial_run_journal_tests COMMAND partial_run_journal_tests
+    add_test(NAME partial_session_journal_tests COMMAND partial_session_journal_tests
         ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-partial-golden.hex)
-    set_tests_properties(partial_run_journal_tests PROPERTIES TIMEOUT 300)
+    set_tests_properties(partial_session_journal_tests PROPERTIES TIMEOUT 300)
 
     add_executable(node_clock_schwi_tests node_clock_schwi_tests.cpp)
     add_dependencies(node_clock_schwi_tests bayou_js_packages)
@@ -693,7 +693,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_test(NAME node_loading_schwi_tests COMMAND node_loading_schwi_tests ${BAYOU_JS_DIR})
     set_tests_properties(node_loading_schwi_tests PROPERTIES TIMEOUT 300)
 
-    # Classes linked to devices by hand, on the raid-boss example (docs/runs.md).
+    # Classes linked to devices by hand, on the raid-boss example (docs/sessions.md).
     add_executable(linking_schwi_tests linking_schwi_tests.cpp)
     add_dependencies(linking_schwi_tests bayou_js_packages)
     target_include_directories(linking_schwi_tests PRIVATE

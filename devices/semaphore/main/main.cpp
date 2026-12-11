@@ -1,5 +1,5 @@
-// One image for every board: a device plays the class its setup row gives, else the one it declares (`class`, kept in
-// NVS), once it joins. Inputs, outputs and root commands go over the serial console, one command per line: the
+// One image for every board: a device plays the class the organizer stored on it (`linked`), else its setup row's, else
+// the one it declares (`class`, both kept in NVS). Inputs, outputs and root commands go over the serial console, one command per line: the
 // console is the board's `Hardware` (docs/porting.md), the first one, for the bench.
 #include "bricks/disnet/esp_now.hpp"
 #include "bricks/disnet/flood.hpp"
@@ -189,8 +189,8 @@ bricks::tet::FailureLog& failures() {
 
 void print_failure(const char* tag, const bricks::tet::FailureLog::Failure& failure) {
     const std::string_view detail(failure.detail.data(), strnlen(failure.detail.data(), failure.detail.size()));
-    printf("%s %.*s run=%llx uptime=%lu %.*s\n", tag, static_cast<int>(name(failure.error).size()),
-           name(failure.error).data(), static_cast<unsigned long long>(failure.run),
+    printf("%s %.*s session=%llx uptime=%lu %.*s\n", tag, static_cast<int>(name(failure.error).size()),
+           name(failure.error).data(), static_cast<unsigned long long>(failure.session),
            static_cast<unsigned long>(failure.uptime_ms), static_cast<int>(detail.size()), detail.data());
 }
 
@@ -246,11 +246,6 @@ std::string load_text(const char* key) {
     return text;
 }
 
-/// The class the organizer linked to this device, else the one it declares (`class`); empty: none.
-std::string load_class() {
-    const auto linked = load_text("linked");
-    return linked.empty() ? load_text("class") : linked;
-}
 
 void store_text(const char* key, const std::string& name) {
     if (load_text(key) == name)
@@ -416,9 +411,10 @@ void print_status(Node& node, bool is_root) {
     auto& device = node.device();
     const auto& state = device.state();
 
-    printf("TET STATUS mac=%012llx root=%d seq=%llu session=%016llx run=%016llx timeline=%u/%uB running=%d "
+    printf("TET STATUS mac=%012llx root=%d seq=%llu session=%08lx setup=%04x game=%016llx timeline=%u/%uB running=%d "
            "clock=%d time=%llu items=%u received=%u overflowed=%u error=%s ttl=%u sent=",
-           device_mac(), is_root, state.seq, state.session, state.run,
+           device_mac(), is_root, state.seq, static_cast<unsigned long>(state.session),
+           static_cast<unsigned>(state.setup), static_cast<unsigned long long>(state.game),
            static_cast<unsigned>(state.timeline._entries.size()), static_cast<unsigned>(state.timeline.bytes()),
            state.timeline.running(), device.clock()._synchronized, device.clock().now(now_ms()),
            static_cast<unsigned>(node.library().items().size()), stats.received, stats.overflowed,
@@ -440,21 +436,21 @@ void print_status(Node& node, bool is_root) {
     stats.longest_loop_us = stats.longest_node_us = stats.longest_tick_us = 0;
 }
 
-/// BENCH ONLY: prints `TET PARTIAL made=… acked=… events=…` whenever a partial-root run's requests made, requests the
+/// BENCH ONLY: prints `TET PARTIAL made=… acked=… events=…` whenever a partial-root session's requests made, requests the
 /// root acknowledged, or timeline events (applied on a device, emitted on the root) change, so a bench script can time
 /// them.
 class PartialWatch {
   public:
     void poll(const Node& node) {
-        const auto* run = node.partial();
+        const auto* session = node.partial();
 
-        if (!run)
+        if (!session)
             return;
 
-        const auto timeline_events = run->root()    ? run->root()->timeline_events()
-                                     : run->local() ? run->local()->timeline_events()
+        const auto timeline_events = session->root()    ? session->root()->timeline_events()
+                                     : session->local() ? session->local()->timeline_events()
                                                     : 0;
-        const std::array<std::uint32_t, 3> now{run->outbox().made(), run->outbox().acked(), timeline_events};
+        const std::array<std::uint32_t, 3> now{session->outbox().made(), session->outbox().acked(), timeline_events};
 
         if (now == m_shown)
             return;
@@ -574,9 +570,7 @@ class Console {
         } else if (name == "has") {
             result = m_node.library().contains(read_hex(in));
         } else if (name == "create") {
-            result = m_node.create_session(read_hex(in), now_ms());
-        } else if (name == "load") {
-            m_node.load_session(read_hex(in), now_ms());
+            result = m_node.create_session(static_cast<std::uint16_t>(read_hex(in)), now_ms());
         } else if (name == "start") {
             m_node.start(now_ms());
         } else if (name == "pause") {
@@ -689,10 +683,10 @@ class Console {
     });
 
     const bool is_root = load_is_root();
-    // On the heap, off the 24 KiB main task; a loaded run (relay ring included) is a further heap allocation.
+    // On the heap, off the 24 KiB main task; a loaded session (relay ring included) is a further heap allocation.
     const auto console_hardware = std::make_unique<ConsoleHardware>();
     const auto owned = std::make_unique<Node>(*console_hardware, storage(is_root), device_mac(), device_type,
-                                              load_class(), Router::max_payload_size, is_root, random_u64);
+                                              load_text("class"), Router::max_payload_size, is_root, random_u64);
     auto& node = *owned;
 
     const auto send = [&](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
@@ -704,13 +698,11 @@ class Console {
     };
     node.send = send;
     node.send_nearby = [&](const std::vector<std::uint8_t>& bytes) { send(bytes, bricks::tet::nearby_ttl); };
-    node.on_failure = [](bricks::tet::Error error, std::uint64_t run, std::string_view problem) {
-        failures().record(error, run, static_cast<std::uint32_t>(now_ms()), problem);
+    node.on_failure = [](bricks::tet::Error error, std::uint64_t session, std::string_view problem) {
+        failures().record(error, session, static_cast<std::uint32_t>(now_ms()), problem);
     };
-    node.on_link = [](const std::string& class_name) {
-        store_text("linked", class_name);
-        return load_class();
-    };
+    node.set_stored_class(load_text("linked"));
+    node.on_link = [](const std::string& class_name) { store_text("linked", class_name); };
     Leds leds(leds_pin);
     node.on_blink = [&leds] {
         leds.start(now_ms());
@@ -768,7 +760,7 @@ class Console {
 void recovery_command(const std::string& name) {
     try {
         if (name == "clearlegacy") {
-            Node::clear_legacy_run_control(storage(load_is_root()), load_is_root());
+            Node::clear_legacy_session_control(storage(load_is_root()), load_is_root());
             restart();
         } else if (name == "wipe") {
             erase_partitions({"tet_journal", "tet_root_journal", "tet_lib_a", "tet_lib_b"});
@@ -784,7 +776,7 @@ void recovery_command(const std::string& name) {
     }
 }
 
-/// Boot failed, for example on run-control storage of older firmware. Storage is never cleared on its own:
+/// Boot failed, for example on session-control storage of older firmware. Storage is never cleared on its own:
 /// `clearlegacy` clears a device journal of older firmware and keeps the library, `wipe` erases everything.
 [[noreturn]] void recover_boot(const std::string& reason) {
     std::string line;

@@ -66,8 +66,8 @@ std::optional<tet::UplinkFrame> sent(tet::Uplink& uplink, std::uint64_t now, Byt
     return tet::UplinkFrame::read(out);
 }
 
-Bytes ack(std::uint32_t run, tet::DeviceId owner, std::uint32_t sequence) {
-    tet::AckFrame frame{.run = run};
+Bytes ack(std::uint32_t session, tet::DeviceId owner, std::uint32_t sequence) {
+    tet::AckFrame frame{.session = session};
     frame.add({.owner = owner, .sequence = sequence});
     Bytes out(tet::frame_bytes);
     out.resize(*frame.write(out));
@@ -90,7 +90,7 @@ void window_backoff_and_misses() {
     events.made_count = 6;
     uplink.sooner();
     const auto first = sent(uplink, 0, out);
-    require(first && first->run == 7 && first->owner == 3 && first->first == 1, "from the oldest event");
+    require(first && first->session == 7 && first->owner == 3 && first->first == 1, "from the oldest event");
     require(first->count == 4 && first->events[3].size() == 300 && first->events[3][0] == 4, "four of 300 bytes fit");
 
     require(!sent(uplink, 999, out), "the first retry waits 1 s");
@@ -106,7 +106,7 @@ void window_backoff_and_misses() {
     require(sent(uplink, 23'001, out) && flood._raised == misses, "something new goes at once, no miss");
 }
 
-/// Cumulative acks from `0xc2` frames of this run and owner move the window and tell the events.
+/// Cumulative acks from `0xc2` frames of this session and owner move the window and tell the events.
 void cumulative_acks() {
     Events events(10);
     tet::Uplink uplink;
@@ -114,8 +114,8 @@ void cumulative_acks() {
     events.made_count = 5;
     Bytes out;
 
-    require(sent(uplink, 0, out)->first == 3, "a run reopened with acknowledged events starts after them");
-    require(uplink.receive(ack(8, 3, 4)) && uplink.acked() == 2, "another run's ack is ignored");
+    require(sent(uplink, 0, out)->first == 3, "a session reopened with acknowledged events starts after them");
+    require(uplink.receive(ack(8, 3, 4)) && uplink.acked() == 2, "another session's ack is ignored");
     require(uplink.receive(ack(7, 9, 4)) && uplink.acked() == 2, "another owner's too");
     require(uplink.receive(ack(7, 3, 9)) && uplink.acked() == 2, "beyond what was made too");
     require(uplink.receive(ack(7, 3, 4)) && uplink.acked() == 4 && events.acknowledged_up_to == 4, "acknowledged");

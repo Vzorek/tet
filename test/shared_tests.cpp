@@ -605,7 +605,7 @@ void combined_bar_keeps_its_clamps() {
         const auto amount = number <= 1000 ? static_cast<int>(random() % 15) - 7 : 0;
         const auto made = write(west, number, 1000u * number, amount);
         tell(order, made);
-        require(held.hold(made) && held.shown(0) == value(order), "a run of hits and heals combines exactly");
+        require(held.hold(made) && held.shown(0) == value(order), "a session of hits and heals combines exactly");
     }
 
     held.confirm(order.confirm());

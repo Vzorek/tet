@@ -2,7 +2,7 @@
 
 A framework for running partially distributed outdoor games on potentially
 constrained embedded devices with some networking ability. This glossary is the
-language of the games and their runs; the code uses the same terms. A defined term
+language of the games and their sessions; the code uses the same terms. A defined term
 is in _emphasis_ where another definition uses it.
 
 ## People
@@ -192,21 +192,19 @@ An event whose tests of the _values of the game_ turn out not to have held, once
 everything that happened before. Its merge takes its place, or the _organizer_ decides.
 
 **Setup**:
-A _game_, its game-wide values, its lists of names and its rows. A row matches _devices_ by MAC or
-persistent name, or cards by UID, colour or marking, and gives them setup values and,
-optionally for a _device_, a _device class_; a _device_ whose row names none plays the
-class it declares when it joins a _run_.
+A preset of a _game_ under a number the _organizer_ chooses: its game-wide values, its lists of
+names and its rows. A row matches _devices_ by MAC or persistent name, or cards by UID, colour
+or marking, and gives them setup values and, optionally for a _device_, a _device class_. A
+_device_ plays the class the _organizer_ stored on it, else its row's, else the one it declares.
 _Avoid_: lineup, plan
 
 **Session**:
-One playthrough of a _setup_.
-
-**Run**:
-One loading of a _session_ on the _devices_. Devices that restart during it come back
-to the same run.
+One playthrough of a _setup_ on one _root_. Starting again is a new session; an old one is
+never loaded again. Devices that restart during it come back to the same session.
+_Avoid_: run
 
 **Timeline**:
-The one ordered list of what the _root_ pushed in a _run_: its starts and pauses and the
+The one ordered list of what the _root_ pushed in a _session_: its starts and pauses and the
 _game_'s own _timeline events_. Every _device_ holds it and applies it in order.
 _Avoid_: notification list, notice feed
 
@@ -224,7 +222,7 @@ of the _game_ whether it happens. "Request" for short.
 _Avoid_: notification request
 
 **Root**:
-The one _device_ of a _run_ that referees it: it controls the run and keeps what the
+The one _device_ of a _session_ that referees it: it controls the session and keeps what the
 _game_ must agree on. It plays the _device class_ `game`. _Partial root_ and
 _full root_ are its two kinds.
 
@@ -271,6 +269,6 @@ such as a _station device_ scoring when a carrier is near, or a truck visiting a
 
 **Owner**:
 A _device_'s numeric identity in
-a _run_. Say **owner id** for a full root's run-local history number (the root 1, a
-resident its position among the run's members plus two), and **device id** for a _device_'s 6-byte id (a
+a _session_. Say **owner id** for a full root's session-local history number (the root 1, a
+resident the place of its admission plus two, which the root tells it when it joins), and **device id** for a _device_'s 6-byte id (a
 resident's MAC), which frames, records and the root's tables carry.

@@ -70,8 +70,8 @@ int main(int argc, char** argv) {
                 bayou::CardStore::write_label(second, {.colour = blue, .marking = 2}) == bayou::CardStore::Status::Ok,
             "the organizer labels both cards blue");
     using Row = tet::Setup::Row;
-    tet::Setup setup{.name = "routing",
-                     .revision = 1,
+    tet::Setup setup{.number = 1,
+                     .name = "routing",
                      .game = package.name,
                      .info = {value("duty", 1)},
                      .rows = {{.match = Row::name_match,
@@ -126,7 +126,8 @@ int main(int argc, char** argv) {
     c.set_identifier("C");
 
     root.library().put(bytes);
-    const auto session = root.create_session(root.library().put(tet::encode(setup)), now);
+    root.library().put(tet::encode(setup));
+    const auto session = root.create_session(setup.number, now);
     require(session != 0, "a session");
     // The routers fetch the setup and the package from the root over the airtime budget, which takes some seconds.
     const auto loaded = [&] {
@@ -136,7 +137,7 @@ int main(int argc, char** argv) {
         run(now + 1000);
 
     require(box.status() == tet::test::Node::Status::Loaded && c.status() == tet::test::Node::Status::Loaded,
-            "both routers load the run");
+            "both routers load the session");
 
     // Paused, the box shows its letter and role with its buttons disabled.
     auto screen = shown(box);
@@ -145,9 +146,14 @@ int main(int argc, char** argv) {
     require(screen.find("Paused") != std::string::npos && screen.find("\"enabled\":false") != std::string::npos,
             "paused, nothing can be pressed");
     require(screen.find("\"card\"") == std::string::npos, "no card plan: a tap is one visit");
-    require(shown(c) == "paused C sink blue=0/1 idle done=0", "C is the sink, its input against what a run needs");
+    require(shown(c) == "paused C sink blue=0/1 idle done=0", "C is the sink, its input against what a session needs");
 
+    // The root just served both routers the whole game: its airtime budget may hold the start back a little.
     root.start(now);
+
+    for (const auto until = now + 5000; !box.device().state().timeline.running() && now < until;)
+        run(now + 100);
+
     run(now + 1000);
 
     // Details and Close are presentation only; Start beneath the popup does nothing.

@@ -16,7 +16,7 @@ namespace bricks::tet::partial {
 
 /**
  * @brief A pause correction (docs/full-root.md): the organizer's absolute values
- * for some of one device's values, which the root sends while the run is paused at the pause it names.
+ * for some of one device's values, which the root sends while the session is paused at the pause it names.
  *
  * Its bytes, the same in the root's `X` record, the device's `X` record and the `0xc7` frame: kind, the device's 6-byte
  * id, the u32 correction number, the u16 count of the timeline's starts and pauses at the pause, a u8 count of writes,
@@ -118,13 +118,13 @@ struct Correction {
     }
 };
 
-/// The `0xc7` frame: the root's pending pause corrections, at most one per device, by Flood: the tag, the run, then
+/// The `0xc7` frame: the root's pending pause corrections, at most one per device, by Flood: the tag, the session, then
 /// the corrections' bytes to its end.
 struct CorrectionFrame {
     static constexpr std::uint8_t tag = 0xc7;
     static constexpr std::size_t header_bytes = 5;
 
-    std::uint32_t run = 0;
+    std::uint32_t session = 0;
     std::vector<Correction> corrections{};
 
     std::optional<std::size_t> write(std::span<std::uint8_t> output) const {
@@ -133,7 +133,7 @@ struct CorrectionFrame {
 
         bayou::detail::PacketWriter writer(output.first(header_bytes));
         writer.byte(tag);
-        writer.value(run, 4);
+        writer.value(session, 4);
         std::size_t size = header_bytes;
 
         for (const auto& correction : corrections) {
@@ -154,7 +154,7 @@ struct CorrectionFrame {
 
         CorrectionFrame out;
         bayou::detail::PacketReader reader(bytes.subspan(1, 4));
-        reader.value(out.run, 4);
+        reader.value(out.session, 4);
 
         for (auto rest = bytes.subspan(header_bytes); !rest.empty();
              rest = rest.subspan(out.corrections.back().size())) {
@@ -171,8 +171,8 @@ struct CorrectionFrame {
 };
 
 /**
- * @brief A full root's pause corrections in a run: each one issued, and whether its device's `X` record arrived. While
- * the run is paused at their pause it sends each device's oldest pending one, many devices' in one frame, one frame a
+ * @brief A full root's pause corrections in a session: each one issued, and whether its device's `X` record arrived. While
+ * the session is paused at their pause it sends each device's oldest pending one, many devices' in one frame, one frame a
  * second at most, each frame from where the last stopped; a resume ends them undelivered. Rebuilt from the root's
  * journal at boot.
  */
@@ -191,12 +191,12 @@ class Corrections final : public Airtime::Source {
     /// A frame packs corrections up to one airtime token's bytes (`AirtimeConfig::token_bytes`), the first always.
     static constexpr std::size_t packed_bytes = 250;
 
-    /// The run's starts and pauses now, as `Timeline::boundaries` counts them.
+    /// The session's starts and pauses now, as `Timeline::boundaries` counts them.
     std::function<std::uint32_t()> boundaries;
     std::size_t _sent = 0; ///< Frames sent.
 
-    void open(std::uint32_t run) {
-        m_run = run;
+    void open(std::uint32_t session) {
+        m_session = session;
         m_entries.clear();
         m_sent.reset();
         m_last = 0;
@@ -249,7 +249,7 @@ class Corrections final : public Airtime::Source {
         // By device, from the one after the last frame's last.
         std::ranges::sort(due, {}, &Correction::device);
         std::ranges::rotate(due, std::ranges::find_if(due, [&](const Correction* c) { return c->device > m_last; }));
-        CorrectionFrame frame{.run = m_run};
+        CorrectionFrame frame{.session = m_session};
         std::size_t size = CorrectionFrame::header_bytes;
 
         for (const auto* correction : due) {
@@ -272,7 +272,7 @@ class Corrections final : public Airtime::Source {
     }
 
   private:
-    std::uint32_t m_run = 0;
+    std::uint32_t m_session = 0;
     std::vector<Entry> m_entries;
     std::optional<std::uint64_t> m_sent; ///< When the last frame went out.
     DeviceId m_last = 0;                 ///< The last frame's last device.

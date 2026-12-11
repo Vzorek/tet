@@ -48,7 +48,7 @@ class Invariants {
         std::span<const shared::Value> shared{}; ///< The root's own: the shared values, more fields of its state.
     };
 
-    /// A device's initial state in the run, for `conserved`.
+    /// A device's initial state in the session, for `conserved`.
     using Start = std::function<State(const Device&)>;
 
     /// An invariant that does not hold, or threw; for one of a class, the devices it does so for.

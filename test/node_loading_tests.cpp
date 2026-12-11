@@ -105,18 +105,20 @@ struct Packages {
 
 constexpr std::uint64_t root_mac = 33, player_mac = 44, spare_mac = 55;
 
-std::vector<std::uint8_t> command(std::uint64_t seq, std::uint64_t session, std::uint64_t run) {
-    return tet::encode(
-        tet::RegisterPacket{.state = {.seq = seq, .session = session, .run = run, .root = root_mac}, .time = 1000});
+/// The root's register of session `session` of `game` with setup 1.
+std::vector<std::uint8_t> command(std::uint64_t seq, std::uint32_t session, std::uint64_t game) {
+    return tet::encode(tet::RegisterPacket{
+        .state = {.seq = seq, .session = session, .root = root_mac, .game = game, .setup = 1}, .time = 1000});
 }
 
-/// The members of a run: the player device, which declares the partial game's class 0, `player`.
-std::vector<std::uint8_t> listing(std::uint64_t run) {
-    return tet::encode(tet::MembersPacket{.run = static_cast<std::uint32_t>(run), .members = {{.id = player_mac}}});
+/// The root's answer to the player device, which declares the partial game's class 0, `player`.
+std::vector<std::uint8_t> listing(std::uint32_t session) {
+    return tet::LinkFrame{.session = session, .id = player_mac, .what = tet::LinkFrame::What::Joined, .owner = 2}
+        .encode();
 }
 
-tet::Setup lineup(const std::string& game, std::uint32_t revision, std::vector<tet::Setup::Row> rows) {
-    return {.name = "lineup", .revision = revision, .game = game, .rows = std::move(rows)};
+tet::Setup lineup(const std::string& game, std::uint16_t number, std::vector<tet::Setup::Row> rows) {
+    return {.number = number, .name = "lineup", .game = game, .rows = std::move(rows)};
 }
 
 bool wants(const std::vector<std::vector<std::uint8_t>>& sent, std::uint64_t id) {
@@ -129,7 +131,7 @@ bool wants(const std::vector<std::vector<std::uint8_t>>& sent, std::uint64_t id)
     return false;
 }
 
-/// A resident that hears run control from a root that is not simulated, so tests can name any session.
+/// A resident that hears session control from a root that is not simulated, so tests can name any session.
 struct Resident {
     Flash flash;
     std::unique_ptr<Node> node;
@@ -145,13 +147,13 @@ struct Resident {
         return node->library().put(bytes);
     }
 
-    /// @param listed Whether the run's members list the player device.
-    void follow(std::uint64_t seq, std::uint64_t session, std::uint64_t run, std::uint64_t now = 0,
+    /// @param listed Whether the root answers the player device.
+    void follow(std::uint64_t seq, std::uint32_t session, std::uint64_t game, std::uint64_t now = 0,
                 bool listed = true) {
-        node->receive(root_mac, command(seq, session, run), now);
+        node->receive(root_mac, command(seq, session, game), now);
 
         if (listed)
-            node->receive(root_mac, listing(run), now);
+            node->receive(root_mac, listing(session), now);
 
         node->poll(now);
     }
@@ -161,9 +163,7 @@ void unassigned_devices_need_no_game(const Packages& packages) {
     Resident spare(spare_mac, "generic", "");
     const auto game = tet::object_id(packages.partial);
     const auto setup = spare.put(tet::encode(lineup(packages.partial_name, 1, {})));
-    const auto session =
-        spare.put(tet::encode(tet::Session{.nonce = 1, .game = game, .setup = setup, .root = root_mac}));
-    spare.follow(1, session, 1);
+    spare.follow(1, 1, game);
 
     require(spare.node->status() == Status::Unassigned && spare.node->problem() == "unassigned",
             "a device that declares no class is unassigned as soon as it has the session and the setup");
@@ -190,9 +190,7 @@ void invalid_assignments_do_not_run(const Packages& packages) {
         const auto setup = resident.put(tet::encode(lineup(
             packages.partial_name, 1, {{.match = tet::Setup::Row::mac_match, .id = player_mac,
                                         .class_name = linked ? class_name : "", .values = values}})));
-        const auto session =
-            resident.put(tet::encode(tet::Session{.nonce = 1, .game = game, .setup = setup, .root = root_mac}));
-        resident.follow(1, session, 1, 0, false);
+        resident.follow(1, 1, game, 0, false);
 
         require(resident.node->status() == (linked ? Status::Invalid : Status::Unassigned),
                 "a device that cannot join with the class it was given is invalid, with its own one it waits");
@@ -202,15 +200,14 @@ void invalid_assignments_do_not_run(const Packages& packages) {
         const auto attempts = resident.node->_load_attempts;
         resident.put(tet::encode(lineup(packages.partial_name, 2, {})));
         resident.node->poll(100);
-        require(resident.node->_load_attempts == attempts, "it is not evaluated again in the same run");
+        require(resident.node->_load_attempts == attempts, "it is not evaluated again in the same session");
     };
 
     // A class of another game is none here: the device waits for one.
     Resident ghost(player_mac, "generic", "ghost");
     ghost.put(packages.partial);
     const auto setup = ghost.put(tet::encode(lineup(packages.partial_name, 1, {})));
-    ghost.follow(1, ghost.put(tet::encode(tet::Session{.nonce = 1, .game = game, .setup = setup, .root = root_mac})), 1,
-                 0, false);
+    ghost.follow(1, 1, game, 0, false);
     require(ghost.node->status() == Status::Unassigned, "a device with a class the game does not have is unassigned");
 
     // It says so within 4 seconds, and after 10, 20, 40 and from then on every 60 seconds, each up to 4 more.
@@ -244,22 +241,15 @@ void missing_objects_are_retried(const Packages& packages) {
     const auto game = tet::object_id(packages.partial);
     const auto setup_bytes =
         tet::encode(lineup(packages.partial_name, 1, {}));
-    const auto session_bytes =
-        tet::encode(tet::Session{.nonce = 1, .game = game, .setup = tet::object_id(setup_bytes), .root = root_mac});
-    const auto session = tet::object_id(session_bytes);
-    resident.follow(1, session, 1);
-    require(resident.node->status() == Status::Waiting && resident.node->problem().starts_with("waiting for session "),
-            "a missing session is awaited");
+    resident.follow(1, 1, game);
+    require(resident.node->status() == Status::Waiting && resident.node->problem() == "waiting for setup 1",
+            "a missing setup is awaited");
 
     const auto attempts = resident.node->_load_attempts;
     for (std::uint64_t now = 1; now < 10; ++now)
         resident.node->poll(now);
 
     require(resident.node->_load_attempts == attempts, "nothing is evaluated again until the library changes");
-
-    resident.put(session_bytes);
-    resident.node->poll(10);
-    require(resident.node->problem().starts_with("waiting for setup "), "then the setup");
 
     resident.put(setup_bytes);
     resident.node->poll(20);
@@ -278,8 +268,8 @@ void missing_objects_are_retried(const Packages& packages) {
 void legacy_partial_packages_are_refused(const Packages& packages) {
     Resident resident(player_mac);
     std::vector<std::pair<tet::Error, std::uint64_t>> told;
-    resident.node->on_failure = [&](tet::Error error, std::uint64_t run, std::string_view) {
-        told.push_back({error, run});
+    resident.node->on_failure = [&](tet::Error error, std::uint64_t session, std::string_view) {
+        told.push_back({error, session});
     };
     auto legacy = packages.partial;
     const auto abi = 1 + 2 + packages.partial_name.size() + 4 + 2;
@@ -291,15 +281,14 @@ void legacy_partial_packages_are_refused(const Packages& packages) {
 
     const auto setup_bytes =
         tet::encode(lineup(packages.partial_name, 1, {}));
-    const auto session_bytes = tet::encode(
-        tet::Session{.nonce = 1, .game = resident.put(legacy), .setup = resident.put(setup_bytes), .root = root_mac});
-    resident.follow(1, resident.put(session_bytes), 1);
+    resident.put(setup_bytes);
+    resident.follow(1, 1, resident.put(legacy));
     require(resident.node->status() == Status::Failed && resident.node->error() == tet::Error::Package &&
                 resident.node->problem() ==
                     "rebuild this game: games with a partial root run on the partial-root runtime",
             "an ABI 1 game with a partial root is refused");
     require(told.size() == 1 && told[0].first == tet::Error::Package && told[0].second == 1,
-            "and the failure is told once, with its run, e.g. for the failure log");
+            "and the failure is told once, with its session, e.g. for the failure log");
 }
 
 void deterministic_failures_wait_for_another_run(const Packages& packages) {
@@ -307,30 +296,25 @@ void deterministic_failures_wait_for_another_run(const Packages& packages) {
     const auto broken = tet::test::package_variant(
         packages.partial, {.name = packages.partial_name, .revision = 2, .code = "throw new Error('broken bundle');"});
     const auto broken_id = resident.put(broken);
-    const auto setup =
-        resident.put(tet::encode(lineup(packages.partial_name, 1, {})));
-    const auto bad =
-        resident.put(tet::encode(tet::Session{.nonce = 1, .game = broken_id, .setup = setup, .root = root_mac}));
-    resident.follow(1, bad, 1);
+    resident.put(tet::encode(lineup(packages.partial_name, 1, {})));
+    resident.follow(1, 1, broken_id);
     require(resident.node->status() == Status::Failed &&
                 resident.node->problem().find("broken bundle") != std::string::npos,
             "a bundle that throws fails the load, with its error");
 
     const auto attempts = resident.node->_load_attempts;
-    for (std::uint32_t revision = 2; revision < 6; ++revision) {
-        resident.put(tet::encode(lineup(packages.partial_name, revision, {})));
-        resident.node->poll(revision);
+    for (std::uint16_t number = 2; number < 6; ++number) {
+        resident.put(tet::encode(lineup(packages.partial_name, number, {})));
+        resident.node->poll(number);
     }
 
     require(resident.node->_load_attempts == attempts && resident.node->status() == Status::Failed,
             "unrelated library activity does not evaluate the broken game again");
 
     const auto good = resident.put(packages.partial);
-    const auto session =
-        resident.put(tet::encode(tet::Session{.nonce = 2, .game = good, .setup = setup, .root = root_mac}));
-    resident.follow(2, session, 2, 10);
+    resident.follow(2, 2, good, 10);
     require(resident.node->status() == Status::Loaded && resident.node->problem().empty(),
-            "a new run is evaluated again");
+            "a new session is evaluated again");
 }
 
 /**
@@ -347,12 +331,10 @@ void loading_reads_only_the_needed_code(const Packages& packages) {
     const auto peak = [&](const std::vector<std::uint8_t>& bytes, const std::string& name) {
         Resident resident(player_mac);
         const auto game = resident.put(bytes);
-        const auto setup = resident.put(tet::encode(lineup(name, 1, {})));
-        const auto session =
-            resident.put(tet::encode(tet::Session{.nonce = 1, .game = game, .setup = setup, .root = root_mac}));
+        resident.put(tet::encode(lineup(name, 1, {})));
         const auto before = heap::held;
         heap::reset();
-        resident.follow(1, session, 1);
+        resident.follow(1, 1, game);
         require(resident.node->status() == Status::Loaded, "the resident loads its part");
         return heap::peak - before;
     };
@@ -369,13 +351,13 @@ void loading_reads_only_the_needed_code(const Packages& packages) {
 void the_root_validates_setups(const Packages& packages) {
     Flash flash;
     Node root(flash.storage(), root_mac, "generic", "", tet::bayou::link_datagram_bytes, true, [] { return 7; });
-    const auto game = root.library().put(packages.partial);
+    root.library().put(packages.partial);
     const auto items = root.library().items().size();
-    const auto ghost = root.library().put(tet::encode(lineup(
+    root.library().put(tet::encode(lineup(
         packages.partial_name, 1,
         {{.match = tet::Setup::Row::mac_match, .id = player_mac, .class_name = "ghost"}})));
 
-    require(refusal([&] { root.create_session(ghost, 0); }) ==
+    require(refusal([&] { root.create_session(1, 0); }) ==
                 "invalid setup: device 00000000002c: row 0: unknown class ghost",
             "a row of an unknown class is refused");
     require(refusal([&] {
@@ -384,12 +366,8 @@ void the_root_validates_setups(const Packages& packages) {
                                                        {.match = tet::Setup::Row::mac_match, .id = player_mac}})));
             }) == "identifier listed twice in a setup",
             "a setup listing a device twice is never stored");
-    require(root.library().items().size() == items + 1, "a refused setup creates no session");
-
-    const auto stored =
-        root.library().put(tet::encode(tet::Session{.nonce = 9, .game = game, .setup = ghost, .root = root_mac}));
-    require(!refusal([&] { root.load_session(stored, 0); }).empty(), "loading a session it cannot play is refused");
-    require(root.device().state().seq == 0, "run control is unchanged");
+    require(root.library().items().size() == items + 1, "a refused setup is not stored");
+    require(root.device().state().seq == 0, "session control is unchanged");
 }
 
 /// A root and one player device, connected directly. A device whose storage fails while receiving crashes.
@@ -404,7 +382,7 @@ struct Pair {
     std::uint64_t now = 0;
     std::uint64_t booted = 0; ///< When the player device was: its clock counts from there.
     bool player_crashed = false;
-    std::uint32_t revision = 0;
+    std::uint16_t number = 0;
 
     Pair(const Packages& packages, bool full_root)
         : game(full_root ? packages.combat : packages.partial),
@@ -462,10 +440,10 @@ struct Pair {
         }
     }
 
-    /// A new setup revision and a session of it, created and loaded by the root.
-    std::uint64_t create() {
-        const auto setup = root->library().put(tet::encode(lineup(game_name, ++revision, {})));
-        return root->create_session(setup, now);
+    /// A new setup and a session of it, created and loaded by the root.
+    std::uint32_t create() {
+        root->library().put(tet::encode(lineup(game_name, ++number, {})));
+        return root->create_session(number, now);
     }
 
     void run(std::uint64_t duration) {
@@ -475,8 +453,8 @@ struct Pair {
         }
     }
 
-    /// Events the player device played in its run: its owner history's in a game with a full root, its local play's in
-    /// a game with a partial root; none while it waits for the run's objects.
+    /// Events the player device played in its session: its owner history's in a game with a full root, its local play's in
+    /// a game with a partial root; none while it waits for the session's objects.
     std::uint32_t sent() const {
         if (!full && (!player->partial() || !player->partial()->local()))
             return 0;
@@ -498,38 +476,32 @@ void reloads_and_switches_keep_identities(const Packages& packages) {
     pair.run(15'000);
     require(pair.player->status() == Status::Loaded, "the player device fetched and loaded its part");
 
-    const auto run = pair.player->device().state().run;
+    const auto session = pair.player->device().state().session;
     pair.root->start(pair.now);
     for (unsigned i = 0; i < 3; ++i)
         require(pair.play(pair.now + i), "the player device plays");
 
     pair.run(1000);
-    // Every game with a partial root may be paused, so the root reloads its running session.
-    const auto session = pair.root->device().state().session;
-    pair.root->load_session(session, pair.now);
-    pair.run(1000);
-    require(pair.player->device().state().run == run && !pair.player->device().active(),
-            "reloading the loaded session keeps its run, paused");
-    require(pair.sent() == 3, "and everything played in it");
+    require(pair.player->device().state().session == session && pair.sent() == 3, "everything played in it");
 
-    // A crash while storing the new register keeps the old run and its events.
+    // A crash while storing the new register keeps the old session and its events.
     pair.player_flash.journal.readonly = true;
     pair.create();
     require(pair.player_crashed, "the player device crashed storing the register");
     pair.player_flash.journal.readonly = false;
     pair.boot_player();
     pair.player->poll(pair.now - pair.booted);
-    require(pair.player->device().state().run == run && pair.sent() == 3, "nothing was released before the register");
+    require(pair.player->device().state().session == session && pair.sent() == 3, "nothing was released before the register");
 
     pair.run(4000);
-    const auto second = pair.root->device().state().run;
-    require(pair.player->device().state().run == second && pair.player->status() == Status::Loaded,
+    const auto second = pair.root->device().state().session;
+    require(pair.player->device().state().session == second && pair.player->status() == Status::Loaded,
             "the restarted player device hears the new register and switches");
     require(!pair.player->device().active() && pair.sent() == 0, "the new session starts paused and empty");
-    require(second != run, "every load of another session is a new run");
+    require(second != session, "every load of another session is a new session");
 }
 
-/// Power lost at each write of a run switch: the device keeps the previous run with its events, or has the new one,
+/// Power lost at each write of a session switch: the device keeps the previous session with its events, or has the new one,
 /// empty; never a mix, and never the previous command.
 void power_cuts_during_a_run_switch(const Packages& packages) {
     Pair pair(packages, false);
@@ -541,7 +513,7 @@ void power_cuts_during_a_run_switch(const Packages& packages) {
         pair.root->start(pair.now);
         pair.run(500);
         require(pair.player->status() == Status::Loaded && pair.player->device().active(), "the player device plays");
-        require(pair.play(pair.now), "an event of the current run");
+        require(pair.play(pair.now), "an event of the current session");
         const auto before = pair.player->device().state();
         const auto sent = pair.sent();
 
@@ -551,7 +523,7 @@ void power_cuts_during_a_run_switch(const Packages& packages) {
 
         if (!pair.player_crashed) {
             const auto& [mine, roots] = std::pair{pair.player->device().state(), pair.root->device().state()};
-            require(cut > 0 && mine.seq == roots.seq && mine.session == roots.session && mine.run == roots.run,
+            require(cut > 0 && mine.seq == roots.seq && mine.session == roots.session && mine.session == roots.session,
                     "enough writes complete the switch");
             ++switched;
         } else {
@@ -559,25 +531,27 @@ void power_cuts_during_a_run_switch(const Packages& packages) {
             pair.player->poll(pair.now - pair.booted);
             const auto& after = pair.player->device().state();
 
-            if (after.run == before.run) {
-                require(after == before && pair.sent() == sent, "the previous run in force, with its events");
+            if (after.session == before.session) {
+                require(after == before && pair.sent() == sent, "the previous session in force, with its events");
                 ++kept;
             } else {
                 const auto& roots = pair.root->device().state();
-                require(after.seq == roots.seq && after.session == roots.session && after.run == roots.run &&
+                require(after.seq == roots.seq && after.session == roots.session &&
                             pair.sent() == 0,
-                        "or the new run, empty");
+                        "or the new session, empty");
                 ++switched;
             }
         }
 
         pair.run(4000);
-        require(pair.player->device().state() == pair.root->device().state(),
+        const auto& follows = pair.player->device().state();
+        const auto& leads = pair.root->device().state();
+        require(follows.seq == leads.seq && follows.session == leads.session && follows.timeline == leads.timeline,
                 "then the player device follows the root");
     }
 
     require(kept > 0 && switched > 0, "both outcomes occur across the cuts");
-    std::cout << "run switch cut at 16 write positions: previous run kept " << kept << ", new run " << switched << '\n';
+    std::cout << "run switch cut at 16 write positions: previous session kept " << kept << ", new session " << switched << '\n';
 }
 
 void restarts_never_reuse_event_identities(const Packages& packages) {
@@ -618,8 +592,8 @@ void restarts_never_reuse_event_identities(const Packages& packages) {
 }
 
 /**
- * A device joins a run already under way, under either kind of root: the root lists it in the register and takes its
- * events. After a reboot it is listed already and does not join again; a join with a class the game lacks is not listed.
+ * A device joins a session already under way, under either kind of root: the root admits it and takes its events. After
+ * a reboot it is admitted already; a join with a class the game lacks is not admitted.
  */
 void devices_join_mid_run(const Packages& packages, bool full) {
     Pair pair(packages, full);
@@ -627,16 +601,16 @@ void devices_join_mid_run(const Packages& packages, bool full) {
     pair.create();
     pair.root->start(pair.now);
     pair.run(2000);
-    // The root plays the game's class `game` and is a member; the partitioned game has none.
+    // The root plays the game's class `game` and admits itself; the partitioned game has none.
     const std::size_t root = full ? 0 : 1;
-    require(pair.root->device().state().members.size() == root, "the run goes on with the root alone");
+    require(pair.root->device().state().admitted.size() == root, "the session goes on with the root alone");
 
     pair.boot_player();
     pair.run(15'000);
     const auto& control = pair.root->device().state();
-    require(control.members.size() == root + 1 && control.member(player_mac) &&
+    require(control.admitted.size() == root + 1 && control.admission(player_mac) &&
                 pair.player->status() == Status::Loaded && pair.player->device().active(),
-            "the device joined the running run and loads its part");
+            "the device joined the running session and loads its part");
     require(pair.play(pair.now) && pair.sent() == 1, "and plays");
 
     pair.run(full ? 40'000 : 2000);
@@ -645,24 +619,23 @@ void devices_join_mid_run(const Packages& packages, bool full) {
     const auto seq = control.seq;
     pair.boot_player();
     pair.run(5000);
-    require(control.seq == seq && control.members.size() == root + 1 && pair.player->status() == Status::Loaded &&
-                pair.sent() == 1,
-            "a rebooted device is listed already: it does not join again");
+    require(control.admitted.size() == root + 1 && pair.player->status() == Status::Loaded && pair.sent() == 1,
+            "a rebooted device joins again with the same class, which the root admitted already");
 
     pair.class_name = "ghost";
     pair.boot_player();
     pair.run(5000);
-    require(pair.player->status() == Status::Loaded && pair.play(pair.now) && pair.sent() == 2,
-            "a listed device whose declared class changed keeps playing the class it is listed with");
+    require(pair.player->status() == Status::Unassigned && !pair.play(pair.now),
+            "a device has no list to fall back on: declaring a class the game lacks, it does not play");
 
     pair.root->receive(
-        spare_mac, tet::JoinFrame{.run = static_cast<std::uint32_t>(control.run), .id = spare_mac, .class_index = 7}.encode(),
+        spare_mac, tet::JoinFrame{.session = static_cast<std::uint32_t>(control.session), .id = spare_mac, .class_index = 7}.encode(),
         pair.now);
-    require(control.seq == seq && control.members.size() == root + 1, "a join with a class the game lacks is not listed");
+    require(control.admitted.size() == root + 1, "a join with a class the game lacks is not admitted");
 }
 
-/// A device the root does not list goes on asking, after a minute only now and then, says that it waits for the root, and
-/// joins once the root answers.
+/// A device the root does not answer plays and goes on asking, after a minute only now and then, says that it waits for
+/// the root, and stops once the root answers.
 void unanswered_joins_go_on(const Packages& packages) {
     Resident spare(spare_mac);
     std::vector<std::uint64_t> joins;
@@ -674,11 +647,10 @@ void unanswered_joins_go_on(const Packages& packages) {
         }
     };
     const auto game = spare.put(packages.partial);
-    const auto setup = spare.put(tet::encode(lineup(packages.partial_name, 1, {})));
-    const auto session =
-        spare.put(tet::encode(tet::Session{.nonce = 1, .game = game, .setup = setup, .root = root_mac}));
-    spare.follow(1, session, 1);
-    require(spare.node->status() == Status::Waiting && spare.node->problem() == "joining", "the device joins");
+    spare.put(tet::encode(lineup(packages.partial_name, 1, {})));
+    spare.follow(1, 1, game, 0, false);
+    require(spare.node->status() == Status::Loaded && spare.node->problem().empty(),
+            "a device of a game with a partial root plays while it joins");
 
     for (; now <= 60'000; now += 100)
         spare.node->poll(now);
@@ -689,17 +661,24 @@ void unanswered_joins_go_on(const Packages& packages) {
         spare.node->poll(now);
 
     require(joins.size() >= 48 && joins.size() <= 59, "then at most once a minute");
-    require(spare.node->status() == Status::Waiting && spare.node->problem() == "waiting for the root" &&
+    require(spare.node->status() == Status::Loaded && spare.node->problem() == "waiting for the root" &&
                 !spare.node->error(),
             "which is no error");
 
     spare.node->receive(
-        root_mac, tet::encode(tet::MembersPacket{.run = 1, .members = {{.id = player_mac}, {.id = spare_mac}}}), now);
+        root_mac,
+        tet::LinkFrame{.session = 1, .id = spare_mac, .what = tet::LinkFrame::What::Joined}.encode(), now);
     spare.node->poll(now);
-    require(spare.node->status() == Status::Loaded && spare.node->problem().empty(), "it plays once it is listed");
+    const auto asked = joins.size();
+
+    for (const auto end = now + 300'000; now < end; now += 100)
+        spare.node->poll(now);
+
+    require(spare.node->status() == Status::Loaded && spare.node->problem().empty() && joins.size() == asked,
+            "the root's answer ends it");
 }
 
-/// A device of the run goes on without the root, also after it restarts.
+/// A device of the session goes on without the root, also after it restarts.
 void members_play_without_the_root(const Packages& packages, bool full) {
     Pair pair(packages, full);
     pair.create();
@@ -726,14 +705,14 @@ void members_play_without_the_root(const Packages& packages, bool full) {
 void legacy_control_storage_is_cleared_explicitly(const Packages& packages) {
     Flash flash;
     {
-        // Older firmware's run-control partition, `tet_control`, at the start of what is now `tet_journal`.
+        // Older firmware's session-control partition, `tet_control`, at the start of what is now `tet_journal`.
         esp_partition_t control{8 * 4096};
         auto legacy = bricks::chronicler::Chronicler::create(&control, 1, false);
         std::vector<std::uint8_t> record;
         tet::detail::put(record, 0x32435942, 4);
         tet::detail::put(record, 1000, 8);
         tet::detail::put(record, 4, 8);
-        const auto encoded = tet::encode(tet::Register{.seq = 4, .session = 99, .run = 4, .root = root_mac});
+        const auto encoded = tet::encode(tet::Register{.seq = 4, .session = 4, .root = root_mac});
         record.insert(record.end(), encoded.begin(), encoded.end());
         record.push_back(0);
         legacy.push(record, true);
@@ -743,26 +722,26 @@ void legacy_control_storage_is_cleared_explicitly(const Packages& packages) {
     const auto boot = [&] {
         Node(flash.storage(), player_mac, "generic", "player", tet::bayou::link_datagram_bytes, false, [] { return 1; });
     };
-    require(refusal(boot) == "unsupported run-control journal; clear legacy storage explicitly",
+    require(refusal(boot) == "unsupported session-control journal; clear legacy storage explicitly",
             "legacy storage is refused, not wiped");
 
     std::uint64_t game = 0;
     {
-        // The library is independent of run control.
+        // The library is independent of session control.
         tet::Library library(&flash.first, &flash.second);
         game = library.put(packages.partial);
     }
 
-    require(refusal([&] { Node::clear_legacy_run_control(flash.storage(), true); }) ==
-                "a root's run control is never cleared: new runs could reuse its run ids",
-            "a root keeps its run counter");
+    require(refusal([&] { Node::clear_legacy_session_control(flash.storage(), true); }) ==
+                "a root's session control is never cleared: new sessions could reuse its session ids",
+            "a root keeps its session counter");
 
     flash.journal.readonly = true;
-    require(!refusal([&] { Node::clear_legacy_run_control(flash.storage(), false); }).empty(), "a failed clear throws");
+    require(!refusal([&] { Node::clear_legacy_session_control(flash.storage(), false); }).empty(), "a failed clear throws");
     require(!refusal(boot).empty(), "and an interrupted clear still refuses to boot");
 
     flash.journal.readonly = false;
-    Node::clear_legacy_run_control(flash.storage(), false);
+    Node::clear_legacy_session_control(flash.storage(), false);
     {
         Node node(flash.storage(), player_mac, "generic", "player", tet::bayou::link_datagram_bytes, false,
                   [] { return 1; });
@@ -771,8 +750,8 @@ void legacy_control_storage_is_cleared_explicitly(const Packages& packages) {
         node.receive(root_mac, command(4, 99, 4), 0);
     }
 
-    require(refusal([&] { Node::clear_legacy_run_control(flash.storage(), false); }) ==
-                "run-control storage is current; refusing to clear it",
+    require(refusal([&] { Node::clear_legacy_session_control(flash.storage(), false); }) ==
+                "session-control storage is current; refusing to clear it",
             "current storage is never cleared, as that could reuse event identities");
 }
 

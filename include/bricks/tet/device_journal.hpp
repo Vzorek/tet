@@ -16,16 +16,16 @@
 namespace bricks::tet {
 
 /**
- * @brief A device's one journal: run control, the clock save and the game's records on one ring of a `Journal`
+ * @brief A device's one journal: session control, the clock save and the game's records on one ring of a `Journal`
  * (`chronicler::Chronicler` on flash; see docs/storage.md).
  *
- * Each run is a Chronicler session. Control records follow "the newest wins": an `S` (run start) or `K` (control)
+ * Each session is a Chronicler session. Control records follow "the newest wins": an `S` (session start) or `K` (control)
  * supersedes every older `S`, `K` and `I`, a `T` (clock) every older `T`, so a superseded one may be overwritten and
  * control never fills the ring. An `I` (increment) is a change of the control state since the record before it: boot
  * applies the `I` records after the newest `S` or `K` in order, so a change is stored without the whole state, and
  * once per lap of the ring the copy-forward writes the whole state again as one `K` (`compact_with`). Game records
- * are any other kind byte; whether they may be overwritten is the game's `Records` policy (games with a partial root: never within a run; games with a full root: Bayou compaction). A record
- * of an earlier run may always be overwritten once this run's `S` is durable. Every append is `push_preserving` with
+ * are any other kind byte; whether they may be overwritten is the game's `Records` policy (games with a partial root: never within a session; games with a full root: Bayou compaction). A record
+ * of an earlier session may always be overwritten once this session's `S` is durable. Every append is `push_preserving` with
  * that one rule, so a full journal refuses the record and leaves flash unchanged. See
  * docs/storage.md.
  */
@@ -48,7 +48,7 @@ class BasicDeviceJournal {
         virtual bool discardable(const Entry& entry, std::span<const std::uint8_t> bytes) const = 0;
     };
 
-    /// Opens the journal on `flash`, formatting it if it holds none, and finds the current run and its control.
+    /// Opens the journal on `flash`, formatting it if it holds none, and finds the current session and its control.
     explicit BasicDeviceJournal(typename Log::Partition flash)
         : m_flash(flash), m_sectors(Log::data_sector_count(flash)) {
         auto any = Log::load(flash, 0, false);
@@ -56,7 +56,7 @@ class BasicDeviceJournal {
         if (!any)
             any.emplace(Log::create(flash, 0, false));
 
-        // The newest control record across all runs names the current run's session.
+        // The newest control record across all sessions names the current session's session.
         std::optional<std::uint8_t> session;
         any->iterate(
             [](const Entry& entry, std::span<const std::uint8_t> bytes, void* raw) {
@@ -96,22 +96,22 @@ class BasicDeviceJournal {
         m_compact = std::move(compact);
     }
 
-    /// The newest clock save of this run.
+    /// The newest clock save of this session.
     std::optional<std::uint64_t> clock() const {
         return m_clock;
     }
 
-    /// Whether the current run's `S` is in this journal (false before the first run).
+    /// Whether the current session's `S` is in this journal (false before the first session).
     bool started() const {
         return m_started;
     }
 
     /**
-     * Starts a new run: its `S` record with `control` is the first record of a new session; only once it is durable
-     * are the previous run's records released. False if the ring has no room for it: the previous run then stays
+     * Starts a new session: its `S` record with `control` is the first record of a new session; only once it is durable
+     * are the previous session's records released. False if the ring has no room for it: the previous session then stays
      * open, its records, control and policy as they were.
      */
-    bool start_run(std::span<const std::uint8_t> control) {
+    bool start_session(std::span<const std::uint8_t> control) {
         const auto previous = m_session;
         const auto* records = m_records;
         const auto next = static_cast<std::uint8_t>(m_session + 1);
@@ -128,7 +128,7 @@ class BasicDeviceJournal {
         m_newest_clock.reset();
         m_clock.reset();
 
-        // A refusal left flash unchanged: reopen the previous run as the constructor found it.
+        // A refusal left flash unchanged: reopen the previous session as the constructor found it.
         if (!push_control(start_kind, control)) {
             const bool had_control = m_control.has_value();
             m_log.reset();
@@ -214,8 +214,8 @@ class BasicDeviceJournal {
     }
 
     /**
-     * Calls `visit(entry, bytes, index)` for each game record of this run, in `order`, until it returns false.
-     * `index` is the record's position in the run, oldest first and control records included: the index Chronicler's
+     * Calls `visit(entry, bytes, index)` for each game record of this session, in `order`, until it returns false.
+     * `index` is the record's position in the session, oldest first and control records included: the index Chronicler's
      * `is_synced`, `mark_synced` and `get_unsynced` use.
      */
     template <class Visit> void records(Visit&& visit, Order order = Order::OldestFirst) const {
@@ -262,14 +262,14 @@ class BasicDeviceJournal {
     std::optional<std::vector<std::uint8_t>> m_control;
     std::optional<std::uint64_t> m_clock;
     std::size_t m_sectors;                       ///< Data sectors in the ring.
-    std::optional<Handle> m_newest_control;      ///< This run's newest `S` or `K`.
-    std::optional<Handle> m_oldest_increment;    ///< This run's oldest `I` after it.
+    std::optional<Handle> m_newest_control;      ///< This session's newest `S` or `K`.
+    std::optional<Handle> m_oldest_increment;    ///< This session's oldest `I` after it.
     std::vector<std::vector<std::uint8_t>> m_increments; ///< What boot found of them, until taken.
     std::function<std::vector<std::uint8_t>()> m_compact;
-    std::optional<Handle> m_newest_clock;        ///< This run's newest `T`.
+    std::optional<Handle> m_newest_clock;        ///< This session's newest `T`.
     bool m_refreshing = false;
 
-    /// The previous run's newest control record, kept until this run's `S` is durable.
+    /// The previous session's newest control record, kept until this session's `S` is durable.
     struct Kept {
         std::uint8_t session = 0;
         std::optional<std::uint32_t> entry_id;
@@ -281,7 +281,7 @@ class BasicDeviceJournal {
         return kind == start_kind || kind == control_kind || kind == clock_kind || kind == increment_kind;
     }
 
-    /// Finds this run's newest control and clock records, and the `I` records after that control, oldest first.
+    /// Finds this session's newest control and clock records, and the `I` records after that control, oldest first.
     void scan() {
         m_log->iterate(
             [](const Entry& entry, std::span<const std::uint8_t> bytes, void* raw) {
@@ -296,7 +296,7 @@ class BasicDeviceJournal {
                     self.m_increments.emplace_back(bytes.begin() + 1, bytes.end());
                 }
 
-                // A run's control records come after its `S`, which a newer one may have superseded.
+                // A session's control records come after its `S`, which a newer one may have superseded.
                 if ((bytes[0] == start_kind || bytes[0] == control_kind) && !self.m_newest_control) {
                     self.m_newest_control = entry.handle;
                     self.m_control.emplace(bytes.begin() + 1, bytes.end());
@@ -369,13 +369,13 @@ class BasicDeviceJournal {
         return m_log->push_preserving(bytes, should_sync, reserve, discard, this);
     }
 
-    /// The one overwrite rule: an earlier run's record once this run started; a superseded control record; or what
+    /// The one overwrite rule: an earlier session's record once this session started; a superseded control record; or what
     /// the game's policy releases.
     static bool discard(const Entry& entry, std::span<const std::uint8_t> bytes, void* raw) {
         const auto& self = *static_cast<const BasicDeviceJournal*>(raw);
 
-        // An earlier run's records go once this run started; until then all but its newest control record and the
-        // `I` records after it, so a full journal can still start a new run and a power cut before the new `S` keeps
+        // An earlier session's records go once this session started; until then all but its newest control record and the
+        // `I` records after it, so a full journal can still start a new session and a power cut before the new `S` keeps
         // the old control state.
         if (entry.session_id != self.m_session) {
             if (self.m_started || entry.session_id != self.m_previous.session)

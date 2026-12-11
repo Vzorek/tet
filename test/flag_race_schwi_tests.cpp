@@ -59,7 +59,7 @@ std::vector<std::uint8_t> package;
 
 /// A TTL every resident gives Flood instead of the one `Airtime::flood` adapts, as a fixed-TTL firmware would; 0 for
 /// the adapted one. Joins keep the adapted TTL, so that a device farther than the fixed TTL from the root still joins
-/// and the run's traffic is what is compared.
+/// and the session's traffic is what is compared.
 std::uint8_t flood_ttl = 0;
 
 /// Schwi's transport, counting what the resident puts on the air, Flood's rebroadcasts included.
@@ -122,7 +122,7 @@ constexpr double ns3_tx_power_dbm = 20.0, ns3_path_loss_exponent = 4.7, ns3_fadi
 constexpr double ns3_spacing = 12.0;
 
 /// The seed of a measurement run (`crowd`, `clock`), or none for the tests and `area`, whose figures stay those of
-/// their fixed draws. With one, the seed also draws the devices' poll phases and ns-3's run, every device boots at a
+/// their fixed draws. With one, the seed also draws the devices' poll phases and ns-3's session, every device boots at a
 /// time of its own in the first second, and Schwi's log and trace are off.
 std::optional<std::uint64_t> measurement_seed;
 
@@ -229,7 +229,7 @@ struct Field {
     std::size_t count;
     std::size_t reds;
     std::size_t teams;
-    std::uint64_t setup = 0;
+    std::uint16_t setup = 1;
     std::mt19937_64 random{measurement_seed ? *measurement_seed * 1000 + 17 : 42};
     std::optional<std::size_t> excluded; ///< A device the every-device checks skip.
     std::size_t received = 0;            ///< Frames the radio delivered to any device, before random loss.
@@ -288,7 +288,7 @@ struct Field {
         require(names != index.keys.end() && names->kind == tet::PackageIndex::KeyKind::Names &&
                     teams >= names->min && teams <= names->max,
                 "flag-race takes its team names from the setup");
-        tet::Setup plan{.name = "race", .revision = 1, .game = index.name};
+        tet::Setup plan{.number = 1, .name = "race", .game = index.name};
         auto& list = plan.names.emplace_back(tet::Setup::Names{.key = names->key});
 
         for (std::size_t i = 0; i < teams; ++i)
@@ -298,12 +298,15 @@ struct Field {
             plan.rows.push_back(
                 {.match = tet::Setup::Row::mac_match, .id = mac(i), .values = {{.key = key->key, .value = team(i)}}});
 
+        // Those not blank were prepared near the root: they have the game and the setup.
         for (std::size_t i = 0; i < count; ++i) {
-            if (std::find(blank.begin(), blank.end(), i) == blank.end())
+            if (std::find(blank.begin(), blank.end(), i) == blank.end()) {
                 node(i).library().put(package);
+                node(i).library().put(tet::encode(plan));
+            }
         }
 
-        setup = node(root).library().put(tet::encode(plan));
+        node(root).library().put(tet::encode(plan));
     }
 
     static void bind(schwi::Context& ctx, Resident& resident) {
@@ -421,9 +424,9 @@ struct Field {
         return node(i).hardware()._shown;
     }
 
-    const tet::test::Node::PartialRun& run(std::size_t i) {
+    const tet::test::Node::PartialSession& run(std::size_t i) {
         const auto* out = node(i).partial();
-        require(out != nullptr, "a partial-root run is loaded");
+        require(out != nullptr, "a partial-root session is loaded");
         return *out;
     }
 
@@ -722,7 +725,28 @@ void lvars_along_a_line() {
     for (std::size_t i = 1; i <= 4; ++i)
         require(field.press<Pick>(i), "a pick");
 
-    field.pass(12'000ms);
+    // Until every resident heard each neighbor's latest beacon.
+    require(field
+                .settle(
+                    [&] {
+                        for (std::size_t i = 1; i <= 4; ++i) {
+                            const auto& heard = field.node(i).partial()->carrier()->neighborhood();
+
+                            for (std::size_t j = 1; j <= 4; ++j) {
+                                const auto* neighbor = heard.find(mac(j));
+
+                                if (j != i && neighbor &&
+                                    !std::ranges::equal(heard.beacon(*neighbor),
+                                                        field.node(j).partial()->carrier()->beacon()))
+                                    return false;
+                            }
+                        }
+
+                        return true;
+                    },
+                    30'000ms)
+                .has_value(),
+            "every beacon heard");
 
     for (int round = 0; round < 3; ++round) {
         for (std::size_t i = 1; i <= 4; ++i)
@@ -952,7 +976,7 @@ void congestion() {
 
 /**
  * Fifty devices on a 10 × 5 grid 5 m apart, each hearing only the devices beside it (not diagonally), 10 % of frames
- * lost. The root sits in the middle of the left edge, so the far corners are 11 hops away. The root starts the run,
+ * lost. The root sits in the middle of the left edge, so the far corners are 11 hops away. The root starts the session,
  * the organizer awards four times and every player device then claims once. Measures by hops from the root how long the
  * start, the awards and the acknowledgment of each claim take to arrive, and what the devices put on the air from the
  * start to 60 s after the last claim, Flood's rebroadcasts included, with Flood's TTL `ttl` on every resident, or with
@@ -973,7 +997,7 @@ void area(std::uint8_t ttl, std::uint8_t start) {
     flood_ttl = ttl;
     Field field(24, 25);
 
-    // Before the run loads, which starts the adapting.
+    // Before the session loads, which starts the adapting.
     for (std::size_t i = 0; i < field.count; ++i)
         field.node(i).airtime().flood().configure({.start = start});
 
@@ -1341,7 +1365,7 @@ void crowd(std::size_t devices, std::uint64_t seed) {
 
 /**
  * The session clock under crystal drift. Eleven devices on a line, 5 m apart on Schwi's radio (6 m reach: device k is k
- * hops from the root) or 12 m apart on ns-3's (`ns3_spacing`; some longer links work some of the time), each crystal off by a seeded draw within ±`ppm`. The root starts the run; the far half (devices
+ * hops from the root) or 12 m apart on ns-3's (`ns3_spacing`; some longer links work some of the time), each crystal off by a seeded draw within ±`ppm`. The root starts the session; the far half (devices
  * 6-10) leaves 30 s after the start and comes back after `minutes`; then the organizer pauses and resumes. Prints, at each
  * point, the largest difference between any device's session clock and the root's, so the error a start leaves by hop,
  * the drift that follows, and whether coming back or a new command corrects it. Measured on the runtime's own clock
@@ -1464,7 +1488,7 @@ int main(int argc, char** argv) {
 
         std::cout << "Flag-race area passed\n";
     } else if (mode == "crowd") {
-        // crowd [--ns3] devices... : one run per device count, seeds 1-3.
+        // crowd [--ns3] devices... : one session per device count, seeds 1-3.
         int first = 3;
 
         if (argc > 3 && std::string(argv[3]) == "--ns3") {

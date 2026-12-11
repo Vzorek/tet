@@ -58,7 +58,7 @@ struct FieldBounds {
     FieldValue max = std::numeric_limits<FieldValue>::max();
 };
 
-/// A param the organizer may change during a run (docs/rules.md), as the root class gives it.
+/// A param the organizer may change during a session (docs/rules.md), as the root class gives it.
 struct RuntimeParam {
     std::string name;
     std::uint8_t event = 0; ///< The root class's event that changes it, its only input the value.
@@ -217,7 +217,7 @@ struct ExecutionContext {
     Reason reason = Reason::None;
     std::uint32_t epoch = 0;
     /// The device that made the event and the one whose state it changes: a full root's histories number them in the
-    /// run (the root 1, owners from 2); a partial root's devices and a host's cards use their 6-byte ids.
+    /// session (the root 1, owners from 2); a partial root's devices and a host's cards use their 6-byte ids.
     DeviceId origin_identity = 0;
     DeviceId owner_identity = 0;
     /// Partial-root runtime, by state field: the units the device's open transactions reserve to give, which its own

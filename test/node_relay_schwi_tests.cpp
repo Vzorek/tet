@@ -124,11 +124,12 @@ class Field {
         }
 
         const auto& package = game ? *game : full_package;
-        tet::Setup setup{.name = "relay", .revision = 1, .game = tet::decode_package_index(package).name};
+        tet::Setup setup{.number = 1, .name = "relay", .game = tet::decode_package_index(package).name};
 
         for (std::size_t i = 0; i < count; ++i) {
             node(i).library().put(package);
-            m_setup = node(i).library().put(tet::encode(setup));
+            node(i).library().put(tet::encode(setup));
+            m_setup = setup.number;
         }
     }
 
@@ -219,7 +220,7 @@ class Field {
                                        .reachability_threshold = -36.0,
                                        .delivery_delay = 2ms}}};
     std::vector<schwi::TypedDeviceHandle<State>> m_nodes;
-    std::uint64_t m_setup = 0;
+    std::uint16_t m_setup = 0;
     std::mt19937_64 m_random{42};
 
     static void bind(schwi::Context& ctx, Resident& resident) {

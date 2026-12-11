@@ -158,7 +158,7 @@ NOTE: with a partial root there is only `.atLeast(<n>)`.
 
 ### Order
 
-Changes are in the order of the run's clock, which runs on while the game is paused. A change heard late takes its place in the past.
+Changes are in the order of the session's clock, which runs on while the game is paused. A change heard late takes its place in the past.
 
 NOTE: so a value can still change until the root has heard every device. Let only the root declare who won.
 

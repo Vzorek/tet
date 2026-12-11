@@ -224,23 +224,22 @@ class Busy final : public bricks::tet::TrafficClass {
 };
 
 /// An ack frame drops the stored uplink frames whose events the root holds by it, and no other; nothing
-/// else does, not its sends nor another resident's, which only put its next send off. Frames of other runs are ignored.
+/// else does, not its sends nor another resident's, which only put its next send off. Frames of other sessions are ignored.
 void uplink_frames_are_kept_until_acknowledged() {
     constexpr std::uint64_t root = 1, owner_mac = 7, carrier_mac = 8;
     bayou::Relay relay;
     std::array<std::uint8_t, bayou::link_datagram_bytes> out{};
     relay.open(root, 1);
-    relay.join({.owner = 3, .mac = owner_mac});
 
-    // Run 1, owner 7, events 1 and 2 of one byte each; then event 3.
+    // Session 1, owner 7, events 1 and 2 of one byte each; then event 3.
     const std::vector<std::uint8_t> two{0xc1, 1, 7, 0, 0, 0, 0, 0, 1, 2, 1, 9, 1, 9};
     const std::vector<std::uint8_t> third{0xc1, 1, 7, 0, 0, 0, 0, 0, 3, 1, 1, 9};
     relay.receive(owner_mac, two, 0);
     relay.receive(owner_mac, third, 10);
     require(relay.stored() == 2);
 
-    const auto ack = [](std::uint32_t sequence, std::uint32_t run = 1) {
-        bricks::tet::AckFrame frame{.run = run};
+    const auto ack = [](std::uint32_t sequence, std::uint32_t session = 1) {
+        bricks::tet::AckFrame frame{.session = session};
         require(frame.add({.owner = owner_mac, .sequence = sequence}));
         std::vector<std::uint8_t> bytes(64);
         bytes.resize(*frame.write(bytes));
@@ -278,7 +277,7 @@ void uplink_frames_are_kept_until_acknowledged() {
 
     require((sent == std::vector<std::uint64_t>{10, 15, 19, 23, 27}) && relay.stored() == 1);
 
-    // Another run's acks and frames are not this one's.
+    // Another session's acks and frames are not this one's.
     relay.receive(carrier_mac, ack(9, 2), 111'000);
     require(relay.stored() == 1);
     auto other = third;
@@ -298,9 +297,6 @@ void owners_left_behind_come_first() {
     bayou::Relay relay;
     std::array<std::uint8_t, bayou::link_datagram_bytes> out{};
     relay.open(root, 1);
-
-    for (std::uint8_t i = 0; i < 60; ++i)
-        relay.join({.owner = 3u + i, .mac = 7u + i});
 
     const auto uplink = [](std::uint8_t mac, std::uint8_t first, std::uint8_t bytes) {
         std::vector<std::uint8_t> frame{0xc1, 1, mac, 0, 0, 0, 0, 0, first, 10};
@@ -338,7 +334,7 @@ void owners_left_behind_come_first() {
     for (std::uint8_t i = 1; i <= 50; ++i)
         relay.receive(7u + i, uplink(7 + i, 100, 30), 20'001 + i);
 
-    bricks::tet::AckFrame acks{.run = 1};
+    bricks::tet::AckFrame acks{.session = 1};
     require(acks.add({.owner = 7, .sequence = 10}));
     std::vector<std::uint8_t> bytes(64);
     bytes.resize(*acks.write(bytes));

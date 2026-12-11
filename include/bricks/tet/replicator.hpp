@@ -21,20 +21,20 @@
 namespace bricks::tet {
 
 /**
- * @brief Spreads library objects between neighbours.
+ * @brief Brings a device the objects it needs from the root in its reach.
  *
- * A device asks for the objects it needs until a neighbour sends all their chunks. Every device
- * serves every object it holds, so objects cross the network hop by hop. An object is stored only
- * once its hash matches.
+ * A device asks for the objects it needs until the root, one hop away, sends all their chunks. Only the root serves
+ * objects; devices pass none on. A game is stored only once its hash matches, a setup under the number it was asked
+ * for. See docs/sessions.md.
  *
  * Wire formats, little endian:
  * Advertise 'A', u8 version, u64 mac, str8 device_type, u8 root, str8 identifier (empty: none),
- * u8 count x {u8 kind, u64 id}.
+ * u8 count x {u8 kind, u64 id}: the objects it serves, none from a device.
  * Want 'W', u8 version, u64 id, u32 size (0 if unknown), u8 length, bitmap of missing chunks;
  * Chunk 'K', u8 version, u64 id, u32 size, u16 index, bytes.
  *
  * Every frame goes out through the resident's `Airtime` as its transfer source (`Airtime::Priority::Transfer`), which
- * gets the tokens session traffic leaves and at least one in four; see docs/runs.md.
+ * gets the tokens session traffic leaves and at least one in four. Each goes to neighbours only.
  */
 class Replicator final : public Airtime::Source {
   public:
@@ -57,7 +57,7 @@ class Replicator final : public Airtime::Source {
     /**
      * @param mac Identity of this device.
      * @param limit Largest packet the transport can carry; the same on all devices.
-     * @param is_root A root keeps every game it hears of, and any device what it needs.
+     * @param is_root Only a root serves objects.
      * @param random Source of random numbers, for jitter.
      */
     Replicator(Library& library, std::uint64_t mac, std::string device_type, std::size_t limit, bool is_root,
@@ -68,7 +68,7 @@ class Replicator final : public Airtime::Source {
             throw std::runtime_error("transport packets are too small");
     }
 
-    /// Sets the persistent name this device advertises (docs/runs.md); empty: none.
+    /// Sets the persistent name this device advertises (docs/sessions.md); empty: none.
     void set_identifier(std::string identifier) {
         if (!valid_device_identifier(identifier))
             throw std::invalid_argument("identifier must be at most 12 ASCII letters, digits, '-' or '_'");
@@ -121,11 +121,7 @@ class Replicator final : public Airtime::Source {
     /**
      * @brief Forget stale offers and start or drop assemblies for what is wanted now.
      */
-    void update(std::uint64_t now) {
-        std::erase_if(m_offers, [&](const auto& offer) {
-            return m_library.contains(offer.first) || now > offer.second + s_offer_timeout_ms;
-        });
-
+    void update(std::uint64_t) {
         const auto ids = wanted();
 
         std::erase_if(m_assemblies,
@@ -172,13 +168,11 @@ class Replicator final : public Airtime::Source {
     static constexpr std::uint8_t s_version = 2;
     static constexpr std::size_t s_chunk_header = 1 + 1 + 8 + 4 + 2;
     static constexpr std::uint64_t s_advertise_period_ms = 2000;
-    static constexpr std::uint64_t s_offer_timeout_ms = 30'000;
     static constexpr std::uint64_t s_want_period_ms = 300;
     static constexpr std::uint64_t s_max_want_period_ms = 3000;
     static constexpr std::uint64_t s_full_retry_ms = 10'000;
     static constexpr std::uint64_t s_serve_jitter_ms = 60;
     static constexpr std::size_t s_max_assemblies = 2; ///< Objects fetched at once, as they are assembled in RAM.
-    static constexpr std::size_t s_max_offers = 64;
     static constexpr std::size_t s_max_rejected = 64;
 
     Library& m_library;
@@ -189,7 +183,6 @@ class Replicator final : public Airtime::Source {
     bool m_is_root;
     std::function<std::uint64_t()> m_random;
     std::vector<std::uint64_t> m_required;
-    std::map<std::uint64_t, std::uint64_t> m_offers; ///< Advertised objects worth fetching, and when last heard.
     std::map<std::uint64_t, Assembly> m_assemblies;
     std::set<std::uint64_t> m_rejected; ///< Intact objects this firmware cannot read.
     std::vector<Pending> m_pending;
@@ -226,7 +219,7 @@ class Replicator final : public Airtime::Source {
 
         const auto& items = m_library.items();
         const auto room = std::min<std::size_t>((m_limit - out.size() - 1) / 9, 255);
-        const auto count = std::min(room, items.size());
+        const auto count = m_is_root ? std::min(room, items.size()) : 0;
         detail::put(out, count, 1);
 
         for (std::size_t i = 0; i < count; ++i) {
@@ -256,15 +249,6 @@ class Replicator final : public Airtime::Source {
                        .is_root = is_root,
                        .heard_ms = now,
                        .identifier = std::move(identifier)};
-
-        for (std::uint64_t i = 0; i < count; ++i) {
-            const auto game = in.get(1) == static_cast<std::uint8_t>(ObjectKind::Game);
-            const auto id = in.get(8);
-            const bool room = m_offers.size() < s_max_offers || m_offers.contains(id);
-
-            if (m_is_root && game && room && !m_library.contains(id) && !m_rejected.contains(id))
-                m_offers[id] = now;
-        }
     }
 
     std::vector<std::uint64_t> wanted() const {
@@ -272,11 +256,6 @@ class Replicator final : public Airtime::Source {
 
         for (const auto id : m_required) {
             if (id != 0 && !m_library.contains(id) && !m_rejected.contains(id))
-                out.push_back(id);
-        }
-
-        for (const auto& [id, heard] : m_offers) {
-            if (std::find(out.begin(), out.end(), id) == out.end())
                 out.push_back(id);
         }
 
@@ -322,6 +301,9 @@ class Replicator final : public Airtime::Source {
 
     /// Answers are delayed at random, so that usually only one holder sends a chunk.
     void receive_want(detail::Reader& in, std::uint64_t now) {
+        if (!m_is_root)
+            return;
+
         const auto id = in.get(8);
         const auto size = in.get(4);
         const auto length = in.get(1);
@@ -424,9 +406,13 @@ class Replicator final : public Airtime::Source {
         assembly = {};
         assembly.next_want_ms = now + s_want_period_ms;
 
-        // Damaged on the way, so start over.
-        if (object_id(bytes) != id)
+        // Damaged on the way, or not what was asked for, so start over.
+        try {
+            if (stored_id(bytes) != id)
+                return;
+        } catch (const std::exception&) {
             return;
+        }
 
         try {
             validate_object(bytes);
@@ -435,7 +421,6 @@ class Replicator final : public Airtime::Source {
                 m_rejected.clear();
 
             m_rejected.insert(id);
-            m_offers.erase(id);
             return;
         }
 

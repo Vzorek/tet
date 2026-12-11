@@ -226,7 +226,7 @@ class Transactions {
                answer_capacity * sizeof(AnswerFrame::Answer);
     }
 
-    /// Empties every table, for a run with room for `initiators` in the responder table.
+    /// Empties every table, for a session with room for `initiators` in the responder table.
     void open(std::size_t initiators) {
         m_escrow_count = 0;
         m_closed.clear();

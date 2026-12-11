@@ -24,7 +24,7 @@ enum class Distance : std::uint8_t { Touch, Near, Far };
  * @brief The neighbors a resident hears, in RAM only: per 6-byte id its class, when it was last heard, its smoothed
  * signal strength and distance, and its latest beacon, the bytes as it sent them.
  *
- * Sized once when the run opens (`Plan`): as many entries as the device type's neighborhood budget holds,
+ * Sized once when the session opens (`Plan`): as many entries as the device type's neighborhood budget holds,
  * each with room for the largest beacon of a class this resident's class hears. A value is read from a beacon at its placement: the
  * package lists each class's advertised values in beacon order with their widths. When it is full, the neighbor heard longest ago
  * makes room, and is entered again when it is heard again. A neighbor is present until its class's leave time passes

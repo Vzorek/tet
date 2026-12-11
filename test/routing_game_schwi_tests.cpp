@@ -216,7 +216,7 @@ struct Field {
                                      .delivery_delay = 2ms}}};
     std::vector<schwi::TypedDeviceHandle<State>> nodes;
     std::chrono::milliseconds now{0};
-    std::uint64_t setup = 0;
+    std::uint16_t setup = 1;
     std::vector<std::unique_ptr<Truck>> trucks;
 
     explicit Field(const std::map<char, Process>& processes = round_processes()) {
@@ -250,7 +250,7 @@ struct Field {
         // game-wide value every truck reads. Trucks hold `capacity` units, their load's declared max.
         using Row = tet::Setup::Row;
         tet::Setup plan{
-            .name = "routing", .revision = 1, .game = index.name, .info = {{.key = key("duty"), .value = 1}}};
+            .number = 1, .name = "routing", .game = index.name, .info = {{.key = key("duty"), .value = 1}}};
 
         for (const auto& [letter, process] : processes) {
             const auto kind = process.inputs.empty() ? "source" : process.output.first == None ? "sink" : "factory";
@@ -290,10 +290,11 @@ struct Field {
         for (std::size_t i = 0; i < colours.size(); ++i)
             trucks.push_back(std::make_unique<Truck>(colours[i], static_cast<std::uint16_t>(i + 1)));
 
-        for (std::size_t i = 0; i < Count; ++i)
+        // Every router was prepared near the root: it has the game and the setup.
+        for (std::size_t i = 0; i < Count; ++i) {
             node(i).library().put(package);
-
-        setup = node(Root).library().put(tet::encode(plan));
+            node(i).library().put(tet::encode(plan));
+        }
     }
 
     static void bind(schwi::Context& ctx, Resident& resident) {
@@ -392,9 +393,9 @@ struct Field {
         return out;
     }
 
-    const tet::test::Node::PartialRun& run(std::size_t i) {
+    const tet::test::Node::PartialSession& run(std::size_t i) {
         const auto* out = node(i).partial();
-        require(out != nullptr, "the default mode plays as a partial run");
+        require(out != nullptr, "the default mode plays as a partial session");
         return *out;
     }
 
@@ -438,7 +439,7 @@ struct Route {
 /// Creates the field's session and waits until every router plays it.
 void load(Field& field) {
     field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.create_session(field.setup, local); });
-    // The session spreads hop by hop from the root's four neighbors.
+    // The register spreads hop by hop from the root's four neighbors.
     for (int waited = 0; waited < 60; ++waited) {
         field.pass(1000ms);
         bool loaded = true;
@@ -490,7 +491,7 @@ void play() {
     load(field);
 
     require(field.shown(router('E')) == "paused E sink brown=0/2 red=0/6 purple=0/8 idle done=0",
-            "E is the sink, its three inputs empty against what a run needs");
+            "E is the sink, its three inputs empty against what a session needs");
     field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
     field.pass(2000ms);
 
@@ -567,7 +568,7 @@ void play() {
                     const auto tap = field.tap(here, truck);
                     require(tap.loaded && truck.load() == std::min(capacity, before + stored),
                             "the truck loads as much as fits");
-                    // A run that finished during the tap's visits added its output too.
+                    // A session that finished during the tap's visits added its output too.
                     require(field.completed(here) != done ||
                                 field.stock(here, truck.colour) == stored - (truck.load() - before),
                             "the router gives what the truck loaded");
@@ -715,7 +716,7 @@ void duration() {
         row.push_back({.key = key->key, .value = value});
     }
 
-    auto state = game->initial({.mac = {}, .run_seed = 0, .row = row});
+    auto state = game->initial({.mac = {}, .session_seed = 0, .row = row});
     const tet::partial::Replay::Recorded reads;
     NoEffects effects;
     std::array<std::uint8_t, bayou::SessionGame::max_record_bytes> buffer{};

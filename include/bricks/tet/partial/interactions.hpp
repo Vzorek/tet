@@ -23,7 +23,7 @@ namespace bricks::tet::partial {
  *
  * It answers a rule's reads as the device makes an event (`Live`), from the carrier's neighbor table, the guest it holds
  * and the device adapter's poll function, finds the neighbors that entered or left a binding (`meet`) and the ticks whose period came
- * (`due`). It makes no event itself: under a partial root `LocalPlay` journals them, under a full root `FullRun`
+ * (`due`). It makes no event itself: under a partial root `LocalPlay` journals them, under a full root `FullSession`
  * submits them to the device's own history. A binding keeps the neighbor it bound last while that one is among the
  * nearest; the poll function runs only when the hardware's version changed since the last poll. Replay never uses it.
  * See docs/full-root.md.
@@ -182,7 +182,7 @@ class Interactions {
     Interactions(const Interactions&) = delete;
     Interactions& operator=(const Interactions&) = delete;
 
-    /// Forgets what a run knew: the neighbors in each binding, the neighbors bound last, the ticks' periods and the
+    /// Forgets what a session knew: the neighbors in each binding, the neighbors bound last, the ticks' periods and the
     /// last poll.
     void reset() {
         m_bound.fill(0);
@@ -197,9 +197,9 @@ class Interactions {
      * The neighbors that entered or left a binding of an `onEnter` or `onLeave` event since the last call, in the order
      * found: a neighbor is in a binding while it is present, at most the binding's range away and its advertised values
      * pass the binding's `where`; a neighbor of this device's own class only if its id is higher (`owns`). Each change
-     * is reported once, with every rule of its binding. Call it only while the run is active: a change during a
+     * is reported once, with every rule of its binding. Call it only while the session is active: a change during a
      * pause is found at the first call after it, so a neighbor still there is entered then and nothing fires late.
-     * `resumed` says the run was paused since the last call: a neighbor in a binding that left and came back meanwhile
+     * `resumed` says the session was paused since the last call: a neighbor in a binding that left and came back meanwhile
      * is then the same visit, not a leave and an enter.
      */
     std::vector<Change> meet(std::uint64_t now, bool resumed) {
@@ -250,7 +250,7 @@ class Interactions {
     /**
      * The ticks whose period has come by `game_time`, as (the period's game time, index in `ticks()`), in order of
      * those times and then of index. A tick that missed several periods (the device was busy) is due once, at the
-     * latest; the first period after a boot or a new run is the first after the game time then, so periods that passed
+     * latest; the first period after a boot or a new session is the first after the game time then, so periods that passed
      * while the device was off are not made up.
      */
     std::vector<std::pair<std::uint64_t, std::size_t>> due(std::uint32_t game_time) {
