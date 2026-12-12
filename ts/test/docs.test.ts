@@ -59,3 +59,24 @@ test("every page of docs/ is in its index", () => {
   const missing = files.filter(file => /^docs\/[^/]+\.md$/.test(file) && file !== "docs/README.md" && !index.includes(`(${file.slice(5)})`));
   assert.deepEqual(missing, []);
 });
+
+// The repository is published at github.com/Vzorek/tet; its links there are checked against the files here, offline.
+test("links to the repository on GitHub lead to files that are here", () => {
+  const broken: string[] = [];
+  for (const file of files) {
+    for (const [index, line] of read(file).split("\n").entries()) {
+      for (const [, path] of line.matchAll(/github\.com\/Vzorek\/tet\/blob\/main\/([\w./-]*[\w.-])(?=[#"')\s]|$)/g)) {
+        if (!existsSync(join(root, path))) broken.push(`${file}:${index + 1}: ${path}`);
+      }
+    }
+  }
+  // Studio's Help menu names its pages by `docs("<page>")`, on that address.
+  const studio = "studio/src/main.ts";
+  for (const [index, line] of read(studio).split("\n").entries()) {
+    for (const [, page] of line.matchAll(/\bdocs\("([^"]+)"\)/g)) {
+      if (!existsSync(join(root, "docs", page.split("#")[0]))) broken.push(`${studio}:${index + 1}: docs/${page}`);
+    }
+  }
+  assert.ok(read(studio).includes('"https://github.com/Vzorek/tet/blob/main/docs/" + page'), "Studio's Help leads to the repository's docs");
+  assert.deepEqual(broken, []);
+});

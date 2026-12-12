@@ -29,7 +29,7 @@ Makes a project with the example game, in a new or empty folder. The game gets t
 
 ### `tet studio [folder]`
 
-Opens Studio on the project. Files are saved in the folder; **Reload from disk** takes what another editor has changed.
+Opens Studio on the project. Files are saved in the folder; **File → Reload from disk** takes what another editor has changed.
 
 - **`--no-open`**: prints the address instead of opening a browser.
 - **`--listen <port>`**: at this port.

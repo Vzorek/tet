@@ -42,9 +42,9 @@ node ts/dist/analysis/game-build-cli.js \
   --project ts/games/full-claims/tsconfig.json --out-dir /tmp/tet-full-claims
 /tmp/tet-simulator-native/tet_simulator_tests \
   test/fixtures/package-partial-golden.hex /tmp/tet-simulator-native.json \
-  /tmp/tet-full-claims/package.bin /tmp/studio-starter.tet-game
+  /tmp/tet-full-claims/package.bin /tmp/studio-starter.tet
 node simulator/integration_tests.mjs /tmp/tet-simulator-wasm/tet_simulator.js \
-  /tmp/tet-full-claims/package.bin /tmp/studio-starter.tet-game
+  /tmp/tet-full-claims/package.bin /tmp/studio-starter.tet
 ```
 
 The starter package argument is optional; export it from Studio's unchanged

@@ -313,8 +313,29 @@ export async function createWorkbench(
     options: { pinned: true },
   });
   onActive(project.active);
+  const editor = () => {
+    const control = editors.activeTextEditorControl;
+    return control && "getAction" in control
+      ? (control as unknown as monaco.editor.ICodeEditor)
+      : undefined;
+  };
   return {
     models,
+    /** Whether a file is open in the editor, for Edit's commands. */
+    hasEditor: () => !!editor(),
+    /** One of the editor's own actions on the open file: undo, redo, actions.find, editor.action.startFindReplaceAction. */
+    async editorAction(id: string) {
+      const control = editor();
+      if (!control) return;
+      control.focus();
+      if (id === "undo" || id === "redo") control.trigger("menu", id, null);
+      else await control.getAction(id)?.run();
+    },
+    async closeEditor() {
+      await (
+        await getService(ICommandService)
+      ).executeCommand("workbench.action.closeActiveEditor");
+    },
     async openFile(name: string, line = 1, column = 1) {
       if (!Object.hasOwn(project.files, name))
         throw new Error("Source file is no longer in this project");

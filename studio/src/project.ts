@@ -134,6 +134,28 @@ export async function saveProject(project: Project): Promise<void> {
   writes = result;
   return result;
 }
+/**
+ * A game folder of `ts/games` as a project: its files by name, as `tet build` reads them, with the folder's imports of
+ * `../authoring.js` made the project's `./authoring.js`.
+ */
+export function folderProject(
+  name: string,
+  sources: Record<string, string>,
+  files: Record<string, string> = {},
+): Project {
+  const project: Record<string, string> = {};
+  for (const [path, text] of Object.entries(sources))
+    project[path.split("/").pop()!] = text.replaceAll(
+      "../authoring.js",
+      "./authoring.js",
+    );
+  return {
+    version: 1,
+    name,
+    active: Object.hasOwn(files, "players.ts") ? "players.ts" : "game.ts",
+    files: { ...project, ...files },
+  };
+}
 export function exampleProject(): Project {
   return {
     version: 1,

@@ -15,14 +15,15 @@ npm --prefix studio run build
 npm --prefix studio run dev
 ```
 
-Open the development server's localhost URL. Press **▶ Run**: the example plays, with
-[simulated players](../docs/tutorial.md).
-Use Projects to create, duplicate or archive games. Expand Scenario editor to
-edit devices, setup values and timed actions on the authoring map. Build problems
-open their source locations. Expand Deploy & monitor devices to connect a host
-root or USB serial root and install the current built package.
-Edit `game.ts`, rebuild, and rerun to change behavior. Export package produces
-bytes installable through the organizer's existing package workflow.
+Open the development server's localhost URL. Press **▶** at the top right, Build and run (simulated devices), F5: the
+example plays, with [simulated players](../docs/tutorial.md). The menu bar holds the rest
+([Studio's menus](../docs/tutorial.md#studio)): File creates, opens and saves projects, opens the
+[examples](../docs/tutorial.md#examples) (GhostBuster, Snake and Discovery trail), and exports the
+package, the built game `<name>.tet` and its setups as `tet build` writes them, for the
+[admin page](../docs/admin.md#prepare); Edit is the editor's; Build builds (Ctrl+B) or builds and runs;
+View shows the Scenario editor, which edits devices, setup values and timed actions on the authoring
+map, and Deploy & monitor devices, which connects a host root or USB serial root and installs the
+current built package. Build problems open their source locations.
 
 For shared hosting, copy `studio/dist/` to `studio/` within the admin web directory
 and visit `/studio/`. The admin service serves exactly the files listed in the
@@ -40,6 +41,8 @@ npm --prefix studio run test:browser
 npm --prefix studio run test:simulator # Starts its own; on the built Studio.
 npm --prefix studio run test:explorer
 npm --prefix studio run test:projects
+npm --prefix studio run test:examples
+npm --prefix studio run test:menu
 npm --prefix studio run test:scenario
 npm --prefix studio run test:deployment-browser
 npm --prefix studio run test:runtime-problems

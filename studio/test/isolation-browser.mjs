@@ -1,6 +1,7 @@
 // A project's code (players.ts, game.ts as built, device adapters) reaches neither the network nor what Studio's origin
 // stores: docs/tutorial.md. STUDIO_URL is Studio.
 import assert from "node:assert/strict";
+import { command } from "./menu.mjs";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { openStarter } from "./starter.mjs";
@@ -63,7 +64,7 @@ try {
   await page.evaluate(() => { new BroadcastChannel("tet").onmessage = ({ data }) => console.log("REACHED " + data + " channel"); });
   await openStarter(page);
   const download = page.waitForEvent("download");
-  await page.locator("#export-project").click();
+  await command(page, "File", "Export project file");
   const project = JSON.parse(await readFile(await (await download).path(), "utf8"));
   const run = where => `((() => 0) as any).constructor(${JSON.stringify(attack(where))})();\n`;
   project.name = "Attack";

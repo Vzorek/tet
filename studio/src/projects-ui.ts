@@ -94,11 +94,13 @@ export function mountProjectLibrary(
   dialog.addEventListener("cancel", (e) => {
     if (working) e.preventDefault();
   });
-  document.getElementById("show-projects")!.onclick = () => {
+  /** File → Open project…, or with `create` File → New project…: the name to give first. */
+  function show(create = false) {
     if (!hooks.available()) return;
     dialog.showModal();
+    if (create) document.getElementById("new-project-name")!.focus();
     void render().catch(hooks.onError);
-  };
+  }
   archived.onchange = () => void render().catch(hooks.onError);
   document.getElementById("new-project-form")!.onsubmit = (e) => {
     e.preventDefault();
@@ -128,5 +130,5 @@ export function mountProjectLibrary(
       dialog.close();
     });
   };
-  return { refresh: render };
+  return { refresh: render, show };
 }

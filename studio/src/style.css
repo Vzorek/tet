@@ -13,26 +13,34 @@ body {
   margin: 0;
 }
 header {
-  min-height: 64px;
+  height: 40px;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 12px 20px;
+  gap: 8px;
+  padding: 0 8px 0 14px;
   border-bottom: 1px solid #30445e;
-  flex-wrap: wrap;
+  position: relative;
+  z-index: 50;
 }
 .brand {
   color: #dce4f3;
   text-decoration: none;
-  font-size: 19px;
+  font-size: 16px;
   letter-spacing: -0.4px;
+  white-space: nowrap;
 }
 .brand strong {
   color: #7ee0cf;
 }
 #project-name {
-  margin-right: auto;
+  margin: 0 auto;
+  padding: 0 8px;
   color: #8da2bf;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 button,
 .button,
@@ -53,8 +61,35 @@ button:disabled {
   opacity: 0.45;
   cursor: default;
 }
-#play {
-  background: #23665e;
+.toolbar {
+  display: flex;
+  gap: 2px;
+  flex: none;
+}
+.toolbar button {
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  display: grid;
+  place-items: center;
+}
+.toolbar button:hover:not(:disabled) {
+  background: #ffffff1a;
+}
+.toolbar svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: #c5d2e6;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.toolbar svg .fill {
+  fill: #6fd38a;
+  stroke: #6fd38a;
 }
 #played {
   position: fixed;
@@ -73,7 +108,7 @@ input:focus-visible {
 main {
   display: grid;
   grid-template-columns: 240px minmax(340px, 1fr) 300px;
-  height: calc(100vh - 65px);
+  height: calc(100vh - 40px);
 }
 aside {
   padding: 16px;
@@ -86,20 +121,6 @@ h2 {
   text-transform: uppercase;
   color: #9badc4;
   margin: 0 0 12px;
-}
-.project-actions button,
-.project-actions .button {
-  display: block;
-  width: 100%;
-  margin-bottom: 8px;
-  text-align: left;
-}
-nav button.active {
-  border-color: #7ee0cf;
-  color: #7ee0cf;
-}
-nav {
-  margin-bottom: 20px;
 }
 label {
   display: block;
@@ -184,10 +205,6 @@ pre {
   }
 }
 @media (max-width: 600px) {
-  header {
-    padding: 10px;
-    gap: 8px;
-  }
   main {
     display: flex;
     flex-direction: column;
@@ -201,9 +218,6 @@ pre {
   }
   .simulation {
     padding: 8px;
-  }
-  header button {
-    font-size: 12px;
   }
 }
 
@@ -220,15 +234,10 @@ aside {
   min-height: 300px;
   overflow: hidden;
 }
-.project-actions {
-  padding: 12px;
+.storage {
+  padding: 0 12px;
   border-top: 1px solid #303030;
   flex: none;
-}
-.project-actions button,
-.project-actions .button {
-  font-size: 12px;
-  padding: 5px 8px;
 }
 #editor {
   position: relative;
@@ -359,4 +368,180 @@ main:has(#trace-panel[open], #scenario-panel[open], #deployment-panel[open]) {
 }
 #trace-panel > #run {
   margin: 12px 0;
+}
+
+/* View: panels hidden from the menu. */
+main.files-hidden > aside,
+main.diagnostics-hidden .diagnostics {
+  display: none;
+}
+main.files-hidden {
+  grid-template-columns: minmax(340px, 1fr) 300px;
+}
+main.files-hidden:has(#trace-panel[open], #scenario-panel[open], #deployment-panel[open]) {
+  grid-template-columns: minmax(340px, 1fr) minmax(380px, 1fr);
+}
+@media (max-width: 1100px) {
+  main.files-hidden,
+  main.files-hidden:has(#trace-panel[open], #scenario-panel[open], #deployment-panel[open]) {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* The menu bar (src/menu.ts). */
+#menu {
+  position: relative;
+  flex: none;
+}
+#menu button,
+#menu a {
+  font: inherit;
+  font-size: 13px;
+  color: #dce4f3;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+  text-decoration: none;
+}
+#menu ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.studio-menubar {
+  display: flex;
+}
+.studio-menubar-item {
+  padding: 3px 8px;
+}
+.studio-menubar-item:hover,
+.studio-menubar-item[aria-expanded="true"],
+.studio-menubar-item:focus-visible {
+  background: #ffffff1a;
+  outline: none;
+}
+.studio-menu-toggle {
+  display: none;
+  font-size: 18px !important;
+  padding: 0 8px;
+  line-height: 28px;
+}
+#menu ul[role="menu"] {
+  position: absolute;
+  min-width: 230px;
+  padding: 4px;
+  background: #1f1f1f;
+  border: 1px solid #454545;
+  border-radius: 6px;
+  box-shadow: 0 4px 16px #0009;
+  z-index: 100;
+}
+.studio-menubar > li {
+  position: relative;
+}
+.studio-menubar > li > ul[role="menu"] {
+  top: calc(100% + 4px);
+  left: 0;
+}
+#menu ul[role="menu"] li {
+  position: relative;
+}
+#menu ul[role="menu"] ul[role="menu"] {
+  top: -5px;
+  left: calc(100% + 2px);
+}
+#menu [role="separator"] {
+  border-top: 1px solid #454545;
+  margin: 4px 6px;
+}
+#menu ul[role="menu"] [role^="menuitem"] {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 4px;
+  padding: 4px 10px 4px 4px;
+  text-align: left;
+  white-space: nowrap;
+}
+#menu ul[role="menu"] [role^="menuitem"]:not(:disabled):hover,
+#menu ul[role="menu"] [role^="menuitem"]:focus,
+#menu ul[role="menu"] [aria-expanded="true"] {
+  background: #04395e;
+  outline: none;
+}
+#menu ul[role="menu"] [role^="menuitem"]:disabled {
+  opacity: 0.4;
+}
+.studio-menu-check {
+  width: 18px;
+  flex: none;
+  text-align: center;
+}
+[aria-checked="true"] > .studio-menu-check::before {
+  content: "✓";
+}
+.studio-menu-label {
+  flex: 1;
+}
+#menu kbd {
+  font: inherit;
+  font-size: 12px;
+  color: #9d9d9d;
+  margin-left: 24px;
+}
+.studio-menu-arrow {
+  margin-left: 16px;
+  font-size: 11px;
+}
+@media (max-width: 720px) {
+  .studio-menu-toggle {
+    display: block;
+  }
+  .studio-menubar {
+    display: none;
+  }
+  #menu.open .studio-menubar {
+    display: block;
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    width: min(320px, 90vw);
+    max-height: calc(100vh - 56px);
+    overflow: auto;
+    padding: 4px;
+    background: #1f1f1f;
+    border: 1px solid #454545;
+    border-radius: 6px;
+    box-shadow: 0 4px 16px #0009;
+  }
+  .studio-menubar-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 6px 10px !important;
+  }
+  .studio-menubar-item::after {
+    content: "▸";
+    float: right;
+    font-size: 11px;
+  }
+  .studio-menubar-item[aria-expanded="true"]::after {
+    content: "▾";
+  }
+  #menu ul[role="menu"],
+  #menu ul[role="menu"] ul[role="menu"] {
+    position: static;
+    min-width: 0;
+    box-shadow: none;
+    border: 0;
+    border-left: 1px solid #454545;
+    border-radius: 0;
+    margin: 0 0 4px 12px;
+  }
+  [aria-expanded="true"] > .studio-menu-arrow {
+    transform: rotate(90deg);
+  }
+  .brand {
+    font-size: 14px;
+  }
 }

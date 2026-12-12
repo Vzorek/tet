@@ -1,4 +1,5 @@
 import { openStarter } from "./starter.mjs";
+import { command } from "./menu.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 const { chromium } = await import(
@@ -24,7 +25,9 @@ page.on("console", (m) => {
 const url = process.env.STUDIO_URL || "http://127.0.0.1:5187";
 async function download(id) {
   const event = page.waitForEvent("download");
-  await page.locator("#" + id).click();
+  const menu = { "export-package": "Export package", "export-project": "Export project file" };
+  if (menu[id]) await command(page, "File", menu[id]);
+  else await page.locator("#" + id).click();
   return readFile(await (await event).path());
 }
 async function build() {
@@ -35,7 +38,7 @@ async function build() {
       (!document.querySelector("#build").disabled &&
         !document
           .querySelector("#diagnostics")
-          .textContent.startsWith("Press Run")),
+          .textContent.startsWith("Press ▶")),
     {},
     { timeout: 120000 },
   );
@@ -82,7 +85,7 @@ try {
   const first = await download("export-package");
   await (
     await import("node:fs/promises")
-  ).writeFile("/tmp/studio-starter.tet-game", first);
+  ).writeFile("/tmp/studio-starter.tet", first);
   // A package is 'G' then its u16 little-endian length-prefixed name; it carries no format version byte.
   assert.equal(first[0], 71);
   assert.equal(first.readUInt16LE(1), "discovery-trail".length);

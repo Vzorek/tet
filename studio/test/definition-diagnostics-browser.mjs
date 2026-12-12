@@ -1,4 +1,5 @@
 import { openStarter } from "./starter.mjs";
+import { command } from "./menu.mjs";
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
@@ -8,7 +9,7 @@ page.on('pageerror',e=>errors.push(e.message));
 try {
  await page.goto(process.env.STUDIO_URL||'http://127.0.0.1:5190');
  await openStarter(page);
- const download=page.waitForEvent('download');await page.locator('#export-project').click();
+ const download=page.waitForEvent('download');await command(page, "File", "Export project file");
  const project=JSON.parse(await readFile(await (await download).path(),'utf8'));
  project.name='Definition diagnostics test';
  // The build runs game.ts; the invalid amount is found while the definition runs, and its

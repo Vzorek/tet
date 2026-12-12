@@ -32,7 +32,7 @@ A device gets the setup, the game and its class only from the root, close by. To
 
 A *setup* holds what a game needs to know beforehand: its values, and which devices and cards get their own. Without values, you need none: press the game itself.
 
-**Load a setup file**, under **More**: a file from `.tet/setups/` that `tet build` made of the game's [setup files](setups.md). It opens in the form below; change what you like, and save. One with the number of a setup that is there already takes its place.
+**Load a setup file**, under **More**: a file from `.tet/setups/` that `tet build` made of the game's [setup files](setups.md), or one that Studio's **File → Export package** downloaded. It opens in the form below; change what you like, and save. One with the number of a setup that is there already takes its place.
 
 **New setup**, the plus, asks for a name, a number, the game, and:
 

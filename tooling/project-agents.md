@@ -14,7 +14,7 @@ These are instructions for the agent that makes the game. The person you work fo
 2. **Write the rules** into `RULES.md`: one page, in the players' words, no code. Show them, and go on when the person agrees.
 3. **Read the manual**: `tet docs rules`, `tet docs state` and `tet docs screens`, before the first line of code. This is a language of its own; do not guess it.
 4. **Take small steps.** Add one rule, then `tet build`, then `tet test`. Begin with the fewest that can be played.
-5. **Show it.** Run `tet studio` in the background, which opens the game in a browser, and say: press **▶ Run**. Ask what was fun, and change the game.
+5. **Show it.** Run `tet studio` in the background, which opens the game in a browser, and say: press **▶** at the top right (Build and run, on simulated devices). Ask what was fun, and change the game.
 
 When the rules change, change `RULES.md` too.
 

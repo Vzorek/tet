@@ -1,4 +1,5 @@
 import { openStarter } from "./starter.mjs";
+import { command } from "./menu.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 const { chromium } = await import(
@@ -22,7 +23,7 @@ const explorer = page.locator("#files");
 const item = (name) => explorer.getByRole("treeitem", { name, exact: true });
 async function snapshot() {
   const d = page.waitForEvent("download");
-  await page.locator("#export-project").click();
+  await command(page, "File", "Export project file");
   return JSON.parse(await readFile(await (await d).path(), "utf8"));
 }
 async function nameEntry(name) {
@@ -99,7 +100,7 @@ try {
   await item("helpers").waitFor();
   assert.ok((await snapshot()).directories.includes("helpers"));
   // Project replacement must clear old open buffers and folders, not resurrect them on autosave.
-  await page.locator("#example").click();
+  await command(page, "File", "Open example", "GhostBuster");
   await item("helpers").waitFor({ state: "hidden" });
   await saved();
   project = await snapshot();

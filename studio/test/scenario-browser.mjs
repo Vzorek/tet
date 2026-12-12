@@ -1,11 +1,12 @@
 import { openStarter } from "./starter.mjs";
+import { command } from "./menu.mjs";
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH});
 const page = await browser.newPage({viewport:{width:1600,height:1100}});
 const panel=page.locator('#scenario-editor');
-async function snapshot(){const d=page.waitForEvent('download');await page.locator('#export-project').click();return JSON.parse(await readFile(await(await d).path(),'utf8'));}
+async function snapshot(){const d=page.waitForEvent('download');await command(page, "File", "Export project file");return JSON.parse(await readFile(await(await d).path(),'utf8'));}
 async function scenario(){return JSON.parse((await snapshot()).files['scenario.json']);}
 async function saved(){await panel.getByText('Scenario saved',{exact:true}).waitFor();}
 async function change(input,value){await input.fill(value);await input.press('Tab');await saved();}
