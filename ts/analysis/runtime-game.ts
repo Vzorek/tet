@@ -228,6 +228,13 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
   for (const { kind, value, min, max } of game.guest ? [] : game.package?.shared ?? []) {
     lines.push(`  api.field([${sharedKinds.indexOf(kind)}, ${value}, ${min}, ${max}], 3);`);
   }
+  // The values of devices that `all` reads, then its counts of them, whose slots follow the shared values'.
+  const devices = game.guest ? undefined : game.package?.devices;
+  for (const { cls, index, min, max } of devices?.fields ?? []) lines.push(`  api.field([${cls}, ${index}, ${min}, ${max}], 4);`);
+  for (const { of, cls, field, where } of devices?.counts ?? []) {
+    const bounds = where.map(bound => `, ${bound.field}, ${bound.min}, ${bound.max}`).join("");
+    lines.push(`  api.field([${countKinds.indexOf(of)}, ${cls}, ${field}, ${where.length}${bounds}], 5);`);
+  }
   // Physical fields by index, with their ranges: a polled value is clamped to its range before it is recorded.
   for (const [index, field] of (game.physical ?? []).entries()) lines.push(`  api.physical(${index}, ${field.min}, ${field.max});`);
   // Its parts in transactions, by code: role (1 initiator, 2 responder), failure mode (0 loss, 1 doubling), give-up
@@ -362,6 +369,9 @@ export function messageLayouts(game: GameModel, requests: readonly RootRequest[]
     ...[...timelineEvents].sort((a, b) => a.code - b.code).flatMap(note => groups(1, note.code, note.data)),
   ];
 }
+
+/** What a count of devices works out, in the order of the C++ `shared::Count::Of`. */
+const countKinds = ["count", "sum", "max", "min"] as const;
 
 const observations = {
   environment: 1, neighborhoodMax: 2, neighborhoodSum: 3, neighbor: 4, neighborValue: 5, heard: 6, physical: 7, global: 8,

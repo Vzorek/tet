@@ -16,8 +16,17 @@ namespace bricks::tet::shared {
  */
 class Order {
   public:
-    explicit Order(std::span<const Slot> slots) : m_slots(slots.begin(), slots.end()) {
+    /// The entries a table holds by default: 390,000 take 6.2 MB, as an s3-root has.
+    static constexpr std::size_t default_capacity = 390'000;
+
+    /**
+     * With the game's values in `slots`, and the values of devices and what is counted of them in `devices`. The table of
+     * entries is reserved at once, `capacity` of them: growing it would need it twice.
+     */
+    explicit Order(std::span<const Slot> slots, Devices devices = {}, std::size_t capacity = default_capacity)
+        : m_slots(slots.begin(), slots.end()), m_table(std::move(devices)), m_capacity(capacity) {
         m_devices.index(organizer);
+        m_entries.reserve(capacity);
 
         for (const auto& slot : m_slots)
             m_values.push_back({.value = slot.initial});
@@ -33,11 +42,22 @@ class Order {
 
         const auto device = m_devices.index(write.device);
 
-        if (!device)
+        if (!device || !placed(*device, write))
             return false;
 
         m_counted.resize(std::max<std::size_t>(m_counted.size(), *device + 1));
         m_counted[*device] = {write.number, ++m_number};
+
+        // A full table takes no more: the write counts last, and nothing is tested again.
+        if (m_entries.size() + write.parts.size() > m_capacity) {
+            values();
+            m_full = true;
+
+            for (const auto& part : write.parts)
+                apply(m_values, m_own, Entry::of(*device, write, part));
+
+            return true;
+        }
 
         for (const auto& part : write.parts) {
             m_entries.push_back(Entry::of(*device, write, part));
@@ -45,6 +65,36 @@ class Order {
         }
 
         return true;
+    }
+
+    /// Whether the table is full, so that nothing is tested any more.
+    bool full() const {
+        return m_full;
+    }
+
+    /// How many entries the table holds, of `capacity`.
+    std::size_t entries() const {
+        return m_entries.size();
+    }
+
+    std::size_t capacity() const {
+        return m_capacity;
+    }
+
+    /// The bytes of the values saved at each minute, which the table does not hold.
+    std::size_t saved_bytes() const {
+        return (m_saved.size() * sizeof(Value)) + (m_saved_own.size() * sizeof(std::int32_t));
+    }
+
+    /// The values of devices and what is counted of them.
+    const Devices& devices() const {
+        return m_table;
+    }
+
+    /// What count `count` gives now.
+    std::int32_t work_out(std::size_t count) {
+        values();
+        return m_table.work_out(count, m_places, m_own);
     }
 
     /// An event of a device, as its record says: what `check` adds to it.
@@ -66,7 +116,7 @@ class Order {
     void check(const Event& event, const Part& part) {
         const auto index = m_devices.index(event.device);
 
-        if (!index)
+        if (!index || m_entries.size() == m_capacity)
             return;
 
         // What wrote nothing comes before the device's next write.
@@ -151,6 +201,9 @@ class Order {
     bool decide(DeviceId device, std::uint32_t when, Decision decision) {
         values();
 
+        if (m_full)
+            return false;
+
         const auto index = m_devices.find(device);
         const auto apply = decision == Decision::Apply;
         const auto its = [&](const Entry& entry) {
@@ -215,6 +268,9 @@ class Order {
     void settle(std::uint32_t until) {
         values();
 
+        if (m_full)
+            return;
+
         const auto first = waiting();
         m_settled = std::max(m_settled, until);
         ++m_number;
@@ -262,8 +318,13 @@ class Order {
         Confirmation out{.number = m_number, .since = since, .values = {now.begin(), now.end()}, .counters = {}};
 
         for (std::size_t i = 0; i < m_counted.size(); ++i) {
-            if (m_counted[i].at > since)
-                out.counters.push_back({m_devices.id(static_cast<std::uint8_t>(i)), m_counted[i].write});
+            if (m_counted[i].at <= since)
+                continue;
+
+            out.counters.push_back({m_devices.id(static_cast<std::uint8_t>(i)), m_counted[i].write});
+
+            if (i < m_places.size())
+                m_table.pack(m_places[i], m_own, out.counters.back());
         }
 
         return out;
@@ -307,26 +368,30 @@ class Order {
     void compute(std::uint32_t first, std::uint32_t last) {
         auto index = saved(first);
         auto values = std::vector(values_at(index), values_at(index + 1));
+        auto own = std::vector(own_at(index), own_at(index + 1));
 
         for (auto at = first_at(first * minute_ms); at != m_entries.end();) {
             if (at->when / minute_ms != m_minutes[index]) {
                 ++index;
 
-                if (m_minutes[index] > last && std::equal(values.begin(), values.end(), values_at(index)))
+                if (m_minutes[index] > last && std::equal(values.begin(), values.end(), values_at(index)) &&
+                    std::equal(own.begin(), own.end(), own_at(index)))
                     return;
 
                 std::ranges::copy(values, values_at(index));
+                std::ranges::copy(own, own_at(index));
             }
 
             const auto end = std::find_if(at, m_entries.end(), [&](const Entry& entry) {
                 return entry.when != at->when || entry.device != at->device || entry.number != at->number ||
                        entry.alone != at->alone || (entry.alone && entry.event != at->event);
             });
-            happen(values, at, end);
+            happen(values, own, at, end);
             at = end;
         }
 
         m_values = std::move(values);
+        m_own = std::move(own);
     }
 
     /// Makes sure `minute` has saved values. Nothing happened between it and the next saved one, so far.
@@ -337,8 +402,47 @@ class Order {
             return;
 
         const auto values = index < m_minutes.size() ? std::vector(values_at(index), values_at(index + 1)) : m_values;
+        const auto own = index < m_minutes.size() ? std::vector(own_at(index), own_at(index + 1)) : m_own;
         m_saved.insert(values_at(index), values.begin(), values.end());
+        m_saved_own.insert(own_at(index), own.begin(), own.end());
         m_minutes.insert(m_minutes.begin() + static_cast<std::ptrdiff_t>(index), minute);
+    }
+
+    /// Gives device `device` its place among the values of devices, if `write` is its first to set one; false if `write`
+    /// sets one that is not of the device's class. The values saved at each minute make room for it.
+    bool placed(std::uint8_t device, const Write& write) {
+        for (const auto& part : write.parts) {
+            if (part.operation != Operation::Own)
+                continue;
+
+            if (part.slot >= m_table.fields.size())
+                return false;
+
+            const auto cls = m_table.fields[part.slot].cls;
+            m_places.resize(std::max<std::size_t>(m_places.size(), device + 1));
+
+            if (m_places[device].cls == cls)
+                continue;
+
+            if (m_places[device].cls != Place::none)
+                return false;
+
+            const auto width = m_own.size();
+            m_places[device] = m_table.place(cls, m_own);
+            const auto added = m_own.size() - width;
+            std::vector<std::int32_t> saved;
+            saved.reserve(m_minutes.size() * m_own.size());
+
+            for (std::size_t i = 0; i < m_minutes.size(); ++i) {
+                const auto block = m_saved_own.begin() + static_cast<std::ptrdiff_t>(i * width);
+                saved.insert(saved.end(), block, block + static_cast<std::ptrdiff_t>(width));
+                saved.insert(saved.end(), added, absent);
+            }
+
+            m_saved_own = std::move(saved);
+        }
+
+        return true;
     }
 
     /// The index of the first saved minute that is not before `minute`.
@@ -348,6 +452,10 @@ class Order {
 
     std::vector<Value>::iterator values_at(std::size_t index) {
         return m_saved.begin() + static_cast<std::ptrdiff_t>(index * m_slots.size());
+    }
+
+    std::vector<std::int32_t>::iterator own_at(std::size_t index) {
+        return m_saved_own.begin() + static_cast<std::ptrdiff_t>(index * m_own.size());
     }
 
     using Entries = std::vector<Entry>::iterator;
@@ -364,7 +472,7 @@ class Order {
     }
 
     /// One event happens, all its entries: its changes, or its merge's if that applies.
-    void happen(std::vector<Value>& values, Entries first, Entries end) {
+    void happen(std::vector<Value>& values, std::vector<std::int32_t>& own, Entries first, Entries end) {
         const auto changes = std::find_if(first, end, [](const Entry& entry) { return !tests(entry.operation); });
 
         // What it wrote must be here to be judged by, or taken back: it may be heard later, or count at another time (a
@@ -373,18 +481,20 @@ class Order {
 
         // The values as its own changes leave them, which its postcondition tests.
         std::vector<Value> left;
+        std::vector<std::int32_t> left_own;
 
         if (whole && std::any_of(first, changes, [](const Entry& test) { return after(test.operation); })) {
             left = values;
+            left_own = own;
 
             for (auto at = changes; at != end; ++at) {
                 if (!at->merge)
-                    apply(left, *at);
+                    apply(left, left_own, *at);
             }
         }
 
         const auto failed = std::find_if(first, changes, [&](const Entry& test) {
-            return fails(after(test.operation) ? left : values, test);
+            return after(test.operation) ? fails(left, left_own, test) : fails(values, own, test);
         });
         bool merged = false;
 
@@ -405,19 +515,31 @@ class Order {
 
         for (auto at = changes; at != end; ++at) {
             if (at->merge == merged)
-                apply(values, *at);
+                apply(values, own, *at);
         }
     }
 
-    static bool fails(const std::vector<Value>& values, const Entry& test) {
-        if (test.slot >= values.size())
+    /// Whether `test` fails, of a value of the game or of a count of devices.
+    bool fails(const std::vector<Value>& values, const std::vector<std::int32_t>& own, const Entry& test) const {
+        const auto count = static_cast<std::size_t>(test.slot) - values.size();
+
+        if (test.slot >= values.size() && count >= m_table.counts.size())
             return false;
 
-        const auto value = values[test.slot].value;
+        const auto value = test.slot < values.size() ? values[test.slot].value : m_table.work_out(count, m_places, own);
         return at_least(test.operation) ? value < test.amount : value > test.amount;
     }
 
-    void apply(std::vector<Value>& values, const Entry& entry) {
+    void apply(std::vector<Value>& values, std::vector<std::int32_t>& own, const Entry& entry) {
+        if (entry.operation == Operation::Own) {
+            const auto& field = m_table.fields[entry.slot];
+
+            if (entry.device < m_places.size() && m_places[entry.device].cls == field.cls)
+                own[m_table.at(m_places[entry.device], entry.slot)] = std::clamp(entry.amount, field.low, field.high);
+
+            return;
+        }
+
         if (entry.slot >= values.size())
             return;
 
@@ -430,7 +552,12 @@ class Order {
     }
 
     std::vector<Slot> m_slots;
+    Devices m_table;
+    std::size_t m_capacity = 0;
+    bool m_full = false;
     std::vector<Value> m_values; ///< By the entries replayed.
+    std::vector<Place> m_places;    ///< Of devices' values, by device index.
+    std::vector<std::int32_t> m_own; ///< The values of devices by the entries replayed, at their places.
     DeviceTable m_devices;
     std::vector<Counted> m_counted;       ///< By device index.
     std::uint32_t m_number = 0;           ///< See `number`.
@@ -440,7 +567,8 @@ class Order {
     std::vector<Entry> m_entries;         ///< In the order things happened, then those not replayed yet as they came.
     std::size_t m_replayed = 0;
     std::vector<std::uint32_t> m_minutes; ///< The minutes with a write.
-    std::vector<Value> m_saved;           ///< The values before the first write of each of them.
+    std::vector<Value> m_saved;           ///< The values before the first write of each of them,
+    std::vector<std::int32_t> m_saved_own; ///< and those of devices.
 };
 
 } // namespace bricks::tet::shared

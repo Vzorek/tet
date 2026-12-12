@@ -76,8 +76,11 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     /// The timeline event index keeps the record of every 16th timeline event.
     static constexpr std::size_t event_stride = 16;
 
-    /// An event's merge applies by itself this long after the event, when most that happened before it is heard.
+    /// An event's merge applies by itself this long after the event, when most that happened before it is heard: the
+    /// package's `auto_merge_ms`; set before `open`.
     std::uint32_t settle_ms = 120'000;
+    /// The entries the table of shared values reserves (`shared::Order`); set before `open`.
+    std::size_t capacity = shared::Order::default_capacity;
 
     /// Each timeline event once it is durable, to push into the session's timeline; never for one replayed.
     std::function<void(const TimelineEvent&)> on_timeline_event;
@@ -128,8 +131,8 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         m_ahead.reset();
         m_settled = 0;
 
-        if (!m_game.shared().empty())
-            m_order = std::make_unique<shared::Order>(m_game.shared());
+        if (m_game.shares())
+            m_order = std::make_unique<shared::Order>(m_game.shared(), m_game.devices(), capacity);
 
         recover();
         publish();
@@ -692,7 +695,11 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         }
 
         std::optional<std::int32_t> shared(std::uint32_t slot) const override {
-            return play.m_order ? std::optional(play.m_order->values()[slot].value) : std::nullopt;
+            if (!play.m_order)
+                return std::nullopt;
+
+            const auto values = play.m_order->values();
+            return slot < values.size() ? values[slot].value : play.m_order->work_out(slot - values.size());
         }
 
         std::uint32_t neighborhood(bayou::Observation, std::uint32_t, const bayou::NeighborQuery&) const override {

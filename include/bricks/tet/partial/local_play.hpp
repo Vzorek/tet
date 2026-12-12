@@ -92,6 +92,9 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     /// The root's answer to writes is saved this far apart.
     static constexpr std::uint32_t save_ms = 300'000;
 
+    /// An event happens after the writes it heard, but at most this much after its own clock.
+    static constexpr std::uint32_t clock_ms = 1000;
+
     /// Whether tick firings may merge; without, each firing is its own `E` record, as tests compare.
     bool merging = true;
 
@@ -133,6 +136,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         m_held.reset();
         m_written = 0;
         m_written_at = 0;
+        m_own.clear();
         m_saved_at.reset();
         m_interactions.shared_values = nullptr;
         m_interactions.reset();
@@ -246,7 +250,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             m_staged.reset();
             candidate.sent.pass(m_staged);
             // One time for both, as in `play`.
-            const auto made = std::max(m_written_at, candidate.made);
+            const auto made = std::max({m_written_at, candidate.made, heard(candidate.made)});
             const LocalRecords::Event event{
                 .code = candidate.code, .values = candidate.values, .made = made, .write = linked()};
             m_staged.write.event = candidate.code;
@@ -422,6 +426,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             applied += fire(std::span(due).subspan(first, last - first), time);
         }
 
+        own(time);
         return applied;
     }
 
@@ -893,6 +898,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     std::array<std::uint8_t, Game::max_record_bytes> m_values{};
     Staged m_staged{}; ///< Reused: one record's requests while it runs.
     std::unique_ptr<shared::Held> m_held; ///< The shared values, in a game with any.
+    std::vector<std::int32_t> m_own;    ///< The values of this device that `all` reads, as it last wrote them.
     std::uint16_t m_written = 0;        ///< The number of this device's newest write,
     std::uint32_t m_written_at = 0;     ///< and when it happened.
     std::optional<std::uint32_t> m_saved_at; ///< When the root's answer was last saved.
@@ -1218,8 +1224,9 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             return Result::Full;
 
         m_staged.write.event = static_cast<std::uint8_t>(call.code);
+        stage(candidate);
         // One time for both its records, no earlier than the last write's: the session clock may step back.
-        const auto made = std::max(m_written_at, time.session);
+        const auto made = std::max({m_written_at, time.session, heard(time.session)});
         m_staged.write.when = made;
         const auto started = m_staged.started;
         const auto* starts = started ? m_game.transaction(started->type, Role::Initiator) : nullptr;
@@ -1707,7 +1714,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                 continue;
 
             const auto alone = m_staged.count != 0 || m_staged.started || !m_staged.write.parts.empty() ||
-                               outward(candidate, after) || (period != 0 && tick.period != period);
+                               outward(candidate, after) || owns(candidate, after) ||
+                               (period != 0 && tick.period != period);
             m_staged.reset();
 
             if (alone)
@@ -1944,10 +1952,76 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             m_full = true;
     }
 
+    /**
+     * When an event made at session clock `session` happens: after every write this device has heard, so that the root
+     * puts it after them too, but at most `clock_ms` later, as another's clock may be ahead (docs/full-root.md).
+     */
+    std::uint32_t heard(std::uint32_t session) const {
+        return m_held ? std::min(m_held->latest() + 1, session + clock_ms) : 0;
+    }
+
+    /// The values of this device that `all` reads (docs/full-root.md): their codes, and how many.
+    std::pair<std::size_t, std::size_t> owned() const {
+        return m_held ? m_held->devices().of(static_cast<std::uint8_t>(m_game.class_id() - 1))
+                      : std::pair<std::size_t, std::size_t>{};
+    }
+
+    /// This device's value of field `code` in `state`.
+    std::int32_t own(const State& state, std::size_t code) const {
+        return static_cast<std::int32_t>(m_game.value(state, m_held->devices().fields[code].index));
+    }
+
+    /// Whether going from `before` to `after` changes a value of this device that `all` reads.
+    bool owns(const State& before, const State& after) const {
+        const auto [first, count] = owned();
+
+        for (auto code = first; code < first + count; ++code) {
+            if (own(before, code) != own(after, code))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// Stages with the write of the event that leaves `state` each value of this device that `all` reads and that it
+    /// has not written as it is there.
+    void stage(const State& state) {
+        const auto [first, count] = owned();
+        m_own.resize(count, shared::absent);
+
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto value = own(state, first + i);
+
+            if (value != m_own[i])
+                m_staged.write.parts.push_back(
+                    {.operation = shared::Operation::Own, .slot = static_cast<std::uint8_t>(first + i), .amount = value});
+        }
+    }
+
+    /// Writes, at `time`, the values of this device that `all` reads and that its state has otherwise than it wrote:
+    /// all of them as it joins, then those that a record without a write of its own changed.
+    void own(bayou::DeviceTime time) {
+        if (!owned().second || m_full)
+            return;
+
+        shared::Write write{.when = time.session, .parts = {}};
+        std::swap(write, m_staged.write);
+        stage(m_state);
+        std::swap(write, m_staged.write);
+        this->write(write);
+    }
+
     /// This device's `write` is in the journal: shows it. @throws std::runtime_error If one before it is missing.
     void wrote(const shared::Write& write) {
         m_written = write.number;
         m_written_at = std::max(m_written_at, write.when);
+        const auto [first, count] = owned();
+        m_own.resize(count, shared::absent);
+
+        for (const auto& part : write.parts) {
+            if (part.operation == shared::Operation::Own && part.slot >= first && part.slot - first < m_own.size())
+                m_own[part.slot - first] = part.amount;
+        }
 
         if (!m_held->hold(write))
             throw std::runtime_error("a write of this device is missing from its journal");
@@ -2083,8 +2157,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         std::vector<Transactions::Escrow> held;
         std::optional<std::size_t> from;
 
-        if (!m_game.shared().empty()) {
-            m_held = std::make_unique<shared::Held>(m_game.shared(), m_owner);
+        if (m_game.shares()) {
+            m_held = std::make_unique<shared::Held>(m_game.shared(), m_owner, m_game.devices());
             m_journal.records(
                 [&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
                     if (bytes[0] == LocalRecords::answer_kind)

@@ -68,8 +68,9 @@ struct WriteFrame {
     }
 };
 
-/// `0xc9`: a `Confirmation`. `0xca`: the number of the last one its sender has, and the last writes it has heard of each
-/// device whose writes are not all counted.
+/// `0xc9`: a `Confirmation`, each counter followed by the byte count of its device's own values, then if any their class
+/// and those bytes. `0xca`: the number of the last one its sender has, and the last writes it has heard of each device
+/// whose writes are not all counted.
 struct AnswerFrame {
     static constexpr std::uint8_t tag = 0xc9;
     static constexpr std::uint8_t digest_tag = 0xca;
@@ -94,6 +95,16 @@ struct AnswerFrame {
         for (const auto& counter : answer.counters) {
             writer.value(counter.device, device_id_bytes);
             writer.value(counter.counted, 2);
+
+            if (tag == digest_tag)
+                continue;
+
+            writer.byte(counter.owns);
+
+            if (counter.owns) {
+                writer.byte(counter.cls);
+                writer.value(counter.own, counter.owns);
+            }
         }
 
         return writer.ok() ? std::optional(writer.size()) : std::nullopt;
@@ -123,6 +134,19 @@ struct AnswerFrame {
             auto& counter = out.counters.emplace_back();
             reader.value(counter.device, device_id_bytes);
             reader.value(counter.counted, 2);
+
+            if (tag == digest_tag)
+                continue;
+
+            reader.byte(counter.owns);
+
+            if (counter.owns > Devices::max_bytes)
+                return std::nullopt;
+
+            if (counter.owns) {
+                reader.byte(counter.cls);
+                reader.value(counter.own, counter.owns);
+            }
         }
 
         return reader.ok() && of == session ? std::optional(std::move(out)) : std::nullopt;

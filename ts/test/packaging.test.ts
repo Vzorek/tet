@@ -82,9 +82,10 @@ function decodeSetup(bytes: Uint8Array) {
   });
   const published = Array.from({ length: u(1) }, () => ({ code: u(4), width: u(1) }));
   const expectedHours = u(1);
+  const autoMergeAfter = u(4);
   const invariants = str(4);
   assert.equal(at, view.length);
-  return { header, keys, environment, classes, adapters, deviceTypes, published, expectedHours, invariants };
+  return { header, keys, environment, classes, adapters, deviceTypes, published, expectedHours, autoMergeAfter, invariants };
 }
 
 const twoClasses = `
@@ -373,6 +374,7 @@ test("package bytes match the shared golden file", async () => {
   assert.deepEqual([decoded.classes[0].advertise, decoded.classes[0].listens, decoded.deviceTypes, decoded.published],
     [goldenPackage.classes[0].advertise, [{ classIndex: 0, leaveMs: 8000 }], goldenPackage.deviceTypes, goldenPackage.published]);
   assert.equal(decoded.expectedHours, 8, "absent, a session is expected to last 8 hours");
+  assert.equal(decoded.autoMergeAfter, 120_000, "absent, a merge marked auto applies after two minutes");
 });
 
 test("packages over the 64 KiB cache object limit fail the build", () => {

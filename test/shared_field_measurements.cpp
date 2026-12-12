@@ -1,7 +1,8 @@
 // Shared values (docs/full-root.md) measured as built: 50 and 100 devices that play raid-boss through `Node`, one
-// write each per 30 s, over ns-3's ESP-NOW MAC and PHY (carrier sense, collisions, hidden terminals, fading).
+// write each per 30 s, over ns-3's ESP-NOW MAC and PHY (carrier sense, collisions, hidden terminals, fading). With
+// `roll-call`, each device changes its own value that `all` counts instead, testing the count each time.
 //
-// Usage: shared_field_measurements <bayou-js-dir> dense|spread <devices> <seed>
+// Usage: shared_field_measurements <bayou-js-dir> dense|spread <devices> <seed> [roll-call]
 //   dense   everyone in 10 m: the root on, off for 5 minutes, back, and nothing happening
 //   spread  a 40 m square, several hops: together, then half of them out of reach for 2 minutes, and back
 // One run a process, as ns-3 allows no more. Each phase prints one line.
@@ -34,6 +35,9 @@ constexpr std::size_t max_queued = 32; ///< As the firmware's `max_queued_packet
 
 /// The firmware's headers are 15 bytes longer than the test transport's; frames are padded to its airtime.
 constexpr std::size_t header_pad = (16 + 7) - (6 + 2);
+
+/// Whether the devices play roll-call, which counts them, rather than raid-boss.
+bool counting = false;
 
 constexpr std::uint64_t mac(std::size_t index) {
     return 0x02'00'00'00'00'00ULL + index + 1;
@@ -136,7 +140,8 @@ struct Resident {
         router = std::make_unique<Flood>(transport, Flood::Config{.ttl = tet::fixed_flood_ttl});
         node = std::make_unique<tet::test::Node>(
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
-            mac(index), "generic", index == root ? "game" : index % 2 ? "altar" : "shrine", Flood::max_payload_size,
+            mac(index), "generic", index == root ? "game" : counting ? "member" : index % 2 ? "altar" : "shrine",
+            Flood::max_payload_size,
             index == root, [this] { return random(); }, tet::RootType::Full);
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             router->send(packet(bytes), ttl);
@@ -225,7 +230,7 @@ struct Field {
                         ++dropped;
                 }));
         const auto index = tet::decode_package_index(package);
-        tet::Setup plan{.number = 1, .name = "raid-boss", .game = index.name};
+        tet::Setup plan{.number = 1, .name = counting ? "roll-call" : "raid-boss", .game = index.name};
 
         // Of 1 hit point each, so that the boss never dies.
         for (const auto& key : index.keys)
@@ -291,7 +296,8 @@ struct Field {
             return;
 
         resident.next_write = at + write_ms;
-        resident.node->input(i % 2 ? "hit" : "heal", local);
+        resident.node->input(counting ? (up[i] ? "sit" : "rise") : i % 2 ? "hit" : "heal", local);
+        up[i] = !up[i];
         const auto number = held(i)->heard(mac(i));
 
         if (number == 0 || (last.contains(i) && last[i] == number))
@@ -304,6 +310,7 @@ struct Field {
     }
 
     std::map<std::size_t, std::uint16_t> last; ///< Each device's last write.
+    std::map<std::size_t, bool> up;            ///< In roll-call, whether a device is up.
 
     void pass(Ms duration) {
         for (const auto end = now + duration; now < end; now += 20ms) {
@@ -348,6 +355,18 @@ struct Field {
         for (std::size_t i = 1; i < count; ++i) {
             if (!held(i) || held(i)->number() != at_root->number() || held(i)->writes() != 0 ||
                 (last.contains(i) && at_root->counted(mac(i)) != last[i]))
+                return false;
+        }
+
+        return !counting || counts_agree();
+    }
+
+    /// Whether every device counts as many up as the root.
+    bool counts_agree() {
+        auto* at_root = const_cast<tet::shared::Order*>(order());
+
+        for (std::size_t i = 1; i < count; ++i) {
+            if (held(i)->count(0) != at_root->work_out(0))
                 return false;
         }
 
@@ -454,7 +473,13 @@ struct Field {
     void settle(const char* name) {
         play(false);
         const auto took = agree();
-        std::printf("%s: all agree after %.1f s\n", name, took);
+        std::printf("%s: all agree after %.1f s", name, took);
+
+        if (const auto* at_root = order(); counting && at_root)
+            std::printf(", on %d up; the root's table %zu entries, %zu KB", const_cast<tet::shared::Order*>(at_root)->work_out(0),
+                        at_root->entries(), at_root->entries() * sizeof(tet::shared::Entry) / 1024);
+
+        std::printf("\n");
         std::fflush(stdout);
     }
 };
@@ -506,10 +531,12 @@ void spread(Field& field) {
 } // namespace
 
 int main(int argc, char** argv) {
-    require(argc == 5, "usage: shared_field_measurements <bayou-js-dir> dense|spread <devices> <seed>");
+    require(argc == 5 || (argc == 6 && std::string(argv[5]) == "roll-call"),
+            "usage: shared_field_measurements <bayou-js-dir> dense|spread <devices> <seed> [roll-call]");
     const std::string layout = argv[2];
     const bool near = layout == "dense";
-    const auto package = read_package(argv[1], "raid-boss");
+    counting = argc == 6;
+    const auto package = read_package(argv[1], counting ? "roll-call" : "raid-boss");
     Field field(package, std::stoul(argv[3]), near ? 10 : 40, std::stoull(argv[4]));
     std::printf("%s, %s devices, seed %s\n", argv[2], argv[3], argv[4]);
     near ? dense(field) : spread(field);

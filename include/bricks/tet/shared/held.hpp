@@ -21,9 +21,9 @@ class Held {
     static constexpr std::size_t cap = 512;
     static constexpr std::size_t combined_cap = 512;
 
-    /// On device `own`, for whose writes there is always room.
-    explicit Held(std::span<const Slot> slots, DeviceId own = 0)
-        : m_slots(slots.begin(), slots.end()), m_own(own) {
+    /// On device `own`, for whose writes there is always room, with the values of devices and their counts in `devices`.
+    explicit Held(std::span<const Slot> slots, DeviceId own = 0, Devices devices = {})
+        : m_slots(slots.begin(), slots.end()), m_table(std::move(devices)), m_own(own) {
         for (const auto& slot : m_slots)
             m_values.push_back({.value = slot.initial});
     }
@@ -38,7 +38,7 @@ class Held {
 
         const auto index = add(write.device);
 
-        if (!index)
+        if (!index || !placed(*index, write))
             return false;
 
         auto& device = m_progress[*index];
@@ -54,7 +54,13 @@ class Held {
         }
 
         device.heard = write.number;
+        m_latest = write.device == m_own ? m_latest : std::max(m_latest, write.when);
         return true;
+    }
+
+    /// The latest time of another device's write held.
+    std::uint32_t latest() const {
+        return m_latest;
     }
 
     /// Takes the root's answer, if it is newer than the last and reaches back to it, and forgets what it counts.
@@ -66,9 +72,14 @@ class Held {
         m_confirmation = confirmation.number;
         m_values = confirmation.values;
 
-        for (const auto& [id, counted] : confirmation.counters) {
-            if (counted)
-                count(id, counted);
+        for (const auto& counter : confirmation.counters) {
+            if (counter.counted)
+                count(counter.device, counter.counted);
+
+            const auto index = counter.owns ? m_devices.find(counter.device) : std::nullopt;
+
+            if (index && place(*index, counter.cls))
+                m_table.unpack(counter, m_places[*index], m_root_own);
         }
 
         forget();
@@ -80,8 +91,11 @@ class Held {
         forget();
     }
 
-    /// The value to show: the root's, then what is held.
+    /// The value to show: the root's, then what is held. Past the values of the game, a count of devices.
     std::int32_t shown(std::uint8_t slot) const {
+        if (slot >= m_slots.size())
+            return count(slot - m_slots.size());
+
         auto value = m_values[slot].value;
         const auto apply = [&](std::uint32_t when, const Effect& effect) {
             if (when >= m_values[slot].set_at)
@@ -90,7 +104,7 @@ class Held {
 
         auto combined = m_combined.begin();
         const auto apply_combined = [&] {
-            if (combined->slot == slot)
+            if (combined->slot == slot && !combined->own)
                 apply(combined->when, combined->effect);
 
             ++combined;
@@ -100,7 +114,7 @@ class Held {
             while (combined != m_combined.end() && m_devices.order()(*combined, entry))
                 apply_combined();
 
-            if (entry.slot == slot)
+            if (entry.slot == slot && entry.operation != Operation::Own)
                 apply(entry.when, Effect::of(m_slots[slot], entry.operation, entry.amount));
         }
 
@@ -149,11 +163,45 @@ class Held {
         Confirmation out{.number = m_confirmation, .values = m_values, .counters = {}};
 
         for (std::size_t i = 0; i < m_progress.size(); ++i) {
-            if (m_progress[i].counted)
-                out.counters.push_back({m_devices.id(static_cast<std::uint8_t>(i)), m_progress[i].counted});
+            if (!m_progress[i].counted)
+                continue;
+
+            out.counters.push_back({m_devices.id(static_cast<std::uint8_t>(i)), m_progress[i].counted});
+
+            if (i < m_places.size())
+                m_table.pack(m_places[i], m_root_own, out.counters.back());
         }
 
         return out;
+    }
+
+    /// What count `count` gives: over the root's values of devices, with what is held on top.
+    std::int32_t count(std::size_t count) const {
+        if (count >= m_table.counts.size())
+            return 0;
+
+        auto values = m_root_own;
+        const auto set = [&](std::uint8_t device, std::uint8_t field, std::int32_t value) {
+            if (device < m_places.size() && field < m_table.fields.size() && m_places[device].cls == m_table.fields[field].cls)
+                values[m_table.at(m_places[device], field)] = value;
+        };
+
+        for (const auto& entry : m_entries) {
+            if (entry.operation == Operation::Own)
+                set(entry.device, entry.slot, entry.amount);
+        }
+
+        for (const auto& combined : m_combined) {
+            if (combined.own)
+                set(combined.device, combined.slot, combined.effect.low);
+        }
+
+        return m_table.work_out(count, m_places, values);
+    }
+
+    /// The values of devices and their counts.
+    const Devices& devices() const {
+        return m_table;
     }
 
     /// The last write of each device with any that the root has not counted.
@@ -191,13 +239,14 @@ class Held {
         std::uint16_t heard = 0; ///< and combined from there up to here.
     };
 
-    /// One device's combined writes to one value, at the newest one's place.
+    /// One device's combined writes to one value, at the newest one's place: of the game, or its own (`Field`).
     struct Combined {
         Effect effect;
         std::uint32_t when = 0;
         std::uint16_t number = 0;
         std::uint8_t device = 0;
         std::uint8_t slot = 0;
+        bool own = false;
     };
 
     /// Device `id`'s writes up to `counted` are in the root's values.
@@ -225,6 +274,24 @@ class Held {
         });
     }
 
+    /// Gives device `index` a place among the values of devices, for its class `cls`; false if it has another.
+    bool place(std::uint8_t index, std::uint8_t cls) {
+        m_places.resize(std::max<std::size_t>(m_places.size(), index + 1));
+
+        if (m_places[index].cls == Place::none && cls != Place::none && m_table.of(cls).second)
+            m_places[index] = m_table.place(cls, m_root_own);
+
+        return m_places[index].cls == cls;
+    }
+
+    /// Whether every value of its own that `write` sets is of a field of its device's class.
+    bool placed(std::uint8_t index, const Write& write) {
+        return std::ranges::all_of(write.parts, [&](const Part& part) {
+            return part.operation != Operation::Own ||
+                   (part.slot < m_table.fields.size() && place(index, m_table.fields[part.slot].cls));
+        });
+    }
+
     /// The index of device `id`, which is added if it is new.
     std::optional<std::uint8_t> add(DeviceId id) {
         const auto index = m_devices.index(id);
@@ -238,10 +305,13 @@ class Held {
     /// Adds a write to its device's combined effects; false if it needs new ones and there is no room.
     bool combine(std::uint8_t index, const Write& write) {
         const auto changes = [this](const Part& part) {
-            return part.slot < m_slots.size();
+            return part.slot < (part.operation == Operation::Own ? m_table.fields.size() : m_slots.size());
         };
         const auto same = [&](const Part& part) {
-            return [=](const Combined& combined) { return combined.device == index && combined.slot == part.slot; };
+            return [=](const Combined& combined) {
+                return combined.device == index && combined.slot == part.slot &&
+                       combined.own == (part.operation == Operation::Own);
+            };
         };
         const auto fresh = std::ranges::count_if(
             write.parts, [&](const Part& part) { return changes(part) && std::ranges::none_of(m_combined, same(part)); });
@@ -253,7 +323,11 @@ class Held {
             if (!changes(part))
                 continue;
 
-            auto effect = Effect::of(m_slots[part.slot], part.operation, part.amount);
+            const auto own = part.operation == Operation::Own;
+            const auto slot = own ? Slot{.kind = Kind::Latest, .low = m_table.fields[part.slot].low,
+                                         .high = m_table.fields[part.slot].high}
+                                  : m_slots[part.slot];
+            auto effect = Effect::of(slot, part.operation, part.amount);
 
             erase(m_combined, [&, matches = same(part)](const Combined& combined) {
                 if (!matches(combined))
@@ -262,7 +336,7 @@ class Held {
                 effect = combined.effect.then(effect);
                 return true;
             });
-            insert(m_combined, Combined{effect, write.when, write.number, index, part.slot});
+            insert(m_combined, Combined{effect, write.when, write.number, index, part.slot, own});
         }
 
         return true;
@@ -290,7 +364,11 @@ class Held {
     }
 
     std::vector<Slot> m_slots;
+    Devices m_table;
     DeviceId m_own = 0;
+    std::uint32_t m_latest = 0;
+    std::vector<Place> m_places;          ///< Of devices' values, by device index.
+    std::vector<std::int32_t> m_root_own; ///< The root's values of devices, at their places.
     std::vector<Value> m_values; ///< The root's.
     std::uint32_t m_confirmation = 0;
     DeviceTable m_devices;

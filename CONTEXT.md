@@ -182,14 +182,22 @@ only grow, so the changes never conflict
 ([values of the game](docs/state.md#values-of-the-game)).
 _Avoid_: shared value, shared state, environmental state, global variable
 
+**Count of devices**:
+What `<class>.all` works out over the _devices_ of a class that have been heard of: how many
+pass a test of their global numbers, or the sum, largest or smallest of one. Each such device
+writes those numbers as a _value of the game_ is changed; with a _full root_
+([other devices](docs/state.md#other-devices)).
+_Avoid_: aggregate (which is of a _neighborhood_), census
+
 **Entry**:
 One set of fields of a `keyed` or `indexed` _value of the game_: one per name, as a team's
 points, or per index ([entries](docs/state.md#entries)).
 _Avoid_: slot, key value, KeyedCounter
 
 **Conflict**:
-An event whose tests of the _values of the game_ turn out not to have held, once the _root_ knows
-everything that happened before. Its merge takes its place, or the _organizer_ decides.
+An event whose tests of the _values of the game_ or of _counts of devices_ turn out not to have
+held, once the _root_ knows everything that happened before. Its merge takes its place, or the
+_organizer_ decides.
 
 **Setup**:
 A preset of a _game_ under a number the _organizer_ chooses: its game-wide values, its lists of

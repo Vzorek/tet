@@ -487,7 +487,7 @@ void unlocked_twice() {
     require(field.settle([&] { return field.node(LateArtefact).status() == tet::test::Node::Status::Loaded; }, 30'000ms), "two artefacts");
     field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
     auto& order = *field.run(Root).root()->order();
-    require(field.settle([&] { return field.agreed(Artefact) && field.agreed(LateArtefact) && order.values()[2].value == 1; }, 240'000ms), "unlocked");
+    require(field.settle([&] { return field.agreed(Artefact) && field.agreed(LateArtefact) && order.values()[0].value == 1; }, 240'000ms), "unlocked");
     require(order.conflicts() == 0, "nothing to decide");
 }
 

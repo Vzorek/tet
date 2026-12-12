@@ -205,6 +205,22 @@ export function createAuthoring(): Authoring {
     return target;
   }
 
+  /**
+   * Every device of a class heard of (`artefact.all`), or those whose global values pass `where`: a condition that one
+   * does, and the `count()`, `sum`, `max` and `min` of them, tested with `atLeast` and `atMost`.
+   */
+  function everyone(kind: string, args: unknown[], owner: object): object {
+    const target = record(kind, args, owner, {}, {} as Record<string, unknown>);
+    if (kind === "Everyone") {
+      Object.defineProperty(target, "where", { value: (...tests: unknown[]) => everyone("Everyone.where", tests, target) });
+    }
+    for (const name of ["count", "sum", "max", "min"]) {
+      Object.defineProperty(target, name, { value: (...fields: unknown[]) =>
+        record(`Everyone.${name}`, fields, target, { atLeast: "DeviceCount.atLeast", atMost: "DeviceCount.atMost" }) });
+    }
+    return target;
+  }
+
   const kindOf = (value: unknown) => callOf(value)?.kind;
   const plain = (value: unknown): value is Record<string, unknown> =>
     typeof value === "object" && value !== null && !Array.isArray(value) && !callOf(value) && !refOf(value) &&
@@ -343,6 +359,7 @@ export function createAuthoring(): Authoring {
     get touch(): object { return reach("Reach", ["touch"], this); }
     get near(): object { return reach("Reach", ["near"], this); }
     get far(): object { return reach("Reach", ["far"], this); }
+    get all(): object { return everyone("Everyone", [], this); }
 
     on(...args: unknown[]): object { return rule("DeviceClass.on", args, this); }
     every(...args: unknown[]): object { return rule("DeviceClass.every", args, this); }

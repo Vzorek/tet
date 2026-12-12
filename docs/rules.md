@@ -52,7 +52,7 @@ NOTE: two setup values with one name are one value, also in different classes.
 
 ### `definePackage({ classes, adapters, ... })`
 
-What the game consists of: `export default definePackage(...)`. Other settings: [`root`, `corrections`](state.md#settings), [`neighborhood`](#distance), `deviceTypes`, `invariants`, `expectedHours` (how long you expect a run to last; 8 if not given).
+What the game consists of: `export default definePackage(...)`. Other settings: [`root`, `corrections`](state.md#settings), [`neighborhood`](#distance), `deviceTypes`, `invariants`, `expectedHours` (how long you expect a session to last; 8 if not given), [`autoMergeAfter`](state.md#application).
 
 ## When
 

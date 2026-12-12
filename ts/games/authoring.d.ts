@@ -208,6 +208,30 @@ export interface Reach<C> extends Predicate {
   /** How many are there. */
   count(): NeighborAggregate;
 }
+declare const everyoneBrand: unique symbol;
+/**
+ * Every device of a class that has been heard of, itself included; one that is off counts with its last values
+ * (docs/state.md). Alone, a condition that there is one. With a full root; the root tests a precondition with it again.
+ * It reads the numbers in the class's `global` state, at most 4 bytes of them (1 byte up to 255, 2 up to 65535).
+ */
+export interface Everyone<C> extends Predicate {
+  readonly [everyoneBrand]: C;
+  /** Those whose global values pass `test`: `atLeast`, `atMost` or `is` of literals, alone or in `all`. */
+  where(test: Predicate): Everyone<C>;
+  /** How many there are. */
+  count(): DeviceCount;
+  /** The sum of their values of a number in the class's global state; 0 when there are none. */
+  sum(field: ScopedField<"global">): DeviceCount;
+  /** The largest; the field's minimum when there are none. */
+  max(field: ScopedField<"global">): DeviceCount;
+  /** The smallest; the field's maximum when there are none. */
+  min(field: ScopedField<"global">): DeviceCount;
+}
+/** What `all` works out, for a condition: `artefact.all.where(charged.atLeast(1)).count().atLeast(game.params.artefacts)`. */
+export interface DeviceCount {
+  atLeast(value: U32PredicateOperand): Predicate;
+  atMost(value: U32PredicateOperand): Predicate;
+}
 /** The neighbor an `onEnter` met, its callback's second parameter: its advertised fields and its id. */
 export interface Met<C> {
   readonly state: NeighborState<C>;
@@ -1009,6 +1033,8 @@ export declare function definePackage<const C extends readonly unknown[]>(defini
   readonly deviceTypes?: Readonly<Record<string, DeviceTypeBudget>>;
   /** How many hours a session is expected to last, 1 to 255 (default 8); a full root checks its journal against it. */
   readonly expectedHours?: number;
+  /** How long after its event a merge marked "auto" applies by itself: `minutes(2)` unless said (docs/state.md). */
+  readonly autoMergeAfter?: number;
   /** Game-wide invariants, each named once in the package. */
   readonly invariants?: readonly GameInvariant[];
 }): {
@@ -1016,7 +1042,7 @@ export declare function definePackage<const C extends readonly unknown[]>(defini
   readonly corrections?: Corrections;
   readonly classes: C; readonly adapters?: AdapterPaths; readonly neighborhood?: NeighborhoodOptions;
   readonly deviceTypes?: Readonly<Record<string, DeviceTypeBudget>>; readonly expectedHours?: number;
-  readonly invariants?: readonly GameInvariant[];
+  readonly autoMergeAfter?: number; readonly invariants?: readonly GameInvariant[];
 };
 
 // Device adapter authoring. Device adapters run on the device, outside replay: they turn
@@ -1279,6 +1305,8 @@ export interface DeviceClass<S extends StateGroups, I extends ParamMap = Record<
   readonly touch: Reach<DeviceClass<S, I, P>>;
   readonly near: Reach<DeviceClass<S, I, P>>;
   readonly far: Reach<DeviceClass<S, I, P>>;
+  /** Every device of this class, with a full root: `artefact.all.where(test).count()` (docs/state.md). */
+  readonly all: Everyone<DeviceClass<S, I, P>>;
   /**
    * A periodic event the runtime makes at the exact game times `period`, 2·`period`, … of the session, with no drift
    * `period` is a build-time constant of at least one second. A firing

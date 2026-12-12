@@ -57,7 +57,7 @@ struct Root final : Store {
     void take(const Confirmation&, std::uint32_t) override {}
 };
 
-struct Place {
+struct Area {
     std::mt19937_64 random{1};
     Root root;
     std::vector<std::unique_ptr<Device>> players;
@@ -66,7 +66,7 @@ struct Place {
     std::uint64_t now = 0;
     std::size_t floods = 0, frames = 0, bytes = 0;
 
-    Place() {
+    Area() {
         for (std::size_t i = 0; i <= devices; ++i) {
             if (i)
                 players.push_back(std::make_unique<Device>(i));
@@ -179,7 +179,7 @@ void repairs_wait() {
 int main() {
     repairs_wait();
     no_one_is_the_organizer();
-    Place place;
+    Area place;
     place.on[devices] = false;
     place.pass("root on", 120, true);
     require(place.floods + place.frames < 120 * devices / 4, "a quarter of a frame a second each is enough");

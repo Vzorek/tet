@@ -82,6 +82,7 @@ constexpr std::string_view golden_hex = R"(
     00
     00
     08
+    c0d40100
     01000000 49
 )";
 
@@ -118,7 +119,7 @@ std::string text(std::span<const std::uint8_t> bytes, PackageIndex::Range range)
 
 void golden_package() {
     const auto bytes = from_hex(golden_hex);
-    require(bytes.size() == 181, "the golden package is 181 bytes");
+    require(bytes.size() == 185, "the golden package is 185 bytes");
     require(test::encode_package(golden_spec()) == bytes, "the test encoder agrees with the hand-assembled bytes");
 
     const auto index = decode_package_index(bytes);
@@ -186,6 +187,7 @@ void malformed_packages() {
 
     require(rejects([](auto& s) { s.expected_hours = 0; }, "invalid package expected hours"), "a session of no hours");
     require(decode_package_index(from_hex(golden_hex)).expected_hours == 8, "the golden game expects 8 hours");
+    require(decode_package_index(from_hex(golden_hex)).auto_merge_ms == 120'000, "auto merges after two minutes");
     require(rejects([](auto& s) { s.adapters[0].class_index = 2; }, "package device adapter for unknown class"),
             "a device adapter for a class index past the classes");
     require(rejects([](auto& s) { s.adapters[0].device_type = "button"; },

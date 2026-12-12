@@ -51,6 +51,15 @@ export const sharedOperations = {
   Sum: ["add"], Max: ["max"], Min: ["min"], Flag: ["raise"], Latest: ["set"], Bounded: ["add", "subtract"],
 } as const satisfies Record<typeof sharedKinds[number], readonly string[]>;
 /** A value many devices change, in the game's `global` state, kept within `min` and `max`. */
+/**
+ * What `cls.all` reads (docs/state.md): the numbers in the `global` state of each class it reads, by class, and what it
+ * works out of them over the devices of a class, each tested as a slot after the shared values'.
+ */
+export type DeviceValues = {
+  fields: { cls: number; index: number; min: number; max: number }[];
+  counts: { of: "count" | "sum" | "max" | "min"; cls: number; field: number; where: { field: number; min: number; max: number }[] }[];
+};
+
 export type SharedValue = {
   name: string; kind: typeof sharedKinds[number]; min: number; max: number; value: number;
   /** A field of an entry of a `keyed` or `indexed` value: `<value>.<field>`, and the entry's index. */
@@ -335,6 +344,8 @@ export interface PackageMetadata {
   neighborhood?: NeighborhoodDeclaration;
   /** The shared values, each one's place its slot in every class. */
   shared?: SharedValue[];
+  /** The values of devices that `all` reads, and its counts of them, whose slots follow the shared values'. */
+  devices?: DeviceValues;
   /** The fields of the entries of `keyed` and `indexed` values of the game. */
   nested?: Nested[];
   /** Table budgets of the device types the package names; others have the defaults. */
@@ -343,6 +354,8 @@ export interface PackageMetadata {
   hostInterfaces?: Readonly<Record<string, readonly string[]>>;
   /** How many hours a session is expected to last, from definePackage's `expectedHours`. */
   expectedHours?: number;
+  /** How long after its event a merge marked "auto" applies by itself, in ms, from definePackage's `autoMergeAfter`. */
+  autoMergeAfter?: number;
   /** Declared with definePackage; the build options may also set them. */
   allowPause?: boolean;
   pausedEvents?: "discard";
