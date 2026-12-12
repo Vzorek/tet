@@ -2,6 +2,9 @@
 import createRoot from './root.js';
 import { openSerial, rootOver } from './root-link.js';
 
+/// WCH's USB serial bridge (CH34x/CH9102), the one whose line speed this page sets.
+const qinheng = 0x1a86;
+
 /// A root's console over WebUSB: the bulk pipes of its serial interface. Nothing that could reset the board is sent.
 async function openUsb(device) {
   await device.open();

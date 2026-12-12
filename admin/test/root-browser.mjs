@@ -12,7 +12,7 @@ try {
     await page.goto(process.env.ADMIN_URL + (mode === 'browser' ? '/?mode=browser' : '/') + '#prepare');
     await page.locator('body[data-ready]').waitFor();
     const more = async (name, item) => { await page.locator('#setup-list').getByRole('button', {name:new RegExp('^More: .*' + name)}).first().click(); await page.locator('.menu').getByRole('button', {name:item,exact:true}).click(); };
-    const runs = () => page.locator('#setup-list small').evaluateAll(all => all.reduce((sum, item) => sum + Number(/(\d+) runs?$/.exec(item.textContent)?.[1] ?? 0), 0));
+    const runs = () => page.locator('#setup-list small').evaluateAll(all => all.reduce((sum, item) => sum + Number(/(\d+) sessions?$/.exec(item.textContent)?.[1] ?? 0), 0));
     // It opens on the map, with nothing over it.
     assert.equal(await page.locator('#setup-form').isVisible(), false);
     await page.locator('#new-setup').click();
@@ -191,14 +191,21 @@ try {
     assert.equal(await page.locator('#root-draft').inputValue(), was);
     await page.locator('#switch a:not([aria-current])').click();
     // The root changes behind the page: the guard refuses each try of Start, nothing is started, and connecting again goes on.
+    let starts = 0;
     await page.route('**/api/root', async route => {
       const body = new URLSearchParams(route.request().postData());
       if (body.get('op') !== 'start') return route.continue();
+      ++starts;
       body.set('session', '00000999');
       await route.continue({postData: body.toString()});
     });
     await page.locator('#tool-play').click(); await agree();
     await page.getByText(/The root changed since the page last read it, so nothing was sent/).waitFor();
+    // Start is sent again while the session is the same (docs/admin-internals.md), 10 more times at most.
+    await page.waitForFunction(() => !document.querySelector('#bar-run')?.closest('#bar')?.classList.contains('running'));
+    for (const end = Date.now() + 30000; starts < 11; await page.waitForTimeout(200)) assert.ok(Date.now() < end, `${starts} tries of Start`);
+    await page.waitForTimeout(1000);
+    assert.equal(starts, 11);
     await page.unrouteAll({behavior:'ignoreErrors'});
     await page.locator('#bar.paused').waitFor(); // It looked again by itself.
     assert.match(await page.locator('#bar-run').innerText(), /Paused/i);
@@ -221,13 +228,13 @@ try {
       });
     }
     await page.locator('#tool-new').click(); await agree();
-    await page.getByText('The run is on the root but could not be saved here.', {exact:false}).first().waitFor();
+    await page.getByText('The session is on the root but could not be saved here.', {exact:false}).first().waitFor();
     await page.reload(); await page.locator('body[data-ready]').waitFor();
     await page.goto(page.url().replace('#prepare', '#map'));
     await page.locator('#toggle-panel').click();
     await page.locator('#technical > summary').click(); await page.locator('#recover summary').click();
     await page.locator('#read-session').click();
-    await page.getByText('Run read.', {exact:true}).waitFor();
+    await page.getByText('Session read.', {exact:true}).waitFor();
     await page.locator('#save-association').click();
     await page.getByText('Linked.', {exact:true}).waitFor();
     await page.reload();

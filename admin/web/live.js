@@ -165,7 +165,7 @@ async function poll() {
   try {
     const seen = await readLive();
     // Who waits for a class matters most while setting up; a running game is asked less often, as asking of a hundred devices takes a while.
-    const o = workspace.observed(), changed = neverStarted() && roster.seq !== o.seq;
+    const o = workspace.observed(), changed = neverStarted() && roster?.seq !== o.seq;
     const due = !known() || changed || workspace.preparing() || ++rosterTurn % (known().list.length > 30 ? 6 : 2) === 0;
     return due && workspace.observed() && await readRoster() || seen;
   } finally { polling = false; }
