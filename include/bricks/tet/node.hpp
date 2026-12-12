@@ -256,10 +256,22 @@ class Node {
         return m_device.state().timeline.boundaries() != 0;
     }
 
-    /// The loaded session if it was first started, else 0: cards are initialized from then on.
+    /// The loaded session if it was first started or is in provisioning, else 0: cards are initialized from then on.
     std::uint32_t started_session() const {
         const auto& control = m_device.state();
-        return status() == Status::Loaded && control.timeline.boundaries() != 0 ? control.session : 0;
+        const auto begun = control.timeline.boundaries() != 0 || m_device.provisioning();
+        return status() == Status::Loaded && begun ? control.session : 0;
+    }
+
+    /// Grows each time the organizer has new values for the card on the reader, in provisioning: the hardware then
+    /// reads the card that lies there once more.
+    std::uint32_t revisits() const {
+        return m_partial ? m_partial->revisits() : 0;
+    }
+
+    /// Whether the organizer prepares the game (docs/sessions.md).
+    bool provisioning() const {
+        return m_device.provisioning();
     }
 
     /// Root: the number of the loaded session's setup.
@@ -434,19 +446,37 @@ class Node {
     }
 
     /**
-     * @brief Root of a game with a full root: the organizer's pause correction of device `device`, absolute values
-     * (`PartialSession::correct`); returns its number. See
-     * docs/full-root.md.
-     * @throws std::invalid_argument If no session is loaded, the session is not paused, or the correction is refused.
+     * @brief Root: into provisioning, from a pause, or out of it back to the pause. See docs/sessions.md.
+     * @throws std::runtime_error If no session is loaded, or it runs.
+     */
+    void provision(bool on, std::uint64_t local_ms) {
+        m_device.provision(on, local_ms);
+        push(local_ms);
+    }
+
+    /**
+     * @brief Root: the organizer's correction of device `device`, absolute values (`PartialSession::correct`): under a
+     * full root while paused, under either root in provisioning. In provisioning `device` may also be a card on a
+     * host's reader. Returns its number. See docs/full-root.md and docs/sessions.md.
+     * @throws std::invalid_argument If no session is loaded, it is not the time, or the correction is refused.
      */
     std::uint32_t correct(DeviceId device, std::span<const partial::Correction::Write> writes, std::uint64_t local_ms) {
         m_now = local_ms;
         load();
 
         if (!m_partial)
-            throw std::invalid_argument("no game with a full root is loaded");
+            throw std::invalid_argument("no game of the partial-root runtime is loaded");
 
-        return m_partial->correct(device, writes);
+        const auto& control = m_device.state();
+        std::optional<std::uint8_t> card;
+
+        for (const auto& [host, guest] : m_guests) {
+            if (guest.frame.card == device && guest.frame.session == control.session &&
+                guest.frame.class_index != GuestFrame::no_class && local_ms < guest.at_ms + GuestSender::forgotten_ms)
+                card = guest.frame.class_index;
+        }
+
+        return m_partial->correct(device, writes, card);
     }
 
     /**
@@ -541,10 +571,10 @@ class Node {
     }
 
     /**
-     * @brief Root of a game with a full root: the game invariants that would not hold were device `device` corrected
-     * with `writes` (`PartialSession::preview`). The organizer is warned; the correction may be issued all the same. See
-     * docs/full-root.md.
-     * @throws std::invalid_argument If no session is loaded or no device of the session has that id.
+     * @brief Root: the game invariants that would not hold were device `device` corrected with `writes`
+     * (`PartialSession::preview`); none under a partial root or for a card. The organizer is warned; the correction may
+     * be issued all the same. See docs/full-root.md.
+     * @throws std::invalid_argument If no session is loaded.
      * @throws std::runtime_error If the check itself fails: out of memory or time.
      */
     std::vector<partial::Invariants::Violation> preview(DeviceId device,
@@ -554,7 +584,7 @@ class Node {
         load();
 
         if (!m_partial)
-            throw std::invalid_argument("no game with a full root is loaded");
+            throw std::invalid_argument("no game of the partial-root runtime is loaded");
 
         return m_partial->preview(device, writes);
     }
@@ -619,6 +649,10 @@ class Node {
                     // A card lies on one reader: the last to say so.
                     std::erase_if(m_guests, [&](const auto& guest) { return guest.second.frame.card == frame->card; });
                     m_guests[sender] = {.frame = *frame, .at_ms = local_ms};
+                    load();
+
+                    if (m_partial)
+                        guard([&] { m_partial->prepared(frame->card, frame->corrected); });
                 }
             }
 
@@ -659,6 +693,7 @@ class Node {
             m_card = {};
 
         m_card.session = static_cast<std::uint32_t>(m_device.state().session);
+        m_card.corrected = m_partial && m_card.card ? m_partial->prepared(m_card.card) : 0;
         m_guest_sender.now(m_card, local_ms);
         m_airtime.poll(local_ms);
     }
@@ -819,7 +854,25 @@ class Node {
         if (m_session)
             guard([&] { out = m_session->render(local_ms, shown, reason); });
 
+        if (m_session && !out && m_device.provisioning())
+            out = provisioning_screen(shown);
+
         return m_session ? out : std::nullopt;
+    }
+
+    /// What a device shows in provisioning when its device adapter has no screen for it: the word, and the card on its
+    /// reader.
+    static std::string provisioning_screen(const std::optional<Guest>& guest) {
+        std::string out = "Provisioning";
+
+        if (guest && guest->id) {
+            char id[16];
+            std::snprintf(id, sizeof id, "%012llx", static_cast<unsigned long long>(*guest->id));
+            out += "\nCard ";
+            out += id;
+        }
+
+        return out;
     }
 
     Status status() const {
@@ -1048,6 +1101,7 @@ class Node {
     /// session.
     struct Shown {
         bool paused = false;
+        bool provisioning = false;
         std::optional<Guest> guest;
         std::vector<std::uint8_t> view;
         std::uint64_t at = 0;
@@ -1100,15 +1154,17 @@ class Node {
         const auto view = m_session ? m_session->view() : std::span<const std::uint8_t>{};
 
         const auto paused = !m_device.active();
+        const auto provisioning = m_device.provisioning();
         const auto guest = this->guest();
-        const auto changed = !m_shown || m_shown->paused != paused || m_shown->guest != guest ||
+        const auto changed = !m_shown || m_shown->paused != paused || m_shown->provisioning != provisioning ||
+                             m_shown->guest != guest ||
                              !std::ranges::equal(m_shown->view, view);
         const auto done = std::exchange(m_done, false);
 
         if (!done && !changed && local_ms >= m_shown->at && local_ms - m_shown->at < render_period_ms)
             return std::nullopt;
 
-        m_shown = Shown{.paused = paused, .guest = guest, .view = {view.begin(), view.end()}, .at = local_ms};
+        m_shown = Shown{.paused = paused, .provisioning = provisioning, .guest = guest, .view = {view.begin(), view.end()}, .at = local_ms};
         return done ? RenderReason::GuestDone : changed ? RenderReason::Changed : RenderReason::Periodic;
     }
 

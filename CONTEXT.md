@@ -212,13 +212,19 @@ One playthrough of a _setup_ on one _root_. Starting again is a new session; an 
 never loaded again. Devices that restart during it come back to the same session.
 _Avoid_: run
 
+**Provisioning**:
+A kind of pause in which the _organizer_ prepares the _game_: no rules run, values of _devices_
+and _cards_ are set freely, and devices show another screen. It begins from a pause and ends in
+it ([sessions](docs/sessions.md#provisioning)). Not the same as `provisions`, the class a host
+gives to unknown cards.
+
 **Timeline**:
-The one ordered list of what the _root_ pushed in a _session_: its starts and pauses and the
-_game_'s own _timeline events_. Every _device_ holds it and applies it in order.
+The one ordered list of what the _root_ pushed in a _session_: its starts and pauses, the begins
+and ends of _provisioning_, and the _game_'s own _timeline events_. Every _device_ holds it and applies it in order.
 _Avoid_: notification list, notice feed
 
 **Timeline entry**:
-One entry of the _timeline_: a start, a pause or a _timeline event_.
+One entry of the _timeline_: a start, a pause, a begin or end of _provisioning_, or a _timeline event_.
 
 **Timeline event**:
 What the _game_'s _root_ pushes into the _timeline_ for every _device_ to react to, with

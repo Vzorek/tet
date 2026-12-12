@@ -719,7 +719,7 @@ struct Session final : tet::Airtime::Source {
 void correction_frames() {
     partial::Corrections corrections;
     corrections.open(1);
-    corrections.boundaries = [] { return 2u; };
+    corrections.phase = [] { return 2u; };
 
     for (std::uint32_t i = 1; i <= 20; ++i)
         corrections.add({.device = i, .number = i, .pause = 2, .writes = {{.code = 0x1'0001, .value = i}}});

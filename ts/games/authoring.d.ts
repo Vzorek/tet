@@ -1122,6 +1122,13 @@ export interface Adapter {
    */
   render(paused: boolean, now: number, reason: RenderReason, guestType?: GuestType, guestId?: DeviceId,
     guestRefused?: GuestRefusal): string;
+  /**
+   * What the device shows in provisioning, when the organizer prepares the game, in place of `render`: for example how
+   * to prepare a card. The arguments are `render`'s without `paused`. Without it the device shows its own provisioning
+   * screen.
+   */
+  provisioning?(now: number, reason: RenderReason, guestType?: GuestType, guestId?: DeviceId,
+    guestRefused?: GuestRefusal): string;
 }
 /**
  * Why the renderer runs: what it shows changed (`"changed"`), its period passed with nothing changed (`"periodic"`, once

@@ -25,6 +25,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <new>
 #include <optional>
@@ -93,8 +94,9 @@ inline TimelineEvents::DataBytes timeline_event_bytes(const bayou::SessionGame& 
  * (`bayou::PublicationTraffic`) carry the root's committed global values of each device, keyed by its place in the
  * register plus two. Every device relays others' records to the root and its acks back (`bayou::Relay`, docs/radio.md). While the session is
  * paused the organizer may correct a device (`correct`): the root sends the correction (`0xc7`) until the device's `X`
- * record arrives, and a device applies one only while it knows the session is paused at the pause the correction names
- * (docs/full-root.md). The root checks the package's game invariants over every
+ * record arrives, and a device applies one only while it knows the session is in the phase the correction names
+ * (docs/full-root.md). In provisioning, under either root, the organizer sets values of devices and of cards held to a
+ * host the same way; a host writes a card's to the card at its next visit (docs/sessions.md). The root checks the package's game invariants over every
  * device's actual state at most once a second after a change, warning of one two checks in a row find, and over a
  * correction's result before it is issued (`preview`): warnings, never refusals
  * (docs/full-root.md).
@@ -324,13 +326,23 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
         if (!m_game || !m_game->has_renderer())
             return std::nullopt;
 
+        const auto provisioning = m_device.provisioning();
+
         // The adapter reads shared values, and the environment's LVars as this resident heard them.
         if (!m_local) {
             const typename RootPlay::Live reads(*m_root);
+
+            if (provisioning)
+                return m_game->provisioning(m_root->state(), time(local_ms), guest, reason, &reads);
+
             return m_game->render(m_root->state(), !m_device.active(), time(local_ms), guest, reason, &reads);
         }
 
         const Interactions::Live reads(m_local->interactions(), time(local_ms));
+
+        if (provisioning)
+            return m_game->provisioning(m_local->state(), time(local_ms), guest, reason, &reads);
+
         return m_game->render(m_local->state(), !m_device.active(), time(local_ms), guest, reason, &reads);
     }
 
@@ -406,10 +418,8 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
     std::vector<Invariants::Violation> preview(DeviceId device, std::span<const Correction::Write> writes) {
         const auto* target = m_views ? m_views->device(device) : nullptr;
 
-        if (!target)
-            throw std::invalid_argument("no device of the session has that id");
-
-        if (!m_invariants)
+        // A partial root checks no invariants, and a card in provisioning is no device of the views: `correct` decides.
+        if (!m_invariants || !target)
             return {};
 
         auto actual = target->view->actual();
@@ -426,21 +436,69 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
     }
 
     /**
-     * Root, under a full root: the organizer's pause correction of device `device`, `writes` its absolute values
-     * (`RootPlay::correct`). Returns its number.
-     * @throws std::invalid_argument If this is not a full root, the session is not paused, or `RootPlay::correct` refuses.
+     * Root: the organizer's values for device `device`, or for card `device` of class `card` held to a host, `writes`
+     * absolute (`RootPlay::correct`): under a full root while paused after the first start, under either root in
+     * provisioning; a card's only in provisioning. Returns its number.
+     * @throws std::invalid_argument If this is no root, it is not the time, or `RootPlay::correct` refuses.
      * @throws std::runtime_error If the journal is full.
      */
-    std::uint32_t correct(DeviceId device, std::span<const Correction::Write> writes) {
-        const auto& timeline = m_device.state().timeline;
+    std::uint32_t correct(DeviceId device, std::span<const Correction::Write> writes,
+                          std::optional<std::uint8_t> card = std::nullopt) {
+        const auto& control = m_device.state();
+        const auto provisioning = m_device.provisioning();
 
-        if (!m_root || !m_views)
-            throw std::invalid_argument("only a full root corrects a device");
+        if (!m_root)
+            throw std::invalid_argument("only the root sets values");
 
-        if (m_device.active() || timeline.boundaries() < 2)
-            throw std::invalid_argument("a device is corrected only while the session is paused");
+        if (m_device.active() || (!provisioning && (!m_views || control.timeline.boundaries() < 2)))
+            throw std::invalid_argument(m_views ? "a device is corrected only while the session is paused"
+                                                : "values are set only in provisioning");
 
-        return m_root->correct(device, writes, static_cast<std::uint32_t>(timeline.boundaries()));
+        const bayou::SessionGame* game = nullptr;
+
+        if (card) {
+            if (!provisioning)
+                throw std::invalid_argument("a card's values are set only in provisioning");
+
+            if (*card >= m_guests.size() || !m_guests[*card])
+                throw std::invalid_argument("no card of the session has that id");
+
+            game = m_views ? &m_views->class_game(*card) : nullptr;
+        } else if (m_views) {
+            const auto* target = m_views->device(device);
+
+            if (!target)
+                throw std::invalid_argument("no device of the session has that id");
+
+            if (target->owner == 0)
+                throw std::invalid_argument("a guest is not corrected");
+
+            game = &m_views->class_game(target->class_index);
+        } else {
+            const auto* admission = control.admission(device);
+
+            if (!admission || device == m_resident.mac || m_guests.at(admission->class_index))
+                throw std::invalid_argument("no device of the session has that id");
+        }
+
+        return m_root->correct(device, game, writes, control.timeline.phase());
+    }
+
+    /// Root: a host says that it wrote correction `number` to card `card`.
+    void prepared(DeviceId card, std::uint32_t number) {
+        if (m_root && number != 0)
+            m_root->corrections().delivered(card, number);
+    }
+
+    /// A host: the newest correction it wrote to card `card` in provisioning, or 0.
+    std::uint32_t prepared(DeviceId card) const {
+        const auto found = m_prepared.find(card);
+        return found == m_prepared.end() ? 0 : found->second;
+    }
+
+    /// A host: grows when the card on its reader has new values to write, so that the hardware visits it again.
+    std::uint32_t revisits() const {
+        return m_revisits;
     }
 
     /**
@@ -489,7 +547,24 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
         if (!m_host)
             return {};
 
-        return m_host->visit(card, input, time(local_ms), m_device.active(), *m_local, m_device.state().timeline);
+        if (!m_device.provisioning())
+            return m_host->visit(card, input, time(local_ms), m_device.active(), *m_local, m_device.state().timeline);
+
+        // The organizer's newest values for the card, written once.
+        const bayou::Host::Prepare prepare = [this](DeviceId id, const bayou::SessionGame& game,
+                                                    bayou::SessionGame::State& state) {
+            const auto found = m_cards.find(id);
+
+            if (found == m_cards.end() || found->second.number <= prepared(id) ||
+                found->second.pause != m_device.state().timeline.phase())
+                return false;
+
+            found->second.apply(game, state);
+            m_prepared[id] = found->second.number;
+            return true;
+        };
+
+        return m_host->visit(card, input, time(local_ms), *m_local, m_device.state().timeline, prepare);
     }
 
     /// The hardware reports no guest on the reader: the host's guest is no neighbor; its `onLeave` for one that entered,
@@ -624,6 +699,9 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
     std::vector<PackageIndex::Key> m_keys; ///< The package's setup keys, for `setup_row`.
     std::unique_ptr<bayou::Host> m_host; ///< The guest classes this device hosts, reading `m_setup`'s card rows.
     std::vector<bool> m_guests;          ///< By class index: a guest class, which no resident plays.
+    std::map<DeviceId, Correction> m_cards;        ///< A host in provisioning: the newest values for each card held.
+    std::map<DeviceId, std::uint32_t> m_prepared; ///< A host: by card, the newest correction written to it.
+    std::uint32_t m_revisits = 0;
     RecordUplink m_records;
     std::unique_ptr<shared::Gossip> m_gossip; ///< In a game with shared values.
     bayou::PublicationTraffic m_publications;
@@ -724,18 +802,37 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
             m_local->answer(sender, answer, time(local_ms));
     }
 
-    /// A device under a full root: its correction in this session, applied only while it knows the session is paused at the
-    /// correction's pause.
+    /// A device: its correction in this session, applied only while it knows the session is in the correction's phase; a
+    /// host in provisioning keeps the one for the card on its reader.
     void corrected(std::span<const std::uint8_t> bytes) {
-        const auto frame = m_local && m_full_root ? CorrectionFrame::read(bytes) : std::nullopt;
+        const auto frame = m_local ? CorrectionFrame::read(bytes) : std::nullopt;
 
-        if (!frame || frame->session != m_session)
+        if (!frame || frame->session != m_session || m_device.active())
             return;
 
+        const auto& control = m_device.state();
+        const auto provisioning = m_device.provisioning();
+        const auto phase = control.timeline.phase();
+        const auto* held = m_host ? m_host->neighbor() : nullptr;
+
         for (const auto& correction : frame->corrections) {
-            if (correction.device == m_resident.mac && !m_device.active() &&
-                m_device.state().timeline.boundaries() == correction.pause)
+            if (correction.pause != phase)
+                continue;
+
+            if (correction.device == m_resident.mac) {
                 m_local->correct(correction);
+                continue;
+            }
+
+            if (!provisioning || !held || held->card != correction.device || correction.number <= prepared(held->card))
+                continue;
+
+            const auto known = m_cards.find(held->card);
+
+            if (known == m_cards.end() || known->second.number < correction.number) {
+                m_cards[held->card] = correction;
+                ++m_revisits;
+            }
         }
     }
 
@@ -761,9 +858,10 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
                     return m_device.fits(timeline_event.type, m_root->args(timeline_event));
                 };
                 m_root->on_timeline_event = [this](const TimelineEvent&) { push_timeline(m_now); };
-                m_root->corrections().boundaries = [this] {
-                    return static_cast<std::uint32_t>(m_device.state().timeline.boundaries());
+                m_root->corrections().phase = [this] {
+                    return m_device.state().timeline.phase();
                 };
+                m_root->corrections().confirmed = m_full_root;
 
                 if (m_full_root)
                     open_views(session, index, code, external);
@@ -860,7 +958,7 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
         if (m_full_root)
             add(m_passing, Airtime::Priority::Session);
 
-        if (m_views)
+        if (m_root)
             add(m_root->corrections(), Airtime::Priority::Corrections);
 
         // Only a partial-root session reports what Flood failed to deliver, so the TTL adapts while one is loaded.

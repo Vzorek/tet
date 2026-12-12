@@ -12,8 +12,8 @@
 #include <system_error>
 #include <vector>
 
-/// A root's console commands for the organizer's pause corrections
-/// (docs/full-root.md) and changes of shared values
+/// A root's console commands for provisioning and the organizer's corrections
+/// (docs/sessions.md, docs/full-root.md) and changes of shared values
 /// (docs/full-root.md), shared by the devices. Those also tests use print as `print` does.
 namespace corrections_console {
 
@@ -32,8 +32,9 @@ template <class Preview, class Print = decltype(&printf)> void warn(Preview&& pr
  * `correct <mac> <code>[:<key>] <value> ...`, the rest of `in` after the mac: absolute values; answers its number
  * after the invariants it would break (`warn`).
  */
-template <class Node>
-std::uint64_t correct(Node& node, std::uint64_t device, bricks::tet::Words& in, std::uint64_t now) {
+template <class Node, class Print = decltype(&printf)>
+std::uint64_t correct(Node& node, std::uint64_t device, bricks::tet::Words& in, std::uint64_t now,
+                      Print&& print = printf) {
     std::vector<bricks::tet::partial::Correction::Write> writes;
     std::string field;
     std::uint64_t value = 0;
@@ -46,20 +47,32 @@ std::uint64_t correct(Node& node, std::uint64_t device, bricks::tet::Words& in, 
                           .value = value});
     }
 
-    warn([&] { return node.preview(device, writes, now); });
+    warn([&] { return node.preview(device, writes, now); }, print);
     return node.correct(device, writes, now);
 }
 
+/// `provision on|off`, the rest of `in`: into provisioning from a pause, or out of it back to the pause
+/// (docs/sessions.md).
+template <class Node> void provision(Node& node, bricks::tet::Words& in, std::uint64_t now) {
+    std::string mode;
+    in >> mode;
+
+    if (mode != "on" && mode != "off")
+        throw std::runtime_error("provision takes on or off");
+
+    node.provision(mode == "on", now);
+}
+
 /// `corrections`: one line per correction of the session, `TET CORRECTION <number> <mac> <status>`; answers the count.
-template <class Node> std::uint64_t list(const Node& node) {
+template <class Node, class Print = decltype(&printf)> std::uint64_t list(const Node& node, Print&& print = printf) {
     const auto* session = node.partial();
     const auto* root = session ? session->root() : nullptr;
-    constexpr const char* statuses[] = {"pending", "delivered", "undelivered"};
+    constexpr const char* statuses[] = {"pending", "delivered", "undelivered", "sent"};
     std::uint64_t count = 0;
 
     for (const auto& entry :
          root ? root->corrections().entries() : std::span<const bricks::tet::partial::Corrections::Entry>{}) {
-        printf("TET CORRECTION %lu %012llx %s\n", static_cast<unsigned long>(entry.correction.number),
+        print("TET CORRECTION %lu %012llx %s\n", static_cast<unsigned long>(entry.correction.number),
                static_cast<unsigned long long>(entry.correction.device),
                statuses[static_cast<std::size_t>(root->corrections().status(entry))]);
         ++count;

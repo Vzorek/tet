@@ -52,7 +52,7 @@ namespace bricks::tet::partial {
  * carries its records instead, by upload number (`RecordUplink`). Each next one is journaled as a `D` record, then
  * applied to `views`, then acknowledged; boot replays the session from its start, `D` records through `views` in their
  * place among the root's own, and the root writes no `P` (docs/architecture.md). The
- * organizer's pause corrections (`correct`) are journaled as `X` records and sent by `corrections()` until the
+ * organizer's corrections (`correct`) are journaled as `X` records and sent by `corrections()` until the
  * device's own `X` record arrives (docs/full-root.md).
  *
  * In a game with shared values it puts every write in order (`shared::Order`), each journaled as a `W` record before it
@@ -349,40 +349,33 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     }
 
     /**
-     * Under a full root, the organizer's pause correction of device `device`: `writes` set its values, absolute, at the
-     * session's pause that `pause` counts starts and pauses to. A field of the device's class, or its own component of a
-     * local or neighborhood LVar, goes to it, journaled as one `X` record before it is sent. Returns its number. A shared
-     * value is set by `change`.
-     * @throws std::invalid_argument If no device of the session has that id, it is a guest,
-     * a write names no such value of its class, or a value is out of its range.
+     * The organizer's correction of device or card `device`: `writes` set its values, absolute, in the session's phase
+     * `phase` (`Timeline::phase`). A field of its class, or its own component of a local or neighborhood LVar, goes
+     * to it, journaled as one `X` record before it is sent. Returns its number. A shared value is set by `change`.
+     * @param game Its class, to check the writes against; null where the root does not run it (a partial root), and
+     * the device ignores what it does not have.
+     * @throws std::invalid_argument If a write names no such value of its class, or a value is out of its range.
      * @throws std::runtime_error If the journal is full.
      */
-    std::uint32_t correct(DeviceId device, std::span<const Correction::Write> writes, std::uint32_t pause) {
-        const auto* target = views ? views->device(device) : nullptr;
-
-        if (!target)
-            throw std::invalid_argument("no device of the session has that id");
-
-        if (target->owner == 0)
-            throw std::invalid_argument("a guest is not corrected");
-
+    std::uint32_t correct(DeviceId device, const Game* game, std::span<const Correction::Write> writes,
+                          std::uint32_t phase) {
         if (writes.empty() || writes.size() > Correction::max_writes)
             throw std::invalid_argument("a correction sets 1 to 16 values");
 
         if (m_full)
             throw std::runtime_error("the root's journal is full");
 
-        const auto& game = views->class_game(target->class_index);
-        Correction correction{.device = device, .number = m_corrections.next(), .pause = pause};
+        Correction correction{.device = device, .number = m_corrections.next(), .pause = phase};
 
         for (const auto& write : writes) {
-            const auto at = Correction::index(game, write.code, write.key);
+            const auto at = game ? Correction::index(*game, write.code, write.key) : std::nullopt;
             State state{};
 
-            if (!at || !game.assign(state, *at, write.value))
+            if (game && (!at || !game->assign(state, *at, write.value)))
                 throw std::invalid_argument("a value the device's class does not have, or wider than its field");
 
-            if (*at < game.field_count() && (write.value < game.field(*at).min || write.value > game.field(*at).max))
+            if (at && *at < game->field_count() &&
+                (write.value < game->field(*at).min || write.value > game->field(*at).max))
                 throw std::invalid_argument("a value out of its range");
 
             correction.writes.push_back(write);
@@ -400,7 +393,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         return number;
     }
 
-    /// Under a full root, the session's pause corrections: their status, and the source that sends the pending ones.
+    /// The session's corrections: their status, and the source that sends the pending ones.
     Corrections& corrections() {
         return m_corrections;
     }
@@ -763,7 +756,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     static constexpr std::uint32_t ahead_ms = 60'000; ///< How long a write of a later clock waits.
     std::optional<std::uint32_t> m_ahead;   ///< When one was last heard first.
     std::uint32_t m_session_time = 0;            ///< The latest the session clock is known to have been.
-    Corrections m_corrections;            ///< Under a full root, the organizer's pause corrections.
+    Corrections m_corrections;            ///< The organizer's corrections.
     RootRecord m_record{};                ///< The record being applied; its lists keep their capacity between requests.
     RequestFrame m_frame{};               ///< The frame being applied; its lists keep their capacity between frames.
     std::vector<LvarRead> m_replay_reads; ///< Reads a replayed rule makes.
@@ -1009,7 +1002,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
                     return true;
                 }
 
-                if (views && Correction::is(bytes)) {
+                if (Correction::is(bytes)) {
                     auto correction = Correction::decode(bytes);
 
                     if (!correction)

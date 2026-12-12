@@ -29,16 +29,16 @@ card-trucks-always/class-1.js 4be24313f258b3d5db35f33872276ed53d730df6be9118a00a
 card-trucks-always/class-2.js 866d24a8db14c315fe25885a59bdb23fce9b3256edb9a007849d4d51b4979a3e
 card-trucks-always/class-3.js 4a97ce5ca7c16c30f34739f7b8120684da114c73c3428ebf50d3f9c8b1311c72
 card-trucks-always/adapter-game-laptop.js 30ad60361ce7d3f2349c1d40bb910ce9ad128dd866865f9c98f909ae2166c1d6
-card-trucks-always/adapter-box-reader.js 526fd77014ff0bcc4ba20aa6e36d5ca7ee727224ca1db71cb3dff00c68419698
+card-trucks-always/adapter-box-reader.js 72a0d44ad3fc44b2a3ccf0165f295743f31ec17d47fa49ddcb292b1fb7d5e086
 card-trucks-always/adapter-truck-reader.js c844b45b39e04b1dfe44d00fdeb9692706d90ec48d61fc5c17590783a0799f4c
-card-trucks-always/package.bin 0c29c820a0dc103f0d0018abb2cdeafc8f7a0d707d5408fbe225f2424e6df98c
+card-trucks-always/package.bin 48190c22d47e2b400011a75f76a6825c12f064dd8e64f4dc82fdad60b3e58366
 card-trucks-partial message GAME1022 ts/games/card-trucks-partial/game.ts:29:25 Guest class "truck" is hosted by "box".
 card-trucks-partial/class-1.js c98d1a82c0e0838daabc61778e7f38c6c70ce55625e7c4602ae6550490627e75
 card-trucks-partial/class-2.js 5f2ca64c2819a284a43192585589ced4819cb7977c74c2dcbd90a983fef57de4
 card-trucks-partial/class-3.js 76d346c2bc2c7bd4ae293411ba795facf4ce59e3bf35299d415e278744c93ddf
-card-trucks-partial/adapter-box-reader.js 89b6578d7b315eb95b4e5014c5e88e951cabec8a4da25b67bfbcebbac9daf631
+card-trucks-partial/adapter-box-reader.js 99b42a8ed53c09fa910491e281336d7a7faa82f6e74f7c4dad817a9470ad9714
 card-trucks-partial/adapter-truck-reader.js 4808cf7784b4f1936cf88c842bd872f6c3471eecec03117d895134fabbf79c32
-card-trucks-partial/package.bin c16ecf4d32dfa0c8993561036c14d2b296c203a3cca60b2efc990bf91b05f683
+card-trucks-partial/package.bin 198f65162c15fa4b76e3c3710d759216016b84529ad42bcae6cb6c13ca44f482
 card-trucks message GAME1015 ts/games/card-trucks/game.ts:8:22 The timeline holds at least 170 timeline events of the widest type, "shift" (8 bytes each), in 1367 bytes; each organizer pause and resume takes 12 of them.
 card-trucks message GAME1022 ts/games/card-trucks/game.ts:33:25 Guest class "truck" is hosted by "box".
 card-trucks warning GAME1015 ts/games/card-trucks/game.ts:8:22 Timeline event "shift" may be pushed an unbounded number of times in one session (after shift [game.ts:10] emit "shift", a later root input can emit "shift" again); once the timeline is full the root refuses further pushes and the game goes on without them.
@@ -46,9 +46,9 @@ card-trucks/class-1.js 8262716e109c28f3c500f9e9a03084cbd9618b025acb498b54eee092e
 card-trucks/class-2.js a282055f19fa4344ac5fed9e3cb47e6aaa640a608295993a620422b560ffe7fe
 card-trucks/class-3.js 4a97ce5ca7c16c30f34739f7b8120684da114c73c3428ebf50d3f9c8b1311c72
 card-trucks/adapter-game-laptop.js 30ad60361ce7d3f2349c1d40bb910ce9ad128dd866865f9c98f909ae2166c1d6
-card-trucks/adapter-box-reader.js 9b03ae4bc3188a99b3110e4aa3064cbed93317d1868b891c2593f005222188ff
+card-trucks/adapter-box-reader.js cbf05558bf73431213913241d40fb6f8ef2662863af8b9a35f053a74dc6be46e
 card-trucks/adapter-truck-reader.js a87272911a32a98e19b8723cfba0c5c30b545f1767c4262a16e45828fac89ab2
-card-trucks/package.bin 09d4c4e59ebb15713d7f83890036135e8b1b063e7648ff54ae5fd0eb012e70b9
+card-trucks/package.bin b51a22ccaabf75cf382e37215fafb19d1bf1c7efdec03fbb5ea38f7abee8b1fe
 charging/class-1.js ed56c4d6776b2947c9108bfbc019ac5a62fe0967af50169ff7bee6c80bdfc298
 charging/class-2.js 90a0b6d480fa6fb70b88689c897ca09c584889f27ea0cfd66109f967c26f6390
 charging/class-3.js f941446873bb2fd0ef883188ab507a8a0b307e3bd5c199007ae91a2f6f25b516

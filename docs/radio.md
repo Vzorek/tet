@@ -34,7 +34,7 @@ A flooded message travels so many hops as its number, the *TTL*, says: with 1 on
 | `'R'` register | see [sessions](sessions.md#the-register) | flooded by the root, then to neighbors |
 | `0xc3` join | session, id, class, setup row, device type, name | flooded |
 | `0xcb` link | session, id, what: a class, none, blink, or joined with its class and owner number | joined: flooded by the root; the rest to neighbors |
-| `0xcc` card | session, the card's id, class and label | flooded by its host |
+| `0xcc` card | session, the card's id, class and label, the last correction written to it | flooded by its host |
 
 Only the root gives out games and setups, to devices that hear it straight (`replicator.hpp`). Devices pass none on.
 
@@ -53,7 +53,7 @@ Only the root gives out games and setups, to devices that hear it straight (`rep
 | Message | Contains | Sent |
 | --- | --- | --- |
 | `0xbc` published | session, then each owner's global values with its class | to neighbors |
-| `0xc7` correction | session, device, number, values | flooded by the root, while paused |
+| `0xc7` correction | session, device or card, number, phase, values | flooded by the root, while paused |
 | `0xc8` writes | session, then each change of a value of the game or of a device's own values that `all` reads | flooded once, then to neighbors who lack it |
 | `0xc9` answer | session, its number, the values of the game, and which changes of each device are in them, with the device's values that `all` reads | flooded by the root, then to neighbors |
 | `0xca` digest | session, the last answer it has, the last change of each device | to neighbors |

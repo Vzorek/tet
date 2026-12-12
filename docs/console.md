@@ -29,6 +29,7 @@ Prints one line, `TET STATUS <field>=<value> ...`, and no `TET OK`. Numbers are 
 - **`seq`**: the number of the root's last command that it knows, 0 before the first.
 - **`session`**, **`setup`**, **`game`**: the session's number, its setup's number and its game's id, hexadecimal; 0 for nothing.
 - **`running`**: 0 while paused.
+- **`provisioning`**: 1 in [provisioning](sessions.md#provisioning).
 - **`timeline`**: entries/bytes.
 - **`clock`**, **`time`**: 1 if it knows the session's clock; that clock, in ms.
 - **`error`**: the hard error that stopped the game, or `none`.
@@ -92,7 +93,11 @@ Restarts. The only answer is `TET RESTARTING`.
 
 ### `start`, `pause`
 
-*Root.* Starts or continues the session; pauses it.
+*Root.* Starts or continues the session; pauses it. Not in provisioning.
+
+### `provision on|off`
+
+*Root.* From a pause, into [provisioning](sessions.md#provisioning); out of it, back to the pause.
 
 ### `params <index>`
 
@@ -213,13 +218,18 @@ on one line. All but the mac is decimal.
 
 ### `correct <mac> <code>[:<slot>] <value> ...`
 
-*Full root*, paused. Sets up to 16 values of a device. Codes and values are decimal, or a code hexadecimal with `0x`. Result: the correction's number.
+*Root.* Sets up to 16 values of a device. Codes and values are decimal, or a code hexadecimal with `0x`. Result: the correction's number.
+
+- **Under a full root**: while paused, after the first start.
+- **In provisioning**, under either root: also before the first start. `<mac>` may also be a card on a host's reader.
+
+A partial root does not check the codes; the device skips those it does not have.
 
 NOTE: `fields` prints codes in hexadecimal without `0x`. A value that is no number, and all after it, is ignored.
 
 ### `corrections`
 
-*Full root.* Prints `TET CORRECTION <number> <mac> pending|delivered|undelivered` for each, the number decimal. Result: how many.
+*Root.* Prints `TET CORRECTION <number> <mac> pending|delivered|undelivered|sent` for each, the number decimal. Result: how many. `sent`: under a partial root, a device does not say that one arrived.
 
 ## For tests
 

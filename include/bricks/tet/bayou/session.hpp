@@ -107,6 +107,10 @@ class OwnerSession {
     }
     virtual std::optional<std::string> render(bool paused, DeviceTime, const std::optional<Guest>& guest,
                                               RenderReason reason) = 0;
+    /// The device adapter's provisioning screen, or nothing if it has none.
+    virtual std::optional<std::string> provisioning(DeviceTime, const std::optional<Guest>&, RenderReason) {
+        return std::nullopt;
+    }
     virtual WriteResult checkpoint() = 0;
     virtual const SessionReplica& replica() const = 0;
     virtual TimePoint recovered_time() const = 0;
@@ -230,6 +234,11 @@ template <class Journal> class JournalSession : public OwnerSession {
         // Rendering never waits for a rebuild of the view; it shows the last complete one meanwhile.
         // Its LVars, the class's own monotonic fields and the environment's, read as the device heard them.
         return m_game.render(m_replica.last_view(), paused, time, guest, reason, m_heard);
+    }
+
+    std::optional<std::string> provisioning(DeviceTime time, const std::optional<Guest>& guest,
+                                            RenderReason reason) override {
+        return m_game.provisioning(m_replica.last_view(), time, guest, reason, m_heard);
     }
 
     WriteResult checkpoint() override {

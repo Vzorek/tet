@@ -61,7 +61,7 @@ class TimelineEvents {
         std::size_t done = 0;
 
         for (const auto& event : timeline._entries) {
-            if (event.boundary() || ++number <= m_applied)
+            if (!event.game() || ++number <= m_applied)
                 continue;
 
             if (done == per_poll)

@@ -50,9 +50,11 @@ At most once a second the root checks the game's [invariants](rules.md#invariant
 
 ## Corrections
 
-While the game is paused, after its first start, `correct` on the console sets values of a device. The root floods the correction each second until the device's record of it (`X`) comes back. What has not arrived when the game goes on is dropped.
+While the game is paused, after its first start, `correct` on the console sets values of a device. The root floods the correction each second until the device's record of it (`X`) comes back. What has not arrived when the game goes on, or when [provisioning](sessions.md#provisioning) begins or ends, is dropped.
 
 This is the only way to change a device's own state but by the game's rules.
+
+Each correction names its *phase* (`Timeline::phase`): the pause, or provisioning in it. A device applies it only in that phase. In provisioning the same corrections set values under a partial root too, and of cards (`PartialSession::correct`).
 
 ## Publishing
 
@@ -64,7 +66,7 @@ A game with `corrections: "liveCorrections"` works otherwise; it is played by `F
 
 Each device has a history of its events, apart from the others', under its *owner number*: the root has 1. When a device joins, the root admits it and answers with its number, the place of its admission plus 2 (`LinkFrame::What::Joined`); the device plays once it has it, and keeps it across reboots. A device whose class changes is admitted again and gets a new number; the root starts its view over and notes that in its journal (`Restart`), so that after a reboot it replays to the new view only the records of the new class. Published values name each owner's class (`PublicationTraffic`). The root gets all, decides the order in each, and runs each event again. If its condition no longer holds, its `merge` runs in its place, and the device takes back what it had shown.
 
-There are no transactions, invariants, views on the admin page, or corrections.
+There are no transactions, invariants, views on the admin page, or corrections, also not in provisioning.
 
 ## See
 

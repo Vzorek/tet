@@ -204,11 +204,19 @@ class FullSession final : public Session {
     /// The renderer learns whether local input is gated, the device's time and game time, and the guest on its reader.
     std::optional<std::string> render(std::uint64_t local_ms, const std::optional<Guest>& guest,
                                       RenderReason reason) override {
+        const auto provisioning = m_device.provisioning();
+
+        if (m_root && provisioning)
+            return m_game->provisioning(m_root->state(), device_time(local_ms), guest, reason, m_live.get());
+
         if (m_root)
             return m_game->has_renderer()
                        ? std::optional(m_game->render(m_root->state(), !m_device.active(), device_time(local_ms), guest,
                                                       reason, m_live.get()))
                        : std::nullopt;
+
+        if (m_local && provisioning)
+            return m_local->provisioning(device_time(local_ms), guest, reason);
 
         return m_local ? m_local->render(!m_device.active(), device_time(local_ms), guest, reason) : std::nullopt;
     }
