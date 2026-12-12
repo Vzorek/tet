@@ -21,6 +21,7 @@ The build checks a game before it can run. What it says has a number, `GAME1005`
 - **`GAME1022`**: tells which classes are hosts of a card.
 - **`GAME1023`**: two setup values have one name and different ranges. Rename one, or make them alike.
 - **`GAME1024`**: a [setup file](setups.md) does not fit the game: a value it does not have, or out of its range, a class that is not there, a value missing. The message says which.
+- **`GAME1025`**: a [tick](rules.md#classeveryperiod-action) fires more often than once a second. Each firing takes a journal record of its own; the message says how many bytes an hour, and how many hours of them a device's smallest journal (576 KB) holds, against `expectedHours`. A tick that changes a value other devices hear also sends each firing by radio. Make the period longer.
 
 ## Limits
 
@@ -52,7 +53,7 @@ A session:
 
 - 65535 requests, or changes of values of the game and of its own values that `all` reads, from each device
 
-A number is whole, from 0 to 4294967295; a value of the game's, and one that `all` reads, up to 2147483647. A timer or period is at least a second.
+A number is whole, from 0 to 4294967295; a value of the game's, and one that `all` reads, up to 2147483647. A timer and an advertisement period are at least a second; a tick's period at least 100 ms.
 
 A project in Studio has at most 64 files, 64 folders and 2 MB; the simulator, 32 devices.
 

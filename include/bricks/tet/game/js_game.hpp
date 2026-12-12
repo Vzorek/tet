@@ -352,6 +352,9 @@ class JsGame final {
         std::uint32_t max_merge = 0;
     };
 
+    /// The shortest period of a tick (device-class.ts `minTickPeriod`).
+    static constexpr std::uint32_t min_tick_ms = 100;
+
     /// A physical field's declared range: a polled value is clamped to it.
     struct PhysicalRange {
         std::uint32_t min = 0;
@@ -2246,7 +2249,7 @@ class JsGame final {
         module.addExport("tick", ff.newFunction([this](double event, double period, double max_merge) {
             registration(Phase::Logic);
             if (word(event) != m_entry_count || m_entry_count != m_event_count ||
-                m_entry_count == 0 || word(period) < 1000 || word(max_merge) < word(period))
+                m_entry_count == 0 || word(period) < min_tick_ms || word(max_merge) < word(period))
                 throw std::runtime_error("invalid tick descriptor");
 
             auto& operation = m_events[m_entry_count - 1];

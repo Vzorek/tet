@@ -44,6 +44,13 @@ charging/class-3.js f941446873bb2fd0ef883188ab507a8a0b307e3bd5c199007ae91a2f6f25
 charging/adapter-charger-generic.js 6a58a94f1350c6f498d5f6fce103c9e5d24010d321a66744997234c5ca350899
 charging/adapter-player-generic.js a62a2e78f2fd73a119594e9fc9774b429063058b9c5bd661f17a31c49e5d4cb8
 charging/package.bin 10c4b28f2ac8feb38a7d3180d1d277958fc3ddd7a59627e71edf2c14e97e7125
+fast-tick warning GAME1025 ts/games/fast-tick/game.ts:13:13 A tick every 250 ms writes up to one journal record of about 9 B a firing, 127 KB an hour: a 576 KB journal holds about 4.6 h of them, under the session's expected 8 h.
+fast-tick warning GAME1025 ts/games/fast-tick/game.ts:7:12 A tick every 500 ms writes up to one journal record of about 9 B a firing, 63 KB an hour: a 576 KB journal holds about 9.1 h of them.
+fast-tick/class-1.js 3aafde78ec9c9e1fe44e6d6fc741b3f690a377b78a0f0e2c922b45f443f6b6ed
+fast-tick/class-2.js a2a9212bc24eea98d6c3e4d390e8959fd3bc439c10f9b2f1ae55fcc8dd5fe048
+fast-tick/adapter-game-generic.js e73ce1b9e25e9cf2b624638c932a88b3214ef7c1a7bb659e2821e989982d378b
+fast-tick/adapter-pulse-generic.js 6cc5dd2063d2eec2f3ee6f8590899ed3ff29e1ba7ef914eafce2d270536360c4
+fast-tick/package.bin a85bddbc129ba86a4736d5b6987d108c6db0139209c34424237bea8cbd27c9aa
 flag-race message GAME1015 ts/games/flag-race/game.ts:22:22 The timeline holds at least 135 timeline events of the widest type, "bonus" (10 bytes each), in 1359 bytes; each organizer pause and resume takes 12 of them.
 flag-race warning GAME1015 ts/games/flag-race/game.ts:22:22 Timeline event "bonus" may be pushed an unbounded number of times in one session (after award [game.ts:31] emit "bonus", a later root input can emit "bonus" again); once the timeline is full the root refuses further pushes and the game goes on without them.
 flag-race/class-1.js c4916bebaf2a00a3b33e5e19c21da0f7675e989348bd120e05130d52a20c03de

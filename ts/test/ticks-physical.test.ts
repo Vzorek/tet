@@ -14,6 +14,7 @@ import { frameProblems } from "../analysis/partial-frames.js";
 import { probeAdapter } from "../analysis/adapter-bundle.js";
 import { pollIsolation } from "../analysis/adapter-core.js";
 import type { GameModel } from "../analysis/game-model.js";
+import { tickCostWarnings } from "../analysis/tick-cost.js";
 
 // docs/rules.md: ticks, physical state and the poll function.
 
@@ -23,7 +24,7 @@ const packs = join(here, "../../games/partial-packs");
 
 /** A game of a charger and a pack with a trigger and a battery around `body`. */
 function game(body: string, options = ""): string {
-  return `import { definePackage, defineGame, deviceClass, physical, event, absent, all, sequence, seconds, Sum, number } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
+  return `import { definePackage, defineGame, deviceClass, physical, event, absent, all, sequence, seconds, Sum, number, runtime } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
 export const charger = deviceClass({ name: "charger", state: { neighborhood: {
   open: number({ min: 0, max: 1 }, 1),
 } } });
@@ -112,9 +113,32 @@ pack.every(seconds(1), pack.state.local.charge.subtractClamped(5)).precondition(
   assert.match(source, /api\.tick\(\d+, 1000, 10000\);[\s\S]*api\.tick\(\d+, 2000, 4000\);[\s\S]*api\.tick\(\d+, 1000, 10000\);/);
 });
 
+test("a tick's period is a number fixed in the game, at least 100 ms", async () => {
+  const { games, errors } = await read(game(`pack.every(100, pack.state.local.charge.subtractClamped(1));`));
+  assert.deepEqual(errors, []);
+  assert.deepEqual(operation(games!, "every~001").tick, { period: 100, maxMerge: 10_000 });
+  assert.match(await refused(`pack.every(99, pack.state.local.charge.subtractClamped(1));`), /A tick's period must be at least 100 ms/);
+  const param = game(`pack.every(pack.params.rate as unknown as number, pack.state.local.charge.subtractClamped(1));`)
+    .replace("deviceClass({\n  name: \"pack\",", `deviceClass({\n  name: "pack",\n  params: { rate: runtime.number({ min: 100, max: 20_000 }, 1000) },`);
+  assert.match((await read(param)).errors.join("\n"), /A tick's period is a number fixed in the game, not a field or param/);
+});
+
+test("a tick under a second apart warns of its journal records, and of radio when others hear what it changes", async () => {
+  const { games } = await read(game(`pack.every(250, pack.state.local.charge.subtractClamped(1));
+pack.every(seconds(1), pack.state.neighborhood.cell.add(1));`).replace("cell: number", "beam: number({ min: 0, max: 1 }, 0) }, neighborhood: { cell: number"));
+  const warnings = tickCostWarnings(games!, 8);
+  assert.equal(warnings.length, 1);
+  // A record of 9 bytes four times a second: 126.6 KB an hour, 4.55 h of 576 KB.
+  assert.equal(warnings[0].message, "A tick every 250 ms writes up to one journal record of about 9 B a firing, 127 KB an hour: " +
+    "a 576 KB journal holds about 4.6 h of them, under the session's expected 8 h.");
+  const loud = await read(game(`export const game = defineGame({ state: { global: { shots: Sum() } } });
+pack.every(100, game.state.global.shots.add(1));`));
+  assert.match(tickCostWarnings(loud.games!, 1)[0].message, /about 1\.8 h of them\. Each firing also changes a value other devices hear/);
+});
+
 test("the build refuses what a tick or physical state cannot mean", async () => {
-  assert.match(await refused(`pack.every(500, pack.state.local.charge.subtractClamped(1)).precondition(pack.state.local.charge.atLeast(1));`),
-    /A tick's period must be at least 1000 ms/);
+  assert.match(await refused(`pack.every(50, pack.state.local.charge.subtractClamped(1)).precondition(pack.state.local.charge.atLeast(1));`),
+    /A tick's period must be at least 100 ms/);
   assert.match(await refused(`pack.every(seconds(1), pack.state.local.charge.subtractClamped(1), { maxMerge: seconds(20) })
     .precondition(pack.state.local.charge.atLeast(1));`), /maxMerge must be from its period \(1000 ms\) through 10000 ms/);
   assert.match(await refused(`const c = pack.input("c", { n: event.u32(0, 3) });

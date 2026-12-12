@@ -83,6 +83,8 @@ One list of records, only ever added to (`device_journal.hpp`), kept by the comp
 - **`M`**: an admission, one record each, kept for the session: on the root every device it admitted, on another device its own, each with its owner number.
 - **`E`**: an event: when, which, and all it read.
 - **`C`**: many ticks at once.
+
+A tick costs a record each time it fires, unless its firings merge into a `C`: with a partial root, those that change only the device's own state. An `E` of a tick takes some 9 bytes and what it records, so a tick every 100 ms fills about 316 KB an hour, and a 576 KB journal in under 2 hours; once a second, in about 18. The build warns of a tick under a second apart (`GAME1025`, `tick-cost.ts`).
 - **`L`**: a timeline event and what it did.
 - **`R`**: a request, or the end of a transaction, which is numbered 0 and not sent to a partial root. **`H`**: a promise to give something in one.
 - **`V`**: what a card did here.

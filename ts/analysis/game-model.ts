@@ -215,6 +215,8 @@ export type Operation = {
   sourceNode?: ts.Node;
   /** An arm of a branched event's action: its own place, the innermost arm it takes, where build output says it is. */
   armNode?: ts.Node;
+  /** A tick: where its period is written. */
+  periodNode?: ts.Node;
   apply: Action[];
   reconcile: Action[];
   /**
