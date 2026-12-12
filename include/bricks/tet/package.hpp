@@ -785,6 +785,10 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
 
     out.auto_merge_ms = static_cast<std::uint32_t>(in.get(4));
 
+    // As the build allows: whole seconds from 1 s to 24 h. 0 would settle every merge at once, and one near 2^32 wraps.
+    if (out.auto_merge_ms < 1000 || out.auto_merge_ms > 86'400'000 || out.auto_merge_ms % 1000)
+        throw std::runtime_error("invalid package auto merge delay");
+
     out.invariants = in.skip_string(4);
 
     if (in.remaining() != 0)

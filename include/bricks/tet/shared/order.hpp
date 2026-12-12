@@ -48,8 +48,9 @@ class Order {
         m_counted.resize(std::max<std::size_t>(m_counted.size(), *device + 1));
         m_counted[*device] = {write.number, ++m_number};
 
-        // A full table takes no more: the write counts last, and nothing is tested again.
-        if (m_entries.size() + write.parts.size() > m_capacity) {
+        // A full table takes no more: the write counts last, and nothing is tested again. Once full, a smaller write that
+        // would fit goes the same way, or the next replay would recompute the values without what was counted directly.
+        if (m_full || m_entries.size() + write.parts.size() > m_capacity) {
             values();
             m_full = true;
 
@@ -116,7 +117,7 @@ class Order {
     void check(const Event& event, const Part& part) {
         const auto index = m_devices.index(event.device);
 
-        if (!index || m_entries.size() == m_capacity)
+        if (!index || m_full || m_entries.size() == m_capacity)
             return;
 
         // What wrote nothing comes before the device's next write.
@@ -513,8 +514,9 @@ class Order {
             open += at->open;
         }
 
+        // A device's own values stay whatever its merge: its own state is never undone.
         for (auto at = changes; at != end; ++at) {
-            if (at->merge == merged)
+            if (at->merge == merged || (at->operation == Operation::Own && !at->merge))
                 apply(values, own, *at);
         }
     }

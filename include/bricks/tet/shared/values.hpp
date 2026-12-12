@@ -303,8 +303,13 @@ inline constexpr DeviceId organizer = environment_id;
 struct Write {
     static constexpr std::size_t fixed_bytes = device_id_bytes + 2 + 4 + 1;
     static constexpr std::size_t part_bytes = 1 + 1 + 4;
-    /// What one event may change, so that a write's size is known: 4 values of the game, and its device's own values.
-    static constexpr std::size_t max_parts = 8;
+    /// What one event may change of the values of the game: the build's limit for an action, and the runtime's for a callback.
+    static constexpr std::size_t max_game_parts = 4;
+    /// What one event may change of its device's own values that `all` reads: a class's are at most `Devices::max_bytes`
+    /// bytes, at least one each.
+    static constexpr std::size_t max_own_parts = Devices::max_bytes;
+    /// What one write holds, so that its size is known and every write that encodes decodes.
+    static constexpr std::size_t max_parts = max_game_parts + max_own_parts;
 
     DeviceId device = 0;
     std::uint16_t number = 0; ///< From 1, without gaps.
@@ -315,6 +320,9 @@ struct Write {
     bool operator==(const Write&) const = default;
 
     bool encode(bayou::detail::PacketWriter& out) const {
+        if (parts.size() > max_parts)
+            return false;
+
         out.bytes(id_bytes(device));
         out.value(number, 2);
         out.value(when, 4);

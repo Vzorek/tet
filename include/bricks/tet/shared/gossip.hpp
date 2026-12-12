@@ -422,13 +422,18 @@ class Gossip final : public Airtime::Source {
             return std::nullopt;
 
         const auto since = m_answers.empty() ? 0 : m_answers.front();
+        const auto bytes = AnswerFrame::write(output, m_session, AnswerFrame::tag, m_store.answer(since));
+        m_answered_ms = now;
+
+        // An answer that does not fit is not sent, so it is tried again `answer_ms` later, not taken as given.
+        if (!bytes)
+            return std::nullopt;
 
         if (m_answers.size() == answers)
             m_answers.erase(m_answers.begin());
 
         m_answers.push_back(number);
-        m_answered_ms = now;
-        return AnswerFrame::write(output, m_session, AnswerFrame::tag, m_store.answer(since));
+        return bytes;
     }
 };
 

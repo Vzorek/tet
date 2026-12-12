@@ -188,6 +188,15 @@ void malformed_packages() {
     require(rejects([](auto& s) { s.expected_hours = 0; }, "invalid package expected hours"), "a session of no hours");
     require(decode_package_index(from_hex(golden_hex)).expected_hours == 8, "the golden game expects 8 hours");
     require(decode_package_index(from_hex(golden_hex)).auto_merge_ms == 120'000, "auto merges after two minutes");
+    for (const std::uint32_t delay : {0u, 999u, 1500u, 86'401'000u, 0xffff'ffffu})
+        require(rejects([&](auto& s) { s.auto_merge_ms = delay; }, "invalid package auto merge delay"),
+                "an auto merge delay outside whole seconds from 1 s to 24 h");
+    require(decode_package_index(test::encode_package([] {
+                auto spec = golden_spec();
+                spec.auto_merge_ms = 86'400'000;
+                return spec;
+            }())).auto_merge_ms == 86'400'000,
+            "24 h is allowed");
     require(rejects([](auto& s) { s.adapters[0].class_index = 2; }, "package device adapter for unknown class"),
             "a device adapter for a class index past the classes");
     require(rejects([](auto& s) { s.adapters[0].device_type = "button"; },

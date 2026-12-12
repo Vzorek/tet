@@ -852,8 +852,9 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         }
 
         void share(const shared::Part& part) override {
-            // The build counts an action's; a callback's that does more stops the game.
-            if (write.parts.size() == shared::Write::max_parts)
+            // The build counts an action's; a callback's that does more stops the game. The device's own values follow
+            // (`stage`), within the rest of `max_parts`.
+            if (write.parts.size() == shared::Write::max_game_parts)
                 throw std::runtime_error("an event changes too many shared values");
 
             write.parts.push_back(part);

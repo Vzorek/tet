@@ -815,7 +815,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         auto candidate = m_state;
         auto outcome = m_game.execute(candidate, call, context, reads, recorder);
 
-        if (recorder.twice || recorder.shares.size() > shared::Write::max_parts)
+        if (recorder.twice || recorder.shares.size() > shared::Write::max_game_parts)
             outcome = Game::Outcome::Failed;
 
         const auto applied = outcome == Game::Outcome::Applied;

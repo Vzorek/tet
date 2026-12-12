@@ -627,6 +627,40 @@ void shared_engine() {
     require(run(*host, host_state) && host->value(host_state, 0) == 50);
 }
 
+/// The table of values of devices is checked as the logic registers it: a table that the build never makes is refused, since
+/// `shared::Devices` would read it out of bounds.
+void devices_table_checked() {
+    const auto engine = std::make_shared<bayou::JsEngine>(Game::arena_bytes);
+    const auto load = [&](const std::string& fields) {
+        const std::string code = R"(
+            (function(n) {
+                n.configure(true, 1, 2);
+                n.field([0, 0, 100, 0, 0, 0, 1, 0, 0, 1, 1, 0]);
+                )" + fields + R"(
+                n.event(1, true, 0, 255, 0, 255, 0);
+                n.install(function() { return true; });
+            })(__mjaculusModules["tet-bayou"]);
+        )";
+        const std::string adapter = R"(
+            (function(n) { n.adapter(function() { return []; }); })(__mjaculusModules["tet-bayou"]);
+        )";
+        return std::make_unique<Game>([=] { return code; }, [=] { return adapter; }, engine);
+    };
+
+    require(!throws([&] { load("n.field([1, 0, 0, 1], 4); n.field([1, 1, 0, 255], 4); n.field([0, 1, 0, 1, 0, 1, 1], 5);"); }));
+    // A class's fields apart from each other.
+    require(throws([&] { load("n.field([1, 0, 0, 1], 4); n.field([2, 0, 0, 1], 4); n.field([1, 1, 0, 1], 4);"); }));
+    // Bounds upside down, or past an i32.
+    require(throws([&] { load("n.field([1, 0, 5, 1], 4);"); }));
+    require(throws([&] { load("n.field([1, 0, 0, 4294967295], 4);"); }));
+    // More than four bytes of a class.
+    require(throws([&] { load("n.field([1, 0, 0, 100000], 4); n.field([1, 1, 0, 1], 4);"); }));
+    // A count of a class with no fields, of another class's field, or tested by a field past the table.
+    require(throws([&] { load("n.field([0, 3, 0, 0], 5);"); }));
+    require(throws([&] { load("n.field([1, 0, 0, 1], 4); n.field([2, 0, 0, 1], 4); n.field([1, 1, 1, 0], 5);"); }));
+    require(throws([&] { load("n.field([1, 0, 0, 1], 4); n.field([0, 1, 0, 1, 7, 0, 1], 5);"); }));
+}
+
 /**
  * Every write to a number clamps to its field's bounds, local and global alike, to a nonzero minimum too:
  * a local u8 of 10 to 200
@@ -1773,6 +1807,7 @@ int main(int argc, char** argv) {
     branched_rules();
     arms_past_a_container();
     shared_engine();
+    devices_table_checked();
     containers();
     adapter_game();
     global_device();

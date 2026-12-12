@@ -140,6 +140,21 @@ void write_bytes() {
 
     bayou::detail::PacketWriter small(std::span{buffer}.first(20));
     require(!made.encode(small), "a write that does not fit is not written");
+
+    // What encodes decodes: a write of more parts than one may hold is refused when written, not when read.
+    std::array<std::uint8_t, 256> room{};
+    Write most{.device = west, .number = 1, .when = 1, .event = 1, .parts = {}};
+
+    for (std::size_t i = 0; i < Write::max_parts; ++i)
+        most.parts.push_back({Operation::Add, static_cast<std::uint8_t>(i), 1});
+
+    bayou::detail::PacketWriter whole(room);
+    require(most.encode(whole) && Write::decode(*whole.written()) == most, "the most parts a write holds");
+    most.parts.push_back({Operation::Add, 0, 1});
+    bayou::detail::PacketWriter over(room);
+    require(!most.encode(over), "one more is not written");
+    require(Write::max_game_parts + shared::Devices::max_bytes <= Write::max_parts,
+            "a callback's values of the game and its device's own values fit one write");
 }
 
 void late_write_takes_its_place() {
@@ -1375,6 +1390,43 @@ void a_full_table() {
     order.check({.device = artefact(4), .when = at(5), .code = 1}, {Operation::AtLeast, 0, 9});
     require(order.conflicts() == 1, "and nothing more tested");
 }
+/// Once full, a smaller write that would fit, even a late one, counts last as well: the values counted while full stay.
+void full_stays_full() {
+    const std::array sum{Slot{.kind = Kind::Sum}};
+    Order order(sum, {}, 5);
+
+    for (std::uint16_t n = 1; n <= 4; ++n)
+        require(tell(order, write(west, n, at(n), 1)), "four in the table");
+
+    require(order.count({.device = east, .number = 1, .when = at(6), .parts = {{Operation::Add, 0, 100}, {Operation::Add, 0, 100}}},
+                        at(6)) &&
+                order.full() && value(order) == 204,
+            "two parts do not fit: counted last");
+    require(order.count(write(artefact(0), 1, at(2, 30), 1), at(7)) && order.entries() == 4, "a late one-part write too");
+    require(value(order) == 205, "and nothing counted while full is lost");
+    order.check({.device = artefact(1), .when = at(8), .code = 1}, {Operation::AtLeast, 0, 1000});
+    require(order.entries() == 4 && order.conflicts() == 0, "a test that would fit is not made");
+}
+
+/// A merge that takes an event's place keeps the device's own values that the event wrote.
+void a_merge_keeps_own_values() {
+    const std::array hp{Slot{.kind = Kind::Bounded, .initial = 100, .low = 0, .high = 1000}};
+    Order order(hp, artefacts);
+    require(order.count({.device = artefact(0), .number = 1, .when = at(5), .event = 3,
+                         .parts = {{Operation::Add, 0, -100}, {Operation::Own, 0, 1}}},
+                        at(5)),
+            "a hit that charges the device itself");
+    order.check({.device = artefact(0), .when = at(5), .write = 1, .code = 3, .application = shared::Application::Auto, .merges = true},
+                {Operation::AtLeast, 0, 100});
+    require(order.work_out(0) == 1 && value(order) == 0 && order.conflicts() == 0, "hit and charged");
+    require(order.count({.device = artefact(1), .number = 1, .when = at(4), .event = 3, .parts = {{Operation::Add, 0, -100}}},
+                        at(6)) &&
+                order.conflicts() == 1,
+            "an earlier hit heard late: its precondition fails");
+    order.settle(at(10));
+    require(order.conflicts() == 0 && order.work_out(0) == 1, "merged by itself, the device is still charged");
+}
+
 /// Measured, not tested: a root's table after 8 hours of 100 devices that each change their value every 30 s and test
 /// a count with it, and how long a write 8 hours late takes.
 void eight_hours() {
@@ -1450,5 +1502,7 @@ int main(int argc, char** argv) {
     counts_on_a_device();
     counts_in_any_order();
     a_full_table();
+    full_stays_full();
+    a_merge_keeps_own_values();
     std::cout << "Shared value tests passed\n";
 }

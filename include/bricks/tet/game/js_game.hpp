@@ -1883,19 +1883,40 @@ class JsGame final {
             registration(Phase::Logic);
             auto at = [&](unsigned i) { return word(data.get<double>(i)); };
             if (!kind.isUndefined() && word(kind.to<double>()) == 4) {
-                if (m_devices.fields.size() == 255 || at(0) >= shared::Place::none)
+                if (m_devices.fields.size() == 255 || at(0) >= shared::Place::none || at(1) > 255)
                     throw std::runtime_error("value of devices capacity");
 
-                m_devices.fields.push_back({.cls = static_cast<std::uint8_t>(at(0)),
-                                            .index = static_cast<std::uint8_t>(at(1)),
-                                            .low = static_cast<std::int32_t>(at(2)),
-                                            .high = static_cast<std::int32_t>(at(3))});
+                // As the build makes them: a class's fields together, from 0 to at most 2^31 - 1, in at most
+                // `Devices::max_bytes` bytes of the root's answer. `Devices` reads a malformed table out of bounds.
+                const auto cls = static_cast<std::uint8_t>(at(0));
+                const auto [first, count] = m_devices.of(cls);
+
+                if (count && first + count != m_devices.fields.size())
+                    throw std::runtime_error("values of devices of a class apart");
+
+                if (at(2) > at(3) || at(3) > static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max()))
+                    throw std::runtime_error("value of devices bounds");
+
+                const shared::Field field{.cls = cls,
+                                          .index = static_cast<std::uint8_t>(at(1)),
+                                          .low = static_cast<std::int32_t>(at(2)),
+                                          .high = static_cast<std::int32_t>(at(3))};
+                std::size_t bytes = field.bytes();
+
+                for (std::size_t i = first; i < first + count; ++i)
+                    bytes += m_devices.fields[i].bytes();
+
+                if (bytes > shared::Devices::max_bytes)
+                    throw std::runtime_error("values of devices of a class over their bytes");
+
+                m_devices.fields.push_back(field);
                 return;
             }
 
             if (!kind.isUndefined() && word(kind.to<double>()) == 5) {
                 if (at(0) > static_cast<std::uint32_t>(shared::Count::Of::Min) ||
-                    m_shared.size() + m_devices.counts.size() >= 255)
+                    m_shared.size() + m_devices.counts.size() >= 255 || at(1) >= shared::Place::none || at(2) > 255 ||
+                    at(3) > 255)
                     throw std::runtime_error("count of devices capacity or kind");
 
                 shared::Count count{.of = static_cast<shared::Count::Of>(at(0)),
@@ -1907,6 +1928,15 @@ class JsGame final {
                     count.where.push_back({.field = static_cast<std::uint8_t>(at(4 + 3 * i)),
                                            .low = static_cast<std::int32_t>(at(5 + 3 * i)),
                                            .high = static_cast<std::int32_t>(at(6 + 3 * i))});
+
+                // A count reads fields of its class, registered before it.
+                const auto of_class = [&](std::uint32_t code) {
+                    return code < m_devices.fields.size() && m_devices.fields[code].cls == count.cls;
+                };
+
+                if (!m_devices.of(count.cls).second || (count.of != shared::Count::Of::Count && !of_class(count.field)) ||
+                    !std::ranges::all_of(count.where, [&](const shared::Bound& bound) { return of_class(bound.field); }))
+                    throw std::runtime_error("count of devices reads no field of its class");
 
                 m_devices.counts.push_back(std::move(count));
                 return;

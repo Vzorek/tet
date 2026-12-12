@@ -19,7 +19,7 @@ Many devices change a [value of the game](state.md#values-of-the-game), and all 
 1. A device's event makes a *write*: which value, how it changes, when. The device counts it on top of what it knows and shows it.
 2. The write is flooded. Others count it too.
 3. The root puts it in its place, by when it happened, and works out the values (`shared/order.hpp`). It keeps the whole session, and the values at each minute, so that a write that comes hours late goes in its right place.
-4. The root's *answer* gives the values, and how many writes of each device are in them.
+4. The root's *answer* gives the values, and how many writes of each device are in them. An answer that does not fit its frame is not sent, and the root tries again a second later (`Gossip::own_answer`); one that never fits, at about 100 devices with values of devices, is not sent at all, and nothing warns yet.
 5. Each device takes the answer, and counts on top only the writes it does not contain.
 
 A device that misses answers shows the last one and the writes it has heard of. The next answer or a neighbor sets it right.
@@ -34,13 +34,15 @@ A class that [`all`](state.md#other-devices) reads has its devices write the num
 
 A device works out a count from the root's answer and the writes it holds on top. The root works it out at the moment a test is at.
 
-The table of writes and tests is reserved when the session starts: 390,000 entries (`shared::Order`), 16 bytes each. One write a device every 30 seconds, with one test each, fills half of it in 8 hours at 100 devices. A full table counts what comes, last, and tests nothing any more; the `warning` of `status` on the [console](console.md) says so.
+The build lays these values out, and the runtime checks the table as the game's code registers it (`JsGame`, `field(…, 4)` and `field(…, 5)`): a class's fields together, each from 0 to at most 2^31 − 1, in at most 4 bytes of the answer, and every count reading fields of its own class. A package that breaks this does not load.
+
+The table of writes and tests is reserved when the session starts: 390,000 entries (`shared::Order`), 16 bytes each. One write a device every 30 seconds, with one test each, fills half of it in 8 hours at 100 devices. A full table counts what comes, last, and tests nothing any more: once full, also a smaller write that would still fit counts last, and no test is added, so the values counted while full are never computed again without them. The `warning` of `status` on the [console](console.md) says so.
 
 ## Conflicts
 
 An event may have tests of these values, or of counts of devices, and its `merge`. When a late write changes what they were, the root tests each event again, at its place in the order.
 
-If one no longer holds, that is a [conflict](state.md#conflicts). Depending on the `application`, the root puts the merge in its place, or asks. A merge changes values of the game only; the device's own state stays as it was.
+If one no longer holds, that is a [conflict](state.md#conflicts). Depending on the `application`, the root puts the merge in its place, or asks. A merge changes values of the game only; the device's own state stays as it was, and so do the own values that the event wrote for `all`: the root still counts them (`Order::happen`).
 
 The admin page shows them; so does `conflicts` on the [console](console.md). What the organizer decides is a record too, so a root that loses its power keeps it.
 

@@ -145,8 +145,8 @@ struct LocalRecords {
     static std::span<const std::uint8_t> encode(const shared::Write& write, Bytes& out) {
         bayou::detail::PacketWriter writer{out};
         writer.byte(write_kind);
-        write.encode(writer);
-        return done(writer.ok(), out, writer.size());
+        const auto encoded = write.encode(writer);
+        return done(encoded && writer.ok(), out, writer.size());
     }
 
     /// The bytes of the root's `answer`, into `out`; nothing if they exceed a record.

@@ -174,9 +174,23 @@ void repairs_wait() {
     require(!given(2000) && given(3000), "handed over 2 s after it was made");
 }
 
+/// An answer that does not fit its frame is not taken as sent: the root tries again.
+void an_answer_that_did_not_fit_is_sent_again() {
+    Root root;
+    Gossip gossip(root, 7, 0, [] { return 0; }, [](std::uint64_t at) { return static_cast<std::uint32_t>(at); });
+    require(root.order.count({.device = 1, .number = 1, .when = 1, .event = 0, .parts = {{Operation::Add, 0, 1}}}, 1),
+            "counted");
+    std::array<std::uint8_t, 4> small{};
+    require(!gossip.poll(1000, small), "no room for the answer");
+    std::array<std::uint8_t, 1447> output{};
+    const auto frame = gossip.poll(2000, output);
+    require(frame && !frame->nearby && output[0] == AnswerFrame::tag, "sent once it fits");
+}
+
 } // namespace
 
 int main() {
+    an_answer_that_did_not_fit_is_sent_again();
     repairs_wait();
     no_one_is_the_organizer();
     Area place;

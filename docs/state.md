@@ -121,7 +121,7 @@ The rest of this page, up to the changes by the organizer, is about a full root.
 
 In the action of `on` an event, an input or a timer; in a device also of `every`, `onEnter` and `onLeave`.
 
-`n` is a number, a param, a field of the device's own state, or a value the event recorded, such as its input. One event makes at most 4 changes.
+`n` is a number, a param, a field of the device's own state, or a value the event recorded, such as its input. One event makes at most 4 changes, in a JS callback too: a callback that makes a fifth stops the game on the device (`Write::max_game_parts`). The device's own values that `all` reads go into the same write, at most 4 more (`Write::max_parts`, 8), so a write that is made can always be read.
 
 Not in a reaction to a timeline event or in a guest class. Not in the two halves of a transaction, but beside it: `[transaction(...), game.state.global.hp.add(1)]`.
 
@@ -245,7 +245,7 @@ Who applies the merge.
 
 - **`"manualHighSeverity"`**: the organizer, who is warned. The default.
 - **`"manualLowSeverity"`**: the organizer, who finds it in the list.
-- **`"auto"`**: the root, two minutes after the event, or as long as `autoMergeAfter` in `definePackage` says: `autoMergeAfter: seconds(30)`. The organizer can still decide otherwise.
+- **`"auto"`**: the root, two minutes after the event, or as long as `autoMergeAfter` in `definePackage` says: `autoMergeAfter: seconds(30)`, whole seconds from 1 s to 24 h. The organizer can still decide otherwise. A device refuses a package whose delay is outside that (`decode_package_index`), as 0 would settle every merge at once and one near 2^32 ms wraps the root's clock arithmetic.
 
 ## Changes by the organizer
 
