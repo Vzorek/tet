@@ -14,7 +14,7 @@ number, which every player counts; it works while paused too.
 Device adapters: `generic` for host tests (`pick`, `score`, `claim`; `award-red`, `award-blue` on
 the root), and `semaphore` for the bench console's two buttons: on a player `tap` scores
 and `light` picks up the flag, then claims once carrying it; on the root `tap` awards red
-and `light` blue. Console output is JSON. A player also has a `logic2` adapter: the
+and `light` blue. Console output is JSON. A player also has a `logic` adapter, for both Logic boards: the
 left cross's middle button picks up and claims, the right one's scores; the top strip
 shows the team, the 10×10 a flag while carrying, then the winner's colour.
 

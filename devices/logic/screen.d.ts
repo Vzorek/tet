@@ -1,5 +1,5 @@
 /**
- * The Logic board's two LED strips and its buzzer. Import this helper from a logic2 device adapter. What is drawn, and the
+ * The Logic board's two LED strips and its buzzer. Import this helper from a Logic device adapter. What is drawn, and the
  * sound, stay until changed.
  */
 export interface Colour {

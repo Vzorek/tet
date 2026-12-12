@@ -34,21 +34,26 @@ The box of the routing game: ESP32, a 320×240 touch screen, a card reader, a sp
 - **Name**: tap the bar and type one, up to 12 letters, digits, `-` or `_`. A setup can then give the box values by its name.
 - **Console**: over UART.
 
-### `logic2`
+### `logic-v2.0` and `logic-v2.1`
 
-RoboticsBrno's Logic, versions 2.0 and 2.1: an ESP32-S3, ten buttons in two crosses, two strips of LEDs, and a buzzer. Tet uses the buttons, the strips and the buzzer.
+RoboticsBrno's Logic, versions 2.0 and 2.1: an ESP32-S3, ten buttons in two crosses, two strips of LEDs, and a buzzer. Tet uses the buttons, the strips and the buzzer. The two versions are two device types, each with its firmware folder, `devices/logic-v2.0` and `devices/logic-v2.1`, because their buttons are on other pins. The firmware is one: `devices/logic/firmware`, built with the folder's `main/pins.hpp`, the only file that differs. A game names both at once as the family `logic` ([screens](screens.md#the-logic-boards)).
 
 - **Root**: partial.
 - **Events**: `left_up`, `left_down`, `left_left`, `left_right`, `left_enter`, and the same with `right_`: a press of the button.
 - **Readings**: each button by its name, 1 while it is held.
-- **Screen**: [a colour for each LED](screens.md#the-logic-board), or for a whole strip: the 5 LEDs on top, and the 10×10. LEDs are dimmed to an eighth. A hard error turns the top strip red and sounds one long low tone. When the organizer looks for it, both flash white and it chirps three times.
-- **Sound**: the RG box's five [cues](screens.md#the-logic-board), as short tones, or tones of the adapter's own.
+- **Screen**: [a colour for each LED](screens.md#the-logic-boards), or for a whole strip: the 5 LEDs on top, and the 10×10. LEDs are dimmed to an eighth. A hard error turns the top strip red and sounds one long low tone. When the organizer looks for it, both flash white and it chirps three times.
+- **Sound**: the RG box's five [cues](screens.md#the-logic-boards), as short tones, or tones of the adapter's own.
 - **Console**: at the USB port of the USB-UART bridge.
-- **Pins**: those of version 2.0, in `devices/logic2/main/hardware.hpp`, as in Logic_library's 2.0 platform and the v2.0 board drawn in February 2023 (RB3205-Logic 57f25ba). The two LED strips (GPIO 45, 46), their power (GPIO 0) and the buzzer (GPIO 21) are on the same pins in every later drawing. The buttons are not: the drawings labelled v2.1 move them, and differently in March 2024 (96069f5: the right cross on 8, 48, 47, 4, 10 and the left up on 9) and in September 2024 (e6defc8: left 9, 39, 15, 18, 17 and right 40, 48, 47, 16, 41, for up, down, left, right, enter). Which of these the v2.1 boards have is not known, so on a v2.1 board some or all buttons may do nothing. Not fixed yet.
-- **Buzzer**: on GPIO 21 on both versions, by RoboticsBrno's Logic_library (`include/platform/2_0.hpp`; it has no 2.1 platform and chooses the version at build time, not by detecting it) and their KiCad files in RB3205-Logic. Those files are in `hardware/v2.0`, but the board drawn there since March 2024 has `Logic v2.1` on its silkscreen; earlier commits of the same folder are v2.0. On both, the net PIEZO goes from the ESP32-S3-WROOM's pad 23 (IO21) to the gate of an N-MOSFET (Q6, a 2N7002, LCSC C8545, with 100 kΩ to ground) that switches the piezo from 5 V. Nothing else uses the pin, and the LED power pin, GPIO 0, does not switch the piezo's 5 V.
+
+The pins come from RoboticsBrno's Logic_library and their KiCad files in RB3205-Logic. Both versions are drawn in that repo's `hardware/v2.0` folder: its silkscreen reads `Logic v2.0` up to February 2024 and `Logic v2.1` from 96069f5 (March 2024) on. Logic_library knows only 2.0 and chooses the version when it is built, not by detecting the board.
+
+- **`logic-v2.0`** (`devices/logic-v2.0/main/pins.hpp`): Logic_library's 2.0 platform, the same as the board drawn in February 2023 (57f25ba). Buttons, as up, down, left, right, enter: left 47, 7, 1, 6, 5, right 8, 14, 10, 4, 9. Snake has been played on a board with these pins.
+- **`logic-v2.1`** (`devices/logic-v2.1/main/pins.hpp`): the latest drawing, e6defc8 (September 2024). Buttons: left 9, 39, 15, 18, 17, right 40, 48, 47, 16, 41. The first v2.1 drawing, 96069f5 (March 2024), has other buttons (the right cross on 8, 48, 47, 4, 10, the left up on 9); no source says it was made, and Tet does not support it. Taken, as on v2.0, to have buttons to ground with no resistor of their own. Never run on a board.
+- **Both**: the 10×10 on GPIO 45, the 5 LEDs on GPIO 46, their power on GPIO 0 (high: on), the buzzer on GPIO 21. These are the same in every v2 drawing.
+- **Buzzer**: on both, the net PIEZO goes from the ESP32-S3-WROOM's pad 23 (IO21) to the gate of an N-MOSFET (Q6, a 2N7002, LCSC C8545, with 100 kΩ to ground) that switches the piezo from 5 V. Nothing else uses the pin, and GPIO 0 does not switch the piezo's 5 V.
   - **v2.1**: a Murata PKLCS1212E4001-R1 (BZ1; LCSC C113159 in the board's BOM from June 2023 on): a passive SMD piezo, driven from outside, resonant at 4 kHz. The cues are tuned around 4 kHz for it.
-  - **v2.0**: the board in RoboticsBrno's photos (date code 230227) has a round 12 mm through-hole part with two leads 7.62 mm apart and a `+` mark, the footprint `my_library:PIEZO`. No BOM of that time names it. The changelog of v2.0 calls it a piezo that plays tones, and Logic_library drives it with tones of any frequency, so it is taken to be passive; its type and resonance are not known. The same firmware drives it, and the cues may be quieter on it.
-  - Tet drives both as Logic_library does: LEDC timer 0 and channel 0, 10 bits, half duty for a tone (`devices/logic2/main/buzzer.hpp`). Tones are timed by an esp_timer, so no render waits for a sound. It draws little next to the LEDs. Nothing of it has run on a board.
+  - **v2.0**: the board in RoboticsBrno's photos (date code 230227) has a round 12 mm through-hole part with two leads 7.62 mm apart and a `+` mark, the footprint `my_library:PIEZO`. No BOM of that time names it. The changelog of v2.0 calls it a piezo that plays tones, and Logic_library drives it with tones of any frequency, so it is taken to be passive; its type and resonance are not known. The cues are the same as on v2.1 and may be quieter on it.
+  - Tet drives both as Logic_library does: LEDC timer 0 and channel 0, 10 bits, half duty for a tone (`devices/logic/firmware/buzzer.hpp`). Tones are timed by an esp_timer, so no render waits for a sound. It draws little next to the LEDs. The buzzer has not run on a board.
 
 ## Building
 
@@ -60,7 +65,7 @@ idf.py -C devices/semaphore -B ~/.cache/semaphore build
 idf.py -C devices/semaphore -B ~/.cache/semaphore -p /dev/ttyACM0 flash
 ```
 
-`devices/logic2` is built and flashed the same way.
+`devices/logic-v2.0` and `devices/logic-v2.1` are built and flashed the same way.
 
 Or, without ESP-IDF, from the [flasher](flasher.md) page: it has the firmware of every push, at full radio power.
 

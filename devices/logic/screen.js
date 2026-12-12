@@ -1,4 +1,4 @@
-/** The Logic board's two LED strips and its buzzer, for a logic2 device adapter. See screen.d.ts and docs/screens.md. */
+/** The Logic board's two LED strips and its buzzer, for a device adapter of logic-v2.0 or logic-v2.1. See screen.d.ts and docs/screens.md. */
 const digits = "0123456789abcdef";
 const dark = "000000";
 

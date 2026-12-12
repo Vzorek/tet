@@ -1,0 +1,20 @@
+CONFIG_IDF_TARGET="esp32s3"
+# Every ESP32-S3-WROOM-1 has at least 4 MB; the board's own size is not known.
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="../logic/partitions.csv"
+CONFIG_COMPILER_CXX_EXCEPTIONS=y
+# As the semaphore's: the image fills much of its 2 MB.
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=24576
+# The board's USB-UART bridge is the console.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=4
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=8
+CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=8
+# All the radio power that is legal: a build for games. The bench's builds have ../common/bench.defaults over this (../common/power.cmake).
+CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=20
+# A main task that stops feeding the task watchdog for 30 s restarts the device (../common/recovery.hpp); the journal replays.
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=30

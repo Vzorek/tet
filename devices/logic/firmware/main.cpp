@@ -1,5 +1,5 @@
-// logic2: RoboticsBrno's Logic v2.0 and v2.1 (docs/devices.md). Its buttons, two LED strips and buzzer are the board's
-// `Hardware` (hardware.hpp); root commands, and button presses for the bench, go over the serial console (UART0), one
+// RoboticsBrno's Logic boards, logic-v2.0 and logic-v2.1 (docs/devices.md): one firmware, built from each board's folder
+// with that board's pins.hpp. Its buttons, two LED strips and buzzer are the board's `Hardware` (hardware.hpp); root commands, and button presses for the bench, go over the serial console (UART0), one
 // command per line. Copied from the semaphore's main.cpp; a change to the shared console belongs in both.
 #include "bricks/disnet/esp_now.hpp"
 #include "bricks/disnet/mesh.hpp"
@@ -63,7 +63,7 @@ static_assert(Radio::max_raw_bytes >= bricks::disnet::mesh::datagram_bytes);
 static_assert(bricks::disnet::mesh::payload_bytes == bricks::tet::bayou::max_datagram_bytes);
 using bricks::tet::Device;
 
-constexpr const char* device_type = "logic2";
+constexpr const char* device_type = bricks::tet::logic::Pins::device_type;
 /// At the board's USB-UART bridge.
 constexpr uart_port_t console_uart = UART_NUM_0;
 constexpr std::uint8_t radio_channel = 6;
@@ -277,7 +277,7 @@ void store_is_root(bool is_root) {
     nvs_close(nvs);
 }
 
-using bricks::tet::logic2::LogicHardware;
+using bricks::tet::logic::LogicHardware;
 using Node = bricks::tet::Node<LogicHardware>;
 
 void restart() {

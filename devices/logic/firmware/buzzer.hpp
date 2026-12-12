@@ -11,7 +11,7 @@
 #include <mutex>
 #include <span>
 
-namespace bricks::tet::logic2 {
+namespace bricks::tet::logic {
 
 /**
  * The board's piezo, a passive one that sounds at the frequency it is driven at. Driven as Logic_library's Buzzer.cpp
@@ -99,4 +99,4 @@ class Buzzer {
     }
 };
 
-} // namespace bricks::tet::logic2
+} // namespace bricks::tet::logic

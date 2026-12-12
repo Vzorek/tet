@@ -9,7 +9,7 @@ import { formatDiagnostic } from "../analysis/project.js";
 
 // The example of docs/rules.md (step 9; test/flag_race_schwi_tests.cpp plays it): a partial-root package of
 // execution ABI 2 whose game the root plays, with `generic` device adapters for host tests, `semaphore`
-// device adapters for the bench, and a `logic2` one for the player.
+// device adapters for the bench, and a `logic` one for the player, built for both Logic boards.
 const project = fileURLToPath(new URL("../../games/flag-race/tsconfig.json", import.meta.url));
 
 test("flag-race builds as a partial-root ABI 2 package: a claim request, a root event, and reactions to both timeline events", async () => {
@@ -19,7 +19,7 @@ test("flag-race builds as a partial-root ABI 2 package: a claim request, a root 
     // Compare messages, never the diagnostics themselves.
     assert.deepEqual(result.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)), []);
     assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-game-generic.js", "adapter-game-semaphore.js", "adapter-player-generic.js",
-      "adapter-player-logic2.js", "adapter-player-semaphore.js", "class-1.js",
+      "adapter-player-logic-v2.0.js", "adapter-player-logic-v2.1.js", "adapter-player-semaphore.js", "class-1.js",
       "class-2.js", "package.bin", "setup-1.json"]);
 
     // Header: 'G', name, revision, the pause byte, partial root, ABI 2.
@@ -55,7 +55,9 @@ test("flag-race builds as a partial-root ABI 2 package: a claim request, a root 
     }
 
     // The Logic board's two middle buttons, and a colour for each of its strips.
-    const logic = await readFile(join(dir, "adapter-player-logic2.js"), "utf8");
+    // The family `logic` names one file for both boards: the same adapter for each.
+    const logic = await readFile(join(dir, "adapter-player-logic-v2.0.js"), "utf8");
+    assert.equal(await readFile(join(dir, "adapter-player-logic-v2.1.js"), "utf8"), logic);
     assert.match(logic, /left_enter: function/);
     assert.match(logic, /right_enter: function/);
     assert.match(logic, /y \* 10 \+ x/);

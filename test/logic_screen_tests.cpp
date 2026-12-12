@@ -1,4 +1,4 @@
-#include "../devices/logic2/screen.hpp"
+#include "../devices/logic/screen.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -19,7 +19,7 @@ void require(bool condition, std::source_location where = std::source_location::
 
 } // namespace
 
-using namespace bricks::tet::logic2;
+using namespace bricks::tet::logic;
 
 int main() {
     const auto filled = [](Colour colour) {
@@ -161,5 +161,5 @@ int main() {
         for (std::size_t j = i + 1; j < buttons.size(); ++j)
             require(buttons[i] != buttons[j]);
 
-    std::cout << "logic2 screen tests passed\n";
+    std::cout << "logic screen tests passed\n";
 }

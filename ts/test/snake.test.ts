@@ -38,7 +38,7 @@ test("snake builds as a partial-root package that the Logic board, the root, pla
   try {
     const result = await buildGame(project, dir);
     assert.deepEqual(result.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)), []);
-    assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-game-generic.js", "adapter-game-logic2.js",
+    assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-game-generic.js", "adapter-game-logic-v2.0.js", "adapter-game-logic-v2.1.js",
       "class-1.js", "package.bin", "setup-1.json"]);
     const bytes = Buffer.from(await readFile(join(dir, "package.bin")));
     assert.ok(bytes.length < 64 * 1024, "a package is at most 64 KB");
@@ -117,19 +117,21 @@ test("the simulator plays scenario.json: turns, meals, a crash into itself, a ne
 type Colour = string;
 const dark = "000000", green = "008c00", head = "8cff3c", apple = "ff0000", dead = "ff2800";
 
-/** The built logic2 adapter's source, built once. */
+/** The built Logic adapter's source, built once: the same for both boards. */
 let built: Promise<string> | undefined;
-function logic2() {
+function logic() {
   built ??= scratch().then(async dir => {
     try {
       await buildGame(project, dir);
-      return await readFile(join(dir, "adapter-game-logic2.js"), "utf8");
+      const code = await readFile(join(dir, "adapter-game-logic-v2.0.js"), "utf8");
+      assert.equal(await readFile(join(dir, "adapter-game-logic-v2.1.js"), "utf8"), code);
+      return code;
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
   return built;
 }
 
-/** What the board lights for a state given by hand, as the built logic2 adapter draws it. */
+/** What the board lights for a state given by hand, as the built Logic adapter draws it. */
 async function leds(state: { body?: number[]; rounds: number; playing: number; score: number; food: number }, paused = false) {
   const field = (name: string) => name === "body" ? ring(state.body ?? []) : { get: () => (state as unknown as Record<string, number>)[name] };
   let render: (paused: boolean, now: number, reason: string) => string = () => "";
@@ -138,7 +140,7 @@ async function leds(state: { body?: number[]; rounds: number; playing: number; s
     adapter: () => {},
     renderer: (fn: typeof render, self: object) => { render = fn.bind(self); },
   };
-  new Function("__mjaculusModules", await logic2())({ "tet-bayou": api });
+  new Function("__mjaculusModules", await logic())({ "tet-bayou": api });
   const shown = JSON.parse(render(paused, 0, "changed")) as { status: string; display: string };
   const split = (hex: string) => hex.match(/.{6}/g) as string[];
   return { display: split(shown.display), status: split(shown.status) };

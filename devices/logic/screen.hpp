@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 
-namespace bricks::tet::logic2 {
+namespace bricks::tet::logic {
 
 /// The board's buttons, by the names its device adapters know: the left cross, then the right one.
 inline constexpr std::array<std::string_view, 10> buttons{"left_up",  "left_down",  "left_left",  "left_right",
@@ -413,4 +413,4 @@ inline std::optional<Screen> decode_screen(const std::optional<std::string_view>
     return out;
 }
 
-} // namespace bricks::tet::logic2
+} // namespace bricks::tet::logic

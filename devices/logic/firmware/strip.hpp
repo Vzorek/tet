@@ -10,7 +10,7 @@
 #include <span>
 #include <vector>
 
-namespace bricks::tet::logic2 {
+namespace bricks::tet::logic {
 
 /// A chain of WS2812 LEDs (colours in G, R, B order). Sent by the RMT, as
 /// devices/common/blink_leds.hpp sends the semaphore's.
@@ -65,4 +65,4 @@ class Strip {
     }
 };
 
-} // namespace bricks::tet::logic2
+} // namespace bricks::tet::logic

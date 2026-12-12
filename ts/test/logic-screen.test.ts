@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-// devices/logic2/screen.js, the drawing helper of logic2 device adapters (docs/screens.md): what it draws stays, and
+// devices/logic/screen.js, the drawing helper of Logic device adapters (docs/screens.md): what it draws stays, and
 // show() lists the LEDs in wiring order, the 10×10 row by row from the top left.
-const helper = new URL("../../../devices/logic2/screen.js", import.meta.url).href;
+const helper = new URL("../../../devices/logic/screen.js", import.meta.url).href;
 
-test("logic2's screen helper maps x, y to the 10×10's wiring and keeps what it drew", async () => {
+test("The Logic screen helper maps x, y to the 10×10's wiring and keeps what it drew", async () => {
   const { display, status, show } = await import(helper) as {
     display: { set(x: number, y: number, c: object): void; clear(): void };
     status: { set(i: number, c: object): void; clear(): void };
@@ -34,7 +34,7 @@ test("logic2's screen helper maps x, y to the 10×10's wiring and keeps what it 
   assert.deepEqual(read(), { status: "0".repeat(30), display: "0".repeat(600) });
 });
 
-test("logic2's buzzer adds a cue or tones to show(), which stay until changed", async () => {
+test("The Logic buzzer adds a cue or tones to show(), which stay until changed", async () => {
   const { buzzer, show } = await import(helper) as {
     buzzer: { play(sound: unknown, id: unknown): void; clear(): void };
     show(): string;

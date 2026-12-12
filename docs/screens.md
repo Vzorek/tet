@@ -28,7 +28,7 @@ A tap makes the player's event `jump`. The game then decides whether it may happ
 
 - **`rg_box`**: `primary`, `secondary` and `back`, its buttons on the screen; `tick`, once a second.
 - **`semaphore`**, **`s3-root`**: `tap` and `light`, for now only from the [console](console.md).
-- **`logic2`**: `left_up`, `left_down`, `left_left`, `left_right`, `left_enter`, and the same with `right_`.
+- **`logic-v2.0`**, **`logic-v2.1`**: `left_up`, `left_down`, `left_left`, `left_right`, `left_enter`, and the same with `right_`.
 - **`generic`**: any name. Each becomes a button in the simulator.
 
 ### `game.events.<event>([<value>, ...])`
@@ -81,12 +81,20 @@ render: paused => JSON.stringify({
 
 A text that is too long shows as `Display format error`. So does JSON over 4096 bytes.
 
-### The Logic board
+### The Logic boards
 
-A `logic2` has two LED strips and a buzzer. Draw on the strips and choose the sound with `devices/logic2/screen.js`, and return `show()`:
+A `logic-v2.0` and a `logic-v2.1` have the same buttons, two LED strips and a buzzer, on other pins. They have the same screen, so one file serves both: name it for the family `logic`, which stands for both device types.
 
 ```
-import { buzzer, display, status, show } from "../../../devices/logic2/screen.js";
+adapters: { player: { logic: "./player-logic.ts", generic: "./player-generic.ts" } }
+```
+
+The build makes the adapter once for each type, `adapter-player-logic-v2.0.js` and `adapter-player-logic-v2.1.js`; the package holds both. Naming one type, such as `"logic-v2.0"`, serves that board only; naming it beside `logic` is a duplicate, and refused. A family is a name of the build's (`ts/analysis/device-types.ts`), not a device type: no board says it is a `logic`.
+
+Draw on the strips and choose the sound with `devices/logic/screen.js`, and return `show()`:
+
+```
+import { buzzer, display, status, show } from "../../../devices/logic/screen.js";
 
 const green = { r: 0, g: 255, b: 0 };
 
@@ -113,7 +121,7 @@ The sound is a part of what `render` returns, not a command, because a render ru
 
 `show()` returns `{"status": ..., "display": ..., "sound": ...}`. Each strip is 6 hex digits (`rrggbb`) for each LED in its wiring order: the 10×10 row by row from the top left, LED `y * 10 + x`. Instead of the digits, `#rrggbb` sets a whole strip. A strip left out is dark. `sound` is `{"cue": ..., "id": ...}` or `{"tones": [[hz, ms], ...], "id": ...}`, left out for none. Plain text is dark and silent. Anything else, such as a text of another length, an unknown cue or a tone out of range, is refused whole: both strips dark, no sound.
 
-The board plays each cue as a few short tones from 3 to 4.8 kHz, around the 4 kHz resonance of the v2.1 board's piezo (`cue_tones` in `devices/logic2/screen.hpp`); tones of your own far from it are quieter. How loud they are on a v2.0 board is not known (see [Devices](devices.md#logic2)). A new sound cuts off the one playing. The board has its own two: three short chirps at 4 kHz when the organizer looks for it, and one long 2.8 kHz tone, below every cue, when a hard error stops the game. A cue lasts at most 0.4 s.
+The board plays each cue as a few short tones from 3 to 4.8 kHz, around the 4 kHz resonance of the v2.1 board's piezo (`cue_tones` in `devices/logic/screen.hpp`); tones of your own far from it are quieter. How loud they are on a v2.0 board is not known (see [Devices](devices.md#logic-v20-and-logic-v21)). A new sound cuts off the one playing. The board has its own two: three short chirps at 4 kHz when the organizer looks for it, and one long 2.8 kHz tone, below every cue, when a hard error stops the game. A cue lasts at most 0.4 s.
 
 ## Readings
 
@@ -139,7 +147,7 @@ definePoll<typeof pack>((now, hardware) => ({ trigger: hardware.read("button") >
 
 - **`rg_box`**: `card` is 1 while a card lies on the reader, `audio` while it plays.
 - **`semaphore`**, **`s3-root`**: `button` and `battery`, set from the console.
-- **`logic2`**: each button by its event's name, 1 while it is held.
+- **`logic-v2.0`**, **`logic-v2.1`**: each button by its event's name, 1 while it is held.
 - **`generic`**: any name. Each becomes a button in the simulator, 1 while held.
 
 ## JavaScript in rules
