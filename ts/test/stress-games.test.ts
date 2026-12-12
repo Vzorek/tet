@@ -59,14 +59,17 @@ async function buildScenario(source: string, check: (result: BuildResult) => voi
 function fullClass(fields: number, events: number, targets = 32): string {
   const rows = Array.from({ length: fields }, (_, index) => `stock${index}: number(1)`);
   const counters = Array.from({ length: targets }, (_, index) => `delivery${index}: Sum()`);
+  // Under a partial root, values of the game that only grow, which the class writes, are its monotonic fields: event i
+  // adds to the i-th. Under a full root they are shared values.
   const registrations = Array.from({ length: events }, (_, index) =>
-    `owner.on("spend${index}", debit).precondition(owner.state.local.stock0.atLeast(1));`);
+    `owner.on("spend${index}", [debit${index < targets ? `, game.state.global.delivery${index}.add(1)` : ""}])` +
+    `.precondition(owner.state.local.stock0.atLeast(1));`);
   return `
     const game = defineGame({ state: { global: { ${counters.join(", ")} } } });
     const owner = deviceClass({ name: "owner", state: { local: { ${rows.join(", ")} } } });
     const debit = owner.state.local.stock0.subtract(1);
     ${registrations.join("\n")}
-    export default definePackage({ root: "full", classes: [owner] });
+    export default definePackage({ root: "partial", classes: [owner] });
   `;
 }
 
@@ -98,7 +101,7 @@ test("accepts 24 recorded values, 32 capture names, 64 elements, and 64 updates 
 
 const errors = [
   { title: "33 scalar fields", source: fullClass(33, 1), expected: /At most 32 fields are supported per class/ },
-  { title: "9 monotonic fields", source: fullClass(1, 1, 9), expected: /has 9 monotonic fields; a device accepts at most 8/ },
+  { title: "9 monotonic fields", source: fullClass(1, 9, 9), expected: /has 9 monotonic fields; a device accepts at most 8/ },
   { title: "33 events", source: fullClass(1, 33), expected: /At most 32 events/ },
   {
     title: "33 capture names",
