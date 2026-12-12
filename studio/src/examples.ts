@@ -27,7 +27,7 @@ export const examples: readonly Example[] = [
     id: "ghostbuster",
     name: "GhostBuster",
     icon: "👻",
-    title: "GhostBuster, with ten simulated players",
+    title: "GhostBuster: charge every artefact at once, with ten simulated players",
     project: ghostbusterProject,
   },
   {

@@ -220,8 +220,7 @@ if (TET_BUILD_RUNTIME_TESTS)
         DEPENDS game_build ${game_build_sources}
             ../ts/games/ghostbuster/game.ts ../ts/games/ghostbuster/artefact-generic.ts
             ../ts/games/ghostbuster/charger-generic.ts ../ts/games/ghostbuster/ghost-generic.ts
-            ../ts/games/ghostbuster/game-generic.ts
-            ../ts/games/ghostbuster/pack-generic.ts ../ts/games/ghostbuster/portal-generic.ts
+            ../ts/games/ghostbuster/pack-generic.ts
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/partial-packs/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
@@ -494,7 +493,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_test(NAME charging_schwi_tests COMMAND charging_schwi_tests ${BAYOU_JS_DIR}/charging/package.bin)
     set_tests_properties(charging_schwi_tests PROPERTIES TIMEOUT 300)
 
-    # GhostBuster through Node over the Schwi radio, in the default mode.
+    # GhostBuster through Node over the Schwi radio, under a partial root and a full one.
     add_executable(ghostbuster_schwi_tests ghostbuster_schwi_tests.cpp)
     add_dependencies(ghostbuster_schwi_tests bayou_js_packages)
     target_include_directories(ghostbuster_schwi_tests PRIVATE

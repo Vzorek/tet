@@ -109,22 +109,18 @@ full-ticks/adapter-game-generic.js fc57e607077fda0672966af97eca2417a3bdb2136b6ea
 full-ticks/adapter-charger-generic.js 7fe3891cdc1f4e04397e2c48a3a6228c3c57bdea82bff8b166dd785fc6bf63df
 full-ticks/adapter-pack-generic.js b199b0a7e97d78ce0134b9de9c0eeccc822a52e1bb6d101c31ad0071f819bec4
 full-ticks/package.bin 8a4046bebc538af78be005b4af060f55ba1410c775995061a66bf3db63f2faa2
-ghostbuster warning GAME1019 ts/games/ghostbuster/game.ts:117:32 Class artefact's JS callbacks (4) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
-ghostbuster warning GAME1019 ts/games/ghostbuster/game.ts:157:30 Class portal's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
-ghostbuster warning GAME1019 ts/games/ghostbuster/game.ts:82:28 Class pack's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
-ghostbuster/class-1.js 3530caf21d14be55a9512eca9c9717d891bc6d705a25d508432e95b58716c159
-ghostbuster/class-2.js 1ed60db7a75ca11cc85345b7cfc087211f070cddfe7eed6a81e1bffd9eb72797
-ghostbuster/class-3.js df91df5b4b0d5bcc6e19ae368dcbe847c3fa6223eaf7a95edfe5a5a3fbd819a0
-ghostbuster/class-4.js 38cd7208a9e2bc9277f98278db5d277bf73e31c066bff3903a36b5d5f49cbca9
-ghostbuster/class-5.js a99fa8e50a4f0f2a1fe3841ba11a42ef6e4610e145c301f64a216702dbfc3fbc
-ghostbuster/class-6.js eedc8ff2e31d0d6f71e2389aa5d19fcaf673da388df3fb49a84d33becb9dbef1
-ghostbuster/adapter-artefact-generic.js 2faaa0073edaa7f984d1fabdfd2add685917e80db00a6e7eec8c6e4d33db35b6
-ghostbuster/adapter-charger-generic.js a46fd4b802d7d8db249f1ad9291e97676e65171909999dc186febebd2f732c5a
-ghostbuster/adapter-ghost-generic.js 6246194e1bd2f30590180b3908ff4f0b146a1ad4489d67694a6c112f15cd02df
-ghostbuster/adapter-game-generic.js a9fabfb93e5fdfd09142b6825834340d7f4489d68c73e2d1481e2d8ad2a5ef8c
-ghostbuster/adapter-pack-generic.js 8f836a808e932b63bff2c108031b733b2791767cb391a1ac89c4c92a4d1093bb
-ghostbuster/adapter-portal-generic.js ad812cd8a8ee8fa44cdb801e8b4ebca636355c7fee66c3ffed361c98d805f523
-ghostbuster/package.bin d94291001a658e48dfa126617e5d245f1c794d99005796b297107bb1fcf376d6
+ghostbuster warning GAME1019 ts/games/ghostbuster/game.ts:62:28 Class pack's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
+ghostbuster warning GAME1019 ts/games/ghostbuster/game.ts:96:32 Class artefact's JS callbacks (2) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
+ghostbuster/class-1.js 5b57f314d98a8c414159bb269d89003aa0b4528fcf3b0043b7d7bc4f32d7572e
+ghostbuster/class-2.js cacd20ca39034f6e0a7df7a69cebbd7078ea82f9e0062437b34d766627900587
+ghostbuster/class-3.js c6676996ce6bce7777b8d1ee65c594944753a96e31fb111e030a2d100be412c9
+ghostbuster/class-4.js 66510cad5917f2a472bdff9729e841719655953fddb37816491c0952693cf08b
+ghostbuster/class-5.js d7d8c4e30dd44e2339a32c885ec43a41539548a82ba3c313fe002a5bebdbac59
+ghostbuster/adapter-artefact-generic.js 1dded1169f6ebee281cd59cba0e9459fac0e377aed79cefd6af5e8554e8364ce
+ghostbuster/adapter-charger-generic.js c62fb2e8de36a7acd66cf96b7071dca4cd64f8ebe324352c23f8772465e79b33
+ghostbuster/adapter-ghost-generic.js c97aaa23bf86e49efdf97f70f2c9a2e9f6467334700f8269af49893c30eb8c33
+ghostbuster/adapter-pack-generic.js 895a4248e345473387e019133cb81559d0c9b85d07fd3e00a6dc746f88962d86
+ghostbuster/package.bin c7bba22f2c246e93d35ccada7c42932de66d1819f0989391385b2ed15e7b0f74
 lights-score-live/class-1.js 5585471effad75efc118ce1592181c078cc4c21d095b325fbefa9a70249da357
 lights-score-live/class-2.js 9aa717a28e42817af6473302f415c8cd62856c4ce20926a60388f79594098e16
 lights-score-live/adapter-game-generic.js 28565dad89ab35a388d8b925d8292bed28e15ae654c84fa6c88bf24e81e93acb

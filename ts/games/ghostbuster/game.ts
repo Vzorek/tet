@@ -1,10 +1,9 @@
-import {
-  all, definePackage, deviceClass, guards, physical, run, runtime, seconds, setup, number, Flag, defineGame,
-} from "../authoring.js";
+import { all, definePackage, deviceClass, physical, run, runtime, seconds, setup, number } from "../authoring.js";
 
 /*
- * GhostBuster by its rules, as far as tet can
- * say them.
+ * GhostBuster by its rules (README.md): packs, chargers, ghosts and artefacts. The players win when every artefact is
+ * green at the same time, which an organizer who sees them all judges: the game itself keeps no win, and its root has
+ * nothing to decide. So it needs only a partial root, and plays the same under a full one.
  *
  * Every device there acts twice a second on the signals it hears. Here a signal is an advertised field, and a rule a
  * tick, which is at least a second: so each rule applies two steps at once. A class's ticks that fall due together run
@@ -16,27 +15,8 @@ const steps = 2;
 const most = 60_000;
 const mostRate = 1_000;
 
-// How many there are, which the setup says: a device that no one has heard of must not be missed.
-// Its values are the two things that happen once, for good.
-export const game = defineGame({
-  params: {
-    artefacts: setup.number({ min: 1, max: mostRate }),
-    portals: setup.number({ min: 1, max: mostRate }),
-  },
-  state: { global: { unlocked: Flag(), won: Flag() } },
-});
-const { unlocked, won } = game.state.global;
-
-// A charger; its held button is the admin signal.
-export const charger = deviceClass({
-  name: "charger",
-  physical: { button: physical.Flag() },
-  state: { neighborhood: { admin: number({ min: 0, max: 1 }, 0) } },
-});
-charger.every(seconds(1), charger.state.neighborhood.admin.set(1))
-  .precondition(all(charger.physical.button.atLeast(1), charger.state.neighborhood.admin.atMost(0)));
-charger.every(seconds(1), charger.state.neighborhood.admin.set(0))
-  .precondition(all(charger.physical.button.atMost(0), charger.state.neighborhood.admin.atLeast(1)));
+// A charger: it has no state, and fills a pack at touch (the pack's rule).
+export const charger = deviceClass({ name: "charger" });
 
 // A ghost, angry while a button is held. Nothing affects it: that a beam repels it is the players' rule.
 export const ghost = deviceClass({
@@ -93,7 +73,7 @@ export const artefact = deviceClass({
   name: "artefact",
   params: {
     capacity: runtime.number({ min: 1, max: most }, 10_000),
-    goal: runtime.number({ min: 0, max: 100 }, 90), // percent of the capacity
+    goal: runtime.number({ min: 0, max: 100 }, 90), // percent of the capacity, from which its panel is green
     haunted: runtime.number({ min: 0, max: mostRate }, 100),
   },
   state: {
@@ -105,7 +85,6 @@ export const artefact = deviceClass({
       beams: number({ min: 0, max: mostRate }, 0),
       ghosts: number({ min: 0, max: mostRate }, 0),
     },
-    global: { charged: number({ min: 0, max: 1 }, 0) }, // at its goal
   },
 });
 const a = artefact.state;
@@ -125,61 +104,16 @@ artefact.on("faster", a.local.chargeRate.addClamped(1));
 artefact.on("harder", a.local.drainRate.addClamped(1));
 artefact.on("softer", a.local.drainRate.subtract(1)).precondition(a.local.drainRate.atLeast(1));
 artefact.on("empty", a.local.charge.set(0)).precondition(a.local.charge.atLeast(1));
-// Phase 1: every artefact at its goal at the same time. Each says whether it is; once all of them are, one that hears so
-// unlocks the portals. The root tests the count again.
-artefact.every(seconds(1), a.global.charged.set(1))
-  .precondition(all(a.global.charged.is(0), run(({ local, params }) => local.charge * 100 >= params.goal * params.capacity)));
-artefact.every(seconds(1), a.global.charged.set(0))
-  .precondition(all(a.global.charged.is(1), run(({ local, params }) => local.charge * 100 < params.goal * params.capacity)));
-const charged = artefact.all.where(a.global.charged.atLeast(1)).count();
-artefact.every(seconds(1), guards().when(unlocked.atMost(0), unlocked.raise())).precondition(charged.atLeast(game.params.artefacts));
-
-export const portal = deviceClass({
-  name: "portal",
-  params: {
-    attack: runtime.number({ min: 0, max: mostRate }, 1),
-    boostTimes: runtime.number({ min: 1, max: mostRate }, 10), // how many times as much after an admin signal
-    boostFor: runtime.number({ min: 0, max: mostRate }, 5),    // seconds
-  },
-  state: {
-    local: {
-      energy: number(setup.number({ min: 0, max: most })),
-      boost: number({ min: 0, max: mostRate }, 0), // seconds of it left
-      beams: number({ min: 0, max: mostRate }, 0),
-      hue: number({ min: 0, max: 4 }, 0), // red, orange, yellow, green, blue
-    },
-    global: { closed: number({ min: 0, max: 1 }, 0) },
-  },
-});
-const o = portal.state;
-const open = o.local.energy.atLeast(1);
-portal.every(seconds(1), o.local.beams.set(beaming)).precondition(all(open, o.local.beams.isNot(beaming)));
-portal.every(seconds(1), run(({ local, params }) => {
-  local.energy -= steps * local.beams * params.attack * (local.boost > 0 ? params.boostTimes : 1);
-})).precondition(all(unlocked.atLeast(1), open, o.local.beams.atLeast(1)));
-// Counted down before it is set, so that it lasts its seconds.
-portal.every(seconds(1), o.local.boost.subtract(1)).precondition(o.local.boost.atLeast(1));
-portal.every(seconds(1), o.local.boost.set(portal.params.boostFor))
-  .precondition(all(charger.far.where(charger.state.neighborhood.admin.atLeast(1)), open));
-// Its button cycles the colour while it is open.
-portal.on("next", o.local.hue.add(1)).precondition(all(open, o.local.hue.atMost(3)));
-portal.on("wrap", o.local.hue.set(0)).precondition(all(open, o.local.hue.atLeast(4)));
-// Phase 2: the players win when every portal is closed.
-portal.every(seconds(1), o.global.closed.set(1)).precondition(all(o.global.closed.is(0), o.local.energy.atMost(0)));
-const closed = portal.all.where(o.global.closed.atLeast(1)).count();
-portal.every(seconds(1), guards().when(won.atMost(0), won.raise())).precondition(closed.atLeast(game.params.portals));
 
 export default definePackage({
-  root: "full",
-  classes: [artefact, charger, ghost, pack, portal],
+  root: "partial",
+  classes: [artefact, charger, ghost, pack],
   // A change is advertised at once; a device that goes silent still counts for 3 s.
   neighborhood: { advertiseEvery: seconds(1), leaveAfter: seconds(3) },
   adapters: {
     artefact: { generic: "./artefact-generic.ts" },
     charger: { generic: "./charger-generic.ts" },
     ghost: { generic: "./ghost-generic.ts" },
-    game: { generic: "./game-generic.ts" },
     pack: { generic: "./pack-generic.ts" },
-    portal: { generic: "./portal-generic.ts" },
   },
 });

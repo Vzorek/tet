@@ -1,7 +1,6 @@
 import type { Players, Player } from "./schwi.js";
 
 const artefacts = ["Crown", "Idol", "Mask"];
-const portals = ["North", "South"];
 
 // Each stays as long as it says, then goes on.
 const chargers = {
@@ -10,22 +9,19 @@ const chargers = {
   East: { position: "East", dwellSeconds: { min: 2, max: 4 } },
 };
 const station = (position: string) => ({ position, dwellSeconds: { min: 12, max: 18 } });
-const stations = {
-  Crown: station("Crown"), Idol: station("Idol"), Mask: station("Mask"),
-  North: station("North"), South: station("South"),
-};
+const stations = { Crown: station("Crown"), Idol: station("Idol"), Mask: station("Mask") };
 
 // The charger by each place.
-const beside: Record<string, string> = { Crown: "West", Idol: "Middle", Mask: "East", North: "Middle", South: "East" };
+const beside: Record<string, string> = { Crown: "West", Idol: "Middle", Mask: "East" };
 
 // A player beams wherever there is something to beam at.
 function beam(player: Player, place: string) {
   if (!(place in chargers)) player.hold("button");
 }
 
-// Of these, the first this player did not see finished: an artefact green, or a portal closed.
-function unfinished(player: Player, places: string[], finished: string) {
-  return places.find(place => !player.saw(place)?.startsWith(finished));
+// The first artefact this player did not see green.
+function unfinished(player: Player) {
+  return artefacts.find(place => !player.saw(place)?.startsWith("green"));
 }
 
 // Somebody who keeps an artefact charged, and fetches charge when they need it.
@@ -37,20 +33,17 @@ const keep = (artefact: "Crown" | "Idol" | "Mask") => ({
 });
 
 export default {
-  // Knows the rules. One beam cannot outpace an artefact's fade, so the hunters gather: they all take the first artefact
-  // that is not green, then the next, and when all are, the portals.
+  // Knows the rules: every artefact green at the same time wins. One beam cannot outpace an artefact's fade, so the
+  // hunters gather: they all take the first artefact that is not green, then the next. When they saw all of them green,
+  // they go round them, to keep them so.
   hunter: {
     objectives: { ...chargers, ...stations },
     speed: { min: 1.6, max: 2.2 },
     strategy(player, place) {
       if (player.state.charge < 150) return { [beside[place] ?? "Middle"]: 1 };
 
-      const next = unfinished(player, artefacts, "green") ?? unfinished(player, portals, "closed");
-
-      // Still locked: some artefact must have faded meanwhile. They look around.
-      if (next && player.saw(next)?.startsWith("locked")) return { Crown: 1, Idol: 1, Mask: 1, [next]: 1 };
-
-      return { [next ?? "Crown"]: 1 };
+      const next = unfinished(player);
+      return next ? { [next]: 1 } : { Crown: 1, Idol: 1, Mask: 1 };
     },
     onObjectiveReached: beam,
   },
