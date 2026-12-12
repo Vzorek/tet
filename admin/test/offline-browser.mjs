@@ -41,7 +41,7 @@ const fake = kind => {
       async close() { state.calls.push(['close']); if (this.readable.locked || this.writable.locked) throw new Error('still locked'); },
       setSignals() { state.calls.push(['setSignals']); },
     };
-    Object.assign(from, { getPorts: async () => allowed(), requestPort: ({ filters }) => choose(filters) });
+    Object.assign(from, { getPorts: async () => allowed(), requestPort: options => choose(options?.filters) });
   } else {
     const end = (endpointNumber, direction) => ({ endpointNumber, direction, type: 'bulk', packetSize: 64 });
     it = {
@@ -63,7 +63,7 @@ const fake = kind => {
       opening: 0, turn: Promise.resolve(), rest: new Uint8Array(),
       async transferOut(n, data) { check(); if (n !== 1) throw new Error('not its console'); await window.rootWrite(text(data)); return { status: 'ok' }; },
     };
-    Object.assign(from, { getDevices: async () => allowed(), requestDevice: ({ filters }) => choose(filters) });
+    Object.assign(from, { getDevices: async () => allowed(), requestDevice: options => choose(options?.filters) });
   }
   for (const name of ['serial', 'usb']) Object.defineProperty(navigator, name, { value: name === kind ? from : kind === 'usb' ? Object.assign(new EventTarget(), { getPorts: async () => [], requestPort: async () => { throw new Error('no wired ports'); } }) : undefined });
 };
@@ -107,7 +107,7 @@ try {
     await page.locator('#tool-connect').click();
     await page.locator('#tool-connect.on').waitFor();
     const asked = (await page.evaluate(() => fakeUsb.calls)).filter(([call]) => call === 'ask');
-    assert.ok(asked.every(([, filters, active]) => active && /12346/.test(filters) && /6790/.test(filters)), JSON.stringify(asked));
+    assert.ok(asked.every(([, filters, active]) => active && (filters === undefined || filters === '[]')), JSON.stringify(asked));
 
     // Preparing: the game is installed, and made ready with a click.
     await page.locator('#switch a:not([aria-current])').click();
