@@ -2,9 +2,6 @@
 import createRoot from './root.js';
 import { openSerial, rootOver } from './root-link.js';
 
-/// The boards that are roots: Espressif's own USB, and the bridge that the ESP32-S3's console is behind.
-const espressif = 0x303a, qinheng = 0x1a86, boards = [espressif, qinheng];
-
 /// A root's console over WebUSB: the bulk pipes of its serial interface. Nothing that could reset the board is sent.
 async function openUsb(device) {
   await device.open();
@@ -39,18 +36,18 @@ async function openUsb(device) {
   } catch (error) { await device.close().catch(() => {}); throw error; }
 }
 const { serial, usb } = navigator;
-const overSerial = serial && { from: serial, open: openSerial, all: () => serial.getPorts(), board: port => port.getInfo().usbVendorId,
-  ask: () => serial.requestPort({ filters: boards.map(usbVendorId => ({ usbVendorId })) }) };
-const overUsb = usb && { from: usb, open: openUsb, all: () => usb.getDevices(), board: device => device.vendorId,
-  ask: () => usb.requestDevice({ filters: boards.map(vendorId => ({ vendorId })) }) };
+const overSerial = serial && { from: serial, open: openSerial, all: () => serial.getPorts(),
+  ask: () => serial.requestPort() };
+const overUsb = usb && { from: usb, open: openUsb, all: () => usb.getDevices(),
+  ask: () => usb.requestDevice({ filters: [] }) };
 /// Android's Web Serial is for Bluetooth, and for wired ports on few phones; elsewhere it is there, but finds none. Its browsers can say they are
 /// on a desktop; but there is no WebHID.
 const android = /Android/.test(navigator.userAgent) || (navigator.maxTouchPoints > 0 && !navigator.hid);
 const way = android ? overUsb || overSerial : overSerial || overUsb;
 /// What keeps this page from reaching any root.
 export const lack = !isSecureContext ? 'secure' : !way ? 'usb' : '';
-/// The ports that were allowed and may be roots: opening another could reset what it is, and it would be written to.
-const ports = async () => (await way.all()).filter(port => boards.includes(way.board(port)));
+/// The ports that the organizer allowed, of any vendor: a board's USB bridge is not known in advance (a Logic board's is a CP2102).
+const ports = async () => await way.all();
 
 /// The port to use and the one last opened; whether its root gave no status; since when it is gone; and whether it would not open.
 let port = null, opened = null, failed = false, goneAt = 0, refused = false, root = null;

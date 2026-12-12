@@ -32,12 +32,11 @@ const start = async () => { A = new Port('aaaaaaaaaaaa'); B = new Port('bbbbbbbb
 const guard = 'mac=aaaaaaaaaaaa&session=00000005&running=1';
 const ask = async (page, body, ms = 20000) => (await page.request('', { body, signal: AbortSignal.timeout(ms) })).json();
 
-// Only boards that may be roots are opened.
+// A port of any vendor is used: here a Silicon Labs bridge, as on a Logic board.
 let page = await start();
-const other = new Port('', 0x2341);
-ports = [other, A];
-assert.equal((await ask(page, 'op=status')).observed.mac, A.mac);
-assert.equal(other.opens, 0);
+const logic = new Port('cccccccccccc', 0x10c4);
+ports = [logic];
+assert.equal((await ask(page, 'op=status')).observed.mac, logic.mac);
 
 // An answer that got lost: the same root is asked again, over the same opening, and nothing is sent twice.
 page = await start(); ports = [A, B];
