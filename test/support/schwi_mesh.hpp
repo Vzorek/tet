@@ -3,6 +3,7 @@
 #include "bricks/disnet/mesh.hpp"
 #include "bricks/disnet/radio_link.hpp"
 #include "bricks/tet/device_id.hpp"
+#include "bricks/tet/radio/firmware_mesh.hpp"
 #include "support/schwi_transport.hpp"
 
 #include <algorithm>
@@ -78,12 +79,22 @@ class CountingRadio {
     Air& m_air;
 };
 
+/// How a `MeshNetwork` is polled.
+enum class Cadence {
+    /// A frame heard is read at once, and one sent goes out at once, as Flood passed them on.
+    PerFrame,
+    /// As the firmware's loop: frames heard wait in the radio queue, and sent ones in the mesh, until the next `poll`,
+    /// which the test runs once per loop pass (`firmware_loop_ms`). The mesh and its queue are the firmware's
+    /// (`firmware_mesh`, `firmware_radio_queue`), so the queue overflows and the reads per poll bind as on a board.
+    Firmware,
+};
+
 /**
  * @brief A device's network as its firmware has it: Schwi's radio, a radio link and disnet's mesh.
  *
- * A frame Schwi delivers is read at once (`heard`) and a frame the device sends goes out at once (`send`), as Flood
- * passed them on; `poll`, as the firmware's loop does between ticks, sends what waited for the forwarding budget.
- * What arrives goes to `receive`.
+ * Per frame (`Cadence::PerFrame`), a frame Schwi delivers is read at once (`heard`) and a frame the device sends goes
+ * out at once (`send`); `poll`, as the firmware's loop does between ticks, sends what waited for the forwarding budget.
+ * At the firmware's cadence (`Cadence::Firmware`), only `poll` reads and sends. What arrives goes to `receive`.
  */
 class MeshNetwork {
   public:
@@ -95,10 +106,14 @@ class MeshNetwork {
     Handler receive;
 
     /// Each network made, a device switched on, takes the next boot number, so a restarted device's messages are new.
-    /// What it puts on the air is counted into `air`, if given, so that the count outlives a restart.
-    MeshNetwork(DeviceId mac, std::function<std::uint64_t()> clock, Mesh::Config config = {}, Air* air = nullptr)
-        : m_air_counted(air), m_radio(station(mac), air ? *air : m_air), m_link(m_radio, clock), m_links{&m_link},
-          m_mesh(configured(config, mac, next_boot()), m_links), m_clock(std::move(clock)) {}
+    /// What it puts on the air is counted into `air`, if given, so that the count outlives a restart. At the
+    /// firmware's cadence `config` is the firmware's.
+    MeshNetwork(DeviceId mac, std::function<std::uint64_t()> clock, Mesh::Config config = {}, Air* air = nullptr,
+                Cadence cadence = Cadence::PerFrame)
+        : m_air_counted(air), m_radio(station(mac), air ? *air : m_air),
+          m_link(m_radio, clock, link_config(cadence)), m_links{&m_link},
+          m_mesh(configured(config, mac, next_boot(), cadence), m_links), m_clock(std::move(clock)),
+          m_cadence(cadence) {}
 
     MeshNetwork(const MeshNetwork&) = delete;
     MeshNetwork& operator=(const MeshNetwork&) = delete;
@@ -107,10 +122,12 @@ class MeshNetwork {
         m_radio.bind(ctx);
     }
 
-    /// A frame Schwi delivered from the device `from`: read now.
+    /// A frame Schwi delivered from the device `from`: read now, or at the next poll at the firmware's cadence.
     void heard(DeviceId from, const std::vector<std::byte>& frame, std::optional<std::int8_t> rssi = std::nullopt) {
         m_radio.handle_radio_receive(station(from), frame, rssi);
-        poll();
+
+        if (m_cadence == Cadence::PerFrame)
+            poll();
     }
 
     /// Sends what `node` sends, and hands it what arrives.
@@ -128,7 +145,10 @@ class MeshNetwork {
 
     disnet::mesh::SendResult send(const disnet::mesh::SendOptions& options, std::span<const std::uint8_t> payload) {
         const auto result = m_mesh.send(options, payload);
-        poll();
+
+        if (m_cadence == Cadence::PerFrame)
+            poll();
+
         return result;
     }
 
@@ -180,6 +200,7 @@ class MeshNetwork {
     std::array<disnet::mesh::Link*, 1> m_links;
     Mesh m_mesh;
     std::function<std::uint64_t()> m_clock;
+    Cadence m_cadence;
     std::uint64_t m_now = 0;
     bool m_polling = false;
     bool m_again = false;
@@ -189,9 +210,21 @@ class MeshNetwork {
         return ++boot;
     }
 
-    static Mesh::Config configured(Mesh::Config config, DeviceId mac, std::uint16_t boot) {
+    static Mesh::Config configured(Mesh::Config config, DeviceId mac, std::uint16_t boot, Cadence cadence) {
+        if (cadence == Cadence::Firmware)
+            return firmware_mesh(station(mac), boot);
+
         config.self = station(mac);
         config.boot = boot;
+        return config;
+    }
+
+    static disnet::mesh::RadioLink<CountingRadio>::Config link_config(Cadence cadence) {
+        disnet::mesh::RadioLink<CountingRadio>::Config config;
+
+        if (cadence == Cadence::Firmware)
+            config.queue = firmware_radio_queue;
+
         return config;
     }
 };

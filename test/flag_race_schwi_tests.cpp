@@ -142,8 +142,9 @@ struct Resident {
 
     void boot() {
         node.reset();
-        network =
-            std::make_unique<MeshNetwork>(mac(index), [this] { return local(); }, MeshNetwork::Mesh::Config{}, &air);
+        // On ns-3, as the firmware polls: once per loop pass.
+        network = std::make_unique<MeshNetwork>(mac(index), [this] { return local(); }, MeshNetwork::Mesh::Config{},
+                                                &air, use_ns3 ? Cadence::Firmware : Cadence::PerFrame);
         node = std::make_unique<Node>(
             Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
             "generic", index == root ? "game" : "player", MeshNetwork::payload_bytes, index == root,
@@ -181,7 +182,8 @@ struct Field {
     std::size_t received = 0;            ///< Frames the radio delivered to any device, before random loss.
     /// When in each 20 ms period a device polls. On Schwi's radio all at its end, as frames never collide; on ns-3's at
     /// a random point fixed per device, as residents' loops are not in step and frames sent at one instant collide.
-    /// There a poll first handles the frames received since the last, as the firmware's loop does.
+    /// There a pass runs as the firmware's loop does: the mesh's one poll reads what the radio queue holds and sends
+    /// what waits, then the node polls, and what it sends goes out at the next pass (`Cadence::Firmware`).
     std::vector<std::chrono::microseconds> phase;
     /// A measurement's devices boot at a time of their own in the first second (`measurement_seed`): before it, a
     /// device neither polls nor keeps what it hears, so its token bucket and periods don't start in step with the
@@ -313,8 +315,13 @@ struct Field {
                            for (const auto& [from, frame, rssi] : std::exchange(resident(i).inbox, {}))
                                resident(i).network->heard(from, frame, rssi);
 
-                           node(i).poll(local);
-                           resident(i).network->poll();
+                           if (use_ns3) {
+                               resident(i).network->poll();
+                               node(i).poll(local);
+                           } else {
+                               node(i).poll(local);
+                               resident(i).network->poll();
+                           }
                        }});
 
             sim.run_until(schwi::Simulation::TimePoint{now + 20ms});
@@ -1204,6 +1211,7 @@ void crowd(std::size_t devices, std::uint64_t seed) {
     for (std::size_t i = 0; i < field.count; ++i)
         field.place(i, at(random), at(random));
 
+    const auto created = field.now;
     field.create();
     field.start();
     field.settle([&] {
@@ -1214,6 +1222,7 @@ void crowd(std::size_t devices, std::uint64_t seed) {
 
         return true;
     });
+    const auto joined = field.now - created;
 
     for (std::size_t i = 1; i < field.count; ++i)
         field.press<Pick>(i);
@@ -1298,6 +1307,26 @@ void crowd(std::size_t devices, std::uint64_t seed) {
     const auto [us, frames] = air();
     const auto seconds = static_cast<double>((field.now - from).count()) / 1000.0;
     const auto sent = static_cast<double>(frames - first_frames);
+    // What the meshes lost, over the whole run: frames the radio queue had no room for, duplicate records given up
+    // early, forwarded frames that expired, found no room, or were pushed out of a link's queue.
+    std::uint64_t overflow = 0, seen_evicted = 0, expired = 0, pool_dropped = 0, egress_dropped = 0;
+
+    for (std::size_t i = 0; i < field.count; ++i) {
+        const auto& stats = field.resident(i).network->mesh().stats();
+        overflow += field.resident(i).network->link().overflow();
+        seen_evicted += stats.seen_evicted;
+        expired += stats.expired;
+        pool_dropped += stats.pool_dropped;
+        egress_dropped += stats.egress_dropped;
+    }
+
+    std::printf("crowd mesh: %zu devices, seed %llu: everyone joined and started %.1f s after the session was made | "
+                "radio queue overflow %llu, duplicate records evicted %llu, forwarded expired %llu, no room %llu, "
+                "pushed out %llu\n",
+                devices, static_cast<unsigned long long>(seed), static_cast<double>(joined.count()) / 1000.0,
+                static_cast<unsigned long long>(overflow), static_cast<unsigned long long>(seen_evicted),
+                static_cast<unsigned long long>(expired), static_cast<unsigned long long>(pool_dropped),
+                static_cast<unsigned long long>(egress_dropped));
     std::printf("crowd: %zu devices, %s, seed %llu, %.0f s: %zu scores, %zu claims, %zu awards | air %.1f %% (busiest "
                 "second %.1f %%), %.2f frames/s per device, each frame received by %.1f %% of the other devices | "
                 "LVar value on every device %s, %zu open | award on every device %s\n",

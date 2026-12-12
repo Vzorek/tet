@@ -6,6 +6,7 @@
 #include "bricks/disnet/mesh.hpp"
 #include "bricks/disnet/radio_link.hpp"
 #include "bricks/tet/radio/filtered_radio.hpp"
+#include "bricks/tet/radio/firmware_mesh.hpp"
 #include "bricks/tet/console_library.hpp"
 #include "bricks/tet/console_linking.hpp"
 #include "bricks/tet/console_params.hpp"
@@ -74,10 +75,8 @@ using bricks::tet::Device;
 constexpr const char* device_type = "rg_box";
 constexpr uart_port_t console_uart = UART_NUM_0;
 constexpr std::uint8_t radio_channel = 6;
-/// Frames heard between two passes of the loop, up to 1470 bytes each: enough for a long tick.
-constexpr bricks::disnet::mesh::PacketQueue::Config radio_queue{.bytes = 8192, .packets = 48};
 /// Radio, console and `Node::tick` each pass; the renderer runs only when `Node` says it is due.
-constexpr TickType_t loop_period = pdMS_TO_TICKS(20);
+constexpr TickType_t loop_period = pdMS_TO_TICKS(bricks::tet::firmware_loop_ms);
 
 /// Guards `reach`, which the ESP-NOW callback reads.
 std::mutex reach_mutex;
@@ -610,9 +609,9 @@ class Console {
         std::lock_guard lock(reach_mutex);
         return reach.hears(to_u64(source.data()));
     });
-    bricks::disnet::mesh::RadioLink link(radio, now_ms, {.queue = radio_queue});
+    bricks::disnet::mesh::RadioLink link(radio, now_ms, {.queue = bricks::tet::firmware_radio_queue});
     std::array<bricks::disnet::mesh::Link*, 1> links{&link};
-    Mesh mesh({.self = transport.my_address(), .boot = static_cast<std::uint16_t>(esp_random()), .domain = 0}, links);
+    Mesh mesh(bricks::tet::firmware_mesh(transport.my_address(), static_cast<std::uint16_t>(esp_random())), links);
 
     const bool is_root = load_is_root();
     // On the heap, off the 24 KiB main task; a loaded session (relay ring included) is a further heap allocation.
