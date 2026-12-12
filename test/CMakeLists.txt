@@ -263,7 +263,8 @@ if (TET_BUILD_RUNTIME_TESTS)
         DEPENDS game_build ${game_build_sources}
             ../ts/games/flag-race/game.ts ../ts/games/flag-race/player-generic.ts
             ../ts/games/flag-race/game-generic.ts ../ts/games/flag-race/player-console.ts
-            ../ts/games/flag-race/game-console.ts
+            ../ts/games/flag-race/game-console.ts ../ts/games/flag-race/player-logic2.ts
+            ../devices/logic2/screen.js ../devices/logic2/screen.d.ts
         VERBATIM)
     # A full root whose local effects are final (corrections "pausedCorrectionsOnly"), and the same game pausable.
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/lights-score/package.bin ${BAYOU_JS_DIR}/lights-score-paused/package.bin

@@ -34,6 +34,17 @@ The box of the routing game: ESP32, a 320×240 touch screen, a card reader, a sp
 - **Name**: tap the bar and type one, up to 12 letters, digits, `-` or `_`. A setup can then give the box values by its name.
 - **Console**: over UART.
 
+### `logic2`
+
+RoboticsBrno's Logic, versions 2.0 and 2.1: an ESP32-S3, ten buttons in two crosses, and two strips of LEDs. Tet uses only the buttons and the strips.
+
+- **Root**: partial.
+- **Events**: `left_up`, `left_down`, `left_left`, `left_right`, `left_enter`, and the same with `right_`: a press of the button.
+- **Readings**: each button by its name, 1 while it is held.
+- **Screen**: [a colour for each LED](screens.md#the-logic-board), or for a whole strip: the 5 LEDs on top, and the 10×10. LEDs are dimmed to an eighth. A hard error turns the top strip red. When the organizer looks for it, both flash white.
+- **Console**: at the USB port of the USB-UART bridge.
+- **Pins**: those of version 2.0, in `devices/logic2/main/hardware.hpp`. Version 2.1 is taken to have the same; this is not checked.
+
 ## Building
 
 Needs ESP-IDF 6.1.
@@ -43,6 +54,8 @@ source "$IDF_PATH/export.sh"
 idf.py -C devices/semaphore build
 idf.py -C devices/semaphore -p /dev/ttyACM0 flash
 ```
+
+`devices/logic2` is built and flashed the same way.
 
 NOTE: a firmware built this way has a weak radio, for a table full of devices. For play, add `-DSDKCONFIG_DEFAULTS="sdkconfig.defaults;../common/field.defaults"` to the first build.
 

@@ -9,7 +9,7 @@ import { formatDiagnostic } from "../analysis/project.js";
 
 // The example of docs/rules.md (step 9; test/flag_race_schwi_tests.cpp plays it): a partial-root package of
 // execution ABI 2 whose game the root plays, with `generic` device adapters for host tests and `semaphore`
-// device adapters for the bench.
+// device adapters for the bench, and a `logic2` one for the player.
 const project = fileURLToPath(new URL("../../games/flag-race/tsconfig.json", import.meta.url));
 
 test("flag-race builds as a partial-root ABI 2 package: a claim request, a root event, and reactions to both timeline events", async () => {
@@ -19,7 +19,7 @@ test("flag-race builds as a partial-root ABI 2 package: a claim request, a root 
     // Compare messages, never the diagnostics themselves.
     assert.deepEqual(result.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)), []);
     assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-game-generic.js", "adapter-game-semaphore.js", "adapter-player-generic.js",
-      "adapter-player-semaphore.js", "class-1.js",
+      "adapter-player-logic2.js", "adapter-player-semaphore.js", "class-1.js",
       "class-2.js", "package.bin", "setup-1.json"]);
 
     // Header: 'G', name, revision, not pausable, partial root, ABI 2.

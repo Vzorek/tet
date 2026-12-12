@@ -12,6 +12,8 @@ const deviceTypes: Readonly<Record<string, { hosts?: readonly string[]; guestOf?
   rg_box: { hosts: ["nfc"], events: ["tap", "light", "primary", "secondary", "back", "tick"] },
   semaphore: { events: ["tap", "light"] },
   "s3-root": { events: ["tap", "light"] },
+  logic2: { events: ["left_up", "left_down", "left_left", "left_right", "left_enter",
+    "right_up", "right_down", "right_left", "right_right", "right_enter"] },
   card: { guestOf: ["nfc"] },
 };
 

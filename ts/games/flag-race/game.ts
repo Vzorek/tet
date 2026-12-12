@@ -54,6 +54,6 @@ player.on(bonus, [player.state.local.bonuses.add(1), player.state.local.last.set
 
 export default definePackage({ classes: [player], root: "partial",
   adapters: {
-    player: { generic: "./player-generic.ts", semaphore: "./player-console.ts" },
+    player: { generic: "./player-generic.ts", semaphore: "./player-console.ts", logic2: "./player-logic2.ts" },
     game: { generic: "./game-generic.ts", semaphore: "./game-console.ts" },
   } });

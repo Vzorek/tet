@@ -12,7 +12,7 @@ A device keeps two things: a *library* of games and setups, and a *journal* of t
 - **`tet_archive`**: on an `s3-root`, for games with `corrections: "liveCorrections"`.
 - **`nvs`**: the class it declares, the class the organizer stored on it, its name, and whether it is the root.
 
-A journal has 576 KB on a `semaphore` and an `rg_box`, 7 MB on an `s3-root`; the library 2 × 256 KB or 2 × 1 MB.
+A journal has 576 KB on a `semaphore`, a `logic2` and an `rg_box`, 7 MB on an `s3-root`; the library 2 × 256 KB or 2 × 1 MB.
 
 ## The library
 
