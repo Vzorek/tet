@@ -1263,6 +1263,18 @@ interface Rules<S extends AnyGroups, I extends ParamMap, P extends CodecMap> {
    */
   input<const M extends EventCaptureMap>(name: string, values: M): Captures<M>;
   /**
+   * A periodic event the runtime makes at the exact game times `period`, 2·`period`, … of the session, with no drift
+   * `period` is a build-time constant of at least one second. A firing
+   * whose precondition is false is not journaled and is tried again at the next period. It may bind a neighbor (`charger.near`), the
+   * nearest at each firing. Nothing
+   * fires while the run is paused, when game time stands still; periods that pass while the device is off are not
+   * made up: it fires next at the first period after it boots. A tick that binds a class owns the pair, as `onEnter`
+   * does. An action that branches with `guards` or `match` fires its first arm that holds, each arm an event of its
+   * own; a firing where none holds is not journaled. The game's ticks run on the root, against its state, and bind no
+   * neighbor.
+   */
+  every(period: number, action: Handler<Callback<S, I, RuleReads<P>>>, options?: TickOptions): Rule<S, I, RuleReads<P>>;
+  /**
    * Declare a timer of this class, whose `on` says what happens when its time comes
    * (docs/rules.md): `const ring = player.timer("ring"); player.on(ring, action);`.
    */
@@ -1298,17 +1310,6 @@ export interface DeviceClass<S extends StateGroups, I extends ParamMap = Record<
   readonly far: Reach<DeviceClass<S, I, P>>;
   /** Every device of this class, with a full root: `artefact.all.where(test).count()` (docs/state.md). */
   readonly all: Everyone<DeviceClass<S, I, P>>;
-  /**
-   * A periodic event the runtime makes at the exact game times `period`, 2·`period`, … of the session, with no drift
-   * `period` is a build-time constant of at least one second. A firing
-   * whose precondition is false is not journaled and is tried again at the next period. It may bind a neighbor (`charger.near`), the
-   * nearest at each firing. Nothing
-   * fires while the run is paused, when game time stands still; periods that pass while the device is off are not
-   * made up: it fires next at the first period after it boots. A tick that binds a class owns the pair, as `onEnter`
-   * does. An action that branches with `guards` or `match` fires its first arm that holds, each arm an event of its
-   * own; a firing where none holds is not journaled.
-   */
-  every(period: number, action: Handler<Callback<S, I, RuleReads<P>>>, options?: TickOptions): Rule<S, I, RuleReads<P>>;
   /**
    * `cls.onEnter(other, (self, other) => action)`: an event the runtime makes when a neighbor of class `other` enters
    * this device's neighborhood: is first heard, or heard again after leaving, and is within the binding's range with

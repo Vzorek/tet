@@ -70,7 +70,7 @@ player.on(pay, player.state.local.gold.subtract(pay.amount)).precondition(player
 
 ### `<class>.every(<period>, <action>)`
 
-Again and again, at least a second apart. `seconds(5)` and `minutes(2)` are periods. Nothing happens while the game is paused.
+Again and again, at least a second apart. `seconds(5)` and `minutes(2)` are periods. Nothing happens while the game is paused. The game's `every` runs on the root.
 
 ### `<class>.onEnter(<reach>, <action>)`, `<class>.onLeave(<reach>, <action>)`
 
@@ -212,12 +212,14 @@ NOTE: a trade that is still open with a neighbor cannot be started again. A fift
 
 ### `defineGame({ params, state })`
 
-What the whole game has. `export const game = defineGame({ ... })`, at most one.
+What the whole game has. `export const game = defineGame({ ... })`, at most one. The game is the class the root plays.
 
 - **`params`**: [params](#params) that all classes read.
 - **`state`**: `global`, the [values of the game](state.md#values-of-the-game), and `local`, which only the root sees and changes.
 
-The root runs the rules of the game, with `on` and timers. They have no merge. It is nobody's neighbor, and has no `every`. Its [device adapters](screens.md) are those of `game`: the buttons and the screen of the organizer.
+The root runs the rules of the game, as a device runs those of its class: `on` with inputs and timers, and `every`. They have no merge. The root never moves: it is nobody's neighbor, and the game has no `neighborhood` state, no `onEnter` or `onLeave`, and no transactions. It sends timeline events, and does not react to them. Its [device adapters](screens.md) are those of `game`: the buttons and the screen of the root's device.
+
+A game needs no other class. `definePackage({ classes: [] })` with a game is a game the root plays alone.
 
 ### `game.timelineEvent("name", { ... })`
 

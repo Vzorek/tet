@@ -209,7 +209,6 @@ export function readDeviceClasses(
     if (mergeNode) fullOnly.push({ node: nodeOf(mergeNode), what: "autoMergeAfter", why: "only a full root applies merges" });
   }
   const declarations = exportedClasses();
-  if (!declarations.length) fail(exportNode, "A package requires at least one device class.");
   const constructors = declarations.map(item => item.value).filter(isClass) as object[];
   if (declarations.length !== constructors.length || new Set(constructors).size !== constructors.length) {
     fail(exportNode, "Export distinct static, immutable device class declarations.");
@@ -217,6 +216,8 @@ export function readDeviceClasses(
   // The game itself is a class of every package, which the root plays: its params, its state and its rules.
   const declaredGames = definition.trace.classes.filter(item => callOf(item)!.kind === "defineGame");
   if (declaredGames.length > 1) fail(callOf(declaredGames[1]), "A project declares its game once.");
+  // The game is the class the root plays: a package of the game alone runs on the root alone.
+  if (!declarations.length && !declaredGames.length) fail(exportNode, "A package requires a game or a device class.");
   const gameClass = declaredGames[0] ?? emptyGame((wrapper ?? callOf(constructors[0])!).site);
   const gameCall = callOf(gameClass)!;
   constructors.push(gameClass);
@@ -2933,11 +2934,10 @@ export function readDeviceClasses(
 
     /**
      * A tick's period (at least `minTickPeriod`) and merge bound: `maxMerge` from its period through the longer of the
-     * period and `defaultMaxMerge`, which is the default. A tick is the class's own: no guest or root class has one.
+     * period and `defaultMaxMerge`, which is the default. A guest has none; the game's run on the root.
      */
     function tickTiming(name: string, event: Call, input: { period: Expr; options?: Expr }) {
       if (game.guest) fail(event, "A guest class has no ticks: it runs only during a visit, on its host.");
-      if (definition === gameClass) fail(event, "The game has no ticks.");
       const period = milliseconds(input.period);
       if (period < minTickPeriod) fail(input.period, `A tick's period must be at least ${minTickPeriod} ms.`);
       const longest = Math.max(period, defaultMaxMerge);

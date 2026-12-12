@@ -28,7 +28,7 @@ Each altar counts its own hits. All altars together bring down one boss: its `hp
 
 A name is in one group, and rules use it with that group: `altar.state.local.hits`. Of a neighbor only `neighborhood` can be read, so there the group is left out: `charger.near.state.open`.
 
-A class declares what each of its devices has. `defineGame` declares what there is once: its `global` state is the [values of the game](#values-of-the-game), its `local` state is what only the root knows.
+A class declares what each of its devices has. `defineGame` declares what there is once, the class the root plays: its `global` state is the [values of the game](#values-of-the-game), its `local` state is what only the root knows. It has no `neighborhood` state: the root is nobody's neighbor.
 
 The [kind of root](#settings) is chosen for the whole game.
 

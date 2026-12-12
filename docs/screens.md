@@ -8,7 +8,7 @@ adapters: {
 }
 ```
 
-`generic` is for Studio's simulator. A class plays only on the device types it has a file for (the root needs none); one file may serve several.
+`generic` is for Studio's simulator. A class plays only on the device types it has a file for (the root needs none); one file may serve several. The adapters of `game` are the root device's: its buttons make the game's events, and its screen shows the game's state.
 
 ```
 import { defineAdapter } from "./authoring.js";

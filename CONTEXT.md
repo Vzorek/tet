@@ -157,7 +157,8 @@ Short for _game definition_.
 
 **Device class**:
 A role in a _game_, such as `truck` or `box`, with its own _device state_ and events.
-The game's own rules are a class too, `game`, which the _root_ plays.
+The game's own rules are a class too, `game`, which the _root_ plays: with inputs, timers,
+ticks and a screen, but no neighbors. A game may have no other class.
 _Avoid_: class (alone), role
 
 **Callback**:

@@ -115,6 +115,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         m_record.reads.reserve(LvarTable::max_slots);
         m_floors.fill(0);
         m_scheduled.reset();
+        m_next_ticks.assign(m_game.ticks().size(), 0);
         m_timeline_events = 0;
         m_events = 0;
         m_full = false;
@@ -273,12 +274,16 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         return event_record(m_game.change(param, value, m_values));
     }
 
-    /// The root class's scheduled event due at this game time whose turn it is (`ScheduledEvents`), if any.
+    /**
+     * The root class's ticks whose period came by this game time (`ticks`), then its scheduled event due now whose
+     * turn it is (`ScheduledEvents`), if any.
+     */
     Result due(bayou::DeviceTime time) {
         if (m_full)
             return Result::Full;
 
         m_session_time = std::max(m_session_time, time.session);
+        ticks(time.game);
         const auto due = m_scheduled.next(m_game, m_state, time.game, m_changes);
         if (!due)
             return Result::Ignored;
@@ -292,6 +297,48 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         const auto result = call ? event_record(*call) : Result::Refused;
         m_scheduled.tried(*due, result == Result::Applied, time.game, m_changes);
         return result;
+    }
+
+    /**
+     * The root class's ticks whose period came by `game_time`, as a device makes its own (docs/rules.md): each at its
+     * period's exact game time, once if the root missed several periods, and after a boot or a new session first at the
+     * period after the game time then. A firing that applies is journaled as a root event, one record each; one whose
+     * guard fails is not, and is tried again at the next period.
+     */
+    void ticks(std::uint32_t game_time) {
+        const auto ticks = m_game.ticks();
+        m_next_ticks.resize(ticks.size());
+
+        for (std::size_t i = 0; i < ticks.size() && !m_full; ++i) {
+            const auto period = std::uint64_t{ticks[i].period};
+            const auto at = game_time / period * period;
+
+            // At the first, and when game time went back.
+            if (m_next_ticks[i] == 0 || m_next_ticks[i] > at + period)
+                m_next_ticks[i] = at + period;
+
+            if (m_next_ticks[i] > game_time)
+                continue;
+
+            m_next_ticks[i] = at + period;
+            const auto when = static_cast<std::uint32_t>(at);
+            Live reads(*this);
+            std::optional<Game::Call> call;
+
+            try {
+                call = m_game.tick(ticks[i].code, m_state, when, reads, m_values);
+
+                if (call)
+                    call = first_arm(*call, reads, when);
+            } catch (const HardError&) {
+                throw;
+            } catch (const std::runtime_error&) {
+                continue;
+            }
+
+            if (call)
+                event_record(*call);
+        }
     }
 
     /**
@@ -776,6 +823,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     std::uint32_t m_refused = 0; ///< Timeline events the timeline refused.
     std::uint32_t m_changes = 0; ///< Records since boot that set the state, for `m_scheduled`.
     bayou::ScheduledEvents m_scheduled;
+    std::vector<std::uint64_t> m_next_ticks; ///< By root tick: its next period's game time, 0 until known.
     bool m_full = false;
     bool m_oversized = false;
     std::size_t m_since = 0;    ///< `Q` and `E` records since the newest snapshot.

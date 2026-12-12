@@ -14,7 +14,8 @@ function rootByte(bytes: Buffer): "partial" | "full" {
 }
 
 const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
-async function build(source: string) {
+/** Builds `source` after the class `player`, or alone without `player`. */
+async function build(source: string, player = true) {
   const dir = await mkdtemp(join(tmpdir(), "tet-root-mode-"));
   try {
     await writeFile(join(dir, "package.json"), '{"type":"module"}');
@@ -23,10 +24,10 @@ async function build(source: string) {
       strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true,
     }, include: ["game.ts"] }));
     await writeFile(join(dir, "game.ts"), `
-      import { definePackage, deviceClass, Flag, number } from ${JSON.stringify(authoring)};
-      const player = deviceClass({ name: "player", state: { local: {
+      import { defineGame, definePackage, deviceClass, Flag, number, seconds } from ${JSON.stringify(authoring)};
+      ${player ? `const player = deviceClass({ name: "player", state: { local: {
         health: number(100), flag: Flag(),
-      } } });
+      } } });` : ""}
       ${source}
     `);
     const result = await buildGame(project, join(dir, "out"));
@@ -105,4 +106,20 @@ test("malformed package roots and class lists fail without emitting code", async
     assert.deepEqual(out.result.files, []);
     assert.match(out.diagnostics, /error/);
   }
+});
+
+test("a game alone is a package: the root plays it, its ticks included, under either kind of root", async () => {
+  const game = `const game = defineGame({ state: { local: { ticks: number({ min: 0, max: 1000 }, 0) } } });
+    game.every(seconds(1), game.state.local.ticks.add(1)).precondition(game.state.local.ticks.atMost(999));`;
+  for (const root of ["full", "partial"]) {
+    const out = await build(`${game} export default definePackage({ root: "${root}", classes: [] });`, false);
+    assert.doesNotMatch(out.diagnostics, /error/, out.diagnostics);
+    assert.equal(out.root, root);
+    assert.ok(out.result.files.some(file => file.endsWith("class-1.js")));
+  }
+  // The root never moves: the game has no neighborhood state, and so no device near it.
+  const near = await build(`const game = defineGame({ state: { neighborhood: { x: number(1) } } });
+    export default definePackage({ classes: [player] });`);
+  assert.match(near.diagnostics, /'neighborhood' does not exist in type 'GameStateGroups'/);
+  assert.deepEqual(near.result.files, []);
 });
