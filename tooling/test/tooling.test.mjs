@@ -12,6 +12,8 @@ import { serve } from "../src/server.mjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 const exec = promisify(execFile);
+// The format version a root of this Tet says (docs/storage.md#format-version).
+const format = (await readFile(new URL("../../include/bricks/tet/format.hpp", import.meta.url), "utf8")).match(/format_version = (\d+);/)[1];
 async function fixture(t) {
   const base = await mkdtemp(join(tmpdir(), "tet-tools-"));
   t.after(() => rm(base, { recursive: true, force: true }));
@@ -412,7 +414,7 @@ while True:
         command, pending = pending.split(b'\\n', 1)
         command = command.decode().strip()
         if command == 'status':
-            reply = 'ordinary ESP log\\nTET STATUS root=1 mac=aabbccddeeff session=0 setup=0 game=0 seq=0 running=0 started=0 error=none'
+            reply = 'ordinary ESP log\\nTET STATUS root=1 format=${format} mac=aabbccddeeff session=0 setup=0 game=0 seq=0 running=0 started=0 error=none'
         elif command.startswith('data '):
             data += bytes.fromhex(command[5:])
             reply = 'TET OK data ' + format(len(data),'x')

@@ -26,14 +26,14 @@ journal 832 KB on a `semaphore`, a Logic board and a `robodeck`, 576 KB on an `r
 
 ## The library
 
-Games, setups and the root's notes are *objects* (`objects.hpp`). Its first byte is its kind. A game never changes; its id is the first 8 bytes of its SHA-256, so every device can check what it got. A setup's id is its number (`setup_id`), and notes have the number of their setup (`notes_id`): one stored under a number already used replaces the old one (`stored_id`, `Library::put`). What the current session needs is never thrown away.
+Games, setups and the root's notes are *objects* (`objects.hpp`). Its first byte is its kind, and the next two its [format version](#format-version). A game never changes; its id is the first 8 bytes of its SHA-256, so every device can check what it got. A setup's id is its number (`setup_id`), and notes have the number of their setup (`notes_id`): one stored under a number already used replaces the old one (`stored_id`, `Library::put`). What the current session needs is never thrown away.
 
 Numbers are little endian. `strN` is a length in N bits and then UTF-8 text. `values` is a byte with their count, and for each its key and value, 4 bytes each; a key is made of its name (`setup-keys.ts`).
 
 ### Setup
 
 ```
-'S'  u16 number  str16 name  str16 game  values the game's
+'S'  u16 format version  u16 number  str16 name  str16 game  values the game's
 u8 lists × { u32 key, u8 names × str8 }
 u16 rows × { u8 match (bit 0 MAC, 1 name, 2 UID, 3 colour, 4 marking),
              [6 B MAC or UID] [str8 name] [u8 colour] [u16 marking],
@@ -47,7 +47,7 @@ It names its game, not one version of it. The number is from 1 to 65535.
 Only on the root: what the organizer said of the devices of one setup.
 
 ```
-'D'  u16 setup number
+'D'  u16 format version  u16 setup number
 u16 devices × { 6 B MAC, u8 which follow (bit 0 class, 1 place, 2 nickname),
                 [str8 class] [str8 map, u16 x, u16 y] [str8 nickname] }
 ```
@@ -57,7 +57,7 @@ u16 devices × { 6 B MAC, u8 which follow (bit 0 class, 1 place, 2 nickname),
 A *package*, at most 64 KB. `runtime-package.ts` writes it, and `package.hpp` reads it.
 
 ```
-'G'  str16 name  u32 revision  u8 corrections and pause  u8 full root  u8 2
+'G'  u16 format version  str16 name  u32 revision  u8 corrections and pause  u8 full root
 u32 hash of the setup's values
 u16 values   × { u32 key, str8 name, u8 kind, u32 min, u32 max, u8 labels × { str8, u32 } }
 u8  environment × { u32 code, u8 kind, u32, u32 }
@@ -71,6 +71,27 @@ str32 invariants, as JavaScript
 ```
 
 A device reads only its own class and screen, and those of the cards it hosts, as a board has no room for all of it.
+The JavaScript of each class declares the format version too (`configure`), and a device runs none of another.
+
+## Format version
+
+One number, `format_version` in `include/bricks/tet/format.hpp`, versions every format a device reads but may not have
+written itself with its own firmware: packages and the JavaScript in them, setups and notes, the register a root sends,
+and the session control in the journal (its marker is `TC` and the version). Its low byte also versions the frames by
+which devices fetch objects from one another (`Replicator`). `ts/analysis/format.ts` says the same
+number for the build (`ts/test/format.test.ts` checks it), which writes it into every package.
+
+Whoever changes one of these formats bumps the number in the same change, in both files. Nothing reads another version:
+a device refuses the bytes whole, before reading anything else of them, and keeps what it had.
+
+- **A game** of another version is refused by `put`: `TET ERROR put: this game needs Tet format 5; this device has
+  format 4: reflash this device with a newer Tet`, or for an older game `rebuild it with this Tet`. The admin page reads
+  the root's version from `status` (`format=`) and refuses such a game before it sends it ([admin](admin.md)).
+- **A setup** or **notes** of another version are refused by `put`; one stored by older firmware is not loaded.
+- **A register** of another version is not taken: the device keeps its own session and warns, in `status`
+  (`warning=`) and with `TET WARNING`, that the root's session needs another version and which to reflash.
+- **A journal** of another version stops the boot (`TET FAIL boot: the journal is of another Tet format …: erase it with
+  wipe`).
 
 ## State
 
@@ -105,7 +126,9 @@ A card has two copies of its state, written in turns, each with a number and a c
 
 ## Erasing
 
-`wipe` on the console erases the session and the library; `idf.py erase-flash` also the rest. Formats change between versions of Tet: erase then, as a device may not start with an older one, or stop with `Journal` or `Package`.
+`wipe` on the console erases the session and the library; `idf.py erase-flash` also the rest. After a reflash that
+changes the [format version](#format-version), erase: the device does not boot with a journal of another version, and
+does not load the games and setups of one.
 
 ## See
 

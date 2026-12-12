@@ -2,6 +2,7 @@
 
 #include "bricks/tet/airtime.hpp"
 #include "bricks/tet/device_identifier.hpp"
+#include "bricks/tet/format.hpp"
 #include "bricks/tet/library.hpp"
 #include "bricks/tet/wire.hpp"
 
@@ -179,7 +180,8 @@ class Replicator final : public Airtime::Source {
         std::uint64_t due_ms;
     };
 
-    static constexpr std::uint8_t s_version = 2;
+    /// The low byte of the format version: a device fetches no objects from one of another (docs/storage.md#format-version).
+    static constexpr std::uint8_t s_version = static_cast<std::uint8_t>(format_version);
     static constexpr std::size_t s_chunk_header = 1 + 1 + 8 + 4 + 2;
     static constexpr std::uint64_t s_want_period_ms = 300;
     static constexpr std::uint64_t s_max_want_period_ms = 3000;

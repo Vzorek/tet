@@ -86,10 +86,12 @@ try {
   await (
     await import("node:fs/promises")
   ).writeFile("/tmp/studio-starter.tet", first);
-  // A package is 'G' then its u16 little-endian length-prefixed name; it carries no format version byte.
+  // A package is 'G', the u16 little-endian format version, then its u16 length-prefixed name (docs/storage.md#game).
+  const format = Number((await (await import("node:fs/promises")).readFile(new URL("../../include/bricks/tet/format.hpp", import.meta.url), "utf8")).match(/format_version = (\d+);/)[1]);
   assert.equal(first[0], 71);
-  assert.equal(first.readUInt16LE(1), "discovery-trail".length);
-  assert.equal(first.subarray(3, 3 + "discovery-trail".length).toString(), "discovery-trail");
+  assert.equal(first.readUInt16LE(1), format);
+  assert.equal(first.readUInt16LE(3), "discovery-trail".length);
+  assert.equal(first.subarray(5, 5 + "discovery-trail".length).toString(), "discovery-trail");
   const rootCalls = [];
   const observed = {
     mac: "020000000001",

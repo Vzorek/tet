@@ -24,14 +24,30 @@ A tap makes the player's event `jump`. The game then decides whether it may happ
 
 ## Buttons
 
-`on` has a function for each button, by its name. It returns an event of the game, or nothing. It gets the device's clock in ms, and for a [card](cards.md) its host's id.
+`on` has a function for each button, by its name. It returns an event of the game, or nothing. It gets the device's clock in ms, and then the event's [parameters](#parameters); for a [card](cards.md), its host's id instead.
 
 - **`rg_box`**: `primary`, `secondary` and `back`, its buttons on the screen; `tick`, once a second.
-- **`semaphore`**: for each of its buttons SW1 and SW2, `sw1_` or `sw2_` and `pressed`, `released`, `clicked`, `double_clicked`, `hold_started` or `hold_ended`; `both_clicked`, a click of both at once ([how it tells them](devices.md#the-semaphores-buttons)); and `tap` and `light`, only from the [console](console.md).
+- **`semaphore`**: for each of its buttons SW1 and SW2, `sw1_` or `sw2_` and `pressed`, `released`, `clicked`, `double_clicked`, `hold_started` or `hold_ended`; `chord`, a click of both at once, with the parameter `buttons`, always 3 ([how it tells them](devices.md#the-semaphores-buttons)); and `tap` and `light`, only from the [console](console.md).
 - **`s3-root`**: `tap` and `light`, only from the [console](console.md).
-- **`logic-v2.0`**, **`logic-v2.1`**: `left_up`, `left_down`, `left_left`, `left_right`, `left_enter`, and the same with `right_`.
+- **`logic-v2.0`**, **`logic-v2.1`**: for each button, `left_up` to `left_enter` and `right_up` to `right_enter`, `<button>_pressed`, `_released`, `_clicked`, `_double_clicked`, `_hold_started` and `_hold_ended`; and `left_chord` and `right_chord`, a chord of one cross, with the parameter `buttons` ([devices](devices.md#logic-v20-and-logic-v21)).
 - **`robodeck`**: `boot`, and `up`, `down`, `left`, `right` of a D-pad module.
 - **`generic`**: any name. Each becomes a button in the simulator.
+
+### Parameters
+
+Some events carry numbers, such as which buttons a chord pressed. The handler gets them as an object after the clock, `{}` for an event without any. To keep one, pass it on to an event of the game whose [input](rules.md#classonevent-action) takes it:
+
+```
+const chord = player.input("chord", { buttons: event.u32(0, 31) });   // game.ts
+```
+
+```
+on: { left_chord: (now, { buttons }) => game.events.chord(buttons) },
+```
+
+The game records the input, as any other, and nothing else of the event: a parameter that no handler passes on costs nothing. A value out of the input's range refuses the event.
+
+The build refuses a name the event lacks. With the device type, or a family, after the class, the editor knows each event and its parameters too: `defineAdapter<typeof player, "logic">(...)`. They are declared in `ts/analysis/device-types.ts`, each `u8`, `u16` or `u32`, and `npm run declare:devices` writes them into `DeviceEvents` in `ts/games/authoring.d.ts`.
 
 ### `game.events.<event>([<value>, ...])`
 
@@ -178,7 +194,7 @@ definePoll<typeof pack>((now, hardware) => ({ trigger: hardware.read("button") >
 - **`rg_box`**: `card` is 1 while a card lies on the reader, `audio` while it plays.
 - **`semaphore`**: `sw1` and `sw2`, 0 released, 1 pressed, 2 held past half a second; `battery`, set from the console.
 - **`s3-root`**: `button` and `battery`, set from the console.
-- **`logic-v2.0`**, **`logic-v2.1`**: each button by its event's name, 1 while it is held.
+- **`logic-v2.0`**, **`logic-v2.1`**: each button by its name, `left_up` to `right_enter`: 0 released, 1 pressed, 2 held past half a second. A button held since the board started reads 0 until it is let go and pressed again.
 - **`robodeck`**: each button by its event's name, 1 while it is held.
 - **`generic`**: any name. Each becomes a button in the simulator, 1 while held.
 

@@ -505,7 +505,8 @@ class JsGame final {
         return m_event_count;
     }
 
-    /// The execution ABI the logic declared: 1 runs on Bayou replicas, 2 in the partial-root runtime.
+    /// The execution ABI the logic declared: 1 runs on Bayou replicas, the format version (`format_version`) in the
+    /// partial-root runtime.
     std::uint32_t abi() const {
         return m_abi;
     }
@@ -801,7 +802,8 @@ class JsGame final {
      * `adapter(event, now, host)`, where `host` is the host's MAC as a device id.
      */
     std::optional<Payload> input(const std::string& event, const State& state, DeviceTime time,
-                                 std::optional<DeviceId> host = std::nullopt, const Reads* reads = nullptr) {
+                                 std::optional<DeviceId> host = std::nullopt, const Reads* reads = nullptr,
+                                 EventParameters parameters = {}) {
         if (!m_adapter)
             return std::nullopt;
 
@@ -811,7 +813,7 @@ class JsGame final {
         auto snapshot = state;
         Invocation active(*this, snapshot, time.game);
         m_seat.enter();
-        const auto values = adapter_input(event, time, host);
+        const auto values = adapter_input(event, time, host, parameters);
         if (values.length() == 0)
             return std::nullopt;
 
@@ -1032,12 +1034,15 @@ class JsGame final {
      * Partial-root runtime: hardware input as a complete event record in `out`, or nothing if the event translation
      * function (the `adapter` export) ignores it. It returns the event code and its inputs as for `input`; the device
      * then records its reads and, for a timed event, its game time. Replay never calls it. A guest class's runs on a
-     * host during a visit, `host` its MAC (`adapter(event, now, host)`).
+     * host during a visit, `host` its MAC (`adapter(event, now, host)`). A hardware event's `parameters` reach its
+     * handler as an object after `now`, `on.<event>(now, { <name>: <value>, ... })`, and are recorded only as the inputs
+     * the handler passes on to the game's event.
      * @throws std::runtime_error If the event translation function returns an invalid event or supplies values that
      * the device records.
      */
     std::optional<Call> input(const std::string& event, const State& state, DeviceTime time, const Reads& reads,
-                              RecordBytes out, std::optional<DeviceId> host = std::nullopt) {
+                              RecordBytes out, std::optional<DeviceId> host = std::nullopt,
+                              EventParameters parameters = {}) {
         if (!m_adapter)
             return std::nullopt;
 
@@ -1050,7 +1055,7 @@ class JsGame final {
             Invocation active(*this, snapshot, time.game);
             m_reads = &reads;
             m_seat.enter();
-            const auto values = adapter_input(event, time, host);
+            const auto values = adapter_input(event, time, host, parameters);
             if (values.length() == 0)
                 return std::nullopt;
 
@@ -1495,7 +1500,7 @@ class JsGame final {
     static constexpr std::uint16_t no_component = 0xffff;
     static constexpr std::size_t no_entry = static_cast<std::size_t>(-1);
     static constexpr std::uint32_t bayou_abi = 1;
-    static constexpr std::uint32_t partial_abi = 2;
+    static constexpr std::uint32_t partial_abi = format_version;
 
     /// An entry of the handler: a class event, or (partial-root runtime) a request rule or a reaction, after the
     /// events.
@@ -1887,7 +1892,8 @@ class JsGame final {
 
     void install(jac::Module& module) {
         jac::FunctionFactory ff(m_seat.machine().context());
-        // Logic for the partial-root runtime passes ABI 2 third; Bayou logic passes nothing, which reads as ABI 1.
+        // Logic for the partial-root runtime passes the format version third; Bayou logic passes nothing, which reads as
+        // ABI 1.
         module.addExport("configure", ff.newFunction([this](bool owner, double code, jac::Value abi) {
             registration(Phase::Logic);
             if (m_configured)
@@ -1898,8 +1904,8 @@ class JsGame final {
                 throw std::runtime_error("invalid class code");
 
             m_abi = abi.isUndefined() ? bayou_abi : word(abi.to<double>());
-            if (m_abi != bayou_abi && m_abi != partial_abi)
-                throw std::runtime_error("unsupported logic ABI");
+            if (m_abi != bayou_abi)
+                require_format("this game's logic", m_abi);
 
             m_configured = true;
             m_owner_scoped = owner;
@@ -3262,16 +3268,27 @@ class JsGame final {
         return out;
     }
 
-    /// What the event translation function makes of a hardware event; empty for one it ignores.
-    jac::Array adapter_input(const std::string& event, DeviceTime time, std::optional<DeviceId> host) const {
+    /**
+     * What the event translation function makes of a hardware event; empty for one it ignores. A guest's handler gets
+     * its host after `now`; any other gets the hardware event's parameters as one object, `{}` for an event without any.
+     */
+    jac::Array adapter_input(const std::string& event, DeviceTime time, std::optional<DeviceId> host,
+                             EventParameters parameters) const {
         const auto& context = m_seat.machine().context();
         const auto is_function = [&](const jac::Value& value) { return JS_IsFunction(context.get(), value.getVal()) != 0; };
 
         // Not through a JS function that looks the handler up: each adapter's engine would hold it.
         const auto now = static_cast<double>(time.now);
         const auto call = [&](jac::Function handler, const auto&... name) {
-            return host ? handler.callThis(*m_adapter, name..., now, static_cast<double>(*host))
-                        : handler.callThis(*m_adapter, name..., now);
+            if (host)
+                return handler.callThis(*m_adapter, name..., now, static_cast<double>(*host));
+
+            const auto given = jac::Object::create(context);
+
+            for (const auto& parameter : parameters)
+                js_set(given, std::string(parameter._name), js_number(static_cast<double>(parameter._value)));
+
+            return handler.callThis(*m_adapter, name..., now, given);
         };
 
         if (is_function(*m_adapter))
@@ -4070,8 +4087,8 @@ std::unique_ptr<Game> load_class(const PackageIndex& index, const PackageCode& c
     if (game->class_id() != class_index + 1 || game->owner_scoped() != index.classes[class_index].owner_scoped)
         throw std::runtime_error("class code does not match package catalog");
 
-    if (game->abi() != PackageIndex::runtime_abi)
-        throw std::runtime_error("class logic does not match the package's runtime ABI");
+    if (game->abi() != format_version)
+        throw std::runtime_error("class logic is not of the package's format version");
 
     return game;
 }

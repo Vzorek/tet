@@ -33,13 +33,14 @@ try {
     await page.locator('#tool-ready.bad[title*="does not have the game “test”"]').waitFor();
 
     await page.locator('#switch a:not([aria-current])').click();
-    // A 'G' kind byte with no name: packages carry no format version, so a malformed one is refused as malformed.
+    // A 'G' kind byte and one byte, too short even for its format version: refused as malformed.
     await page.locator('#package-file').setInputFiles({name:'invalid.tet', mimeType:'application/octet-stream', buffer:Buffer.from([71,3])});
     await page.getByText(/truncated Tet data/).waitFor();
     assert.equal(await page.locator('#install-package').isDisabled(), true);
     await page.locator('#package-file').setInputFiles({name:'golden.tet', mimeType:'application/octet-stream', buffer:packageBytes});
     await page.locator('#package').waitFor();
     assert.match(await page.locator('#package-name').innerText(), /golden, revision 7/);
+    assert.match(await page.locator('#package-detail').textContent(), /Tet format \d+/);
     await page.locator('#install-package').click(); await agree();
     await page.getByText('Game installed.').waitFor();
     // A game on the root is made ready by one click, with a setup of its own that holds no values.

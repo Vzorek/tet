@@ -319,6 +319,19 @@ struct Light {
     static constexpr std::string_view name = "light";
 };
 
+/// A click of both buttons together, in place of their clicks (bricks buttons' `ChordClicked`). Its parameter `buttons`
+/// is their mask, bit 0 SW1 and bit 1 SW2: always 0b11, the one chord of two buttons.
+struct Chord {
+    static constexpr std::string_view name = "chord";
+    static constexpr bricks::buttons::Mask both = 0b11;
+
+    bricks::buttons::Mask _buttons = 0;
+
+    std::array<bricks::tet::EventParameter, 1> parameters() const {
+        return {bricks::tet::EventParameter{._name = "buttons", ._value = _buttons}};
+    }
+};
+
 /// A gesture of SW1 (`Button` 0) or SW2 (1) as the game's event, `sw1_clicked` for a click of SW1 (bricks buttons).
 template <std::size_t Button, typename Gesture>
 struct SwitchEvent {
@@ -341,8 +354,8 @@ using SwitchEvents = bricks::utility::type_list::type<
 
 /**
  * The serial console and the two buttons as the board's hardware. The buttons' gestures are events (`sw1_clicked`,
- * `both_clicked`, ...) and their statuses readings (`sw1`, `sw2`: 0 released, 1 pressed, 2 held past half a second); `in
- * <event>` posts any event by its name. Each render tick's result is printed as `TET OUTPUT <ms> <output>` when it
+ * `chord` with its mask `buttons`, ...) and their statuses readings (`sw1`, `sw2`: 0 released, 1 pressed, 2 held past half
+ * a second); `in <event> [<buttons>]` posts any event by its name, a chord with its mask in hex. Each render tick's result is printed as `TET OUTPUT <ms> <output>` when it
  * changes, and a hard error as `TET ERROR <Name>` when it starts or changes, instead of the output. A `battery`
  * percentage (from 100) is a placeholder a bench script sets with `set battery <value>`, until a board reads its battery.
  */
@@ -350,30 +363,36 @@ class ConsoleHardware {
   public:
     using Events = bricks::utility::type_list::concat_t<bricks::utility::type_list::type<Tap, Light>, SwitchEvents<0>,
                                                       SwitchEvents<1>,
-                                                      bricks::utility::type_list::type<bricks::buttons::BothClicked>>;
+                                                      bricks::utility::type_list::type<Chord>>;
     using State = std::optional<std::string>;
 
     template <typename Event>
     void on(std::function<void(const Event&)> handler) {
-        m_handlers[Event::name] = [handler = std::move(handler)] { handler(Event{}); };
+        m_handlers[Event::name] = [handler = std::move(handler)](bricks::buttons::Mask buttons) {
+            if constexpr (bricks::tet::ParameterizedEvent<Event>)
+                handler(Event{._buttons = buttons});
+            else
+                handler(Event{});
+        };
     }
 
-    /// Posts the event named `name`; false if the hardware has none of that name.
-    bool post(std::string_view name) {
+    /// Posts the event named `name`, a chord with the mask `buttons`; false if the hardware has none of that name, or
+    /// the mask is not both buttons.
+    bool post(std::string_view name, std::uint32_t buttons = 0) {
         const auto found = m_handlers.find(name);
 
-        if (found == m_handlers.end() || !found->second)
+        if (found == m_handlers.end() || !found->second || (name == Chord::name && buttons != Chord::both))
             return false;
 
-        found->second();
+        found->second(static_cast<bricks::buttons::Mask>(buttons));
         return true;
     }
 
     /// A gesture of the buttons, as the event of its button.
     template <typename Gesture>
     void gesture(const Gesture& gesture) {
-        if constexpr (std::is_same_v<Gesture, bricks::buttons::BothClicked>)
-            post(Gesture::name);
+        if constexpr (std::is_same_v<Gesture, bricks::buttons::ChordClicked>)
+            post(Chord::name, gesture._buttons);
         else
             post(gesture._button == 0 ? SwitchEvent<0, Gesture>::name : SwitchEvent<1, Gesture>::name);
     }
@@ -441,7 +460,8 @@ class ConsoleHardware {
     }
 
   private:
-    std::map<std::string_view, std::function<void()>, std::less<>> m_handlers; ///< By the event's name.
+    /// By the event's name; a chord's is given its mask.
+    std::map<std::string_view, std::function<void(bricks::buttons::Mask)>, std::less<>> m_handlers;
     std::string m_shown = "?";
     std::optional<bricks::tet::Error> m_error;
     bricks::buttons::Statuses m_buttons{};
@@ -463,7 +483,7 @@ void make_root() {
 /**
  * The board's two buttons, SW1 at GPIO 1 and SW2 at GPIO 0, to ground when pressed (the board's own firmware, SemiSemafor's
  * pinout.hpp). Neither is a strapping pin of the ESP32-C3 (2, 8 and 9), so holding them at reset changes nothing of its
- * boot. Their gestures come from a bricks `buttons::Pair` through a bricks event loop without a task of its own, which
+ * boot. Their gestures come from a bricks `buttons::Group<2>` through a bricks event loop without a task of its own, which
  * `poll` runs on the main loop, so that they reach the node on the task that owns it.
  */
 class Switches {
@@ -500,8 +520,8 @@ class Switches {
         return args;
     }
 
-    bricks::buttons::GpioPair m_pins{GPIO_NUM_1, GPIO_NUM_0};
-    bricks::buttons::Pair m_pair;
+    bricks::buttons::GpioGroup<2> m_pins{GPIO_NUM_1, GPIO_NUM_0};
+    bricks::buttons::Group<2> m_pair;
     Loop m_loop;
     bricks::buttons::LoopSender<Loop> m_sender;
     ConsoleHardware& m_hardware;
@@ -528,9 +548,10 @@ void print_status(Node& node, bool is_root) {
     auto& device = node.device();
     const auto& state = device.state();
 
-    printf("TET STATUS mac=%012llx root=%d capability=partial seq=%llu session=%08lx setup=%04x game=%016llx timeline=%u/%uB running=%d started=%d provisioning=%d "
+    printf("TET STATUS mac=%012llx root=%d capability=partial format=%u seq=%llu session=%08lx setup=%04x game=%016llx timeline=%u/%uB running=%d started=%d provisioning=%d "
            "clock=%d time=%llu items=%u received=%u overflowed=%u error=%s ttl=%u radio=%d hear=%s loss=%u sent=",
-           device_mac(), is_root, state.seq, static_cast<unsigned long>(state.session),
+           device_mac(), is_root, static_cast<unsigned>(bricks::tet::format_version), state.seq,
+           static_cast<unsigned long>(state.session),
            static_cast<unsigned>(state.setup), static_cast<unsigned long long>(state.game),
            static_cast<unsigned>(state.timeline._entries.size()), static_cast<unsigned>(state.timeline.bytes()),
            state.timeline.running(), state.timeline.boundaries() != 0, device.provisioning(), device.clock()._synchronized, device.clock().now(now_ms()),
@@ -741,13 +762,14 @@ class Console {
         } else if (name == "share") {
             result = corrections_console::share(*m_node, in, now_ms());
         } else if (name == "in") {
-            // Answers whether the event became an event of the game.
+            // Answers whether the event became an event of the game; a chord's mask follows its name: `in chord 3`.
             std::string event;
-            in >> event;
+            std::string buttons;
+            in >> event >> buttons;
             const auto before = m_node->_events;
 
-            if (!m_hardware.post(event))
-                throw std::runtime_error("unknown event");
+            if (!m_hardware.post(event, std::strtoul(buttons.c_str(), nullptr, 16)))
+                throw std::runtime_error("unknown event, or a mask that is no chord");
 
             result = m_node->_events - before;
         } else if (name == "set") {

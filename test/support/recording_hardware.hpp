@@ -2,6 +2,7 @@
 
 #include "bricks/tet/node.hpp"
 
+#include <array>
 #include <cstddef>
 #include <functional>
 #include <map>
@@ -33,6 +34,28 @@ struct Claim {
     static constexpr std::string_view name = "claim";
 };
 
+/// A chord of buttons pressed together: a hardware event with a parameter, the mask of its buttons (docs/screens.md).
+struct Chord {
+    static constexpr std::string_view name = "chord";
+
+    std::uint32_t _buttons = 0;
+
+    std::array<EventParameter, 1> parameters() const {
+        return {EventParameter{._name = "buttons", ._value = _buttons}};
+    }
+};
+
+/// The same kind of hardware event under another name, whose handler passes nothing on.
+struct Strum {
+    static constexpr std::string_view name = "strum";
+
+    std::uint32_t _buttons = 0;
+
+    std::array<EventParameter, 1> parameters() const {
+        return {EventParameter{._name = "buttons", ._value = _buttons}};
+    }
+};
+
 template <typename... Posted>
 class RecordingHardware {
   public:
@@ -52,11 +75,11 @@ class RecordingHardware {
         std::get<std::function<void(const Event&)>>(m_handlers) = std::move(handler);
     }
 
-    /// The hardware sees `Event` happen: its handler runs at once.
+    /// The hardware sees `Event` happen, with its parameters if it has any: its handler runs at once.
     template <typename Event>
-    void post() {
+    void post(const Event& event = {}) {
         if (const auto& handler = std::get<std::function<void(const Event&)>>(m_handlers))
-            handler(Event{});
+            handler(event);
     }
 
     void apply(const State& state) {
@@ -113,7 +136,7 @@ class RecordingHardware {
     std::uint32_t m_version = 0;
 };
 
-using GenericHardware = RecordingHardware<Discover, Pick, Score, Claim>;
+using GenericHardware = RecordingHardware<Discover, Pick, Score, Claim, Chord, Strum>;
 
 /// A node's own hardware, constructed before the node that borrows it.
 struct NodeHardware {

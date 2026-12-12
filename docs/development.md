@@ -84,6 +84,25 @@ Tet uses components of [bricks](https://github.com/haberturdeur/bricks), at the 
 
 Most tests that end in `schwi_tests` play whole games on a simulated radio, Schwi. Their devices are the real runtime.
 
+## All tests
+
+```sh
+scripts/test-all.sh [--keep] [--name <name>] [--cpus 0-47]
+```
+
+Builds and runs all of the above at once, as a change is tested before it is merged: the runtime's `ctest`, the compiler's
+tests in six shards, these pages' links, Studio, `tet`, the admin (native and WebAssembly), the flasher's script, and
+every firmware in `devices/`. It builds what the tests need first, by itself: the packages of `npm ci`, Studio's engine
+and page, `tooling/dist`, the C++ tests. It needs what [Needs](#needs) lists but Java, with Emscripten and ESP-IDF in its
+environment (or `IDF_PATH` set). The browser tests run when Playwright and Chromium can be found (`PLAYWRIGHT_MODULE`,
+`CHROMIUM_PATH`); without them the rest runs and says so in the suites' logs.
+
+It stays on the cores given, 48 by default: 16 for the C++ tests, 8 for the compiler's tests and Studio's engine, 20 for
+the firmwares, 4 each and a sixth on the first's, 4 for the rest; with fewer, all share them. The builds go to `$TET_TEST_ROOT/<name>`
+(`/tmp/$USER-tet/<branch>` by default), each suite's output to `logs/<suite>.log` there. At the end it prints each suite
+with its result and time, and the wall time, deletes the builds unless `--keep`, and fails if a suite failed or could
+not run because one it needs failed.
+
 ## Diagrams
 
 ```sh
@@ -94,7 +113,7 @@ Draws each `docs/diagrams/*.puml` to the SVG beside it, which the pages show. Co
 
 ## Changing a format
 
-Nothing reads old formats: after a change, rebuild the games, and erase the devices. Change also the marker by which devices refuse the old one: `control_format` in `device.hpp` for the journal, `s_version` in `replicator.hpp` for giving out games. Byte-for-byte examples of packages are in `test/fixtures`.
+Nothing reads old formats: after a change, rebuild the games, and erase the devices. Bump the [format version](storage.md#format-version) in the same change, `format_version` in `include/bricks/tet/format.hpp` and `formatVersion` in `ts/analysis/format.ts`: by it devices refuse games, setups, notes, registers and journals of another version, and fetch no objects from a device of one. Byte-for-byte examples of packages are in `test/fixtures`.
 
 The number of the firmware is in `devices/VERSION`.
 

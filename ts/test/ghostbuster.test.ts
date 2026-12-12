@@ -24,10 +24,10 @@ test("GhostBuster builds for a full root; its rules are the original's and none 
     // Its callbacks are all it reports.
     assert.deepEqual(result.diagnostics.map(d => d.code), [1019, 1019, 1019]);
 
-    // Package header: 'G', str16 name, u32 revision, u8 pause, u8 root, ...
+    // Package header: 'G', u16 format version, str16 name, u32 revision, u8 pause, u8 root, ...
     const bytes = Buffer.from(await readFile(join(out, "package.bin")));
-    const name = bytes.readUInt16LE(1);
-    assert.equal(bytes[1 + 2 + name + 4 + 1], 1, "needs a full root");
+    const name = bytes.readUInt16LE(3);
+    assert.equal(bytes[1 + 2 + 2 + name + 4 + 1], 1, "needs a full root");
 
     // Classes in name order: artefact, charger, ghost, pack, portal, then the game. The ghost's only
     // rules read its own button: the beam repels ghosts in the players' rules, not in the devices'.

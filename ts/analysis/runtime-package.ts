@@ -1,4 +1,5 @@
 import type { CardLayout } from "./card-layout.js";
+import { formatVersion } from "./format.js";
 import type { AdvertisedValue } from "./neighborhood.js";
 import type { DistanceThreshold, EnvironmentInitializer, SetupKey } from "./game-model.js";
 import { compareUtf8, fnv1a32 } from "./setup-keys.js";
@@ -161,13 +162,13 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
   if (problems.length) throw Error(problems.join("; "));
   const out = new Writer();
   out.integer(71, 1, "magic");
+  // The format version, first: a device of another refuses the package before reading the rest (docs/storage.md).
+  out.integer(formatVersion, 2, "format version");
   out.string(game.name, 2, "name"); out.integer(game.revision, 4, "revision");
   // b1–b2: corrections, 0 "pausedCorrectionsOnly", 2 "liveCorrections"; b0 is 0. Every game may be paused.
   const reconciliation = { pausedCorrectionsOnly: 0, liveCorrections: 2 }[game.corrections ?? "pausedCorrectionsOnly"];
   out.integer(reconciliation << 1, 1, "pause");
   out.integer(game.requiredRoot === "full" ? 1 : 0, 1, "root");
-  // The execution ABI, 2: the partial-root runtime's exports, which firmware that runs another refuses (docs/rules.md).
-  out.integer(2, 1, "abi");
 
   const keys = [...game.keys].sort((a, b) => a.key - b.key);
   const table = keyTable(keys);

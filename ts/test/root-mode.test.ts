@@ -10,7 +10,7 @@ import { formatDiagnostic } from "../analysis/project.js";
 
 /** The root byte of a runtime package: magic, name (u16 length), revision (u32), pause, root. */
 function rootByte(bytes: Buffer): "partial" | "full" {
-  return bytes[1 + 2 + bytes.readUInt16LE(1) + 4 + 1] ? "full" : "partial";
+  return bytes[1 + 2 + 2 + bytes.readUInt16LE(3) + 4 + 1] ? "full" : "partial";
 }
 
 const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));

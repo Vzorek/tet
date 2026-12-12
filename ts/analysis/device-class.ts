@@ -3401,7 +3401,7 @@ export function readDeviceClasses(
 
   markAdvertised(lowered);
 
-  // The package's root byte follows its kind: a game with a partial root is built for the partial-root runtime (ABI 2) and a game with a full root asks
+  // The package's root byte follows its kind: a game with a partial root is built for the partial-root runtime and a game with a full root asks
   // for a full root (docs/rules.md step 7).
   if (deviceValues.counts.length) metadata.devices = deviceValues;
   for (const node of [...invariantsNode ? [nodeOf(invariantsNode)] : [], ...invariantCalls.map(nodeOf)]) {

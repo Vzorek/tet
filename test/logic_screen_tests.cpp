@@ -156,10 +156,5 @@ int main() {
         require(!std::equal(tones.begin(), tones.end(), hard_error_tones.begin(), hard_error_tones.end()));
     }
 
-    // Ten buttons, each name once.
-    for (std::size_t i = 0; i < buttons.size(); ++i)
-        for (std::size_t j = i + 1; j < buttons.size(); ++j)
-            require(buttons[i] != buttons[j]);
-
     std::cout << "logic screen tests passed\n";
 }

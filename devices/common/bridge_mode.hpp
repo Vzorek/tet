@@ -2,6 +2,7 @@
 // A board as the radio of a full root on a computer (`bridge 1`, kept in NVS; docs/full-root.md#on-a-computer): it runs no
 // Node, keeps its mesh, and carries the root's messages over its serial console (bricks/tet/radio/bridge.hpp). Shared by
 // the firmwares that offer it; each gives its console, its radio's test aids and its status fields.
+#include "bricks/tet/format.hpp"
 #include "bricks/tet/radio/bridge.hpp"
 #include "bricks/tet/radio/firmware_mesh.hpp"
 #include "recovery.hpp"
@@ -71,9 +72,10 @@ template <class Network> [[noreturn]] void run(Parts<Network> parts) {
             return;
 
         if (verb == "status") {
-            std::printf("TET STATUS mac=%012llx root=0 bridge=1 computer=%d received=%u free=%u dropped=%llu uptime=%llu "
+            std::printf("TET STATUS mac=%012llx root=0 bridge=1 format=%u computer=%d received=%u free=%u dropped=%llu uptime=%llu "
                         "%s\n",
-                        static_cast<unsigned long long>(parts.mac), board.computer(), received,
+                        static_cast<unsigned long long>(parts.mac), static_cast<unsigned>(format_version),
+                        board.computer(), received,
                         static_cast<unsigned>(board.free()), static_cast<unsigned long long>(board.dropped()),
                         static_cast<unsigned long long>(now), parts.status().c_str());
             return;

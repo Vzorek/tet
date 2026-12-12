@@ -27,6 +27,7 @@ Prints one line, `TET STATUS <field>=<value> ...`, and no `TET OK`. Numbers are 
 
 - **`mac`**, **`root`**: the device's id; 1 if it is the root, 0 also while a former root listens at boot ([falling back](devices.md#falling-back)).
 - **`capability`**: the root it can be alone, `partial` or `full`.
+- **`format`**: the [format version](storage.md#format-version) of its firmware: the games, setups and sessions it reads.
 - **`seq`**: the number of the root's last command that it knows, 0 before the first.
 - **`session`**, **`setup`**, **`game`**: the session's number, its setup's number and its game's id, hexadecimal; 0 for nothing.
 - **`running`**: 0 while paused.
@@ -85,14 +86,14 @@ The class it asks for when it joins a game, from the next restart; none without 
 
 Labels each card read next, one marking higher each time. `label off` ends it. Decimal.
 
-### `in <event>`
+### `in <event> [<buttons>]`
 
 Acts as if the hardware made the event. Result: 1 if the game took it.
 
-- `semaphore`: `tap`, `light`, and its buttons' events, such as `sw1_clicked` and `both_clicked`.
+- `semaphore`: `tap`, `light`, and its buttons' events, such as `sw1_clicked`, and `chord` with the mask of both buttons: `in chord 3`.
 - `s3-root`: `tap`, `light`.
 - `rg_box`: also `primary`, `secondary`, `back`, `tick`.
-- `logic-v2.0`, `logic-v2.1`: their buttons, `left_up` to `right_enter`; not `tap` or `light`.
+- `logic-v2.0`, `logic-v2.1`: their buttons' events, `left_up_pressed` to `right_enter_hold_ended`, and `left_chord` and `right_chord` with the mask of their buttons, two or more: `in left_chord 3` is up and down ([devices](devices.md#logic-v20-and-logic-v21)); not `tap` or `light`.
 - `robodeck`: its buttons, `boot`, `up`, `down`, `left`, `right`; not `tap` or `light`.
 
 ### `set <reading> <value>`
@@ -172,7 +173,7 @@ Result: 1 if the object is in the library.
 
 ### `drop`, `data <bytes>`, `put`
 
-Upload an object of up to 64 KiB: `drop` clears the buffer, each `data` adds hexadecimal digits to it, `put` stores it. Result of `data`: bytes in the buffer; of `put`: the object's id.
+Upload an object of up to 64 KiB: `drop` clears the buffer, each `data` adds hexadecimal digits to it, `put` stores it. Result of `data`: bytes in the buffer; of `put`: the object's id. One of another [format version](storage.md#format-version) is refused and not stored: `TET ERROR put: this game needs Tet format 5; this device has format 4: reflash this device with a newer Tet`.
 
 ## Looking at a game
 
@@ -279,7 +280,7 @@ endian inside.
   (4), target (6), kind, TTL left, hops, priority, 1 and the strength in dBm when it was heard straight from its sender
   (else 0 and 0), then the payload. Only while the computer spoke in the last 2 s.
 
-In bridge mode, `status` prints `TET STATUS mac=<mac> root=0 bridge=1 computer=<0|1> received=<n> free=<n> dropped=<n>
+In bridge mode, `status` prints `TET STATUS mac=<mac> root=0 bridge=1 format=<n> computer=<0|1> received=<n> free=<n> dropped=<n>
 uptime=<ms> radio=<dBm> hear=<...> loss=<n> heap=<bytes> reset=<n>`; other commands but `bridge`, `restart`, `isolate`,
 `hear` and `loss` are refused.
 

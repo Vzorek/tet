@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace, initProject } from "../src/workspace.mjs";
 import { serve } from "../src/server.mjs";
+import { command } from "../../studio/test/menu.mjs";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE || "playwright"
 );
@@ -29,7 +30,8 @@ try {
     .getByRole("treeitem", { name: "game.ts", exact: true })
     .waitFor();
   assert.equal(await page.title(), "TET Studio · local workspace");
-  assert.equal(await page.locator("#show-projects").isDisabled(), true);
+  // One folder, no library: File has no Open project….
+  assert.equal(await page.locator("#open-project").evaluate((e) => e.parentElement.hidden), true);
   const original = await readFile(join(root, "game.ts"), "utf8");
   await page.locator("#editor .view-lines").first().click();
   await page.keyboard.press("ControlOrMeta+A");
@@ -52,7 +54,7 @@ try {
   );
   await writeFile(join(root, "game.ts"), original + "\n// edited externally\n");
   await page
-    .getByText("Files changed on disk. Reload to see external edits.", {
+    .getByText("Files changed on disk. File → Reload from disk shows them.", {
       exact: true,
     })
     .waitFor();
@@ -73,9 +75,7 @@ try {
     /edited externally/,
   );
   page.once("dialog", (dialog) => dialog.accept());
-  await page
-    .getByRole("button", { name: "Reload from disk", exact: true })
-    .click();
+  await command(page, "File", "Reload from disk");
   await page.getByText("Saved to disk.", { exact: true }).waitFor();
   await page.locator("#build").click();
   await page.waitForFunction(

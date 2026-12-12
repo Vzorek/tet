@@ -331,7 +331,7 @@ class ComputerRoot {
     /// Before the first radio: an ordinary board's status, as the root it would become, with no session.
     std::string board_status() const {
         return "TET STATUS mac=" + detail::hex_number(*m_ordinary_mac, 12) + " root=" + (m_making ? "1" : "0") +
-               " seq=0 session=00000000 setup=0000 game=0000000000000000 running=0 started=0 provisioning=0 error=none"
+               " format=" + std::to_string(format_version) + " seq=0 session=00000000 setup=0000 game=0000000000000000 running=0 started=0 provisioning=0 error=none"
                " capability=full computer=1 link=down problem=\"\" warning=\"" +
                (m_making ? "The board becomes the root's radio." : "") + "\" output=null";
     }

@@ -2,6 +2,7 @@
 // node_loading_tests and bayou_node_tests run these packages.
 #include "bricks/tet/linking.hpp"
 #include "bricks/tet/library.hpp"
+#include "bricks/tet/session_control.hpp"
 #include "bricks/tet/setup_validation.hpp"
 #include "support/runtime_packages.hpp"
 
@@ -67,7 +68,7 @@ std::vector<std::uint8_t> from_hex(std::string_view text) {
  * existed. It still checks byte offsets and the test encoder independently; its schema hash is arbitrary.
  */
 constexpr std::string_view golden_hex = R"(
-    47  0600 676f6c64656e  07000000  04 01 02  44332211
+    47  0400  0600 676f6c64656e  07000000  04 01  44332211
     0200
       01000080 04 7465616d 00 00000000 01000000 02  03 726564 00000000  04 626c7565 01000000
       02000080 05 61726d6564 01 00000000 01000000 00
@@ -120,7 +121,7 @@ std::string text(std::span<const std::uint8_t> bytes, PackageIndex::Range range)
 
 void golden_package() {
     const auto bytes = from_hex(golden_hex);
-    require(bytes.size() == 185, "the golden package is 185 bytes");
+    require(bytes.size() == 186, "the golden package is 186 bytes");
     require(test::encode_package(golden_spec()) == bytes, "the test encoder agrees with the hand-assembled bytes");
 
     const auto index = decode_package_index(bytes);
@@ -131,11 +132,11 @@ void golden_package() {
     require(index.classes.size() == 2 && index.classes[1].root && !index.classes[0].root &&
                 index.classes[0].owner_scoped && index.classes[1].required == std::vector<std::uint16_t>{1},
             "classes");
-    require(index.logic_range(0) == PackageIndex::Range{.offset = 123, .size = 2} &&
-                index.logic_range(1) == PackageIndex::Range{.offset = 139, .size = 3},
+    require(index.logic_range(0) == PackageIndex::Range{.offset = 124, .size = 2} &&
+                index.logic_range(1) == PackageIndex::Range{.offset = 140, .size = 3},
             "logic ranges");
-    require(index.adapter_range(0, "button") == PackageIndex::Range{.offset = 157, .size = 1} &&
-                index.adapter_range(0, "screen") == PackageIndex::Range{.offset = 171, .size = 2},
+    require(index.adapter_range(0, "button") == PackageIndex::Range{.offset = 158, .size = 1} &&
+                index.adapter_range(0, "screen") == PackageIndex::Range{.offset = 172, .size = 2},
             "device adapter ranges, in sorted order");
     require(text(bytes, index.logic_range(1)) == "L2!" && text(bytes, *index.adapter_range(0, "screen")) == "BB",
             "ranges point at the code");
@@ -156,16 +157,16 @@ void malformed_packages() {
     longer.push_back(0);
     require(refusal([&] { decode_package_index(longer); }) == "trailing bytes in Tet package", "trailing bytes");
 
-    // The pause byte follows the name and revision: b1–b2 corrections (0 "pausedCorrectionsOnly", 2
+    // The pause byte follows the format version, the name and revision: b1–b2 corrections (0 "pausedCorrectionsOnly", 2
     // "liveCorrections"), b0 0; other values are invalid. Every game may be paused.
     auto pause = bytes;
-    pause[1 + 2 + 6 + 4] = 0;
+    pause[1 + 2 + 2 + 6 + 4] = 0;
     require(decode_package_index(pause).reconciliation == Reconciliation::Never, "paused corrections only");
     for (const std::uint8_t invalid : {1, 3, 5, 6}) {
-        pause[1 + 2 + 6 + 4] = invalid;
+        pause[1 + 2 + 2 + 6 + 4] = invalid;
         require(refusal([&] { decode_package_index(pause); }) == "invalid package pause flag", "pause byte");
     }
-    pause[1 + 2 + 6 + 4] = 4;
+    pause[1 + 2 + 2 + 6 + 4] = 4;
     require(decode_package_index(pause).reconciliation == Reconciliation::Always, "live corrections");
 
     const auto rejects = [&](const std::function<void(PackageSpec&)>& change, const std::string& message) {
@@ -283,16 +284,22 @@ void malformed_packages() {
                 "package class responds to a class that is no resident",
             "a responder answers resident classes");
 
-    // The runtime ABI: 2, or the game is built for a runtime this one is not.
-    for (const std::uint8_t other : {0, 1, 3}) {
-        auto abi = bytes;
-        abi[15] = other;
-        require(refusal([&] { decode_package_index(abi); }) == "unsupported package runtime ABI: rebuild this game",
-                "runtime ABI");
+    // The format version, right after the magic: another is refused before the rest is read, saying what to do.
+    for (const std::uint16_t other : {0, format_version - 1, format_version + 1, 0xffff}) {
+        auto version = bytes;
+        version[1] = static_cast<std::uint8_t>(other);
+        version[2] = static_cast<std::uint8_t>(other >> 8);
+        const auto what = "this game needs Tet format " + std::to_string(other) + "; this device has format " +
+                          std::to_string(format_version) + ": " +
+                          (other > format_version ? "reflash this device with a newer Tet" : "rebuild it with this Tet");
+        require(refusal([&] { decode_package_index(version); }) == what, "another format version");
+        require(package_format(version) == other, "which can be read without decoding the rest");
     }
 
+    require(package_format(bytes) == format_version, "the golden package is of this version");
+
     auto flags = bytes;
-    flags[115] = 128;
+    flags[116] = 128;
     require(refusal([&] { decode_package_index(flags); }) == "invalid package class flags", "unknown class flags");
 }
 
@@ -352,7 +359,7 @@ void shared_golden_package(const std::string& path) {
             "publications' layout, by code");
 
     // The key table runs from its count, right after the hash, to the environment count.
-    const auto table = std::span(bytes).subspan(14 + index.name.size());
+    const auto table = std::span(bytes).subspan(15 + index.name.size());
     const auto table_size = 2 + 2 * (4 + 1 + 1 + 4 + 4 + 1) + std::string("armed").size() + std::string("team").size() +
                             (1 + 3 + 4) + (1 + 4 + 4);
     require(fnv1a32(table.first(table_size)) == index.setup_schema_hash, "the schema hash covers the key table");
@@ -537,6 +544,51 @@ void setups() {
         crowded.rows[0].values.push_back({.key = key, .value = 0});
 
     require(!refusal([&] { encode(crowded); }).empty(), "a row has at most 64 values");
+}
+
+/// `bytes` with the u16 format version at `at` set to `version`.
+std::vector<std::uint8_t> of_format(std::vector<std::uint8_t> bytes, std::size_t at, std::uint16_t version) {
+    bytes[at] = static_cast<std::uint8_t>(version);
+    bytes[at + 1] = static_cast<std::uint8_t>(version >> 8);
+    return bytes;
+}
+
+/// What a device says of `what` of format version `found`, with `older` its remedy for an older one.
+std::string format_refusal(std::string_view what, std::uint16_t found, std::string_view older) {
+    return std::string(what) + " needs Tet format " + std::to_string(found) + "; this device has format " +
+           std::to_string(format_version) + ": " +
+           (found > format_version ? "reflash this device with a newer Tet" : std::string(older));
+}
+
+/// Setups, notes and the register carry the format version after their kind: one of another version is refused whole,
+/// with what to do, and a library refuses to store such a setup.
+void format_versions() {
+    const auto setup = encode(Setup{.number = 1, .name = "s", .game = "golden"});
+    const auto notes = encode(Notes{.setup = 1, .devices = {{.id = 1, .link = "player"}}});
+    Register state{.seq = 1, .session = 1, .root = 2, .game = 3, .setup = 1};
+    const auto packet = encode(RegisterPacket{.state = state, .time = 4, .latest = 4});
+
+    require(decode_setup(setup).number == 1 && decode_notes(notes).setup == 1 &&
+                decode_register_packet(packet).state.seq == 1,
+            "the current version is read");
+
+    for (const std::uint16_t other : {format_version - 1, format_version + 1}) {
+        require(refusal([&] { decode_setup(of_format(setup, 1, other)); }) ==
+                    format_refusal("this setup", other, "save it again on the admin page"),
+                "a setup of another version");
+        require(refusal([&] { decode_notes(of_format(notes, 1, other)); }) ==
+                    format_refusal("these notes", other, "erase them with wipe"),
+                "notes of another version");
+        require(refusal([&] { decode_register_packet(of_format(packet, 1, other)); }) ==
+                    format_refusal("the root's session", other, "reflash the root with the Tet of this device"),
+                "a register of another version");
+
+        esp_partition_t first(8 * 4096), second(8 * 4096);
+        Library library(&first, &second);
+        require(!refusal([&] { library.put(of_format(setup, 1, other)); }).empty() &&
+                    !library.contains(setup_id(1)),
+                "a library refuses to store a setup of another version");
+    }
 }
 
 /// A device's join: its device type, the class it declares and its setup values.
@@ -778,6 +830,7 @@ int main(int argc, char** argv) {
     links_never_fill_the_library();
     check_linking_formats();
     setups();
+    format_versions();
     setup_validation();
     setup_names();
     environment_start_values();

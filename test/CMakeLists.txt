@@ -181,6 +181,14 @@ if (TET_BUILD_RUNTIME_TESTS)
         DEPENDS game_build ${game_build_sources}
             ../ts/games/publications/game.ts ../ts/games/publications/player-generic.ts
         VERBATIM)
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/chords/package.bin
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
+            --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/chords/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/chords
+        DEPENDS game_build ${game_build_sources}
+            ../ts/games/chords/game.ts ../ts/games/chords/player-generic.ts
+            ../ts/games/chords/player-logic.ts ../ts/games/chords/game-generic.ts
+        VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/claims/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/full-claims/tsconfig.json
@@ -341,14 +349,14 @@ if (TET_BUILD_RUNTIME_TESTS)
         ${BAYOU_JS_DIR}/schedule/package.bin
         ${BAYOU_JS_DIR}/routing/package.bin ${BAYOU_JS_DIR}/trucks/package.bin
         ${BAYOU_JS_DIR}/trucks-partial/package.bin ${BAYOU_JS_DIR}/trucks-always/package.bin
-        ${BAYOU_JS_DIR}/publications/package.bin ${BAYOU_JS_DIR}/claims/package.bin
+        ${BAYOU_JS_DIR}/publications/package.bin ${BAYOU_JS_DIR}/claims/package.bin ${BAYOU_JS_DIR}/chords/package.bin
         ${BAYOU_JS_DIR}/flag-race/package.bin ${BAYOU_JS_DIR}/partial-publications/package.bin
         ${BAYOU_JS_DIR}/charging/package.bin ${BAYOU_JS_DIR}/partial-packs/package.bin
         ${BAYOU_JS_DIR}/ghostbuster/package.bin ${BAYOU_JS_DIR}/fast-tick/package.bin
         ${BAYOU_JS_DIR}/barter/package.bin ${BAYOU_JS_DIR}/teammates/package.bin ${BAYOU_JS_DIR}/widths/package.bin ${BAYOU_JS_DIR}/callbacks/package.bin
         ${BAYOU_JS_DIR}/partial-callbacks/package.bin)
 
-    # The partial-root runtime's JsGame (package ABI 2) on the golden package shared with the TypeScript build.
+    # The partial-root runtime's JsGame (of the format version) on the golden package shared with the TypeScript build.
     add_executable(partial_js_tests partial_js_tests.cpp)
     add_dependencies(partial_js_tests bayou_js_packages)
     target_link_libraries(partial_js_tests PRIVATE tet_runtime)
@@ -540,6 +548,19 @@ if (TET_BUILD_RUNTIME_TESTS)
     endif()
     add_test(NAME full_root_schwi_tests COMMAND full_root_schwi_tests ${BAYOU_JS_DIR})
     set_tests_properties(full_root_schwi_tests PROPERTIES TIMEOUT 600)
+
+    # Hardware events with parameters through Node: a chord's buttons reach its handler, are recorded as the input it
+    # passes them on to, and replay the same on the device and in the full root's view (chords).
+    add_executable(event_parameters_schwi_tests event_parameters_schwi_tests.cpp)
+    add_dependencies(event_parameters_schwi_tests bayou_js_packages)
+    target_include_directories(event_parameters_schwi_tests PRIVATE
+        ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
+    target_link_libraries(event_parameters_schwi_tests PRIVATE tet_runtime schwi)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(event_parameters_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME event_parameters_schwi_tests COMMAND event_parameters_schwi_tests ${BAYOU_JS_DIR})
+    set_tests_properties(event_parameters_schwi_tests PROPERTIES TIMEOUT 600)
 
     # Local effects are final under a full root: a bust keeps its ectoplasm while the root drops its score at commit;
     # no root operations, paused or not (lights-score); game invariants (full-invariants).
@@ -753,6 +774,15 @@ add_test(NAME logic_screen_tests COMMAND logic_screen_tests)
 # What a robodeck render shows on the deck's 64×64 panel (docs/devices.md).
 add_executable(robodeck_screen_tests robodeck_screen_tests.cpp)
 add_test(NAME robodeck_screen_tests COMMAND robodeck_screen_tests)
+
+# A Logic board's event names, and its crosses' gestures through bricks buttons (docs/devices.md).
+add_executable(logic_inputs_tests logic_inputs_tests.cpp)
+target_include_directories(logic_inputs_tests PRIVATE ../include ${bricks_SOURCE_DIR}/buttons/include ${bricks_SOURCE_DIR}/events/include
+    ${bricks_SOURCE_DIR}/utility/include)
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(logic_inputs_tests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+add_test(NAME logic_inputs_tests COMMAND logic_inputs_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/logic-events.txt)
 
 if(TET_BUILD_RUNTIME_TESTS)
     add_executable(device_identifier_tests device_identifier_tests.cpp)

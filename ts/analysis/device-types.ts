@@ -4,9 +4,32 @@ import type { GameModel } from "./game-model.js";
 /** The interfaces a device hosts guests by, or is a guest by. */
 export const interfaceNames: readonly string[] = ["nfc"];
 
-/** The buttons of both Logic boards (devices/logic). */
-const logicEvents = ["left_up", "left_down", "left_left", "left_right", "left_enter",
-  "right_up", "right_down", "right_left", "right_right", "right_enter"];
+/** A hardware event parameter's type: an unsigned number of 8, 16 or 32 bits. */
+export type ParameterType = "u8" | "u16" | "u32";
+/** A hardware event's parameters, by name, in the order its firmware posts them; `{}` for an event without any. */
+export type EventParameterTypes = Readonly<Record<string, ParameterType>>;
+/** A device type's hardware events, by name, each with its parameters. */
+export type DeviceEventTable = Readonly<Record<string, EventParameterTypes>>;
+
+/** The largest value of each parameter type. */
+export const parameterMaxima: Readonly<Record<ParameterType, number>> = { u8: 0xff, u16: 0xffff, u32: 0xffff_ffff };
+
+/**
+ * The events of both Logic boards, as devices/logic/inputs.hpp names them: each button's gestures, then each cross's
+ * chord, whose parameter `buttons` is the mask of its buttons, bit 0 up, 1 down, 2 left, 3 right, 4 enter
+ * (docs/devices.md).
+ */
+const logicCrossButtons = ["up", "down", "left", "right", "enter"];
+/** The gestures of a button of the bricks buttons component, by its names. */
+const buttonGestures = ["pressed", "released", "clicked", "double_clicked", "hold_started", "hold_ended"];
+export const logicEvents: DeviceEventTable = Object.fromEntries([
+  ...["left", "right"].flatMap(cross => logicCrossButtons.flatMap(button =>
+    buttonGestures.map(gesture => [`${cross}_${button}_${gesture}`, {}]))),
+  ...["left", "right"].map(cross => [`${cross}_chord`, { buttons: "u8" }]),
+]);
+
+/** The events of the console's `in`, on a board without buttons of its own. */
+const consoleEvents: DeviceEventTable = { tap: {}, light: {} };
 
 /**
  * A root a device type can be (docs/devices.md#one-of-them-is-the-root): `partial`, `full` alone, or `full-via-computer`, the
@@ -14,21 +37,26 @@ const logicEvents = ["left_up", "left_down", "left_left", "left_right", "left_en
  */
 export type RootKind = "partial" | "full" | "full-via-computer";
 
+/** The semaphore's buttons, SW1 and SW2: each one's gestures, by the bricks buttons component's names, then the chord, a
+ * click of both, whose parameter `buttons` is their mask, bit 0 SW1, 1 SW2: always 0b11 (docs/devices.md). */
+const semaphoreEvents: DeviceEventTable = Object.fromEntries([
+  ...["sw1", "sw2"].flatMap(button => buttonGestures.map(gesture => [`${button}_${gesture}`, {}])),
+  ["chord", { buttons: "u8" }],
+]);
+
 /**
  * What the repo's device types (devices) host and are guests of, the hardware events they make, by the names in
- * their firmware, and the roots they can be, as their `device.json` says. `generic` is any device, so it is checked
- * nowhere.
+ * their firmware, with their parameters, and the roots they can be, as their `device.json` says. `generic` is any
+ * device, so it is checked nowhere.
  */
 const deviceTypes: Readonly<Record<string, { hosts?: readonly string[]; guestOf?: readonly string[];
-  events?: readonly string[]; root?: readonly RootKind[] }>> = {
-  rg_box: { hosts: ["nfc"], events: ["tap", "light", "primary", "secondary", "back", "tick"], root: ["partial"] },
-  // Its buttons' gestures, by the bricks buttons component's names, and the console's two.
-  semaphore: { events: ["tap", "light", ...["sw1", "sw2"].flatMap(button => ["pressed", "released", "clicked", "double_clicked",
-    "hold_started", "hold_ended"].map(gesture => `${button}_${gesture}`)), "both_clicked"], root: ["partial", "full-via-computer"] },
-  "s3-root": { events: ["tap", "light"], root: ["partial", "full"] },
+  events?: DeviceEventTable; root?: readonly RootKind[] }>> = {
+  rg_box: { hosts: ["nfc"], events: { ...consoleEvents, primary: {}, secondary: {}, back: {}, tick: {} }, root: ["partial"] },
+  semaphore: { events: { ...consoleEvents, ...semaphoreEvents }, root: ["partial", "full-via-computer"] },
+  "s3-root": { events: consoleEvents, root: ["partial", "full"] },
   "logic-v2.0": { events: logicEvents, root: ["partial", "full-via-computer"] },
   "logic-v2.1": { events: logicEvents, root: ["partial", "full-via-computer"] },
-  robodeck: { events: ["boot", "up", "down", "left", "right"], root: ["partial", "full-via-computer"] },
+  robodeck: { events: { boot: {}, up: {}, down: {}, left: {}, right: {} }, root: ["partial", "full-via-computer"] },
   card: { guestOf: ["nfc"] },
 };
 
@@ -53,8 +81,30 @@ export const canBeRoot = (deviceType: string, needs: "partial" | "full", compute
   return needs === "partial" ? kinds.includes("partial") : kinds.includes("full") || (computer && kinds.includes("full-via-computer"));
 };
 
-/** The hardware events of a device type, if it is one of the repo's. */
-export const deviceEvents = (deviceType: string): readonly string[] | undefined => deviceTypes[deviceType]?.events;
+/** The hardware events of a device type, with their parameters, if it is one of the repo's. */
+export const deviceEvents = (deviceType: string): DeviceEventTable | undefined => deviceTypes[deviceType]?.events;
+
+/**
+ * The declaration of every device type's and family's hardware events, with their parameters, that
+ * ts/games/authoring.d.ts holds between its `device events` markers, for `defineAdapter<C, T>` (docs/screens.md).
+ * test/device-events.test.ts checks that it is current.
+ */
+export function deviceEventsDeclaration(): string {
+  const tables: string[] = [];
+  const entries: string[] = [];
+  for (const name of [...Object.keys(deviceFamilies), ...Object.keys(deviceTypes)]) {
+    const events = familyMembers(name).map(member => deviceTypes[member]?.events);
+    if (!events.every(item => item && JSON.stringify(item) === JSON.stringify(events[0]))) continue;
+    const table = "{\n" + Object.entries(events[0]!).map(([event, parameters]) => `  readonly ${event}: {` +
+      Object.keys(parameters).map(parameter => ` readonly ${parameter}: number;`).join("") +
+      (Object.keys(parameters).length ? " " : "") + "};\n").join("") + "}";
+    if (!tables.includes(table)) tables.push(table);
+    entries.push(`  readonly ${JSON.stringify(name)}: DeviceEvents${tables.indexOf(table)};\n`);
+  }
+  return tables.map((table, index) => `type DeviceEvents${index} = ${table};\n`).join("") +
+    "/** The hardware events of the repo's device types and families, each with its parameters (ts/analysis/device-types.ts). */\n" +
+    `export interface DeviceEvents {\n${entries.join("")}}\n`;
+}
 
 /** What a guest class's devices are: so far always cards. */
 const guestType = "card";

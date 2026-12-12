@@ -35,7 +35,8 @@ enum class ObjectKind : std::uint8_t {
  * the class the organizer stored on it, else its row's, else the one it declares; a card no row matches gets its host's
  * default.
  *
- * Wire format, little endian: 'S', u16 number, str16 name, str16 game, values info,
+ * Wire format, little endian: 'S', u16 format version (`format_version`), u16 number, str16 name, str16 game, values
+ * info,
  * u8 lists x {u32 key, u8 names x str8 name}, u16 rows x {u8 match, [6 B MAC or UID], [str8 name], [u8 colour], [u16 marking], str8 class, values};
  * values are u8 x {u32 key, u32 value}. A row's match bits say which of MAC (b0), name (b1), UID (b2), colour (b3) and
  * marking (b4) follow, in that order: one of MAC, name or UID alone, or colour and/or marking.
@@ -131,8 +132,8 @@ constexpr std::uint64_t notes_id(std::uint16_t number) {
  * @brief What the root keeps of the devices of one setup: the class the organizer stored on each, and where it stands
  * and its nickname, which only people read (docs/sessions.md). A library object only the root has.
  *
- * Wire format, little endian: 'D', u16 setup number, u16 devices x {6 B MAC, u8 has, [str8 class], [str8 map, u16 x,
- * u16 y], [str8 nickname]} by ascending MAC, whose has bits say which of class (b0), place (b1) and nickname (b2)
+ * Wire format, little endian: 'D', u16 format version (`format_version`), u16 setup number, u16 devices x {6 B MAC,
+ * u8 has, [str8 class], [str8 map, u16 x, u16 y], [str8 nickname]} by ascending MAC, whose has bits say which of class (b0), place (b1) and nickname (b2)
  * follow, in that order.
  */
 struct Notes {
@@ -228,6 +229,7 @@ inline std::vector<std::uint8_t> encode(const Setup& setup) {
         throw std::runtime_error("a setup's number is from 1");
 
     std::vector<std::uint8_t> out{static_cast<std::uint8_t>(ObjectKind::Setup)};
+    detail::put(out, format_version, 2);
     detail::put(out, setup.number, 2);
     detail::put_string(out, setup.name, 2);
     detail::put_string(out, setup.game, 2);
@@ -284,6 +286,7 @@ inline std::vector<std::uint8_t> encode(const Notes& notes) {
         throw std::runtime_error("too many devices in the notes");
 
     std::vector<std::uint8_t> out{static_cast<std::uint8_t>(ObjectKind::Notes)};
+    detail::put(out, format_version, 2);
     detail::put(out, notes.setup, 2);
     detail::put(out, notes.devices.size(), 2);
 
@@ -345,6 +348,7 @@ inline Setup decode_setup(std::span<const std::uint8_t> bytes) {
     if (in.get(1) != static_cast<std::uint8_t>(ObjectKind::Setup))
         throw std::runtime_error("unknown setup format");
 
+    require_format("this setup", in.get(2), "save it again on the admin page");
     Setup out;
     out.number = static_cast<std::uint16_t>(in.get(2));
     out.name = in.get_string(2);
@@ -415,6 +419,7 @@ inline Notes decode_notes(std::span<const std::uint8_t> bytes) {
     if (in.get(1) != static_cast<std::uint8_t>(ObjectKind::Notes))
         throw std::runtime_error("unknown notes format");
 
+    require_format("these notes", in.get(2), "erase them with wipe");
     Notes out{.setup = static_cast<std::uint16_t>(in.get(2))};
     const auto devices = in.get(2);
 
@@ -485,7 +490,8 @@ inline std::uint64_t stored_id(std::span<const std::uint8_t> bytes) {
     if (kind == ObjectKind::Game)
         return object_id(bytes);
 
-    const auto number = static_cast<std::uint16_t>(detail::Reader{.bytes = bytes, .offset = 1}.get(2));
+    // After the kind and the format version.
+    const auto number = static_cast<std::uint16_t>(detail::Reader{.bytes = bytes, .offset = 3}.get(2));
     return kind == ObjectKind::Setup ? setup_id(number) : notes_id(number);
 }
 

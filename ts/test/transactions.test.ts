@@ -464,7 +464,7 @@ function packageClasses(bytes: Uint8Array) {
   const u = (width: 1 | 2 | 4) => { const value = view.readUIntLE(at, width); at += width; return value; };
   const str = (width: 1 | 2 | 4) => { const length = u(width); const text = view.toString("utf8", at, at + length); at += length; return text; };
   assert.equal(u(1), 71);
-  str(2); u(4); u(1); u(1); u(1); u(4);
+  u(2); str(2); u(4); u(1); u(1); u(4);
   for (let keys = u(2); keys; --keys) {
     u(4); str(1); u(1); u(4); u(4);
     for (let labels = u(1); labels; --labels) { str(1); u(4); }

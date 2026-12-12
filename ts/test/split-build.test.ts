@@ -6,10 +6,11 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { buildGame } from "../analysis/game-build.js";
 import type { GameModel } from "../analysis/game-model.js";
+import { formatVersion } from "../analysis/format.js";
 import { frameProblems } from "../analysis/partial-frames.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
-// A game with a full root is built for LocalPlay: ABI 2 classes with global fields (docs/storage.md).
+// A game with a full root is built for LocalPlay: classes with global fields (docs/storage.md).
 const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 
 /** The build's errors, its package bytes and class `logic`'s generated code. */
@@ -44,21 +45,21 @@ async function build(source: string, logic = 1, global = "lights: Max({ min: 0, 
   }
 }
 
-// magic, u16 name length, name, u32 revision, the pause byte, the root byte, then the execution ABI.
+// magic, u16 format version, u16 name length, name, u32 revision, the pause byte, then the root byte.
 const header = (bytes: Buffer) => {
-  const at = 1 + 2 + bytes.readUInt16LE(1) + 4;
-  return { root: bytes[at + 1], abi: bytes[at + 2] };
+  const at = 1 + 2 + 2 + bytes.readUInt16LE(3) + 4;
+  return { format: bytes.readUInt16LE(1), root: bytes[at + 1] };
 };
 
 const bust = `const seen = player.input("bust", { lights: observe.global(game.state.global.lights) });
   player.on(seen, sequence(player.state.local.ecto.add(1), player.state.global.score.add(1))).precondition(seen.lights.atLeast(1));`;
 
-test("the default mode builds ABI 2 classes with global fields and a global read, and refuses a merge action", async () => {
+test("the default mode builds classes with global fields and a global read, and refuses a merge action", async () => {
   const split = await build(`${bust}
     export default definePackage({ root: "full", classes: [player] });`);
   assert.equal(split.errors, "");
-  assert.deepEqual(header(split.bytes!), { root: 1, abi: 2 });
-  assert.match(split.logic, /api\.configure\(true, 1, 2\);/);
+  assert.deepEqual(header(split.bytes!), { format: formatVersion, root: 1 });
+  assert.match(split.logic, new RegExp(`api\\.configure\\(true, 1, ${formatVersion}\\);`));
   // Fields by name: ecto 0, late 1, open 2, score 3. The game's lights recorded as kind 8; score global (scope 3) in
   // the state.
   assert.match(split.logic, /api\.observe\(1, 1, 0, 1, 8, 0, 0, 0\);/);
@@ -71,7 +72,7 @@ test("the default mode builds ABI 2 classes with global fields and a global read
     export default definePackage({ root: "full", classes: [player] });`);
   assert.match(merged.errors, /GAME1003: The merge of event "bust" would never run: only tests of values of the game are checked again later/);
 
-  // Under "liveCorrections" too: the classes are ABI 2, and a merge runs only for a test of a value of the game.
+  // Under "liveCorrections" too: the classes are of the format version, and a merge runs only for a test of a value of the game.
   const always = await build(`player.on("bust", player.state.local.ecto.add(1)).precondition(player.state.local.ecto.atMost(9), player.state.local.ecto.add(1));
     export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });`);
   assert.match(always.errors, /GAME1003: The merge of event "bust" would never run/);
@@ -86,9 +87,9 @@ test("under liveCorrections a merge may change the class's own fields, which the
   const live = await build(`${grab}
     export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });`, 1, field);
   assert.equal(live.errors, "");
-  assert.deepEqual(header(live.bytes!), { root: 1, abi: 2 });
+  assert.deepEqual(header(live.bytes!), { format: formatVersion, root: 1 });
   // The pause byte: corrections 2 in bits 1–2.
-  const at = 1 + 2 + live.bytes!.readUInt16LE(1) + 4;
+  const at = 1 + 2 + 2 + live.bytes!.readUInt16LE(3) + 4;
   assert.equal(live.bytes![at] >> 1, 2);
   // The merge, a handler entry after the events: ecto is field 0.
   assert.match(live.logic, /api\.merge\(1, \d+, 0\);/);

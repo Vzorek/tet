@@ -4,10 +4,11 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { formatVersion } from "../analysis/format.js";
 import { buildGame } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
-// A game with a full root and a root class (docs/full-root.md): both classes run on the partial-root runtime (ABI 2
+// A game with a full root and a root class (docs/full-root.md): both classes run on the partial-root runtime (of the format version
 // logic), the device class reacting to the root's timeline events. A game with a full root has no requests.
 const games = fileURLToPath(new URL("../../games/", import.meta.url));
 const project = join(games, "full-claims", "tsconfig.json");
@@ -21,23 +22,24 @@ test("full-claims builds its root class and its players' reactions for the parti
     assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-game-generic.js", "adapter-player-generic.js",
       "class-1.js", "class-2.js", "package.bin"]);
 
-    // Header: 'G', name, revision, corrections "liveCorrections" (bits 1–2), full root, ABI 2.
+    // Header: 'G', the format version, name, revision, corrections "liveCorrections" (bits 1–2), full root.
     const bytes = Buffer.from(await readFile(join(dir, "package.bin")));
     const name = "full-claims";
-    const header = 1 + 2 + name.length + 4;
-    assert.deepEqual([...bytes.subarray(header, header + 3)], [4, 1, 2]);
+    assert.equal(bytes.readUInt16LE(1), formatVersion);
+    const header = 1 + 2 + 2 + name.length + 4;
+    assert.deepEqual([...bytes.subarray(header, header + 2)], [4, 1]);
 
     // Classes in name order: player 1, the game 2. The organizer's call tests the claims, a value of the game, and pushes
     // a timeline event. The claims only grow and are tested only with atLeast, so they are an LVar (docs/state.md).
     const player = await readFile(join(dir, "class-1.js"), "utf8");
     const game = await readFile(join(dir, "class-2.js"), "utf8");
-    assert.match(game, /api\.configure\(true, 2, 2\);/);
+    assert.match(game, new RegExp(`api\\.configure\\(true, 2, ${formatVersion}\\);`));
     assert.match(game, /return n\.lvar\(0, 0\) >= 3 && n\.read\(0\) <= 999;/);
     assert.match(game, /n\.pushTimelineEvent\(1, \[n\.read\(0\)\]\);/);
 
     // The claim changes a value of the game; the reaction is event 2, with the timeline event's data and one arm a
     // guard. The player registers the timeline event's layout and sends nothing.
-    assert.match(player, /api\.configure\(true, 1, 2\);/);
+    assert.match(player, new RegExp(`api\\.configure\\(true, 1, ${formatVersion}\\);`));
     assert.match(player, /api\.on\(2, 1\);\n\s*api\.captureDefinition\(2, 1, 0, 1000, 1, 1\);/);
     assert.match(player, /api\.message\(1, 1, 0, 1000, 1\);/);
     assert.doesNotMatch(player, /api\.message\(0,|request/);

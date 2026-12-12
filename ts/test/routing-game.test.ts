@@ -26,16 +26,15 @@ test("the routing game builds for a full root in the default mode, with truck gu
     // No arm of the truck's visits is shadowed by the arms before it.
     assert.deepEqual(result.diagnostics.filter(d => d.code === 1020).map(d => d.messageText), []);
 
-    // Package header: 'G', str16 name, u32 revision, u8 pause, u8 root, u8 abi, u32 hash, u16 key count. The package
-    // fits the 64 KiB a device caches.
+    // Package header: 'G', u16 format version, str16 name, u32 revision, u8 pause, u8 root, u32 hash, u16 key count.
+    // The package fits the 64 KiB a device caches.
     const bytes = Buffer.from(await readFile(join(out, "package.bin")));
     assert.ok(bytes.length <= 64 * 1024, `package of ${bytes.length} B`);
-    const name = bytes.readUInt16LE(1);
-    assert.equal(bytes[1 + 2 + name + 4 + 1], 1, "needs a full root");
-    assert.equal(bytes[1 + 2 + name + 4 + 2], 2, "played in LocalPlay: the default mode");
+    const name = bytes.readUInt16LE(3);
+    assert.equal(bytes[1 + 2 + 2 + name + 4 + 1], 1, "needs a full root");
     // A router's letter (from its name), links, duration, capacity, four colours and five amounts; the game-wide duty;
     // a truck's colour (from the card's). The truck capacity is the declared max of a truck's load, not a key.
-    assert.equal(bytes.readUInt16LE(1 + 2 + name + 4 + 3 + 4), 14);
+    assert.equal(bytes.readUInt16LE(1 + 2 + 2 + name + 4 + 2 + 4), 14);
 
     // The generated guards: `finish` is due at `start`'s recorded game time plus the setup's duration, and a crash
     // tests the bit of the truck's last router in the host's links.

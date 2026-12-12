@@ -127,7 +127,7 @@ int main(int argc, char** argv) {
     auto named_setup = decode(execute(named.snapshot, "op=export-setup&revision=1&id=setup-1"));
     assert(named_setup.rows.size() == 2 && named_setup.rows[0].match == Row::name_match);
     assert(named_setup.rows[0].name == "B" && named_setup.rows[0].class_name == "source");
-    assert(named_setup.info == std::vector{bricks::tet::Setup::Value{key("duty"), 2}});
+    assert((named_setup.info == std::vector{bricks::tet::Setup::Value{key("duty"), 2}}));
     assert(execute(named.snapshot, "op=list").body.find("\"info\":\"duty=2\"") != std::string::npos);
     // A name TET would refuse is refused here: 1 to 12 ASCII letters, digits, '-' or '_'.
     assert(execute("", "op=save-setup&revision=0&id=&name=A&game=demo&assignments=name%3DAbc-12_xyz9").changed);
@@ -143,8 +143,8 @@ int main(int argc, char** argv) {
     auto teams = execute("", "op=save-setup&revision=0&id=&name=A&game=demo&assignments=&info=duty%3D2+teamNames%3DFoxes%2COwls");
     assert(teams.changed);
     auto teams_setup = decode(execute(teams.snapshot, "op=export-setup&revision=1&id=setup-1"));
-    assert(teams_setup.info == std::vector{bricks::tet::Setup::Value{key("duty"), 2}});
-    assert(teams_setup.names == std::vector{bricks::tet::Setup::Names{.key = key("teamNames"), .names = {"Foxes", "Owls"}}});
+    assert((teams_setup.info == std::vector{bricks::tet::Setup::Value{key("duty"), 2}}));
+    assert((teams_setup.names == std::vector{bricks::tet::Setup::Names{.key = key("teamNames"), .names = {"Foxes", "Owls"}}}));
     assert(execute("", "op=save-setup&revision=0&id=&name=A&game=demo&assignments=&info=teamNames%3DFoxes%2C").status == 400);
 
     // The previous formats still load: BADMIN04's setups have no card rows, and neither BADMIN04's nor BADMIN05's
@@ -179,7 +179,7 @@ int main(int argc, char** argv) {
     auto v6_frozen = execute(v6, "op=export-session-setup&revision=2&id=session-2");
     auto v6_setup = decode(v6_frozen);
     assert(rows(v6_setup, true).size() == 2 && rows(v6_setup, false).size() == 1);
-    assert(v6_setup.info == std::vector{bricks::tet::Setup::Value{key("duty"), 2}});
+    assert((v6_setup.info == std::vector{bricks::tet::Setup::Value{key("duty"), 2}}));
     auto v6_saved = execute(v6, "op=create-session&revision=2&name=Again&seed=1&setup=setup-1");
     assert(v6_saved.snapshot.starts_with("4241444d494e3039"));
     assert(execute(v6_saved.snapshot, "op=export-session-setup&revision=3&id=session-2").artifact ==

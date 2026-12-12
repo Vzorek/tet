@@ -51,6 +51,7 @@ std::string package_json(const tet::PackageIndex& index, std::span<const std::ui
     std::string out = "{\"id\":" + quote(hex(tet::object_id(bytes))) + ",\"name\":" + quote(index.name) +
                       ",\"revision\":" + std::to_string(index.revision) + ",\"size\":" + std::to_string(bytes.size()) +
                       ",\"root\":" + quote(index.required_root == tet::RootType::Full ? "full" : "partial") +
+                      ",\"format\":" + std::to_string(tet::format_version) +
                       ",\"classes\":[";
     for (std::size_t i = 0; i < index.classes.size(); ++i) {
         if (i)
@@ -72,6 +73,19 @@ std::string package_json(const tet::PackageIndex& index, std::span<const std::ui
     }
 
     return out + "]}";
+}
+
+/**
+ * Why a game of format version `game` is not for `where`, of format version `has` (empty if it says none): what needs
+ * which, and what to reflash or rebuild (docs/storage.md#format-version).
+ */
+std::string format_refusal(std::uint16_t game, const std::string& has, std::string_view where) {
+    const auto older = !has.empty() && std::all_of(has.begin(), has.end(), [](char c) { return c >= '0' && c <= '9'; }) &&
+                       has.size() < 6 && std::stoul(has) > game;
+    return "this game needs Tet format " + std::to_string(game) + "; " + std::string(where) + " has " +
+           (has.empty() ? "an older Tet without a format" : "format " + has) + ": " +
+           (older ? "rebuild the game with the Tet of " + std::string(where)
+                  : "reflash " + std::string(where) + " with the Tet of the game");
 }
 
 Fields parse(std::string_view form) {
@@ -108,13 +122,14 @@ struct Status {
     /// The root it can be, `partial` or `full` (`capability=`); whether it runs on a computer, and its radio is there.
     std::string capability = "partial";
     bool computer = false, linked = true;
+    std::string format;           ///< The root's format version (`format=`), or empty if its firmware says none.
 
     /// With `loaded` and `started`, which every client tests instead of comparing the session with zeros of its own.
     std::string json() const {
         return "{\"mac\":" + quote(mac) + ",\"session\":" + quote(session) + ",\"setup\":" + quote(setup) +
                ",\"game\":" + quote(game) + ",\"seq\":" + quote(seq) + ",\"running\":" + quote(running) +
                ",\"provisioning\":" + quote(provisioning) + ",\"error\":" + quote(error) + ",\"problem\":" + quote(problem) +
-               ",\"warning\":" + quote(warning) + ",\"loaded\":" + (loaded() ? "true" : "false") +
+               ",\"warning\":" + quote(warning) + ",\"format\":" + quote(format) + ",\"loaded\":" + (loaded() ? "true" : "false") +
                ",\"started\":" + (started ? "true" : "false") + ",\"root\":" + (root ? "true" : "false") +
                ",\"capability\":" + quote(capability) + ",\"computer\":" + (computer ? "true" : "false") +
                ",\"linked\":" + (linked ? "true" : "false") + "}";
@@ -187,6 +202,9 @@ Status status(RootConsole& console) {
              fields.at("root") == "1"};
     if (fields.count("capability"))
         s.capability = fields.at("capability");
+
+    if (fields.count("format"))
+        s.format = fields.at("format");
 
     s.computer = fields.count("computer") && fields.at("computer") == "1";
     s.linked = !fields.count("link") || fields.at("link") == "up";
@@ -1054,6 +1072,10 @@ RootResult RootProxy::execute(std::string_view form) {
                 bytes.push_back(number(std::string_view(artifact).substr(i, 2), 16));
 
             if (game) {
+                // A package of another format version than this page's cannot be read; nor installed on a root of it.
+                if (const auto found = tet::package_format(bytes); found && *found != tet::format_version)
+                    throw std::invalid_argument(format_refusal(*found, std::to_string(tet::format_version), "this page"));
+
                 auto index = tet::decode_package_index(bytes);
                 package = package_json(index, bytes);
             } else {
@@ -1168,6 +1190,9 @@ RootResult RootProxy::execute(std::string_view form) {
 
         if (op == "install-package" && observed.running == "1")
             return fail(409, "Pause the current session before installing a game package");
+
+        if (op == "install-package" && observed.format != std::to_string(tet::format_version))
+            return fail(409, format_refusal(tet::format_version, observed.format, "the root"));
 
         if (op == "upload" || op == "install-package") {
             object = hex(store(*console_, bytes));

@@ -1,7 +1,9 @@
 """A simulated root on a pseudo-terminal, answering the console as the firmware does: for root_service.py and try_page.py."""
 import hashlib
 import os
+import pathlib
 import pty
+import re
 import select
 import struct
 import threading
@@ -12,12 +14,12 @@ SETUP, NOTES = 0x5345545500000000, 0x4e4f544500000000
 def stored_id(data):
     """The library id of an encoded object (docs/storage.md): a game's hash, or the number of a setup or of its notes."""
     if data[:1] in (b'S', b'D'):
-        return (SETUP if data[:1] == b'S' else NOTES) | int.from_bytes(data[1:3], 'little')
+        return (SETUP if data[:1] == b'S' else NOTES) | int.from_bytes(data[3:5], 'little')
     return int.from_bytes(hashlib.sha256(data).digest()[:8], 'big')
 
 def parse_notes(data):
     """What the root's notes say of devices (docs/sessions.md), by MAC."""
-    at = 3
+    at = 5  # After 'D', the format version and the setup number.
     def get(n):
         nonlocal at
         at += n
@@ -35,13 +37,18 @@ def parse_notes(data):
 def encode_notes(number, devices):
     """The root's notes of setup `number`, saying that of devices."""
     string = lambda text: bytes([len(text.encode())]) + text.encode()
-    out = b'D' + number.to_bytes(2, 'little') + len(devices).to_bytes(2, 'little')
+    out = b'D' + FORMAT.to_bytes(2, 'little') + number.to_bytes(2, 'little') + len(devices).to_bytes(2, 'little')
     for mac, d in sorted(devices.items()):
         out += mac.to_bytes(6, 'little') + bytes([(d['link'] is not None) + 2 * bool(d['place']) + 4 * bool(d['nickname'])])
         if d['link'] is not None: out += string(d['link'])
         if d['place']: out += string(d['place'][0]) + struct.pack('<HH', *d['place'][1:])
         if d['nickname']: out += string(d['nickname'])
     return out
+
+
+# The format version of this Tet, as include/bricks/tet/format.hpp says it (docs/storage.md#format-version).
+FORMAT = int(re.search(r'format_version = (\d+);', (pathlib.Path(__file__).resolve().parents[2] /
+                                                    'include/bricks/tet/format.hpp').read_text()).group(1))
 
 class Root:
     def __init__(self):
@@ -57,6 +64,7 @@ class Root:
         self.running = 0
         self.provisioning = 0
         self.root = 1  # 0: an ordinary device, until `root 1 now`.
+        self.format = FORMAT  # The format version its firmware says; None: older firmware that says none.
         self.corrected = []  # The `correct` lines the organizer sent.
         self.fail = None
         self.reject = None
@@ -173,7 +181,8 @@ class Root:
                     os.write(self.fd, b'TET ROLE root=1\r\nTET OK root 1\r\n')
                     continue
                 if op == 'status':
-                    reply = f'TET STATUS mac=020000000001 root={self.root} capability=full seq={self.seq} session={self.session:08x} setup={self.setup:04x} game={self.game:016x} running={self.running} started={int(self.started)} provisioning={self.provisioning} error={self.hard_error or "none"} uptime=1234'
+                    said = '' if self.format is None else f' format={self.format}'
+                    reply = f'TET STATUS mac=020000000001 root={self.root}{said} capability=full seq={self.seq} session={self.session:08x} setup={self.setup:04x} game={self.game:016x} running={self.running} started={int(self.started)} provisioning={self.provisioning} error={self.hard_error or "none"} uptime=1234'
                 else:
                     value = 0
                     if op == 'data':

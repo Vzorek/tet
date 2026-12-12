@@ -7,11 +7,12 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { adapterTables } from "../analysis/adapter-core.js";
 import { buildGame } from "../analysis/game-build.js";
+import { formatVersion } from "../analysis/format.js";
 import { formatDiagnostic } from "../analysis/project.js";
 import { partialGoldenSource } from "./partial-golden-source.js";
 
 // See docs/rules.md: a partial-root package that uses the partial-root runtime's constructs is emitted for it, with
-// execution ABI 2 and the generated exports `rule`, `on`, `observe`, `message`, `contribute`, `lvar`, `request` and
+// the format version and the generated exports `rule`, `on`, `observe`, `message`, `contribute`, `lvar`, `request` and
 // `pushTimelineEvent`. The golden package is shared with the C++ tests (`package_tests`, `partial_js_tests`), which decode it and run
 // its classes.
 const golden = fileURLToPath(new URL("../../../test/fixtures/package-partial-golden.hex", import.meta.url));
@@ -64,7 +65,7 @@ async function buildGolden(source = partialGoldenSource) {
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
-test("a partial-root package with partial-root runtime constructs builds with ABI 2 and matches the shared golden bytes", async () => {
+test("a partial-root package with partial-root runtime constructs builds with the format version and matches the shared golden bytes", async () => {
   const { errors, report, files } = await buildGolden();
   // Compare messages, never the diagnostics: their source nodes make assert's diff of a failure grow without bound.
   assert.deepEqual(errors.map(item => formatDiagnostic(item)), []);
@@ -72,17 +73,18 @@ test("a partial-root package with partial-root runtime constructs builds with AB
   if (process.env.TET_UPDATE_GOLDEN) await writeFile(golden, bytes.toString("hex") + "\n");
   assert.equal(bytes.toString("hex"), (await readFile(golden, "utf8")).trim());
 
-  // Header: 'G', name, revision, the pause byte, partial root, ABI 2; no device limit follows.
+  // Header: 'G', the format version, name, revision, the pause byte, partial root; no device limit follows.
   const name = "partial-golden";
   assert.equal(bytes[0], 0x47);
-  const header = 1 + 2 + name.length + 4;
-  assert.deepEqual([...bytes.subarray(header, header + 3)], [0, 0, 2]);
+  assert.equal(bytes.readUInt16LE(1), formatVersion);
+  const header = 1 + 2 + 2 + name.length + 4;
+  assert.deepEqual([...bytes.subarray(header, header + 2)], [0, 0]);
 
   // Classes in name order: player is class 1, the game class 2. Each line below was checked against the source.
   const player = files.get("class-1.js")!.toString("utf8");
   const game = files.get("class-2.js")!.toString("utf8");
   const has = (code: string, ...lines: string[]) => assert.ok(code.includes(lines.join("\n")), lines.join("\n"));
-  has(player, "api.configure(true, 1, 2);");
+  has(player, `api.configure(true, 1, ${formatVersion});`);
   // The player's local Sum picks is a u32 field, after its other fields and before celebrate's due time.
   has(player, "api.field([4,0,4294967295,0,0,0,65541,0,0,1,4,4]);");
   // Targets in declaration order: game.best (Max 0..300) and game.teams.points (a Sum, slots 0 and 1). The player

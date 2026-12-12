@@ -7,13 +7,13 @@ is the root and the only device in the game.
 
 - The field is the 10×10. The snake starts `startLength` (3) cells long in row 4, its head at column 4, heading right.
 - It takes one step a second.
-- An arrow of either cross sets its next move. An arrow back into the snake, against the way of its last step, is
+- A press of an arrow of either cross (`left_up_pressed`, ...) sets its next move. An arrow back into the snake, against the way of its last step, is
   refused. Of several arrows within one second, the last one counts.
 - Eating the food grows the snake by one and scores a point. The next food appears on a random free cell.
 - Walls end the round; the snake doesn't wrap around. Running into itself also ends it; the cell its tail leaves in the
   same step is free. A full board (no free cell left) ends the round too.
-- Either middle button (`left_enter`, `right_enter`) starts a new round once none is on. The best score is kept across
-  rounds.
+- A press of either middle button (`left_enter_pressed`, `right_enter_pressed`) starts a new round once none is on.
+  The best score is kept across rounds.
 - While the organizer pauses the game, the snake stands still.
 
 The 10×10 shows a green play sign before the first round. During a round it shows the snake in green, its head brighter,

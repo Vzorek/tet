@@ -53,9 +53,10 @@ template <class Node> class RootConsole {
             const auto& state = root.device().state();
             char out[256];
             std::snprintf(out, sizeof out,
-                          "TET STATUS mac=%012llx root=1 seq=%llu session=%08llx setup=%04x game=%016llx running=%d started=%d "
-                          "provisioning=%d error=%s capability=full",
-                          static_cast<unsigned long long>(mac), static_cast<unsigned long long>(state.seq),
+                          "TET STATUS mac=%012llx root=1 format=%u seq=%llu session=%08llx setup=%04x game=%016llx running=%d "
+                          "started=%d provisioning=%d error=%s capability=full",
+                          static_cast<unsigned long long>(mac), static_cast<unsigned>(tet::format_version),
+                          static_cast<unsigned long long>(state.seq),
                           static_cast<unsigned long long>(state.session), static_cast<unsigned>(state.setup),
                           static_cast<unsigned long long>(state.game),
                           state.timeline.running(), state.timeline.boundaries() != 0, root.provisioning(),

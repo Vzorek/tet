@@ -50,7 +50,7 @@ std::string hex(std::string_view text) {
 /// A distinct valid game: the beacon with another revision.
 std::vector<std::uint8_t> beacon(std::uint8_t revision) {
     std::vector<std::uint8_t> out(std::begin(beacon_package::package), std::end(beacon_package::package));
-    out[1 + 2 + std::string_view("beacon").size()] = revision;
+    out[1 + 2 + 2 + std::string_view("beacon").size()] = revision; // After the format version and the name.
     return out;
 }
 

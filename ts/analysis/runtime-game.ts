@@ -1,4 +1,5 @@
 import { layoutOf, targetWidth, type Layout } from "./layout.js";
+import { formatVersion } from "./format.js";
 import { callbackEffects, statePartNames, sharedKinds, containerActions, operationPredicates, ruleArms, tableLine, type GameModel, type Action, type CallbackEffect, type Capture, type Operand, type Operation, type Predicate, type Field, type RootRequest, type RuleArm, type Target } from "./game-model.js";
 
 /**
@@ -18,7 +19,7 @@ function placed(layout: Layout, index: number): readonly [number, number] {
   return [entry.width, entry.offset];
 }
 
-/** The C++ `LvarKind` codes of `api.target` in ABI 2. */
+/** The C++ `LvarKind` codes of `api.target` in logic of the format version. */
 const lvarKinds = { flag: 0, max: 1, counter: 2 } as const;
 
 /**
@@ -63,7 +64,7 @@ export function targetSlots(target: Target): number {
 }
 
 /**
- * Executable logic of a class (package ABI 2): its events, and as further handler entries the root
+ * Executable logic of a class (of the format version, `format.ts`): its events, and as further handler entries the root
  * class's request rules or a device class's reactions. It calls `contribute`, `lvar`,
  * `request` and `pushTimelineEvent` from rules, and registers `rule`, `on`, `observe` and `message`; see
  * docs/architecture.md. `requests` are the package's request types, which the root class
@@ -79,10 +80,10 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
   const parts = game.transactions ?? [];
   const containers = game.containers ?? [];
   const lines = [
-    '// Generated executable partial-root game (ABI 2). State, LVar components and validation remain native.',
+    '// Generated executable partial-root game. State, LVar components and validation remain native.',
     '(function(api) {',
     '  var n = api;',
-    `  api.configure(${!!game.classInfo}, ${game.classInfo?.code ?? 1}, 2);`,
+    `  api.configure(${!!game.classInfo}, ${game.classInfo?.code ?? 1}, ${formatVersion});`,
   ];
   const layout = layoutOf(game);
   for (const [index, field] of game.fields.entries()) {

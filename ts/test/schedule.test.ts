@@ -190,8 +190,8 @@ const player = deviceClass({ name: "player", state: { local: { seen: Sum() }, gl
 player.on("add", player.state.global.n.add(1)).precondition(player.state.global.n.atLeast(0));
 player.on("see", player.state.local.seen.add(1));
 `;
-  // magic, u16 name length, name, u32 revision, then the pause byte.
-  const pauseByte = (bytes: Buffer) => bytes[1 + 2 + bytes.readUInt16LE(1) + 4];
+  // magic, u16 format version, u16 name length, name, u32 revision, then the pause byte.
+  const pauseByte = (bytes: Buffer) => bytes[1 + 2 + 2 + bytes.readUInt16LE(3) + 4];
 
   // The pause byte holds only the corrections setting.
   await scratch(`${counted}export default definePackage({ root: "full", classes: [player] });\n`, async (project, dir) => {

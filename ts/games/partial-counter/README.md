@@ -2,7 +2,7 @@
 
 One `player` class whose `discover` button counts in a local `Sum`, which in a game with a
 partial root is an ordinary local word with a single writer. The package derives as partial
-(execution ABI 2), so devices play it on the partial-root runtime (`PartialSession`): each discovery is an
+(of the format version), so devices play it on the partial-root runtime (`PartialSession`): each discovery is an
 `E` record in the device's journal; besides run control and the cache, the device
 sends only the state carrier's `0xc0` frames.
 The C++ suites use it as the plain partial-root package: `node_loading_tests` and

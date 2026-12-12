@@ -7,6 +7,7 @@
 #include <concepts>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -132,6 +133,24 @@ class Sensors {
     virtual std::optional<std::int32_t> reading(std::string_view name) const = 0;
 };
 
+/**
+ * @brief One parameter of a hardware event: its name, as the device type declares it in `ts/analysis/device-types.ts`,
+ * and its value. See docs/screens.md.
+ */
+struct EventParameter {
+    std::string_view _name;
+    std::uint32_t _value = 0;
+
+    bool operator==(const EventParameter&) const = default;
+};
+
+/// A hardware event's parameters, in the order its device type declares them; empty for an event without any.
+using EventParameters = std::span<const EventParameter>;
+
+/// A hardware event that has parameters: `parameters()` gives them, as anything an `EventParameters` can view.
+template <typename Event>
+concept ParameterizedEvent = requires(const Event& event) { EventParameters(event.parameters()); };
+
 namespace detail {
 
 template <typename Event>
@@ -144,7 +163,8 @@ struct named_event : std::bool_constant<events::NamedEvent<Event>> {};
  * errors out.
  *
  * `Events` lists the hardware's event types, each named for the device adapter (`static constexpr std::string_view
- * name`); the hardware is their source (`on<Event>(handler)`). `apply` takes the renderer's result each render tick,
+ * name`); the hardware is their source (`on<Event>(handler)`). An event with parameters gives them by `parameters()`
+ * (`ParameterizedEvent`), and the device adapter's handler receives them. `apply` takes the renderer's result each render tick,
  * `error` takes the hard error instead while one lasts. `guest` says which kind of guest is on the device's reader, if
  * any; hardware without a reader always says none. `reading(name)` is a current physical reading, for the device
  * adapter's poll function, and `physical_version()` counts the hardware's `update()` calls, each saying that a reading may

@@ -11,7 +11,7 @@ Each type has a folder of its name in `devices/`.
 An ESP32-C3 board with lamps, which flash when the organizer looks for it, and two buttons: SW1 at GPIO 1 and SW2 at GPIO 0, to ground when pressed (the pins of the board's own firmware, SemiSemafor). Both held as it starts make it the [root](#one-of-them-is-the-root).
 
 - **Root**: partial; full as the radio of a root on a computer ([bridge mode](#bridge-mode)).
-- **Events**: for each button, by `sw1_` or `sw2_` and its gesture: `pressed`, `released`, `clicked`, `double_clicked`, `hold_started` and `hold_ended`; `both_clicked`, a click of both at once; `tap` and `light`, which come from the [console](console.md).
+- **Events**: for each button, by `sw1_` or `sw2_` and its gesture: `pressed`, `released`, `clicked`, `double_clicked`, `hold_started` and `hold_ended`; `chord`, a click of both at once, with the [parameter](screens.md#parameters) `buttons`, their mask: 1 SW1, 2 SW2, so always 3; `tap` and `light`, which come from the [console](console.md).
 - **Readings**: `sw1` and `sw2`, 0 released, 1 pressed, 2 held past half a second; `battery`, set from the console.
 - **Screen**: prints what it would show.
 - **Console**: over USB.
@@ -40,11 +40,13 @@ RoboticsBrno's Logic, versions 2.0 and 2.1: an ESP32-S3, ten buttons in two cros
 
 - **Root**: partial; full as the radio of a root on a computer ([bridge mode](#bridge-mode)), at the 115200 baud of its
   USB-UART bridge.
-- **Events**: `left_up`, `left_down`, `left_left`, `left_right`, `left_enter`, and the same with `right_`: a press of the button.
-- **Readings**: each button by its name, 1 while it is held.
+- **Events**: each button, `left_up`, `left_down`, `left_left`, `left_right`, `left_enter` and the same with `right_`, makes `<button>_pressed`, `_released`, `_clicked`, `_double_clicked`, `_hold_started` and `_hold_ended`, as `left_up_pressed`. Clicks of two or more buttons of one cross together make one chord in place of their clicks, `left_chord` or `right_chord`, with the [parameter](screens.md#parameters) `buttons`: a bit for each button pressed, 1 up, 2 down, 4 left, 8 right, 16 enter. Up and down together are 3, all five 31. The two crosses never make one chord, so two players can share a board. A button held as the board starts makes nothing until it is let go and pressed again.
+- **Readings**: each button by its name: 0 released, 1 pressed, 2 held past half a second.
 - **Screen**: [a colour for each LED](screens.md#the-logic-boards), or for a whole strip: the 5 LEDs on top, and the 10×10. LEDs are dimmed to an eighth. A hard error turns the top strip red and sounds one long low tone. When the organizer looks for it, both flash white and it chirps three times.
 - **Sound**: the RG box's five [cues](screens.md#the-logic-boards), as short tones, or tones of the adapter's own.
 - **Console**: at the USB port of the USB-UART bridge.
+
+The gestures come from the bricks `buttons` component, one `Group<5>` for each cross (`devices/logic/inputs.hpp` names every event, and gives a chord its mask; `hardware.hpp`). A press, a release and the start and end of a hold reach the game in the pass of the main loop that finds them, a double click at its second release, and a click 300 ms after its release, while it waits for a chord. A chord of all five buttons comes as soon as its last click is known, one of fewer 300 ms after its last release. Timings: a 20 ms debounce, a click let go within 200 ms, a hold past 500 ms, a second press within 200 ms of a release for a double click, and clicks within 50 ms of each other in one chord.
 
 The pins come from RoboticsBrno's Logic_library and their KiCad files in RB3205-Logic. Both versions are drawn in that repo's `hardware/v2.0` folder: its silkscreen reads `Logic v2.0` up to February 2024 and `Logic v2.1` from 96069f5 (March 2024) on. Logic_library knows only 2.0 and chooses the version when it is built, not by detecting the board.
 
@@ -136,11 +138,11 @@ A game needs a *root*: the device at the organizer's computer. Any device can be
 
 The indication stays as long as the device is the root, and no game can hide it; only a hard error and the organizer's blink go over it. As a device becomes the root, it flashes: blue on the lamps, LED and strips, ROOT in the bar of an `rg_box`. Held on a device that is the root already, the buttons only flash.
 
-`semaphore` reads its buttons in the firmware as `Switches` and `s3-root` as `root_button`, in their `main.cpp`; the Logic boards and `robodeck` read them as their hardware's readings, `left_enter` and `right_enter` or `boot`.
+`semaphore` reads its buttons in the firmware as `Switches` and `s3-root` as `root_button`, in their `main.cpp`; the Logic boards as their hardware's `enters_held`, `left_enter` and `right_enter` debounced, also since switching on; `robodeck` as its hardware's reading `boot`.
 
 ### The semaphore's buttons
 
-The gestures come from the bricks `buttons` component (its `docs/gestures.md`), a port of the button library of the tet-jaculus firmware. It debounces each button for 20 ms. A press held past 500 ms is a hold; a release not followed by a second press within 200 ms is a click; a second press makes a double click instead. A click waits 300 ms for the other button's, to become `both_clicked` in place of the two, so a click reaches the game about 300 ms after its release. Its events pass through a bricks event loop that the main loop runs, so the game takes them on the main loop's task.
+The gestures come from the bricks `buttons` component (its `docs/gestures.md`), a port of the button library of the tet-jaculus firmware. It debounces each button for 20 ms. A press held past 500 ms is a hold; a release not followed by a second press within 200 ms is a click; a second press makes a double click instead. A click waits 300 ms for the other button's, to become `chord` in place of the two (bricks' `ChordClicked` of a `buttons::Group<2>`), so a click reaches the game about 300 ms after its release. Its events pass through a bricks event loop that the main loop runs, so the game takes them on the main loop's task.
 
 A button held while switching on is no press until it is let go. A gesture that begins within the first 10 seconds, when both buttons may be making the device the root, is not the game's; the root's buttons see the buttons' debounced levels, holds from switching on included.
 

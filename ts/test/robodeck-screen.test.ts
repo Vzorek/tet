@@ -54,5 +54,5 @@ test("robodeck's screen helper keeps a palette and writes the pixels as runs, ro
 });
 
 test("robodeck's hardware events are the deck's buttons", () => {
-  assert.deepEqual(deviceEvents("robodeck"), ["boot", "up", "down", "left", "right"]);
+  assert.deepEqual(deviceEvents("robodeck"), { boot: {}, up: {}, down: {}, left: {}, right: {} });
 });

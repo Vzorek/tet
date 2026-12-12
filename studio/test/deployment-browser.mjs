@@ -1,12 +1,15 @@
 // Real panel + real shared C++ RootProxy Wasm, with only the serial byte device faked.
 import { openStarter } from "./starter.mjs";
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+// The format version the root says, this Tet's (docs/storage.md#format-version).
+const format = (await readFile(new URL('../../include/bricks/tet/format.hpp', import.meta.url), 'utf8')).match(/format_version = (\d+);/)[1];
 const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const browser = await chromium.launch({headless:true, executablePath:process.env.CHROMIUM_PATH});
 const context = await browser.newContext({viewport:{width:1440,height:1000}});
 const page = await context.newPage();
 const errors=[];page.on('pageerror',e=>errors.push(e.message));
-await page.addInitScript(()=>{
+await page.addInitScript(format=>{
   const state={commands:[],chooserGestures:[],opens:[],closed:0,garble:false,bytes:[],putIds:[]};
   window.serialFixture=state;
   Object.defineProperty(navigator,'serial',{value:{requestPort:async()=>{
@@ -23,7 +26,7 @@ await page.addInitScript(()=>{
       readable:new ReadableStream({start(controller){input=controller;}}),
       writable:new WritableStream({async write(bytes){
         const command=new TextDecoder().decode(bytes).trimEnd();state.commands.push(command);
-        if(command==='status')reply('I (42) root: serial monitor log\r\nTET STATUS root=1 mac=020000000001 session=0 setup=0 game=0 seq=0 running=0 started=0 error=none\r\n');
+        if(command==='status')reply('I (42) root: serial monitor log\r\nTET STATUS root=1 format='+format+' mac=020000000001 session=0 setup=0 game=0 seq=0 running=0 started=0 error=none\r\n');
         else if(command.startsWith('sync'))reply(`TET ERROR ${command}: unknown command\n`);
         else if(command.startsWith('games '))reply(state.garble?'TET NOISE\n':'TET OK games 1 0 0\n');
         else if(command.startsWith('data ')){
@@ -38,7 +41,7 @@ await page.addInitScript(()=>{
       }}),
     };
   }}});
-});
+}, format);
 try {
   await page.goto(process.env.STUDIO_URL || 'http://127.0.0.1:5190');
   await openStarter(page);

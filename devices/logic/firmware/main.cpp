@@ -331,9 +331,10 @@ void print_status(Node& node, bool is_root) {
     auto& device = node.device();
     const auto& state = device.state();
 
-    printf("TET STATUS mac=%012llx root=%d capability=partial seq=%llu session=%08lx setup=%04x game=%016llx timeline=%u/%uB running=%d started=%d provisioning=%d "
+    printf("TET STATUS mac=%012llx root=%d capability=partial format=%u seq=%llu session=%08lx setup=%04x game=%016llx timeline=%u/%uB running=%d started=%d provisioning=%d "
            "clock=%d time=%llu items=%u received=%u overflowed=%u error=%s ttl=%u radio=%d hear=%s loss=%u sent=",
-           device_mac(), is_root, state.seq, static_cast<unsigned long>(state.session),
+           device_mac(), is_root, static_cast<unsigned>(bricks::tet::format_version), state.seq,
+           static_cast<unsigned long>(state.session),
            static_cast<unsigned>(state.setup), static_cast<unsigned long long>(state.game),
            static_cast<unsigned>(state.timeline._entries.size()), static_cast<unsigned>(state.timeline.bytes()),
            state.timeline.running(), state.timeline.boundaries() != 0, device.provisioning(), device.clock()._synchronized, device.clock().now(now_ms()),
@@ -544,13 +545,15 @@ class Console {
         } else if (name == "share") {
             result = corrections_console::share(*m_node, in, now_ms());
         } else if (name == "in") {
-            // A press of the button named, as a bench script makes it. Answers whether it became an event of the game.
+            // A press of the button named, as a bench script makes it, and a chord's mask after its name. Answers
+            // whether it became an event of the game.
             std::string event;
-            in >> event;
+            std::string buttons;
+            in >> event >> buttons;
             const auto before = m_node->_events;
 
-            if (!m_hardware.post(event))
-                throw std::runtime_error("unknown event");
+            if (!m_hardware.post(event, std::strtoul(buttons.c_str(), nullptr, 16)))
+                throw std::runtime_error("unknown event, or a mask that is no chord");
 
             result = m_node->_events - before;
         } else if (name == "bridge") {
@@ -801,7 +804,7 @@ template <class Link> [[noreturn]] void run_bridge(Mesh& mesh, const Link& link)
                 watch.poll(node);
 
                 const auto since = role.listening_since();
-                const auto change = role.poll(now_ms(), now_ms(), since && node.heard_root(*since), hardware->reading("left_enter") == 1 && hardware->reading("right_enter") == 1,
+                const auto change = role.poll(now_ms(), now_ms(), since && node.heard_root(*since), hardware->enters_held(),
                                               console.becoming_root());
 
                 if (role.confirmed())
