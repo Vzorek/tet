@@ -165,7 +165,7 @@ class BasicDevice {
         m_trickle.heard(local_ms);
     }
 
-    /// The root's latest command, pushed once by Flood (`Airtime::flood`); `Airtime::Priority::Command`.
+    /// The root's latest command, flooded once (`Airtime::flood`); `Airtime::Priority::Command`.
     Airtime::Source& commands() {
         return m_commands;
     }

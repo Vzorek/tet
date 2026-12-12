@@ -31,7 +31,7 @@ inline constexpr std::size_t session_bytes = 5;      ///< A session id, worst ca
 inline constexpr std::size_t sequence_bytes = 5; ///< A sequence or timeline event number, worst case.
 
 /**
- * @brief `0xc1`: a device's unacknowledged events from `first` on, by Flood to the root, named by its 6-byte id.
+ * @brief `0xc1`: a device's unacknowledged events from `first` on, toward the root, named by its 6-byte id.
  *
  * Each event is its length as a varint and its bytes, which only the game type reads: a request of a game with a
  * partial root, a Bayou operation. Reading keeps views into the frame's bytes.

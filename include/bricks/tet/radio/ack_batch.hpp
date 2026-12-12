@@ -16,7 +16,7 @@ namespace bricks::tet {
  * @brief The root's acknowledgements waiting to go out, one per device: the highest event sequence it holds.
  *
  * The root adds a device only after its event is durable, and again for a duplicate, so a resident whose ack was lost
- * hears it again. Both game types use it (docs/radio.md). Up to 130 devices go in one `0xc2` frame, by Flood, so
+ * hears it again. Both game types use it (docs/radio.md). Up to 130 devices go in one flooded `0xc2` frame, so
  * residents two hops away hear it as they heard the request. Pending acks queue in a `std::deque`, whose fixed blocks
  * never move, and each device's place in it is a `PerDevice` lookup, so there is no resident limit and no scan. See
  * docs/radio.md.

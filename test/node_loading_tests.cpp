@@ -140,7 +140,12 @@ struct Resident {
     explicit Resident(std::uint64_t mac, std::string device_type = "generic", std::string class_name = "player") {
         node = std::make_unique<Node>(flash.storage(), mac, std::move(device_type), std::move(class_name),
                                       tet::bayou::link_datagram_bytes, false, [] { return 5; });
-        node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { nearby.push_back(bytes); };
+        node->send = [this](const bricks::disnet::mesh::SendOptions& options, std::span<const std::uint8_t> payload) {
+            if (options.kind == bricks::disnet::mesh::Kind::Neighborhood)
+                nearby.emplace_back(payload.begin(), payload.end());
+
+            return bricks::disnet::mesh::SendResult::Queued;
+        };
     }
 
     std::uint64_t put(std::span<const std::uint8_t> bytes) {
@@ -213,11 +218,15 @@ void invalid_assignments_do_not_run(const Packages& packages) {
     // It says so within 4 seconds, and after 10, 20, 40 and from then on every 60 seconds, each up to 4 more.
     std::vector<std::uint64_t> said;
     std::uint64_t now = 0;
-    ghost.node->send = [&](const std::vector<std::uint8_t>& bytes, std::uint8_t) {
-        const auto frame = tet::JoinFrame::read(bytes);
+    ghost.node->send = [&](const bricks::disnet::mesh::SendOptions& options, std::span<const std::uint8_t> payload) {
+        const std::vector<std::uint8_t> bytes(payload.begin(), payload.end());
+        if (options.kind != bricks::disnet::mesh::Kind::Neighborhood) {
+            const auto frame = tet::JoinFrame::read(bytes);
 
-        if (frame && frame->class_index == tet::JoinFrame::no_class && frame->type == "generic")
-            said.push_back(now / 1000);
+            if (frame && frame->class_index == tet::JoinFrame::no_class && frame->type == "generic")
+                said.push_back(now / 1000);
+        }
+        return bricks::disnet::mesh::SendResult::Queued;
     };
 
     for (; now <= 200'000; now += 100)
@@ -640,11 +649,17 @@ void unanswered_joins_go_on(const Packages& packages) {
     Resident spare(spare_mac);
     std::vector<std::uint64_t> joins;
     std::uint64_t now = 0;
-    spare.node->send = [&](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
-        if (bytes[0] == tet::JoinFrame::tag) {
-            joins.push_back(now);
-            require(ttl >= 10, "heard far away");
+    spare.node->send = [&](const bricks::disnet::mesh::SendOptions& options, std::span<const std::uint8_t> payload) {
+        const std::vector<std::uint8_t> bytes(payload.begin(), payload.end());
+        [[maybe_unused]] const std::uint8_t ttl =
+            options.kind == bricks::disnet::mesh::Kind::Neighborhood ? 1 : options.ttl;
+        if (options.kind != bricks::disnet::mesh::Kind::Neighborhood) {
+            if (bytes[0] == tet::JoinFrame::tag) {
+                joins.push_back(now);
+                require(ttl >= 10, "heard far away");
+            }
         }
+        return bricks::disnet::mesh::SendResult::Queued;
     };
     const auto game = spare.put(packages.partial);
     spare.put(tet::encode(lineup(packages.partial_name, 1, {})));

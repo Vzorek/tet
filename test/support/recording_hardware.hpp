@@ -140,8 +140,11 @@ inline std::uint32_t owner_of(const tet::Register& control, std::uint64_t mac) {
 /// Sends every frame `node` sends, by Flood or to neighbours alike, to `out`: for tests whose links are explicit, where
 /// the TTL plays no part.
 template <typename N, typename Out> void wire(N& node, Out out) {
-    node.send = [out](const std::vector<std::uint8_t>& bytes, std::uint8_t) { out(bytes); };
-    node.send_nearby = out;
+    node.send = [out](const bricks::disnet::mesh::SendOptions&, std::span<const std::uint8_t> payload) {
+        const std::vector<std::uint8_t> bytes(payload.begin(), payload.end());
+        out(bytes);
+        return bricks::disnet::mesh::SendResult::Queued;
+    };
 }
 
 } // namespace bricks::tet::test

@@ -21,7 +21,7 @@ namespace bricks::tet {
 
 /**
  * @brief `0xcb`: the root tells one device in its reach the class the organizer stored on it, or that it has none any
- * more; or tells a device by Flood that it admitted it with its class, or to show itself.
+ * more; or tells a device, flooded, that it admitted it with its class, or to show itself.
  *
  * Wire format, little endian: the tag, u32 session, the device's 6-byte id, u8 what, and for a link str8 class, for an
  * answer u8 class index and u32 owner number (0 but under a full root).
@@ -136,7 +136,7 @@ class LinkSender final : public Airtime::Source {
 };
 
 /**
- * @brief `0xcc`: a device tells the root by Flood which card is on its reader, or that none is any more.
+ * @brief `0xcc`: a device tells the root which card is on its reader, or that none is any more.
  *
  * Wire format, little endian: the tag, u32 session, the card's 6-byte id (0: none), u8 class index (`no_class`: it has none
  * in this session, or not one the device hosts), u8 1 if it is labelled, u8 colour, u16 marking.

@@ -3,7 +3,9 @@
 // the one it declares (`class`, both kept in NVS). Inputs, outputs and root commands remain available over UART0. BoxHardware connects the native
 // display and touch to the same runtime hardware boundary (docs/devices.md).
 #include "bricks/disnet/esp_now.hpp"
-#include "bricks/disnet/flood.hpp"
+#include "bricks/disnet/mesh.hpp"
+#include "bricks/disnet/radio_link.hpp"
+#include "bricks/tet/radio/filtered_radio.hpp"
 #include "bricks/tet/console_library.hpp"
 #include "bricks/tet/console_linking.hpp"
 #include "bricks/tet/console_params.hpp"
@@ -62,22 +64,23 @@ void on_allocation_failed(std::size_t, std::uint32_t, const char*) {
 }
 
 using Transport = bricks::disnet::esp_now::EspNow;
-using Router = bricks::disnet::Flood<Transport>;
+using Radio = bricks::tet::FilteredRadio<Transport>;
+using Mesh = bricks::disnet::mesh::Mesh;
 // ESP-NOW v2 (ESP-IDF 6.1 sends up to 1470 bytes per frame without configuration): every tet frame fits one datagram.
-static_assert(Router::max_payload_size == bricks::tet::bayou::max_datagram_bytes);
-using Packet = bricks::disnet::TransportPacket<Transport::Address>;
+static_assert(Radio::max_raw_bytes >= bricks::disnet::mesh::datagram_bytes);
+static_assert(bricks::disnet::mesh::payload_bytes == bricks::tet::bayou::max_datagram_bytes);
 using bricks::tet::Device;
 
 constexpr const char* device_type = "rg_box";
 constexpr uart_port_t console_uart = UART_NUM_0;
 constexpr std::uint8_t radio_channel = 6;
-constexpr std::size_t max_queued_packets = 32;
+/// Frames heard between two passes of the loop, up to 1470 bytes each: enough for a long tick.
+constexpr bricks::disnet::mesh::PacketQueue::Config radio_queue{.bytes = 8192, .packets = 48};
 /// Radio, console and `Node::tick` each pass; the renderer runs only when `Node` says it is due.
 constexpr TickType_t loop_period = pdMS_TO_TICKS(20);
 
-/// Packets from the ESP-NOW callback, drained by the main loop.
-std::mutex incoming_mutex;
-std::deque<Packet> incoming;
+/// Guards `reach`, which the ESP-NOW callback reads.
+std::mutex reach_mutex;
 
 struct Stats {
     std::map<std::uint8_t, unsigned> sent; ///< By packet kind, its first byte.
@@ -563,7 +566,7 @@ class Console {
             reach.isolated = read_hex(in) != 0;
         } else if (name == "hear") {
             // Together with the radio callback, which reads this.
-            std::lock_guard lock(incoming_mutex);
+            std::lock_guard lock(reach_mutex);
             reach.allowed.clear();
             std::uint64_t mac;
 
@@ -603,48 +606,36 @@ class Console {
     init_radio();
 
     auto& transport = Transport::singleton();
-    // Every frame by Flood carries the TTL `Airtime::flood` gives it; the router's own is never used.
-    Router router(transport, Router::Config{.ttl = bricks::tet::fixed_flood_ttl});
-    transport.register_callback([](Packet packet) {
-        std::lock_guard lock(incoming_mutex);
-
-        if (!reach.hears(to_u64(packet.source.data())))
-            return;
-
-        if (incoming.size() < max_queued_packets)
-            incoming.push_back(std::move(packet));
-        else
-            ++stats.overflowed;
+    Radio radio(transport, [](const Transport::Address& source) {
+        std::lock_guard lock(reach_mutex);
+        return reach.hears(to_u64(source.data()));
     });
+    bricks::disnet::mesh::RadioLink link(radio, now_ms, {.queue = radio_queue});
+    std::array<bricks::disnet::mesh::Link*, 1> links{&link};
+    Mesh mesh({.self = transport.my_address(), .boot = static_cast<std::uint16_t>(esp_random()), .domain = 0}, links);
 
     const bool is_root = load_is_root();
     // On the heap, off the 24 KiB main task; a loaded session (relay ring included) is a further heap allocation.
     const auto console_hardware = std::make_unique<BoxHardware>();
     const auto owned = std::make_unique<Node>(*console_hardware, storage(is_root), device_mac(), device_type,
-                                              load_text("class"), Router::max_payload_size, is_root, random_u64);
+                                              load_text("class"), bricks::disnet::mesh::payload_bytes, is_root, random_u64);
     auto& node = *owned;
     node.set_identifier(console_hardware->identifier());
 
-    const auto send = [&](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
+    node.send = [&](const bricks::disnet::mesh::SendOptions& options, std::span<const std::uint8_t> bytes) {
         if (reach.isolated)
-            return;
+            return bricks::disnet::mesh::SendResult::Queued;
 
         ++stats.sent[bytes[0]];
-        router.send({.source = {}, .target = Transport::broadcast_address(), .source_seq = 0, .payload = bytes}, ttl);
+        return mesh.send(options, bytes);
     };
-    node.send = send;
-    node.send_nearby = [&](const std::vector<std::uint8_t>& bytes) { send(bytes, bricks::tet::nearby_ttl); };
+    node.writable = [&] { return mesh.writable(); };
     node.on_failure = [](bricks::tet::Error error, std::uint64_t session, std::string_view problem) {
         failures().record(error, session, static_cast<std::uint32_t>(now_ms()), problem);
     };
     node.set_stored_class(load_text("linked"));
     node.on_link = [](const std::string& class_name) { store_text("linked", class_name); };
     node.on_blink = [] { blinking_until = now_ms() + blink_ms; };
-    router.register_callback([&](Packet packet) {
-        ++stats.received;
-        // The signal strength reaches the node only for a frame heard straight from its sender (Flood).
-        node.receive(to_u64(packet.source.data()), packet.payload, now_ms(), packet.rssi);
-    });
 
     Console console(node, *console_hardware, is_root);
     PartialWatch watch;
@@ -658,14 +649,12 @@ class Console {
         const auto began = esp_timer_get_time();
 
         try {
-            std::deque<Packet> batch;
-            {
-                std::lock_guard lock(incoming_mutex);
-                batch.swap(incoming);
-            }
-
-            for (const auto& packet : batch)
-                router.handle_packet(packet);
+            mesh.poll(now_ms(), [&](const bricks::disnet::mesh::Received& message) {
+                ++stats.received;
+                // The signal strength comes only with a message heard straight from its sender.
+                node.receive(message);
+            });
+            stats.overflowed = static_cast<unsigned>(link.overflow());
 
             node.poll(now_ms());
             update_shell(*console_hardware, node, is_root);

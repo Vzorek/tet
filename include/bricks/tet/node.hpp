@@ -85,9 +85,10 @@ class Node {
 
     using RootServices = RootSessionServices;
 
-    /// Broadcasts a packet by Flood with a TTL (`Airtime::flood`), or to neighbours only; may be empty.
-    std::function<void(const std::vector<std::uint8_t>&, std::uint8_t ttl)> send;
-    std::function<void(const std::vector<std::uint8_t>&)> send_nearby;
+    /// Hands a frame to the network (`disnet::mesh::Network::send`), with its kind, TTL and priority; may be empty.
+    std::function<disnet::mesh::SendResult(const disnet::mesh::SendOptions&, std::span<const std::uint8_t>)> send;
+    /// Whether the network takes the next frame (`disnet::mesh::Network::writable`); empty: always.
+    std::function<bool()> writable;
 
     /// Told when a hard error stops a session, with the session and why, e.g. to keep it in the `FailureLog`; may be empty.
     std::function<void(Error, std::uint64_t session, std::string_view problem)> on_failure;
@@ -130,14 +131,10 @@ class Node {
         if (!m_services.commitment.select)
             throw std::runtime_error("commitment policy requires a selector");
 
-        m_airtime.send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
-            if (send)
-                send(bytes, ttl);
+        m_airtime.send = [this](const disnet::mesh::SendOptions& options, std::span<const std::uint8_t> bytes) {
+            return send ? send(options, bytes) : disnet::mesh::SendResult::Queued;
         };
-        m_airtime.send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
-            if (send_nearby)
-                send_nearby(bytes);
-        };
+        m_airtime.writable = [this] { return !writable || writable(); };
         m_airtime.attach(m_device.commands(), Airtime::Priority::Command);
         m_airtime.attach(m_device.neighbours(), Airtime::Priority::Register);
         m_airtime.attach(m_replicator, Airtime::Priority::Transfer);
@@ -582,6 +579,16 @@ class Node {
         return applied;
     }
 
+    /// A message the network received, at its arrival time on the local clock.
+    void receive(const disnet::mesh::Received& message) {
+        DeviceId sender = 0;
+
+        for (const auto byte : std::span(message.id.origin.data(), device_id_bytes))
+            sender = sender << 8 | byte;
+
+        receive(sender, message.payload, message.received_at_ms, message.rssi);
+    }
+
     /**
      * Sender is the original transport sender, not the last relay hop. `rssi` is the frame's signal strength in dBm
      * when the radio measured it and the frame came straight from its sender; it tells how far a neighbor is.
@@ -897,16 +904,16 @@ class Node {
         return m_airtime;
     }
 
-    /// The same, to configure its Flood TTL (`Airtime::flood`).
+    /// The same, to configure its flood TTL (`Airtime::flood`).
     Airtime& airtime() {
         return m_airtime;
     }
 
   private:
     /**
-     * A device's join, by Flood until the root answers it: `quick_tries` times every
+     * A device's join, toward the root until the root answers it: `quick_tries` times every
      * `period_ms`, then every `slow_ms` and up to `slow_spread_ms` more, so that a hundred devices without a root do
-     * not fill the air. Each join sent again is a failed delivery for the Flood TTL, which adapts while the device
+     * not fill the air. Each join sent again is a failed delivery for the flood TTL, which adapts while the device
      * joins, as an uplink's retries are. A device without a class says by the same frame that it waits for one, ever
      * less often, as nothing answers that until the organizer links it.
      */
@@ -1696,7 +1703,7 @@ class Node {
      */
     void open_session(const Register& control, const Setup& setup, const PackageIndex* index,
                       std::optional<Admission> own = std::nullopt) {
-        // The old session goes first: it detaches its sources and resets the Flood TTL, which the new one then sets.
+        // The old session goes first: it detaches its sources and resets the flood TTL, which the new one then sets.
         unload();
         SessionResident resident{.mac = m_mac,
                                  .is_root = m_is_root,

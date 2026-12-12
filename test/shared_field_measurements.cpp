@@ -8,6 +8,7 @@
 // One run a process, as ns-3 allows no more. Each phase prints one line.
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
+#include "support/flood_sender.hpp"
 #include "support/schwi_common.hpp"
 
 #include "bricks/schwi/ns3_radio.hpp"
@@ -143,10 +144,7 @@ struct Resident {
             mac(index), "generic", index == root ? "game" : counting ? "member" : index % 2 ? "altar" : "shrine",
             Flood::max_payload_size,
             index == root, [this] { return random(); }, tet::RootType::Full);
-        node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
-            router->send(packet(bytes), ttl);
-        };
-        node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { router->send(packet(bytes), 1); };
+        node->send = bricks::tet::flood_sender(*router);
         router->register_callback([this](Packet received) {
             node->receive(mac(received.source.value - 1u), received.payload, local(), received.rssi);
         });

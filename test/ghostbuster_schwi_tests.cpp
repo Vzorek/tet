@@ -57,14 +57,11 @@ struct Resident {
     // As on a device: a 576 KiB journal (docs/storage.md).
     esp_partition_t journal{144 * 4096}, first{32 * 4096}, second{32 * 4096};
     std::mt19937_64 random;
-    SchwiTransport transport;
-    std::unique_ptr<Router> router;
+    std::unique_ptr<MeshNetwork> network;
     std::unique_ptr<tet::test::Node> node;
 
-    explicit Resident(std::size_t i)
-        : index(i), skew(1000 + 333'333 * i), random(i),
-          transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
-        router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
+    explicit Resident(std::size_t i) : index(i), skew(1000 + 333'333 * i), random(i) {
+        network = std::make_unique<MeshNetwork>(mac(index), [this] { return local(); });
         tet::test::Node::RootServices services;
 
         if (index == Root)
@@ -73,24 +70,13 @@ struct Resident {
 
         node = std::make_unique<tet::test::Node>(
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
-            mac(index), "generic", classes[index], Router::max_payload_size, index == Root, [this] { return random(); },
-            tet::RootType::Full, std::move(services));
-        node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
-            router->send(packet(bytes), ttl);
-        };
-        node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { router->send(packet(bytes), 1); };
-        router->register_callback([this](Packet received) {
-            node->receive(mac(received.source.value - 1u), received.payload, local(), received.rssi);
-        });
-        transport.register_callback([this](Packet packet) { router->handle_packet(packet); });
+            mac(index), "generic", classes[index], MeshNetwork::payload_bytes, index == Root,
+            [this] { return random(); }, tet::RootType::Full, std::move(services));
+        network->serve(*node);
     }
 
     std::uint64_t local() const {
         return static_cast<std::uint64_t>(now.count()) + skew;
-    }
-
-    static Packet packet(const std::vector<std::uint8_t>& bytes) {
-        return {.source = {}, .target = SchwiTransport::broadcast_address(), .source_seq = 0, .payload = bytes};
     }
 };
 
@@ -119,7 +105,7 @@ struct Field {
             }),
             schwi::on<schwi::PacketReceived>([](schwi::Context& ctx, State& state, const schwi::PacketReceived& event) {
                 bind(ctx, *state.resident);
-                state.resident->transport.handle_radio_receive(event.payload, dbm(event.rssi));
+                state.resident->network->heard(mac(event.source.value), event.payload, dbm(event.rssi));
             }));
 
         // The charger north, the ghost south, the artefact east, the portal west; the packs with the root in the middle;
@@ -178,7 +164,7 @@ struct Field {
 
     static void bind(schwi::Context& ctx, Resident& resident) {
         resident.now = std::chrono::duration_cast<std::chrono::milliseconds>(ctx.now().time_since_epoch());
-        resident.transport.bind(ctx);
+        resident.network->bind(ctx);
     }
 
     Resident& resident(std::size_t i) {

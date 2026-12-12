@@ -829,7 +829,7 @@ class FullSession final : public Session {
     /**
      * Both ends of the uplink (docs/radio.md): a resident sends its own operations through it, and the root
      * acknowledges what each owner's history holds. Duplicates on the root and retries on a resident are failed
-     * deliveries for the resident's Flood TTL, which adapts for the session.
+     * deliveries for the resident's flood TTL, which adapts for the session.
      */
     void open_uplink(std::uint32_t session) {
         if (m_resident.is_root) {

@@ -118,7 +118,7 @@ struct Correction {
     }
 };
 
-/// The `0xc7` frame: the root's pending pause corrections, at most one per device, by Flood: the tag, the session, then
+/// The `0xc7` frame: the root's pending pause corrections, at most one per device, flooded: the tag, the session, then
 /// the corrections' bytes to its end.
 struct CorrectionFrame {
     static constexpr std::uint8_t tag = 0xc7;

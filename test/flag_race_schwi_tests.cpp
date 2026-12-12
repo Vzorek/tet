@@ -28,6 +28,7 @@
 #include <optional>
 #include <random>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -57,56 +58,10 @@ enum : std::uint8_t { Bonus = 1, Won };
 
 std::vector<std::uint8_t> package;
 
-/// A TTL every resident gives Flood instead of the one `Airtime::flood` adapts, as a fixed-TTL firmware would; 0 for
-/// the adapted one. Joins keep the adapted TTL, so that a device farther than the fixed TTL from the root still joins
-/// and the session's traffic is what is compared.
+/// A TTL every resident gives flooded messages instead of the one `Airtime::flood` adapts, as a fixed-TTL firmware
+/// would; 0 for the adapted one. Joins keep the adapted TTL, so that a device farther than the fixed TTL from the root
+/// still joins and the session's traffic is what is compared.
 std::uint8_t flood_ttl = 0;
-
-/// Schwi's transport, counting what the resident puts on the air, Flood's rebroadcasts included.
-class CountingTransport {
-  public:
-    using Address = SchwiAddress;
-    static constexpr std::size_t max_payload_size = SchwiTransport::max_payload_size;
-
-    std::size_t _sent = 0;
-    std::size_t _bytes = 0; ///< Tet bytes of what it sent, without Flood's header.
-    double _air = 0;        ///< Airtime of what it sent, in µs (`air_us`).
-
-    explicit CountingTransport(Address self) : m_radio(self) {}
-
-    static constexpr Address broadcast_address() {
-        return SchwiTransport::broadcast_address();
-    }
-
-    Address my_address() const {
-        return m_radio.my_address();
-    }
-
-    void bind(schwi::Context& ctx) {
-        m_radio.bind(ctx);
-    }
-
-    void send(Packet packet) {
-        const auto bytes = packet.payload.size() - (1 + sizeof(Address));
-        ++_sent;
-        _bytes += bytes;
-        _air += air_us(bytes);
-        m_radio.send(std::move(packet));
-    }
-
-    void register_callback(bricks::disnet::TransportReceiveCallback<Address> callback) {
-        m_radio.register_callback(std::move(callback));
-    }
-
-    void handle_radio_receive(const std::vector<std::byte>& payload, std::optional<std::int8_t> rssi) const {
-        m_radio.handle_radio_receive(payload, rssi);
-    }
-
-  private:
-    SchwiTransport m_radio;
-};
-
-using Flood = bricks::disnet::Flood<CountingTransport>;
 
 /// Whether fields use ns-3's ESP-NOW MAC and PHY (`area --ns3`) instead of Schwi's 6 m reach.
 bool use_ns3 = false;
@@ -159,20 +114,17 @@ struct Resident {
     std::chrono::milliseconds now{0};
     esp_partition_t journal{16 * 4096}, first{32 * 4096}, second{32 * 4096};
     std::mt19937_64 random;
-    CountingTransport transport;
-    std::unique_ptr<Flood> router;
+    Air air; ///< What it put on the air, its restarts included.
+    std::unique_ptr<MeshNetwork> network;
     std::unique_ptr<Node> node;
     double loss = 0;
-    std::map<std::uint8_t, std::size_t> sent; ///< Frames by tag, as Node sent them; Flood's rebroadcasts not counted.
+    std::map<std::uint8_t, std::size_t> sent; ///< Frames by tag, as Node sent them; what it forwards not counted.
     std::size_t frames = 0;                   ///< All frames Node sent.
     /// Frames received since the last poll, on ns-3's radio, with their signal strength.
-    std::vector<std::pair<std::vector<std::byte>, std::optional<std::int8_t>>> inbox;
+    std::vector<std::tuple<tet::DeviceId, std::vector<std::byte>, std::optional<std::int8_t>>> inbox;
 
-    explicit Resident(std::size_t i)
-        : index(i), skew(1000 + 333'333 * i), random(i),
-          transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
+    explicit Resident(std::size_t i) : index(i), skew(1000 + 333'333 * i), random(i) {
         boot();
-        transport.register_callback([this](Packet packet) { router->handle_packet(packet); });
     }
 
     /// How fast this device's crystal runs against true time, in parts per million (`clock`); 0 elsewhere.
@@ -190,30 +142,24 @@ struct Resident {
 
     void boot() {
         node.reset();
-        router = std::make_unique<Flood>(transport, Flood::Config{.ttl = tet::fixed_flood_ttl});
+        network =
+            std::make_unique<MeshNetwork>(mac(index), [this] { return local(); }, MeshNetwork::Mesh::Config{}, &air);
         node = std::make_unique<Node>(
             Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
-            "generic", index == root ? "game" : "player", Flood::max_payload_size, index == root,
+            "generic", index == root ? "game" : "player", MeshNetwork::payload_bytes, index == root,
             [this] { return random(); });
-        node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
-            require(bytes.size() <= Flood::max_payload_size, "every packet must fit the transport");
-            ++sent[bytes[0]];
+        node->send = [this](bricks::disnet::mesh::SendOptions options, std::span<const std::uint8_t> payload) {
+            require(payload.size() <= MeshNetwork::payload_bytes, "every packet must fit the transport");
+            ++sent[payload[0]];
             ++frames;
-            router->send(packet(bytes), flood_ttl && bytes[0] != tet::JoinFrame::tag ? flood_ttl : ttl);
-        };
-        node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
-            require(bytes.size() <= Flood::max_payload_size, "every packet must fit the transport");
-            ++sent[bytes[0]];
-            ++frames;
-            router->send(packet(bytes), 1);
-        };
-        router->register_callback([this](Packet received) {
-            node->receive(mac(received.source.value - 1u), received.payload, local(), received.rssi);
-        });
-    }
 
-    static Packet packet(const std::vector<std::uint8_t>& bytes) {
-        return {.source = {}, .target = SchwiTransport::broadcast_address(), .source_seq = 0, .payload = bytes};
+            if (flood_ttl && options.kind != bricks::disnet::mesh::Kind::Neighborhood && payload[0] != tet::JoinFrame::tag)
+                options.ttl = flood_ttl;
+
+            return network->send(options, payload);
+        };
+        node->writable = [this] { return network->writable(); };
+        network->receive = [this](const bricks::disnet::mesh::Received& message) { node->receive(message); };
     }
 };
 
@@ -267,9 +213,9 @@ struct Field {
                     // On ns-3 like the firmware: a frame waits for the resident's loop, so neighbours that heard one
                     // frame do not all rebroadcast it in the same instant.
                     if (use_ns3)
-                        state.resident->inbox.emplace_back(event.payload, dbm(event.rssi));
+                        state.resident->inbox.emplace_back(mac(event.source.value), event.payload, dbm(event.rssi));
                     else
-                        state.resident->transport.handle_radio_receive(event.payload, dbm(event.rssi));
+                        state.resident->network->heard(mac(event.source.value), event.payload, dbm(event.rssi));
                 }));
 
         for (std::size_t i = 0; i < count; ++i) {
@@ -311,7 +257,7 @@ struct Field {
 
     static void bind(schwi::Context& ctx, Resident& resident) {
         resident.now = std::chrono::duration_cast<std::chrono::milliseconds>(ctx.now().time_since_epoch());
-        resident.transport.bind(ctx);
+        resident.network->bind(ctx);
     }
 
     std::uint32_t team(std::size_t i) const {
@@ -364,10 +310,11 @@ struct Field {
                                return;
                            }
 
-                           for (const auto& [frame, rssi] : std::exchange(resident(i).inbox, {}))
-                               resident(i).transport.handle_radio_receive(frame, rssi);
+                           for (const auto& [from, frame, rssi] : std::exchange(resident(i).inbox, {}))
+                               resident(i).network->heard(from, frame, rssi);
 
                            node(i).poll(local);
+                           resident(i).network->poll();
                        }});
 
             sim.run_until(schwi::Simulation::TimePoint{now + 20ms});
@@ -1053,9 +1000,9 @@ void area(std::uint8_t ttl, std::uint8_t start) {
     std::vector<double> air_on_air(field.count);
 
     for (std::size_t i = 0; i < field.count; ++i) {
-        on_air[i] = field.resident(i).transport._sent;
-        bytes_on_air[i] = field.resident(i).transport._bytes;
-        air_on_air[i] = field.resident(i).transport._air;
+        on_air[i] = field.resident(i).air._sent;
+        bytes_on_air[i] = field.resident(i).air._bytes;
+        air_on_air[i] = field.resident(i).air._air;
         own[i] = field.resident(i).frames;
     }
 
@@ -1170,7 +1117,7 @@ void area(std::uint8_t ttl, std::uint8_t start) {
             ++residents;
             low = std::min<unsigned>(low, field.node(i).airtime().flood().ttl());
             high = std::max<unsigned>(high, field.node(i).airtime().flood().ttl());
-            air += static_cast<double>(field.resident(i).transport._sent - on_air[i]) / seconds;
+            air += static_cast<double>(field.resident(i).air._sent - on_air[i]) / seconds;
             sent += static_cast<double>(field.resident(i).frames - own[i]) / seconds;
 
             if (active[i])
@@ -1200,14 +1147,14 @@ void area(std::uint8_t ttl, std::uint8_t start) {
 
     for (std::size_t i = 0; i < field.count; ++i) {
         acks += i != root && claimed[i];
-        all_air += field.resident(i).transport._sent - on_air[i];
-        all_bytes += field.resident(i).transport._bytes - bytes_on_air[i];
-        all_us += field.resident(i).transport._air - air_on_air[i];
+        all_air += field.resident(i).air._sent - on_air[i];
+        all_bytes += field.resident(i).air._bytes - bytes_on_air[i];
+        all_us += field.resident(i).air._air - air_on_air[i];
         raised += field.node(i).airtime().flood()._raised;
         lowered += field.node(i).airtime().flood()._lowered;
     }
 
-    std::cout << "  root on air " << static_cast<double>(field.resident(root).transport._sent - on_air[root]) / seconds
+    std::cout << "  root on air " << static_cast<double>(field.resident(root).air._sent - on_air[root]) / seconds
               << "/s; all devices " << static_cast<double>(all_air) / seconds << " frames/s over " << seconds << " s; "
               << acks << " of " << field.count - 1 << " claims acknowledged; per device per minute "
               << static_cast<int>(static_cast<double>(all_air) / field.count / seconds * 60) << " frames, "
@@ -1295,8 +1242,8 @@ void crowd(std::size_t devices, std::uint64_t seed) {
         std::size_t frames = 0;
 
         for (std::size_t i = 0; i < field.count; ++i) {
-            us += field.resident(i).transport._air;
-            frames += field.resident(i).transport._sent;
+            us += field.resident(i).air._air;
+            frames += field.resident(i).air._sent;
         }
 
         return std::pair{us, frames};

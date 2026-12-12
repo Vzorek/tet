@@ -500,7 +500,7 @@ inline RegisterPacket decode_register_packet(std::span<const std::uint8_t> bytes
 }
 
 /**
- * @brief `0xc3`: a device tells the root the class it plays and the setup row that matched it, by Flood until the root
+ * @brief `0xc3`: a device tells the root the class it plays and the setup row that matched it, until the root
  * answers, more rarely after the first minute (docs/sessions.md); or it has no class, and waits until the organizer
  * stores one on it.
  *
