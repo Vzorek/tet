@@ -1,10 +1,14 @@
 import { createServer } from "node:http";
 import { readFile, realpath } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { resolve, sep, extname } from "node:path";
+import { join, resolve, sep, extname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { runProject } from "./operations.mjs";
+import { AdminStore, RootHost, adminWeb } from "./admin.mjs";
 const web = fileURLToPath(new URL("../dist/web", import.meta.url));
+const admin = fileURLToPath(adminWeb).replace(/[\\/]$/, "");
+/// The largest request of the admin page, as the admin service takes them (admin/include/bricks/admin).
+const adminLimits = { "/api/root": 2 * 64 * 1024 + 1024, "/api/workspace": 73728, "/api/host": 4096 };
 const mime = {
   ".html": "text/html",
   ".js": "text/javascript",
@@ -14,8 +18,15 @@ const mime = {
   ".svg": "image/svg+xml",
   ".ttf": "font/ttf",
 };
-export async function serve(workspace, { port = 0 } = {}) {
+/// Studio at `/`, and the admin page at `/admin/` with its workspace and the root (docs/admin-internals.md#tet-studio-and-tet-root). `serial` gives the
+/// serial ports, `{ SerialPort, list }`, as the `serialport` package does. Without `studio`, only the admin page and
+/// the root, at `address`.
+export async function serve(workspace, { port = 0, serial, studio = true, address = "127.0.0.1" } = {}) {
   const token = randomBytes(24).toString("hex");
+  const folder = join(workspace.root, ".tet", "admin");
+  const store = new AdminStore(folder);
+  const root = new RootHost(folder, serial ?? (await import("serialport")));
+  await root.start();
   let origin,
     operation = false;
   const server = createServer(async (req, res) => {
@@ -34,6 +45,42 @@ export async function serve(workspace, { port = 0 } = {}) {
       )
         return json(403, { error: "Untrusted origin" });
       const path = new URL(req.url, origin).pathname;
+      // The admin page asks as it asks the admin service: a header that no other site can send unasked.
+      if (Object.hasOwn(adminLimits, path)) {
+        if (req.method === "GET" && path === "/api/workspace")
+          return json(...answer(await store.transact("op=list")));
+        if (
+          req.method !== "POST" ||
+          req.headers["x-bricks-admin"] !== "1" ||
+          req.headers["content-type"] !== "application/x-www-form-urlencoded"
+        )
+          return json(403, { error: "Not the admin page" });
+        const chunks = [];
+        let size = 0;
+        for await (const chunk of req) {
+          size += chunk.length;
+          if (size > adminLimits[path]) return json(413, { error: "Request too large" });
+          chunks.push(chunk);
+        }
+        const form = Buffer.concat(chunks).toString("utf8");
+        if (path === "/api/workspace") return json(...answer(await store.transact(form)));
+        if (path === "/api/root") {
+          const { status, body } = await root.execute(form);
+          return json(status, body);
+        }
+        const fields = Object.fromEntries(new URLSearchParams(form));
+        if (fields.op === "devices") return json(200, await root.devices());
+        if (fields.op === "choose") {
+          const { status, body } = await root.choose({ kind: fields.kind, port: fields.port });
+          return json(status, body);
+        }
+        return json(404, { error: "Unknown operation" });
+      }
+      if (!studio && (path === "/" || path.startsWith("/api/tet/"))) {
+        if (path !== "/") return json(404, { error: "Studio is not served here" });
+        res.writeHead(302, { Location: "/admin/" });
+        return res.end();
+      }
       if (path.startsWith("/api/tet/")) {
         if (req.headers.authorization !== "Bearer " + token)
           return json(401, { error: "Missing Studio access token" });
@@ -76,13 +123,18 @@ export async function serve(workspace, { port = 0 } = {}) {
       }
       if (req.method !== "GET" && req.method !== "HEAD")
         return json(405, { error: "Method not allowed" });
-      const file = await realpath(
-        resolve(
-          web,
-          "." + decodeURIComponent(path === "/" ? "/index.html" : path),
-        ),
-      );
-      if (!file.startsWith(web + sep))
+      if (path === "/admin") {
+        res.writeHead(301, { Location: "/admin/" });
+        return res.end();
+      }
+      const [base, name] = path.startsWith("/admin/")
+        ? [admin, path.slice("/admin".length).replace(/^\/?$/, "/index.html")]
+        : studio
+          ? [web, path === "/" ? "/index.html" : path]
+          : [null];
+      if (!base) return json(404, { error: "Studio is not served here" });
+      const file = await realpath(resolve(base, "." + decodeURIComponent(name)));
+      if (!file.startsWith(base + sep))
         return json(403, { error: "Invalid asset path" });
       const bytes = await readFile(file);
       res.writeHead(200, {
@@ -99,18 +151,25 @@ export async function serve(workspace, { port = 0 } = {}) {
   });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(port, "127.0.0.1", resolve);
+    server.listen(port, address, resolve);
   });
-  origin = "http://127.0.0.1:" + server.address().port;
+  origin = "http://" + (address.includes(":") ? `[${address}]` : address) + ":" + server.address().port;
   return {
     server,
     url: origin + "/#tet=" + token,
+    admin: origin + "/admin/",
     token,
     origin,
-    close: () =>
-      new Promise((resolve, reject) => {
+    root,
+    close: async () => {
+      await new Promise((resolve, reject) => {
         server.close((e) => (e ? reject(e) : resolve()));
         server.closeIdleConnections();
-      }),
+      });
+      await root.close();
+    },
   };
 }
+
+/// A workspace's answer, as the admin service gives it.
+const answer = (result) => [result.status, result];

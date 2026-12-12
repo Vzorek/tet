@@ -1,0 +1,89 @@
+// Simulated boards at simulated serial ports, for the tests of the admin's side of `tet` (tooling/src/admin.mjs).
+import { Duplex } from "node:stream";
+
+/// A board at a serial port, answering its console as the firmware does: as an ordinary device, the root, or a gateway.
+export class Board {
+  constructor(mac, { root = 0, capability = "partial", gateway = false, session = "00000000" } = {}) {
+    Object.assign(this, { mac, root, capability, gateway, session, heard: [], port: null });
+  }
+
+  say(text) {
+    this.port?.say(text + "\r\n");
+  }
+
+  hear(line) {
+    this.heard.push(line);
+    const verb = line.split(" ")[0];
+    if (this.gateway) {
+      if (verb === "hb") return this.say(`TET OK hb ${this.mac} semaphore 1f4 8 0 0 0`);
+      if (verb === "tx") return this.say("TET OK tx 8");
+      if (verb === "status")
+        return this.say(`TET STATUS mac=${this.mac} root=0 gateway=1 computer=1 received=0 free=8 dropped=0`);
+      if (line === "gateway 0") {
+        this.say("TET OK gateway 0");
+        this.gateway = false;
+        return this.say(`TET READY ${this.mac} root=${this.root} reset=1 radio=20`);
+      }
+      return this.say(`TET ERROR ${verb}: this board is the radio of a root on a computer (gateway 0 ends it)`);
+    }
+    if (verb === "status")
+      return this.say(
+        `TET STATUS mac=${this.mac} root=${this.root} capability=${this.capability} seq=0 session=${this.session} ` +
+          `setup=0000 game=0000000000000000 running=0 started=0 provisioning=0 error=none problem="" warning="" output=null`,
+      );
+    if (line === "root 1 now") {
+      this.root = 1;
+      return this.say("TET ROLE root=1\nTET OK root 1");
+    }
+    if (line === "gateway 1") {
+      this.say("TET OK gateway 0");
+      this.gateway = true;
+      return this.say(`TET READY ${this.mac} root=0 gateway=1 reset=1 radio=20`);
+    }
+    this.say(`TET ERROR ${verb}: unknown command`);
+  }
+}
+
+/// `SerialPort` of the `serialport` package, for the boards in `boards`, by path.
+export function serial(boards) {
+  class Port extends Duplex {
+    constructor({ path }) {
+      super();
+      this.path = path;
+      this.isOpen = false;
+      this.pending = "";
+    }
+    static list = async () => [
+      ...Object.keys(boards).map((path) => ({ path, vendorId: "303a" })),
+      { path: "/simulated/ttyS0" },
+    ];
+    open(done) {
+      const board = boards[this.path];
+      if (!board || board.port) return queueMicrotask(() => done(Error("Cannot open " + this.path)));
+      this.board = board;
+      board.port = this;
+      this.isOpen = true;
+      queueMicrotask(() => done(null));
+    }
+    close(done) {
+      if (this.isOpen) {
+        this.isOpen = false;
+        this.board.port = null;
+        this.push(null);
+        this.emit("close");
+      }
+      done?.(null);
+    }
+    say(text) {
+      if (this.isOpen) this.push(Buffer.from(text));
+    }
+    _read() {}
+    _write(chunk, encoding, done) {
+      const lines = (this.pending + chunk.toString()).split("\n");
+      this.pending = lines.pop();
+      for (const line of lines) setTimeout(() => this.isOpen && this.board.hear(line), 1);
+      done();
+    }
+  }
+  return { SerialPort: Port };
+}

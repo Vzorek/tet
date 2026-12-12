@@ -7,7 +7,7 @@ node scripts/package.mjs   # in the folder above: builds build/tet.tgz
 npm --prefix tooling test  # after that
 ```
 
-The package holds all it needs: Studio, the compiler, the simulator and the manual. Whoever installs it needs only Node.js.
+The package holds all it needs: Studio, the admin page with its root, the compiler, the simulator and the manual. Whoever installs it needs only Node.js.
 
 [`project-agents.md`](project-agents.md) is the `AGENTS.md` that `tet init` writes into a new game.
 

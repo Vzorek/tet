@@ -13,14 +13,15 @@ const usage = `TET ${version} — local game development
 Usage: tet <command> [directory] [options]
   init <directory>       Create an example game in a new or empty directory
   docs [page]            Print a page of the manual, or the list of them
-  studio [directory]     Serve Studio and open a browser (--no-open)
+  studio [directory]     Serve Studio and the admin page, open a browser (--no-open)
+  root [directory]       Serve the admin page and the root only (--listen, --address)
   build [directory]      Verify and write .tet/game.tet and .tet/setups/
   test [directory]       Build and run scenario.json; write .tet/trace.json
   mcp [directory]        MCP server over stdio, bound to this directory
   devices                List serial devices as JSON
   deploy [directory] --port <device>  Build and install through RootProxy
   monitor --port <device>            Stream serial output
-Options: --json, --listen <port> (Studio only), --no-open, --help, --version
+Options: --json, --listen <port> (studio, root), --address <ip> (root), --no-open, --help, --version
 Node.js 24+ is required. No hosted service or agent credentials are needed.\n`;
 async function main() {
   const { values, positionals } = parseArgs({
@@ -31,6 +32,7 @@ async function main() {
       json: { type: "boolean" },
       "no-open": { type: "boolean" },
       listen: { type: "string" },
+      address: { type: "string" },
       port: { type: "string" },
     },
   });
@@ -80,16 +82,18 @@ async function main() {
     await (await import("./mcp.mjs")).startMcp(workspace);
     return;
   }
-  if (command === "studio") {
+  if (command === "studio" || command === "root") {
     await workspace.read();
-    const port = Number(values.listen ?? 0);
+    const studio = command === "studio";
+    const port = Number(values.listen ?? (studio ? 0 : 8787));
     if (!Number.isInteger(port) || port < 0 || port > 65535)
       throw Error("Invalid --listen port");
+    if (studio && values.address) throw Error("--address is for tet root");
     const host = await (
       await import("./server.mjs")
-    ).serve(workspace, { port });
-    process.stdout.write(host.url + "\n");
-    if (!values["no-open"]) {
+    ).serve(workspace, { port, studio, address: values.address });
+    process.stdout.write(studio ? host.url + "\n" + "Admin: " + host.admin + "\n" : host.admin + "\n");
+    if (studio && !values["no-open"]) {
       const args =
         process.platform === "darwin"
           ? ["open", [host.url]]

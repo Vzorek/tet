@@ -104,7 +104,7 @@ build_studio() {
         node studio/scripts/build-deployment.mjs &&
         npm --prefix studio run build
 }
-build_tooling() { npm --prefix tooling run prepare:assets; }
+build_tooling() { STUDIO_WASM_BUILD=$work/studio-wasm npm --prefix tooling run prepare:assets; }
 
 build_cpp() {
     cmake -S test -B "$work/cpp" -G Ninja -DCMAKE_BUILD_TYPE=Debug && cmake --build "$work/cpp" -j16

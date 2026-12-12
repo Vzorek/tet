@@ -7,6 +7,7 @@ Any device will do: connected, a device that is not the root yet becomes it. The
 ## Open it
 
 - **In a browser**: the page that needs no service, in Chrome, Edge or a new Firefox. Once opened, it works without internet. Press the plug and choose the device.
+- **With Studio**: `tet studio` on the game's folder serves the page too, at the address it prints after `Admin:` ([the `tet` command](tet.md#tet-studio-folder)). The folder is its workspace. On a computer without a screen, such as a Raspberry Pi, `tet root` serves the page and the root alone.
 - **On a laptop**: the admin service, at `http://127.0.0.1:8787/`. It connects by itself. It can also be the root itself, for a game with a full root, with a `semaphore`, a Logic board or a `robodeck` at its USB as the root's radio ([on a computer](full-root.md#on-a-computer)).
 - **On a phone**: the Tet Organizer app for Android. Press **USB root**; or **Full root**, for the app to be the root itself with a `semaphore` at its USB as the root's radio.
 

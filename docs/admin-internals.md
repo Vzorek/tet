@@ -28,6 +28,7 @@ Both cores are C++, native or as WebAssembly.
   ```
 
   The root's journal and library are in the workspace's `full-root/`. A thread runs the root and the board's port every 20 ms; the port need not be there when the service starts, and is opened again each second while it is gone. `-DADMIN_COMPUTER_ROOT=OFF` builds the service without it, and without bricks and mJaculus, which it fetches (`cmake/bricks.cmake`).
+- **`tet studio` and `tet root`**: the `tet` command, in Node.js ([below](#tet-studio-and-tet-root)).
 - **Without a service**: a Wasm build makes `static/`, a folder for any web host, at an `https` address. The workspace is in the browser, and the root at its USB. The page offers every serial port, of any vendor: Espressif's own USB, a WCH bridge or a Logic board's CP2102 (`offline/usb.js`); the organizer picks the root's. After the first visit it works offline.
 
   ```sh
@@ -39,6 +40,16 @@ Both cores are C++, native or as WebAssembly.
 - **A board** (`esp/`): the service on an ESP32-S3 with an SD card and its own Wi-Fi. [How to build it](../admin/esp/README.md).
 
 Only one program may hold the root's console.
+
+## `tet studio` and `tet root`
+
+`tet studio` serves the admin page at `/admin/` beside Studio, and `tet root` serves it alone (`serve` in `tooling/src/server.mjs`). Both take the game's folder as the workspace, and run the root in their own process (`tooling/src/admin.mjs`):
+
+- **The workspace**: `.tet/admin/workspace.bin`, the admin service's format, read and written by the admin's core in WebAssembly (`AdminStore`, `admin_execute`). Each save goes to a new file that then takes the old one's place.
+- **The root** (`RootHost`): the one the organizer picked, kept in `.tet/admin/root.json`, `{"kind":"board","port":…}` or `{"kind":"computer","port":…}`, the port of the gateway. A board's root is reached through the same proxy as the page without a service uses (`root.js`, `offline/root-link.js`), over the `serialport` package. This computer's root is `ComputerRoot` built to WebAssembly for Node (`admin/src/host_wasm.cpp`, the target `tet_host` of `simulator/CMakeLists.txt`): a timer feeds it what the gateway's port said and runs it every 20 ms, and opens the port again each second while it is gone. Its files are in `.tet/admin/full-root/`, as the admin service's in `full-root/`, and reach the disk at each pass.
+- **The API**: `/api/workspace` and `/api/root` as the admin service's, with the same header and limits, and `/api/host`: `op=devices` lists the serial ports of USB devices that answer `status`, with their MAC, `root`, `gateway` and `capability`, the pick, and whether it may change (`changeable`, false once the root has a game made ready); `op=choose&kind=board|computer&port=…` picks. The port of the root picked is not opened again for the list: its root's status says. A gateway picked as a board's root is told `gateway 0` first. Requests to the root go one at a time, whoever sends them: the page, Studio's deployment panel.
+
+The root runs in the `tet` process, not in the page, so that every client of that process reaches the same root, and the `tet` package needs nothing but Node.js: no native admin service. `tet root` listens at `127.0.0.1:8787`; `--address` and `--listen` change that. Anyone who reaches it at another address controls the root: it asks for no password.
 
 ## Talking to the root
 

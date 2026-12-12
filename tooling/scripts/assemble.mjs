@@ -1,7 +1,7 @@
 // Build-time repository adapters. The resulting package never traverses outside itself.
 import { build } from "esbuild";
 import { cp, mkdir, readdir, writeFile, readFile, rm, access } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 const root = new URL("../", import.meta.url);
 await mkdir(new URL("dist", root), { recursive: true });
 await build({
@@ -44,6 +44,18 @@ for (const name of [...(await readdir(new URL("../docs", root))), "../CONTEXT.md
       text.replaceAll("](../CONTEXT.md", "](CONTEXT.md"),
     );
   }
+// The admin page, served at /admin/, and its WebAssembly for Node: the workspace and the root (docs/admin-internals.md#tet-studio-and-tet-root).
+await rm(new URL("dist/admin", root), { recursive: true, force: true });
+await cp(new URL("../admin/web", root), new URL("dist/admin", root), {
+  recursive: true,
+});
+const wasm = process.env.STUDIO_WASM_BUILD
+  ? pathToFileURL(process.env.STUDIO_WASM_BUILD.replace(/\/?$/, "/"))
+  : new URL("../studio/build-wasm/", root);
+await rm(new URL("dist/host", root), { recursive: true, force: true });
+await mkdir(new URL("dist/host", root));
+for (const name of ["tet_host.js", "tet_host.wasm"])
+  await cp(new URL(name, wasm), new URL("dist/host/" + name, root));
 await writeFile(new URL("dist/package.json", root), '{"type":"module"}\n');
 for (const name of [
   "wasm/tet_simulator.js",
