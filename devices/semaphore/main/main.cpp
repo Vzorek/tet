@@ -288,28 +288,6 @@ void store_root_setting(bricks::tet::RootSetting setting) {
     nvs_close(nvs);
 }
 
-/// Whether the board is the radio of a full root on a computer (`gateway 1`): it then runs no Node
-/// (devices/common/gateway_mode.hpp).
-bool load_gateway() {
-    nvs_handle_t nvs;
-    std::uint8_t value = 0;
-
-    if (nvs_open("tet", NVS_READONLY, &nvs) == ESP_OK) {
-        nvs_get_u8(nvs, "gateway", &value);
-        nvs_close(nvs);
-    }
-
-    return value != 0;
-}
-
-void store_gateway(bool gateway) {
-    nvs_handle_t nvs;
-    ESP_ERROR_CHECK(nvs_open("tet", NVS_READWRITE, &nvs));
-    ESP_ERROR_CHECK(nvs_set_u8(nvs, "gateway", gateway));
-    ESP_ERROR_CHECK(nvs_commit(nvs));
-    nvs_close(nvs);
-}
-
 /// The console's events, by the names the `semaphore` device adapters know.
 struct Tap {
     static constexpr std::string_view name = "tap";
@@ -781,8 +759,8 @@ class Console {
             if (!m_hardware.set(reading, value))
                 throw std::runtime_error("unknown reading");
         } else if (name == "gateway") {
-            // A gateway from the next boot, which is now.
-            store_gateway(read_hex(in) != 0);
+            // A gateway from the next boot, which is now (devices/common/gateway_mode.hpp).
+            bricks::tet::gateway_mode::store(read_hex(in) != 0);
             printf("TET OK gateway 0\n");
             restart();
         } else if (name == "root") {
@@ -864,76 +842,6 @@ class Console {
     }
 };
 
-/// The board as the radio of a full root on a computer, in place of its Node (devices/common/gateway_mode.hpp).
-template <class Link> [[noreturn]] void run_gateway(Mesh& mesh, const Link& link) {
-    using Network = bricks::tet::gateway_mode::Gated<Mesh>;
-    Network network{mesh, reach.isolated};
-    const auto hex = [](bricks::tet::Words& in) {
-        std::string text;
-        in >> text;
-        return std::strtoull(text.c_str(), nullptr, 16);
-    };
-
-    printf("TET READY %012llx root=0 gateway=1 reset=%d radio=%d\n", device_mac(), static_cast<int>(esp_reset_reason()),
-           radio_dbm());
-    fflush(stdout);
-    bricks::tet::gateway_mode::run<Network>({
-        .network = network,
-        .mac = device_mac(),
-        .type = device_type,
-        .now_ms = now_ms,
-        .air =
-            [&link] {
-                const auto heard = link.heard();
-                return bricks::tet::AirHeard{.frames = heard.frames, .bytes = heard.bytes};
-            },
-        .read = [](char* buffer, int size) { return static_cast<int>(usb_serial_jtag_read_bytes(buffer, size, 0)); },
-        .command = [hex](const std::string& line) -> std::optional<std::uint64_t> {
-            bricks::tet::Words in(line);
-            std::string name;
-            in >> name;
-
-            if (name == "gateway") {
-                store_gateway(hex(in) != 0);
-                printf("TET OK gateway 0\n");
-                restart();
-            }
-
-            if (name == "restart")
-                restart();
-
-            if (name == "isolate") {
-                reach.isolated = hex(in) != 0;
-                return 0;
-            }
-
-            if (name == "hear") {
-                std::lock_guard lock(reach_mutex);
-                reach.allowed.clear();
-
-                for (std::uint64_t mac; (mac = hex(in)) != 0;)
-                    reach.allowed.insert(mac);
-
-                return 0;
-            }
-
-            if (name == "loss") {
-                reach.loss_percent = static_cast<unsigned>(hex(in));
-                return 0;
-            }
-
-            return std::nullopt;
-        },
-        .status =
-            [] {
-                return "radio=" + std::to_string(radio_dbm()) + " hear=" + reach.text() +
-                       " loss=" + std::to_string(reach.loss_percent) +
-                       " heap=" + std::to_string(esp_get_free_heap_size()) + " reset=" +
-                       std::to_string(static_cast<int>(esp_reset_reason()));
-            },
-    });
-}
-
 [[noreturn]] void run() {
     init_radio();
 
@@ -947,8 +855,11 @@ template <class Link> [[noreturn]] void run_gateway(Mesh& mesh, const Link& link
     // Each pass reads every frame heard since the last.
     Mesh mesh(bricks::tet::firmware_mesh(transport.my_address(), static_cast<std::uint16_t>(esp_random())), links);
 
-    if (load_gateway())
-        run_gateway(mesh, link);
+    if (bricks::tet::gateway_mode::stored())
+        bricks::tet::gateway_mode::run_with_reach(
+            mesh, link,
+            bricks::tet::gateway_mode::Board<Reach>{reach, reach_mutex, device_mac(), device_type, now_ms,
+                                                    [](char* buffer, int size) { return static_cast<int>(usb_serial_jtag_read_bytes(buffer, size, 0)); }, radio_dbm, restart});
 
     const auto setting = load_root_setting();
 

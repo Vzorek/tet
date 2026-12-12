@@ -1,10 +1,11 @@
 #pragma once
 // A board as the radio of a full root on a computer (`gateway 1`, kept in NVS; docs/full-root.md#on-a-computer): it runs no
 // Node, keeps its mesh, and carries the root's messages over its serial console (bricks/tet/radio/gateway.hpp). Shared by
-// every firmware; each gives its console, its radio's test aids and its status fields, or uses `run_with_reach`.
+// every firmware, through `run_with_reach`; `run` takes any console, test aids and status fields.
 #include "bricks/tet/format.hpp"
 #include "bricks/tet/radio/gateway.hpp"
 #include "bricks/tet/radio/firmware_mesh.hpp"
+#include "bricks/tet/words.hpp"
 #include "recovery.hpp"
 
 #include "esp_heap_caps.h"
@@ -19,7 +20,6 @@
 #include <functional>
 #include <mutex>
 #include <optional>
-#include <sstream>
 #include <string>
 #include <string_view>
 
@@ -183,7 +183,7 @@ template <class Mesh, class Link, class Reach> [[noreturn]] void run_with_reach(
             },
         .read = board.read,
         .command = [board](const std::string& line) -> std::optional<std::uint64_t> {
-            std::istringstream in(line);
+            Words in(line);
             std::string name, word;
             in >> name;
             const auto hex = [&in, &word] { return in >> word ? std::strtoull(word.c_str(), nullptr, 16) : 0ull; };
