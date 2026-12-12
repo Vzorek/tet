@@ -14,6 +14,7 @@ import { argOf, callerMessage, callIn, entriesOf, itemsOf, literalOf, runDefinit
 import { arenaBytes, deviceLimitProblems, deviceLimits, tableBudgets } from "./device-limits.js";
 import { cardLayout, provisionProblems } from "./card-layout.js";
 import { neighborhoodPlan, neighborhoodTimingCode } from "./neighborhood.js";
+import { tickCostCode, tickCostWarnings } from "./tick-cost.js";
 import { interfaceProblems } from "./device-types.js";
 import { timelineDiagnostics } from "./timeline-budget.js";
 import { verifyScopedPackage, applyScopedVerification, applyRootVerification, type ScopedOperationVerification, type ScopedRootVerification } from "./scoped-verification.js";
@@ -221,6 +222,10 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
   diagnostics.push(...neighborhood.warnings.map(warning => warning.node
     ? diagnostic(warning.node, neighborhoodTimingCode, warning.message, false)
     : { ...packageDiagnostic(warning.message), code: neighborhoodTimingCode, category: ts.DiagnosticCategory.Warning }));
+  // Ticks under a second apart, and what their firings cost (docs/storage.md).
+  diagnostics.push(...tickCostWarnings(games, shared?.expectedHours ?? 8).map(warning => warning.node
+    ? diagnostic(warning.node, tickCostCode, warning.message, false)
+    : { ...packageDiagnostic(warning.message), code: tickCostCode, category: ts.DiagnosticCategory.Warning }));
   const runtimePackage: RuntimePackage = { name: metadata.name, revision: metadata.revision,
     // A legacy single-object game has no scopes: its shared object is every device's, replayed whole.
     ...(!classes ? { corrections: "liveCorrections" as const }

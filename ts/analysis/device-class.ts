@@ -52,8 +52,10 @@ export const defaultAdvertiseEvery = 5000;
 export const defaultLeaveAfter = 20_000;
 /** Shortest advertisement period: a resident's airtime allows about four frames a second in all. */
 export const minAdvertiseEvery = 1000;
-/** Shortest tick period, as for a self-scheduling event: at most one firing a second per tick. */
-export const minTickPeriod = minScheduleDelay;
+/** Shortest tick period. Under `slowTickPeriod` the build warns of the journal records and radio its firings cost. */
+export const minTickPeriod = 100;
+/** A tick at least this far apart costs no more than a self-scheduling event: at most one record a second. */
+export const slowTickPeriod = minScheduleDelay;
 /** The default and longest span of one merged run of a tick. */
 export const defaultMaxMerge = 10_000;
 // A package stores key names, labels and device type names as str8.
@@ -2933,11 +2935,13 @@ export function readDeviceClasses(
     }
 
     /**
-     * A tick's period (at least `minTickPeriod`) and merge bound: `maxMerge` from its period through the longer of the
-     * period and `defaultMaxMerge`, which is the default. A guest has none; the game's run on the root.
+     * A tick's period, a build-time constant of at least `minTickPeriod`, and merge bound: `maxMerge` from its period
+     * through the longer of the period and `defaultMaxMerge`, which is the default. A guest has none; the game's run on
+     * the root.
      */
     function tickTiming(name: string, event: Call, input: { period: Expr; options?: Expr }) {
       if (game.guest) fail(event, "A guest class has no ticks: it runs only during a visit, on its host.");
+      if (fieldOf(input.period.value)) fail(input.period, "A tick's period is a number fixed in the game, not a field or param.");
       const period = milliseconds(input.period);
       if (period < minTickPeriod) fail(input.period, `A tick's period must be at least ${minTickPeriod} ms.`);
       const longest = Math.max(period, defaultMaxMerge);
@@ -3180,7 +3184,7 @@ export function readDeviceClasses(
         ...(encounter ? { encounter } : {}),
         ...(arm ? { arm: arm.index } : {}),
         ...(arm && !encounter ? { event: eventOf(name) } : {}),
-        ...(tick ? { tick } : {}),
+        ...(tick ? { tick, periodNode: nodeOf(tickNode!.period) } : {}),
         ...(starts.length ? { start: { code: starts[0].code, owner: starts[0].capture!, args: starts[0].args ?? [] } } : {}),
       });
     }

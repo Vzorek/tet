@@ -1263,8 +1263,9 @@ interface Rules<S extends AnyGroups, I extends ParamMap, P extends CodecMap> {
    */
   input<const M extends EventCaptureMap>(name: string, values: M): Captures<M>;
   /**
-   * A periodic event the runtime makes at the exact game times `period`, 2·`period`, … of the session, with no drift
-   * `period` is a build-time constant of at least one second. A firing
+   * A periodic event the runtime makes at the exact game times `period`, 2·`period`, … of the session, with no drift.
+   * `period` is a build-time constant of at least 100 ms, fixed in the game: not a param. Under a second apart, the build
+   * warns of the journal records its firings take (docs/storage.md). A firing
    * whose precondition is false is not journaled and is tried again at the next period. It may bind a neighbor (`charger.near`), the
    * nearest at each firing. Nothing
    * fires while the run is paused, when game time stands still; periods that pass while the device is off are not

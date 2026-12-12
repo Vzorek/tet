@@ -244,6 +244,13 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/games/partial-packs/game.ts ../ts/games/partial-packs/pack-generic.ts
             ../ts/games/partial-packs/charger-generic.ts ../ts/games/partial-packs/ghost-generic.ts ../ts/games/partial-packs/tent-generic.ts
         VERBATIM)
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/fast-tick/package.bin
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
+            --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/fast-tick/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/fast-tick
+        DEPENDS game_build ${game_build_sources}
+            ../ts/games/fast-tick/game.ts ../ts/games/fast-tick/pulse-generic.ts ../ts/games/fast-tick/game-generic.ts
+        VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/barter/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/barter/tsconfig.json
@@ -352,7 +359,7 @@ if (TET_BUILD_RUNTIME_TESTS)
         ${BAYOU_JS_DIR}/publications/package.bin ${BAYOU_JS_DIR}/claims/package.bin
         ${BAYOU_JS_DIR}/flag-race/package.bin ${BAYOU_JS_DIR}/partial-publications/package.bin
         ${BAYOU_JS_DIR}/charging/package.bin ${BAYOU_JS_DIR}/partial-packs/package.bin
-        ${BAYOU_JS_DIR}/ghostbuster/package.bin
+        ${BAYOU_JS_DIR}/ghostbuster/package.bin ${BAYOU_JS_DIR}/fast-tick/package.bin
         ${BAYOU_JS_DIR}/barter/package.bin ${BAYOU_JS_DIR}/teammates/package.bin ${BAYOU_JS_DIR}/widths/package.bin ${BAYOU_JS_DIR}/callbacks/package.bin
         ${BAYOU_JS_DIR}/partial-callbacks/package.bin)
     add_executable(bayou_js_tests bayou_js_tests.cpp)
@@ -404,6 +411,16 @@ if (TET_BUILD_RUNTIME_TESTS)
         target_compile_options(partial_tick_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
     add_test(NAME partial_tick_tests COMMAND partial_tick_tests ${BAYOU_JS_DIR}/partial-packs/package.bin)
+
+    # Ticks under a second apart, on the fast-tick test game: a device's every 250 ms and the root's every 500 ms, replay
+    # after a boot and the root's view of the records, merged or not.
+    add_executable(fast_tick_tests fast_tick_tests.cpp)
+    add_dependencies(fast_tick_tests bayou_js_packages)
+    target_link_libraries(fast_tick_tests PRIVATE tet_runtime)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(fast_tick_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME fast_tick_tests COMMAND fast_tick_tests ${BAYOU_JS_DIR}/fast-tick/package.bin)
 
     # Transactions between neighbors (sale, loss; trap, doubling) on the partial-packs example: every scenario of the
     # protocol by conservation counts, restarts, torn records, the escrow ring and responder table, and a property test;

@@ -70,7 +70,11 @@ player.on(pay, player.state.local.gold.subtract(pay.amount)).precondition(player
 
 ### `<class>.every(<period>, <action>)`
 
-Again and again, at least a second apart. `seconds(5)` and `minutes(2)` are periods. Nothing happens while the game is paused. The game's `every` runs on the root.
+Again and again, at the multiples of the period in game time. `seconds(5)` and `minutes(2)` are periods, and so is a number of ms; at least 100 ms. The period is fixed in the game: not a param, and no setup or organizer changes it. Nothing happens while the game is paused. The game's `every` runs on the root.
+
+`{ maxMerge }`, as a third argument: the longest span of game time one merged run of firings covers (with a partial root, firings that change only the device's own state are journaled together). From the period through the longer of the period and `seconds(10)`; that is the default.
+
+A tick under a second apart is a warning, `GAME1025`: each firing is a journal record, and the build tells how many hours of them a journal holds. A tick that changes a value other devices hear also sends each firing by radio. See [storage](storage.md#the-journal).
 
 ### `<class>.onEnter(<reach>, <action>)`, `<class>.onLeave(<reach>, <action>)`
 
