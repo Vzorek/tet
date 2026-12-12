@@ -17,3 +17,4 @@ __pycache__/
 
 # bricks, as scripts/bricks.py checks it out
 .bricks
+.tet/
