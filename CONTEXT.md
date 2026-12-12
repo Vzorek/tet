@@ -177,10 +177,11 @@ _Avoid_: in-game state, shared state, shared field
 
 **Value of the game**:
 A value every _device_ can change and all read; the _game_ has one of each, as against
-_device state_. Its type says how changes combine: added up, the latest, or both. A
-_full root_ orders the changes by when they happened; with a _partial root_ the values
-only grow, so the changes never conflict
-([values of the game](docs/state.md#values-of-the-game)).
+_device state_. Its type says how changes combine: added up, the latest, or both. The build
+keeps one as an LVar when the rules only raise it and test it with `atLeast`: the changes never
+conflict, under either kind of _root_. Any other use makes it a shared value, whose changes a
+_full root_ orders by when they happened
+([how a value is kept](docs/state.md#how-a-value-is-kept)).
 _Avoid_: shared value, shared state, environmental state, global variable
 
 **Count of devices**:
@@ -264,7 +265,8 @@ device's records in its order. It is what the root publishes.
 
 **Correction**:
 A change to a _device_'s own state that does not come from the device's own events. Only
-a _full root_ sends corrections. The _designer_ chooses between two kinds of game:
+a _full root_ sends corrections while the game is played or paused; in provisioning a _partial root_ sets values
+too ([sessions](docs/sessions.md#provisioning)). The _designer_ chooses between two kinds of game:
 
 - **Paused corrections only**: the _organizer_ makes every correction, and it is sent and
   applied only while the _run_ is paused ([full root](docs/full-root.md#corrections)). The

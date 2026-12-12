@@ -38,8 +38,7 @@ export const player = deviceClass({
   },
 });
 player.on("pick", sequence(player.state.neighborhood.carrying.set(1), player.state.local.picks.add(1)));
-const near = player.input("score", { lit: player.far.sum(player.state.neighborhood.carrying),
-  mine: observe.global(game.state.global.teams.get(player.params.team).points), speed: event.u32(1, 300) });
+const near = player.input("score", { lit: player.far.sum(player.state.neighborhood.carrying), speed: event.u32(1, 300) });
 player.on(near, sequence(game.state.global.teams.get(player.params.team).points.add(1), game.state.global.best.max(near.speed)))
   .precondition(all(near.lit.atLeast(1), player.state.local.finished.atMost(0)));
 player.on("claim", claim.send({ team: player.params.team }))

@@ -9,7 +9,7 @@ The build checks a game before it can run. What it says has a number, `GAME1005`
   - an `if` or `&&` on a field: use `guards()` or `all()`.
 - **`GAME1004`**: a [device adapter](screens.md) does not build: an unknown event, something a device cannot run, or a missing `defineAdapter`.
 - **`GAME1005`**: too big for a device, or something that cards cannot have. See [limits](#limits). As a warning: the build did not try whether the game fits in a device's memory.
-- **`GAME1011`**: this needs a full root, but the game says `root: "partial"`. The message names what needs it. Or a rule touches the state of another class: read it through [`near`](rules.md#devices-near-each-other), change it in a [transaction](rules.md#transactions).
+- **`GAME1011`**: this needs a full root, but the game says `root: "partial"`. The message names what needs it: among others each use that makes a value of the game a shared value, as a type a change may lower (`Bounded`, `Min`, `Latest`), a merge, `atMost` or `observe.global` of it ([how a value is kept](state.md#how-a-value-is-kept)). Or a rule touches the state of another class: read it through [`near`](rules.md#devices-near-each-other), change it in a [transaction](rules.md#transactions).
 - **`GAME1012`**: a timeline event is declared `once`, but may be sent twice. Let its rule remember that it was sent, and test that.
 - **`GAME1013`**: too long for one radio message. Give the numbers smaller ranges, or send fewer.
 - **`GAME1014`**: devices would seem to leave when one message is lost. Make `leaveAfter` at least three times `advertiseEvery`. Or `pairs` names two classes that have nothing to do with each other.

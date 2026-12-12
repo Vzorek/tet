@@ -170,7 +170,9 @@ test("the routing game's rg_box adapters render the box screen and make only sta
     assert.equal(waiting.body, "green: 1/2\nIdle\nCompleted: 0");
     assert.deepEqual(waiting.buttons.primary, { label: "Start", enabled: false });
     assert.deepEqual(Array.from(sink.input("tick")), [], "tick makes no event");
-    sink.shared.set(sink.tables.global.won[0], 1);
+    // won is only raised and tested with atLeast, so it is an LVar (docs/state.md#how-a-value-is-kept), kind 3.
+    assert.equal(sink.tables.global.won[1], 3);
+    sink.lvars.set(sink.tables.global.won[0], 1);
     const won = JSON.parse(sink.render(false));
     assert.match(won.body, /\nWON$/);
     assert.deepEqual(won.sound, { cue: "points", id: "won" });

@@ -255,10 +255,11 @@ test("atMost and LVar thresholds stay where one writer or growth makes them last
     .precondition(player.state.local.health.atMost(5));
 export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });\n`);
   assert.deepEqual(errors(full.found).map(item => item.text), []);
-  // Under "liveCorrections" a value of the game is tested, its merge changing the device's own state.
+  // Under "liveCorrections" a value of the game is tested, its merge changing the device's own state. atMost makes it a
+  // shared value, which a later change can make false (docs/state.md#how-a-value-is-kept).
   const threshold = await build(`const game = defineGame({ state: { global: { alarms: Sum() } } });
 ${player}player.on("alarmed", player.state.local.health.set(1))
-  .precondition(game.state.global.alarms.atLeast(3), player.state.local.health.set(1));
+  .precondition(game.state.global.alarms.atMost(3), player.state.local.health.set(1));
 export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });\n`);
   assert.deepEqual(errors(threshold.found).map(item => item.text), []);
   // And read.
@@ -296,12 +297,15 @@ const p = deviceClass({ name: "p", state: {
   },
 } });
 `;
-  const good = await build(`${header}const seen = p.input("watch", { loudest: p.far.max(p.state.neighborhood.beacon),
+  const reads = `${header}const seen = p.input("watch", { loudest: p.far.max(p.state.neighborhood.beacon),
   lit: p.far.sum(p.state.neighborhood.lit), alarms: observe.global(game.state.global.alarms) });
-p.on(seen, p.state.local.mine.add(seen.lit)).precondition(seen.alarms.atLeast(seen.loudest));
-export default definePackage({ root: "partial", classes: [p] });\n`);
-  // It reads, and a partial-root package with it builds for the partial-root runtime (package ABI 2).
+p.on(seen, p.state.local.mine.add(seen.lit)).precondition(seen.alarms.atLeast(seen.loudest));\n`;
+  const good = await build(`${reads}export default definePackage({ classes: [p] });\n`);
+  // It reads. observe.global reads a value's exact number, which only a shared value has: a full root's.
   assert.deepEqual(errors(good.found).map(item => item.text), []);
+  const partial = await build(`${reads}export default definePackage({ root: "partial", classes: [p] });\n`);
+  assert.deepEqual(errors(partial.found).map(item => [item.code, item.text]), [[1011,
+    'A game with a partial root cannot have observe.global of "alarms" of the game: it reads the exact number, which only a value the root keeps in order has.']]);
   for (const wrong of ["p.far.sum(p.state.local.mine)", "observe.global(p.state.neighborhood.lit)",
     "p.far.max(game.state.global.alarms)"]) {
     const out = await build(`${header}const seen = p.input("watch", { x: ${wrong} });

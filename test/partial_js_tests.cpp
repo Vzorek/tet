@@ -209,10 +209,10 @@ void player_events(const Golden& golden) {
     heard.lvars[{points, 1}] = 4;
 
     // The event translation function gives an event its inputs; the device records its reads after them: the
-    // neighbours' carrying, then the points of its own team (slot from param team).
+    // neighbours' carrying. The points of its own team are an LVar, which no input reads exactly.
     heard.neighbours = 0;
     auto made = game.input("score", state, {.now = 10, .game = 10}, heard, out);
-    require(made && made->entry == Entry::Event && made->code == score && made->values.size() == 10 && copy(made->values) == bytes({{120, 2}, {0}, {4}}));
+    require(made && made->entry == Entry::Event && made->code == score && made->values.size() == 6 && copy(made->values) == bytes({{120, 2}, {0}}));
 
     // Its guard reads the recorded sum: nobody near carries, so the event is refused and nothing changes.
     Emitted emitted;
@@ -221,7 +221,7 @@ void player_events(const Golden& golden) {
 
     heard.neighbours = 1;
     made = game.input("score", state, {.now = 20, .game = 20}, heard, out);
-    require(made && copy(made->values) == bytes({{120, 2}, {1}, {4}}));
+    require(made && copy(made->values) == bytes({{120, 2}, {1}}));
     const Bytes recorded = copy(made->values);
     require(game.execute(state, *made, {}, heard, emitted) == Outcome::Applied);
     require(game.value(state, PointsBlue) == 1 && game.value(state, PointsRed) == 0 && game.value(state, Best) == 120);
@@ -237,10 +237,10 @@ void player_events(const Golden& golden) {
     // The event translation function cannot supply the values the device records, nor a wrong number of bytes on replay.
     require(throws([&] { game.input("forge", state, {.now = 30, .game = 30}, heard, out); }));
     require(!game.input("idle", state, {.now = 30, .game = 30}, heard, out));
-    const auto short_words = bytes({{120, 2}, {1}});
+    const auto short_words = bytes({{120, 2}});
     require(game.execute(state, {.entry = Entry::Event, .code = score, .values = short_words}, {}, heard, emitted) ==
             Outcome::Refused);
-    const auto out_of_range = bytes({{301, 2}, {1}, {4}});
+    const auto out_of_range = bytes({{301, 2}, {1}});
     require(game.execute(state, {.entry = Entry::Event, .code = score, .values = out_of_range}, {}, heard, emitted) ==
             Outcome::Refused);
 

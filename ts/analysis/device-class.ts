@@ -981,8 +981,77 @@ export function readDeviceClasses(
   declareGameValues();
 
   /**
-   * How the game's values are kept (docs/state.md): under a full root as shared values, which the root keeps in order;
-   * under a partial root as LVars, which only grow.
+   * What makes the value of the game `name` (`<value>.<field>` in an entry) a shared value, by how the rules use it
+   * (docs/state.md#how-a-value-is-kept): a read of its exact number, as `observe.global` or an invariant makes, or
+   * `atMost`, which a later change may make false. None if every use only raises it (`add` of a Sum, `raise`, `max`) or
+   * tests a threshold (`atLeast`), which no later change can make false: then it is an LVar under either kind of root.
+   * A partial root refuses each such use, naming it.
+   */
+  function sharedBy(name: string): Call[] {
+    const handle = (value: unknown) => {
+      const ref = refOf(value);
+      return ref?.kind === "field" && ref.section === "state" && ref.cls === gameClass && ref.name === name;
+    };
+    const growing = new Set(["SharedValue.add", "SharedValue.raise", "SharedValue.max", "SharedValue.atLeast"]);
+    const forcing: Call[] = [];
+    // A merge changes only shared values: a value it changes is one.
+    const writes = (value: unknown, seen = new Set<Call>()): boolean => {
+      if (Array.isArray(value)) return value.some(item => writes(item, seen));
+      const call = callOf(value);
+      if (!call || seen.has(call)) return false;
+      seen.add(call);
+      return (handle(call.owner) && call.kind !== "SharedValue.atLeast") || call.args.some(item => writes(item, seen));
+    };
+    for (const call of definition.trace.calls) {
+      if ((call.kind === "Rule.precondition" || call.kind === "Rule.postcondition") && writes(call.args[1])) {
+        forcing.push(call);
+        continue;
+      }
+      if (handle(call.owner)) {
+        if (!growing.has(call.kind) && !["SharedValue.subtract", "SharedValue.min", "SharedValue.set"].includes(call.kind)) forcing.push(call);
+        continue;
+      }
+      const args = call.args.flatMap(arg => Array.isArray(arg) ? arg : [arg]);
+      if (args.some(handle)) forcing.push(call);
+    }
+    return forcing;
+  }
+
+  /**
+   * Whether a full root can keep the value of the game `name` as an LVar: a flat Flag or Sum that the game's own rules
+   * do not change, as its devices' `LocalPlay` carries those under either kind of root (`fullRootConstruct` in
+   * game-compiler.ts). A Max, an entry's field and a value the root class changes stay shared values there.
+   */
+  function lvarUnderFull(name: string, kind: string): boolean {
+    if (kind !== "Flag" && kind !== "Sum") return false;
+    const seen = new Set<Call>();
+    const reaches = (value: unknown): boolean => {
+      if (Array.isArray(value)) return value.some(reaches);
+      const call = callOf(value);
+      if (!call || seen.has(call)) return false;
+      seen.add(call);
+      const ref = refOf(call.owner);
+      if (ref?.kind === "field" && ref.cls === gameClass && ref.name === name && call.kind !== "SharedValue.atLeast") return true;
+      return call.args.some(reaches);
+    };
+    return !definition.trace.statements.some(call => call.owner === gameClass && call.args.some(reaches));
+  }
+
+  /** Refuses under a partial root each use of `name` that reads its exact number (`sharedBy`). */
+  function exactReads(name: string, forcing: readonly Call[]): void {
+    for (const call of forcing) {
+      if (call.kind === "SharedValue.atMost") continue; // Refused where its test is read, with its reason.
+      if (call.kind.startsWith("Rule.")) continue; // A merge: refused where it is read.
+      const what = call.kind === "observe.global" ? "observe.global" : call.kind.replace(/^.*\./, "");
+      fullOnly.push({ node: nodeOf(call), what: `${what} of "${name}" of the game`,
+        why: "it reads the exact number, which only a value the root keeps in order has" });
+    }
+  }
+
+  /**
+   * How the game's values are kept (docs/state.md#how-a-value-is-kept): as an LVar, which only grows, if every rule
+   * only raises it and tests a threshold of it (`sharedBy`), under either kind of root; else, under a full root, as a
+   * shared value, which the root keeps in order. A partial root refuses what needs a shared value.
    */
   function declareGameValues(): void {
     const full = declaredRoot === "full";
@@ -997,7 +1066,9 @@ export function readDeviceClasses(
         fullOnly.push({ node: nodeOf(codec), what: `${kind} "${name}" of the game`, why: kind === "Min"
           ? "nothing there keeps a minimum" : "any device may lower it or overwrite it, so its changes need an order" });
       }
-      if (kind && (fullKinds.includes(kind) || full)) {
+      const forcing = kind ? sharedBy(name) : [];
+      if (!full) exactReads(name, forcing);
+      if (kind && (fullKinds.includes(kind) || (full && (forcing.length || !lvarUnderFull(name, kind))))) {
         sharedValues.push(sharedValue(codec, name, kind));
         tooManyShared(codec);
         continue;
@@ -1045,7 +1116,6 @@ export function readDeviceClasses(
     }
     const fields = entriesOf(argOf(codec, 0));
     if (!fields?.size) fail(argOf(codec, 0), `Declare the fields of each entry of ${factory} as a static object of types.`);
-    const always = !full;
     for (const field of [...fields.keys()].sort()) {
       const input = fields.get(field)!;
       identifier(input, field, "field name");
@@ -1058,6 +1128,9 @@ export function readDeviceClasses(
         fullOnly.push({ node: nodeOf(inner), what: `${kind} "${path}" of the game`, why: kind === "Min"
           ? "nothing there keeps a minimum" : "any device may lower it or overwrite it, so its changes need an order" });
       }
+      const forcing = sharedBy(path);
+      if (!full) exactReads(path, forcing);
+      const always = !full;
       if (fullKinds.includes(kind) || !always) {
         const value = sharedValue(inner, path, kind);
         for (let entry = 0; entry < room; ++entry) {

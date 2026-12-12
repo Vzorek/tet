@@ -220,11 +220,11 @@ struct Field {
         return views->loaded(device->class_index)->value(device->view->actual(), index);
     }
 
-    /// The value of the game `claims`, as the root counts it.
+    /// The value of the game `claims`, as the root counts it. It only grows and is tested with atLeast, so it is an LVar,
+    /// the game's only one (docs/state.md#how-a-value-is-kept); the root orders no shared values.
     std::int32_t claims() {
-        auto* order = root().order();
-        require(order != nullptr, "the root orders the values of the game");
-        return order->values()[0].value;
+        require(root().order() == nullptr, "nothing for the root to order");
+        return static_cast<std::int32_t>(root().lvar(0));
     }
 
     /// The root's records of the class, in journal order.

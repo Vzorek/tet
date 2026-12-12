@@ -46,7 +46,7 @@ The table of writes and tests (`shared::Order`) keeps every entry of the session
 
 An event may have tests of these values, or of counts of devices, and its `merge`. When a late write changes what they were, the root tests each event again, at its place in the order.
 
-If one no longer holds, that is a [conflict](state.md#conflicts). Depending on the `application`, the root puts the merge in its place, or asks. A merge changes values of the game only; the device's own state stays as it was, unless the game has [live corrections](#live-corrections). The own values that the event wrote for `all` stay: the root still counts them (`Order::happen`).
+If one no longer holds, that is a [conflict](state.md#conflicts). Depending on the `application`, the root puts the merge in its place, or asks. A merge changes values of the game only; the device's own state stays as it was, unless the game has [live corrections](#live-corrections). The own values that the event wrote for `all` stay: the root still counts them (`Order::happen`). With live corrections the merge then runs on the device too, and what it changes there reaches the root as the device's next record.
 
 The admin page shows them; so does `conflicts` on the [console](console.md). What the organizer decides is a record too, so a root that loses its power keeps it.
 

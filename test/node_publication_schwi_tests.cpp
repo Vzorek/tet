@@ -1,7 +1,7 @@
 // Publications through Node over the Schwi radio, with the `publications` package (games/publications), a game with a
 // full root in the default mode: a neighborhood value seen in reach and forgotten out of reach (on the advertisement,
 // not a publication, under either kind of root), a player's global value published and crossing hops under loss and
-// reordering, the game's shared values identical on every device, and publications sharing a relaying resident's
+// reordering, the game's values identical on every device, and publications sharing a relaying resident's
 // airtime with its own records and the records it carries. The same cases are played by its partial-root port
 // (games/partial-publications), whose state carrier carries what publications carry in a game with a full root: its
 // global fields became neighborhood fields and an LVar.
@@ -32,8 +32,9 @@ constexpr std::uint32_t beacon = 65537, score = 65538, trophies = 65539;
 constexpr std::uint32_t alarms = 131073;
 /// The player class's state words, its fields in name order.
 enum : std::size_t { BeaconWord, ScoreWord, TrophiesWord };
-/// The game's shared values, in name order.
-enum : std::uint8_t { AlarmsShared, SirenShared };
+/// The game's values, in name order: LVars, as the rules only raise them and nothing reads them exactly
+/// (docs/state.md#how-a-value-is-kept).
+enum : std::uint8_t { AlarmsValue, SirenValue };
 
 constexpr std::uint64_t mac(std::size_t index) {
     return 0x02'00'00'00'00'00ULL + index + 1;
@@ -224,14 +225,15 @@ class Field {
         return value ? std::optional<std::uint64_t>(value->value) : std::nullopt;
     }
 
-    /// Shared value `slot` as resident `i` shows it: a player device its held values, the root its ordered ones.
-    std::int64_t shared(std::size_t i, std::uint8_t slot) {
-        if (const auto* root = run(i).root())
-            return root->order()->values()[slot].value;
+    /// Value `slot` of the game as resident `i` reads it: the root its joined LVars, a player device its carrier's.
+    std::int64_t value(std::size_t i, std::uint8_t slot) {
+        if (const auto* root = run(i).root()) {
+            require(root->order() == nullptr, "the root orders no shared values");
+            return root->lvar(slot);
+        }
 
-        const auto* local = run(i).local();
-        require(local && local->shared(), "a player device holds the shared values");
-        return local->shared()->shown(slot);
+        require(run(i).carrier() != nullptr, "a player device carries the LVars");
+        return run(i).carrier()->lvars().value(slot);
     }
 
     std::uint64_t local(std::size_t i) {
@@ -322,8 +324,8 @@ void global_crosses_hops_under_loss_and_reordering() {
               << " passed on) from 4 residents\n";
 }
 
-/// Every resident shows the same shared values of the game: the session's start value of the alarm count and every
-/// device's writes to it and to the siren.
+/// Every resident shows the same values of the game: the alarm count's start and every device's contributions to it
+/// and to the siren.
 void shared_values_identical_on_every_device() {
     enum : std::size_t { Root, A, B, C, Count };
     Field field(Count, true, {A, B, C});
@@ -332,19 +334,19 @@ void shared_values_identical_on_every_device() {
     for (std::size_t i = 0; i < Count; ++i)
         field.place(i, 5.0 * static_cast<double>(i));
 
-    const auto start = field.shared(Root, AlarmsShared);
-    require(start == 0 && field.shared(A, AlarmsShared) == start, "every device starts from the alarm count's start");
+    const auto start = field.value(Root, AlarmsValue);
+    require(start == 0 && field.value(A, AlarmsValue) == start, "every device starts from the alarm count's start");
     field.press(A, "alarm", 2);
     field.press(C, "alarm");
     field.press(B, "siren");
     field.pass(60'000ms);
 
     for (std::size_t i = 0; i < Count; ++i) {
-        require(field.shared(i, AlarmsShared) == start + 3, "every resident shows the start value plus three alarms");
-        require(field.shared(i, SirenShared) == 1, "and the raised siren");
+        require(field.value(i, AlarmsValue) == start + 3, "every resident shows the start value plus three alarms");
+        require(field.value(i, SirenValue) == 1, "and the raised siren");
     }
 
-    std::cout << "shared values: " << start + 3 << " alarms on every device\n";
+    std::cout << "values of the game: " << start + 3 << " alarms on every device\n";
 }
 
 /// A's global score reaches B and the root by publication, and its neighborhood beacon B by its advertisement.

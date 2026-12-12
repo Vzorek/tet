@@ -104,8 +104,11 @@ a.onEnter(a.near, run(({ api }) => { api.add.sum(1); }));
 game.on("e", run(({ api }) => { api.set.last(1); }));`);
   assert.deepEqual(errors, []);
   assert.ok(a.includes("api.observe(2, 1, 0, 1000, 8, 0, 0, 0);"), a);
-  const effects = String.raw`e\tadd\thp\t0\t0\tsubtract\thp\t0\t0\tset\tlast\t1\t0\tmin\tlow\t2\t0\tadd\tsum\t3\t0\tmax\ttop\t4\t0`;
+  // sum only grows and nothing reads it exactly, so it is an LVar (docs/state.md#how-a-value-is-kept): the api adds to it
+  // as a contribution, not as an operation of a shared value.
+  const effects = String.raw`e\tadd\thp\t0\t0\tsubtract\thp\t0\t0\tset\tlast\t1\t0\tmin\tlow\t2\t0\tmax\ttop\t3\t0`;
   assert.ok(a.includes(effects) && root.includes(effects), a);
+  assert.ok(a.includes(String.raw`s\tsum\t0\t1`), a);
   await refused(hp, 'a.on("e", run(({ api }) => { api.set.hp(1); }));', /No Latest of the game "hp"/);
   await refused(hp, 'a.on("e", run(({ api }) => { api.read.hp(); }));', /No value of the game "hp"/);
   // Only what may change one has it in its api.
@@ -215,13 +218,30 @@ a.onEnter(b, ${half});`;
   assert.ok(a.includes("n.set(0, 2, 4);") && a.includes("n.start(1") && a.includes("!(n.read(0, 5) < 1)"), a);
 });
 
-test("what only grows is ordered by a full root, and merges with a partial one", async () => {
+test("what only grows and is tested by a threshold is an LVar under either root; any other use makes it shared", async () => {
+  // docs/state.md#how-a-value-is-kept
   const values = "e: Flag(), s: Sum()", change = 'a.on("x", [v.e.raise(), a.state.local.n.add(1)]).precondition(v.s.atLeast(2)); a.on("y", run(({ api }) => { api.raise.e(); api.add.s(1); }));';
   const full = await build(values, change, 'root: "full"'), partial = await build(values, change, 'root: "partial"');
   assert.deepEqual([full.errors, partial.errors], [[], []]);
-  for (const line of ["api.field([3, 0, 0, 1], 3);", "n.set(0, 1, 4);", "!(n.read(1, 5, 2) < 2)"]) assert.ok(full.a.includes(line), `${line}\n${full.a}`);
-  assert.ok(partial.a.includes("contribute"), partial.a);
-  await refused(values, 'a.on("x", a.state.local.n.add(1)).precondition(v.s.atMost(2));', /A game with a partial root cannot have atMost of a value of the game/, 'root: "partial"');
+  for (const built of [full, partial]) {
+    for (const line of ["n.contribute(0, 0, 1);", "n.lvar(1, 0) >= 2"]) assert.ok(built.a.includes(line), `${line}\n${built.a}`);
+    assert.ok(!built.a.includes("], 3);"), built.a);
+  }
+
+  // atMost, an exact read and a merge that changes it each make it a shared value, which a full root orders.
+  for (const use of ['a.on("z", a.state.local.n.add(1)).precondition(v.s.atMost(2));',
+    'const look = a.input("look", { s: observe.global(v.s) }); a.on(look, a.state.local.n.set(look.s));',
+    'a.on("z", a.state.local.n.add(1)).precondition(v.e.atMost(0), v.s.add(1));']) {
+    const shared = await build(values, `${change}\n${use}`, 'root: "full", corrections: "liveCorrections"');
+    assert.deepEqual(shared.errors, [], use);
+    assert.ok(shared.a.includes("api.field([0, 0, 0, 2147483647], 3);"), `${use}\n${shared.a}`);
+  }
+  await refused(values, 'a.on("z", a.state.local.n.add(1)).precondition(v.s.atMost(2));', /A game with a partial root cannot have atMost of a value of the game/, 'root: "partial"');
+  await refused(values, 'const look = a.input("look", { s: observe.global(v.s) }); a.on(look, a.state.local.n.set(look.s));',
+    /A game with a partial root cannot have observe.global of "s" of the game: it reads the exact number/, 'root: "partial"');
+  await refused(values, 'a.on("z", a.state.local.n.add(1)).precondition(v.e.atMost(0), v.s.add(1));',
+    /A game with a partial root cannot have the merge action of event "z"/, 'root: "partial"');
+  await refused("b: Bounded({ min: 0, max: 9 }, 0)", 'a.on("z", v.b.add(1));', /A game with a partial root cannot have Bounded "b" of the game: any device may lower it/, 'root: "partial"');
 });
 
 test("an invariant reads one in the game's state", async () => {

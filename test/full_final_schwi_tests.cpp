@@ -482,11 +482,12 @@ void live_corrections(const std::vector<std::uint8_t>& package) {
     require(field.value(Ann, LiveEcto) == 5 && field.root(Ann, LiveEcto) == 5 && field.value(Ann, LiveScore) == 1,
             "applied on her device and in the root's view");
 
-    // Values of the game and counts of devices work as in the default mode: a step adds to taps, a Sum, and a second
-    // player ready, who did not hear of the first, is a conflict.
-    const auto ordered = [&](std::uint8_t slot) { return field.run(Root).root()->order()->values()[slot].value; };
-    require(field.input(Ann, "step") && field.settle([&] { return ordered(2) == 1 && field.agreed(Ann); }),
-            "the root orders the step's taps");
+    // Values of the game and counts of devices work as in the default mode: a step adds to taps, a Sum that only grows
+    // and is never tested, so an LVar (docs/state.md#how-a-value-is-kept), and a second player ready, who did not hear
+    // of the first, is a conflict.
+    require(field.run(Root).root()->order()->values().size() == 2, "lights and orb are shared values, taps is not");
+    require(field.input(Ann, "step") && field.settle([&] { return field.run(Root).root()->lvar(0) == 1 && field.agreed(Ann); }),
+            "the root joins the step's taps");
     field.away(Ben);
     field.pass(2000ms);
     require(field.input(Ann, "ready") && field.settle([&] { return field.agreed(Ann); }), "Ann is ready");

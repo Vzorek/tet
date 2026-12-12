@@ -161,11 +161,10 @@ const p = deviceClass({
   state: { local: { n: number({ min: 0, max: 9 }, 0) }, neighborhood: { beacon: number({ min: 2, max: 9 }, 7) } },
 });
 p.on("shine", p.state.neighborhood.beacon.set(7));
-const loudest = p.far.max(p.state.neighborhood.beacon), many = p.far.sum(p.state.neighborhood.beacon), best = observe.global(game.state.global.best);
+const loudest = p.far.max(p.state.neighborhood.beacon), many = p.far.sum(p.state.neighborhood.beacon);
 p.on("seven", p.state.local.n.set(1)).precondition(loudest.atLeast(7));
 p.on("two", p.state.local.n.set(2)).precondition(loudest.atLeast(2));
 p.on("any", p.state.local.n.set(3)).precondition(many.atLeast(0));
-p.on("capped", p.state.local.n.set(4)).precondition(p.params.cap.atLeast(best));
 export default definePackage({ root: "partial", classes: [p] });
 `);
   const result = (name: string) => built.byName.get(`p.${name}`)!;
@@ -174,10 +173,9 @@ export default definePackage({ root: "partial", classes: [p] });
   assert.equal(result("two").predicateAlwaysTrue.status, "proven");
   assert.equal(result("two").predicateElided, false);
   assert.equal(result("any").predicateElided, true);
-  // A Max reads within its range while every contribution is proven to stay in it (no contributions here).
-  assert.equal(result("capped").predicateAlwaysTrue.status, "proven");
 });
 
+// A Max is read only by a threshold under a partial root (docs/state.md#how-a-value-is-kept): no recorded read of it.
 test("a Max or a request read over its declared range only while every sender is proven to stay in it", async () => {
   const game = (amount: string, team: string) => `const teamNames = ["red", "blue"] as const;
 const game = defineGame({ state: {
@@ -195,21 +193,17 @@ const p = deviceClass({
 const input = p.input("record", { amount: event.u32(0, 600) });
 p.on(input, sequence(p.state.local.n.set(input.amount), game.state.global.best.max(${amount})));
 p.on("tell", report.send({ team: ${team} }));
-const heard = p.input("capped", { best: observe.global(game.state.global.best) });
-p.on(heard, p.state.local.n.set(4)).precondition(p.params.cap.atLeast(heard.best));
 p.on(seen, p.state.local.n.set(5)).precondition(p.params.cap.atLeast(seen.data.team));
 export default definePackage({ root: "partial", classes: [p] });
 `;
   const good = await build(game("300", "1"));
   assert.equal(good.byName.get("p.record")!.outputBounds.status, "proven");
-  assert.equal(good.byName.get("p.capped")!.predicateAlwaysTrue.status, "proven");
   assert.equal(good.byName.get("game.report")!.predicateAlwaysTrue.status, "proven");
 
   // `.max(input.amount)` may exceed 300 and `team: n` may exceed 1: their readers then take any u32.
   const bad = await build(game("input.amount", "p.state.local.n"));
   assert.equal(bad.byName.get("p.record")!.outputBounds.status, "disproven");
   assert.equal(bad.byName.get("p.tell")!.outputBounds.status, "disproven");
-  notProven(bad.byName.get("p.capped")!.predicateAlwaysTrue.status, "Max read");
   notProven(bad.byName.get("game.report")!.predicateAlwaysTrue.status, "request data");
   // The root's timeline event data stay in range, so the reaction's data keep theirs.
   assert.equal(bad.byName.get("p.on seen")!.predicateAlwaysTrue.status, "proven");

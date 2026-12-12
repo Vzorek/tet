@@ -93,11 +93,11 @@ test("a partial-root package with partial-root runtime constructs builds with AB
   // The game contributes to points (award) but never to best: no component for best.
   has(game, "api.target([0,0,300,0,0,0,131074,1,0,4,0,0], 1, 1, false);",
     "api.target([1,0,4294967295,0,0,0,131075,1,0,4,4,1], 2, 2, true);");
-  // score: the device adapter's speed is word 1; the device records its reads after it, the sum of carrying and the
-  // team's points, the slot from param 0 (team).
-  has(player, "api.captureDefinition(4, 3, 1, 300, 1, 1);",
+  // score: the device adapter's speed is word 1; the device records its read after it, the sum of carrying. The team's
+  // points are no recorded read: a partial root has no exact read of a value of the game (docs/state.md).
+  has(player, "api.captureDefinition(4, 2, 1, 300, 1, 1);",
     "api.observe(4, 1, 0, 4294967295, 3, 65538, 0, 2);",
-    "api.observe(4, 2, 0, 4294967295, 1, 131075, 1, 0);");
+    "api.on(5, 2);");
   // The reaction to won: its data in capture-name order (tally, then team), then the game time its schedule uses.
   has(player, "api.on(5, 2);", "api.captureDefinition(5, 1, 0, 1000, 2, 1);", "api.captureDefinition(5, 2, 0, 1, 1, 1);",
     "api.recordTime(5);");
@@ -106,7 +106,7 @@ test("a partial-root package with partial-root runtime constructs builds with AB
     "api.message(1, 2, 0, 1, 1);");
   // claim: an LVar threshold in the guard (no payload word), then the request.
   assert.ok(player.includes("if (phase === 0) return n.lvar(1, n.read(0)) >= 10;\nn.request(1, [n.read(0)]);"));
-  assert.ok(player.includes("n.contribute(1, n.read(0), 1);\nn.contribute(0, 0, n.capture(3, 0));"));
+  assert.ok(player.includes("n.contribute(1, n.read(0), 1);\nn.contribute(0, 0, n.capture(2, 0));"));
   assert.ok(player.includes("return n.capture(1, 0) >= 1 && n.read(3) <= 0;"));
   assert.ok(player.includes("n.set(1, 1);\nn.add(4, 1);"));
   assert.ok(player.includes("n.set(5, n.eventTime()); n.add(5, 1000);"));

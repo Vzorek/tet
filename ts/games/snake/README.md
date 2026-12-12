@@ -116,9 +116,8 @@ Each item is what a designer would need, found while building this game.
 
 ## Playing it on a Logic board
 
-1. **Flash the board.** For play, add the field radio settings:
-   `idf.py -C devices/logic2 -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;../common/field.defaults" build`, then
-   `idf.py -C devices/logic2 -p <port> flash`.
+1. **Flash the board.** A plain build is for play ([devices](../../../docs/devices.md)): `idf.py -C devices/logic2
+   build`, then `idf.py -C devices/logic2 -p <port> flash`. Or take the firmware from the flasher.
 2. **Make it the root.** On its serial console (the USB port of the USB-UART bridge, 115200 baud), send `root 1`, then
    `restart`. It answers `TET READY <mac> root=1`.
 3. **Install the game and its setup.** Run `tet build ts/games/snake`, then `tet deploy ts/games/snake --port <port>`.

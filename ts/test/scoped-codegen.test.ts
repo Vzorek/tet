@@ -41,14 +41,15 @@ test("scoped registration keeps operand indices and owner-qualified field codes"
     assert.deepEqual(packages[0], packages[1], "the build sorts classes by name");
     const player = packages[0][0].toString("utf8");
     // Info `stock` is field 1 of class 1 (code 0x1_0001), state `stock` field 2 (0x1_0002, bounds 5..20); `visits` and
-    // `won` follow at 0x1_0003 and 0x1_0004, as fields: a device's own Sum and Flag are numbers. Under a full root the
-    // game's counter is a shared value, value 0 of the game, and nothing is a monotonic field.
+    // `won` follow at 0x1_0003 and 0x1_0004, as fields: a device's own Sum and Flag are numbers. The game's counter only
+    // grows and nothing reads it exactly, so it is an LVar, the class's one monotonic field, 0x3_0001
+    // (docs/state.md#how-a-value-is-kept).
     assert.match(player, /api\.field\(\[0,1,10,1,1,10,65537,/);
     assert.match(player, /api\.field\(\[1,5,20,0,10,0,65538,/);
     assert.match(player, /api\.field\(\[\d+,0,4294967295,0,0,0,65539,/);
     assert.match(player, /api\.field\(\[\d+,0,1,0,0,0,65540,/);
-    assert.match(player, /api\.field\(\[0, 0, 0, 2147483647\], 3\);/);
-    assert.equal(player.match(/api\.target\(/g), null);
+    assert.match(player, /api\.target\(\[0,0,4294967295,0,0,0,196609,/);
+    assert.equal(player.match(/api\.target\(/g)?.length, 1);
     // The guard and the action read the param as an operand.
     assert.match(player, /return n\.read\(1\) >= n\.read\(0\);/);
     assert.match(player, /n\.subtract\(1, n\.read\(0\)\);/);

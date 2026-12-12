@@ -47,11 +47,11 @@ Devices do not always hear each other, so two may act on different knowledge. Wh
 | Style | For | Who decides | Changed later |
 | --- | --- | --- | --- |
 | Final at once | a device's own state | the device | never, unless the [settings](#settings) say so |
-| Merged | values of the game, with a partial root | nobody: all changes count | only grows |
-| Ordered | values of the game, with a full root | the device, then the root | by the root or the organizer |
+| Merged | values of the game kept as [LVars](#how-a-value-is-kept) | nobody: all changes count | only grows |
+| Ordered | values of the game kept as [shared values](#how-a-value-is-kept), with a full root | the device, then the root | by the root or the organizer |
 | Asked | the game's state, by a request | the root, as it arrives | never |
 
-- **Final at once**: the device tests the [condition](#conditions) with what it knows, and acts. With `corrections: "liveCorrections"`, a merge or the organizer may change it later.
+- **Final at once**: the device tests the [condition](#conditions) with what it knows, and acts. The organizer may set it while the game is paused, and in [provisioning](sessions.md#provisioning). With `corrections: "liveCorrections"`, a merge or the organizer may change it at any time.
 - **Merged**: the order does not matter, so there is nothing to disagree about.
 - **Ordered**: the device acts at once. The root puts all changes in order and tests the conditions again. What fails there is a [conflict](#conflicts).
 - **Asked**: the device sends a [request](rules.md#the-game) and waits. The root takes requests as they arrive, with either kind of root.
@@ -65,11 +65,11 @@ Use *ordered* where players should see the result at once, *asked* where it must
 In `definePackage`:
 
 - **`root: "full"`**: the root follows every device. The default.
-- **`root: "partial"`**: the full root with features turned off. The root decides only what it is asked, and does not follow the devices. The build refuses what needs a full root, and names it: `global` state of classes, `Bounded`, `Min`, `Latest`, `atMost` of a value of the game, merges, `autoMergeAfter`, counts of devices, invariants, `corrections: "liveCorrections"`.
+- **`root: "partial"`**: the full root with features turned off. The root decides only what it is asked, and does not follow the devices. The build refuses what needs a full root, and names it: `global` state of classes, any value of the game that is not [an LVar](#how-a-value-is-kept) (`Bounded`, `Min`, `Latest`, `atMost` of one, `observe.global` of one), merges, `autoMergeAfter`, counts of devices, invariants, `corrections: "liveCorrections"`.
 
 A game runs the same under either kind of root as far as a partial root goes. The build never chooses the kind itself.
 
-- **`corrections: "pausedCorrectionsOnly"`**: a device's own state is final at once. The default.
+- **`corrections: "pausedCorrectionsOnly"`**: a device's own state is final at once, but for the organizer's corrections in a pause and values set in provisioning. The default.
 - **`corrections: "liveCorrections"`**: a [merge](#merge) may change the device's own state too, and the organizer may correct a device at any time. With a full root. Otherwise as the default; see [live corrections](full-root.md#live-corrections).
 
 On one rule: the [merge](#merge) and [who applies it](#application).
@@ -89,10 +89,16 @@ In the group `global` of `defineGame`. Any device changes them. Test and change 
 | `keyed(<fields>, <names>)` | the fields once for each name | see [entries](#entries) | any |
 | `indexed(<fields>, { count })` | the fields `count` times | see [entries](#entries) | any |
 
-- **With a full root**: the root keeps them in order. A device that changes one shows the result at once. One that cannot hear the root shows the last result plus the changes it has heard of since. They are numbers, from 0 to 2147483647.
-- **With a partial root**: they only grow, and devices learn of a change as it spreads.
-
 Where they are tested and changed is the same under either root: see [changing](#changing).
+
+### How a value is kept
+
+The build decides it for each value, by how the rules use it (`sharedBy` in `ts/analysis/device-class.ts`):
+
+- **An LVar**: every rule only raises it (`add` of a `Sum`, `raise`, `max`) and tests it with `atLeast`. No later change makes such a test false, so nothing needs an order. Devices learn of a change as it spreads. Under either kind of root.
+- **A shared value**: anything else. A `Bounded`, `Min` or `Latest`, which a change may lower; a change by a merge, which undoes what the event did; `atMost`, which a later change makes false; a read of its exact number, as `observe.global` or `total` in an invariant. The root keeps these in order. A device that changes one shows the result at once. One that cannot hear the root shows the last result plus the changes it has heard of since. They are numbers, from 0 to 2147483647. Only with a full root: a partial root refuses each such use, and names it (GAME1011).
+
+NOTE: with a full root, only a `Flag` or `Sum` of the game's `global`, which the game's own rules do not change, is kept as an LVar. A `Max`, a field of an entry, and a value the game's rules change are shared values there: the devices of a full root carry no other LVars (`fullRootConstruct` in `ts/analysis/game-compiler.ts`).
 
 ### Entries
 
@@ -134,13 +140,13 @@ The rest of this page, up to the changes by the organizer, is about a full root.
 
 NOTE: there is no `is`, and `match()` takes no value of the game.
 
-NOTE: with a partial root there is only `.atLeast(<n>)`: there a value only grows, and a device may not have heard it grow.
+NOTE: `.atMost(<n>)` makes the value a shared value, so a partial root has only `.atLeast(<n>)`: an LVar only grows, and a device may not have heard it grow.
 
 NOTE: a request's rule tests a value as the root knows it when the request arrives, and is never judged again.
 
 ### Reading
 
-- **In an action**: `observe.global(<value>)` is the number the device shows, recorded with the event.
+- **In an action**: `observe.global(<value>)` is the number the device shows, recorded with the event. It makes the value a [shared value](#how-a-value-is-kept), so it needs a full root.
 
   ```ts
   export const scout = deviceClass({
@@ -227,7 +233,7 @@ Only with values of the game or counts of devices, and a full root. The device t
 
 A conflict stands, and is listed for the organizer, unless a merge says otherwise. Conflicts come and go: a change heard late can make a test fail, or hold again.
 
-NOTE: the root tests again only the values of the game and the counts of devices in `precondition` and `postcondition`. Tests of the device's own state count as they were. So do those in `guards()`, which choose what the event does. With `corrections: "pausedCorrectionsOnly"`, a device's own state is never undone.
+NOTE: the root tests again only the values of the game and the counts of devices in `precondition` and `postcondition`. Tests of the device's own state count as they were. So do those in `guards()`, which choose what the event does. With `corrections: "pausedCorrectionsOnly"`, a merge never undoes a device's own state; only the organizer changes it, in a pause or in provisioning.
 
 ### `<merge>`
 

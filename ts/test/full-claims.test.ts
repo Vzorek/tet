@@ -28,11 +28,11 @@ test("full-claims builds its root class and its players' reactions for the parti
     assert.deepEqual([...bytes.subarray(header, header + 3)], [4, 1, 2]);
 
     // Classes in name order: player 1, the game 2. The organizer's call tests the claims, a value of the game, and pushes
-    // a timeline event.
+    // a timeline event. The claims only grow and are tested only with atLeast, so they are an LVar (docs/state.md).
     const player = await readFile(join(dir, "class-1.js"), "utf8");
     const game = await readFile(join(dir, "class-2.js"), "utf8");
     assert.match(game, /api\.configure\(true, 2, 2\);/);
-    assert.match(game, /return !\(n\.read\(0, 5, 3\) < 3\) && n\.read\(0\) <= 999;/);
+    assert.match(game, /return n\.lvar\(0, 0\) >= 3 && n\.read\(0\) <= 999;/);
     assert.match(game, /n\.pushTimelineEvent\(1, \[n\.read\(0\)\]\);/);
 
     // The claim changes a value of the game; the reaction is event 2, with the timeline event's data and one arm a

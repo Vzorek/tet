@@ -568,8 +568,8 @@ player.on("look", run(({ local, neighbor, physical }) => {
 })).precondition(stand);
 player.on("still", run(({ local }) => { local.gold = 1; })).precondition(stand);
 player.onLeave(stall.near, run(({ local, physical }) => { local.gold = physical.heat; }));
-const near = player.input("sum", { most: player.far.max(player.state.neighborhood.carrying), knew: observe.global(game.state.global.total) });
-player.on(near, run(({ local, inputs }) => { local.gold = inputs.most + inputs.knew; }));
+const near = player.input("sum", { most: player.far.max(player.state.neighborhood.carrying) });
+player.on(near, run(({ local, inputs }) => { local.gold = inputs.most + 30; }));
 player.on("hot", player.state.local.gold.set(9)).precondition(run(({ physical }) => physical.heat > 50));
 player.on("buy", sale().request(run(() => true), run(({ local }) => { local.gold = 1; }))
   .response(run(({ local }) => local.till < 9), run(({ local }) => { local.till = 9; }))).precondition(stand);`));
@@ -587,7 +587,7 @@ player.on("buy", sale().request(run(() => true), run(({ local }) => { local.gold
   assert.ok(player.event("look", { [at.id]: 7, [at["state.open"]]: 3, [at["state.warden"]]: 7, [at["physical.heat"]]: 40, [at["physical.lid"]]: 1 }));
   assert.equal(player.field("gold"), 343);
   const sum = captures("sum");
-  assert.ok(player.event("sum", { [sum.most]: 2, [sum.knew]: 30 }));
+  assert.ok(player.event("sum", { [sum.most]: 2 }));
   assert.equal(player.field("gold"), 32);
   const heat = captures("hot")["physical.heat"];
   assert.ok(!player.event("hot", { [heat]: 50 }));
