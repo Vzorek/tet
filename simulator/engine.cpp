@@ -3,7 +3,7 @@
 #include "bricks/tet/node.hpp"
 #include "bricks/schwi/visualization.hpp"
 #include "support/recording_hardware.hpp"
-#include "support/root_console.hpp"
+#include "../computer/root_console.hpp"
 #include "support/schwi_common.hpp"
 
 #include <algorithm>
@@ -215,7 +215,7 @@ struct Engine::Impl {
     schwi::Simulation sim;
     std::vector<schwi::TypedDeviceHandle<State>> devices;
     std::vector<std::uint64_t> macs;
-    tet::test::RootConsole console{[this](auto run) { act(0, std::move(run)); }};
+    tet::computer::RootConsole<tet::test::Node> console{[this](auto run) { act(0, std::move(run)); }};
     std::uint16_t setup = 1;
     std::uint64_t now = 0;
     std::uint64_t next_poll = 0;
