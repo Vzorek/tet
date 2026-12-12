@@ -1,5 +1,6 @@
 // Flashes a leased board through the page: the browser's serial port is the board's, over bridge.py. Bench images only.
-//   benchd lease soc=esp32c3 --ttl 15m -- node flasher/test/board.mjs <folder made with make.py --bench> keep|erase [screenshots]
+//   benchd lease soc=esp32c3 --ttl 15m -- node flasher/test/board.mjs <site made with scripts/firmware.py site --bench> keep|erase [screenshots]
+//   DEVICE=<device type>, by default semaphore
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -37,7 +38,7 @@ try {
     window.fromBoard = ({ data, lost }) => { if (data) out?.enqueue(Uint8Array.from(atob(data), c => c.charCodeAt(0))); else { out?.error(new DOMException('The device has been lost.', 'NetworkError')); out = null; } };
     Object.defineProperty(navigator, 'serial', { value: Object.assign(new EventTarget(), { getPorts: async () => [port], requestPort: async () => port }) });
   }, process.env.USB ? process.env.USB.split(':').map(x => parseInt(x, 16)) : [0x303a, 0x1001]);
-  await page.goto(server.url); await page.locator('body[data-ready]').waitFor();
+  await page.goto(`${server.url}?index=${encodeURIComponent(server.index)}&device=${process.env.DEVICE ?? 'semaphore'}`); await page.locator('body[data-ready]').waitFor();
   assert.match(await page.locator('#power').innerText(), /bench/, 'only bench images on the bench');
   if (process.env.SPEED) { await page.locator('#log summary').click(); await page.locator('#speed').selectOption(process.env.SPEED); }
   if (how === 'erase') { await page.locator('#wipe').click(); await page.locator('#yes').click(); }

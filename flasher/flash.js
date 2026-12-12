@@ -19,6 +19,19 @@ export function partitions(bytes) {
   return found;
 }
 const megabytes = text => parseInt(text) / (text.endsWith('KB') ? 1024 : 1);
+/// esptool-js's name of a chip that index.json calls esp32c3, esp32s3, esp32.
+export const chipName = chip => chip.toUpperCase().replace(/^ESP32(?=.)/, 'ESP32-');
+const hex = bytes => Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
+
+/// The parts of `build` with their bytes, from `get(path)`, each exactly as it was built: its size and SHA-256 as index.json says.
+export async function download(build, get) {
+  return Promise.all(build.parts.map(async part => {
+    let data;
+    try { data = new Uint8Array(await get(part.path)); } catch (error) { throw new Trouble('download', {}, error); }
+    if (data.length !== part.size || hex(await crypto.subtle.digest('SHA-256', data)) !== part.sha256) throw new Trouble('damaged', {}, part.path);
+    return { ...part, data };
+  }));
+}
 
 /// Opens it as a console, restarts it if asked to, and gives the text it prints to `heard`, until that returns true or `signal` is aborted.
 export async function listen(port, heard, { restart = false, signal } = {}) {
@@ -45,9 +58,10 @@ export async function reset(port) {
   await port.setSignals({ dataTerminalReady: false, requestToSend: false });
 }
 
-/// Installs what `build` has for the device at `port`. `wipe`: erase all it holds. `show(step, part)` tells how far it is, `log` every detail;
-/// `ask(question, values)` is the person's answer. Gives the device's `mac`, `kind` and whether it `started`; null if the person said no.
-export async function install(port, build, { wipe, speed, show, log, ask, seen }) {
+/// Installs `build`, one device's firmware of index.json, on the device at `port`, whose chip must be the build's. `get(path)` gives a part's
+/// bytes. `wipe`: erase all it holds. `show(step, part)` tells how far it is, `log` every detail; `ask(question, values)` is the person's
+/// answer. Gives the device's `mac`, `kind` and whether it `started`; null if the person said no.
+export async function install(port, build, { wipe, speed, show, log, ask, seen, get }) {
   const transport = new Transport(port);
   transport.trace = () => {};
   // Over the chip's own USB there is no speed to choose, and changing it opens the port anew.
@@ -59,24 +73,18 @@ export async function install(port, build, { wipe, speed, show, log, ask, seen }
     try { await loader.main(); } catch (error) {
       throw new Trouble(/open|InvalidState/i.test(error.name + error.message) && !port.readable ? 'taken' : 'noConnect', {}, error);
     }
-    const chip = loader.chip.CHIP_NAME, it = build.devices.find(d => d.chip === chip);
-    if (!it) throw new Trouble('wrongChip', { chip });
+    const chip = loader.chip.CHIP_NAME, it = build;
+    if (chip !== chipName(it.chip)) throw new Trouble('wrongChip', { chip, kind: it.device, needs: chipName(it.chip) });
     const mac = (await loader.chip.readMac(loader)).toLowerCase(), has = await loader.detectFlashSize();
     if (!has) throw new Trouble('noFlash');
-    if (megabytes(has) < megabytes(it.flash)) throw new Trouble('smallFlash', { kind: it.device, has, needs: it.flash });
+    if (megabytes(has) < megabytes(it.flash.size)) throw new Trouble('smallFlash', { kind: it.device, has, needs: it.flash.size });
     if (it.psram && !(await loader.chip.getChipFeatures(loader)).some(f => /PSRAM 8MB/.test(f))) throw new Trouble('noPsram', { kind: it.device });
     show('recognized', it.device);
     if (seen.has(mac) && !await ask('askAgain')) return null;
 
-    // All of it is here before anything is erased.
-    const files = await Promise.all(it.files.map(async file => {
-      try {
-        const reply = await fetch('./' + file.path);
-        if (!reply.ok) throw new Error(reply.status);
-        return { ...file, data: new Uint8Array(await reply.arrayBuffer()) };
-      } catch (error) { throw new Trouble('download', {}, error); }
-    }));
-    const there = partitions(await loader.readFlash(tableAt, tableSize)), wanted = partitions(files.find(f => f.address === tableAt).data);
+    // All of it is here, and checked, before anything is erased.
+    const files = await download(it, get);
+    const there = partitions(await loader.readFlash(tableAt, tableSize)), wanted = partitions(files.find(f => f.offset === tableAt)?.data ?? new Uint8Array());
     log(`Partitions on the device: ${there.join(' ') || 'none'}`);
     if (!wipe && there.join() !== wanted.join()) {
       // Without any there is nothing to lose that could still be found.
@@ -89,7 +97,7 @@ export async function install(port, build, { wipe, speed, show, log, ask, seen }
     let before = 0;
     for (const file of files) {
       await loader.writeFlash({
-        fileArray: [{ data: file.data, address: file.address }], flashMode: 'keep', flashFreq: 'keep', flashSize: 'keep', eraseAll: false, compress: true,
+        fileArray: [{ data: file.data, address: file.offset }], flashMode: 'keep', flashFreq: 'keep', flashSize: 'keep', eraseAll: false, compress: true,
         reportProgress: (_, written, total) => show('writing', (before + file.size * written / total) / all), calculateMD5Hash: () => file.md5,
       });
       before += file.size;

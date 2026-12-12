@@ -42,6 +42,23 @@ node scripts/package.mjs
 
 Builds `build/tet.tgz`, which `npm install -g build/tet.tgz` installs. `--again` takes the packages and WebAssembly of the last time. A release on GitHub holds the file under this name, `tet.tgz`. The [manual](README.md) is in it.
 
+## Firmware
+
+Every push to GitHub builds the firmware of every folder in `devices/`, at full radio power, and publishes it with the
+[flasher](flasher.md) on GitHub Pages: `https://vzorek.github.io/tet/`, the index at `firmware/index.json`. The Action
+`.github/workflows/firmware.yml` runs `scripts/firmware.py`, which does all of it:
+
+```sh
+scripts/firmware.py build <stage>                 # every firmware: parts, photos, entries.json
+scripts/firmware.py site <site> <stage>           # into a site: firmware/index.json, firmware/files/, the page
+gh workflow run firmware.yml --ref <branch>       # build and publish a branch by hand, on GitHub
+```
+
+`index.json` lists, newest first, one entry per device type and commit: the device, its name and chip, flash settings, the parts
+with their offsets, sizes and SHA-256, the commit, branch, version, bricks commit and date. The newest 20 commits of `main` stay,
+and the newest of every other branch. [flasher.md](flasher.md) has the format, the reasons for Pages, and how to publish from this
+computer. A new device folder needs its `device.json` ([devices/README.md](../devices/README.md)), nothing else.
+
 ## Bricks
 
 Tet uses components of [bricks](https://github.com/haberturdeur/bricks), at the commit in `bricks.commit`. Builds fetch it by themselves.
@@ -57,6 +74,7 @@ Tet uses components of [bricks](https://github.com/haberturdeur/bricks), at the 
 - **Studio**: [built](../studio/README.md) first, `npm --prefix studio test`; those in a browser are `npm --prefix studio run test:<name>`.
 - **`tet`**: [prepared](tet.md#install) as for `npm pack`, `npm --prefix tooling test`.
 - **The admin**: [its README](../admin/README.md).
+- **The flasher and `scripts/firmware.py`**: [the flasher's README](../flasher/README.md); `firmware_script` in `ctest` tests the script without ESP-IDF.
 - **These pages**: `docs.test.ts`, of the compiler's tests, checks that links lead somewhere.
 
 Most tests that end in `schwi_tests` play whole games on a simulated radio, Schwi. Their devices are the real runtime.

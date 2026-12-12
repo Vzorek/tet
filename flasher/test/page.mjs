@@ -1,18 +1,22 @@
-// The flasher's page in Chromium, with a fake of esptool-js and of a device: what is written, erased and asked, and what is said of each trouble.
-//   node flasher/test/page.mjs <folder made by make.py> [screenshots]
+// The flasher's page in Chromium, with a fake of esptool-js and of a device: what is written, erased and asked, and what is said of each
+// trouble; how it reads index.json and what it refuses.
+//   node flasher/test/page.mjs <site made by scripts/firmware.py> [screenshots]
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { serve } from './serve.mjs';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const [folder, shots] = process.argv.slice(2);
-const server = await serve(folder), browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
-const built = JSON.parse(await readFile(folder + '/firmware/versions.json', 'utf8'))[0];
-const tables = {};
-for (const it of built.devices) tables[it.chip] = [...await readFile(`${folder}/${it.files[1].path}`)];
+const server = await serve(folder, { port: process.env.FIRMWARE_PORT }), browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+const index = JSON.parse(await readFile(folder + '/firmware/index.json', 'utf8'));
+assert.equal(index.schema, 1);
+const newest = {}, tables = {};
+for (const build of index.builds) newest[build.device] ??= build;
+for (const [device, build] of Object.entries(newest)) tables[device] = [...await readFile(`${folder}/firmware/${build.parts.find(p => p.offset === 0x8000).path}`)];
+const offsets = device => newest[device].parts.map(p => p.offset.toString(16));
 const { texts } = await import('../texts.js');
 assert.deepEqual(Object.keys(texts.cs), Object.keys(texts.en));
 const all = [await readFile(folder + '/app.js', 'utf8'), await readFile(folder + '/flash.js', 'utf8'), await readFile(folder + '/index.html', 'utf8'), 'noConnect field bench fieldTitle benchTitle'].join('\n');
-for (const key of Object.keys(texts.en)) assert.ok(built.devices.some(d => d.device === key) || new RegExp(`\\b${key}\\b`).test(all), 'unused text: ' + key);
+for (const key of Object.keys(texts.en)) assert.ok(new RegExp(`\\b${key}\\b`).test(all), 'unused text: ' + key);
 
 // `board` is the one plugged in; `done` what was done to it.
 const fakeTool = `
@@ -53,18 +57,38 @@ await context.addInitScript(() => {
   Object.defineProperty(navigator, 'serial', { value: serial, configurable: true });
 });
 const errors = [];
-const open = async (query = '', where = context) => { const page = await where.newPage(); page.on('pageerror', e => errors.push(e.message)); await page.goto(server.url + query); await page.locator('body[data-ready]').waitFor(); return page; };
+const at = `index=${encodeURIComponent(server.index)}`;
+const open = async (query = '', where = context) => { const page = await where.newPage(); page.on('pageerror', e => errors.push(e.message)); await page.goto(`${server.url}?${at}&${query}`); await page.locator('body[data-ready]').waitFor(); return page; };
 let made = 10;
-const c3 = extra => ({ chip: 'ESP32-C3', mac: '02:00:00:00:00:' + made++, flash: '4MB', table: tables['ESP32-C3'], ...extra });
+const c3 = extra => ({ chip: 'ESP32-C3', mac: '02:00:00:00:00:' + made++, flash: '4MB', table: tables.semaphore, ...extra });
 const shot = async (page, name) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
 const look = (page, name) => page.locator(`#work.${name}`).waitFor();
+const pick = (page, device) => page.locator(`#devices [data-device="${device}"]`).click();
 const flash = async (page, board, after) => { await page.evaluate(b => { window.did = []; plug(b); window.before = speeds.length; }, board); await page.locator('#go').click(); await page.waitForFunction(() => speeds.length > window.before); if (after) await look(page, after); return page.evaluate(() => window.did); };
 const says = (page, name, part = 0) => page.locator(part ? '#words' : '#title', { hasText: texts.en[name][part].replace(/\{.*/, '') }).waitFor();
-const normal = ['0', '8000', '10000'];
+/// The page with another index.json than the site's.
+const withIndex = async (change, query = '') => {
+  const page = await context.newPage(); page.on('pageerror', e => errors.push(e.message));
+  await page.route('**/index.json', route => route.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(change(structuredClone(index))) }));
+  await page.goto(`${server.url}?${at}&lang=en&${query}`); await page.locator('body[data-ready]').waitFor();
+  return page;
+};
+const normal = offsets('semaphore');
 try {
-  let page = await open('?lang=en');
+  let page = await open('lang=en');
   await shot(page, 'idle');
+  // Every device type of the index is there, each by a board with its chip, as there are no photos; its name says what it is.
+  const kinds = Object.keys(newest).sort();
+  assert.deepEqual((await page.locator('#devices .device').evaluateAll(all => all.map(d => d.dataset.device))).sort(), kinds);
+  for (const kind of kinds) {
+    assert.equal(await page.locator(`[data-device="${kind}"]`).getAttribute('aria-label'), newest[kind].name.en);
+    assert.equal(await page.locator(`[data-device="${kind}"] svg.board`).count(), 1);
+  }
+  await pick(page, 'semaphore');
+  assert.equal(await page.locator('[data-device="semaphore"]').getAttribute('aria-checked'), 'true');
+  assert.equal(await page.locator('#chip').innerText(), 'ESP32-C3');
   assert.match(await page.locator('#power').innerText(), /for games/);
+  assert.match(await page.locator('#version-text').innerText(), new RegExp(`${newest.semaphore.branch} · ${newest.semaphore.commit.slice(0, 7)} · .* · ${newest.semaphore.version}`));
   // The browser's list is asked, and nothing happens without an answer.
   await page.locator('#go').click();
   await says(page, 'notChosen');
@@ -85,8 +109,8 @@ try {
   assert.deepEqual(await flash(page, c3({ table: null }), 'done'), ['erase', ...normal]);
 
   // Another table, its own or somebody else's, is never written over without asking.
-  const moved = [...tables['ESP32-C3']]; moved[3 * 32 + 5] ^= 1;
-  for (const [table, question] of [[moved, 'askLayout'], [tables['ESP32-C3'].slice(0, 96), 'askOther']]) {
+  const moved = [...tables.semaphore]; moved[3 * 32 + 5] ^= 1;
+  for (const [table, question] of [[moved, 'askLayout'], [tables.semaphore.slice(0, 96), 'askOther']]) {
     await flash(page, c3({ table }), 'ask'); await says(page, question);
     if (question === 'askLayout') await shot(page, 'ask');
     await page.locator('#no').click(); await says(page, 'stopped');
@@ -95,11 +119,19 @@ try {
     assert.deepEqual(await page.evaluate(() => did), ['erase', ...normal]);
   }
 
-  // Every chip has its firmware, and what does not fit is refused.
-  assert.deepEqual(await flash(page, c3({ chip: 'ESP32', table: tables.ESP32 }), 'done'), ['1000', '8000', '10000']);
-  assert.deepEqual(await flash(page, c3({ chip: 'ESP32-S3', flash: '16MB', table: tables['ESP32-S3'], features: ['Embedded PSRAM 8MB'] }), 'done'), normal);
-  for (const [board, trouble] of [[c3({ chip: 'ESP32-S3', flash: '16MB' }), 'noPsram'], [c3({ chip: 'ESP32-S3', flash: '8MB' }), 'smallFlash'], [c3({ chip: 'ESP32-S2' }), 'wrongChip'],
-    [c3({ flash: undefined }), 'noFlash'], [c3({ silent: true }), 'noConnect'], [c3({ taken: true }), 'taken']]) {
+  // Every device type has its firmware, for its chip only; what does not fit is refused.
+  await pick(page, 'rg_box');
+  assert.equal(await page.locator('#chip').innerText(), 'ESP32');
+  assert.deepEqual(await flash(page, c3({ chip: 'ESP32', table: tables.rg_box }), 'done'), offsets('rg_box'));
+  await pick(page, 's3-root');
+  assert.deepEqual(await flash(page, c3({ chip: 'ESP32-S3', flash: '16MB', table: tables['s3-root'], features: ['Embedded PSRAM 8MB'] }), 'done'), offsets('s3-root'));
+  for (const [board, trouble] of [[c3({ chip: 'ESP32-S3', flash: '16MB' }), 'noPsram'], [c3({ chip: 'ESP32-S3', flash: '8MB' }), 'smallFlash'], [c3(), 'wrongChip'], [c3({ chip: 'ESP32-S2' }), 'wrongChip']]) {
+    assert.deepEqual(await flash(page, board, 'bad'), [], trouble);
+    await says(page, trouble);
+  }
+  await page.locator('#words', { hasText: 'It has the chip ESP32-S2; a Root (S3) has ESP32-S3.' }).waitFor();
+  await pick(page, 'semaphore');
+  for (const [board, trouble] of [[c3({ chip: 'ESP32-S3', flash: '16MB' }), 'wrongChip'], [c3({ flash: undefined }), 'noFlash'], [c3({ silent: true }), 'noConnect'], [c3({ taken: true }), 'taken']]) {
     assert.deepEqual(await flash(page, board, 'bad'), [], trouble);
     await says(page, trouble);
   }
@@ -112,10 +144,12 @@ try {
   await look(page, 'odd'); await says(page, 'silent');
 
   // Firmware that cannot be loaded is known before anything is erased.
-  await page.route('**/app.bin', route => route.abort());
+  const app = newest.semaphore.parts.find(p => p.offset === 0x10000).path;
+  await page.route('**/' + app, route => route.abort());
+  await page.evaluate(async () => { for (const key of await caches.keys()) await caches.delete(key); });
   await page.locator('#wipe').click(); await look(page, 'ask'); await page.locator('#yes').click();
   assert.deepEqual(await flash(page, c3(), 'bad'), []); await says(page, 'download');
-  await page.unroute('**/app.bin');
+  await page.unroute('**/' + app);
   assert.deepEqual(await flash(page, c3(), 'done'), ['erase', ...normal]);
   assert.deepEqual(await flash(page, c3({ table: moved }), 'done'), ['erase', ...normal]); // Not asked again.
   await page.locator('#wipe').click();
@@ -134,11 +168,49 @@ try {
   assert.deepEqual(await flash(page, c3(), 'done'), normal);
   assert.equal(await page.locator('#typing').isVisible(), false);
   await page.locator('#language').click(); await page.locator('#theme').click(); await page.locator('#theme').click();
+  assert.equal(await page.locator('[data-device="semaphore"]').getAttribute('aria-label'), newest.semaphore.name.cs);
   await shot(page, 'cs-dark');
   await page.close();
 
+  // The device type chosen stays, for the next time.
+  page = await open('lang=en');
+  assert.equal(await page.locator('[data-device="semaphore"]').getAttribute('aria-checked'), 'true');
+  await page.close();
+
+  // Builds: of the type chosen, newest first, by branch, commit, date and version; a photo where the type has one.
+  const older = { ...newest.semaphore, branch: 'feat/older', commit: 'f'.repeat(40), date: '2026-01-02T03:04:05Z', version: '0.0.9' };
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  await context.route('**/files/photo.png', route => route.fulfill({ contentType: 'image/png', headers: { 'Access-Control-Allow-Origin': '*' }, body: png }));
+  page = await withIndex(it => ({ ...it, builds: [older, ...it.builds.map(b => b.device === 's3-root' ? { ...b, photos: ['files/photo.png'] } : b)] }), 'device=semaphore');
+  const options = await page.locator('#version option').allInnerTexts();
+  assert.equal(options.length, 2);
+  assert.match(options[0], new RegExp(`^${newest.semaphore.branch} · ${newest.semaphore.commit.slice(0, 7)}`));
+  assert.match(options[1], /^feat\/older · fffffff · .*2026.* · 0\.0\.9$/);
+  await page.locator('[data-device="s3-root"] img').waitFor();
+  assert.equal(await page.locator('[data-device="s3-root"] svg').count(), 0);
+  assert.equal(await page.locator('[data-device="semaphore"] img').count(), 0);
+  await page.close();
+  page = await withIndex(it => ({ ...it, builds: [older, ...it.builds] }), `device=semaphore&version=fffffff`);
+  assert.equal(await page.locator('#version').inputValue(), '1');
+  await page.close();
+
+  // What was loaded is written only if it is what was built: its size and SHA-256, as index.json says.
+  for (const change of [p => ({ ...p, sha256: p.sha256.replace(/^./, c => (c === '0' ? '1' : '0')) }), p => ({ ...p, size: p.size + 4 })]) {
+    page = await withIndex(it => ({ ...it, builds: it.builds.map(b => b.device === 'semaphore' ? { ...b, parts: b.parts.map((p, i) => (i === 2 ? change(p) : p)) } : b) }), 'device=semaphore');
+    assert.deepEqual(await flash(page, c3({ table: null }), 'bad'), []); await says(page, 'damaged');
+    await page.close();
+  }
+
+  // An index of another schema, or of nothing, is not used.
+  for (const change of [it => ({ ...it, schema: 2 }), it => ({ ...it, builds: [] })]) {
+    page = await withIndex(change);
+    await says(page, 'noFirmware');
+    assert.equal(await page.locator('#go').isDisabled(), true);
+    await page.close();
+  }
+
   // Presets.
-  page = await open('?speed=115200&erase=1&lang=en');
+  page = await open('speed=115200&erase=1&lang=en&device=semaphore');
   await look(page, 'ask'); await page.locator('#yes').click();
   assert.deepEqual(await flash(page, c3(), 'done'), ['erase', ...normal]);
   assert.deepEqual(await page.evaluate(() => speeds), [115200]);
@@ -147,18 +219,21 @@ try {
   // Where there is no way to a device, it says so.
   const without = await browser.newContext({ serviceWorkers: 'block' });
   await without.addInitScript(() => Object.defineProperty(navigator, 'serial', { value: undefined }));
-  page = await open('?lang=en', without); await says(page, 'noSerial');
+  page = await open('lang=en', without); await says(page, 'noSerial');
   assert.equal(await page.locator('#go').isDisabled(), true);
   await without.close();
 
-  // Without a network, with all the firmware.
+  // Without a network: the page, the index and the newest firmware of every type are kept.
   const offline = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-  page = await open('?lang=en', offline);
+  page = await open('lang=en', offline);
   await page.locator('#kept[title="Works offline"]').waitFor();
+  await page.locator('body[data-kept]').waitFor();
   await shot(page, 'desktop');
   await offline.setOffline(true); await page.reload(); await page.locator('body[data-ready]').waitFor();
   await page.locator('#go:not([disabled])').waitFor();
-  assert.equal(await page.evaluate(async path => (await (await fetch(path)).arrayBuffer()).byteLength, './' + built.devices[0].files[2].path), built.devices[0].files[2].size);
+  assert.equal(await page.locator('#devices .device').count(), kinds.length);
+  const part = newest.semaphore.parts[2];
+  assert.equal(await page.evaluate(async url => (await (await caches.open('tet-flasher-firmware')).match(url)).arrayBuffer().then(b => b.byteLength), new URL(part.path, server.index).href), part.size);
   assert.deepEqual(errors, []);
-  console.log('Flasher page: keeping, erasing, asking, refusing, troubles, the console, presets and no network passed');
+  console.log('Flasher page: the index, device types, builds, keeping, erasing, asking, refusing (chip, damage), troubles, the console, presets and no network passed');
 } finally { await browser.close(); server.close(); }

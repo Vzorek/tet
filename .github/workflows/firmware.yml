@@ -1,0 +1,88 @@
+# Builds every firmware in devices/ and publishes it with the flasher on GitHub Pages: docs/flasher.md. scripts/firmware.py does the work.
+name: firmware
+on:
+  push:
+    branches-ignore: [firmware]  # What this publishes.
+  workflow_dispatch:
+    inputs:
+      deploy_only:
+        description: Deploy the firmware branch as it is, after scripts/firmware.py publish by hand
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: ${{ !inputs.deploy_only }}
+    runs-on: ubuntu-latest
+    container: espressif/idf:v6.1
+    # A newer push of a branch makes its older build needless, but of main every commit stays in the index.
+    concurrency:
+      group: firmware-build-${{ github.ref }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: .cache
+          key: firmware-${{ hashFiles('bricks.commit', 'devices/*/dependencies.lock') }}-${{ github.sha }}
+          restore-keys: firmware-${{ hashFiles('bricks.commit', 'devices/*/dependencies.lock') }}-
+      - name: Build
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh" >/dev/null
+          export IDF_CCACHE_ENABLE=1 CCACHE_DIR="$PWD/.cache/ccache" IDF_COMPONENT_CACHE_PATH="$PWD/.cache/components"
+          python3 scripts/firmware.py --builds "$RUNNER_TEMP/builds" build stage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware
+          path: stage
+          retention-days: 3
+
+  # Into the firmware branch, which holds what Pages serves; a publish that comes meanwhile makes the script try again.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware
+          path: stage
+      - name: Publish
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: python3 scripts/firmware.py --builds "$RUNNER_TEMP/builds" publish stage
+
+  # The tip of the firmware branch, whichever publish made it: a deploy that waits is replaced by a newer one, which has all of it.
+  deploy:
+    needs: publish
+    if: ${{ !cancelled() && (needs.publish.result == 'success' || inputs.deploy_only) }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: firmware-pages
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: firmware
+          path: site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4

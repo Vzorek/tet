@@ -1,5 +1,5 @@
 // The flasher's page (docs/flasher.md): flash.js does the work.
-import { install, listen, reset, Trouble } from './flash.js';
+import { chipName, install, listen, reset, Trouble } from './flash.js';
 import { texts } from './texts.js';
 
 const $ = id => document.getElementById(id), { serial } = navigator, preset = new URLSearchParams(location.search);
@@ -15,11 +15,39 @@ let language = [preset.get('lang'), stored.get('bricks-language'), ...navigator.
 /// A text; a pair of them with `part` 0 or 1.
 function t(name, values = {}, part) {
   const text = texts[language][name];
-  return (part === undefined ? text : text[part]).replace(/\{(\w+)\}/g, (_, key) => key === 'kind' ? texts[language][values.kind] ?? values.kind : values[key]);
+  return (part === undefined ? text : text[part]).replace(/\{(\w+)\}/g, (_, key) => key === 'kind' ? deviceName(values.kind) : values[key]);
+}
+
+// The firmware: index.json, from GitHub Pages unless ?index= names another (docs/flasher.md). Paths in it are relative to it.
+const indexUrl = new URL(preset.get('index') ?? 'https://vzorek.github.io/tet/firmware/index.json', location);
+const store = 'tet-flasher-firmware';
+/// A file of the firmware: the index anew each time, the rest, named by its hash, kept; what is kept serves when there is no network.
+async function fetched(path, fresh = false) {
+  const url = new URL(path, indexUrl).href, cache = await globalThis.caches?.open(store).catch(() => null);
+  const kept = await cache?.match(url);
+  if (kept && !fresh) return kept;
+  try {
+    const reply = await fetch(url, { cache: fresh ? 'no-cache' : 'default' });
+    if (!reply.ok) throw new Error(`${reply.status} ${url}`);
+    await cache?.put(url, reply.clone()).catch(() => {});
+    return reply;
+  } catch (error) { if (kept) return kept; throw error; }
+}
+const get = async path => (await fetched(path)).arrayBuffer();
+/// The newest firmware of every device is kept for when there is no network; what the index no longer has is dropped.
+async function keep() {
+  const cache = await globalThis.caches?.open(store).catch(() => null);
+  if (!cache) return;
+  const newest = devices.map(device => builds.find(b => b.device === device));
+  await Promise.all(newest.flatMap(b => [...b.parts.map(p => p.path), ...b.photos.slice(0, 1)]).map(path => fetched(path).catch(error => log(String(error)))));
+  const wanted = new Set([indexUrl.href, ...builds.flatMap(b => [...b.parts.map(p => p.path), ...b.photos]).map(path => new URL(path, indexUrl).href)]);
+  for (const request of await cache.keys()) if (!wanted.has(request.url)) await cache.delete(request);
 }
 
 // What the page shows.
 let shown = ['idle', {}, ''], button = 'first', versions = [], busy = false, answer = null, keptOffline = false;
+// Every build of index.json, newest first; the device types in them; the one chosen, and its builds.
+let builds = [], devices = [], device = '';
 const signs = { '': 'plug', busy: 'write', done: 'tick', bad: 'alert', ask: 'alert', odd: 'alert' };
 /// `look`: busy, done, bad (it failed), odd (look at it), ask.
 function show(name, values = {}, look = '') {
@@ -33,6 +61,7 @@ function show(name, values = {}, look = '') {
   $('asking').hidden = look !== 'ask';
   $('go').hidden = busy || look === 'ask'; $('go').textContent = t(button); $('go').disabled = !versions.length || !!lack;
   for (const id of ['version', 'wipe', 'speed']) $(id).disabled = busy || look === 'ask';
+  for (const item of $('devices').children) item.disabled = busy || look === 'ask';
   for (const id of ['console', 'reset']) $(id).disabled = busy;
   document.title = (writes ? `${values.percent} % · ` : look === 'done' ? '✓ ' : look === 'bad' || look === 'ask' ? '! ' : '') + t('title');
 }
@@ -49,14 +78,49 @@ $('no').onclick = () => answer?.(false);
 const themes = { '': ['half', 'themeAuto'], light: ['sun', 'themeLight'], dark: ['moon', 'themeDark'] }, dark = matchMedia('(prefers-color-scheme:dark)');
 function label(id, icon, name) { $(id).innerHTML = icons[icon]; $(id).dataset.title = name; }
 function build() { return versions[+$('version').value || 0]; }
+/// A device type's name, as its newest build says it.
+function deviceName(id) { const name = builds.find(b => b.device === id)?.name; return name?.[language] ?? name?.en ?? id; }
+/// A board, where a device type has no photo: its chip on it.
+const board = chip => `<svg class="board" viewBox="0 0 120 90" aria-hidden="true"><rect x="8" y="14" width="104" height="62" rx="6"/><rect x="40" y="27" width="40" height="36" rx="3"/>`
+  + `<path d="M22 14V6M34 14V6M46 14V6M58 14V6M70 14V6M82 14V6M94 14V6M22 76v8M34 76v8M46 76v8M58 76v8M70 76v8M82 76v8M94 76v8"/><circle cx="18" cy="66" r="3"/>`
+  + `<text x="60" y="50">${chipName(chip).replace(/^ESP(32-)?/, '')}</text></svg>`;
+/// The device types to choose from, each by its photo.
+function showDevices() {
+  $('devices').replaceChildren(...devices.map(id => {
+    const it = builds.find(b => b.device === id), item = document.createElement('button');
+    item.className = 'device'; item.type = 'button'; item.dataset.device = id;
+    item.setAttribute('role', 'radio'); item.setAttribute('aria-checked', id === device);
+    item.title = deviceName(id); item.setAttribute('aria-label', item.title);
+    item.innerHTML = board(it.chip);
+    if (it.photos.length) {
+      const photo = Object.assign(document.createElement('img'), { alt: '', onload: () => item.replaceChildren(photo) });
+      fetched(it.photos[0]).then(reply => reply.blob()).then(blob => { photo.src = URL.createObjectURL(blob); }).catch(() => {});
+    }
+    item.onclick = () => pick(id);
+    return item;
+  }));
+  $('devices').hidden = !devices.length;
+}
+/// A device type, and its newest build.
+function pick(id, version) {
+  device = id; stored.set('tet-flasher-device', id);
+  versions = builds.filter(b => b.device === id);
+  const at = Math.max(0, versions.findIndex(v => version && (v.version === version || v.commit.startsWith(version))));
+  $('version').replaceChildren(...versions.map((v, i) => Object.assign(document.createElement('option'), { value: i, selected: i === at })));
+  translate();
+}
 function showVersion() {
   const it = build();
+  for (const item of $('devices').children) item.setAttribute('aria-checked', item.dataset.device === device);
+  $('device-name').textContent = device ? deviceName(device) : '';
+  $('device-name').title = it?.description[language] ?? '';
   $('version').hidden = versions.length < 2;
   $('version').replaceChildren(...versions.map((v, i) => Object.assign(document.createElement('option'), { value: i, textContent: nameOf(v), selected: v === it })));
   $('version-text').textContent = it && versions.length < 2 ? nameOf(it) : '';
+  $('chip').textContent = it ? chipName(it.chip) : ''; $('chip').title = t('chip');
   $('power').textContent = it ? t(it.power) : ''; $('power').className = it?.power ?? ''; $('power').title = it ? t(it.power + 'Title') : '';
 }
-const nameOf = v => `${t('version')} ${v.version} · ${new Date(v.date).toLocaleDateString(language, { dateStyle: 'medium' })} · ${v.commit}` + (versions.length > 1 ? ` · ${t(v.power)}` : '');
+const nameOf = v => `${v.branch} · ${v.commit.slice(0, 7)} · ${new Date(v.date).toLocaleDateString(language, { dateStyle: 'medium' })} · ${v.version}` + (v.power === 'bench' ? ` · ${t('bench')}` : '');
 /// Everything anew, in the language and colours chosen.
 function translate() {
   const theme = stored.get('bricks-theme') ?? '';
@@ -69,7 +133,8 @@ function translate() {
   for (const item of document.querySelectorAll('[data-title]')) { item.title = t(item.dataset.title); item.setAttribute('aria-label', item.title); }
   for (const item of document.querySelectorAll('[data-label]')) item.setAttribute('aria-label', t(item.dataset.label));
   $('command').placeholder = t('command');
-  for (const item of document.querySelectorAll('[data-kind]')) item.textContent = t(item.dataset.kind);
+  for (const item of document.querySelectorAll('[data-kind]')) item.textContent = deviceName(item.dataset.kind);
+  for (const item of $('devices').children) { item.title = deviceName(item.dataset.device); item.setAttribute('aria-label', item.title); }
   showVersion(); show(...shown);
 }
 $('language').onclick = () => { language = language === 'en' ? 'cs' : 'en'; stored.set('bricks-language', language); translate(); };
@@ -104,7 +169,7 @@ async function choose(fresh) {
 function listDone(mac, kind, ms) {
   const item = document.createElement('li'), name = document.createElement('span'), time = document.createElement('small'), kindText = document.createElement('b');
   item.innerHTML = icons.tick;
-  kindText.textContent = t(kind); kindText.dataset.kind = kind;
+  kindText.textContent = deviceName(kind); kindText.dataset.kind = kind;
   name.append(kindText, ' ' + mac.slice(-5)); time.textContent = `${new Date().toLocaleTimeString(language, { timeStyle: 'short' })} · ${Math.round(ms / 1000)} s`;
   item.append(name, time); $('done').querySelector('ol').prepend(item);
   $('done').hidden = false; $('count').textContent = seen.size;
@@ -117,11 +182,11 @@ $('go').onclick = async () => {
   const began = Date.now();
   let kind = '', lock = null;
   busy = true;
-  log(`--- ${new Date().toLocaleTimeString()} ${nameOf(build())}`);
+  log(`--- ${new Date().toLocaleTimeString()} ${build().device} ${nameOf(build())}`);
   try {
     lock = await navigator.wakeLock?.request('screen').catch(() => null);
     const result = await install(port, build(), {
-      wipe: $('wipe').checked, speed: +$('speed').value, seen, log,
+      wipe: $('wipe').checked, speed: +$('speed').value, seen, log, get,
       show(step, part) { if (step === 'recognized') kind = part; show(step, { kind, percent: step === 'writing' ? Math.floor(part * 100) : 0 }, 'busy'); },
       ask: (question, values) => ask(question, question === 'askAgain' ? 'yesAgain' : 'yesErase', { kind, ...values }),
     });
@@ -174,14 +239,18 @@ for (const item of document.querySelectorAll('[data-icon]')) item.innerHTML = ic
 if (['921600', '460800', '115200'].includes(preset.get('speed'))) $('speed').value = preset.get('speed');
 if (lack) shown = [lack, {}, 'bad'];
 translate();
+$('version').onchange = showVersion;
 try {
-  versions = await (await fetch('./firmware/versions.json')).json();
-  showVersion();
-  $('version').value = Math.max(0, versions.findIndex(v => [v.version, v.commit].includes(preset.get('version'))));
-  $('version').onchange = showVersion;
-  translate();
+  const index = await (await fetched(indexUrl.href, true)).json();
+  if (index.schema !== 1) throw new Error(`index.json of schema ${index.schema}, not 1`);
+  builds = index.builds.toSorted((a, b) => b.date.localeCompare(a.date));
+  devices = [...new Set(builds.map(b => b.device))].sort((a, b) => deviceName(a).localeCompare(deviceName(b)));
+  if (!devices.length) throw new Error('index.json has no builds');
+  showDevices();
+  pick([preset.get('device'), stored.get('tet-flasher-device')].find(id => devices.includes(id)) ?? devices[0], preset.get('version'));
   if (!lack) $('go').focus();
   if (preset.get('erase') === '1' && !lack) $('wipe').click();
+  keep().catch(error => log(String(error))).finally(() => { document.body.dataset.kept = ''; });
 } catch (error) { log(String(error)); if (!lack) show('noFirmware', {}, 'bad'); }
 async function showKept() { keptOffline = !!(await navigator.serviceWorker?.getRegistration())?.active; translate(); }
 navigator.serviceWorker?.register('./sw.js', { updateViaCache: 'none' }).catch(error => log(String(error)));

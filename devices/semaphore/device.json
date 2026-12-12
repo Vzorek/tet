@@ -1,0 +1,6 @@
+{
+  "name": { "en": "Semaphore", "cs": "Semafor" },
+  "description": { "en": "ESP32-C3 board with lamps; console over USB", "cs": "Deska ESP32-C3 se světly; konzole přes USB" },
+  "chip": "esp32c3",
+  "photos": []
+}
