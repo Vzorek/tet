@@ -103,6 +103,24 @@ const part = (games: GameModel[], name: string): Omit<TransactionRole, "sourceNo
   return rest;
 };
 
+test("two devices of one class trade: the class has both parts, and each half names its own device's fields", async () => {
+  const { games, errors } = await read(game(`pack.onEnter(pack.near, transaction({ onPart: "loss" })
+  .move(pack.state.local.points, pack.state.local.charge, 5)
+  .request(pack.state.local.fails.atMost(9), pack.state.local.receipt.set(1))
+  .response(pack.state.local.fails.atMost(9), pack.state.local.receipt.add(pack.state.local.fails)));`));
+  assert.deepEqual(errors, []);
+  const parts = named(games!, "pack").transactions!.map(({ sourceNode: _, ...rest }) => rest);
+  // Fields in name order: beam 0, charge 1, fails 2, log, points 3, receipt 4, seen.
+  assert.deepEqual(parts.map(item => [item.role, item.code, item.counterpart, item.legs]), [
+    ["initiator", 1, 2, [{ field: 3, amount: 5, gives: true }]],
+    ["responder", 1, 2, [{ field: 1, amount: 5, gives: false }]],
+  ]);
+  // The response reads and writes the responder's own fields: no word of the initiator's carries them.
+  assert.deepEqual(parts[1].data, []);
+  const respond = parts[1].respond!;
+  assert.deepEqual(respond.apply, [{ code: 5, kind: "add", value: 0, valueField: 3 }]);
+});
+
 test("a transaction lowers to each side's part: role, mode, give-up time, counterpart, own legs, data and rules", async () => {
   const { games, errors } = await read(game(buy(`
   .request(pack.state.local.fails.atMost(9), pack.state.local.receipt.set(7))
@@ -313,7 +331,6 @@ test("the build refuses transactions outside the rules", async () => {
       /starts at most one transaction/],
     [`pack.on(game.timelineEvent("n", {}), transaction({ onPart: "loss" })${move});`, /Only a device's events start a transaction/],
     [on(move + `.error(transaction({ onPart: "loss" })${move})`), /A transaction starts no other/],
-    [`pack.on("meet", transaction({ onPart: "loss" }).request(pack.state.local.points.subtract(1))).precondition(pack.near);`, /two different classes/],
     // The rules: own fields, physical state (the response only) and data; no requests, timers or LVar thresholds.
     [on(".response(ghost.state.local.soul.atLeast(1), [])"), /not this class's/],
     [on(".response(pack.state.local.points.add(1))"), /not this class's/],

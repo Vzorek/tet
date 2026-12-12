@@ -198,6 +198,14 @@ player.on("buy", transaction({ onPart: "loss" })
 
 A half changes only numbers; a `move` only those in `local` state. A change past a field's limit refuses the trade.
 
+Two devices of one class trade too: the one whose rule starts it runs `request`, the other `response`. Each half names its own device's fields, so `player.state.local.gold` in `response` is the other's gold. A `move` goes from this device's field to the other's.
+
+```ts
+player.onEnter(player.near, transaction({ onPart: "loss" })
+  .request(player.state.local.gold.atLeast(5), player.state.local.gold.subtract(5))
+  .response(player.state.local.gold.add(5)));
+```
+
 NOTE: a trade that is still open with a neighbor cannot be started again. A fifth open trade gives up the oldest.
 
 ## The game

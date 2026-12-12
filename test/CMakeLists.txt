@@ -256,6 +256,13 @@ if (TET_BUILD_RUNTIME_TESTS)
         DEPENDS game_build ${game_build_sources}
             ../ts/games/barter/game.ts ../ts/games/barter/stall-generic.ts ../ts/games/barter/trader-generic.ts
         VERBATIM)
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/teammates/package.bin
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
+            --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/teammates/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/teammates
+        DEPENDS game_build ${game_build_sources}
+            ../ts/games/teammates/game.ts ../ts/games/teammates/player-generic.ts
+        VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/flag-race/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/flag-race/tsconfig.json
@@ -408,7 +415,8 @@ if (TET_BUILD_RUNTIME_TESTS)
 
     # Transactions between neighbors (sale, loss; trap, doubling) on the partial-packs example: every scenario of the
     # protocol by conservation counts, restarts, torn records, the escrow ring and responder table, and a property test;
-    # reservations against the holders' own rules on the barter test game (swap, doubling; sell, loss).
+    # reservations against the holders' own rules on the barter test game (swap, doubling; sell, loss); two devices of
+    # one class trading on the teammates test game.
     add_executable(partial_transaction_tests partial_transaction_tests.cpp)
     add_dependencies(partial_transaction_tests bayou_js_packages)
     target_link_libraries(partial_transaction_tests PRIVATE tet_runtime)
@@ -416,7 +424,7 @@ if (TET_BUILD_RUNTIME_TESTS)
         target_compile_options(partial_transaction_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
     add_test(NAME partial_transaction_tests COMMAND partial_transaction_tests ${BAYOU_JS_DIR}/partial-packs/package.bin
-        ${BAYOU_JS_DIR}/barter/package.bin)
+        ${BAYOU_JS_DIR}/barter/package.bin ${BAYOU_JS_DIR}/teammates/package.bin)
 
     # The root's side of games with a partial root (its records, RootPlay on the device journal, AckBatch, the timeline's events).
     add_executable(partial_root_tests partial_root_tests.cpp)

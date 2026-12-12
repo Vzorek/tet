@@ -2640,7 +2640,8 @@ export function readDeviceClasses(
       if (other.game.guest && captures.call.kind !== "DeviceClass.onEnter") {
         fail(last, "A guest changes only in its visit: start the transaction in onEnter, or in a rule of the guest class.");
       }
-      if (responder === definition) fail(last, "A transaction is between two different classes: one could not tell its sides apart.");
+      // Two devices of one class: each half names its own device's fields, and a move goes from this device to the other.
+      const same = responder === definition;
       const options = properties(argOf(call, 0), ["onPart", "giveUpAfter"], "transaction options");
       const onPartNode = options.get("onPart");
       const onPart = literalOf(onPartNode);
@@ -2654,7 +2655,7 @@ export function readDeviceClasses(
       }
 
       const isNeighbor = (ref: Ref) => ref.kind === "capture" && ref.name === "id" && captures.subject!(ref.binding) ||
-        ref.kind === "classId" && ref.cls === responder;
+        !same && ref.kind === "classId" && ref.cls === responder;
       const data: Capture[] = [];
       const words = new Map<string, Capture>();
       const args: Operand[] = [];
@@ -2679,7 +2680,7 @@ export function readDeviceClasses(
         seen.add(value);
         const ref = refOf(value);
         if (ref) {
-          const key = wordOf(ref, response, captures.subject!, responder);
+          const key = wordOf(ref, response, captures.subject!, responder, same);
           if (key) word(key, { value, at: { call: at, path: [] } });
           return;
         }
@@ -2711,12 +2712,12 @@ export function readDeviceClasses(
       const spread = (field: GameModel["fields"][number]) => field.max! - field.min!;
       for (const item of chain) {
         if (item.kind !== "Transaction.move" && item.kind !== "Transaction.moveUpTo") continue;
-        const side = (input: Expr | undefined) => {
+        const side = (input: Expr | undefined, mine: boolean) => {
           const ref = fieldOf(input?.value);
           if (ref?.section !== "state" || (ref.cls !== definition && ref.cls !== responder)) {
             fail(input, `A transaction moves between state fields of ${game.classInfo!.name} and ${other.game.classInfo!.name}.`);
           }
-          const role = ref.cls === definition ? "initiator" as const : "responder" as const;
+          const role = (same ? mine : ref.cls === definition) ? "initiator" as const : "responder" as const;
           const { fields } = role === "initiator" ? game : other.game;
           const index = fields.findIndex(found => found.name === ref.name && found.section === "state");
           if (index < 0 || fields[index].scope !== "local" || fields[index].codecKind !== "number") {
@@ -2726,7 +2727,7 @@ export function readDeviceClasses(
         };
         const upTo = item.kind === "Transaction.moveUpTo";
         if (upTo && (item.args.length < 2 || item.args.length > 3)) fail(item, "moveUpTo takes two fields and, optionally, the most that moves.");
-        const from = side(argOf(item, 0)), to = side(argOf(item, 1));
+        const from = side(argOf(item, 0), true), to = side(argOf(item, 1), false);
         if (from.role === to.role) fail(item, "move is from one side's field to the other side's.");
         const room = Math.min(spread(from.field), spread(to.field));
         if (room < 1) fail(item, "The fields have no room to move a unit.");
@@ -2799,10 +2800,11 @@ export function readDeviceClasses(
      * What a transaction's rule reads of the rule that started it, as the key of a data word: the bound neighbor's
      * advertised value; in the `response`, the initiator's field. Nothing for anything else.
      */
-    function wordOf(ref: Ref, response: boolean, bound: (binding: object) => boolean, responder: object): string | undefined {
+    function wordOf(ref: Ref, response: boolean, bound: (binding: object) => boolean, responder: object, same = false): string | undefined {
       if (ref.kind === "neighborValue" && bound(ref.binding)) return `theirs:${ref.name}`;
       const field = ref.kind === "field" ? ref : undefined;
-      if (field?.section === "physical") return undefined;
+      // Between two devices of one class each half's fields are its own device's.
+      if (field?.section === "physical" || same) return undefined;
       if (field && response && field.cls === definition) return `own:${field.section}.${field.name}`;
       if (field && !response && field.cls === responder) return `theirs:${field.name}`;
     }
@@ -3272,10 +3274,15 @@ export function readDeviceClasses(
 
     return () => transactionParts();
 
-    /** This class's parts in transactions, by code: the responder's rule, the initiator's on a yes and on an error. */
+    /**
+     * This class's parts in transactions, by code and role: the responder's rule, the initiator's on a yes and on an
+     * error. Between two devices of one class the class has both parts.
+     */
     function transactionParts(): void {
     for (const tx of transactions.filter(item => item.initiator === definition || item.responder === definition)) {
-      const role = tx.initiator === definition ? "initiator" : "responder";
+    const same = tx.initiator === tx.responder;
+    for (const role of ["initiator", "responder"] as const) {
+      if ((role === "initiator" ? tx.initiator : tx.responder) !== definition) continue;
       const other = games.find(item => item.definition === (role === "initiator" ? tx.responder : tx.initiator))!.game;
       const rule = (action: Expr | undefined, label: string, condition?: Expr) => {
         const response = role === "responder";
@@ -3284,11 +3291,11 @@ export function readDeviceClasses(
           call: tx.call, slots: new Map([...slots.values()].map(slot => [slot.descriptor.name, slot])),
           resolve: ref => {
             const key = ref.kind === "neighborValue" ? `theirs:${ref.name}`
-              : ref.kind !== "field" ? undefined : response && ref.cls === tx.initiator ? `own:${ref.section}.${ref.name}`
+              : ref.kind !== "field" || same ? undefined : response && ref.cls === tx.initiator ? `own:${ref.section}.${ref.name}`
               : !response && ref.cls === tx.responder ? `theirs:${ref.name}` : undefined;
             return key === undefined ? undefined : slots.get(key);
           },
-          counterpart: ref => response ? ref.kind === "classId" && ref.cls === tx.initiator : tx.isNeighbor(ref),
+          counterpart: ref => response ? !same && ref.kind === "classId" && ref.cls === tx.initiator : tx.isNeighbor(ref),
         };
         const writes = ["add", "subtract", "subtractClamped", "addClamped", "set"];
         const lowered = ruleOf(action, condition ? readGuards(condition) : [], captures, "transaction", `${tx.name}${label}`, apply => {
@@ -3324,6 +3331,7 @@ export function readDeviceClasses(
       if (role === "initiator" && tx.settled) part.settled = outcome(tx.settled, "Request");
       if (role === "initiator" && tx.error) part.failed = outcome(argOf(tx.error, 0)!, "Error");
       (game.transactions ??= []).push(part);
+    }
     }
     }
   }
