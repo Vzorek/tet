@@ -118,7 +118,6 @@ The gestures come from the bricks `buttons` component (its `docs/gestures.md`), 
 
 A button held while switching on is no press until it is let go. A gesture that begins within the first 10 seconds, when both buttons may be making the device the root, is not the game's; the root's buttons see the buttons' debounced levels, holds from switching on included.
 
-Unfinished: `bricks.commit` still names a bricks commit without the `buttons` component, so the semaphore builds only with `BRICKS_DIR` set to a bricks checkout that has it ([development](development.md)), and its `main/idf_component.yml` does not list it yet. Moving the pin adds it there.
 
 ### Falling back
 

@@ -84,6 +84,6 @@ direct_dependencies:
 - events
 - idf
 - mjaculus
-manifest_hash: 47b6b64bcc4222bca8723f97617661f7a2e07f96c39fe3ae39165b14690e5aa6
+manifest_hash: 1bb673f479dee949101a61e4d34aef5af87680018ec467cc8e6791854c04a8c7
 target: esp32s3
 version: 3.0.0

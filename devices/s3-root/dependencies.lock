@@ -83,6 +83,6 @@ direct_dependencies:
 - disnet
 - events
 - mjaculus
-manifest_hash: 69480a84defd0e00b34a5986f80902b9235f42321ff1461dc9d9ae48b39d91af
+manifest_hash: 7edb52f7b009ff410bc9a806a482332150a88b56f5c7e714ca931fd7248cc375
 target: esp32s3
 version: 3.0.0

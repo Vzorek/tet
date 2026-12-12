@@ -151,6 +151,6 @@ direct_dependencies:
 - lvgl/lvgl
 - mfrc522
 - mjaculus
-manifest_hash: 16fa6f67782f964de6f4dd7f5b6cdc12b898e4104732905cfaaae7329c8f03a7
+manifest_hash: f68aa331cd749ce6f985610d64e9816eb93e354cc8c52fa55b9ace2c4db247dc
 target: esp32
 version: 3.0.0
