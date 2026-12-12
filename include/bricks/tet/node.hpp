@@ -1505,16 +1505,27 @@ class Node {
         m_card.class_index = GuestFrame::no_class;
 
         // Shared values are the game's, whatever the class: its writes and the root's last answer go on with it, so
-        // that it numbers its writes on and still sends those not counted.
+        // that it numbers its writes on and still sends those not counted. So are its requests to a partial root, which
+        // the root numbers by device: the ones not acknowledged, or else the newest, go on, so that it numbers its
+        // requests on and still sends those not applied. The newest, sent again, is a repeat the root acknowledges.
         std::vector<std::vector<std::uint8_t>> carried;
+        std::vector<std::vector<std::uint8_t>> requests;
         std::vector<std::uint8_t> answer;
+        const auto unsynced = m_device.journal().log().get_unsynced();
 
         if (had)
-            m_device.journal().records([&](const auto&, std::span<const std::uint8_t> bytes, std::size_t) {
+            m_device.journal().records([&](const auto&, std::span<const std::uint8_t> bytes, std::size_t index) {
                 if (bytes[0] == partial::LocalRecords::write_kind)
                     carried.emplace_back(bytes.begin(), bytes.end());
                 else if (bytes[0] == partial::LocalRecords::answer_kind)
                     answer.assign(bytes.begin(), bytes.end());
+                else if (bytes[0] == partial::LocalRecords::request_kind &&
+                         partial::LocalRecords::request<partial::Outbox::Request>(bytes).type != partial::Report::type) {
+                    if (requests.empty() || !unsynced || index < *unsynced)
+                        requests.clear();
+
+                    requests.emplace_back(bytes.begin(), bytes.end());
+                }
 
                 return true;
             });
@@ -1527,6 +1538,11 @@ class Node {
 
         for (const auto& record : carried) {
             if (!m_device.journal().append(record))
+                return false;
+        }
+
+        for (const auto& record : requests) {
+            if (!m_device.journal().append(record, true))
                 return false;
         }
 

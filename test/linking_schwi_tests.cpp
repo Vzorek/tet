@@ -26,6 +26,10 @@ namespace tet = bricks::tet;
 
 enum : std::size_t { Root, One, Two, Own, Late, Count };
 
+/// The kind of root, and the device type of every device, of the next Field.
+tet::RootType root_type = tet::RootType::Full;
+const char* device_type = "generic";
+
 constexpr std::uint64_t mac(std::size_t index) {
     return 0x02'00'00'00'00'00ULL + index;
 }
@@ -68,8 +72,8 @@ struct Resident {
         network = std::make_unique<MeshNetwork>(mac(index), [this] { return local(); });
         node = std::make_unique<tet::test::Node>(
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
-            mac(index), "generic", class_name, MeshNetwork::payload_bytes, index == Root, [this] { return random(); },
-            tet::RootType::Full);
+            mac(index), device_type, class_name, MeshNetwork::payload_bytes, index == Root, [this] { return random(); },
+            root_type);
         node->set_stored_class(linked);
         node->on_link = [this](const std::string& given) {
             if (!unstored)
@@ -991,8 +995,50 @@ void params_changed(Field& field) {
 
 } // namespace
 
+/// A device that changes class and comes back starts the class over, with a new journal session whose requests its
+/// outbox numbers from 1 again. The partial root takes them as new, not as repeats of the ones it applied before.
+/// A device that changes class and comes back starts the class over in a new journal session, which carries its
+/// unacknowledged requests, or else its newest, so that it numbers its requests on. The partial root, which numbers
+/// requests by device, applies each one, before and after (docs/sessions.md).
+void requests_relinked(Field& field) {
+    // Each request the root applies adds one to its storms, the root class's first state word.
+    const auto storms = [&] {
+        const auto* session = field.node(Root).partial();
+        return session && session->root() ? session->root()->value(0) : 0u;
+    };
+    std::uint64_t sent = 0;
+    const auto alarms = [&](std::uint64_t count) {
+        for (std::uint64_t i = 0; i < count; ++i, ++sent)
+            require(field.input(One, "alarm"), "an alarm");
+
+        for (int waited = 0; waited < 120 && storms() < sent; ++waited)
+            field.pass(1000ms);
+
+        return storms() == sent;
+    };
+    const auto plays = [&](const char* name, const char* event) {
+        const auto played = field.console(std::string("link ") + name + " " + field.text(One)) == "TET OK link 1" &&
+                            field.becomes(One, std::string("joined ") + name) && field.plays(One, event);
+        sent += played && std::string(event) == "alarm";
+        return played;
+    };
+
+    require(field.becomes(One, "waiting -"), "it waits");
+    field.start();
+    require(plays("pack", "alarm"), "linked, it plays");
+    require(alarms(3), "the root applies its first requests");
+
+    require(plays("tent", "pay"), "another class");
+    require(plays("pack", "alarm"), "and back: it starts the class over");
+    require(alarms(2), "the root applies the requests of its new start too");
+
+    field.restart(One);
+    field.pass(5000ms);
+    require(alarms(2), "and after it reboots");
+}
+
 int main(int argc, char** argv) {
-    require(argc == 2, "usage: linking_schwi_tests <raid-boss package>");
+    require(argc == 2 || argc == 3, "usage: linking_schwi_tests <raid-boss package> [<partial-packs package>]");
     std::ifstream in(argv[1], std::ios::binary);
     const std::vector<std::uint8_t> package{std::istreambuf_iterator<char>(in), {}};
 
@@ -1019,6 +1065,14 @@ int main(int argc, char** argv) {
                             cut_before_it_hears, told_while_joining, params_relinked, params_changed}) {
         Field field(package);
         test(field);
+    }
+
+    if (argc == 3) {
+        std::ifstream bench_in(argv[2], std::ios::binary);
+        const std::vector<std::uint8_t> bench{std::istreambuf_iterator<char>(bench_in), {}};
+        root_type = tet::RootType::Partial;
+        Field field(bench);
+        requests_relinked(field);
     }
 
     std::cout << "linking by hand Schwi tests passed\n";

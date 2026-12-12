@@ -671,7 +671,8 @@ if (TET_BUILD_RUNTIME_TESTS)
     target_include_directories(linking_schwi_tests PRIVATE
         ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
     target_link_libraries(linking_schwi_tests PRIVATE tet_runtime schwi)
-    add_test(NAME linking_schwi_tests COMMAND linking_schwi_tests ${BAYOU_JS_DIR}/raid-boss/package.bin)
+    add_test(NAME linking_schwi_tests COMMAND linking_schwi_tests ${BAYOU_JS_DIR}/raid-boss/package.bin
+        ${BAYOU_JS_DIR}/partial-packs/package.bin)
 
     add_executable(library_tests library_tests.cpp)
     target_link_libraries(library_tests PRIVATE tet_runtime)
