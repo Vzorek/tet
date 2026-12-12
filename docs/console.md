@@ -38,6 +38,9 @@ Prints one line, `TET STATUS <field>=<value> ...`, and no `TET OK`. Numbers are 
 - **`received`**, **`overflowed`**: packets heard; packets lost because too many came at once.
 - **`sent`**: packets sent, `<kind>:<count>,...`, the kind (first byte) hexadecimal.
 - **`ttl`**: how many hops a flooded packet travels at most.
+- **`radio`**: the radio's power, in dBm: 20 for games, 2 on the bench ([radio power](devices.md#radio-power)).
+- **`hear`**, **`loss`**: whom it hears, `all`, `none` (isolated) or their addresses; the percentage of packets it loses. See
+  [for tests](#for-tests).
 - **`heap`**, **`minheap`**, **`block`**, **`stack`**: bytes free: now, the least ever, in the largest block, the least ever on the main task's stack.
 - **`loop_us`**: longest pass of the main loop since the last `status`, in µs.
 - **`uptime`**: ms since boot.
@@ -224,7 +227,7 @@ NOTE: `fields` prints codes in hexadecimal without `0x`. A value that is no numb
 ## For tests
 
 - **`isolate <0|1>`**: 1 turns the radio off; 0, or a restart, on.
-- **`hear [<mac>...]`**: hears only these devices, also after a restart. Alone: everyone.
+- **`hear [<mac>...]`**: hears only these devices, until a restart. Alone: everyone. Kept in RAM only.
 - **`loss <percent>`**: loses this many of the packets it hears, until a restart. NOTE: hexadecimal, `32` is half.
 - **`crash`**: aborts.
 
@@ -233,11 +236,11 @@ NOTE: `fields` prints codes in hexadecimal without `0x`. A value that is no numb
 - **`wipe`**: erases the session and the library, and restarts.
 - **`wipelib`**: erases the library, and restarts.
 
-Both keep the root setting, class, name, `hear` list and failure log.
+Both keep the root setting, class, name and failure log.
 
 ## Lines a device prints by itself
 
-- **`TET READY <mac> root=<0|1> reset=<n>`**: booted.
+- **`TET READY <mac> root=<0|1> reset=<n> radio=<dBm>`**: booted; `s3-root` adds `psram=<bytes>`.
 - **`TET ARCHIVE mounted in <n> ms`**: `s3-root`, at boot.
 - **`TET LASTFAIL <error> session=<session> uptime=<ms> <reason>`**: at boot: the last failure logged.
 - **`TET OUTPUT <ms> <output>`**: the screen changed; `null` without a game.

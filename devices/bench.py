@@ -1,6 +1,7 @@
 """Drives boards running a devices firmware (semaphore, s3-root) over benchd lease paths. Meant to run under
 `benchd lease ... -- python`; the device folders' bench scripts import it."""
 import os
+import pathlib
 import re
 import struct
 import subprocess
@@ -14,6 +15,27 @@ class BoardError(RuntimeError):
     pass
 
 
+# The bench uses low radio power: its hub cannot power several boards at full power (devices/common/radio_power.hpp).
+bench_build_power = 10  # CONFIG_ESP_PHY_MAX_WIFI_TX_POWER of a build with -DTET_BENCH=ON, devices/common/bench.defaults
+bench_radio = 2  # dBm, what such a board says in `TET READY radio=`
+
+
+def build_power(build):
+    """The CONFIG_ESP_PHY_MAX_WIFI_TX_POWER that the firmware in build directory `build` was made with."""
+    config = pathlib.Path(build, 'sdkconfig')
+    found = re.search(r'^CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=(\d+)', config.read_text() if config.exists() else '', re.M)
+    if not found:
+        raise BoardError(f'{build}: no sdkconfig with CONFIG_ESP_PHY_MAX_WIFI_TX_POWER; build it with -DTET_BENCH=ON')
+    return int(found[1])
+
+
+def check_bench_build(build):
+    """Refuses a build for games: the bench flashes only builds made with -DTET_BENCH=ON."""
+    power = build_power(build)
+    if power > bench_build_power:
+        raise BoardError(f'{build}: built for games, at {power} dBm; the bench needs a build with -DTET_BENCH=ON')
+
+
 class Board:
     """One leased board. Reopens its port when the board resets and drops off USB."""
 
@@ -24,10 +46,12 @@ class Board:
         self.output, self.mac, self.fails = None, None, []
         self.stamped = []  # (host monotonic seconds, line), to time what a board prints.
         self.error = None  # The hard error the board indicates (TET ERROR <Name>), until its next output.
+        self.radio = None  # dBm, as the board said at boot.
 
     def flash(self, build, erase=False, reset='hard-reset', attempts=3, chip='esp32c3', flash_size='4MB',
               image='semaphore.bin', before='usb-reset'):
-        """The defaults flash a semaphore (C3 over USB-Serial-JTAG); s3-root passes its own."""
+        """The defaults flash a semaphore (C3 over USB-Serial-JTAG); s3-root passes its own. Only a bench build."""
+        check_bench_build(build)
         # A watchdog reset drops the board off USB, and not every host finds it again.
         command = [sys.executable, '-m', 'esptool', '--chip', chip, '--port', self.path, '--before', before,
                    '--after', reset, 'write-flash', '--flash-size', flash_size, *(['--erase-all'] if erase else []),
@@ -94,6 +118,11 @@ class Board:
                 self.error = line.split()[2]
             if line.startswith('TET READY '):
                 self.mac = int(line.split()[2], 16)
+                radio = re.search(r' radio=(\d+)', line)
+                self.radio = int(radio[1]) if radio else None
+                # A board at full power on the bench: built for games, or not by the bench's rules.
+                if self.radio is None or self.radio > bench_radio:
+                    self.fails.append(f'{line}: not at the bench\'s {bench_radio} dBm')
             if any(sign in line for sign in ('TET FAIL', 'Guru Meditation', 'abort()', 'assert failed', 'task_wdt')):
                 self.fails.append(line)
             self.lines.append(line)

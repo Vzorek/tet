@@ -5,7 +5,8 @@ as two panels and a stall. Destroys what is on them.
     benchd lease soc=esp32s3 psram=octal --slot a:soc=esp32c3 --slot b:soc=esp32c3 --slot c:soc=esp32c3 --ttl 15m \\
         -- python full_bench_test.py <part> <output dir> <s3-root build dir> <semaphore build dir> <package dir>
 
-The package dir is the output of `game-build-cli.js --project games/full-bench/tsconfig.json`. The parts go in this order,
+Both builds are the bench's, with low radio power: `idf.py -C devices/<type> -B <build dir> -DTET_BENCH=ON build`; flashing
+refuses any other (bench.py). The package dir is the output of `game-build-cli.js --project games/full-bench/tsconfig.json`. The parts go in this order,
 each from what the last left on the boards, and each within one lease:
 
     flash           flashes all four (or those named after it: R A B C), erasing them, but for `keep`

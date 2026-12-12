@@ -8,6 +8,7 @@ a restart and a crash. Destroys what is on the board. See devices/README.md.
         -- python root_bench_test.py <s3-root build dir> <full-charging package dir> <timers package dir> \\
            <output dir> [--no-flash]
 
+The firmware is the bench's, built with `-DTET_BENCH=ON` (low radio power); flashing refuses any other (bench.py).
 The package dirs are the output of `game-build-cli.js --project games/<game>/tsconfig.json`.
 """
 import csv

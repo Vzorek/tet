@@ -14,5 +14,5 @@ CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_USE_MALLOC=y
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=n
-# For the bench: low radio power from boot. A build for real games has ../common/field.defaults too (../common/radio_power.hpp).
-CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=10
+# All the radio power that is legal: a build for games. The bench's builds have ../common/bench.defaults over this (../common/power.cmake).
+CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=20

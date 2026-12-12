@@ -92,7 +92,8 @@ struct Stats {
 
 Stats stats;
 
-/// Test aids: pretend that some boards are out of reach, or that the radio loses packets.
+/// Test aids: pretend that some boards are out of reach, or that the radio loses packets. Kept in RAM only: a restart or
+/// a new image hears everyone again.
 struct Reach {
     std::set<std::uint64_t> allowed; ///< Empty for everyone.
     bool isolated = false;
@@ -100,6 +101,25 @@ struct Reach {
 
     bool hears(std::uint64_t mac) const {
         return !isolated && (allowed.empty() || allowed.contains(mac)) && esp_random() % 100 >= loss_percent;
+    }
+
+    /// Whom it hears, for `status`: `all`, `none`, or their addresses.
+    std::string text() const {
+        if (isolated)
+            return "none";
+
+        if (allowed.empty())
+            return "all";
+
+        std::string out;
+
+        for (const auto mac : allowed) {
+            char hex[16];
+            std::snprintf(hex, sizeof(hex), "%s%012llx", out.empty() ? "" : ",", static_cast<unsigned long long>(mac));
+            out += hex;
+        }
+
+        return out;
     }
 };
 
@@ -157,6 +177,13 @@ void init_radio() {
     peer.channel = radio_channel;
     peer.ifidx = WIFI_IF_STA;
     ESP_ERROR_CHECK(esp_now_add_peer(&peer));
+}
+
+/// The radio's power as set, in whole dBm: 20 for games, 2 on the bench (radio_power.hpp).
+int radio_dbm() {
+    std::int8_t quarters = 0;
+    esp_wifi_get_max_tx_power(&quarters);
+    return quarters / 4;
 }
 
 const esp_partition_t* find_partition(const char* label) {
@@ -262,39 +289,6 @@ void store_is_root(bool is_root) {
     nvs_handle_t nvs;
     ESP_ERROR_CHECK(nvs_open("tet", NVS_READWRITE, &nvs));
     ESP_ERROR_CHECK(nvs_set_u8(nvs, "root", is_root));
-    ESP_ERROR_CHECK(nvs_commit(nvs));
-    nvs_close(nvs);
-}
-
-/// BENCH ONLY: whom to hear survives restarts, so that a restarted board never hears boards outside the test.
-/// An image flashed without erasing NVS keeps it too; `hear` without addresses clears it.
-void load_allowed() {
-    nvs_handle_t nvs;
-
-    if (nvs_open("tet", NVS_READONLY, &nvs) != ESP_OK)
-        return;
-
-    std::uint64_t macs[32];
-    std::size_t size = sizeof(macs);
-
-    if (nvs_get_blob(nvs, "hear", macs, &size) == ESP_OK)
-        reach.allowed.insert(macs, macs + size / sizeof(macs[0]));
-
-    nvs_close(nvs);
-}
-
-void store_allowed() {
-    std::vector<std::uint64_t> macs(reach.allowed.begin(), reach.allowed.end());
-    macs.resize(std::min<std::size_t>(macs.size(), 32));
-
-    nvs_handle_t nvs;
-    ESP_ERROR_CHECK(nvs_open("tet", NVS_READWRITE, &nvs));
-
-    if (macs.empty())
-        nvs_erase_key(nvs, "hear");
-    else
-        ESP_ERROR_CHECK(nvs_set_blob(nvs, "hear", macs.data(), macs.size() * sizeof(macs[0])));
-
     ESP_ERROR_CHECK(nvs_commit(nvs));
     nvs_close(nvs);
 }
@@ -412,14 +406,14 @@ void print_status(Node& node, bool is_root) {
     const auto& state = device.state();
 
     printf("TET STATUS mac=%012llx root=%d seq=%llu session=%08lx setup=%04x game=%016llx timeline=%u/%uB running=%d "
-           "clock=%d time=%llu items=%u received=%u overflowed=%u error=%s ttl=%u sent=",
+           "clock=%d time=%llu items=%u received=%u overflowed=%u error=%s ttl=%u radio=%d hear=%s loss=%u sent=",
            device_mac(), is_root, state.seq, static_cast<unsigned long>(state.session),
            static_cast<unsigned>(state.setup), static_cast<unsigned long long>(state.game),
            static_cast<unsigned>(state.timeline._entries.size()), static_cast<unsigned>(state.timeline.bytes()),
            state.timeline.running(), device.clock()._synchronized, device.clock().now(now_ms()),
            static_cast<unsigned>(node.library().items().size()), stats.received, stats.overflowed,
            node.error() ? std::string(bricks::tet::name(*node.error())).c_str() : "none",
-           static_cast<unsigned>(node.airtime().flood().ttl()));
+           static_cast<unsigned>(node.airtime().flood().ttl()), radio_dbm(), reach.text().c_str(), reach.loss_percent);
 
     for (const auto& [kind, count] : stats.sent)
         printf("%02x:%u,", kind, count);
@@ -636,8 +630,6 @@ class Console {
 
             while ((mac = read_hex(in)) != 0)
                 reach.allowed.insert(mac);
-
-            store_allowed();
         } else if (name == "loss") {
             reach.loss_percent = static_cast<unsigned>(read_hex(in));
         } else if (name == "wipe") {
@@ -718,7 +710,8 @@ class Console {
     Console console(node, *console_hardware, is_root);
     PartialWatch watch;
 
-    printf("TET READY %012llx root=%d reset=%d\n", device_mac(), is_root, static_cast<int>(esp_reset_reason()));
+    printf("TET READY %012llx root=%d reset=%d radio=%d\n", device_mac(), is_root, static_cast<int>(esp_reset_reason()),
+           radio_dbm());
     fflush(stdout);
 
     while (true) {
@@ -811,7 +804,6 @@ extern "C" void app_main() {
     ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
     ESP_ERROR_CHECK(nvs_flash_init());
     ESP_ERROR_CHECK(heap_caps_register_failed_alloc_callback(on_allocation_failed));
-    load_allowed();
 
     try {
         if (failures().full())

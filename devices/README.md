@@ -14,9 +14,11 @@ device folders' bench scripts. What each device is:
 | `rg_box` | [`rg_box/`](rg_box/) | Original routing-system ESP32 box: 320×240 display, touch buttons, MFRC522 reader, DAC speaker and UART console; a partial root or resident ([interaction layer](../docs/devices.md)) |
 | `s3-root` | [`s3-root/`](s3-root/) | ESP32-S3 N16R8 (16 MiB flash, 8 MiB PSRAM): the same console over UART0, a full root when chosen as root (with a LittleFS history archive), else a resident |
 
-`idf.py build` makes images for the bench, with little radio power. Images for games also take
-`common/field.defaults`, which has full power; these are what [`scripts/firmware.py`](../scripts/firmware.py) builds and the
-[flasher](../docs/flasher.md) offers.
+`idf.py build` makes images for games, at full radio power (20 dBm); these are what
+[`scripts/firmware.py`](../scripts/firmware.py) builds and the [flasher](../docs/flasher.md) offers. The bench's images add
+`-DTET_BENCH=ON`, which puts `common/bench.defaults` (low power) over the device's `sdkconfig.defaults`; the bench scripts
+flash nothing else. `common/power.cmake` keeps the `sdkconfig` in the build directory, so each build directory is for one or
+the other ([radio power](../docs/devices.md#radio-power)).
 
 ## device.json and photos
 
@@ -43,7 +45,7 @@ A photo goes into `<folder>/photos/`: WebP (or JPEG, PNG), 4:3, 800×600, the wh
 
 ```sh
 source "$IDF_PATH/export.sh"
-idf.py -C devices/semaphore -B /tmp/semaphore-build build
+idf.py -C devices/semaphore -B ~/.cache/semaphore-bench -DTET_BENCH=ON build
 ```
 
 `bench.py` flashes `semaphore.bin` from that build directory onto boards leased
@@ -54,9 +56,9 @@ through benchd; `partial_bench_test.py` is the three-board run of
 
 ```sh
 source "$IDF_PATH/export.sh"
-idf.py -C devices/s3-root -B /tmp/s3-root-build build
+idf.py -C devices/s3-root -B ~/.cache/s3-root-bench -DTET_BENCH=ON build
 benchd lease soc=esp32s3 psram=octal --ttl 20m \
-    -- python devices/s3-root/root_bench_test.py /tmp/s3-root-build \
+    -- python devices/s3-root/root_bench_test.py ~/.cache/s3-root-bench \
        <full-charging package dir> <timers package dir> <out dir> [--no-flash]
 ```
 
@@ -80,7 +82,7 @@ Its parts, in order: `flash`, `play`, `soak <minutes>`, `life`.
 
 ```sh
 source "$IDF_PATH/export.sh"
-idf.py -C devices/rg_box -B /tmp/rg-box-build build
+idf.py -C devices/rg_box -B ~/.cache/rg-box-bench -DTET_BENCH=ON build
 ```
 
 See [RG box display and input](../docs/devices.md) for the screen format,

@@ -740,6 +740,7 @@ add_test(NAME rg_box_hardware_tests COMMAND rg_box_hardware_tests ${CMAKE_CURREN
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME bricks_commit COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/bricks.py check)
 add_test(NAME firmware_script COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/firmware_test.py)
+add_test(NAME radio_power COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../devices/power_test.py)
 add_test(NAME rg_box_audio_tests COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/rg_box_audio_tests.py ${CMAKE_CURRENT_SOURCE_DIR}/../devices/rg_box/audio)
 

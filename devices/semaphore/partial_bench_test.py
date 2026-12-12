@@ -5,6 +5,7 @@ them. See docs/devices.md.
     benchd lease soc=esp32c3 --slot b:soc=esp32c3 --slot c:soc=esp32c3 --ttl 40m \\
         -- python partial_bench_test.py <firmware build dir> <partial-bench package dir> <output dir> [--no-flash]
 
+The firmware is the bench's, built with `-DTET_BENCH=ON` (low radio power); flashing refuses any other (bench.py).
 The package dir is the output of `game-build-cli.js --project games/partial-bench/tsconfig.json`.
 """
 import json

@@ -28,7 +28,7 @@ prefix>`, `lang=en|cs`, `speed=921600|460800|115200`, `erase=1`, `log`.
 `scripts/firmware.py` does all of it; the GitHub Action `.github/workflows/firmware.yml` only runs it.
 
 - **`build STAGE`** builds every folder of `devices/` that has `CMakeLists.txt` and `main/`, for the chip in its
-  `sdkconfig.defaults`, with `devices/common/field.defaults` over it. It fails when a folder has no `device.json`, when
+  `sdkconfig.defaults`, at full radio power. It fails when a folder has no `device.json`, when
   `device.json`'s chip is not the target, or when a photo is too big. It writes the parts named by `flasher_args.json`'s
   `flash_files`, and the photos, under their hashes into `STAGE/files/`, and one entry for each device into
   `STAGE/entries.json`. A new device folder needs no change to the script.
@@ -48,14 +48,13 @@ Only `publish` writes (`contents: write`), only `deploy` deploys (`pages: write`
 
 ### Radio power
 
-Published firmware is for games: `field.defaults` sets `CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=20`, so the radio starts at 20 dBm and
-`radio_power.hpp` keeps it there. Every build starts from a fresh `sdkconfig` in its build directory (`-DSDKCONFIG=`), made
-from the defaults alone, so neither an earlier build nor the `sdkconfig` that a plain `idf.py build` leaves in the device's folder
-can carry the bench's power into it. `build` then checks the resulting `sdkconfig` and fails if the power is not 20 dBm. Each
-entry of `index.json` says its `power`, and the page shows it. `build --bench`
-builds what a plain `idf.py build` does, 10 dBm from boot and 2 dBm after, for a table full of boards; those entries say
-`"power": "bench"` and `site` and `publish` refuse them, as they refuse builds of uncommitted changes, unless `site --bench` is
-given for trying the page locally.
+Published firmware is for games: every device's `sdkconfig.defaults` sets `CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=20`, so the radio
+starts at 20 dBm and `radio_power.hpp` keeps it there, as in any plain build ([radio power](devices.md#radio-power)). Every build
+starts from a fresh `sdkconfig` in its build directory (`-DSDKCONFIG=`), made from the defaults alone, so no earlier build can carry
+the bench's power into it. `build` then checks the resulting `sdkconfig` and fails if the power is not 20 dBm. Each entry of
+`index.json` says its `power`, and the page shows it. `build --bench` builds with `-DTET_BENCH=ON`, 10 dBm from boot and 2 dBm
+after, for a table full of boards; those entries say `"power": "bench"` and `site` and `publish` refuse them, as they refuse
+builds of uncommitted changes, unless `site --bench` is given for trying the page locally.
 
 ### Pruning
 

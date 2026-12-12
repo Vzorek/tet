@@ -40,13 +40,26 @@ Needs ESP-IDF 6.1.
 
 ```sh
 source "$IDF_PATH/export.sh"
-idf.py -C devices/semaphore build
-idf.py -C devices/semaphore -p /dev/ttyACM0 flash
+idf.py -C devices/semaphore -B ~/.cache/semaphore build
+idf.py -C devices/semaphore -B ~/.cache/semaphore -p /dev/ttyACM0 flash
 ```
 
 Or, without ESP-IDF, from the [flasher](flasher.md) page: it has the firmware of every push, at full radio power.
 
-NOTE: a firmware built this way has a weak radio, for a table full of devices. For play, add `-DSDKCONFIG_DEFAULTS="sdkconfig.defaults;../common/field.defaults"` to the first build.
+### Radio power
+
+A plain build is for games: the radio transmits at 20 dBm, all that is legal. For a table full of boards, the bench builds with
+`-DTET_BENCH=ON` in a build directory of its own: `common/bench.defaults` then goes over the device's `sdkconfig.defaults`, the
+radio starts at 10 dBm and `common/radio_power.hpp` sets 2 dBm. The bench's hub cannot power several boards at full power, and
+low power keeps a few boards on a table from all hearing each other at the strength of a field.
+
+`common/power.cmake` keeps the `sdkconfig` in the build directory, not in the device's folder, and fails a build whose `sdkconfig`
+does not match the choice: an `sdkconfig` keeps the power it was made with, so a directory once built for the bench stays one.
+Every device says its power in `TET READY ... radio=<dBm>` and in `status` ([console](console.md#status)); the bench scripts
+flash only bench builds and count a board that boots at more than 2 dBm as a failure (`devices/bench.py`).
+
+The `hear` filter of the [console](console.md#for-tests), which makes a board deaf to all but some others, is kept in RAM
+only: a restart or a new image hears everyone again, so no board carries the bench's filter into a game.
 
 All devices of a field need the same version of Tet.
 

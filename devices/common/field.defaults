@@ -1,2 +1,0 @@
-# Over a device's own sdkconfig.defaults, for a build for real games: all the radio power that is legal (20 dBm). See radio_power.hpp.
-CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=20

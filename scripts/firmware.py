@@ -8,8 +8,8 @@
                                                             of origin, and pushes that branch: GitHub Pages serves it
 
 A firmware is a folder of devices/ with CMakeLists.txt and main/; its device.json names it (devices/README.md). build needs
-ESP-IDF's environment; site and publish need npm and cmake. Builds are for games, at full radio power; --bench builds what a
-plain idf.py build does, which site and publish refuse unless --bench is given to them too.
+ESP-IDF's environment; site and publish need npm and cmake. Builds are for games, at full radio power, as a plain idf.py build is;
+--bench builds with the bench's low power (-DTET_BENCH=ON), which site and publish refuse unless --bench is given to them too.
 """
 import argparse
 import datetime
@@ -29,7 +29,7 @@ chips = {'esp32', 'esp32c2', 'esp32c3', 'esp32c5', 'esp32c6', 'esp32h2', 'esp32p
 photo_types = {'.webp', '.jpg', '.jpeg', '.png'}
 photo_limit = 200 * 1024
 page_files = ('index.html', 'app.js', 'flash.js', 'texts.js', 'style.css', 'manifest.webmanifest')
-field_power = 20  # dBm, devices/common/field.defaults
+field_power = 20  # dBm, every device's sdkconfig.defaults
 
 
 class Refused(Exception):
@@ -138,9 +138,8 @@ def build(options):
 def build_device(device, common, files, options):
     folder, power = device['folder'], common['power']
     directory = options.builds.resolve() / f'{device["device"]}-{power}'
-    defaults = [folder / 'sdkconfig.defaults'] + ([] if options.bench else [repo / 'devices/common/field.defaults'])
-    # From the defaults alone, each time: an sdkconfig that an earlier build made, or the one in the device's folder that a plain
-    # idf.py build makes, would go on over them, and could keep the bench's radio power.
+    # From the defaults alone, each time: an sdkconfig that an earlier build made would go on over them, and could keep the
+    # bench's radio power (devices/common/power.cmake).
     config = directory / 'sdkconfig'
     directory.mkdir(parents=True, exist_ok=True)
     config.unlink(missing_ok=True)
@@ -149,7 +148,7 @@ def build_device(device, common, files, options):
     extra = [f'-D{name}={os.environ[name]}' for name in ('FETCHCONTENT_SOURCE_DIR_MQUICKJS', 'BRICKS_DIR') if name in os.environ]
     extra += ['-DCCACHE_ENABLE=1'] if os.environ.get('IDF_CCACHE_ENABLE') == '1' else []
     run('cmake', '-G', 'Ninja', '-S', folder, '-B', directory, f'-DIDF_TARGET={device["chip"]}', f'-DSDKCONFIG={config}',
-        '-DSDKCONFIG_DEFAULTS=' + ';'.join(map(str, defaults)), f'-DPROJECT_VER={project_version}', *extra)
+        f'-DTET_BENCH={"ON" if options.bench else "OFF"}', f'-DPROJECT_VER={project_version}', *extra)
     run('cmake', '--build', directory, '-j', options.j)
 
     # Games need full power, the bench little (devices/common/radio_power.hpp).

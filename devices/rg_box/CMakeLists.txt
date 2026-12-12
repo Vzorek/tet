@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 include(${CMAKE_CURRENT_LIST_DIR}/../bricks.cmake)
 bricks_components(chronicler disnet events mfrc522 mjaculus utility)
+include(${CMAKE_CURRENT_LIST_DIR}/../common/power.cmake)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(rg_box)
+tet_check_radio_power()

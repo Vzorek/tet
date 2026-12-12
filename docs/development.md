@@ -44,6 +44,10 @@ Builds `build/tet.tgz`, which `npm install -g build/tet.tgz` installs. `--again`
 
 ## Firmware
 
+A plain `idf.py build` of a device is for games, at full radio power; the bench's builds add `-DTET_BENCH=ON`, for low power, in a
+build directory of their own ([radio power](devices.md#radio-power)). `radio_power` in `ctest` checks the defaults and the bench
+scripts' refusal of a build for games.
+
 Every push to GitHub builds the firmware of every folder in `devices/`, at full radio power, and publishes it with the
 [flasher](flasher.md) on GitHub Pages: `https://vzorek.github.io/tet/`, the index at `firmware/index.json`. The Action
 `.github/workflows/firmware.yml` runs `scripts/firmware.py`, which does all of it:
