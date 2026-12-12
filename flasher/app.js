@@ -18,8 +18,8 @@ function t(name, values = {}, part) {
   return (part === undefined ? text : text[part]).replace(/\{(\w+)\}/g, (_, key) => key === 'kind' ? deviceName(values.kind) : values[key]);
 }
 
-// The firmware: index.json, from GitHub Pages unless ?index= names another (docs/flasher.md). Paths in it are relative to it.
-const indexUrl = new URL(preset.get('index') ?? 'https://vzorek.github.io/tet/firmware/index.json', location);
+// The firmware: firmware/index.json beside the page, unless ?index= names another (docs/flasher.md). Paths in it are relative to it.
+const indexUrl = new URL(preset.get('index') ?? 'firmware/index.json', location);
 const store = 'tet-flasher-firmware';
 /// A file of the firmware: the index anew each time, the rest, named by its hash, kept; what is kept serves when there is no network.
 async function fetched(path, fresh = false) {

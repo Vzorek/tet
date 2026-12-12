@@ -10,8 +10,8 @@ scripts/firmware.py build ~/.cache/tet-firmware/stage        # every firmware, f
 scripts/firmware.py site ~/.cache/tet-firmware/out ~/.cache/tet-firmware/stage
 ```
 
-`out` is what Pages serves: the page, and the firmware under `firmware/`. Open the page with `?index=<URL of index.json>` to use
-that firmware instead of the published.
+`out` is what Pages serves: the page, and the firmware under `firmware/`, which the page reads by default. Open the page with
+`?index=<URL of index.json>` to use other firmware.
 
 Tests, with `PLAYWRIGHT_MODULE` and `CHROMIUM_PATH` as for the admin's; the firmware is served at another origin, with CORS, as
 Pages serves it (`FIRMWARE_PORT` fixes its port):

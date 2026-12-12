@@ -20,6 +20,9 @@ The log under the button shows everything, and doubles as a serial console. A de
 asking. The page works offline once it was opened: its service worker keeps the page, and the page keeps `index.json` and the
 newest build of every type in the Cache Storage `tet-flasher-firmware`.
 
+The page reads `firmware/index.json` beside itself, relative to its own address, so a copy of the site on another host offers
+that host's firmware.
+
 Query parameters: `index=<URL>` reads another `index.json` (a local build, for trying), `device=<type>`, `version=<version or commit
 prefix>`, `lang=en|cs`, `speed=921600|460800|115200`, `erase=1`, `log`.
 
@@ -64,7 +67,7 @@ entry. Files are named by their content, so a part that did not change between c
 
 ## index.json
 
-`https://vzorek.github.io/tet/firmware/index.json`, schema 1. Paths are relative to it. Builds are newest first; one entry per
+`firmware/index.json` beside the page (`https://vzorek.github.io/tet/firmware/index.json` on Pages), schema 1. Paths are relative to it. Builds are newest first; one entry per
 device type and commit:
 
 ```json

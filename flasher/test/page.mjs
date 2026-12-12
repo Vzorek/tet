@@ -84,6 +84,16 @@ try {
     assert.equal(await page.locator(`[data-device="${kind}"]`).getAttribute('aria-label'), newest[kind].name.en);
     assert.equal(await page.locator(`[data-device="${kind}"] svg.board`).count(), 1);
   }
+  // Without ?index= the page reads firmware/index.json beside itself, as the site has it.
+  {
+    const asked = [], beside = await context.newPage();
+    beside.on('pageerror', e => errors.push(e.message));
+    beside.on('request', request => { if (request.url().endsWith('index.json')) asked.push(request.url()); });
+    await beside.goto(`${server.url}?lang=en`); await beside.locator('body[data-ready]').waitFor();
+    assert.deepEqual(asked, [new URL('firmware/index.json', server.url).href]);
+    assert.deepEqual((await beside.locator('#devices .device').evaluateAll(all => all.map(d => d.dataset.device))).sort(), kinds);
+    await beside.close();
+  }
   await pick(page, 'semaphore');
   assert.equal(await page.locator('[data-device="semaphore"]').getAttribute('aria-checked'), 'true');
   assert.equal(await page.locator('#chip').innerText(), 'ESP32-C3');

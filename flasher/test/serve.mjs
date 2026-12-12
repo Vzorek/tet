@@ -1,5 +1,5 @@
-// Serves a site that firmware.py made: the page at /flasher/, under the headers of Studio's host; and its firmware/ apart, at another
-// origin and with CORS, as GitHub Pages serves it to a page elsewhere.
+// Serves a site that firmware.py made: the page at /flasher/, under the headers of Studio's host, with its firmware/ beside it as on
+// Pages; and the same firmware/ apart, at another origin and with CORS, as GitHub Pages serves it to a page elsewhere.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
