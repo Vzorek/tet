@@ -29,6 +29,7 @@ A tap makes the player's event `jump`. The game then decides whether it may happ
 - **`rg_box`**: `primary`, `secondary` and `back`, its buttons on the screen; `tick`, once a second.
 - **`semaphore`**, **`s3-root`**: `tap` and `light`, for now only from the [console](console.md).
 - **`logic2`**: `left_up`, `left_down`, `left_left`, `left_right`, `left_enter`, and the same with `right_`.
+- **`robodeck`**: `boot`, and `up`, `down`, `left`, `right` of a D-pad module.
 - **`generic`**: any name. Each becomes a button in the simulator.
 
 ### `game.events.<event>([<value>, ...])`
@@ -99,6 +100,34 @@ What is drawn stays until it is changed, also between renders.
 
 `show()` returns `{"status": ..., "display": ...}`, 6 hex digits (`rrggbb`) for each LED in the strip's wiring order: the 10×10 row by row from the top left, LED `y * 10 + x`. Instead of the digits, `#rrggbb` sets a whole strip. A strip left out is dark. So are both for plain text, or for a text of another length.
 
+### The RoboDeck
+
+A `robodeck` has a 64×64 LED panel. Draw on it with `devices/robodeck/screen.js`, and return `show()`:
+
+```
+import { display, show } from "../../../devices/robodeck/screen.js";
+
+const green = { r: 0, g: 255, b: 0 };
+
+render: paused => {
+  display.clear();
+  display.rect(0, 60, game.state.power.get() * 64 / 100, 4, green);  // a bar that grows
+  if (paused) display.set(32, 32, { r: 255, g: 0, b: 0 });
+  return show();
+}
+```
+
+- **`display.set(x, y, { r, g, b })`**: a pixel, column `x` from the left and row `y` from the top, 0 to 63. Values 0 to 255.
+- **`display.rect(x, y, w, h, { r, g, b })`**: `w` × `h` pixels from `x`, `y`. What is off the panel is left out.
+- **`display.clear()`**: all black.
+- **`show()`**: what `render` returns.
+
+What is drawn stays until it is changed, also between renders. A picture has at most 16 colours, black among them; a further colour is drawn as the nearest of them, until `clear()`.
+
+`show()` returns `{"palette": ..., "pixels": ...}`. `palette` is 6 hex digits (`rrggbb`) for each of 1 to 16 colours. `pixels` is all 4096 pixels, row by row from the top left, as runs of one colour: a count, left out for 1, then the colour's letter, `a` for the palette's first to `p` for its sixteenth. `"4096a"` is the whole panel in the first colour. Without `pixels` the panel has the palette's first colour; without `palette`, it is black. Plain text is dark; so is anything else, such as a wrong count.
+
+The runs keep a render short: the deck prints each new one on its console, and a picture of a few shapes takes some hundred bytes.
+
 ## Readings
 
 What a button or sensor says at the moment, such as "held down". Declare it in the class:
@@ -126,6 +155,7 @@ definePoll<typeof pack>((now, hardware) => ({ trigger: hardware.read("button") >
 - **`rg_box`**: `card` is 1 while a card lies on the reader, `audio` while it plays.
 - **`semaphore`**, **`s3-root`**: `button` and `battery`, set from the console.
 - **`logic2`**: each button by its event's name, 1 while it is held.
+- **`robodeck`**: each button by its event's name, 1 while it is held.
 - **`generic`**: any name. Each becomes a button in the simulator, 1 while held.
 
 ## JavaScript in rules

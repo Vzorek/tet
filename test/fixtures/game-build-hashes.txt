@@ -61,9 +61,10 @@ flag-race/class-2.js 21bf743c6d1c6dd6bf9440ef0024d928c11c34c8916ade53c6606b7cb79
 flag-race/adapter-player-generic.js 45bb90dc4b9a66249a7fba5dfb6f9ed6382f6aadea51dfae55b61521d6bba3ec
 flag-race/adapter-player-semaphore.js 090581465f3e641827044d15970be1cdd638c1df74ad21fc2575311c121ae604
 flag-race/adapter-player-logic2.js 9868d8eba061ea5288c7577797a0a7470eaa9c08f79cdf173fab6588b9e89f61
+flag-race/adapter-player-robodeck.js 7bb84ef9fd94d3fadce1b40c15605463390ef2ead1b76fb8b0492147d5642b20
 flag-race/adapter-referee-generic.js ee4aa56886af480783b750986079993bcf472ee337fa28333fcf02309beb0ed8
 flag-race/adapter-referee-semaphore.js 1dc007125ae4585af1b4a5760c4ad41c49991c8194d85ebdb620b13b91c9ce81
-flag-race/package.bin 778616bcc4d3bd90a6565d4a075765c11a056ebec015a73d899402c2db2f6d18
+flag-race/package.bin a75e37602c64cfd0199bcc84a987392edd57900bc9e15e4566b0faf46d0d0ad7
 full-bench warning GAME1019 ts/games/full-bench/game.ts:49:22 Class panel's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 full-bench/class-1.js 8adccb1976491646568f65a4920f195856adcbaf8c0006a078452b3a72c286b0
 full-bench/class-2.js a88898dfebc3b5c603f863d9f3fa8646d2c1f19105e5ed80bba83245af0f1252

@@ -12,7 +12,7 @@ A device keeps two things: a *library* of games, and a *journal* of the run.
 - **`tet_archive`**: on an `s3-root`, for games with `remoteReconciliation: "always"`.
 - **`nvs`**: the device's class, its name, and whether it is the root.
 
-A journal has 576 KB on a `semaphore`, a `logic2` and an `rg_box`, 7 MB on an `s3-root`; the library 2 × 256 KB or 2 × 1 MB.
+A journal has 576 KB on a `semaphore`, a `logic2`, a `robodeck` and an `rg_box`, 7 MB on an `s3-root`; the library 2 × 256 KB or 2 × 1 MB.
 
 ## The library
 

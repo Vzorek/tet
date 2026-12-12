@@ -14,6 +14,7 @@ const deviceTypes: Readonly<Record<string, { hosts?: readonly string[]; guestOf?
   "s3-root": { events: ["tap", "light"] },
   logic2: { events: ["left_up", "left_down", "left_left", "left_right", "left_enter",
     "right_up", "right_down", "right_left", "right_right", "right_enter"] },
+  robodeck: { events: ["boot", "up", "down", "left", "right"] },
   card: { guestOf: ["nfc"] },
 };
 
