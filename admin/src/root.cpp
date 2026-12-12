@@ -98,19 +98,20 @@ Fields parse(std::string_view form) {
 
 struct Status {
     std::string mac, session, setup, game, seq, running, error;
+    std::string provisioning = "0"; ///< "1" while the organizer prepares the game, a kind of pause.
     std::string problem, warning; ///< In the root's words (`Node::problem`, `Node::warning`), or empty.
 
     std::string json() const {
         return "{\"mac\":" + quote(mac) + ",\"session\":" + quote(session) + ",\"setup\":" + quote(setup) +
                ",\"game\":" + quote(game) + ",\"seq\":" + quote(seq) + ",\"running\":" + quote(running) +
-               ",\"error\":" + quote(error) + ",\"problem\":" + quote(problem) + ",\"warning\":" + quote(warning) +
+               ",\"provisioning\":" + quote(provisioning) + ",\"error\":" + quote(error) + ",\"problem\":" + quote(problem) + ",\"warning\":" + quote(warning) +
                "}";
     }
 
     /// Whether `other` is the same state, whatever each warns of.
     bool same(const Status& other) const {
         const auto state = [](const Status& s) {
-            return std::tie(s.mac, s.session, s.setup, s.game, s.seq, s.running, s.error);
+            return std::tie(s.mac, s.session, s.setup, s.game, s.seq, s.running, s.provisioning, s.error);
         };
         return state(*this) == state(other);
     }
@@ -166,10 +167,11 @@ Status status(RootConsole& console) {
              std::to_string(number(fields.at("seq"), 10)),
              fields.at("running"),
              fields.at("error"),
+             fields.count("provisioning") ? fields.at("provisioning") : "0",
              status_text(line, "problem"),
              status_text(line, "warning")};
     if (s.mac.size() != 12 || s.mac == "000000000000" || s.session.size() != 8 || s.setup.size() != 4 ||
-        (s.running != "0" && s.running != "1"))
+        (s.running != "0" && s.running != "1") || (s.provisioning != "0" && s.provisioning != "1"))
         throw std::runtime_error("Invalid root status");
 
     return s;
@@ -934,7 +936,7 @@ RootResult RootProxy::execute(std::string_view form) {
             static const std::map<std::string_view, std::size_t> commands = {
                 {"start", 0}, {"pause", 0}, {"upload", 1}, {"create", 1}, {"install-package", 1},
                 {"unlink", 1}, {"blink", 1}, {"place", 1}, {"nickname", 1}, {"link", 2}, {"param", 2},
-                {"conflict", 3}, {"share", 4}};
+                {"conflict", 3}, {"share", 4}, {"provision", 1}, {"correct", 2}};
             const auto found = commands.find(op);
             if (found == commands.end())
                 throw std::invalid_argument("Unknown root command");
@@ -987,6 +989,41 @@ RootResult RootProxy::execute(std::string_view form) {
 
                 line = "share after " + hex(number(fields.at("after"), 16)) + " " + change + " " +
                        std::to_string(value) + " " + std::to_string(shared_number(fields.at("amount")));
+            }
+
+            if (op == "provision") {
+                const auto& on = fields.at("on");
+                if (on != "0" && on != "1")
+                    throw std::invalid_argument("Invalid provisioning flag");
+
+                line = std::string("provision ") + (on == "1" ? "on" : "off");
+            }
+
+            // `values`: `<code>-<value>` by `_`, up to 16; a code may be `<code>.<key>`. Unescaped in a form.
+            if (op == "correct") {
+                if (fields.at("device").size() != 12)
+                    throw std::invalid_argument("Invalid device");
+
+                line = "correct " + hex(number(fields.at("device"), 16), 12);
+                std::size_t count = 0;
+                std::istringstream values(fields.at("values"));
+
+                for (std::string value; std::getline(values, value, '_');) {
+                    const auto dash = value.find('-');
+                    const auto dot = value.find('.');
+                    if (dash == std::string::npos || ++count > 16)
+                        throw std::invalid_argument("Invalid values");
+
+                    line += " " + std::to_string(param_number(value.substr(0, std::min(dash, dot))));
+
+                    if (dot < dash)
+                        line += ":" + std::to_string(param_number(value.substr(dot + 1, dash - dot - 1)));
+
+                    line += " " + std::to_string(number(value.substr(dash + 1), 10));
+                }
+
+                if (count == 0)
+                    throw std::invalid_argument("Invalid values");
             }
 
             if (op == "place" || op == "nickname")
@@ -1125,7 +1162,9 @@ RootResult RootProxy::execute(std::string_view form) {
                 // It answers in decimal, with what it was told.
                 if (const auto reply = console_->exchange(line); reply != "TET OK " + line)
                     refuse(reply, op);
-            } else if (op == "conflict" || op == "share") {
+            } else if (op == "provision") {
+                command(*console_, line);
+            } else if (op == "conflict" || op == "share" || op == "correct") {
                 std::vector<std::string> lines;
                 const auto verb = line.substr(0, line.find(' '));
                 const auto reply = console_->listing(line, lines);
@@ -1149,8 +1188,9 @@ RootResult RootProxy::execute(std::string_view form) {
         const bool made = op == "create";
         auto after = status(*console_);
         if (after.mac != observed.mac || (made && (after.session != object || after.running != "0")) ||
-            ((linking || !said.empty() || op == "param" || op == "conflict" || op == "share") &&
+            ((linking || !said.empty() || op == "param" || op == "conflict" || op == "share" || op == "correct") &&
              after.session != observed.session) ||
+            (op == "provision" && (after.session != observed.session || after.provisioning != fields.at("on"))) ||
             ((op == "start" || op == "pause") &&
              (after.session != observed.session || after.running != (op == "start" ? "1" : "0"))))
             throw std::runtime_error("Acknowledged command did not match subsequent root observation");

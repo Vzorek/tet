@@ -139,7 +139,7 @@ export function noRootText() {
 /// A request has two minutes if it may move a whole package or setup, else 20 s: longer than the service takes itself.
 export async function askRoot(fields) {
   let response, result;
-  const read = ['status', 'live', 'devices', 'params', 'shared', 'labels', 'catalog', 'session', 'inspect-package'].includes(fields.op), quick = ['status', 'live', 'devices', 'params', 'param', 'shared', 'share', 'conflict', 'blink', 'start', 'pause'].includes(fields.op);
+  const read = ['status', 'live', 'devices', 'params', 'shared', 'labels', 'catalog', 'session', 'inspect-package'].includes(fields.op), quick = ['status', 'live', 'devices', 'params', 'param', 'shared', 'share', 'conflict', 'blink', 'start', 'pause', 'provision', 'correct'].includes(fields.op);
   const perhaps = read ? '' : ' ' + t('perhaps');
   try {
     response = await (workspace?.usb?.request ?? fetch)('/api/root', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Bricks-Admin': '1' }, body: new URLSearchParams(fields), signal: AbortSignal.timeout(quick ? 20000 : 120000) });
@@ -534,7 +534,7 @@ const svg = path => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path
 export const icons = {
   list: svg('M4 6h16M4 12h16M4 18h16'), menu: svg('M5 4h14v16H5zM14 4v16'), close: svg('M6 6l12 12M18 6L6 18'), plus: svg('M12 5v14M5 12h14'), minus: svg('M5 12h14'), home: svg('M4 11l8-7 8 7M6 10v10h12V10'),
   bell: svg('M6 17v-6a6 6 0 0112 0v6l2 2H4zM10 22h4'), help: svg('M9 9a3 3 0 116 0c0 2-3 2.5-3 4.500M12 17.500v.5M12 2a10 10 0 100 20 10 10 0 000-20'), more: svg('M5 12h.1M12 12h.1M19 12h.1'), plug: svg('M9 3v5M15 3v5M6 8h12v3a6 6 0 01-12 0zM12 17v4'), tick: svg('M5 13l4 4L19 7'), ready: svg('M6 21V4h12l-3 4 3 4H6'), restart: svg('M6 5v14M19 5L9 12l10 7z'), upload: svg('M12 16V4M7 9l5-5 5 5M4 20h16'),
-  play: svg('M7 4l13 8-13 8z'), pause: svg('M8 5v14M16 5v14'), again: svg('M4 12a8 8 0 108-8H6M10 8L6 4l4-4'), wrench: svg('M14 7a4 4 0 015-5l-2 3 2 2 3-2a4 4 0 01-5 5L8 19a2 2 0 01-3-3z'), pen: svg('M4 20l1-5L16 4l4 4L9 19zM13 7l4 4'),
+  play: svg('M7 4l13 8-13 8z'), provision: svg('M3 6h12v12H3zM6 10h6M6 14h3M14 18l6-6 2 2-6 6h-2z'), pause: svg('M8 5v14M16 5v14'), again: svg('M4 12a8 8 0 108-8H6M10 8L6 4l4-4'), wrench: svg('M14 7a4 4 0 015-5l-2 3 2 2 3-2a4 4 0 01-5 5L8 19a2 2 0 01-3-3z'), pen: svg('M4 20l1-5L16 4l4 4L9 19zM13 7l4 4'),
   kept: svg('M7 19h10a4 4 0 000-8 6 6 0 00-11.500-1A4.500 4.500 0 007 19zM9 14l2 2 4-4'), notKept: svg('M7 19h10a4 4 0 000-8 6 6 0 00-11.500-1A4.500 4.500 0 007 19zM4 4l16 16'),
   copy: svg('M9 9h11v11H9zM15 9V4H4v11h5'), save: svg('M12 4v12M7 11l5 5 5-5M4 20h16'), file: svg('M6 3h8l5 5v13H6zM14 3v5h5M12 18v-6M9.500 14.500L12 12l2.500 2.500'), tag: svg('M3 12V4h8l9 9-8 8zM7.500 8h.1'), bin: svg('M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13'),
   picture: svg('M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 5M15 9h.1'), noPicture: svg('M3 5h18v14H3zM4 3l16 18'),
@@ -985,7 +985,43 @@ function fillBox(key, box) {
   set(box.place, [heardLately(device) ? '' : stateOf(device), whereText(device)].filter(Boolean).join(' · '));
   box.where.hidden = !box.place.textContent;
   simulated?.fill(device, box);
+  fillValues(device, box);
   if (box.x !== undefined) moveBox(box, box.x, box.y);
+}
+
+/// The index of a device's class: the root's live view gives it, the list of devices its name.
+function classIndex(device) {
+  if (typeof device.class === 'number') return device.class;
+  const at = (labels?.classes ?? []).findIndex(c => c.name === device.class);
+  return at < 0 ? null : at;
+}
+/// A class's values the organizer can set, each its field code and name: from the names table, else as the root's live view describes them.
+function settable(index) {
+  const named = table_?.get(index)?.names;
+  if (named?.size) return [...named].map(([code, name]) => ({ code, name: name.replace(/_/g, ' ') }));
+  return (live?.classes[index]?.fields ?? []).map((f, i) => ({ code: f.code, name: t('fieldN', { n: i }) }));
+}
+/// In provisioning, a pinned box of a device or of a card on a reader gets a row for each value of its class; the tick sends those filled in
+/// (docs/admin.md).
+function fillValues(device, box) {
+  const index = classIndex(device), on = workspace.observed()?.provisioning === '1' && box.pinned && index !== null && !['root', 'planned'].includes(device.kind);
+  const look = on ? `${index} ${table_ ? 1 : 0}` : '';
+  if (box.valuesFor === look) return;
+  box.valuesFor = look; box.values?.remove(); box.values = null;
+  if (!on) return;
+  const fields = settable(index), form = element('form', '', { className: 'values' });
+  box.values = form; box.body.prepend(form);
+  if (!fields.length) { form.append(element('p', t('noFields'), { className: 'hint' })); return; }
+  const inputs = fields.map(f => { const input = element('input', '', { type: 'number', min: 0, step: 1, name: String(f.code) }); form.append(element('label', f.name), input); return input; });
+  const send = element('button', '', { className: 'icon', innerHTML: icons.tick, type: 'submit', title: t('setValues') });
+  send.setAttribute('aria-label', t('setValues')); form.append(send);
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const values = inputs.filter(i => i.value !== '').map(i => `${i.name}-${Math.max(0, Math.round(Number(i.value)))}`).join('_');
+    if (!values) return;
+    await workspace.free();
+    if (await workspace.command('correct', { device: keyOf(device), values })) { for (const i of inputs) i.value = ''; workspace.notice(t('valuesSet')); }
+  };
 }
 
 const unsentPlace = id => unsent.get('place ' + id)?.change.map;
@@ -1378,7 +1414,8 @@ export const texts = { en: {
   oneStopped: '{name} stopped', oneRunning: '{name} is running', onePaused: '{name} is paused', oneReady: '{name} is ready', oneThere: '{name} is on the root', again: 'Connected again.', notRepeated: 'The last command was not repeated.', old: '{n} s old',
   connected: 'Connected. Check again', connecting: 'Connecting', connect: 'Connect to the root', makeReady: 'Make ready', start: 'Start', resume: 'Resume', pause: 'Pause', newSession: 'New session',
   gripTitle: 'Drag to make it wider or narrower. Double-click: back to the usual width.', switchTitle: 'Prepare or game', sidePrepare: 'Prepare', sideGame: 'Game', backToGame: 'Back to the game', doneSettingUp: 'Done setting up', setUpNext: 'Set up the next game', setUpGame: 'Set up a game',
-  whyBack: 'go back to the game first', whySetUp: 'set up a game first', whyRunning: 'a game is running', whyReady: 'it is ready', whyNotConnected: 'not connected', whyNoGame: 'make a game ready first', whyStopped: 'it has stopped: make a new session', whyNothing: 'nothing to play again', whyPause: 'pause the game first', whyNotStarted: 'this one has not started yet',
+  whyBack: 'go back to the game first', whySetUp: 'set up a game first', whyRunning: 'a game is running', whyReady: 'it is ready', whyNotConnected: 'not connected', whyNoGame: 'make a game ready first', whyStopped: 'it has stopped: make a new session', whyNothing: 'nothing to play again', whyPause: 'pause the game first', whyNotStarted: 'this one has not started yet', whyProvisioning: 'end provisioning first',
+  provision: 'Provisioning', endProvisioning: 'End provisioning', provisioning: 'Provisioning', provisionQ: 'Prepare cards and devices of {name}? No rules run.', endProvisionQ: 'End provisioning of {name}? It stays paused.', setValues: 'Set', valuesSet: 'Sent.', noFields: 'Values have no names: add the names file.',
   warnings: 'Warnings', warningsN: { one: '{n} warning', other: '{n} warnings' }, rootSays: 'The root says', warnTimeline: 'Too many messages to everyone', warnTimelineWhy: 'Not sent: {n}. The rest of the game works.', warnRoom: 'The root may run out of room', warnRoomWhy: 'It has room for about {hours} h, and the game is to take {expected} h. Once it is full, the game stops.',
   warnHold: 'Something in the game is not as it should be', warnHoldWhy: '{name}. The game goes on. Its designer knows what it means.', warnThrew: 'One of the game’s own checks does not work', warnUnchecked: 'The game’s own checks do not run', warnUncheckedWhy: 'It goes on without them. {why}',
   stoppedItself: 'The game has stopped by itself. Make a new session to play on.', needsLook: 'Needs a look', errorIs: 'Error: {error}', noError: 'none', errorStorageFull: 'Storage is full', errorJournal: 'Its record of the game is damaged', errorClock: 'The game ran too long', errorRequests: 'Too many exchanges', errorSetup: 'Its setup does not fit the game', errorPackage: 'The game cannot be loaded', errorMemory: 'Out of memory', errorLogic: 'A fault in the game itself', errorInternal: 'A fault inside the root', brokenMany: { one: '{n} device', other: '{n} devices' },
@@ -1436,7 +1473,8 @@ export const texts = { en: {
   oneStopped: '{name}: zastaveno', oneRunning: '{name}: běží', onePaused: '{name}: pauza', oneReady: '{name}: připraveno', oneThere: '{name}: v ústředně', again: 'Znovu připojeno.', notRepeated: 'Poslední příkaz se znovu neposlal.', old: '{n} s staré',
   connected: 'Připojeno. Ověřit znovu', connecting: 'Připojuji', connect: 'Připojit ústřednu', makeReady: 'Připravit ke hře', start: 'Spustit', resume: 'Pokračovat', pause: 'Pozastavit', newSession: 'Nová relace',
   gripTitle: 'Tažením rozšíříte nebo zúžíte. Dvojklik: zpět na běžnou šířku.', switchTitle: 'Příprava nebo hra', sidePrepare: 'Příprava', sideGame: 'Hra', backToGame: 'Zpátky ke hře', doneSettingUp: 'Hotovo', setUpNext: 'Připravit další hru', setUpGame: 'Připravit hru',
-  whyBack: 'nejdřív se vraťte ke hře', whySetUp: 'nejdřív připravte hru', whyRunning: 'nějaká hra běží', whyReady: 'už je připravená', whyNotConnected: 'ústředna není připojená', whyNoGame: 'nejdřív připravte hru', whyStopped: 'hra se zastavila, založte novou relaci', whyNothing: 'není co hrát znovu', whyPause: 'nejdřív hru pozastavte', whyNotStarted: 'tahle relace ještě nezačala',
+  whyBack: 'nejdřív se vraťte ke hře', whySetUp: 'nejdřív připravte hru', whyRunning: 'nějaká hra běží', whyReady: 'už je připravená', whyNotConnected: 'ústředna není připojená', whyNoGame: 'nejdřív připravte hru', whyStopped: 'hra se zastavila, založte novou relaci', whyNothing: 'není co hrát znovu', whyPause: 'nejdřív hru pozastavte', whyNotStarted: 'tahle relace ještě nezačala', whyProvisioning: 'nejdřív ukončete nastavování',
+  provision: 'Nastavování', endProvisioning: 'Ukončit nastavování', provisioning: 'Nastavování', provisionQ: 'Nastavit karty a zařízení hry {name}? Pravidla neběží.', endProvisionQ: 'Ukončit nastavování hry {name}? Zůstane pozastavená.', setValues: 'Nastavit', valuesSet: 'Odesláno.', noFields: 'Hodnoty nemají názvy: přidejte soubor s názvy.',
   warnings: 'Varování', warningsN: { one: '{n} varování', few: '{n} varování', other: '{n} varování' }, rootSays: 'Ústředna hlásí', warnTimeline: 'Příliš mnoho zpráv pro všechny', warnTimelineWhy: 'Neodeslaných: {n}. Zbytek hry funguje.', warnRoom: 'Ústředně možná dojde místo', warnRoomWhy: 'Vystačí asi na {hours} h a hra má trvat {expected} h. Až dojde, hra se zastaví.',
   warnHold: 'Něco ve hře není, jak má být', warnHoldWhy: '{name}. Hra běží dál. Co to znamená, ví její autor.', warnThrew: 'Jedna z kontrol, které hra má, nefunguje', warnUnchecked: 'Hra se sama nekontroluje', warnUncheckedWhy: 'Jinak běží dál. {why}',
   stoppedItself: 'Hra se sama zastavila. Dál se dá hrát v nové relaci.', needsLook: 'Potřebuje pomoc', errorIs: 'Chyba: {error}', noError: 'žádná', errorStorageFull: 'Úložiště je plné', errorJournal: 'Záznam hry je poškozený', errorClock: 'Hra trvá moc dlouho', errorRequests: 'Příliš mnoho výměn', errorSetup: 'Příprava nesedí ke hře', errorPackage: 'Hra nejde načíst', errorMemory: 'Došla paměť', errorLogic: 'Chyba ve hře samotné', errorInternal: 'Chyba uvnitř ústředny', brokenMany: { one: '{n} zařízení', few: '{n} zařízení', other: '{n} zařízení' },

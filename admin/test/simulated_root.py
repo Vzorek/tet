@@ -55,6 +55,8 @@ class Root:
         self.seq = 0
         self.game = 0
         self.running = 0
+        self.provisioning = 0
+        self.corrected = []  # The `correct` lines the organizer sent.
         self.fail = None
         self.reject = None
         self.wrong_hash = False
@@ -152,6 +154,12 @@ class Root:
                 if op in ('params', 'param'):
                     os.write(self.fd, (f'TET ERROR {op}: unknown command' if self.old_console else self.param(op, line.split()[1:])).encode() + b'\n')
                     continue
+                if op == 'correct':
+                    words = line.split()[1:]
+                    lines = ['TET ERROR correct: values are set only in provisioning'] if not self.provisioning else [f'TET OK correct {len(self.corrected) + 1:x}']
+                    if self.provisioning: self.corrected.append(words)
+                    os.write(self.fd, ''.join(f'{each}\r\n' for each in lines).encode())
+                    continue
                 if op in ('share', 'conflicts'):
                     lines = [f'TET ERROR {op}: unknown command'] if self.old_console else self.sharing(op, line.split()[1:])
                     os.write(self.fd, ''.join(f'{each}\r\n' for each in ['I (235) esp: ordinary log', *lines]).encode())
@@ -160,7 +168,7 @@ class Root:
                     os.write(self.fd, (self.view(op, int(line.split()[1], 16)) + '\n').encode())
                     continue
                 if op == 'status':
-                    reply = f'TET STATUS mac=020000000001 root=1 seq={self.seq} session={self.session:08x} setup={self.setup:04x} game={self.game:016x} running={self.running} error={self.hard_error or "none"} uptime=1234'
+                    reply = f'TET STATUS mac=020000000001 root=1 seq={self.seq} session={self.session:08x} setup={self.setup:04x} game={self.game:016x} running={self.running} provisioning={self.provisioning} error={self.hard_error or "none"} uptime=1234'
                 else:
                     value = 0
                     if op == 'data':
@@ -182,6 +190,15 @@ class Root:
                         value = int(line[4:], 16) in self.objects
                     elif op == 'create':
                         value = self.create(int(line[7:], 16))
+                    elif op == 'provision':
+                        if self.running:
+                            os.write(self.fd, b'TET ERROR provision: provisioning begins only while the session is paused\n')
+                            continue
+                        self.provisioning = int(line.split()[1] == 'on')
+                        self.seq += 1
+                    elif op == 'start' and self.provisioning:
+                        os.write(self.fd, b'TET ERROR start: leave provisioning first\n')
+                        continue
                     elif op in ('start', 'pause'):
                         self.running = 0 if self.wrong_state else int(op == 'start')
                         self.started = True

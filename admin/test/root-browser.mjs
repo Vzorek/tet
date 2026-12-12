@@ -65,6 +65,13 @@ try {
     await page.reload(); await page.locator('body[data-ready]').waitFor();
     await page.locator('#bar.paused #bar-run', {hasText:'Ready'}).waitFor();
     await off('#tool-new');
+    // Provisioning, from the pause and back to it, each after a question; no start meanwhile.
+    await page.locator('#tool-provision').click();
+    await page.locator('.ask', {hasText:'Prepare cards and devices of Golden round?'}).waitFor(); await agree();
+    await page.locator('#bar.provisioning #bar-run', {hasText:'Provisioning'}).waitFor(); await off('#tool-play');
+    await page.locator('#tool-provision').click();
+    await page.locator('.ask', {hasText:'End provisioning of Golden round?'}).waitFor(); await agree();
+    await page.locator('#bar.paused #bar-run', {hasText:'Ready'}).waitFor();
     await page.locator('#toggle-panel').click();
     // It asks in a popover: Escape leaves the game as it is, Enter agrees.
     await page.locator('#tool-play').click();

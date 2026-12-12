@@ -494,6 +494,8 @@ function isLoaded(session) { return !!observedRoot && (session?.associations || 
 /// Whether a hard error stopped the session. The root goes on calling it running, and only a new session ends it.
 const stopped = () => !!observedRoot && !!observedRoot.error && observedRoot.error !== 'none';
 const going = () => observedRoot?.running === '1' && !stopped();
+/// Whether the organizer prepares the game on the root: a kind of pause, in which values are set freely (docs/admin.md).
+const provisioning = () => observedRoot?.provisioning === '1' && !going();
 const loadedWell = () => loadedHere() && !stopped();
 const hasSession = () => !!observedRoot && observedRoot.session !== '0000000000000000';
 const installed = () => rootGames?.games.find(game => game.selected && game.name === chosenSession()?.setup.game);
@@ -565,8 +567,8 @@ function showBar() {
   const o = observedRoot, session = ourSession(), chosen = chosenSession(), error = stopped(), age = Math.round((Date.now() - readAt) / 1000), bad = failed && !failed.step.done();
   const back = preparing() ? t('whyBack') : '', next = !o ? 'connect' : !chosen ? 'switch' : error ? 'new' : !hasSession() || !loadedHere() ? 'ready' : going() ? '' : 'play';
   const hint = name => (!preparing() || name === 'connect') && name === next ? ' next' : '';
-  $('bar').className = preparing() ? 'setting' : error ? 'error' : !o ? '' : !hasSession() ? 'idle' : going() ? 'running' : 'paused';
-  say('bar-run', t(preparing() ? 'settingUp' : !o ? (asking ? 'connectingNow' : 'notConnected') : !hasSession() ? 'noGameYet' : error ? 'stopped' : going() ? 'running' : played() ? 'paused' : 'isReady'));
+  $('bar').className = preparing() ? 'setting' : error ? 'error' : !o ? '' : !hasSession() ? 'idle' : going() ? 'running' : provisioning() ? 'provisioning' : 'paused';
+  say('bar-run', t(preparing() ? 'settingUp' : !o ? (asking ? 'connectingNow' : 'notConnected') : !hasSession() ? 'noGameYet' : error ? 'stopped' : going() ? 'running' : provisioning() ? 'provisioning' : played() ? 'paused' : 'isReady'));
   // What is on the root, where that is not the game shown as chosen.
   const lost = preparing() && !o && !renewing() ? t(asking ? 'connectingNow' : 'notConnected') : '';
   const others = hasSession() && (preparing() || session?.id !== chosen?.id) ? preparing() ? t(error ? 'oneStopped' : going() ? 'oneRunning' : played() ? 'onePaused' : 'oneReady', { name: onRootName() }) : going() ? onRootName() : t('oneThere', { name: onRootName() }) : '';
@@ -578,7 +580,8 @@ function showBar() {
   tool('tool-ready', 'ready', t(working ? working.title : 'makeReady'), working ? '' : back || (!chosen ? t('whySetUp') : going() ? t('whyRunning') : loadedHere() ? t('whyReady') : bad ? failed.why : ''), (working ? 'wait' : bad ? 'bad' : '') + hint('ready'));
   if (bad && !working && !back) $('tool-ready').setAttribute('aria-disabled', false);
   $('tool-ready').dataset.step = working ? `${steps.indexOf(working) + 1}/${steps.length}` : '';
-  tool('tool-play', going() ? 'pause' : 'play', t(going() ? 'pause' : played() && !error ? 'resume' : 'start'), going() ? '' : back || (!o ? t('whyNotConnected') : !hasSession() ? t('whyNoGame') : error ? t('whyStopped') : ''), hint('play'));
+  tool('tool-play', going() ? 'pause' : 'play', t(going() ? 'pause' : played() && !error ? 'resume' : 'start'), going() ? '' : back || (!o ? t('whyNotConnected') : !hasSession() ? t('whyNoGame') : error ? t('whyStopped') : provisioning() ? t('whyProvisioning') : ''), hint('play'));
+  tool('tool-provision', 'provision', t(provisioning() ? 'endProvisioning' : 'provision'), back || (!o ? t('whyNotConnected') : !hasSession() ? t('whyNoGame') : error ? t('whyStopped') : going() ? t('whyPause') : ''), provisioning() ? 'on' : '');
   tool('tool-new', 'restart', t('newSession'), back || (!o ? t('whyNotConnected') : !hasSession() || !loadedHere() ? t('whyNothing') : going() ? t('whyPause') : !error && !played() ? t('whyNotStarted') : ''), hint('new'));
   const [prepare, game] = $('switch').children;
   sideOf(prepare, preparing(), t(hasSession() ? 'setUpNext' : 'setUpGame'), hint('switch'));
@@ -628,7 +631,7 @@ const worked = { session: 'sessionRead' };
 /// One about devices shows what the page knew meanwhile. Devices that join change the root's status: if it refuses for that and the game is the same on a
 /// fresh look, nothing was sent yet and it is sent once more.
 /// So does one that sets a value of the game.
-const aboutDevices = ['link', 'unlink', 'blink', 'place', 'nickname', 'param', 'share', 'conflict'];
+const aboutDevices = ['link', 'unlink', 'blink', 'place', 'nickname', 'param', 'share', 'conflict', 'correct'];
 /// What is done about one device while another's is on its way waits for that.
 async function free() { while (busy) await new Promise(done => setTimeout(done, 100)); }
 async function rootCommand(op, extra = {}, again = false) {
@@ -899,6 +902,7 @@ const acts = {
     if (await rootCommand('status')) { await back(); refresh(); }
   }, 'tool-ready': runSteps, 'tool-new': runSteps,
   'tool-play': () => (going() ? pauseSession() : startSession()),
+  'tool-provision': provisionSession,
 };
 for (const [id, act] of Object.entries(acts)) $(id).onclick = e => {
   e.preventDefault();
@@ -1015,6 +1019,11 @@ async function startSession() {
   const again = played(), old = !played() && loadedSession() && lacksChange(loadedSession());
   const without = again ? 0 : withoutClass();
   if (await ask($('tool-play'), t(again ? 'resumeQ' : 'startQ', { name: gameName() }), t(again ? 'resume' : 'start'), [old && t('withoutChange'), without && t('startWithout', { n: without })].filter(Boolean).join(' '))) await rootCommand('start');
+}
+/// Into provisioning, or out of it back to the pause, each after a question.
+async function provisionSession() {
+  const on = !provisioning();
+  if (await ask($('tool-provision'), t(on ? 'provisionQ' : 'endProvisionQ', { name: gameName() }), t(on ? 'provision' : 'endProvisioning'))) await rootCommand('provision', { on: on ? '1' : '0' });
 }
 async function pauseSession() { if (await ask($('tool-play'), t('pauseQ', { name: gameName() }), t('pause'))) await rootCommand('pause'); }
 
