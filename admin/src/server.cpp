@@ -373,7 +373,7 @@ int main(int argc, char** argv) {
     const bool full_root = argc == 6 && std::string(argv[4]) == "--full-root";
     if (argc != 4 && argc != 5 && !full_root) {
         std::cerr << "Usage: admin-service STORAGE_DIRECTORY WEB_DIRECTORY PORT [ROOT_SERIAL_PATH | --full-root "
-                     "BRIDGE_SERIAL_PATH]\n";
+                     "GATEWAY_SERIAL_PATH]\n";
         return 2;
     }
 

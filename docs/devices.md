@@ -10,7 +10,7 @@ Each type has a folder of its name in `devices/`.
 
 An ESP32-C3 board with lamps, which flash when the organizer looks for it, and two buttons: SW1 at GPIO 1 and SW2 at GPIO 0, to ground when pressed (the pins of the board's own firmware, SemiSemafor). Both held as it starts make it the [root](#one-of-them-is-the-root).
 
-- **Root**: partial; full as the radio of a root on a computer ([bridge mode](#bridge-mode)).
+- **Root**: partial; full as the radio of a root on a computer ([gateway mode](#gateway-mode)).
 - **Events**: for each button, by `sw1_` or `sw2_` and its gesture: `pressed`, `released`, `clicked`, `double_clicked`, `hold_started` and `hold_ended`; `chord`, a click of both at once, with the [parameter](screens.md#parameters) `buttons`, their mask: 1 SW1, 2 SW2, so always 3; `tap` and `light`, which come from the [console](console.md).
 - **Readings**: `sw1` and `sw2`, 0 released, 1 pressed, 2 held past half a second; `battery`, set from the console.
 - **Screen**: prints what it would show.
@@ -40,7 +40,7 @@ The box of the routing game: ESP32, a 320×240 touch screen, a card reader, a sp
 
 RoboticsBrno's Logic, versions 2.0 and 2.1: an ESP32-S3, ten buttons in two crosses, two strips of LEDs, and a buzzer. Tet uses the buttons, the strips and the buzzer. The two versions are two device types, each with its firmware folder, `devices/logic-v2.0` and `devices/logic-v2.1`, because their buttons are on other pins. The firmware is one: `devices/logic/firmware`, built with the folder's `main/pins.hpp`, the only file that differs. A game names both at once as the family `logic` ([screens](screens.md#the-logic-boards)).
 
-- **Root**: partial; full as the radio of a root on a computer ([bridge mode](#bridge-mode)), at the 115200 baud of its
+- **Root**: partial; full as the radio of a root on a computer ([gateway mode](#gateway-mode)), at the 115200 baud of its
   USB-UART bridge.
 - **Events**: each button, `left_up`, `left_down`, `left_left`, `left_right`, `left_enter` and the same with `right_`, makes `<button>_pressed`, `_released`, `_clicked`, `_double_clicked`, `_hold_started` and `_hold_ended`, as `left_up_pressed`. Clicks of two or more buttons of one cross together make one chord in place of their clicks, `left_chord` or `right_chord`, with the [parameter](screens.md#parameters) `buttons`: a bit for each button pressed, 1 up, 2 down, 4 left, 8 right, 16 enter. Up and down together are 3, all five 31. The two crosses never make one chord, so two players can share a board. A button held as the board starts makes nothing until it is let go and pressed again.
 - **Readings**: each button by its name: 0 released, 1 pressed, 2 held past half a second.
@@ -161,9 +161,9 @@ A new root holds no session. It numbers its first session above the last command
 
 Each type's `device.json` lists the roots it can be, in `"root"`: `"partial"`, `"full"` alone, and `"full-via-computer"` as the radio of a root on a computer (`root_kinds` in `scripts/firmware.py`, `rootKinds` in `ts/analysis/device-types.ts`). A board's `status` says what it can be alone: `capability=partial` or `capability=full`. The admin page refuses to make a game with a full root ready on a partial root, and says what would do.
 
-### Bridge mode
+### Gateway mode
 
-`bridge 1` on the console of a `semaphore`, a Logic board or a `robodeck` stores it in NVS and restarts the board as a *bridge*: it runs no game and keeps no journal, and lends its radio to the root on the computer at its USB ([the bridge](console.md#the-bridge)). It boots with `TET READY <mac> root=0 bridge=1 ...`. `bridge 0` makes it an ordinary device again; `isolate`, `hear`, `loss`, `status` and `restart` work as before (`devices/common/bridge_mode.hpp`). When the admin service runs the root itself and an ordinary board is at its USB, the page asks whether to make it the root, as for a board root; agreed, the service sends `bridge 1` (`ComputerRoot` in `computer/computer_root.hpp`).
+`gateway 1` on the console of a `semaphore`, a Logic board or a `robodeck` stores it in NVS and restarts the board as a *gateway*: it runs no game and keeps no journal, and lends its radio to the root on the computer at its USB ([the gateway](console.md#the-gateway)). It boots with `TET READY <mac> root=0 gateway=1 ...`. `gateway 0` makes it an ordinary device again; `isolate`, `hear`, `loss`, `status` and `restart` work as before (`devices/common/gateway_mode.hpp`). When the admin service runs the root itself and an ordinary board is at its USB, the page asks whether to make it the root, as for a board root; agreed, the service sends `gateway 1` (`ComputerRoot` in `computer/computer_root.hpp`).
 
 ## Trying on boards
 

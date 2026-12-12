@@ -3,7 +3,7 @@
 // (docs/full-root.md#on-a-computer). Build it with computer/flash on the include path, before bricks' chronicler/host_flash.
 
 #include "bricks/tet/node.hpp"
-#include "bricks/tet/radio/bridge.hpp"
+#include "bricks/tet/radio/gateway.hpp"
 #include "root_console.hpp"
 
 #include <cerrno>
@@ -110,16 +110,16 @@ class ComputerHardware {
 };
 
 /**
- * @brief The full root, run on a computer, with a board's radio (`bridge::Computer`).
+ * @brief The full root, run on a computer, with a board's radio (`gateway::Computer`).
  *
  * The root takes the identity of the first board that is its radio: its MAC and device type, kept in the folder's
  * `root` file, beside the journal (`journal`) and the library (`library-a`, `library-b`). It refuses any other board
  * later, as devices know their root by its MAC. Until a board was its radio once, there is no root.
  *
- * A board that answers the bridge's heartbeat as an ordinary device is asked its `status`, for its MAC. The root's
+ * A board that answers the gateway's heartbeat as an ordinary device is asked its `status`, for its MAC. The root's
  * `status` then says `root=0`, with that MAC while there is no root yet, as an ordinary board at the USB does: the
  * organizer is asked, as for a board, whether to make it the root. `root 1 now` agrees: the board is told to become a
- * bridge (`bridge 1`), which restarts it, and `status` says `root=1` from then on.
+ * gateway (`gateway 1`), which restarts it, and `status` says `root=1` from then on.
  *
  * The root runs whether its radio is there or not, as a board's root does out of everyone's reach: it says nothing and
  * hears nothing while unplugged. Its console (`answer`) is a board root's, with `computer=1` and `link=up|down` in
@@ -139,10 +139,10 @@ class ComputerRoot {
         std::function<std::uint64_t()> random;
     };
 
-    /// `write` sends a line to the board's port, as `bridge::Computer::Write`.
-    ComputerRoot(Config config, bridge::Computer::Write write)
+    /// `write` sends a line to the board's port, as `gateway::Computer::Write`.
+    ComputerRoot(Config config, gateway::Computer::Write write)
         : m_config(std::move(config)), m_write(std::move(write)),
-          m_bridge([this](std::string_view line) { return m_write(line); }),
+          m_gateway([this](std::string_view line) { return m_write(line); }),
           m_console([this](auto run) { run(*m_node, m_now); }) {
         if (!m_config.random)
             m_config.random = [engine = std::make_shared<std::mt19937_64>(std::random_device{}())] { return (*engine)(); };
@@ -159,11 +159,11 @@ class ComputerRoot {
                 make(std::stoull(mac, nullptr, 16), type);
         }
 
-        m_bridge.deliver = [this](const bridge::Heard& heard, std::uint64_t now) {
+        m_gateway.deliver = [this](const gateway::Heard& heard, std::uint64_t now) {
             if (m_node)
                 m_node->receive(heard.received(now));
         };
-        m_bridge.accept = [this](const bridge::Computer::Heartbeat& board) {
+        m_gateway.accept = [this](const gateway::Computer::Heartbeat& board) {
             m_making = false;
             m_ordinary = false;
             m_ordinary_mac.reset();
@@ -177,14 +177,14 @@ class ComputerRoot {
             m_other_board = board.mac != m_mac ? std::optional(board.mac) : std::nullopt;
             return !m_other_board;
         };
-        m_bridge.other = [this](std::string_view line, std::uint64_t now) {
-            // An ordinary device does not know `hb`. Asked to become a bridge, it is asked again after 10 s.
+        m_gateway.other = [this](std::string_view line, std::uint64_t now) {
+            // An ordinary device does not know `hb`. Asked to become a gateway, it is asked again after 10 s.
             if (line.starts_with("TET ERROR hb:")) {
                 m_ordinary = true;
 
                 if (m_making && now >= m_made + 10'000) {
                     m_made = now;
-                    m_write("bridge 1");
+                    m_write("gateway 1");
                 } else if (!m_making && !m_ordinary_mac && (!m_status_asked || now >= *m_status_asked + 10'000)) {
                     m_status_asked = now;
                     m_write("status");
@@ -204,12 +204,12 @@ class ComputerRoot {
     /// Bytes from the board's port.
     void feed(std::string_view bytes, std::uint64_t now) {
         m_now = std::max(m_now, now);
-        m_bridge.feed(bytes, m_now);
+        m_gateway.feed(bytes, m_now);
     }
 
     /// The board's port closed: the root goes on without its radio.
     void lost() {
-        m_bridge.lost();
+        m_gateway.lost();
         m_ordinary = false;
         m_ordinary_mac.reset();
         m_status_asked.reset();
@@ -220,10 +220,10 @@ class ComputerRoot {
         return m_ordinary && !m_making;
     }
 
-    /// Each pass, as a board's loop: the bridge, the root, its render tick; then what was written reaches the disk.
+    /// Each pass, as a board's loop: the gateway, the root, its render tick; then what was written reaches the disk.
     void poll(std::uint64_t now) {
         m_now = std::max(m_now, now);
-        m_bridge.poll(m_now);
+        m_gateway.poll(m_now);
 
         if (m_node) {
             m_node->poll(m_now);
@@ -247,7 +247,7 @@ class ComputerRoot {
         if (verb == "root" && m_ordinary && !m_making && (m_node || m_ordinary_mac)) {
             m_making = true;
             m_made = m_now;
-            m_write("bridge 1");
+            m_write("gateway 1");
             return "TET ROLE root=1\nTET OK root 1";
         }
 
@@ -305,17 +305,17 @@ class ComputerRoot {
 
     /// Whether the radio is there.
     bool linked() const {
-        return m_bridge.up();
+        return m_gateway.up();
     }
 
-    const bridge::Computer& radio() const {
-        return m_bridge;
+    const gateway::Computer& radio() const {
+        return m_gateway;
     }
 
   private:
     Config m_config;
-    bridge::Computer::Write m_write;
-    bridge::Computer m_bridge;
+    gateway::Computer::Write m_write;
+    gateway::Computer m_gateway;
     RootConsole<Node> m_console;
     std::unique_ptr<FilePartition> m_journal, m_first, m_second;
     ComputerHardware m_hardware;
@@ -345,16 +345,16 @@ class ComputerRoot {
                                         mac, type, m_config.class_name, disnet::mesh::payload_bytes, true, m_config.random,
                                         RootType::Full);
         m_node->send = [this](const disnet::mesh::SendOptions& options, std::span<const std::uint8_t> bytes) {
-            return m_bridge.send(options, bytes);
+            return m_gateway.send(options, bytes);
         };
-        m_node->writable = [this](std::uint8_t priority) { return m_bridge.writable(priority); };
-        m_node->air = [this] { return m_bridge.air(); };
+        m_node->writable = [this](std::uint8_t priority) { return m_gateway.writable(priority); };
+        m_node->air = [this] { return m_gateway.air(); };
         m_node->on_failure = [this](Error error, std::uint64_t session, std::string_view problem) {
             std::ofstream(m_config.directory / "failures", std::ios::app)
                 << tet::name(error) << " session=" << detail::hex_number(session) << " " << problem << '\n';
         };
         m_console.status_fields = [this] {
-            std::string out = std::string("computer=1 link=") + (m_bridge.up() ? "up" : "down");
+            std::string out = std::string("computer=1 link=") + (m_gateway.up() ? "up" : "down");
 
             if (m_other_board)
                 out += " other=" + detail::hex_number(*m_other_board, 12);
@@ -365,7 +365,7 @@ class ComputerRoot {
             if (m_other_board)
                 return "Another board is at the USB: this root's radio is " + detail::hex_number(m_mac, 12) + ".";
 
-            return m_bridge.up() ? "" : "The root's radio is unplugged.";
+            return m_gateway.up() ? "" : "The root's radio is unplugged.";
         };
     }
 };

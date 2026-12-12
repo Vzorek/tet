@@ -1,12 +1,12 @@
 // The full root on a computer, its radio a board at the computer's USB (docs/full-root.md#on-a-computer), over the Schwi radio: the
 // raid-boss example with a boss root, two altars and two shrines, as live_console_demo plays it. The same play runs
 // twice, once with the root on its own board, once with the root on the computer and a board that only carries its messages
-// (`bridge::Board`), its serial line a pair of buffers a pass apart. Both leave the same conflicts, the same copies of
+// (`gateway::Board`), its serial line a pair of buffers a pass apart. Both leave the same conflicts, the same copies of
 // devices and a correction delivered alike. Then, with the root on the computer: its radio unplugged for a minute while a
 // shrine heals, which the root learns once it is plugged in again; the computer restarted, which keeps every copy and
 // conflict from its journal file; and a board other than its own refused.
 #include "bricks/tet/node.hpp"
-#include "bricks/tet/radio/bridge.hpp"
+#include "bricks/tet/radio/gateway.hpp"
 #include "../computer/computer_root.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
@@ -29,14 +29,14 @@
 namespace {
 
 namespace tet = bricks::tet;
-namespace bridge = tet::bridge;
+namespace gateway = tet::gateway;
 using namespace tet::test;
 using ComputerRoot = tet::computer::ComputerRoot;
 
 enum : std::size_t { Root, AltarA, AltarB, Pat, Quin, Count };
 
-/// Whether the root runs on the computer, its board a bridge.
-bool bridged = false;
+/// Whether the root runs on the computer, its board a gateway.
+bool via_gateway = false;
 
 constexpr std::uint64_t mac(std::size_t index) {
     return 0x02'00'00'00'00'00ULL + index;
@@ -61,7 +61,7 @@ struct Act {
     std::function<void(std::uint64_t local_ms)> run;
 };
 
-/// One station: a device's Node, or, for the bridged root, the board that carries the computer root's messages.
+/// One station: a device's Node, or, for the via_gateway root, the board that carries the computer root's messages.
 struct Resident {
     std::size_t index;
     std::chrono::milliseconds now{0};
@@ -69,13 +69,13 @@ struct Resident {
     std::mt19937_64 random;
     std::unique_ptr<MeshNetwork> network;
     std::unique_ptr<tet::test::Node> node;
-    std::unique_ptr<bridge::Board<MeshNetwork>> board;
+    std::unique_ptr<gateway::Board<MeshNetwork>> board;
 
     Resident(std::size_t i, const char* kind) : index(i), random(i) {
         network = std::make_unique<MeshNetwork>(mac(index), [this] { return local(); });
 
-        if (index == Root && bridged) {
-            board = std::make_unique<bridge::Board<MeshNetwork>>(*network, [](std::string_view line) {
+        if (index == Root && via_gateway) {
+            board = std::make_unique<gateway::Board<MeshNetwork>>(*network, [](std::string_view line) {
                 if (usb.plugged)
                     (usb.to_computer += line) += '\n';
             });
@@ -102,7 +102,7 @@ struct Resident {
             const auto line = std::string_view(lines).substr(start, end - start);
 
             if (!board->command(line, at, {.mac = mac(Root), .type = "generic", .air = network->air_heard()}))
-                (usb.to_computer += "TET ERROR ") += std::string(line.substr(0, line.find(' '))) + ": bridge mode\n";
+                (usb.to_computer += "TET ERROR ") += std::string(line.substr(0, line.find(' '))) + ": gateway mode\n";
         }
 
         board->poll(at);
@@ -151,7 +151,7 @@ struct Field {
         for (std::size_t i = 1; i < Count; ++i)
             node(i).library().put(game);
 
-        if (bridged) {
+        if (via_gateway) {
             std::filesystem::remove_all(folder);
             start_computer();
             // The computer knows no board until it answers.
@@ -222,7 +222,7 @@ struct Field {
     /// `action` on the root, a board's Node or the computer's.
     template <class F> void with_root(F&& action) {
         act(Root, std::function<void(std::uint64_t)>([&](std::uint64_t at) {
-                if (bridged)
+                if (via_gateway)
                     action(*computer->node(), at);
                 else
                     action(node(Root), at);
@@ -231,7 +231,7 @@ struct Field {
 
     /// A line on the root's console, and its answer.
     std::string answer(const std::string& line) {
-        if (!bridged)
+        if (!via_gateway)
             return console->answer(node(Root), mac(Root), local(Root), line);
 
         std::string out;
@@ -249,7 +249,7 @@ struct Field {
     }
 
     void step(std::size_t i, std::uint64_t at) {
-        if (i != Root || !bridged) {
+        if (i != Root || !via_gateway) {
             node(i).poll(at);
             return;
         }
@@ -341,7 +341,7 @@ std::vector<std::string> words(const std::string& line) {
     return out;
 }
 
-/// The conflicts but when they happened, which moves by the bridge's milliseconds.
+/// The conflicts but when they happened, which moves by the gateway's milliseconds.
 std::vector<std::string> conflicts(Field& field) {
     std::vector<std::string> out;
 
@@ -441,7 +441,7 @@ int main(int argc, char** argv) {
     const auto game = read_package(argv[1], "raid-boss");
     const std::filesystem::path work = argv[2];
 
-    bridged = false;
+    via_gateway = false;
     Outcome alone;
     // A heal after the play, then a restart of the root: the conflicts before and after it.
     std::vector<std::string> alone_healed, alone_restarted;
@@ -473,7 +473,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    bridged = true;
+    via_gateway = true;
     Field field(game, work / "computer");
     const auto hosted = play(field);
 

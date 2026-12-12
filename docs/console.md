@@ -69,10 +69,10 @@ Prints the failure log, oldest first: `TET FAILURE <error> session=<session> upt
 
 A device that becomes the root begins its root journal anew, unless it is the root already or listens at boot ([what it keeps](devices.md#what-it-keeps)).
 
-### `bridge <0|1>`
+### `gateway <0|1>`
 
 `semaphore`, `logic-v2.0`, `logic-v2.1` and `robodeck`. Makes the board the radio of a root on a computer, or an ordinary device again, and restarts
-it ([bridge mode](devices.md#bridge-mode)). The answer is `TET OK bridge 0`, then `TET RESTARTING`.
+it ([gateway mode](devices.md#gateway-mode)). The answer is `TET OK gateway 0`, then `TET RESTARTING`.
 
 ### `class [<name>]`
 
@@ -264,10 +264,10 @@ NOTE: `fields` prints codes in hexadecimal without `0x`. A value that is no numb
 
 Both keep whether it is the root, its class, name and failure log.
 
-## The bridge
+## The gateway
 
-A board in [bridge mode](devices.md#bridge-mode) carries the messages of a root on a computer, over the same serial line
-as the console's own lines (`include/bricks/tet/radio/bridge.hpp`). A message is a line, its bytes in base64; little
+A board in [gateway mode](devices.md#gateway-mode) carries the messages of a root on a computer, over the same serial line
+as the console's own lines (`include/bricks/tet/radio/gateway.hpp`). A message is a line, its bytes in base64; little
 endian inside.
 
 - **`tx <base64>`**: from the computer, a message to send: kind (0 to the neighbors, 1 flooded, 2 to the root), TTL,
@@ -280,8 +280,8 @@ endian inside.
   (4), target (6), kind, TTL left, hops, priority, 1 and the strength in dBm when it was heard straight from its sender
   (else 0 and 0), then the payload. Only while the computer spoke in the last 2 s.
 
-In bridge mode, `status` prints `TET STATUS mac=<mac> root=0 bridge=1 format=<n> computer=<0|1> received=<n> free=<n> dropped=<n>
-uptime=<ms> radio=<dBm> hear=<...> loss=<n> heap=<bytes> reset=<n>`; other commands but `bridge`, `restart`, `isolate`,
+In gateway mode, `status` prints `TET STATUS mac=<mac> root=0 gateway=1 format=<n> computer=<0|1> received=<n> free=<n> dropped=<n>
+uptime=<ms> radio=<dBm> hear=<...> loss=<n> heap=<bytes> reset=<n>`; other commands but `gateway`, `restart`, `isolate`,
 `hear` and `loss` are refused.
 
 ## A root on a computer
@@ -297,8 +297,8 @@ The admin service that runs the root itself ([on a computer](full-root.md#on-a-c
 
 ## Lines a device prints by itself
 
-- **`TET READY <mac> root=<0|1> reset=<n> radio=<dBm>`**: booted; `s3-root` adds `psram=<bytes>`. `root=0` also while a former root listens. A bridge prints
-  `root=0 bridge=1`.
+- **`TET READY <mac> root=<0|1> reset=<n> radio=<dBm>`**: booted; `s3-root` adds `psram=<bytes>`. `root=0` also while a former root listens. A gateway prints
+  `root=0 gateway=1`.
 - **`TET ROLE root=<0|1>`**: it became the root, by `root 1 now`, its buttons or listening at boot; or, `root=0`, a former root heard another root and stays an ordinary device ([falling back](devices.md#falling-back)).
 - **`TET LASTFAIL <error> session=<session> uptime=<ms> <reason>`**: at boot: the last failure logged.
 - **`TET OUTPUT <ms> <output>`**: the screen changed; `null` without a game.

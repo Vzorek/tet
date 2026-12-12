@@ -16,7 +16,7 @@
 
 /**
  * A board's radio lent to a full root on a computer (docs/full-root.md#on-a-computer): the board keeps the mesh, and the root's
- * messages cross its serial console as lines among the console's own (docs/console.md#the-bridge).
+ * messages cross its serial console as lines among the console's own (docs/console.md#the-gateway).
  *
  * - `TET RX <base64>`, board to computer, for each message the mesh delivers (`encode_heard`).
  * - `tx <base64>`, computer to board, a message to send (`encode_send`); answered `TET OK tx <free>`.
@@ -24,7 +24,7 @@
  *
  * Numbers in answers are hexadecimal, as in every `TET OK`.
  */
-namespace bricks::tet::bridge {
+namespace bricks::tet::gateway {
 
 namespace mesh = disnet::mesh;
 
@@ -244,7 +244,7 @@ template <class Network> class Board {
     Board(Network& network, Print print) : m_network(network), m_print(std::move(print)) {}
 
     /**
-     * @brief A console line; false if it is none of the bridge's (`tx`, `hb`), for the console to run.
+     * @brief A console line; false if it is none of the gateway's (`tx`, `hb`), for the console to run.
      */
     bool command(std::string_view line, std::uint64_t now, const Report& report) {
         const auto verb = line.substr(0, line.find(' '));
@@ -347,7 +347,7 @@ template <class Network> class Board {
  *
  * It sends the root's messages as `tx` lines while the board has room for them (`writable`), asks the board how it is
  * every `heartbeat_ms`, and hands what the board heard to `deliver`. The radio is *up* while the board answered within
- * `silent_ms`, and only then is the root writable. Lines that are none of the bridge's go to `other`.
+ * `silent_ms`, and only then is the root writable. Lines that are none of the gateway's go to `other`.
  */
 class Computer {
   public:
@@ -564,4 +564,4 @@ class Computer {
     }
 };
 
-} // namespace bricks::tet::bridge
+} // namespace bricks::tet::gateway

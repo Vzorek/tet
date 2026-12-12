@@ -33,7 +33,7 @@ add_test(NAME package_tests COMMAND package_tests ${CMAKE_CURRENT_SOURCE_DIR}/fi
     ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-guest-golden.hex)
 
 foreach(host_test airtime_tests uplink_tests shared_tests shared_gossip_tests partial_carrier_tests bayou_setup_tests
-        bridge_tests)
+        gateway_tests)
     add_executable(${host_test} ${host_test}.cpp)
     target_include_directories(${host_test} PRIVATE ../include ${bricks_SOURCE_DIR}/events/include ${bricks_SOURCE_DIR}/utility/include)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")

@@ -1,9 +1,9 @@
 #pragma once
-// A board as the radio of a full root on a computer (`bridge 1`, kept in NVS; docs/full-root.md#on-a-computer): it runs no
-// Node, keeps its mesh, and carries the root's messages over its serial console (bricks/tet/radio/bridge.hpp). Shared by
+// A board as the radio of a full root on a computer (`gateway 1`, kept in NVS; docs/full-root.md#on-a-computer): it runs no
+// Node, keeps its mesh, and carries the root's messages over its serial console (bricks/tet/radio/gateway.hpp). Shared by
 // the firmwares that offer it; each gives its console, its radio's test aids and its status fields.
 #include "bricks/tet/format.hpp"
-#include "bricks/tet/radio/bridge.hpp"
+#include "bricks/tet/radio/gateway.hpp"
 #include "bricks/tet/radio/firmware_mesh.hpp"
 #include "recovery.hpp"
 
@@ -17,7 +17,7 @@
 #include <string>
 #include <string_view>
 
-namespace bricks::tet::bridge_mode {
+namespace bricks::tet::gateway_mode {
 
 /// A mesh that sends nothing while the board is isolated (`isolate 1`), as the device's own sends do not.
 template <class Mesh> struct Gated {
@@ -37,7 +37,7 @@ template <class Mesh> struct Gated {
     }
 };
 
-/// What a firmware lends the bridge.
+/// What a firmware lends the gateway.
 template <class Network> struct Parts {
     Network& network;          ///< The mesh, as the board sends: `writable(priority)`, `send`, `poll`.
     std::uint64_t mac;
@@ -46,15 +46,15 @@ template <class Network> struct Parts {
     std::function<AirHeard()> air;
     /// Reads what the console has, without waiting: the count, or 0.
     std::function<int(char* buffer, int size)> read;
-    /// Its own commands (`bridge`, `restart`, test aids): the answer's result, or nothing for a command it has not.
+    /// Its own commands (`gateway`, `restart`, test aids): the answer's result, or nothing for a command it has not.
     std::function<std::optional<std::uint64_t>(const std::string& line)> command;
-    /// `status` fields of the firmware's own, after the bridge's.
+    /// `status` fields of the firmware's own, after the gateway's.
     std::function<std::string()> status;
 };
 
-/// The bridge's loop, in place of the device's: mesh, console, queue, every `firmware_loop_ms`.
+/// The gateway's loop, in place of the device's: mesh, console, queue, every `firmware_loop_ms`.
 template <class Network> [[noreturn]] void run(Parts<Network> parts) {
-    bridge::Board<Network> board(parts.network, [](std::string_view line) {
+    gateway::Board<Network> board(parts.network, [](std::string_view line) {
         std::printf("%.*s\n", static_cast<int>(line.size()), line.data());
     });
     std::string line;
@@ -72,7 +72,7 @@ template <class Network> [[noreturn]] void run(Parts<Network> parts) {
             return;
 
         if (verb == "status") {
-            std::printf("TET STATUS mac=%012llx root=0 bridge=1 format=%u computer=%d received=%u free=%u dropped=%llu uptime=%llu "
+            std::printf("TET STATUS mac=%012llx root=0 gateway=1 format=%u computer=%d received=%u free=%u dropped=%llu uptime=%llu "
                         "%s\n",
                         static_cast<unsigned long long>(parts.mac), static_cast<unsigned>(format_version),
                         board.computer(), received,
@@ -85,7 +85,7 @@ template <class Network> [[noreturn]] void run(Parts<Network> parts) {
             if (const auto result = parts.command(line))
                 std::printf("TET OK %s %llx\n", verb.c_str(), static_cast<unsigned long long>(*result));
             else
-                std::printf("TET ERROR %s: this board is the radio of a root on a computer (bridge 0 ends it)\n",
+                std::printf("TET ERROR %s: this board is the radio of a root on a computer (gateway 0 ends it)\n",
                             verb.c_str());
         } catch (const std::exception& error) {
             std::printf("TET ERROR %s: %s\n", verb.c_str(), error.what());
@@ -110,7 +110,7 @@ template <class Network> [[noreturn]] void run(Parts<Network> parts) {
                 if (buffer[i] == '\n') {
                     execute();
                     line.clear();
-                } else if (line.size() < bridge::line_bytes) {
+                } else if (line.size() < gateway::line_bytes) {
                     line += buffer[i];
                 }
             }
@@ -122,4 +122,4 @@ template <class Network> [[noreturn]] void run(Parts<Network> parts) {
     }
 }
 
-} // namespace bricks::tet::bridge_mode
+} // namespace bricks::tet::gateway_mode

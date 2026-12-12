@@ -1,7 +1,7 @@
-// The lines between a board and the full root on a computer (bricks/tet/radio/bridge.hpp; docs/console.md#the-bridge):
+// The lines between a board and the full root on a computer (bricks/tet/radio/gateway.hpp; docs/console.md#the-gateway):
 // base64, a message heard and one to send each way, and the board's room for the computer's messages, which the
 // computer counts down from its answers.
-#include "bricks/tet/radio/bridge.hpp"
+#include "bricks/tet/radio/gateway.hpp"
 
 #include <cstdlib>
 #include <iostream>
@@ -12,7 +12,7 @@
 
 namespace {
 
-namespace bridge = bricks::tet::bridge;
+namespace gateway = bricks::tet::gateway;
 namespace mesh = bricks::disnet::mesh;
 
 /// A message with only its payload.
@@ -60,13 +60,13 @@ void base64() {
         for (std::size_t i = 0; i < size; ++i)
             bytes.push_back(static_cast<std::uint8_t>(0xf0 + i * 7));
 
-        require(bridge::unbase64(bridge::base64(bytes)) == bytes, "base64 round trip");
+        require(gateway::unbase64(gateway::base64(bytes)) == bytes, "base64 round trip");
     }
 
-    require(bridge::base64(std::vector<std::uint8_t>{'M', 'a'}) == "TWE=", "padding");
-    require(!bridge::unbase64("TWE"), "a length not of four");
-    require(!bridge::unbase64("T=WE"), "padding inside");
-    require(!bridge::unbase64("TW!E"), "a letter not of base64");
+    require(gateway::base64(std::vector<std::uint8_t>{'M', 'a'}) == "TWE=", "padding");
+    require(!gateway::unbase64("TWE"), "a length not of four");
+    require(!gateway::unbase64("T=WE"), "padding inside");
+    require(!gateway::unbase64("TW!E"), "a letter not of base64");
 }
 
 void records() {
@@ -80,42 +80,42 @@ void records() {
                                .received_at_ms = 99,
                                .rssi = std::int8_t{-71},
                                .payload = payload};
-    const auto line = bridge::encode_heard(heard);
-    require(line.size() <= bridge::line_bytes, "the longest message fits a line");
-    const auto back = bridge::decode_heard(std::string_view(line).substr(7));
+    const auto line = gateway::encode_heard(heard);
+    require(line.size() <= gateway::line_bytes, "the longest message fits a line");
+    const auto back = gateway::decode_heard(std::string_view(line).substr(7));
     require(back && back->id == heard.id && back->target == heard.target && back->kind == heard.kind &&
                 back->ttl == 9 && back->hops == 2 && back->priority == 5 && back->rssi == std::int8_t{-71} &&
                 back->payload == payload,
             "a message heard comes back whole");
     require(back->received(1234).received_at_ms == 1234, "on the computer's clock");
 
-    const auto sent = bridge::encode_send({.kind = mesh::Kind::Flood, .ttl = 10, .target = station(3), .priority = 4},
+    const auto sent = gateway::encode_send({.kind = mesh::Kind::Flood, .ttl = 10, .target = station(3), .priority = 4},
                                           std::vector<std::uint8_t>{1, 2, 3});
-    const auto send = bridge::decode_send(std::string_view(sent).substr(3));
+    const auto send = gateway::decode_send(std::string_view(sent).substr(3));
     require(send && send->options.kind == mesh::Kind::Flood && send->options.ttl == 10 &&
                 send->options.target == station(3) && send->options.priority == 4 &&
                 send->payload == std::vector<std::uint8_t>{1, 2, 3},
             "a message to send comes back whole");
-    require(!bridge::decode_send(bridge::base64(std::vector<std::uint8_t>{3, 1, 0, 0, 0, 0, 0, 0, 0, 1})),
+    require(!gateway::decode_send(gateway::base64(std::vector<std::uint8_t>{3, 1, 0, 0, 0, 0, 0, 0, 0, 1})),
             "an unknown kind is refused");
 }
 
 void flow() {
     Network network;
     std::vector<std::string> to_computer;
-    bridge::Board<Network> board(network, [&](std::string_view line) { to_computer.emplace_back(line); });
+    gateway::Board<Network> board(network, [&](std::string_view line) { to_computer.emplace_back(line); });
     std::vector<std::string> to_board;
-    bridge::Computer computer([&](std::string_view line) {
+    gateway::Computer computer([&](std::string_view line) {
         to_board.emplace_back(line);
         return true;
     });
     std::vector<std::uint8_t> delivered;
-    computer.deliver = [&](const bridge::Heard& heard, std::uint64_t) { delivered.push_back(heard.payload[0]); };
+    computer.deliver = [&](const gateway::Heard& heard, std::uint64_t) { delivered.push_back(heard.payload[0]); };
     std::uint64_t now = 1000;
     const auto carry = [&] {
         for (const auto& line : std::exchange(to_board, {}))
             require(board.command(line, now, {.mac = 0x020000000009, .type = "semaphore", .air = {.frames = 3, .bytes = 4}}),
-                    "every line of the computer is the bridge's");
+                    "every line of the computer is the gateway's");
 
         board.poll(now);
 
@@ -140,7 +140,7 @@ void flow() {
     for (std::uint8_t i = 0; computer.writable(0); ++i, ++sent)
         computer.send({.priority = static_cast<std::uint8_t>(i % 3)}, std::vector<std::uint8_t>{i});
 
-    require(sent == bridge::queue_frames, "the computer sends what the board has room for");
+    require(sent == gateway::queue_frames, "the computer sends what the board has room for");
     carry();
     require(board.free() == 0 && !computer.writable(0), "the board is full, and the computer knows");
 
@@ -157,7 +157,7 @@ void flow() {
     require(delivered == std::vector<std::uint8_t>{7}, "what the board hears reaches the root");
 
     // The board stops answering: the radio is lost after `silent_ms`.
-    for (std::uint64_t end = now + bridge::silent_ms + bridge::heartbeat_ms + 40; now < end; now += 20)
+    for (std::uint64_t end = now + gateway::silent_ms + gateway::heartbeat_ms + 40; now < end; now += 20)
         computer.poll(now);
 
     require(!computer.up() && !computer.writable(0), "a board that does not answer is lost");
@@ -171,6 +171,6 @@ int main() {
     base64();
     records();
     flow();
-    std::cout << "bridge: base64, records and flow\n";
+    std::cout << "gateway: base64, records and flow\n";
     return 0;
 }

@@ -4,7 +4,7 @@
 // messages through it, loses it when the terminal closes and finds it again when a new one is at the same path.
 #include "bricks/admin/computer_root.hpp"
 #include "bricks/admin/root.hpp"
-#include "bricks/tet/radio/bridge.hpp"
+#include "bricks/tet/radio/gateway.hpp"
 #include <algorithm>
 #include <cassert>
 #include <chrono>
@@ -55,14 +55,14 @@ int terminal(const std::filesystem::path& link) {
 
 struct Board {
     Network network;
-    bricks::tet::bridge::Board<Network> bridge;
+    bricks::tet::gateway::Board<Network> gateway;
     int fd;
     std::string pending;
-    bool ordinary = false;            ///< Not a bridge, until `bridge 1`.
+    bool ordinary = false;            ///< Not a gateway, until `gateway 1`.
     std::vector<std::string> asked;   ///< What it was told while ordinary.
 
     explicit Board(int terminal)
-        : bridge(network, [this](std::string_view line) {
+        : gateway(network, [this](std::string_view line) {
               std::string out(line);
               out += '\n';
               (void)!::write(fd, out.data(), out.size());
@@ -83,19 +83,19 @@ struct Board {
                 asked.push_back(line);
                 std::string out = line == "status"
                                       ? "TET STATUS mac=0a0b0c0d0e0f root=0 capability=partial seq=0 session=00000000\nTET OK status 0\n"
-                                  : line == "bridge 1" ? "TET OK bridge 0\n"
+                                  : line == "gateway 1" ? "TET OK gateway 0\n"
                                                        : "TET ERROR " + line.substr(0, line.find(' ')) + ": unknown command\n";
                 (void)!::write(fd, out.data(), out.size());
-                // It restarts as a bridge.
-                ordinary = line != "bridge 1";
+                // It restarts as a gateway.
+                ordinary = line != "gateway 1";
                 continue;
             }
 
-            if (!bridge.command(line, now, {.mac = 0x0a0b0c0d0e0f, .type = "semaphore", .air = {}}))
-                std::fprintf(stderr, "not the bridge's: %s\n", line.c_str());
+            if (!gateway.command(line, now, {.mac = 0x0a0b0c0d0e0f, .type = "semaphore", .air = {}}))
+                std::fprintf(stderr, "not the gateway's: %s\n", line.c_str());
         }
 
-        bridge.poll(now);
+        gateway.poll(now);
     }
 };
 
@@ -138,16 +138,16 @@ int main(int argc, char** argv) {
 
     // An ordinary board is asked its status only: the root is not made until the organizer agrees.
     assert(until(*board, [&] { return status(console).find("mac=0a0b0c0d0e0f root=0 ") != std::string::npos; }, 10));
-    assert(!until(*board, [&] { return std::ranges::count(board->asked, "bridge 1") > 0; }, 3));
+    assert(!until(*board, [&] { return std::ranges::count(board->asked, "gateway 1") > 0; }, 3));
     const auto asking = proxy.execute("op=status");
     assert(asking.status == 200 && asking.body.find("\"root\":false") != std::string::npos);
     assert(asking.body.find("\"computer\":true") != std::string::npos);
     assert(proxy.execute("op=catalog").status != 200);
     const auto made = proxy.execute("op=make-root&mac=0a0b0c0d0e0f&session=00000000&running=0");
     assert(made.status == 200 && made.body.find("\"root\":true") != std::string::npos);
-    assert(until(*board, [&] { return std::ranges::count(board->asked, "bridge 1") == 1; }, 5));
+    assert(until(*board, [&] { return std::ranges::count(board->asked, "gateway 1") == 1; }, 5));
 
-    // The board, a bridge now, is the root's radio.
+    // The board, a gateway now, is the root's radio.
     assert(until(*board, [&] { return status(console).find("link=up") != std::string::npos; }, 10));
     assert(status(console).find("mac=0a0b0c0d0e0f root=1 ") != std::string::npos);
     assert(std::filesystem::exists(work / "full-root" / "journal"));

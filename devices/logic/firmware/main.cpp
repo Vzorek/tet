@@ -14,7 +14,7 @@
 #include "bricks/tet/node.hpp"
 #include "bricks/tet/root_role.hpp"
 #include "bricks/tet/words.hpp"
-#include "../../common/bridge_mode.hpp"
+#include "../../common/gateway_mode.hpp"
 #include "../../common/corrections_console.hpp"
 #include "../../common/radio_power.hpp"
 #include "../../common/recovery.hpp"
@@ -286,24 +286,24 @@ void store_root_setting(bricks::tet::RootSetting setting) {
     nvs_close(nvs);
 }
 
-/// Whether the board is the radio of a full root on a computer (`bridge 1`): it then runs no Node
-/// (devices/common/bridge_mode.hpp).
-bool load_bridge() {
+/// Whether the board is the radio of a full root on a computer (`gateway 1`): it then runs no Node
+/// (devices/common/gateway_mode.hpp).
+bool load_gateway() {
     nvs_handle_t nvs;
     std::uint8_t value = 0;
 
     if (nvs_open("tet", NVS_READONLY, &nvs) == ESP_OK) {
-        nvs_get_u8(nvs, "bridge", &value);
+        nvs_get_u8(nvs, "gateway", &value);
         nvs_close(nvs);
     }
 
     return value != 0;
 }
 
-void store_bridge(bool bridge) {
+void store_gateway(bool gateway) {
     nvs_handle_t nvs;
     ESP_ERROR_CHECK(nvs_open("tet", NVS_READWRITE, &nvs));
-    ESP_ERROR_CHECK(nvs_set_u8(nvs, "bridge", bridge));
+    ESP_ERROR_CHECK(nvs_set_u8(nvs, "gateway", gateway));
     ESP_ERROR_CHECK(nvs_commit(nvs));
     nvs_close(nvs);
 }
@@ -556,10 +556,10 @@ class Console {
                 throw std::runtime_error("unknown event, or a mask that is no chord");
 
             result = m_node->_events - before;
-        } else if (name == "bridge") {
-            // A bridge from the next boot, which is now.
-            store_bridge(read_hex(in) != 0);
-            printf("TET OK bridge 0\n");
+        } else if (name == "gateway") {
+            // A gateway from the next boot, which is now.
+            store_gateway(read_hex(in) != 0);
+            printf("TET OK gateway 0\n");
             restart();
         } else if (name == "root") {
             // `root 1` from the next restart, `root 1 now` at once, `root 0` from the next restart.
@@ -640,9 +640,9 @@ class Console {
     }
 };
 
-/// The board as the radio of a full root on a computer, in place of its Node (devices/common/bridge_mode.hpp).
-template <class Link> [[noreturn]] void run_bridge(Mesh& mesh, const Link& link) {
-    using Network = bricks::tet::bridge_mode::Gated<Mesh>;
+/// The board as the radio of a full root on a computer, in place of its Node (devices/common/gateway_mode.hpp).
+template <class Link> [[noreturn]] void run_gateway(Mesh& mesh, const Link& link) {
+    using Network = bricks::tet::gateway_mode::Gated<Mesh>;
     Network network{mesh, reach.isolated};
     const auto hex = [](bricks::tet::Words& in) {
         std::string text;
@@ -650,10 +650,10 @@ template <class Link> [[noreturn]] void run_bridge(Mesh& mesh, const Link& link)
         return std::strtoull(text.c_str(), nullptr, 16);
     };
 
-    printf("TET READY %012llx root=0 bridge=1 reset=%d radio=%d\n", device_mac(), static_cast<int>(esp_reset_reason()),
+    printf("TET READY %012llx root=0 gateway=1 reset=%d radio=%d\n", device_mac(), static_cast<int>(esp_reset_reason()),
            radio_dbm());
     fflush(stdout);
-    bricks::tet::bridge_mode::run<Network>({
+    bricks::tet::gateway_mode::run<Network>({
         .network = network,
         .mac = device_mac(),
         .type = device_type,
@@ -669,9 +669,9 @@ template <class Link> [[noreturn]] void run_bridge(Mesh& mesh, const Link& link)
             std::string name;
             in >> name;
 
-            if (name == "bridge") {
-                store_bridge(hex(in) != 0);
-                printf("TET OK bridge 0\n");
+            if (name == "gateway") {
+                store_gateway(hex(in) != 0);
+                printf("TET OK gateway 0\n");
                 restart();
             }
 
@@ -723,8 +723,8 @@ template <class Link> [[noreturn]] void run_bridge(Mesh& mesh, const Link& link)
     // Each pass reads every frame heard since the last.
     Mesh mesh(bricks::tet::firmware_mesh(transport.my_address(), static_cast<std::uint16_t>(esp_random())), links);
 
-    if (load_bridge())
-        run_bridge(mesh, link);
+    if (load_gateway())
+        run_gateway(mesh, link);
 
     const auto setting = load_root_setting();
 
