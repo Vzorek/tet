@@ -14,7 +14,7 @@
       ><button id="show-projects">Projects</button
       ><button id="play" title="Plays the game with simulated players">▶ Run</button
       ><button id="build">Build game</button
-      ><button id="export-package" disabled>Export package</button>
+      ><button id="export-package" title="Downloads the game file and its setups, for the admin page" disabled>Export package</button>
     </header>
     <main>
       <aside>
@@ -27,7 +27,8 @@
               type="file"
               accept=".json,application/json"
               hidden /></label
-          ><button id="example">Open the example</button>
+          >
+          <div id="examples" role="group" aria-label="Examples"></div>
           <p id="storage-status" role="status"></p>
         </div>
       </aside>

@@ -17,6 +17,7 @@
     "test:simulator": "node scripts/test-simulator.mjs",
     "test:explorer": "node test/explorer.mjs",
     "build:deployment": "node scripts/build-deployment.mjs",
+    "test:examples": "node test/examples-browser.mjs",
     "test:projects": "node test/project-library.mjs && node test/projects-browser.mjs",
     "test:scenario": "node test/scenario-browser.mjs",
     "test:deployment-browser": "node test/deployment-browser.mjs",

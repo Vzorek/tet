@@ -15,7 +15,7 @@ import { createWorkbench } from "./workbench";
 import { Simulator } from "../../.bricks/schwi/web/src/core";
 import { mountVisualizer } from "../../.bricks/schwi/web/src/visualizer";
 import { WorkerClient } from "./rpc";
-import { ghostbusterProject } from "./ghostbuster";
+import { examples } from "./examples";
 import { validateProject, type Project } from "./project";
 import { scenarioMistakes } from "./scenario";
 import { IsolatedWorker } from "../simulator/isolated.js";
@@ -36,10 +36,12 @@ const download = (name: string, data: BlobPart, type = "application/json") => {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
-let project: Project = ghostbusterProject(),
+let project: Project = examples[0].project(),
   compiler: WorkerClient | undefined,
   simWorker: WorkerClient | undefined,
   packageBytes: Uint8Array | undefined,
+  /** The setups of the built game, each as `tet build` writes it to `.tet/setups/` (docs/setups.md). */
+  builtSetups: { number: number }[] = [],
   fieldNames = "",
   builtSources = "",
   builtName = "studio-game",
@@ -113,7 +115,8 @@ function controls() {
   deployment?.update();
   for (const id of ["build", "play"]) button(id).disabled = busy || switching;
   button("show-projects").disabled = !!disk || busy || switching;
-  button("example").disabled = !!disk || busy || switching;
+  for (const item of el("examples").querySelectorAll("button"))
+    item.disabled = !!disk || busy || switching;
   el<HTMLInputElement>("import-project").disabled = !!disk || busy || switching;
   button("run").disabled = busy || !packageBytes || sources() !== builtSources;
   button("export-package").disabled =
@@ -361,6 +364,9 @@ async function build() {
     if (r.packageBytes) {
       packageBytes = new Uint8Array(r.packageBytes);
       builtName = r.metadata?.name ?? "studio-game";
+      builtSetups = (r.setups ?? []).map(
+        ({ file: _, ...setup }: { file?: string; number: number }) => setup,
+      );
       builtSources = source;
       fieldNames = r.names ?? "";
       scenarioEditor?.setClasses(
@@ -508,11 +514,17 @@ button("export-package").onclick = async () => {
     project = await workbench.flush();
     if (!packageBytes || sources() !== builtSources)
       throw new Error("Build the current source before exporting a package.");
+    // The game and its setups, as `tet build` writes them: what the admin page installs and loads.
     download(
-      builtName + ".tet-game",
+      builtName + ".tet",
       packageBytes.slice().buffer,
       "application/octet-stream",
     );
+    for (const setup of builtSetups)
+      download(
+        `${builtName}-setup-${setup.number}.json`,
+        JSON.stringify(setup, null, 2) + "\n",
+      );
   } catch (e) {
     status(String(e), true);
   }
@@ -549,26 +561,36 @@ el<HTMLInputElement>("import-project").onchange = async (e) => {
     el<HTMLInputElement>("import-project").value = "";
   }
 };
-// The example as it was, beside whatever else is open: as made before, or made anew.
-button("example").onclick = async () => {
+// An example as it was, beside whatever else is open: as made before, or made anew.
+async function openExample(made: () => Project) {
   try {
-    const example = ghostbusterProject();
+    const example = made();
     if (storageBlocked) {
       await activateProject(await library.recover(example));
       return;
     }
-    const made = (await library.list()).find(
+    const found = (await library.list()).find(
       (p) => p.name === example.name && !p.archived,
     );
-    if (made && made.id === projectId) return;
+    if (found && found.id === projectId) return;
     await flushAndSave();
     await activateProject(
-      made ? await library.read(made.id) : await library.create(example),
+      found ? await library.read(found.id) : await library.create(example),
     );
   } catch (e) {
     status(String(e), true);
   }
-};
+}
+for (const example of examples) {
+  const item = document.createElement("button");
+  item.dataset.example = example.id;
+  item.textContent = example.icon;
+  item.title = example.title;
+  item.setAttribute("aria-label", example.name);
+  item.onclick = () => void openExample(example.project);
+  el("examples").append(item);
+}
+controls();
 async function flushAndSave() {
   clearTimeout(saveTimer);
   await scenarioEditor?.flush();

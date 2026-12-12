@@ -82,7 +82,7 @@ try {
   const first = await download("export-package");
   await (
     await import("node:fs/promises")
-  ).writeFile("/tmp/studio-starter.tet-game", first);
+  ).writeFile("/tmp/studio-starter.tet", first);
   // A package is 'G' then its u16 little-endian length-prefixed name; it carries no format version byte.
   assert.equal(first[0], 71);
   assert.equal(first.readUInt16LE(1), "discovery-trail".length);

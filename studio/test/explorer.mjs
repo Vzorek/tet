@@ -99,7 +99,7 @@ try {
   await item("helpers").waitFor();
   assert.ok((await snapshot()).directories.includes("helpers"));
   // Project replacement must clear old open buffers and folders, not resurrect them on autosave.
-  await page.locator("#example").click();
+  await page.locator("[data-example=ghostbuster]").click();
   await item("helpers").waitFor({ state: "hidden" });
   await saved();
   project = await snapshot();

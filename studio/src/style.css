@@ -230,6 +230,17 @@ aside {
   font-size: 12px;
   padding: 5px 8px;
 }
+#examples {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.project-actions #examples button {
+  width: auto;
+  margin: 0;
+  font-size: 18px;
+  padding: 2px 8px;
+}
 #editor {
   position: relative;
   overflow: hidden;

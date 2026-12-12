@@ -21,8 +21,10 @@ Use Projects to create, duplicate or archive games. Expand Scenario editor to
 edit devices, setup values and timed actions on the authoring map. Build problems
 open their source locations. Expand Deploy & monitor devices to connect a host
 root or USB serial root and install the current built package.
-Edit `game.ts`, rebuild, and rerun to change behavior. Export package produces
-bytes installable through the organizer's existing package workflow.
+Edit `game.ts`, rebuild, and rerun to change behavior. Export package downloads
+the built game, `<name>.tet`, and its setups, as `tet build` writes them, for the
+[admin page](../docs/admin.md#prepare). The buttons under the files open the
+[examples](../docs/tutorial.md#examples): GhostBuster, Snake and Discovery trail.
 
 For shared hosting, copy `studio/dist/` to `studio/` within the admin web directory
 and visit `/studio/`. The admin service serves exactly the files listed in the
@@ -40,6 +42,7 @@ npm --prefix studio run test:browser
 npm --prefix studio run test:simulator # Starts its own; on the built Studio.
 npm --prefix studio run test:explorer
 npm --prefix studio run test:projects
+npm --prefix studio run test:examples
 npm --prefix studio run test:scenario
 npm --prefix studio run test:deployment-browser
 npm --prefix studio run test:runtime-problems

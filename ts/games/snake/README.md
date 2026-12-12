@@ -114,17 +114,23 @@ Each item is what a designer would need, found while building this game.
    `params`", but `tet build` refuses runtime ones (`GAME1024`). So a setup can't pick the start length. The docs or the
    build should say which.
 
-## Playing it on a Logic board
+## On a Logic board
 
-1. **Flash the board.** The folder of its version, here v2.0 (v2.1: `devices/logic-v2.1`), at the full radio power of
-   a plain build: `idf.py -C devices/logic-v2.0 -B <build dir> build`, then
-   `idf.py -C devices/logic-v2.0 -B <build dir> -p <port> flash`. Or from the [flasher](../../../docs/flasher.md).
-2. **Make it the root.** On its serial console (the USB port of the USB-UART bridge, 115200 baud), send `root 1`, then
-   `restart`. It answers `TET READY <mac> root=1`.
-3. **Install the game and its setup.** Run `tet build ts/games/snake`, then `tet deploy ts/games/snake --port <port>`.
-   On the [admin page](../../../docs/admin.md), load the setup `.tet/setups/1.json` and make it ready.
-4. **Start.** Press ▶ on the admin page, or send `start` on the console. The 10×10 shows the play sign. Press either
-   middle button to play.
+From [Studio](../../../docs/tutorial.md#examples), with the board on USB:
+
+1. **Put Tet on the board.** On the [flasher](../../../docs/flasher.md), choose Logic v2.0 or v2.1 and flash it. In the
+   flasher's log, which is a serial console, send `root 1`, then `restart`; it answers `TET READY <mac> root=1`.
+2. **Open Snake**: 🐍 under Studio's files.
+3. **Press Build game, then Export package.** It downloads `snake.tet` and its setup, `snake-setup-1.json`.
+4. **Install it.** On the [admin page](../../../docs/admin.md#prepare) in the browser, press the plug and choose the board.
+   Under **Prepare**, the file icon, then `snake.tet`, then the arrow beside its name.
+5. **Make it ready**: press Snake. Its setup has no values, so it needs no setup file; **Load a setup file**, under
+   **More**, takes `snake-setup-1.json` all the same.
+6. **Start**: ▶ on the admin page. The 10×10 shows the play sign. Press either middle button to play.
+
+Without Studio, `tet build ts/games/snake` writes the same two files, `.tet/game.tet` and `.tet/setups/1.json`, and
+`tet deploy ts/games/snake --port <port>` installs the game. With ESP-IDF, the board's folder (`devices/logic-v2.0` or
+`devices/logic-v2.1`) builds and flashes with `idf.py` ([devices](../../../docs/devices.md#building)).
 
 ## Tests
 
@@ -139,4 +145,7 @@ Each item is what a designer would need, found while building this game.
   growing, entering the tail's cell, a crash into itself and into a wall, food only on free cells, a full board); plays
   the scenario and checks `body`, `food` and `score` at nine moments; and draws the LEDs from given states with the
   built Logic adapter (play sign, snake, head, food, score strip, the snake once over, blue while paused).
+- Studio's `npm --prefix studio test` (`studio/test/examples.test.mjs`) builds the Snake example as Studio does and as
+  `tet build ts/games/snake` does, and checks that the package and the setup are the same. `npm --prefix studio run
+  test:examples` opens it from its button in Studio, builds it, and checks the two exported files against them.
 - Played on a Logic v2.0 board; the firmware of both versions builds.

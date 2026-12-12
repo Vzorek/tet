@@ -183,7 +183,11 @@ NOTE: keep the full root, the default. With `root: "partial"` the simulator show
 
 1. If the devices do not have Tet yet, [put it on them](devices.md#building).
 2. Give each class a file for your type of device, next to `generic`: [screens](screens.md).
-3. Press **Export package**, and [run the game](admin.md) from the admin page.
+3. Press **Build game**, then **Export package**. It downloads the game, `<name>.tet`, and each of its [setups](setups.md), `<name>-setup-<number>.json`: the files `tet build` writes. [Run the game](admin.md) from the admin page.
+
+## Examples
+
+The buttons under the files open the games that Studio carries, each as a project beside yours: 👻 GhostBuster (`ts/games/ghostbuster`, with ten simulated players), 🐍 [Snake](../ts/games/snake/README.md) (`ts/games/snake`, for one [Logic board](devices.md#logic-v20-and-logic-v21)) and 🧭 Discovery trail, the game of a new project. Pointing at one says what it is. They are the files of those folders as Studio was built with them (`studio/src/examples.ts`). An example that was opened before opens as it was left.
 
 ## See
 
