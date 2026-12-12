@@ -8,7 +8,7 @@ Each type has a folder of its name in `devices/`.
 
 ### `semaphore`
 
-An ESP32-C3 board with lamps, which flash when the organizer looks for it.
+An ESP32-C3 board with lamps, which flash when the organizer looks for it, and two buttons: SW1 at GPIO 1 and SW2 at GPIO 0, to ground when pressed (the pins of the board's own firmware, SemiSemafor). Both held make it the [root](#one-of-them-is-the-root); the game does not hear them yet.
 
 - **Root**: partial.
 - **Events**: `tap` and `light`, which come from the [console](console.md).
@@ -21,7 +21,7 @@ An ESP32-C3 board with lamps, which flash when the organizer looks for it.
 An ESP32-S3 board with 16 MB of flash and 8 MB of PSRAM (N16R8).
 
 - **Root**: partial or full.
-- Otherwise like `semaphore`. The console is at the board's UART connector.
+- Otherwise like `semaphore`, but without its two buttons. The console is at the board's UART connector.
 
 ### `rg_box`
 
@@ -98,19 +98,19 @@ Every device recovers the same way (`devices/common/recovery.hpp`):
 A game needs a *root*: the device at the organizer's computer. Any device can be one, but only an `s3-root` can run a game with a [full root](state.md#settings). There are three ways to make one:
 
 - **Connect it to the [admin page](admin.md).** The page asks, and makes it the root at once, without a restart.
-- **Hold its buttons** for 3 seconds, beginning within 10 seconds of switching it on. Later presses are the game's only. A `semaphore` has no button for it: it becomes the root only by the admin page or its console.
+- **Hold its buttons** for 3 seconds, beginning within 10 seconds of switching it on. Later presses are the game's only.
 - **On its [console](console.md)**: `root 1 now`; or `root 1`, which counts from the next restart.
 
 | Type | Buttons that make it the root | How it shows that it is the root |
 | --- | --- | --- |
-| `semaphore` | none | all lamps glow dim blue |
+| `semaphore` | both buttons, SW1 and SW2, also held while switching on | all lamps glow dim blue |
 | `s3-root` | BOOT, at GPIO 0, pressed after switching on: held while switching on, it starts the chip's loader instead | its LED glows dim blue |
 | `logic2` | both middle buttons, `left_enter` and `right_enter`, also held while switching on | the top strip is blue in place of the game's |
 | `rg_box` | a finger anywhere on the screen | the bar on top is orange and its name begins with ROOT |
 
 The indication stays as long as the device is the root, and no game can hide it; only a hard error and the organizer's blink go over it. As a device becomes the root, it flashes: blue on the lamps, LED and strips, ROOT in the bar of an `rg_box`. Held on a device that is the root already, the buttons only flash.
 
-The `s3-root` reads its button in the firmware (`root_button` in its `main.cpp`).
+`semaphore` and `s3-root` read their buttons in the firmware (`root_buttons` and `root_button` in their `main.cpp`).
 
 ### Falling back
 

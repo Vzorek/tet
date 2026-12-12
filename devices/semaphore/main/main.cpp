@@ -19,6 +19,7 @@
 #include "../../common/radio_power.hpp"
 #include "../../common/recovery.hpp"
 
+#include "driver/gpio.h"
 #include "driver/usb_serial_jtag.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
@@ -401,6 +402,26 @@ void make_root() {
     store_root_setting(bricks::tet::RootSetting::Root);
 }
 
+/// The board's two buttons, SW1 and SW2, to ground when pressed (the board's own firmware, SemiSemafor's pinout.hpp). Not
+/// the game's yet: only both held make the device the root. Neither is a strapping pin of the ESP32-C3 (2, 8 and 9), so
+/// holding them at reset changes nothing of its boot.
+constexpr std::array<gpio_num_t, 2> root_buttons{GPIO_NUM_1, GPIO_NUM_0};
+
+void init_root_buttons() {
+    gpio_config_t input{};
+
+    for (const auto pin : root_buttons)
+        input.pin_bit_mask |= 1ULL << pin;
+
+    input.mode = GPIO_MODE_INPUT;
+    input.pull_up_en = GPIO_PULLUP_ENABLE;
+    ESP_ERROR_CHECK(gpio_config(&input));
+}
+
+bool root_buttons_held() {
+    return std::all_of(root_buttons.begin(), root_buttons.end(), [](gpio_num_t pin) { return gpio_get_level(pin) == 0; });
+}
+
 void restart() {
     printf("TET RESTARTING\n");
     fflush(stdout);
@@ -732,6 +753,7 @@ class Console {
     // Each pass reads every frame heard since the last.
     Mesh mesh(bricks::tet::firmware_mesh(transport.my_address(), static_cast<std::uint16_t>(esp_random())), links);
 
+    init_root_buttons();
     const auto setting = load_root_setting();
 
     if (setting == bricks::tet::RootSetting::Made)
@@ -811,7 +833,7 @@ class Console {
                 watch.poll(node);
 
                 const auto since = role.listening_since();
-                const auto change = role.poll(now_ms(), now_ms(), since && node.heard_root(*since), false,
+                const auto change = role.poll(now_ms(), now_ms(), since && node.heard_root(*since), root_buttons_held(),
                                               console.becoming_root());
 
                 if (role.confirmed())
