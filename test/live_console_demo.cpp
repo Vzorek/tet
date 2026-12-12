@@ -10,7 +10,7 @@
 //
 // prints the terminal's path (and links `link` to it) and runs until interrupted; when the admin disconnects it offers a
 // new terminal, as the admin makes its terminal exclusive. Not a test: nothing is checked.
-#include "bricks/tet/bayou/root_services.hpp"
+#include "bricks/tet/node.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/root_console.hpp"
 #include "support/runtime_packages.hpp"
@@ -41,7 +41,6 @@ enum : std::size_t { Root, ChargerA, ChargerB, Pat, Quin, Count };
 
 /// Whether it is raid-boss: its altars stand where the chargers do, its shrines where the packs.
 bool raid = false;
-std::filesystem::path archive;
 
 constexpr std::uint64_t mac(std::size_t index) {
     return 0x02'00'00'00'00'00ULL + index;
@@ -71,17 +70,10 @@ struct Resident {
     Resident(std::size_t i, const char* kind)
         : index(i), random(i), transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
         router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
-        tet::test::Node::RootServices services;
-
-        if (index == Root)
-            services =
-                bayou::file_root_services(archive, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
-                                                         .total_arena_bytes = 2 * bayou::SessionGame::arena_bytes});
-
         node = std::make_unique<tet::test::Node>(
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
             mac(index), "generic", kind, Router::max_payload_size, index == Root, [this] { return random(); },
-            tet::RootType::Full, std::move(services));
+            tet::RootType::Full);
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             router->send(packet(bytes), ttl);
         };
@@ -258,10 +250,6 @@ int open_terminal(const std::string& link) {
 
 int main(int argc, char** argv) {
     require(argc >= 2 && argc <= 4, "usage: live_console_demo <bayou-js-dir> [link] [raid-boss]");
-    char pattern[] = "/tmp/tet-live-demo-XXXXXX";
-    const char* directory = mkdtemp(pattern);
-    require(directory != nullptr, "a temporary archive directory");
-    archive = std::filesystem::path(directory) / "root";
 
     const std::string link = argc > 2 ? argv[2] : "";
     raid = argc == 4 && std::string(argv[3]) == "raid-boss";

@@ -76,10 +76,10 @@ test("flag-race: won is proven once by open; open is written once and decreases;
   // and their results have no reader but tick merging.
   assert.deepEqual(built.diagnostics.filter(item => item.code === 1001 || (item.code === 1003 &&
     item.category === ts.DiagnosticCategory.Warning)), []);
-  const roles = [...built.byName.values()].map(item => [`${item.deviceClass}.${item.operation}`, item.role, item.replayed]);
+  const roles = [...built.byName.values()].map(item => [`${item.deviceClass}.${item.operation}`, item.role]);
   assert.deepEqual(roles, [
-    ["player.claim", "event", false], ["player.pick", "event", false], ["player.score", "event", false],
-    ["player.on won", "reaction", false], ["game.claim", "request", false],
+    ["player.claim", "event"], ["player.pick", "event"], ["player.score", "event"],
+    ["player.on won", "reaction"], ["game.claim", "request"],
   ]);
   for (const item of built.byName.values()) {
     assert.equal(item.invariantPreservation.status, "proven", item.operation);
@@ -251,23 +251,6 @@ export default definePackage({ classes: [p] });
   assert.equal(reaction.invariantPreservation.status, "unknown");
   assert.equal(reaction.predicateAlwaysTrue.status, "unknown");
   assert.equal(root!.timelineEvents[0].once.status, "proven");
-});
-
-test("a device event of a game with a full root is unstable when a reaction may change what its guard reads", async () => {
-  const source = (reaction: string) => `const game = defineGame({ state: { local: { open: number({ min: 0, max: 1 }, 1) } } });
-export const done = game.timelineEvent("done", {});
-game.on("end", sequence(game.state.local.open.set(0), done.send({}))).precondition(game.state.local.open.atLeast(1));
-const p = deviceClass({ name: "p", state: { local: { hp: number({ min: 0, max: 9 }, 9), x: number({ min: 0, max: 9 }, 0) } } });
-p.on("hit", p.state.local.x.set(1)).precondition(p.state.local.hp.atLeast(1), p.state.local.x.set(1));
-${reaction}
-export default definePackage({ root: "full", corrections: "liveCorrections", classes: [p] });
-`;
-  const quiet = await build(source("p.on(done, p.state.local.x.set(2));"));
-  assert.equal(quiet.byName.get("p.hit")!.preconditionStability.status, "proven");
-  const lethal = await build(source("p.on(done, p.state.local.hp.set(0));"));
-  assert.equal(lethal.byName.get("p.hit")!.preconditionStability.status, "disproven");
-  // The root class's own events have one writer in a game with a full root too.
-  assert.equal(lethal.byName.get("game.end")!.replayed, false);
 });
 
 async function modelOf(source: string): Promise<GameModel[]> {

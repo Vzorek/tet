@@ -82,6 +82,9 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     /// The entries the table of shared values reserves at once (`shared::Order`), from the devices and hours the
     /// session expects; set before `open`. It grows past them.
     std::size_t expected_entries = 0;
+    /// Under `corrections: "liveCorrections"`: an event whose merge takes its place has its device run the merge too,
+    /// as a correction (`take_back`); set before `open`.
+    bool live = false;
 
     /// Each timeline event once it is durable, to push into the session's timeline; never for one replayed.
     std::function<void(const TimelineEvent&)> on_timeline_event;
@@ -126,6 +129,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         m_index.clear();
         m_unindexed.reset();
         m_corrections.open(session);
+        m_kept.clear();
         m_order.reset();
         m_staged = {};
         m_session_time = 0;
@@ -385,7 +389,49 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         return number;
     }
 
-    /// Under a full root, the session's pause corrections: their status, and the source that sends the pending ones.
+    /**
+     * Under `corrections: "liveCorrections"`, a correction of each event whose merge took its place since the last
+     * call, which has its device run the merge on its own state: journaled as an `X` record, then sent until the
+     * device's own `X` arrives (docs/full-root.md). Once sent, it stands. A merge of an event whose recorded values the
+     * root does not keep, as the event's record did not replay, sends nothing.
+     */
+    void take_back() {
+        if (!live || !m_order || m_full)
+            return;
+
+        for (const auto& merged : m_order->taken()) {
+            const auto kept = std::ranges::find_if(m_kept, [&](const Kept& item) {
+                return item.event == merged.event && item.device == merged.device && item.when == merged.when;
+            });
+
+            if (kept == m_kept.end())
+                continue;
+
+            // Sent before the root restarted.
+            if (m_corrections.merged(merged.device, merged.when, merged.event)) {
+                m_kept.erase(kept);
+                continue;
+            }
+
+            Correction correction{.device = merged.device,
+                                  .number = m_corrections.next(),
+                                  .pause = Correction::live,
+                                  .event = merged.event,
+                                  .when = merged.when,
+                                  .values = kept->values};
+            const auto bytes = correction.encode(m_buffer);
+
+            if (!bytes || !m_journal.append(*bytes)) {
+                m_full = true;
+                return;
+            }
+
+            m_corrections.add(std::move(correction));
+            m_kept.erase(kept);
+        }
+    }
+
+    /// Under a full root, the session's corrections: their status, and the source that sends the pending ones.
     Corrections& corrections() {
         return m_corrections;
     }
@@ -748,7 +794,17 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     static constexpr std::uint32_t ahead_ms = 60'000; ///< How long a write of a later clock waits.
     std::optional<std::uint32_t> m_ahead;   ///< When one was last heard first.
     std::uint32_t m_session_time = 0;            ///< The latest the session clock is known to have been.
-    Corrections m_corrections;            ///< Under a full root, the organizer's pause corrections.
+    Corrections m_corrections;            ///< Under a full root, the organizer's corrections, and merges run live.
+
+    /// What an event with a merge recorded, under "liveCorrections", until its merge is sent (`take_back`).
+    struct Kept {
+        DeviceId device = 0;
+        std::uint32_t when = 0;
+        std::uint8_t event = 0;
+        std::vector<std::uint8_t> values;
+    };
+
+    std::vector<Kept> m_kept;
     RootRecord m_record{};                ///< The record being applied; its lists keep their capacity between requests.
     RequestFrame m_frame{};               ///< The frame being applied; its lists keep their capacity between frames.
     std::vector<LvarRead> m_replay_reads; ///< Reads a replayed rule makes.
@@ -1140,6 +1196,10 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
             if (merge) {
                 event.merges = true;
                 event.application = *application;
+
+                // Under "liveCorrections" the device may run the merge later, on what the event recorded.
+                if (live && made.values.size() <= Correction::max_values)
+                    m_kept.push_back({record.device, made.made, made.code, {made.values.begin(), made.values.end()}});
             }
         }
 

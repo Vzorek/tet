@@ -14,9 +14,9 @@ constexpr bool supports_root(RootType capability, RootType requirement) {
 }
 
 /**
- * Whether the full root may reconcile local and neighborhood state, per game (the package's pause byte, bits 1–2).
- * Never: an event's local part is final and the root judges only its global writes. Always: the root replays whole
- * events in commit order. See docs/full-root.md.
+ * Who may change a device's own state while the game runs, per game (the package's pause byte, bits 1–2). Never
+ * (`"pausedCorrectionsOnly"`): only the device; the organizer corrects it while paused. Always (`"liveCorrections"`): a
+ * merge and the organizer may too, at any time. See docs/full-root.md.
  */
 enum class Reconciliation : std::uint8_t { Never = 0, Always = 2 };
 

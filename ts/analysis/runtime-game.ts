@@ -2,132 +2,6 @@ import { layoutOf, targetWidth, type Layout } from "./layout.js";
 import { callbackEffects, statePartNames, sharedKinds, containerActions, operationPredicates, ruleArms, tableLine, type GameModel, type Action, type CallbackEffect, type Capture, type Operand, type Operation, type Predicate, type Field, type RootRequest, type RuleArm, type Target } from "./game-model.js";
 
 /**
- * Executable game code, not an action table. Numeric IDs match the wire ABI. In a full package with a root class, a
- * device class's reactions are events of its history after its own: their first recorded word is the timeline event number,
- * the timeline event's data follow, and their guard sits inside the action, so a timeline event is applied once whatever the
- * guard (docs/full-root.md). A game with a full root sends no requests.
- */
-export function runtimeGameSource(game: GameModel): string {
-  const reactions = game.reactions ?? [];
-  const timelineEvents = game.package?.timelineEvents ?? [];
-  const lines = [
-    '// Generated executable Bayou game. State and transaction validation remain native.',
-    '(function(api) {',
-    '  var n = api;',
-    `  api.configure(${!!game.classInfo}, ${game.classInfo?.code ?? 1});`,
-  ];
-  // A full root keeps monotonic fields in its stable ledger, not in the state: they have no place in the layout.
-  const layout = layoutOf(game, false);
-  for (const [index, field] of game.fields.entries()) {
-    // Setup is supplied by the session before a replica is constructed. Literal
-    // defaults are also registered, so legacy definePartitionedGame needs no setup record.
-    lines.push(`  api.field(${JSON.stringify(definition(game, field, index, placed(layout, index)))});`);
-  }
-  containerFields(game, layout, lines);
-  for (const [index, target] of game.targets.entries()) {
-    lines.push(`  api.target(${JSON.stringify(definition(game, target, index, [0, 0]))}, ${target.kind === "flag" ? 0 : 2});`);
-  }
-  // Physical fields by index, with their ranges, as in a partial-root runtime class.
-  for (const [index, field] of (game.physical ?? []).entries()) lines.push(`  api.physical(${index}, ${field.min}, ${field.max});`);
-  for (const [index, operation] of game.operations.entries()) {
-    const threshold = operationPredicates(game, operation).find(p => p.source === "target");
-    const stable = operation.contribution;
-    lines.push(`  api.event(${index + 1}, ${!!operation.rejectOnSubmit}, ${stable ? threshold ? 2 : 1 : 0}, ${stable ? stable.code - 1 : 255}, ${stable?.value ?? 0}, ${threshold ? threshold.code - 1 : 255}, ${threshold?.value ?? 0});`);
-    for (const capture of (operation.captures ?? []).filter(item => !item.observe)) {
-      lines.push(`  api.captureDefinition(${index + 1}, ${capture.code}, ${capture.min}, ${capture.max}, ${capture.count}, ${Number(capture.payloadWord !== undefined)});`);
-    }
-    // The device's reads after the inputs, as under a partial root: neighbors, their values and when they were heard,
-    // physical values and global values (docs/full-root.md).
-    observe(index + 1, operation.captures ?? []);
-    if (operation.timed) lines.push(`  api.recordTime(${index + 1});`);
-    if (operation.due !== undefined) lines.push(`  api.schedule(${index + 1}, ${operation.due - 1});`);
-    if (operation.encounter) lines.push(`  api.encounter(${index + 1}, ${operation.encounter === "enter" ? 1 : 2}, ${sourceRank(game, operation)});`);
-    if (operation.next) lines.push(`  api.arm(${index + 1}, ${operation.next});`);
-    if (operation.tick) lines.push(`  api.tick(${index + 1}, ${operation.tick.period}, ${operation.tick.maxMerge});`);
-  }
-  for (const [index, reaction] of reactions.entries()) {
-    const entry = game.operations.length + index + 1;
-    const data = timelineEvents.find(item => item.code === reaction.timelineEvent)!.data;
-    lines.push(`  api.event(${entry}, true, 0, 255, 0, 255, 0);`);
-    lines.push(`  api.captureDefinition(${entry}, ${eventNumberCapture}, 1, ${0xffff}, 1, 1);`);
-    for (const capture of data) {
-      lines.push(`  api.captureDefinition(${entry}, ${capture.code}, ${capture.min}, ${capture.max}, ${capture.count}, 1);`);
-    }
-    // The physical values it reads follow the timeline event's data.
-    observe(entry, reaction.physical ?? []);
-    if (reaction.timed) lines.push(`  api.recordTime(${entry});`);
-    lines.push(`  api.reaction(${entry}, ${reaction.timelineEvent});`);
-  }
-  for (const { kind, type, min, max, count } of messageLayouts(game, [])) {
-    lines.push(`  api.message(${kind}, ${type}, ${min}, ${max}, ${count});`);
-  }
-  lines.push(...bitFunction(game), ...callbackScope(game));
-  // A reaction's guard and a branch's are evaluated within the action. One that read a container past its size is false
-  // there too, and must not fail the action: a reaction that fails holds up its device's timeline.
-  if (game.containers?.length) lines.push("  function holds(guard) { return n.read(0, 4) && guard; }");
-  lines.push(`  api.install(function(event, phase) {`, '    switch (event) {');
-  for (const [index, operation] of game.operations.entries()) {
-    lines.push(`    case ${index + 1}:`);
-    const guards = operationPredicates(game, operation).filter(p => p.source !== "target");
-    lines.push('      if (phase === 0) {');
-    lines.push(`        return ${guards.map(item => bayouGuard(item, game)).join(' && ') || 'true'};`, '      }');
-    lines.push('      if (phase === 1) {');
-    for (const action of operation.apply) lines.push(`        ${statement(action, game)}`);
-    lines.push('      } else {');
-    for (const action of operation.reconcile) lines.push(`        ${statement(action, game)}`);
-    branch(operation.reconcileArms ?? []);
-    lines.push('      }', '      return true;');
-  }
-  for (const [index, reaction] of reactions.entries()) {
-    lines.push(`    case ${game.operations.length + index + 1}:`);
-    const guards = reaction.predicates.map(code => game.predicates[code - 1]);
-    lines.push('      if (phase === 0) return true;');
-    lines.push(`      if (${within(guards)}) {`);
-    for (const action of reaction.apply) lines.push(`        ${statement(action, game)}`);
-    branch(reaction.arms ?? []);
-    lines.push('      }', '      return true;');
-  }
-  lines.push('    default: return false;', '    }', installEnd(game, false), '})(__mjaculusModules["tet-bayou"]);', '');
-  return lines.join('\n');
-
-  /** Guards evaluated within an action. */
-  function within(guards: readonly Predicate[]): string {
-    const all = guards.map(item => bayouGuard(item, game)).join(" && ");
-    return !all ? "true" : game.containers?.length ? `holds(${all})` : all;
-  }
-
-  /** A branched action: the first arm whose guard holds, before any of it runs; none changes nothing. */
-  function branch(arms: readonly RuleArm[]): void {
-    for (const [index, arm] of arms.entries()) {
-      const guards = arm.predicates.map(code => game.predicates[code - 1]);
-      lines.push(`        ${index ? "else " : ""}if (${within(guards)}) {`);
-      for (const action of arm.apply) lines.push(`          ${statement(action, game)}`);
-      lines.push("        }");
-    }
-  }
-
-  /** An entry's recorded reads in word order, with a binding's tests of advertised values. */
-  function observe(entry: number, captures: readonly Capture[]): void {
-    for (const capture of captures.filter(item => item.observe).sort((a, b) => a.payloadWord! - b.payloadWord!)) {
-      const { kind, code, range, where, of } = capture.observe!;
-      lines.push(`  api.observe(${entry}, ${capture.code}, ${capture.min}, ${capture.max}, ${observations[kind]}, ${code}, 0, ${
-        range ?? of ?? 0});`);
-      for (const test of where ?? []) lines.push(`  api.where(${entry}, ${test.code}, ${test.min}, ${test.max});`);
-    }
-  }
-}
-
-/** Capture code of the timeline event number of a reaction in a game with a full root; timeline event data captures are numbered from 1. */
-const eventNumberCapture = 0xffff;
-
-/** A Bayou guard; `atMost` and data tests come from the root-class constructs of games with a full root. */
-function bayouGuard(predicate: Predicate, game: GameModel): string {
-  return predicate.source === "atMost" || predicate.source === "capture" || predicate.source === "captureAtMost" ||
-    predicate.source === "absent" || predicate.source === "heard" || predicate.source === "equal" ||
-    predicate.source === "differs" || predicate.source === "container" ? partialGuard(predicate, game) : guard(predicate, game);
-}
-
-/**
  * Containers after the scalar fields: capacity, element bits, range, an array's fill and offset, then the kind (0 ring,
  * 1 stack, 2 array; docs/state.md).
  */
@@ -189,8 +63,8 @@ export function targetSlots(target: Target): number {
 }
 
 /**
- * Executable logic of a partial-root runtime class (package ABI 2): its events, and as further handler entries the root
- * class's request rules or a device class's reactions. Besides the Bayou exports it calls `contribute`, `lvar`,
+ * Executable logic of a class (package ABI 2): its events, and as further handler entries the root
+ * class's request rules or a device class's reactions. It calls `contribute`, `lvar`,
  * `request` and `pushTimelineEvent` from rules, and registers `rule`, `on`, `observe` and `message`; see
  * docs/architecture.md. `requests` are the package's request types, which the root class
  * declares and any class may send.
@@ -210,7 +84,7 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     '  var n = api;',
     `  api.configure(${!!game.classInfo}, ${game.classInfo?.code ?? 1}, 2);`,
   ];
-  const layout = layoutOf(game, true);
+  const layout = layoutOf(game);
   for (const [index, field] of game.fields.entries()) {
     lines.push(`  api.field(${JSON.stringify(definition(game, field, index, placed(layout, index)))});`);
   }

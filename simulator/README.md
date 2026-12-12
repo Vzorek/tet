@@ -34,7 +34,7 @@ node simulator/wasm_tests.mjs /tmp/tet-simulator-wasm/tet_simulator.js \
   /tmp/tet-simulator-native.json
 ```
 
-Optional authored-package checks also exercise full-root archive files and the
+Optional authored-package checks also exercise a game with a full root and the
 Studio starter's control-only organizer:
 
 ```sh

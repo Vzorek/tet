@@ -12,7 +12,7 @@ include(../cmake/bricks.cmake)
 add_library(tet_chronicler_host STATIC ${bricks_SOURCE_DIR}/chronicler/chronicler.cpp)
 target_include_directories(tet_chronicler_host PUBLIC ../include ${bricks_SOURCE_DIR}/chronicler/include ${bricks_SOURCE_DIR}/events/include
     ${bricks_SOURCE_DIR}/utility/include ${bricks_SOURCE_DIR}/chronicler/host_flash)
-foreach(storage_test chronicler_preserving_tests device_journal_tests failure_log_tests bayou_journal_tests bayou_native_journal_tests bayou_setup_journal_tests bayou_root_archive_tests bayou_compact_journal_tests bayou_large_storage_tests)
+foreach(storage_test chronicler_preserving_tests device_journal_tests failure_log_tests)
     add_executable(${storage_test} ${storage_test}.cpp)
     target_link_libraries(${storage_test} PRIVATE tet_chronicler_host)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -30,7 +30,7 @@ endif()
 add_test(NAME package_tests COMMAND package_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-golden.hex
     ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-guest-golden.hex)
 
-foreach(host_test airtime_tests uplink_tests shared_tests shared_gossip_tests partial_carrier_tests bayou_replica_tests bayou_transport_tests bayou_setup_tests bayou_owner_link_tests bayou_evidence_tests bayou_compaction_tests bayou_large_review_tests)
+foreach(host_test airtime_tests uplink_tests shared_tests shared_gossip_tests partial_carrier_tests bayou_setup_tests)
     add_executable(${host_test} ${host_test}.cpp)
     target_include_directories(${host_test} PRIVATE ../include ${bricks_SOURCE_DIR}/events/include ${bricks_SOURCE_DIR}/utility/include)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -38,10 +38,6 @@ foreach(host_test airtime_tests uplink_tests shared_tests shared_gossip_tests pa
     endif()
     add_test(NAME ${host_test} COMMAND ${host_test})
 endforeach()
-
-add_executable(bayou_benchmark_storage bayou_benchmark.cpp)
-target_link_libraries(bayou_benchmark_storage PRIVATE tet_chronicler_host)
-add_test(NAME bayou_benchmark_storage_smoke COMMAND bayou_benchmark_storage --smoke)
 
 add_executable(finite_set_tests finite_set_tests.cpp)
 target_include_directories(finite_set_tests PRIVATE ../include)
@@ -67,12 +63,6 @@ add_test(NAME network_levels_lvar_tests COMMAND network_levels_lvar_tests)
 if (NOT TARGET schwi)
     add_subdirectory(${bricks_SOURCE_DIR}/schwi schwi_build)
 endif()
-add_executable(bayou_journal_schwi_tests bayou_journal_schwi_tests.cpp)
-target_include_directories(bayou_journal_schwi_tests PRIVATE
-    ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
-target_link_libraries(bayou_journal_schwi_tests PRIVATE tet_chronicler_host schwi)
-add_test(NAME bayou_journal_schwi_tests COMMAND bayou_journal_schwi_tests)
-set_tests_properties(bayou_journal_schwi_tests PROPERTIES TIMEOUT 60)
 add_executable(session_control_schwi_tests session_control_schwi_tests.cpp)
 target_include_directories(session_control_schwi_tests PRIVATE
     ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
@@ -125,20 +115,6 @@ if (TET_BUILD_RUNTIME_TESTS)
         ${bricks_SOURCE_DIR}/utility/include ${bricks_SOURCE_DIR}/chronicler/host_flash)
     target_link_libraries(tet_runtime PUBLIC mjaculus::mjaculus)
     set(BAYOU_JS_DIR ${CMAKE_CURRENT_BINARY_DIR}/bayou_js)
-    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/combat/game.js ${BAYOU_JS_DIR}/economy/game.js
-            ${BAYOU_JS_DIR}/combat/package.bin ${BAYOU_JS_DIR}/economy/package.bin ${BAYOU_JS_DIR}/scoped/package.bin
-        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
-            --adapter game:generic=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/bayou-render.js
-            --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/partitioned-combat/tsconfig.json
-            --out-dir ${BAYOU_JS_DIR}/combat
-        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
-            --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/tsconfig.json
-            --out-dir ${BAYOU_JS_DIR}/economy
-        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
-            --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/scoped-setup/tsconfig.json
-            --out-dir ${BAYOU_JS_DIR}/scoped
-        DEPENDS game_build ${game_build_sources} fixtures/bayou-render.js
-        VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/partial/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/partial-counter/tsconfig.json
@@ -265,17 +241,23 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/games/flag-race/game-generic.ts ../ts/games/flag-race/player-console.ts
             ../ts/games/flag-race/game-console.ts
         VERBATIM)
-    # A full root whose local effects are final (corrections "pausedCorrectionsOnly"), and the same game pausable.
+    # A full root whose local effects are final (corrections "pausedCorrectionsOnly"), the same game pausable, and one
+    # under corrections "liveCorrections".
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/lights-score/package.bin ${BAYOU_JS_DIR}/lights-score-paused/package.bin
+            ${BAYOU_JS_DIR}/lights-score-live/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/lights-score/tsconfig.json
             --out-dir ${BAYOU_JS_DIR}/lights-score
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/lights-score-paused/tsconfig.json
             --out-dir ${BAYOU_JS_DIR}/lights-score-paused
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
+            --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/lights-score-live/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/lights-score-live
         DEPENDS game_build ${game_build_sources}
             ../ts/games/lights-score/game.ts ../ts/games/lights-score/game-generic.ts
             ../ts/games/lights-score/player-generic.ts ../ts/games/lights-score-paused/game.ts
+            ../ts/games/lights-score-live/game.ts
         VERBATIM)
     # Shared values under a full root (docs/full-root.md).
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/raid-boss/package.bin
@@ -302,7 +284,7 @@ if (TET_BUILD_RUNTIME_TESTS)
         DEPENDS game_build ${game_build_sources}
             ../ts/games/full-invariants/game.ts ../ts/games/full-invariants/player-generic.ts
         VERBATIM)
-    # Neighborhood interactions under a full root: the charging and partial-packs walks played by owner histories.
+    # Neighborhood interactions under a full root: the charging and partial-packs walks.
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/full-charging/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/full-charging/tsconfig.json
@@ -342,10 +324,10 @@ if (TET_BUILD_RUNTIME_TESTS)
         DEPENDS game_build ${game_build_sources} ../ts/games/partial-callbacks/tsconfig.json
             ../ts/games/partial-callbacks/game.ts
         VERBATIM)
-    add_custom_target(bayou_js_packages DEPENDS ${BAYOU_JS_DIR}/combat/game.js ${BAYOU_JS_DIR}/economy/game.js
+    add_custom_target(bayou_js_packages DEPENDS
         ${BAYOU_JS_DIR}/full-charging/package.bin ${BAYOU_JS_DIR}/full-ticks/package.bin
         ${BAYOU_JS_DIR}/lights-score/package.bin ${BAYOU_JS_DIR}/lights-score-paused/package.bin
-        ${BAYOU_JS_DIR}/full-invariants/package.bin ${BAYOU_JS_DIR}/raid-boss/package.bin
+        ${BAYOU_JS_DIR}/lights-score-live/package.bin ${BAYOU_JS_DIR}/full-invariants/package.bin ${BAYOU_JS_DIR}/raid-boss/package.bin
         ${BAYOU_JS_DIR}/roll-call/package.bin ${BAYOU_JS_DIR}/partial/package.bin ${BAYOU_JS_DIR}/timers/package.bin
         ${BAYOU_JS_DIR}/schedule/package.bin ${BAYOU_JS_DIR}/schedule-pausable/package.bin
         ${BAYOU_JS_DIR}/routing/package.bin ${BAYOU_JS_DIR}/trucks/package.bin
@@ -356,10 +338,6 @@ if (TET_BUILD_RUNTIME_TESTS)
         ${BAYOU_JS_DIR}/ghostbuster/package.bin
         ${BAYOU_JS_DIR}/barter/package.bin ${BAYOU_JS_DIR}/widths/package.bin ${BAYOU_JS_DIR}/callbacks/package.bin
         ${BAYOU_JS_DIR}/partial-callbacks/package.bin)
-    add_executable(bayou_js_tests bayou_js_tests.cpp)
-    add_dependencies(bayou_js_tests bayou_js_packages)
-    target_link_libraries(bayou_js_tests PRIVATE tet_runtime)
-    add_test(NAME bayou_js_tests COMMAND bayou_js_tests ${BAYOU_JS_DIR})
 
     # The partial-root runtime's JsGame (package ABI 2) on the golden package shared with the TypeScript build.
     add_executable(partial_js_tests partial_js_tests.cpp)
@@ -426,15 +404,6 @@ if (TET_BUILD_RUNTIME_TESTS)
     endif()
     add_test(NAME partial_root_tests COMMAND partial_root_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-partial-golden.hex)
 
-    # Calls into game logic per submission and per commit; prints counts, not times.
-    add_executable(bayou_replay_benchmark bayou_replay_benchmark.cpp)
-    add_dependencies(bayou_replay_benchmark bayou_js_packages)
-    target_link_libraries(bayou_replay_benchmark PRIVATE tet_runtime)
-    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(bayou_replay_benchmark PRIVATE -Wall -Wextra -Wpedantic)
-    endif()
-    add_test(NAME bayou_replay_benchmark COMMAND bayou_replay_benchmark ${BAYOU_JS_DIR})
-
     add_executable(bayou_host_tests bayou_host_tests.cpp)
     add_dependencies(bayou_host_tests bayou_js_packages)
     target_link_libraries(bayou_host_tests PRIVATE tet_runtime)
@@ -442,15 +411,6 @@ if (TET_BUILD_RUNTIME_TESTS)
         target_compile_options(bayou_host_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
     add_test(NAME bayou_host_tests COMMAND bayou_host_tests ${BAYOU_JS_DIR})
-
-    add_executable(bayou_window_tests bayou_window_tests.cpp)
-    target_link_libraries(bayou_window_tests PRIVATE tet_runtime)
-    add_test(NAME bayou_window_tests COMMAND bayou_window_tests)
-
-    add_executable(bayou_node_tests bayou_node_tests.cpp)
-    add_dependencies(bayou_node_tests bayou_js_packages)
-    target_link_libraries(bayou_node_tests PRIVATE tet_runtime)
-    add_test(NAME bayou_node_tests COMMAND bayou_node_tests ${BAYOU_JS_DIR})
 
     add_executable(bayou_relay_tests bayou_relay_tests.cpp)
     target_link_libraries(bayou_relay_tests PRIVATE tet_runtime)

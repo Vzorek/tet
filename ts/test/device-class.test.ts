@@ -50,8 +50,8 @@ test("class lowering keeps setup codes, param slots and environment contribution
     player.on("own", player.state.global.count.add(1));
     player.on("shared", game.state.global.count.add(2));
     player.on("heal", player.state.local.health.set(player.params.health))
-      .precondition(player.state.local.health.atLeast(player.params.health), player.state.local.health.set(0));
-    export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });
+      .precondition(player.state.local.health.atLeast(player.params.health));
+    export default definePackage({ root: "partial", classes: [player] });
   `);
   assert.deepEqual(player.classInfo, { name: "player", code: 1, root: false });
   assert.deepEqual(root.classInfo, { name: "game", code: 2, root: true });
@@ -75,9 +75,9 @@ test("lowering assigns fixed payload positions to recorded scalar and list input
     const values = player.input("visit", {
       roll: random.u32(1, 6), peers: event.list(2, event.u32(0, 1)), limit: event.u32(2, 8),
     });
-    player.on(values, player.state.local.points.add(values.roll))
-      .precondition(player.state.local.points.atLeast(values.limit), player.state.local.points.set(values.peers.at(1)));
-    export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });
+    player.on(values, [player.state.local.points.add(values.roll), player.state.local.points.subtract(values.peers.at(1))])
+      .precondition(player.state.local.points.atLeast(values.limit));
+    export default definePackage({ root: "full", classes: [player] });
   `);
   assert.deepEqual(game.operations[0].captures, [
     { name: "limit", code: 1, min: 2, max: 8, count: 1, payloadWord: 1 },
@@ -85,8 +85,10 @@ test("lowering assigns fixed payload positions to recorded scalar and list input
     { name: "roll", code: 3, min: 1, max: 6, count: 1 },
   ]);
   assert.deepEqual(game.predicates.map(p => [p.capture, p.element]), [[1, 0]]);
-  assert.deepEqual(game.operations[0].apply, [{ code: 1, kind: "add", value: 0, capture: 3, element: 0 }]);
-  assert.deepEqual(game.operations[0].reconcile, [{ code: 1, kind: "set", value: 0, capture: 2, element: 1 }]);
+  assert.deepEqual(game.operations[0].apply, [
+    { code: 1, kind: "add", value: 0, capture: 3, element: 0 },
+    { code: 1, kind: "subtract", value: 0, capture: 2, element: 1 },
+  ]);
   assert.equal(game.operations[0].contribution, undefined);
 });
 

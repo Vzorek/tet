@@ -1,6 +1,6 @@
 import type { Container, Field, GameModel, Target } from "./game-model.js";
 import { deviceLimits } from "./device-limits.js";
-import { messageLayouts, ownComponents, targetSlots } from "./runtime-game.js";
+import { ownComponents, targetSlots } from "./runtime-game.js";
 
 /**
  * A class's state as bytes (docs/storage.md): each value has a fixed width, implied by its declared range,
@@ -55,11 +55,10 @@ export function containerBytes(container: Container): number {
 
 /**
  * The layout of `game`'s state, in package order: its scalar fields in declaration order (the due times of scheduled
- * events, hidden, after them), its containers, then under a partial root the device's own monotonic components (a
- * counter's one u32 an entry); under a full root a class that reacts to timeline events keeps the timeline number its history holds
- * last, a hidden u16. Packed, no padding.
+ * events, hidden, after them), its containers, then the device's own monotonic components (a counter's one u32 an
+ * entry). Packed, no padding.
  */
-export function layoutOf(game: GameModel, partial: boolean): Layout {
+export function layoutOf(game: GameModel): Layout {
   const entries: LayoutEntry[] = [];
   let offset = 0;
   const add = (name: string, kind: LayoutEntry["kind"], width: number) => {
@@ -70,13 +69,9 @@ export function layoutOf(game: GameModel, partial: boolean): Layout {
     add(field.name, field.name.endsWith("__due") ? "hidden" : "field", fieldWidth(field));
   }
   for (const container of game.containers ?? []) add(container.name, "container", containerBytes(container));
-  if (partial) {
-    for (const index of ownComponents(game)) {
-      const target = game.targets[index];
-      add(target.name, "component", targetWidth(target) * targetSlots(target));
-    }
-  } else if (messageLayouts(game, []).length) {
-    add("timeline", "hidden", 2);
+  for (const index of ownComponents(game)) {
+    const target = game.targets[index];
+    add(target.name, "component", targetWidth(target) * targetSlots(target));
   }
   return { entries, bytes: offset };
 }

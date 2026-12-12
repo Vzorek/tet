@@ -39,8 +39,7 @@ struct Reply {
  * Read-only bounded console queries of a full root's views, for the organizer's live view (docs/console.md,
  * docs/admin-internals.md). `session` is the root's partial session (`Node::partial()`), null when none is loaded; `root` is
  * the root's own id. Answers nothing for a command that is not one of them; throws for a malformed one or when no
- * full root's views are loaded: no session, a partial root, or a full root under `corrections: "liveCorrections"`, which
- * runs as a `FullSession` and keeps no views. All numbers are hexadecimal. A reply is at most about 3 KiB: the longest is
+ * full root's views are loaded: no session, or a partial root. All numbers are hexadecimal. A reply is at most about 3 KiB: the longest is
  * `fields` for 64 fields with 64-bit ranges (64 × 45 bytes); a `device` reply holds at most 256 state bytes of values
  * (about 0.7 KiB), an `encounters` reply 16 entries (about 1.1 KiB).
  *
@@ -77,8 +76,7 @@ std::optional<std::string> views_query(const Run* session, std::uint64_t root, s
 
     if (!views || !session->root())
         throw std::runtime_error(
-            "no full root's views are loaded (none without a session, under a partial root, or under corrections "
-            "liveCorrections)");
+            "no full root's views are loaded (none without a session, or under a partial root)");
 
     Reply out;
     out << "TET OK " << verb << ' ';

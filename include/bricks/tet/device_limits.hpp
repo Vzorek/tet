@@ -31,14 +31,6 @@ inline constexpr std::size_t game_values = 177;
 /// A class's state in bytes, its values at their widths (docs/errors.md): its scalar fields, hidden
 /// ones included, then its own LVar components or a game with a full root's timeline number.
 inline constexpr std::size_t state_bytes = 256;
-/// Members of one owner history: the root and the owner.
-inline constexpr std::size_t members = 2;
-/// Operation slots of one owner history (RAM). Checkpoint bytes, not slots, decide how many are admitted.
-inline constexpr std::size_t window = 128;
-/// Seals one owner history retains between compactions.
-inline constexpr std::size_t seals = 8;
-/// Largest checkpoint: one Chronicler record. A checkpoint is never split over several records.
-inline constexpr std::size_t checkpoint_bytes = 4079;
 
 /// First card page a guest class uses: the user page after page 4, the persistent page (docs/storage.md).
 inline constexpr std::size_t card_first_page = 5;

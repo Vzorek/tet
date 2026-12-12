@@ -20,7 +20,7 @@ namespace bricks::tet {
 
 /**
  * Durable session control and clock, kept in the device's one journal, which also holds the session's game records. Gameplay
- * and owner histories are owned by Node.
+ * is owned by Node.
  *
  * A command is pushed once over the network; neighbours then pass the register on under a Trickle
  * timer (RFC 6206), which goes quiet while they agree. A command is a start, a pause, a new session, or a timeline event the

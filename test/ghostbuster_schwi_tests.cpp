@@ -4,7 +4,7 @@
 // packs beaming together charge an artefact that one alone cannot, which unlocks the portal for good, and a beam drains
 // it, ten times faster while a charger's button is held, until it closes and the players win. The root's actual view of
 // every device is the device's state as played.
-#include "bricks/tet/bayou/root_services.hpp"
+#include "bricks/tet/node.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 #include "support/schwi_common.hpp"
@@ -40,7 +40,6 @@ enum : std::size_t { Root, Charger, Ghost, Artefact, Portal, Pat, Quin, LateArte
 constexpr std::array<const char*, Count> classes{"game", "charger", "ghost", "artefact", "portal", "pack", "pack", "artefact", "portal"};
 
 std::vector<std::uint8_t> package;
-std::filesystem::path archive;
 
 constexpr std::uint64_t mac(std::size_t index) {
     return 0x02'00'00'00'00'00ULL + index;
@@ -65,16 +64,10 @@ struct Resident {
         : index(i), skew(1000 + 333'333 * i), random(i),
           transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
         router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
-        tet::test::Node::RootServices services;
-
-        if (index == Root)
-            services = bayou::file_root_services(archive, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
-                                                           .total_arena_bytes = bayou::SessionGame::arena_bytes});
-
         node = std::make_unique<tet::test::Node>(
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
             mac(index), "generic", classes[index], Router::max_payload_size, index == Root, [this] { return random(); },
-            tet::RootType::Full, std::move(services));
+            tet::RootType::Full);
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             router->send(packet(bytes), ttl);
         };
@@ -495,14 +488,8 @@ void unlocked_twice() {
 
 int main(int argc, char** argv) {
     require(argc == 2, "usage: ghostbuster_schwi_tests <bayou-js-dir>");
-    char pattern[] = "/tmp/tet-ghostbuster-XXXXXX";
-    const char* directory = mkdtemp(pattern);
-    require(directory != nullptr, "a temporary archive directory");
-    archive = directory;
     package = read_package(argv[1], "ghostbuster");
     play();
-    std::filesystem::remove_all(archive);
     unlocked_twice();
-    std::filesystem::remove_all(archive);
     std::cout << "GhostBuster over Schwi passed\n";
 }

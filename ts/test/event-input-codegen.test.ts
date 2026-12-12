@@ -23,7 +23,7 @@ async function withProject(run: (build: (source: string, name: string) => Return
         import { definePackage, deviceClass, event, random, number } from ${JSON.stringify(authoring)};
         const player = deviceClass({ name: "player", state: { local: { health: number(100) } } });
         ${source}
-        export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });
+        export default definePackage({ root: "full", classes: [player] });
       `);
       return buildGame(config, join(temp, name));
     });
@@ -32,17 +32,15 @@ async function withProject(run: (build: (source: string, name: string) => Return
   }
 }
 
-test("an event's code and mark bytes and recorded values fit a device's payload bytes", async () => {
+test("an event's recorded values may pass 96 B under a full root: its record travels as one uplink event", async () => {
   await withProject(async build => {
     const source = (count: number) => `
       const inputs = player.input("set", { values: event.list(${count}, event.u32(0, 4294967295)) });
       const set = player.state.local.health.set(inputs.values.at(0));
-      player.on(inputs, set).precondition(player.state.local.health.atLeast(0), set);
+      player.on(inputs, set).precondition(player.state.local.health.atLeast(0));
     `;
-    const atLimit = await build(source(23), "accepted");
-    assert.equal(atLimit.files.length, 3, atLimit.diagnostics.map(diagnostic => formatDiagnostic(diagnostic)).join(""));
-    const tooLarge = await build(source(24), "rejected");
-    assert.deepEqual(tooLarge.files, []);
-    assert.match(tooLarge.diagnostics.map(diagnostic => formatDiagnostic(diagnostic)).join(""), /Event player\.set takes 98 B as a payload; a device accepts at most 96 B/);
+    // 24 recorded u32 values take 98 B; the uplink event limit is tested in split-build.test.ts.
+    const large = await build(source(24), "accepted");
+    assert.equal(large.files.length, 3, large.diagnostics.map(diagnostic => formatDiagnostic(diagnostic)).join(""));
   });
 });

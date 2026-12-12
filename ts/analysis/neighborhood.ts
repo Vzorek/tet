@@ -43,15 +43,14 @@ function heardClasses(game: GameModel): Set<number> {
 
 /**
  * The values a class advertises: its neighborhood-scope scalar fields that a resident reads over the radio
- * (`Field.advertised`) and, on the partial-root runtime (`partial`), its neighborhood LVars' own components, which start
- * at 0. A full root keeps LVars in its stable ledger instead.
+ * (`Field.advertised`) and its neighborhood LVars' own components, which start at 0.
  */
-export function advertisedValues(game: GameModel, partial: boolean): AdvertisedValue[] {
+export function advertisedValues(game: GameModel): AdvertisedValue[] {
   const values = game.fields.flatMap((field, index) => field.scope !== "neighborhood" || field.advertised === false ? [] : [{
     code: (field.ownerClass ?? 0) * 65536 + (field.fieldCode ?? index + 1), width: fieldWidth(field),
     min: field.min ?? 0,
   }]);
-  (partial ? ownComponents(game) : []).forEach(target => {
+  ownComponents(game).forEach(target => {
     const item = game.targets[target];
     if (item.scope === "neighborhood") {
       values.push({ code: (item.ownerClass ?? 0) * 65536 + (item.fieldCode ?? target + 1),
@@ -67,7 +66,7 @@ export function advertisedValues(game: GameModel, partial: boolean): AdvertisedV
  * if some class reads or binds it, at the shortest period any pair it is the neighbor in asks for. A pair's leave time is its own, or the
  * game-wide default.
  */
-export function neighborhoodPlan(games: readonly GameModel[], partial: (game: GameModel) => boolean): NeighborhoodPlan {
+export function neighborhoodPlan(games: readonly GameModel[]): NeighborhoodPlan {
   const declared: NeighborhoodDeclaration = games[0]?.package?.neighborhood
     ?? { advertiseEvery: defaultAdvertiseEvery, leaveAfter: defaultLeaveAfter, pairs: [], distance: [] };
   const names = games.map(game => game.classInfo?.name ?? "game");
@@ -104,7 +103,7 @@ export function neighborhoodPlan(games: readonly GameModel[], partial: (game: Ga
       return { classIndex: neighbor, leaveMs };
     });
     const every = period[index];
-    return { ...(every !== undefined ? { advertise: { periodMs: every, values: advertisedValues(game, partial(game)) } } : {}), listens };
+    return { ...(every !== undefined ? { advertise: { periodMs: every, values: advertisedValues(game) } } : {}), listens };
   });
 
   return { classes, distance: declared.distance, warnings };

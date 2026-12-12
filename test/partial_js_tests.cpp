@@ -1,7 +1,7 @@
 // JsGame in the partial-root runtime (package ABI 2), session on the golden package the TypeScript build pins
 // (ts/test/partial-package.test.ts). See docs/architecture.md, step 4.
 
-#include "bricks/tet/bayou/session.hpp"
+#include "bricks/tet/game/js_game.hpp"
 #include "bricks/tet/game/js_game.hpp"
 #include "bricks/tet/game/random.hpp"
 #include "bricks/tet/library.hpp"
@@ -168,7 +168,7 @@ Golden store(bricks::tet::Library& library, std::span<const std::uint8_t> bytes)
 
 /// The package says ABI 2, and each class's logic declared it; the class layout is the build's.
 void layout(const Golden& golden) {
-    require(golden.index.execution == PackageIndex::Execution::Partial && !golden.index.allow_pause);
+    require(!golden.index.allow_pause);
 
     const auto player = golden.load("player");
     const auto referee = golden.load("game");
@@ -352,7 +352,7 @@ void referee_rules(const Golden& golden) {
     require(emitted.timeline_events == std::vector{Emitted::Message{bonus, {0}}});
 }
 
-/// A pausable package's partial-root class records its events' creation times; logic and package must agree on the ABI.
+/// A pausable package's class records nothing more; a package of another runtime ABI is refused.
 void package_bytes(bricks::tet::Library& library, std::vector<std::uint8_t> bytes) {
     constexpr std::size_t pause = 1 + 2 + 14 + 4; // 'G', str16 "partial-golden", revision.
     constexpr std::size_t abi = pause + 2;
@@ -365,17 +365,11 @@ void package_bytes(bricks::tet::Library& library, std::vector<std::uint8_t> byte
     const auto player = paused.load("player");
     require(!player->records_creation());
 
-    auto bayou_abi = bytes;
-    bayou_abi[abi] = 1;
-    require(throws([&] { bricks::tet::decode_package_index(bayou_abi); })); // Bayou reconciles "liveCorrections".
-    bayou_abi[pause] = 4;
-    const auto mismatched = store(library, bayou_abi);
-    require(mismatched.index.execution == PackageIndex::Execution::BayouJs);
-    require(throws([&] { mismatched.load("player"); }));
-
-    auto unknown = bytes;
-    unknown[abi] = 3;
-    require(throws([&] { bricks::tet::decode_package_index(unknown); }));
+    for (const std::uint8_t other : {1, 3}) {
+        auto unknown = bytes;
+        unknown[abi] = other;
+        require(throws([&] { bricks::tet::decode_package_index(unknown); }));
+    }
 }
 
 /**

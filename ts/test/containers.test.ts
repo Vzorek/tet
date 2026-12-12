@@ -85,7 +85,7 @@ player.on("out", ${p}.score.add(1))
   ]) assert.ok(logic.includes(line), `${line}\n${logic}`);
 });
 
-test("the build refuses a container element whose range reaches the empty slot, and a merge but under \"liveCorrections\"", async () => {
+test("the build refuses a container element whose range reaches the empty slot, and a merge of a test of its own fields", async () => {
   const full = (await build(player(`moves: stack(3, { bits: 4, max: 15 })`, "", `root: "partial"`))).errors;
   assert.deepEqual(full.map(item => item.code), [1005]);
   assert.match(full[0].text, /holds at most 14: its all-ones value marks an empty slot/);
@@ -95,16 +95,12 @@ test("the build refuses a container element whose range reaches the empty slot, 
   assert.deepEqual(widest.map(item => item.code), [1005]);
   assert.match(widest[0].text, /A 32-bit element holds at most 4294967294/);
 
-  // Under "liveCorrections" a device class replays in a Bayou history, ABI 1, and its merge may write a container, as any local
-  // field.
   const merge = `player.on("push", ${p}.moves.append(1)).precondition(${p}.score.atLeast(0), ${p}.moves.clear());`;
-  const always = await build(player(`moves: stack(3, { max: 14 })`, merge, `root: "full", corrections: "liveCorrections"`));
-  assert.deepEqual(always.errors, []);
-  assert.ok(always.logic.includes("api.field([3, 4, 0, 14, 0, 1], 1);") && always.logic.includes("n.set(0, 0, 2);"), always.logic);
-
-  // Under "pausedCorrectionsOnly" each device is the only writer of its fields: only a test of a shared value takes a merge action.
-  const merged = (await build(player(`moves: stack(3, { max: 14 }), late: number(0)`, merge, `root: "full"`))).errors;
-  assert.match(merged[0]?.text ?? "", /The merge of event "push" would never run/);
+  // Each device is the only writer of its fields: only a test of a shared value takes a merge action.
+  for (const options of [`root: "full"`, `root: "full", corrections: "liveCorrections"`]) {
+    const merged = (await build(player(`moves: stack(3, { max: 14 }), late: number(0)`, merge, options))).errors;
+    assert.match(merged[0]?.text ?? "", /The merge of event "push" would never run/, options);
+  }
 });
 
 test("a guest class keeps its containers on the card, in its state pages", async () => {

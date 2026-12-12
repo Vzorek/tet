@@ -1,6 +1,6 @@
 #include "engine.hpp"
 
-#include "bricks/tet/bayou/root_services.hpp"
+#include "bricks/tet/node.hpp"
 #include "bricks/schwi/visualization.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/root_console.hpp"
@@ -10,7 +10,6 @@
 #include <cmath>
 #include <cctype>
 #include <cstdio>
-#include <filesystem>
 #include <functional>
 #include <iomanip>
 #include <map>
@@ -71,26 +70,6 @@ void coordinate(double value) {
         throw std::invalid_argument("positions must be finite and within +/-1000000");
 }
 
-/// A private archive directory, removed after its histories and on constructor failure.
-struct ArchiveDirectory {
-    std::filesystem::path path;
-    ArchiveDirectory() {
-        static std::uint64_t serial = 0;
-        for (unsigned attempt = 0; attempt < 1000; ++attempt) {
-            path = std::filesystem::temp_directory_path() / ("tet-browser-" + std::to_string(++serial));
-            if (std::filesystem::create_directory(path))
-                return;
-        }
-
-        throw std::runtime_error("could not create simulator archive directory");
-    }
-
-    ~ArchiveDirectory() {
-        std::error_code ignored;
-        std::filesystem::remove_all(path, ignored);
-    }
-};
-
 struct Act {
     std::function<void(schwi::Context&)> run;
 };
@@ -112,7 +91,6 @@ struct Resident {
 
     DeviceConfig config;
     std::size_t index;
-    std::filesystem::path archive;
     std::optional<schwi::MovementHandle> movement;
     std::function<void(std::size_t)> on_objective_reached;
     std::uint64_t now = 0;
@@ -124,8 +102,8 @@ struct Resident {
     std::unique_ptr<Powered> powered;
     std::size_t frames = 0;
 
-    Resident(DeviceConfig device, std::size_t index, std::uint32_t seed, std::filesystem::path archive)
-        : config(std::move(device)), index(index), archive(std::move(archive)), random((std::uint64_t{seed} << 32) + index),
+    Resident(DeviceConfig device, std::size_t index, std::uint32_t seed)
+        : config(std::move(device)), index(index), random((std::uint64_t{seed} << 32) + index),
           transport(Address{static_cast<std::uint8_t>(index + 1)}) {}
 
     Node* node() const {
@@ -140,19 +118,11 @@ struct Resident {
     /// `mac_of` gives a device's MAC by its index.
     void switch_on(std::function<std::uint64_t(std::size_t)> mac_of) {
         booted = now;
-        Node::RootServices services;
-
-        if (index == 0)
-            services =
-                bayou::file_root_services(archive, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
-                                                    .total_arena_bytes = (PackageIndex::max_classes + 1) *
-                                                                         bayou::SessionGame::arena_bytes});
-
         powered.reset(new Powered{.router = Router(transport, Router::Config{.ttl = tet::fixed_flood_ttl}), .node = {}});
         powered->node = std::make_unique<Node>(
             Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, config.mac,
             config.device_type, config.class_name, Router::max_payload_size, index == 0,
-            [this] { return random(); }, RootType::Full, std::move(services));
+            [this] { return random(); }, RootType::Full);
         auto& node = *powered->node;
 
         node.send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
@@ -248,7 +218,6 @@ struct Engine::Impl {
     Scenario scenario;
     PackageIndex index;
     schwi::Simulation sim;
-    ArchiveDirectory archive;
     std::vector<schwi::TypedDeviceHandle<State>> devices;
     std::vector<std::uint64_t> macs;
     tet::test::RootConsole console{[this](auto run) { act(0, std::move(run)); }};
@@ -326,7 +295,7 @@ struct Engine::Impl {
         if (device.name.empty())
             device.name = i == 0 ? "Root" : "Device " + std::to_string(i);
 
-        added = std::make_unique<Resident>(device, i, scenario.seed, archive.path);
+        added = std::make_unique<Resident>(device, i, scenario.seed);
         macs.push_back(device.mac);
         devices.push_back(sim.add_device(type));
         sim.set_position(devices.back(), {.x = device.x, .y = device.y});
@@ -588,18 +557,6 @@ std::string Engine::read_frame() const {
                 fields = fields_json(*partial->game(), *state);
                 class_index = std::to_string(partial->class_index());
             }
-        } else {
-            // A history's owner is the place of the device's admission on the root, plus two; the root is 1.
-            auto* control = engine.resident(0).node();
-            const auto owner = i == 0      ? 1u
-                               : control ? tet::test::owner_of(control->device().state(), resident.config.mac)
-                                         : 0u;
-
-            if (const auto* history = owner ? node.owner(owner) : nullptr; history && history->valid())
-                state = &history->last_view();
-
-            if (const auto* full = node.full(); full && full->root())
-                state = &full->root()->state();
         }
 
         out << ",\"fields\":" << fields << ",\"classIndex\":" << class_index << ",\"state\":[";

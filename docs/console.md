@@ -8,7 +8,7 @@ One command per line, its words separated by spaces. A line ends with a newline;
 
 Numbers are hexadecimal without `0x`, in commands and in `TET OK` answers. An entry says where they are decimal. A `<mac>` is a device's id, 12 digits.
 
-A command marked *root* works only on the root, with a session loaded (not for `create`). One marked *full root* also needs a full root: an `s3-root` set as root, playing a game without `corrections: "liveCorrections"`.
+A command marked *root* works only on the root, with a session loaded (not for `create`). One marked *full root* also needs a full root: an `s3-root` set as root, playing a game with a full root.
 
 ## Answers
 
@@ -48,7 +48,7 @@ Prints one line, `TET STATUS <field>=<value> ...`, and no `TET OK`. Numbers are 
 - **`reset`**: why it booted, as ESP-IDF's `esp_reset_reason_t`; 7 after the task watchdog restarted it.
 - **`failures`**, **`dropped`**: records in the failure log; records it overwrote since it was erased.
 - **`node_us`**, **`tick_us`**, **`command_us`**: not on `rg_box`: the longest radio and game pass, the longest drawing of the screen, the last command.
-- **`internal`**, **`mininternal`**, **`psram`**, **`journal`**, **`archive`**, **`archived`**: `s3-root` only: internal RAM free now and at least; PSRAM free/total; the journal's records/bytes; the archive's bytes used/total and files/bytes.
+- **`internal`**, **`mininternal`**, **`psram`**, **`journal`**: `s3-root` only: internal RAM free now and at least; PSRAM free/total; the journal's records/bytes.
 
 ### `peers`
 
@@ -218,7 +218,7 @@ on one line. All but the mac is decimal.
 
 ### `correct <mac> <code>[:<slot>] <value> ...`
 
-*Full root*, paused. Sets up to 16 values of a device. Codes and values are decimal, or a code hexadecimal with `0x`. Result: the correction's number.
+*Full root*, paused, or at any time with `corrections: "liveCorrections"`. Sets up to 16 values of a device. Codes and values are decimal, or a code hexadecimal with `0x`. Result: the correction's number.
 
 NOTE: `fields` prints codes in hexadecimal without `0x`. A value that is no number, and all after it, is ignored.
 
@@ -243,7 +243,6 @@ Both keep the root setting, class, name and failure log.
 ## Lines a device prints by itself
 
 - **`TET READY <mac> root=<0|1> reset=<n> radio=<dBm>`**: booted; `s3-root` adds `psram=<bytes>`.
-- **`TET ARCHIVE mounted in <n> ms`**: `s3-root`, at boot.
 - **`TET LASTFAIL <error> session=<session> uptime=<ms> <reason>`**: at boot: the last failure logged.
 - **`TET OUTPUT <ms> <output>`**: the screen changed; `null` without a game.
 - **`TET ERROR <Name>`**: a hard error stopped the game.

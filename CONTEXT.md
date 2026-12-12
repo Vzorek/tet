@@ -244,7 +244,7 @@ _Avoid_: mini root, mini game
 **Full root**:
 A _root_ that archives and orders every _device_'s history, keeps an _actual view_ of
 each device's state and publishes their global fields from it. Each device is the only
-writer of its own state. It also checks the _game invariants_ and sends the
+writer of its own state, unless the game has _live corrections_. It also checks the _game invariants_ and sends the
 _organizer_'s _corrections_. A game with a full root has no _timeline event requests_
 ([full root](docs/full-root.md)).
 Say "a game with a full root".
@@ -261,8 +261,10 @@ a _full root_ sends corrections. The _designer_ chooses between two kinds of gam
 - **Paused corrections only**: the _organizer_ makes every correction, and it is sent and
   applied only while the _run_ is paused ([full root](docs/full-root.md#corrections)). The
   default: `corrections: "pausedCorrectionsOnly"` in the code.
-- **Live corrections**: the _root_ itself also makes them, at any time: it takes back an
-  event that turns out not to have been possible. `corrections: "liveCorrections"` in the code.
+- **Live corrections**: corrections at any time, and a merge that takes the place of an
+  event that turns out not to have been possible may change the device's own state: the
+  root sends it to the device, which runs it. The same _full root_ plays both kinds
+  ([full root](docs/full-root.md#live-corrections)). `corrections: "liveCorrections"` in the code.
 
 _Avoid_: reconciliation, remote reconciliation, "always", "never"
 
@@ -278,6 +280,6 @@ such as a _station device_ scoring when a carrier is near, or a truck visiting a
 
 **Owner**:
 A _device_'s numeric identity in
-a _session_. Say **owner id** for a full root's session-local history number (the root 1, a
-resident the place of its admission plus two, which the root tells it when it joins), and **device id** for a _device_'s 6-byte id (a
+a _session_. Say **owner id** for a full root's session-local number of a device (the root 1, a
+resident the place of its admission plus two, which the root tells it when it joins), which keys its published values, and **device id** for a _device_'s 6-byte id (a
 resident's MAC), which frames, records and the root's tables carry.

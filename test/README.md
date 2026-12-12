@@ -8,27 +8,16 @@ cmake --build /tmp/tet-lvar-build -j2
 ctest --test-dir /tmp/tet-lvar-build --output-on-failure
 ```
 
-`bayou_journal_tests` and `chronicler_preserving_tests` exercise the bounded
-Bayou storage path using the real Chronicler and simulated NOR flash, including
-checkpoint reserve, wraparound, recovery, write cuts and erase failures; also in the
-device journal, with control and clock records between the frames.
+`chronicler_preserving_tests` exercises the device journal on the real Chronicler and simulated NOR flash,
+including wraparound, recovery, write cuts and erase failures, with control and clock records between the frames.
 `device_journal_tests` covers the device journal itself.
-`bayou_journal_schwi_tests` adds Schwi radio partitions/reconnection, out-of-order
-and duplicate retries, application restart, and refusal without an acknowledgment
-when storage fills. Its fixed contribution table is a small test model, not the
-TypeScript Bayou engine. These three targets also build with
-`-DTET_BUILD_RUNTIME_TESTS=OFF`; they do not require mQuickJS.
 
 `shared_tests` covers the values and order of the [shared state](../docs/full-root.md)
 without radio or a game; `shared_play_tests` the writes one device of the `raid-boss` example makes
 and journals, and `full_final_schwi_tests` the same through `Node`.
 
-`bayou_replica_tests`, `bayou_transport_tests` and `bayou_native_journal_tests`
-exercise the C++ replica, binary transport and durable journal directly.
 `bayou_setup_tests` checks setup resolution and the fixed random-draw vectors that a
-history's replay depends on. `bayou_js_tests`' `widths::run` runs the `widths` example,
-every width and device id guards, on runtime JS and checks its state bytes after each
-event and its payloads through a journal.
+replay depends on.
 
 `full_final_schwi_tests` runs `ts/games/lights-score` through `Node` over Schwi in the
 default mode: a bust made on a stale `observe.global` read stays whole on the device and at
@@ -38,7 +27,12 @@ archive. With `lights-score-paused`, a bust made in a pause the player did not h
 organizer's [pause corrections](../docs/full-root.md) are
 delivered while paused, sent until delivered and across a root restart, undelivered at a
 resume, an environment value lowered at a new generation reaches every table by gossip and
-stays low, and a value's 128th correction is refused. With `full-invariants`, the root's
+stays low, and a value's 128th correction is refused. With `lights-score-live`, under
+[live corrections](../docs/full-root.md#live-corrections), the organizer corrects a running game, a late grab's
+merge goes to its device and runs there and in the root's view, a Sum and a count of devices are ordered as in the
+default mode, a correction stays pending across a pause, a device away from the root plays 300 events and sends them
+all, a restarted root sends no merge twice, and copies of a record that another device carries do not raise the
+root's Flood TTL. With `full-invariants`, the root's
 [game invariants](../docs/full-root.md) are raised and
 cleared as play goes on, found again after a restart, and warned of before a correction;
 200 players of 8 fields are checked in the MCU's arena, timed. See
@@ -52,8 +46,8 @@ function, and shield against a storm by the battery; the root's view of every
 device is its state as played, and no device publishes. Its merging cases compare the
 pack's ticks merged and unmerged: equal after every step of 20 random seeds, replayed
 equal by the root, and measured for records and flash written; a pack out of the root's
-reach for ten minutes sends every record once back. `always_ticks` plays `full-ticks`
-under `"liveCorrections"` on Bayou histories. `console_views` reads the root's views through the
+reach for ten minutes sends every record once back. `live_ticks` and `live_encounters` play `full-ticks`
+under `"liveCorrections"`, the same way. `console_views` reads the root's views through the
 [live-view console queries](../docs/console.md): every device and its
 values, field descriptions, and the packs' `onEnter` and `onLeave` at a charger with the
 charger's full id. See
@@ -67,16 +61,6 @@ artefact beside it, a beam charges the artefact once its buttons raise its rate 
 drains the portal, tenfold while a charger's button is held, until the portal closes; the
 root's view of every device is its state as played. `ts/test/ghostbuster.test.ts`
 checks the package and its rules.
-
-`bayou_owner_link_tests` and `bayou_evidence_tests` cover bounded routing and input
-references. The companion `bayou_compaction_tests`, `bayou_compact_journal_tests` and
-`bayou_root_archive_tests` check stable summaries, proof retention, power-cut
-recovery and exact historical lookup.
-
-`bayou_window_tests` fills the device session's operation window with worst-case
-records (every varint at five bytes) and checks that it compacts into one
-4,079-byte checkpoint while one operation more does not. It prints the host RAM
-of a device session. See [device limits](../docs/errors.md).
 
 `bayou_host_tests` carries fake NTAG cards of the `card-trucks` example
 between two box hosts and an office root, full and partial: state continuity and the
@@ -172,22 +156,14 @@ Disnet Flood through Disnet's existing Schwi transport adapter. It does not run
 the JavaScript engine, a production Tet executor, Chronicler, checkpoints, or
 hardware drivers. Consequently these are simulator end-to-end scenarios for
 the implemented C++ LVar/network path, not full deployed-game tests. Gossip
-uses snapshots in the fixture; Bayou session tests cover production history replication.
+uses snapshots in the fixture.
 The expedition fixture gossips cumulative contributions rather than raw adds;
 its event dispatch and packet encoding are also test-only.
 
 ## Full runtime end-to-end coverage
 
 
-The former Runner/gossip execution suites and physical fixture were removed with
-that execution path. `bayou_node_tests` replaces its Node entry-point coverage:
-cached JS, device adapter input, partitions, convergence, compaction and restart. The
-remaining Schwi tests exercise C++ replication with fixed test models; they are
-not a claim of runtime-JS physical-board validation. `library_tests` retains cache
-recovery and object validation with envelope-only fixtures. `bayou_node_tests`
-also runs a laptop root that has no device adapter for its device type and replays the
-player device's state exactly, and a scoped session whose random environment start value
-is the same for the root's own headless part, the loaded classes it replays the players with, and both player devices.
+`library_tests` checks cache recovery and object validation with envelope-only fixtures.
 `routing_game_schwi_tests` plays the v3 round of the [routing game example](../ts/games/routing-game/README.md)
 through `Node` over the Schwi radio in the default mode: sixteen routers, truck guests on
 NTAG213 cards, a crash, a refused early `finish` and a win every router shows, the twelve
@@ -323,40 +299,36 @@ rejects truncated, trailing, unsorted, duplicate and out-of-range packages and
 pause bytes,
 counts the reads of decoding an index while skipping 50 KB of code, round-trips
 setups and the root's notes, runs `validate_setup` over a table
-with every problem code, checks that an ABI 2 header is ABI 1's with another ABI byte and
-that a 301-device setup is valid (no device limit), and checks the environment derivation's
+with every problem code, refuses a package of another runtime ABI and live corrections without a full root, and
+checks that a 301-device setup is valid (no device limit), and checks the environment derivation's
 test vector.
 
 `node_clock_schwi_tests` ports the clock-recovery scenarios of the removed session-control
-suites to runtime `Node`. A full root with file archives and two player devices run the cached
-combat package over Schwi radio and Disnet Flood. It checks that a restarted root
-resumes its clock from neighbours and pauses at its boot, refusing local input until
+suites to runtime `Node`. A full root and two player devices play the `lights-score` package
+over Schwi radio and Disnet Flood. It checks that a restarted root
+resumes its clock from neighbours and pauses at its boot, refusing the players' input until
 then; that a lonely root goes on from its last save, and takes its neighbours' later clock when it meets them;
 that a disconnected, restarted player device keeps its session and phase and is never ahead;
-repeated player-device, root and whole-field restarts without losing committed events; and
+repeated player-device, root and whole-field restarts without losing a record; and
 that u32 session-clock exhaustion stops the session with the hard error `Error::Clock`,
 indicated on the next render tick, without admitting an event. The
-renderer's pause argument is checked along the way. `bayou_js_tests` additionally
-proves that rendering in either phase cannot alter replay or admission, and that events of
-all 23 payload words, each at its five-byte worst case, replay equal on the root, after
-the trimmed wire, and after recovery from the journal.
+renderer's pause argument is checked along the way.
 
 `bayou_relay_tests` and `node_relay_schwi_tests` cover [relays](../docs/radio.md):
-the relay ring's byte capacity, eviction order and dedupe, carried routing and the
-turns between histories and traffic classes; then, through `Node` over Schwi, an owner
-committing through a walking relaying resident, a relaying resident that keeps its own history's share, and
-three relaying residents under 20 % loss.
+the relay ring's byte capacity, eviction order and dedupe, and carrying uplink and ack frames; then,
+through `Node` over Schwi, a player device whose records reach the root through a walking relaying resident, a
+relaying player device that keeps its own records going, and three relaying residents under 20 % loss.
 
 `bayou_publication_traffic_tests` and `node_publication_schwi_tests` cover
 [publications](../docs/full-root.md): frames, tables and passing values on between
 residents; then, through `Node` over Schwi with the `publications` package, a neighborhood
-value in and out of reach, a global value crossing three hops under loss and
-reordering, identical environment values on every resident and the root, and publications
-sharing the budget with a resident's history and its relay, all under a full root since
-step 7 (games with a partial root share state through the state carrier instead).
+value in and out of reach, a global value and a global Sum crossing three hops under loss and
+reordering, identical values of the game on every resident and the root, and publications
+sharing the budget with a resident's own records and its relay, all under a full root
+(games with a partial root share state through the state carrier instead).
 
 `node_loading_tests` wires devices directly and checks [session loading](../docs/sessions.md)
-with the runtime `partial` and `combat` packages:
+with the runtime `partial` and `timers` packages:
 
 - An unassigned device reports `unassigned` without the game and runs no JS, yet
   still asks for the game. Unknown classes, missing device adapters, unused setup keys
@@ -372,8 +344,8 @@ with the runtime `partial` and `combat` packages:
 - A crash storing a new session's register (read-only host flash), and power cut at
   each write of a session switch: the previous session stays in force with its events, or
   the new session starts empty. New sessions start paused, and a
-  full-root player device's sequence numbers continue across compaction and restarts and
-  are all committed.
+  full-root player device's record numbers continue across restarts and the root holds
+  them all.
 - Legacy control storage, including older firmware's `tet_control` journal at the
   start of the merged `tet_journal` partition, is refused at boot and cleared only by
   `Node::clear_legacy_session_control`, which keeps the library and refuses current storage.

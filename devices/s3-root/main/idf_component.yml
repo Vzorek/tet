@@ -1,6 +1,4 @@
 dependencies:
-  # tet_archive, the full root's owner-history archive (docs/devices.md).
-  joltwallet/littlefs: "^1.14"
   # bricks, at the commit in bricks.commit (scripts/bricks.py pin)
   chronicler:
     git: https://github.com/haberturdeur/bricks.git

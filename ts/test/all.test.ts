@@ -90,16 +90,15 @@ test("a count reads at most 4 bytes of numbers up to 2147483647, of a class of d
     /where of all is an atLeast, atMost or is test/);
 });
 
-test("a count needs a full root, pausedCorrectionsOnly, and a precondition or a guard", async () => {
+test("a count needs a full root and a precondition or a guard", async () => {
   await refused(`export const game = defineGame({ state: { global: { unlocked: Flag() } } });
 export const artefact = deviceClass({ name: "artefact", state: { local: { n: number({ min: 0, max: 1 }, 0) } } });
 artefact.on("x", artefact.state.local.n.set(1)).precondition(artefact.all.count().atLeast(2));
 export default definePackage({ root: "partial", classes: [artefact] });`, /global state of class "artefact", which has none/);
-  await refused(`export const game = defineGame({});
+  await builds(`export const game = defineGame({});
 export const artefact = deviceClass({ name: "artefact", state: { global: { n: number({ min: 0, max: 1 }, 0) } } });
 artefact.on("x", artefact.state.global.n.set(1)).precondition(artefact.all.count().atLeast(2), artefact.state.global.n.set(0));
-export default definePackage({ root: "full", corrections: "liveCorrections", classes: [artefact] });`,
-  /count of devices \(all\) needs corrections: "pausedCorrectionsOnly"/);
+export default definePackage({ root: "full", corrections: "liveCorrections", classes: [artefact] });`);
   await refused(artefacts(`artefact.on("after", artefact.state.global.charged.set(0)).postcondition(artefact.all.count().atLeast(1));`),
     /postcondition of event "after" tests a count of devices/);
   await builds(artefacts(`artefact.on("seen", guards().when(artefact.all.count().atLeast(3), artefact.state.global.charged.set(0)));`));

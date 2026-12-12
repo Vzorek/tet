@@ -12,7 +12,7 @@ import { bundleCallbacks, unwrappedCallbacks } from "../analysis/callbacks.js";
 import { readDeviceClasses } from "../analysis/device-class.js";
 import { buildGame, runGameDefinition } from "../analysis/game-build.js";
 import { InvalidDefinition, type GameModel } from "../analysis/game-model.js";
-import { partialGameSource, runtimeGameSource } from "../analysis/runtime-game.js";
+import { partialGameSource } from "../analysis/runtime-game.js";
 
 // JS callbacks (docs/screens.md): what the build refuses in a callback and the library code it bundles,
 // and what the generated logic does with a callback's writes. bayou_js_tests' callbacks::run runs the callbacks example on
@@ -736,12 +736,12 @@ player.on("e", run(({ api }) => { api.timers.later.start(2000); }));`));
   assert.equal(won.once.status, "unknown");
 });
 
-test("a callback under a full root schedules on the Bayou runtime", async () => {
+test("a callback under a full root schedules", async () => {
   const body = (call: string) => `player.on(player.timer("later"), player.state.local.gold.set(1));
 player.on("e", run(({ api }) => { ${call} }));`;
   const { games, errors } = await compile(apiProject(body(`api.timers.later.start(2000);`), `root: "full"`));
   assert.deepEqual(errors, []);
-  const logic = runtimeGameSource(games!.find(item => item.classInfo?.name === "player")!);
+  const logic = partialGameSource(games!.find(item => item.classInfo?.name === "player")!, [], true);
   assert.match(logic, /"e\\tschedule\\tlater\\t1\\t0\\nc\\t/);
 });
 
@@ -1084,21 +1084,6 @@ test("the build loads each class in the devices' engine with each of its adapter
 
 test("a callback uses no arguments object", async () => {
   assert.match((await refused("function ({ local }: any) { const all: any = arguments; all[0].other = 1; }")).join(), /cannot use arguments/);
-});
-
-test("under \"liveCorrections\", a callback leaves every replayed property unknown", async () => {
-  for (const body of ["player.state.local.gold.atLeast(1), run(({ local }) => { local.gold = 1; })", "run(({ local }) => local.gold > 1), player.state.local.gold.set(1)"]) {
-    const { games, errors } = await compile(`import { definePackage, defineGame, deviceClass, run, Flag, Sum, Max, device, number, ring } from ${authoringImport};
-export const player = deviceClass({ name: "player", state: { local: { gold: number({ min: 0, max: 9 }, 5) } } });
-player.on("e", player.state.local.gold.set(2)).precondition(${body});
-export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });
-`);
-    assert.deepEqual(errors, []);
-    const result = (await verifyScopedPackage(games!, { resourceLimit: 10_000_000 })).classes.flat()[0];
-    for (const key of ["invariantPreservation", "preconditionStability", "commutativity", "invariantConfluence"] as const) {
-      assert.equal(result[key].status, "unknown", `${body}: ${key}`);
-    }
-  }
 });
 
 test("a callback with an api records the game time, in a guard, a merge or a reaction too", async () => {

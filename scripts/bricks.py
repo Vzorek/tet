@@ -5,7 +5,7 @@
                                    `idf.py reconfigure` in each of devices/ updates its lock
     scripts/bricks.py check        fails if a manifest or a lock has another commit
     scripts/bricks.py checkout     puts bricks at that commit, or a link to BRICKS_DIR, into .bricks, for what is not
-                                   built by CMake (Studio, test/storage_faults), and prints where
+                                   built by CMake (Studio), and prints where
 """
 import os
 import pathlib

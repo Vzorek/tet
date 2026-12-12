@@ -1,18 +1,17 @@
 // Loading status, retry semantics, root setup validation, and restart or session switch power cuts through Node,
-// with runtime packages. Residents are wired directly; node_loading_schwi_tests covers the radio network.
-#include "bricks/tet/bayou/root_services.hpp"
+// with runtime packages: the `partial` game under a partial root and the `timers` game under a full root, both played
+// in a `PartialSession` and started at once, without waiting for the root. Residents are wired directly;
+// node_loading_schwi_tests covers the radio network.
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 
 #include <cstdlib>
-#include <filesystem>
 #include <functional>
 #include <iostream>
 #include <memory>
 #include <new>
 #include <source_location>
 #include <string>
-#include <unistd.h>
 
 // Heap accounting for the ranged-loading measurement: bytes held now, and the most held since the last reset.
 namespace heap {
@@ -98,9 +97,9 @@ struct Flash {
 
 struct Packages {
     std::vector<std::uint8_t> partial; ///< Class `player`, partial root.
-    std::vector<std::uint8_t> combat; ///< Class `game`, full root.
+    std::vector<std::uint8_t> full; ///< Class `player`, full root: timers.
     std::string partial_name;
-    std::string combat_name;
+    std::string full_name;
 };
 
 constexpr std::uint64_t root_mac = 33, player_mac = 44, spare_mac = 55;
@@ -168,7 +167,7 @@ void unassigned_devices_need_no_game(const Packages& packages) {
     require(spare.node->status() == Status::Unassigned && spare.node->problem() == "unassigned",
             "a device that declares no class is unassigned as soon as it has the session and the setup");
     require(!spare.node->library().contains(game), "it does not wait for the game");
-    require(!spare.node->render(0) && !spare.node->input("kill", 1) && spare.node->owner(2) == nullptr,
+    require(!spare.node->render(0) && !spare.node->input("kill", 1) && (!spare.node->partial() || !spare.node->partial()->local()),
             "and runs no game code");
 
     spare.node->poll(400);
@@ -195,7 +194,8 @@ void invalid_assignments_do_not_run(const Packages& packages) {
         require(resident.node->status() == (linked ? Status::Invalid : Status::Unassigned),
                 "a device that cannot join with the class it was given is invalid, with its own one it waits");
         require(resident.node->problem() == problem, "with the reason");
-        require(resident.node->owner(2) == nullptr && !resident.node->render(0), "and instantiates no game");
+        require((!resident.node->partial() || !resident.node->partial()->local()) &&
+                    !resident.node->render(0), "and instantiates no game");
 
         const auto attempts = resident.node->_load_attempts;
         resident.put(tet::encode(lineup(packages.partial_name, 2, {})));
@@ -263,32 +263,26 @@ void missing_objects_are_retried(const Packages& packages) {
             "the part is played once the last object arrives");
 }
 
-/// A game with a partial root built before the partial-root runtime (execution ABI 1) does not play: it is the hard
-/// error `Package`.
-void legacy_partial_packages_are_refused(const Packages& packages) {
+/// A game built for another runtime ABI than 2 is never stored: the library refuses it, so a device of a session of it
+/// waits for the game, without an error.
+void packages_of_another_runtime_abi_are_refused(const Packages& packages) {
     Resident resident(player_mac);
-    std::vector<std::pair<tet::Error, std::uint64_t>> told;
-    resident.node->on_failure = [&](tet::Error error, std::uint64_t session, std::string_view) {
-        told.push_back({error, session});
-    };
     auto legacy = packages.partial;
     const auto abi = 1 + 2 + packages.partial_name.size() + 4 + 2;
-    require(legacy[abi] == 2, "the partial-root package is built for the partial-root runtime");
+    require(legacy[abi] == tet::PackageIndex::runtime_abi, "the package is built for runtime ABI 2");
 
     legacy[abi] = 1;
-    legacy[abi - 2] = 4; // An ABI 1 package reconciles "liveCorrections".
-    require(tet::decode_package_index(legacy).execution != tet::PackageIndex::Execution::Partial, "an ABI 1 index");
+    const auto message = "unsupported package runtime ABI: rebuild this game";
+    require(refusal([&] { tet::decode_package_index(legacy); }) == message, "an ABI 1 index is refused");
+    require(refusal([&] { resident.put(legacy); }) == message, "and so is storing the game");
 
-    const auto setup_bytes =
-        tet::encode(lineup(packages.partial_name, 1, {}));
-    resident.put(setup_bytes);
-    resident.follow(1, 1, resident.put(legacy));
-    require(resident.node->status() == Status::Failed && resident.node->error() == tet::Error::Package &&
-                resident.node->problem() ==
-                    "rebuild this game: games with a partial root run on the partial-root runtime",
-            "an ABI 1 game with a partial root is refused");
-    require(told.size() == 1 && told[0].first == tet::Error::Package && told[0].second == 1,
-            "and the failure is told once, with its session, e.g. for the failure log");
+    const auto game = tet::object_id(legacy);
+    require(!resident.node->library().contains(game), "it is not in the library");
+    resident.put(tet::encode(lineup(packages.partial_name, 1, {})));
+    resident.follow(1, 1, game);
+    require(resident.node->status() == Status::Waiting && resident.node->problem().starts_with("waiting for game ") &&
+                !resident.node->error(),
+            "a device of a session of it waits for the game");
 }
 
 void deterministic_failures_wait_for_another_run(const Packages& packages) {
@@ -375,9 +369,8 @@ struct Pair {
     Flash root_flash, player_flash;
     std::vector<std::uint8_t> game;
     std::string game_name;
-    std::string class_name;
+    std::string class_name = "player";
     bool full;
-    std::filesystem::path archive;
     std::unique_ptr<Node> root, player;
     std::uint64_t now = 0;
     std::uint64_t booted = 0; ///< When the player device was: its clock counts from there.
@@ -385,12 +378,8 @@ struct Pair {
     std::uint16_t number = 0;
 
     Pair(const Packages& packages, bool full_root)
-        : game(full_root ? packages.combat : packages.partial),
-          game_name(full_root ? packages.combat_name : packages.partial_name),
-          class_name(full_root ? "game" : "player"), full(full_root),
-          archive(std::filesystem::temp_directory_path() /
-                  ("tet-node-loading-" + std::to_string(::getpid()) + (full_root ? "-full" : "-partial"))) {
-        std::filesystem::remove_all(archive);
+        : game(full_root ? packages.full : packages.partial),
+          game_name(full_root ? packages.full_name : packages.partial_name), full(full_root) {
         boot_root();
         boot_player();
     }
@@ -398,19 +387,13 @@ struct Pair {
     ~Pair() {
         player.reset();
         root.reset();
-        std::filesystem::remove_all(archive);
     }
 
     void boot_root() {
         root.reset();
-        Node::RootServices services;
-        if (full)
-            services = bayou::file_root_services(archive, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
-                                                           .total_arena_bytes = bayou::SessionGame::arena_bytes});
-
         root = std::make_unique<Node>(
             root_flash.storage(), root_mac, "generic", "", tet::bayou::link_datagram_bytes, true, [] { return 7; },
-            full ? tet::RootType::Full : tet::RootType::Partial, services);
+            full ? tet::RootType::Full : tet::RootType::Partial);
         root->library().put(game);
         wire(*root, [this](const std::vector<std::uint8_t>& bytes) {
             deliver([&] { player->receive(root_mac, bytes, now - booted); });
@@ -453,20 +436,26 @@ struct Pair {
         }
     }
 
-    /// Events the player device played in its session: its owner history's in a game with a full root, its local play's in
-    /// a game with a partial root; none while it waits for the session's objects.
+    /// Events the player device played in its session; none while it waits for the session's objects.
     std::uint32_t sent() const {
-        if (!full && (!player->partial() || !player->partial()->local()))
+        if (!player->partial() || !player->partial()->local())
             return 0;
 
-        return full ? player->owner(2)->progress().received[1] : player->partial()->local()->sequence() - 1;
+        return player->partial()->local()->sequence() - 1;
     }
 
-    /// One event of the player device's part: `discover` in the game with a partial root, a submitted payload in the
-    /// full one.
+    /// One event of the player device's part: `discover` in the partial game, `open` in timers, which needs 10 s of
+    /// the game played.
     bool play(std::uint64_t at) {
-        return full ? player->submit(2, {1}, at - booted) == bayou::Result::Applied
-                    : player->input("discover", at - booted);
+        return player->input(full ? "open" : "discover", at - booted);
+    }
+
+    /// The root's view of the player device in a game with a full root.
+    const tet::partial::RootViews::Device& views() const {
+        const auto* session = root->partial();
+        const auto* device = session && session->views() ? session->views()->device(player_mac) : nullptr;
+        require(device != nullptr, "the root keeps a view of the player device");
+        return *device;
     }
 };
 
@@ -595,20 +584,20 @@ void restarts_never_reuse_event_identities(const Packages& packages) {
     require(pair.root->status() == Status::Loaded && pair.player->status() == Status::Loaded, "both load");
 
     pair.root->start(pair.now);
-    pair.run(200);
+    pair.run(11'000);
     for (unsigned round = 0; round < 3; ++round) {
         for (unsigned i = 0; i < 3; ++i)
             require(pair.play(pair.now), "the player device plays");
 
-        pair.run(35'000);
+        pair.run(5000);
     }
 
-    require(pair.root->owner(2)->progress().committed == 9, "the root committed every event");
+    require(pair.sent() == 9 && pair.views().admitted == 9, "the root holds every event");
 
     const auto sent = pair.sent();
     pair.boot_player();
     pair.run(200);
-    require(pair.sent() == sent, "the restarted player device recovers its sequence past compaction");
+    require(pair.sent() == sent, "the restarted player device recovers its sequence from its journal");
     require(pair.play(pair.now) && pair.sent() == sent + 1,
             "its next event takes the next sequence number");
 
@@ -620,9 +609,9 @@ void restarts_never_reuse_event_identities(const Packages& packages) {
     require(pair.play(pair.now) && pair.sent() == sent + 2,
             "also after everything restarted");
 
-    pair.run(40'000);
-    require(pair.root->owner(2)->progress().committed == 11, "the root commits both: neither identity was reused");
-    require(pair.root->owner(2)->view() == pair.player->owner(2)->view(), "and both agree");
+    pair.run(10'000);
+    require(pair.views().admitted == 11, "the root holds both: neither identity was reused");
+    require(pair.views().view->actual() == pair.player->partial()->local()->state(), "and both agree");
 }
 
 /**
@@ -635,9 +624,8 @@ void devices_join_mid_run(const Packages& packages, bool full) {
     pair.create();
     pair.root->start(pair.now);
     pair.run(2000);
-    // The root plays the game's class `game` and admits itself; the partitioned game has none.
-    const std::size_t root = full ? 0 : 1;
-    require(pair.root->device().state().admitted.size() == root, "the session goes on with the root alone");
+    const auto root = pair.root->device().state().admitted.size();
+    require(!pair.root->device().state().admission(player_mac), "the session goes on without the device");
 
     pair.boot_player();
     pair.run(15'000);
@@ -647,8 +635,8 @@ void devices_join_mid_run(const Packages& packages, bool full) {
             "the device joined the running session and loads its part");
     require(pair.play(pair.now) && pair.sent() == 1, "and plays");
 
-    pair.run(full ? 40'000 : 2000);
-    require(!full || pair.root->owner(2)->progress().committed == 1, "the root commits its event");
+    pair.run(2000);
+    require(!full || pair.views().admitted == 1, "the root holds its event");
 
     const auto seq = control.seq;
     pair.boot_player();
@@ -718,7 +706,7 @@ void members_play_without_the_root(const Packages& packages, bool full) {
     pair.create();
     pair.run(15'000);
     pair.root->start(pair.now);
-    pair.run(1000);
+    pair.run(full ? 11'000 : 1000);
     require(pair.play(pair.now), "the device plays");
 
     pair.root.reset();
@@ -794,14 +782,14 @@ void legacy_control_storage_is_cleared_explicitly(const Packages& packages) {
 int main(int argc, char** argv) {
     require(argc == 2, "usage: node_loading_tests <bayou_js directory>");
     const Packages packages{.partial = tet::test::read_package(argv[1], "partial"),
-                            .combat = tet::test::read_package(argv[1], "combat"),
+                            .full = tet::test::read_package(argv[1], "timers"),
                             .partial_name = tet::decode_package_index(tet::test::read_package(argv[1], "partial")).name,
-                            .combat_name = tet::decode_package_index(tet::test::read_package(argv[1], "combat")).name};
+                            .full_name = tet::decode_package_index(tet::test::read_package(argv[1], "timers")).name};
 
     unassigned_devices_need_no_game(packages);
     invalid_assignments_do_not_run(packages);
     missing_objects_are_retried(packages);
-    legacy_partial_packages_are_refused(packages);
+    packages_of_another_runtime_abi_are_refused(packages);
     deterministic_failures_wait_for_another_run(packages);
     the_root_validates_setups(packages);
     loading_reads_only_the_needed_code(packages);

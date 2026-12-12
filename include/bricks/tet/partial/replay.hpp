@@ -21,7 +21,7 @@ namespace bricks::tet::partial {
  * Every record runs as it ran, guard and action, with no reservations,
  * every read from the record (an LVar threshold that held stays true). These
  * take the next number: `E`, each firing of a `C`, `L`, a part's ending (an `R` of type 0) and an `X`, which sets the
- * values a pause correction names; other `R` records, an `H`, a `V` and a `P` change nothing. It holds no play of its
+ * values a correction names or runs the merge it names; other `R` records, an `H`, a `V` and a `P` change nothing. It holds no play of its
  * own: `apply` advances the `Played` it is given.
  */
 class Replay {
@@ -84,6 +84,10 @@ class Replay {
 
             auto after = played.state;
             correction->apply(m_game, after);
+
+            if (correction->event)
+                run_merge(m_game, m_session, m_owner, played, after, *correction);
+
             played.corrected = correction->number;
             number(played, after);
         } else if (kind != LocalRecords::snapshot_kind && kind != LocalRecords::held_kind &&
@@ -154,7 +158,40 @@ class Replay {
         return false;
     }
 
+    /**
+     * Runs on `state` the merge that `correction` names, of device `owner`'s own event, as record `played.sequence`: its
+     * changes of the device's own state (docs/full-root.md), on the event's recorded values. What it changes of shared
+     * values is the root's, which counted it already. One that the class does not have, or that fails, changes nothing,
+     * on the device as on the root.
+     */
+    static void run_merge(Game& game, std::uint32_t session, DeviceId owner, const Played& played, State& state,
+                          const Correction& correction) {
+        const bayou::ExecutionContext context{
+            .id = {.origin = static_cast<bayou::Origin>(owner), .sequence = played.sequence},
+            .epoch = session,
+            .origin_identity = owner,
+            .owner_identity = owner};
+        Unshared ignored;
+        const Game::Call call{.entry = Game::Entry::Event, .code = correction.event, .values = correction.values};
+        auto merged = state;
+
+        try {
+            if (game.execute(merged, call, context, Recorded{}, ignored, Game::Phases::Merge) == Game::Outcome::Applied)
+                state = merged;
+        } catch (const std::runtime_error&) {
+        }
+    }
+
   private:
+    /// What a merge run by a correction emits: nothing anyone takes.
+    struct Unshared final : bayou::Effects {
+        void request(std::uint32_t, std::span<const std::uint8_t>) override {}
+
+        void push_timeline_event(std::uint32_t, std::span<const std::uint8_t>) override {}
+
+        void read(std::uint32_t, std::uint32_t, std::uint32_t) override {}
+    };
+
     Game& m_game;
     std::uint32_t m_session = 0;
     DeviceId m_owner = 0;

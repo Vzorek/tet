@@ -12,7 +12,7 @@ device folders' bench scripts. What each device is:
 | --- | --- | --- |
 | `semaphore` | [`semaphore/`](semaphore/) | ESP32-C3 bench console: ESP-NOW radio, line console over USB Serial/JTAG, a partial root or a resident |
 | `rg_box` | [`rg_box/`](rg_box/) | Original routing-system ESP32 box: 320×240 display, touch buttons, MFRC522 reader, DAC speaker and UART console; a partial root or resident ([interaction layer](../docs/devices.md)) |
-| `s3-root` | [`s3-root/`](s3-root/) | ESP32-S3 N16R8 (16 MiB flash, 8 MiB PSRAM): the same console over UART0, a full root when chosen as root (with a LittleFS history archive), else a resident |
+| `s3-root` | [`s3-root/`](s3-root/) | ESP32-S3 N16R8 (16 MiB flash, 8 MiB PSRAM): the same console over UART0, a full root when chosen as root, else a resident |
 
 `idf.py build` makes images for games, at full radio power (20 dBm); these are what
 [`scripts/firmware.py`](../scripts/firmware.py) builds and the [flasher](../docs/flasher.md) offers. The bench's images add
@@ -59,11 +59,11 @@ source "$IDF_PATH/export.sh"
 idf.py -C devices/s3-root -B ~/.cache/s3-root-bench -DTET_BENCH=ON build
 benchd lease soc=esp32s3 psram=octal --ttl 20m \
     -- python devices/s3-root/root_bench_test.py ~/.cache/s3-root-bench \
-       <full-charging package dir> <timers package dir> <out dir> [--no-flash]
+       <full-charging package dir> <out dir> [--no-flash]
 ```
 
 `root_bench_test.py` is the one-board run of an s3-root as a full root
-([devices](../docs/devices.md)); the package dirs are the output of
+([devices](../docs/devices.md)); the package dir is the output of
 `game-build-cli.js --project games/<game>/tsconfig.json`.
 
 ## Four boards

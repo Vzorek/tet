@@ -57,8 +57,6 @@ export interface RuntimePackage {
   expectedHours?: number;
   /** How long after its event a merge marked "auto" applies by itself, in ms (definePackage's `autoMergeAfter`). */
   autoMergeAfter?: number;
-  /** The execution ABI: 1 (default) Bayou replicas, 2 the partial-root runtime. */
-  abi?: 1 | 2;
   keys: readonly SetupKey[];
   environment: readonly EnvironmentInitializer[];
   classes: readonly {
@@ -166,14 +164,13 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
   const out = new Writer();
   out.integer(71, 1, "magic");
   out.string(game.name, 2, "name"); out.integer(game.revision, 4, "revision");
-  // b0 0: the root refuses to pause. 1: pausable, and the commitment authority skips events made during a pause.
-  // b1–b2: remote reconciliation, 0 never, 2 always.
+  // b0 0: the root refuses to pause. 1: pausable.
+  // b1–b2: corrections, 0 "pausedCorrectionsOnly", 2 "liveCorrections".
   const reconciliation = { pausedCorrectionsOnly: 0, liveCorrections: 2 }[game.corrections ?? "pausedCorrectionsOnly"];
   out.integer((game.allowPause ? 1 : 0) | reconciliation << 1, 1, "pause");
   out.integer(game.requiredRoot === "full" ? 1 : 0, 1, "root");
-  // 1: runtime Bayou JS, never the legacy monotonic modification protocol. 2: the partial-root runtime's exports, which
-  // firmware before them refuses instead of misrunning (docs/rules.md).
-  out.integer(game.abi ?? 1, 1, "abi");
+  // The execution ABI, 2: the partial-root runtime's exports, which firmware that runs another refuses (docs/rules.md).
+  out.integer(2, 1, "abi");
 
   const keys = [...game.keys].sort((a, b) => a.key - b.key);
   const table = keyTable(keys);

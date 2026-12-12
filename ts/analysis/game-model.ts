@@ -218,14 +218,12 @@ export type Operation = {
   apply: Action[];
   reconcile: Action[];
   /**
-   * What the root may do later in the event's place under `corrections: "pausedCorrectionsOnly"`, and by whom, an index in
-   * `applications` (docs/state.md).
+   * What the root may do later in the event's place under a full root, and by whom, an index in `applications`
+   * (docs/state.md).
    */
   merge?: { apply: Action[]; application: number };
   /** The tests of its postcondition, of shared values. */
   post?: number[];
-  /** A merge action that branches: its arms, `reconcile` then empty. */
-  reconcileArms?: RuleArm[];
   contribution?: Contribution;
   captures?: Capture[];
   rejectOnSubmit?: boolean;
@@ -360,7 +358,7 @@ export interface PackageMetadata {
   allowPause?: boolean;
   pausedEvents?: "discard";
   /**
-   * Whether the root may reconcile local state (games with a full root; docs/state.md).
+   * Who may change a device's own state (games with a full root; docs/full-root.md).
    * Absent means `"pausedCorrectionsOnly"`, the only setting of a game with a partial root.
    */
   corrections?: Corrections;
@@ -372,7 +370,7 @@ export interface PackageMetadata {
   kind?: "partial" | "full";
   /** Timeline event types of the root class, by code. */
   timelineEvents?: RootTimelineEvent[];
-  /** The invariant bundle, ES5, when a full root in the default mode checks them (invariants.ts). */
+  /** The invariant bundle, ES5, when a full root checks them (invariants.ts). */
   invariants?: string;
 }
 /** A class of guests, run by hosts of its host classes during a visit. */

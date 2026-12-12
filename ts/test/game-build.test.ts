@@ -10,20 +10,7 @@ import type { BuildOptions } from "../analysis/game-compiler.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
 const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
-const use = `import { definePartitionedGame as define, defineGame, definePackage, deviceClass, random, runtime, sequence, setup, Flag, Sum, number } from ${JSON.stringify(authoring)};\n`;
-const params = `
-  fields: { resources: 1, applied: 0 },
-  targets: { visits: "counter", factory: "flag" },
-  predicates: {
-    stock: { source: "field", name: "resources", atLeast: 1 },
-    visited: { source: "target", name: "visits", atLeast: 1 },
-  },
-`;
-const proof = `verification: {
-  model: { fields: { value: "int" }, transitions: { identity: { assignments: {} } } },
-  property: "invariant-preservation", operation: "identity",
-},`;
-
+const use = `import { defineGame, definePackage, deviceClass, random, runtime, sequence, setup, Flag, Sum, number } from ${JSON.stringify(authoring)};\n`;
 async function scenario(run: (build: (source: string, options?: BuildOptions) => Promise<{
   result: BuildResult; generated: string;
 }>) => Promise<void>): Promise<void> {
@@ -52,105 +39,14 @@ function diagnostics(result: BuildResult): string {
   return result.diagnostics.map(item => formatDiagnostic(item)).join("");
 }
 
-test("builds a definePartitionedGame game deterministically, whatever the order of its operations", async () => {
-  await scenario(async build => {
-    const spend = `spend: {
-      predicate: "stock", apply: [{ field: "resources", kind: "subtract", value: 1 }],
-    }`;
-    const unlock = `unlock: {
-      predicate: "visited", contribution: { target: "factory", value: 1 },
-      requiresStable: true, ${proof}
-    }`;
-    const first = await build(`export default define({ ${params} operations: { ${unlock}, ${spend} } });`);
-    const second = await build(`export default define({ ${params} operations: { ${spend}, ${unlock} } });`);
-    assert.equal(first.result.files.length, 2, diagnostics(first.result));
-    assert.equal(second.result.files.length, 2, diagnostics(second.result));
-    assert.match(diagnostics(first.result), /warning GAME1001: spend -> stock/);
-    for (const file of ["game.js", "package.bin"]) {
-      assert.deepEqual(await readFile(join(first.generated, file)), await readFile(join(second.generated, file)), file);
-    }
-  });
-});
-
-test("builds the partitioned combat game with lethal reconciliation and mutable guards", async () => {
-  const project = fileURLToPath(new URL("../../games/partitioned-combat/tsconfig.json", import.meta.url));
-  const generated = await mkdtemp(join(tmpdir(), "tet-combat-"));
-  try {
-    const result = await buildGame(project, generated);
-    const reports = diagnostics(result);
-    assert.equal(result.files.length, 2, reports);
-    assert.match(reports, /warning GAME1001: killA -> bAlive/);
-    assert.match(reports, /warning GAME1001: killB -> aAlive/);
-    assert.doesNotMatch(reports, /error GAME/);
-  } finally {
-    await rm(generated, { recursive: true, force: true });
-  }
-});
-
-test("rejects definitions that do not run or give no literal data, without writing output", async () => {
-  await scenario(async build => {
-    const dynamic = await build(`
-      declare function executeGameCode(): number;
-      const resources = executeGameCode();
-      export default define({ fields: { resources }, targets: {}, predicates: {}, operations: {} });
-    `);
-    // The build runs the definition, and a declared function that does not exist fails it where it is called.
-    assert.match(diagnostics(dynamic.result), /game\.ts\(4,25\): error GAME1003: Running the game definition failed: executeGameCode is not defined/);
-    assert.deepEqual(await readdir(dynamic.generated), []);
-
-    const opaque = await build(`
-      const resources = new Map() as unknown as number;
-      export default define({ fields: { resources }, targets: {}, predicates: {}, operations: {} });
-    `);
-    assert.match(diagnostics(opaque.result), /game\.ts\(.*error GAME1003: .*must be literal data/);
-    assert.deepEqual(await readdir(opaque.generated), []);
-  });
-});
-
-test("does not grant permanent authorization to mutable guards or unknown proofs", async () => {
-  await scenario(async build => {
-    const output = await build(`export default define({ ${params} operations: {
-      bad: { predicate: "stock", contribution: { target: "factory", value: 1 }, requiresStable: true },
-      timedOut: { contribution: { target: "visits", value: 1 }, requiresStable: true, ${proof} },
-    } });`, { resourceLimit: 0 });
-    assert.match(diagnostics(output.result), /error GAME1001: bad -> stock/);
-    assert.match(diagnostics(output.result), /error GAME1003: timedOut: .*zero/);
-    assert.deepEqual(await readdir(output.generated), []);
-  });
-});
-
-const disproven = `verification: {
-  model: {
-    fields: { value: "int" },
-    transitions: { update: { assignments: { value: { kind: "int", value: -1 } } } },
-  },
-  property: "invariant-preservation", operation: "update",
-},`;
-
-test("a disproven model blocks a permanent operation while an ordinary one still builds", async () => {
-  await scenario(async build => {
-    const permanent = await build(`export default define({ ${params} operations: {
-      visit: { contribution: { target: "visits", value: 1 }, ${disproven} },
-    } });`);
-    assert.match(diagnostics(permanent.result), /error GAME1002: visit: .*supplied model.*Counterexample/);
-    assert.deepEqual(await readdir(permanent.generated), []);
-
-    const ordinary = await build(`export default define({ ${params} operations: {
-      spend: { apply: [{ field: "resources", kind: "subtract", value: 1 }], ${disproven} },
-    } });`);
-    assert.match(diagnostics(ordinary.result), /warning GAME1002: spend: .*supplied model.*Counterexample/);
-    assert.equal(ordinary.result.files.length, 2, diagnostics(ordinary.result));
-  });
-});
-
 const randomClass = (captures: string, value = "rolls.damage", extra = "") => `
   const schema = { local: { health: number({ min: 0, max: 100 }, 100), gold: number(0) } };
   const player = deviceClass({ name: "player", state: schema });
   const rolls = random.capture(${captures});
   ${extra}
   const hit = sequence(player.state.local.health.subtractClamped(${value}), player.state.local.gold.add(rolls.loot.at(0)));
-  player.on("hit", hit).precondition(player.state.local.health.atLeast(1), hit);
-  export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });
+  player.on("hit", hit).precondition(player.state.local.health.atLeast(1));
+  export default definePackage({ root: "full", classes: [player] });
 `;
 const randomMap = '{ damage: random.u32(5, 20), loot: random.list(3, random.u32(1, 10)) }';
 
@@ -160,7 +56,6 @@ test("device event captures build the same, independent of map property order", 
     const reordered = await build(randomClass('{ loot: random.list(3, random.u32(1, 10)), damage: random.u32(5, 20) }'));
     assert.equal(first.result.files.length, 3, diagnostics(first.result));
     assert.equal(reordered.result.files.length, 3, diagnostics(reordered.result));
-    assert.match(diagnostics(first.result), /warning GAME100[13]/);
     // Both captures are drawn at random: their last argument says no payload word records them.
     const logic = await readFile(join(first.generated, "class-1.js"), "utf8");
     assert.match(logic, /captureDefinition\(1, \d+, 5, 20, 1, 0\)/);
@@ -194,21 +89,18 @@ test("capture validation rejects unbound, dynamic, duplicate and oversized draws
   });
 });
 
-test("device class rejects forged stable actions and dynamic registrations", async () => {
+test("device class rejects duplicate event registrations", async () => {
   await scenario(async build => {
     for (const source of [
-      `const p = deviceClass({ name: "p", state: { local: {health: number(100)} } });
-       p.on("bad", p.state.local.health.subtract(1) as import(${JSON.stringify(authoring)}).StableAction);
-       export default definePackage({ root: "full", corrections: "liveCorrections", classes: [p] });`,
       `const p = deviceClass({ name: "p", state: { global: {flag: Flag()} } });
-       p.on("bad", p.state.global.flag.raise()); p.on("bad", p.state.global.flag.raise()); export default definePackage({ root: "full", corrections: "liveCorrections", classes: [p] });`,
+       p.on("bad", p.state.global.flag.raise()); p.on("bad", p.state.global.flag.raise()); export default definePackage({ root: "full", classes: [p] });`,
     ]) {
       const output = await build(source);
       assert.equal(output.result.files.length, 0, diagnostics(output.result));
       assert.deepEqual(await readdir(output.generated), []);
     }
     const stable = await build(`const p = deviceClass({ name: "p", state: { global: {visits: Sum()} } });
-      p.on("visit", p.state.global.visits.add(1)); export default definePackage({ root: "full", corrections: "liveCorrections", classes: [p] });`);
+      p.on("visit", p.state.global.visits.add(1)); export default definePackage({ root: "full", classes: [p] });`);
     assert.equal(stable.result.files.length, 3, diagnostics(stable.result));
   });
 });

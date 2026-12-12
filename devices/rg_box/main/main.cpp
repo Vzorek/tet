@@ -504,8 +504,6 @@ class Console {
 
             if (!m_hardware.set(reading, value))
                 throw std::runtime_error("unknown reading");
-        } else if (name == "checkpoint") {
-            result = m_node.checkpoint();
         } else if (name == "root") {
             store_is_root(read_hex(in) != 0);
         } else if (name == "class") {

@@ -475,11 +475,11 @@ replies = [live('0000000000000009', [meet(70, A, 'enter')], { newest: 70, oldest
 await poll();
 assert.match($('live-status').textContent, /5 meetings missed/);
 
-// A game whose root keeps no views explains why, a full root under "liveCorrections" included.
-replies = [() => ({ status: 409, body: { error: "device: no full root's views are loaded (none without a run, under a partial root, or under corrections liveCorrections)" } })];
+// A game whose root keeps no views explains why.
+replies = [() => ({ status: 409, body: { error: "device: no full root's views are loaded (none without a session, or under a partial root)" } })];
 await poll();
 assert.match($('live-status').textContent, /cannot be watched/);
-assert.match($('live-detail').textContent, /corrections "liveCorrections"/);
+assert.match($('live-detail').textContent, /a partial root keeps none/);
 
 // A warning names the devices as the page does.
 assert.equal(warnings(`invariant "hp" does not hold: device ${pat}, ${B} and 2 more`)[0].detail, 'hp: Q7, badge 0002, + 2. The game goes on. Its designer knows what it means.');

@@ -36,7 +36,7 @@ export function cardLayout(game: GameModel): { layout?: CardLayout; problems: Ca
   return {
     layout: {
       hosts: guest.hosts.reduce((mask, host) => mask | 1 << host, 0) >>> 0,
-      statePages: Math.ceil(layoutOf(game, true).bytes / 4),
+      statePages: Math.ceil(layoutOf(game).bytes / 4),
     },
     problems,
   };

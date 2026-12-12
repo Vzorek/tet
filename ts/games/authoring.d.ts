@@ -1,36 +1,3 @@
-import type { VerificationQuery } from "../verification/model.js";
-
-export interface PredicateDefinition {
-  readonly source: "field" | "target";
-  readonly name: string;
-  readonly atLeast: number;
-}
-
-export interface FieldUpdate {
-  readonly field: string;
-  readonly kind: "add" | "subtract";
-  readonly value: number;
-}
-
-export interface Operation {
-  readonly predicate?: string;
-  readonly apply?: readonly FieldUpdate[];
-  readonly reconcile?: readonly FieldUpdate[];
-  readonly contribution?: { readonly target: string; readonly value: number };
-  readonly requiresStable?: boolean;
-  readonly verification?: VerificationQuery | readonly VerificationQuery[];
-}
-
-export interface GameDefinition {
-  readonly fields: Readonly<Record<string, number>>;
-  readonly targets: Readonly<Record<string, "flag" | "counter">>;
-  readonly predicates: Readonly<Record<string, PredicateDefinition>>;
-  readonly operations: Readonly<Record<string, Operation>>;
-}
-
-/** Build-time declaration. Native code implements the game and these data types. */
-export declare function definePartitionedGame<const D extends GameDefinition>(definition: D): D;
-
 // Device-class authoring. All functions below are build-time descriptions;
 // none load a JavaScript game runtime onto the device.
 declare const actionBrand: unique symbol;
@@ -437,10 +404,8 @@ export interface ReadableU32Field extends ReadableField<number> {
   isNot(value: U32PredicateOperand): Predicate;
 }
 /**
- * A number field's writes. Played by `LocalPlay` and on the root (a partial root, the default mode of a full root, and
- * the game), a result past the declared bounds clamps to them, local and global fields alike:
- * only a guard stops an event. Under corrections
- * `"liveCorrections"` a device class's result past them fails the action.
+ * A number field's writes. A result past the declared bounds clamps to them, local and global fields alike: only a
+ * guard stops an event.
  */
 export interface U32Field<S extends FieldScope = FieldScope> extends ReadableU32Field, Scoped<S> {
   set(value: U32Operand): Action;
@@ -897,20 +862,18 @@ export declare function deviceClass<const S extends StateGroups = Record<never, 
 export type RootRequirement = "partial" | "full";
 /**
  * What becomes of events a device created while the run was paused, before it heard of the pause. Only for a pausable
- * game, which must say so: `discard`. Under corrections `"liveCorrections"` the commitment authority skips them, judged
- * by the root's timeline; in the default mode and under a partial root it changes nothing, since a device ignores
- * inputs once it hears of the pause and keeps what it made before (docs/full-root.md).
+ * game, which must say so: `discard`. It changes nothing, since a device ignores inputs once it hears of the pause and
+ * keeps what it made before (docs/full-root.md).
  */
 export type PausedEvents = "discard";
 /**
- * Whether the root may reconcile local and neighborhood state in a game with a full root
- * (docs/state.md). `"pausedCorrectionsOnly"`, the default: every field has one writer,
- * its own device, and an event applies once, on the device. Only its tests of values of the game are judged again by the root,
- * and a merge changes values of the game only (docs/state.md). The root reaches devices only through timeline events, shared
- * values and the organizer's corrections.
- * `"liveCorrections"`: the root
- * replays whole events in commit order, local writes included; a tick, onEnter or onLeave takes no merge action, and
- * a refused one does nothing. A game with a partial root has only `"pausedCorrectionsOnly"`.
+ * Who may change a device's own state in a game with a full root (docs/state.md). `"pausedCorrectionsOnly"`, the
+ * default: every field has one writer, its own device, and an event applies once, on the device. Only its tests of values
+ * of the game are judged again by the root, and a merge changes values of the game only. The organizer corrects a device
+ * only while the game is paused.
+ * `"liveCorrections"`: the same, but an event with a merge, and its merge, may also change the class's own fields; when
+ * the merge applies, the root sends those changes to the device. The organizer corrects a device at any time
+ * (docs/full-root.md). A game with a partial root has only `"pausedCorrectionsOnly"`.
  */
 export type Corrections = "pausedCorrectionsOnly" | "liveCorrections";
 /**
@@ -961,9 +924,8 @@ export interface DeviceTypeBudget {
    */
   readonly hosts?: readonly "nfc"[];
 }
-// Game invariants (docs/rules.md): checked by a full root in the default mode
-// over every device's state, as warnings to the organizer; never refusing anything. Under a partial root, or under
-// corrections "liveCorrections", the build warns (GAME1017) and leaves them out.
+// Game invariants (docs/rules.md): checked by a full root over every device's state, as warnings to the organizer;
+// never refusing anything. Under a partial root the build warns (GAME1017) and leaves them out.
 declare const invariantCheckBrand: unique symbol;
 declare const gameInvariantBrand: unique symbol;
 /**
@@ -1206,10 +1168,10 @@ export type RuleParts<E, P extends CodecMap> = E extends string | Timer ? RuleRe
 /** A rule of `on` or `every`, whose conditions chain after it. */
 export interface Rule<S extends AnyGroups, I extends ParamMap, E> {
   /**
-   * What must hold when the event is made: otherwise it does not happen. The root tests it again when it hears late what
-   * happened before (in the default mode only its tests of values of the game), and `merge` is what then happens instead, `[]`
-   * for nothing. In the default mode both the action and the merge change only values of the game (docs/rules.md).
-   * Without an `application`, `"manualHighSeverity"`.
+   * What must hold when the event is made: otherwise it does not happen. The root tests its tests of values of the game
+   * again when it hears late what happened before, and `merge` is what then happens instead, `[]` for nothing. Both the
+   * action and the merge change only values of the game; under corrections `"liveCorrections"` also the class's own fields
+   * (docs/rules.md). Without an `application`, `"manualHighSeverity"`.
    */
   precondition(test: Guard<CallbackPredicate<S, I, E>>, merge?: Handler<Callback<S, I, E>>, application?: Application): Rule<S, I, E>;
   /**
@@ -1251,8 +1213,7 @@ interface Rules<S extends AnyGroups, I extends ParamMap, P extends CodecMap> {
    * - `"fire"`: an event its device adapter makes (`game.events.fire()`). With values, declare an input first.
    *   The game's are the organizer's inputs: they run on the root against its own state and may send one timeline
    *   event. An action that branches with `guards` or `match` makes
-   *   each arm an event of its own: the event runs the first arm that holds (under a full root's "liveCorrections", the first its
-   *   history accepts), and is refused if none does.
+   *   each arm an event of its own: the event runs the first arm that holds, and is refused if none does.
    * - an input, `cls.input("award", { team: event.u32(0, 1) })`: such an event with values, read as `award.team`.
    * - a timeline event: the class's reaction, one per timeline event. It tests only this class's fields and the data
    *   (`won.data.team`; no values of the game, no timers), may update this class's state and, with a partial root, the
@@ -1343,8 +1304,8 @@ export interface DeviceClass<S extends StateGroups, I extends ParamMap = Record<
    * refused). The build warns of an arm that never runs.
    *
    * The class whose onEnter, onLeave or tick binds a class owns the pair; the other may not bind it back in them, but
-   * may start a transaction from its own events. Of two devices of one class only the lower id runs it. Under
-   * corrections "liveCorrections" it takes no merge action: as a tick's firing, a refused encounter does nothing.
+   * may start a transaction from its own events. Of two devices of one class only the lower id runs it. It takes no
+   * merge action: as a tick's firing, a refused encounter does nothing.
    *
    * On a guest class it binds the host, and runs in every visit on the card's state, before the device adapter's
    * event: the card decides what the visit does, reading its own fields and its host's

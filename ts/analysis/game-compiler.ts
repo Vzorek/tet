@@ -6,7 +6,7 @@ import { capacityProblems, encodeRuntimePackage, type DeviceTypeSettings, type R
 import { adapterTables, type AdapterBundleOptions, type AdapterEntry, type AdapterTables, type BundledAdapter } from "./adapter-core.js";
 import { resolve } from "./virtual-path.js";
 import type { SetupKeyHash } from "./setup-keys.js";
-import { partialGameSource, runtimeGameSource } from "./runtime-game.js";
+import { partialGameSource } from "./runtime-game.js";
 import { bundleCallbacks, unwrappedCallbacks } from "./callbacks.js";
 import { readDeviceClasses } from "./device-class.js";
 import { readSetups, type BuiltSetup } from "./setup-file.js";
@@ -124,8 +124,7 @@ function pausePolicy(declared: { allowPause?: boolean; pausedEvents?: "discard" 
   const allowPause = declared?.allowPause ?? requested?.allowPause ?? false;
   const pausedEvents = declared?.pausedEvents ?? requested?.pausedEvents;
   if (allowPause && pausedEvents !== "discard") {
-    return 'A pausable game must declare pausedEvents: "discard": under corrections "liveCorrections", events a device made ' +
-      "during a pause it had not heard of are then skipped at commitment.";
+    return 'A pausable game must declare pausedEvents: "discard".';
   }
   if (!allowPause && pausedEvents) return "pausedEvents applies only to a pausable game; declare allowPause: true.";
   return { allowPause };
@@ -143,14 +142,17 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
     return { diagnostics: [...unwrappedCallbacks(program, authoringFiles), ...compilerDiagnostics] };
   }
   const diagnostics = [...compilerDiagnostics];
-  let game: Game | undefined;
   let classes: Game[] | undefined;
   let definition: Definition | undefined;
   try {
     definition = await runDefinition(program, authoringFiles, host.build);
     classes = readDeviceClasses(definition, diagnostics,
       { setupKeyHash: options.setupKeyHash, allowPause: options.package?.allowPause });
-    if (!classes) game = await readGame(definition, options, diagnostics);
+    if (!classes) {
+      const at = definition.roots[0]?.file;
+      if (!at) throw new Error("The project has no TypeScript game source.");
+      throw new InvalidDefinition(at, "The project must default-export a definePackage declaration of its device classes.");
+    }
   } catch (error) {
     if (!(error instanceof InvalidDefinition)) throw error;
     diagnostics.push({ ...diagnostic(error.node, error.code, error.message), ...error.related.length ? {
@@ -169,15 +171,10 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
   // of which not even one fits).
   if (classes?.[0]) diagnostics.push(...timelineDiagnostics(classes[0], scopedPackage.root));
   const rootVerification = scopedPackage.root;
-  // Every partial-root package is emitted for the partial-root runtime, as ABI 2 (docs/rules.md step 7). A full package
-  // runs its root class on the partial-root runtime and its device classes' reactions in their histories (step 8); requests are
-  // partial-root only, refused while reading the classes.
-  const partial = classes?.[0]?.package?.kind === "partial";
-  // A game with a full root in the default mode is built for `LocalPlay`: ABI 2 classes with global fields
-  // (docs/storage.md). Only "liveCorrections" stays on Bayou histories.
-  const local = partial || (classes?.[0]?.package?.kind === "full" &&
-    (classes[0].package.corrections ?? "pausedCorrectionsOnly") === "pausedCorrectionsOnly");
-  const unbuilt = (classes ?? []).map(item => fullRootConstruct(item, local)).find(item => item);
+  // Every package is built for the partial-root runtime, as ABI 2: with a full root, its devices play in `LocalPlay`
+  // with global fields (docs/storage.md). Requests are partial-root only, refused while reading the classes.
+  const partial = classes[0]?.package?.kind === "partial";
+  const unbuilt = classes.map(fullRootConstruct).find(item => item);
   if (unbuilt && !partial) {
     const message = `${unbuilt.message} A game with a full root cannot have it (docs/state.md).`;
     diagnostics.push(unbuilt.node ? diagnostic(unbuilt.node, 1003, message) : packageDiagnostic(message));
@@ -185,7 +182,7 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
   }
 
   if (diagnostics.some(isError)) return { diagnostics, verification, rootVerification };
-  const games = classes ?? [game!];
+  const games = classes;
   const pause = pausePolicy(games[0].package, options.package);
   if (typeof pause === "string") {
     diagnostics.push(packageDiagnostic(pause));
@@ -204,9 +201,7 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
   // Capacity errors share GAME1005 with the package index limits.
   const layouts = games.map(cardLayout);
   const requests = games.flatMap(g => g.requests ?? []);
-  // The root class and guest classes run the partial-root runtime in every package: on the root, and on a visit's host.
-  const onPartial = (g: Game) => local || isRootClass(g) || !!g.guest;
-  const limits = [...games.flatMap(g => deviceLimitProblems(g, allowPause, onPartial(g) ? { requests } : undefined)),
+  const limits = [...games.flatMap(g => deviceLimitProblems(g, requests)),
     ...layouts.flatMap(layout => layout.problems), ...provisionProblems(games)];
   if (limits.length) {
     diagnostics.push(...limits.map(problem =>
@@ -229,8 +224,7 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
   diagnostics.push(...await bundleCallbacks(games, program, authoringFiles, host.build));
   if (diagnostics.some(isError)) return { diagnostics, verification, rootVerification };
   // Without indentation, as the device adapters (adapter-core.ts `lower`): the package a device caches holds 64 KiB.
-  const sources = games.map(g => (onPartial(g) ? partialGameSource(g, requests, !partial, isRootClass(g)) : runtimeGameSource(g))
-    .replace(/^[ \t]+/gm, ""));
+  const sources = games.map(g => partialGameSource(g, requests, !partial, isRootClass(g)).replace(/^[ \t]+/gm, ""));
   // Whether each resident class loads on a device (docs/errors.md): in one engine after the guest classes
   // it hosts, as `bayou::Host` loads them, each with its adapter for the device's type.
   const nameOf = (g: Game) => g.classInfo?.name ?? "game";
@@ -256,16 +250,13 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
   }
   if (diagnostics.some(isError)) return { diagnostics, verification, rootVerification };
   // Who advertises and who hears, from the reads; each interaction's timing (docs/rules.md).
-  const neighborhood = neighborhoodPlan(games, onPartial);
+  const neighborhood = neighborhoodPlan(games);
   diagnostics.push(...neighborhood.warnings.map(warning => warning.node
     ? diagnostic(warning.node, neighborhoodTimingCode, warning.message, false)
     : { ...packageDiagnostic(warning.message), code: neighborhoodTimingCode, category: ts.DiagnosticCategory.Warning }));
   const runtimePackage: RuntimePackage = { name: metadata.name, revision: metadata.revision, allowPause,
-    // A legacy single-object game has no scopes: its shared object is every device's, replayed whole.
-    ...(!classes ? { corrections: "liveCorrections" as const }
-      : shared?.corrections && shared.corrections !== "pausedCorrectionsOnly"
-        ? { corrections: shared.corrections } : {}),
-    requiredRoot: requiredRoot(games), ...(local ? { abi: 2 as const } : {}),
+    ...(shared?.corrections && shared.corrections !== "pausedCorrectionsOnly" ? { corrections: shared.corrections } : {}),
+    requiredRoot: requiredRoot(games),
     ...(shared?.expectedHours !== undefined ? { expectedHours: shared.expectedHours } : {}),
     ...(shared?.autoMergeAfter !== undefined ? { autoMergeAfter: shared.autoMergeAfter } : {}),
     keys: shared?.keys ?? [], environment: shared?.environment ?? [],
@@ -280,7 +271,7 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
     // Publications run under a full root only (docs/full-root.md).
     adapters: bundled.adapters, deviceTypes: deviceTypes(neighborhood.distance, shared?.deviceTypes ?? []),
     ...(partial ? {} : { published: publishedValues(games) }),
-    ...(local && shared?.invariants ? { invariants: shared.invariants } : {}),
+    ...(shared?.invariants ? { invariants: shared.invariants } : {}),
   };
   const budgets = tableBudgets(runtimePackage);
   const capacity = [...capacityProblems(runtimePackage), ...budgets.problems];
@@ -304,10 +295,10 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
     { name: "package.bin", content: bytes },
   ];
   // Setup files, against the game as built: a root would refuse a setup that does not fit it.
-  const setups = classes && definition ? readSetups(definition, runtimePackage, diagnostics) : [];
+  const setups = definition ? readSetups(definition, runtimePackage, diagnostics) : [];
   if (diagnostics.some(isError)) return { diagnostics, verification, rootVerification };
   artifacts.push(...setups.map(setup => ({ name: `setup-${setup.number}.json`, content: JSON.stringify({ ...setup, file: undefined }, null, 2) + "\n" })));
-  const printout = [...games.map(g => formatLayout(g.classInfo?.name ?? "game", layoutOf(g, onPartial(g))) +
+  const printout = [...games.map(g => formatLayout(g.classInfo?.name ?? "game", layoutOf(g)) +
     (g.literals ?? []).map(({ name, value }) => `\n  param ${name} = ${value}, fixed at build`).join("")),
     ...budgets.printout ? [budgets.printout] : []].join("\n");
   return { diagnostics, artifacts, runtimePackage, verification, rootVerification, layouts: printout,
@@ -369,29 +360,22 @@ function responds(game: Game, games: readonly Game[]): number {
     .reduce((mask, part) => (mask | 1 << part.counterpart) >>> 0, 0);
 }
 
-/**
- * Whether a class of a full package is the game itself, the class of the root. The root runs it on the partial-root
- * runtime (ABI 2 logic in an ABI 1 package), not in a history (docs/full-root.md).
- */
+/** Whether a class of a full package is the game itself, the class of the root (docs/full-root.md). */
 export function isRootClass(game: Game): boolean {
   return !!game.classInfo?.root;
 }
 
 /**
- * The first construct of a full package's class that the runtime does not run, if any. Since step 8 a game with a full root runs
- * timeline events, reactions and `atMost` guards: its root class on the partial-root runtime, its device classes in their
- * histories. Requests are partial-root only, refused with the other partial-root-only constructs by
- * `readDeviceClasses`. Its histories still cannot hold Max fields or entries of `keyed` and `indexed` values, recorded reads, LVar thresholds or
- * contributions inside an action, and a root class may not contribute at all: the root would join it into its own
- * LVar reads, but games with a full root publish environment values from histories, so devices would never see it.
- * In the default mode (`local`) the devices play in `LocalPlay`, whose carrier spreads environment Flags and GCounters
- * as LVars under either kind of root, so an event's threshold guards and contributions inside its action are built
- * there; `observe.global` of one and a reaction's are not, as no game with a full root runs them yet.
+ * The first construct of a full package's class that the runtime does not run, if any. The devices play in `LocalPlay`,
+ * whose carrier spreads environment Flags and GCounters as LVars under either kind of root; a Max or the entries of
+ * `keyed` and `indexed` values are a partial root's. A root class may not contribute at all: the root would join it
+ * into its own LVar reads, which no device sees. `observe.global` of an LVar and a reaction's changes or tests of one
+ * are not built, as no game with a full root runs them yet.
  */
-function fullRootConstruct(game: Game, local: boolean): { node?: ts.Node; message: string } | undefined {
+function fullRootConstruct(game: Game): { node?: ts.Node; message: string } | undefined {
   const name = game.classInfo?.name ?? "game";
   const target = game.targets.find(item => item.kind === "max" || item.slots);
-  if (target) return { message: `${target.kind === "max" ? "Max" : "The entries of"} "${target.name}" of the game need${target.kind === "max" ? "s" : ""} a partial root or corrections "pausedCorrectionsOnly".` };
+  if (target) return { message: `${target.kind === "max" ? "Max" : "The entries of"} "${target.name}" of the game need${target.kind === "max" ? "s" : ""} a partial root.` };
 
   if (isRootClass(game)) {
     const event = game.operations.find(item => item.contribution || item.apply.some(action => action.kind === "contribute"));
@@ -399,204 +383,17 @@ function fullRootConstruct(game: Game, local: boolean): { node?: ts.Node; messag
     return;
   }
 
-  for (const operation of game.operations) {
-    // Neighborhood, physical and global reads are recorded under both kinds of root; LVars are the partial root's
-    // (docs/full-root.md), but for an event's threshold guards and contributions in the
-    // default mode.
-    const uses = operation.captures?.some(capture => capture.observe?.kind === "environment") ? "observe.global"
-      : local ? undefined
-      : operationPredicates(game, operation).some(item => item.source === "lvar") ? "a test of a value of the game"
-      : operation.apply.some(item => item.kind === "contribute") ? "a change of one inside its action" : undefined;
-    if (uses) return { node: operation.sourceNode, message: `Event ${name}.${operation.name} uses ${uses}, which needs the partial-root runtime.` };
-  }
+  const observing = game.operations.find(operation => operation.captures?.some(capture => capture.observe?.kind === "environment"));
+  if (observing) return { node: observing.sourceNode, message: `Event ${name}.${observing.name} uses observe.global, which needs the partial-root runtime.` };
 
   const reaction = (game.reactions ?? []).find(item => ruleArms(item).some(arm => arm.apply.some(action => action.kind === "contribute") ||
     arm.predicates.some(code => game.predicates[code - 1]?.source === "lvar")));
   if (reaction) return { node: reaction.sourceNode, message: `A reaction of class ${name} changes or tests a value of the game, which needs the partial-root runtime.` };
 }
 
-/**
- * The root a runtime package needs: a device-class package's derived or declared kind, which also makes a partial-root package
- * ABI 2 (docs/state.md). Legacy single-object games have no device classes and so no partial-root
- * runtime: they always need a full root.
- */
+/** The root a runtime package needs: the device-class package's derived or declared kind (docs/state.md). */
 export function requiredRoot(games: readonly Game[]): "partial" | "full" {
-  return games.every(g => g.classInfo && g.requiredRoot === "partial") ? "partial" : "full";
-}
-
-/** A legacy single-object game: the default export of `definePartitionedGame(definition)`, read as plain data. */
-async function readGame(source: Definition, options: BuildOptions, diagnostics: ts.Diagnostic[]): Promise<Game> {
-  const definitions = source.roots.flatMap(root => callIn(root.exports.default, "definePartitionedGame") ?? []);
-  if (definitions.length !== 1) {
-    const at = definitions[1] ? source.node(definitions[1]) : source.roots[0]?.file;
-    if (!at) throw new Error("The project has no TypeScript game source.");
-    throw new InvalidDefinition(at, "The project must default-export one statically resolved framework definePartitionedGame declaration.");
-  }
-  const definition = definitions[0];
-  const node = (expr: Given | undefined) => source.node(expr?.at ?? definition);
-  const root = properties(argOf(definition, 0), "game definition");
-  assertKeys(root, ["fields", "targets", "predicates", "operations"]);
-
-  function properties(expr: Given | undefined, label: string): Map<string, Given> {
-    const entries = entriesOf(expr);
-    if (!entries) throw new InvalidDefinition(node(expr), `The ${label} must be a static object with distinct keys.`);
-    return entries;
-  }
-
-  function assertKeys(entries: ReadonlyMap<string, Given>, keys: readonly string[]): void {
-    for (const [key, expr] of entries) {
-      if (!keys.includes(key)) throw new InvalidDefinition(node(expr), `Unsupported definePartitionedGame property "${key}".`);
-    }
-  }
-
-  function requireValue(expr: Given | undefined, label: string): unknown {
-    const value = literalOf(expr);
-    if (value === undefined) throw new InvalidDefinition(node(expr), `The ${label} must be literal data.`);
-    return value;
-  }
-
-  function u32(expr: Given | undefined, label: string, min = 0): number {
-    const value = requireValue(expr, label);
-    if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > maxU32) {
-      throw new InvalidDefinition(node(expr), `The ${label} must be an unsigned 32-bit integer of at least ${min}.`);
-    }
-    return value;
-  }
-
-  function named(entries: Map<string, Given>, category: string): [string, Given][] {
-    if (entries.size > maxTableSize) throw new InvalidDefinition(source.node(definition), `At most ${maxTableSize} ${category} can be declared.`);
-    return [...entries.keys()].sort().map(name => {
-      const expr = entries.get(name)!;
-      if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(name) || name.includes("__")) {
-        throw new InvalidDefinition(node(expr), `Invalid identifier "${name}" in the ${category} table.`);
-      }
-      return [name, expr];
-    });
-  }
-
-  function code(expr: Given | undefined, table: readonly { name: string }[], label: string): number {
-    const value = requireValue(expr, label);
-    const index = table.findIndex(entry => entry.name === value);
-    if (index < 0) throw new InvalidDefinition(node(expr), `Unknown ${label}: ${String(value)}.`);
-    return index + 1;
-  }
-
-  const fields = named(properties(root.get("fields"), "field table"), "fields")
-    .map(([name, value]) => ({ name, value: u32(value, `initial value of ${name}`) }));
-  const targets = named(properties(root.get("targets"), "target table"), "targets").map(([name, expr]): Target => {
-    const kind = requireValue(expr, "target kind");
-    if (kind !== "flag" && kind !== "counter") throw new InvalidDefinition(node(expr), "definePartitionedGame targets are flags and counters.");
-    return { name, kind };
-  });
-  const predicates = named(properties(root.get("predicates"), "predicate table"), "predicates").map(([name, expr]): Predicate => {
-    const fieldsOfPredicate = properties(expr, "predicate");
-    assertKeys(fieldsOfPredicate, ["source", "name", "atLeast"]);
-    const source = requireValue(fieldsOfPredicate.get("source"), "predicate source");
-    if (source !== "field" && source !== "target") throw new InvalidDefinition(node(expr), "Predicate source must be a field or target.");
-    const sourceCode = code(fieldsOfPredicate.get("name"), source === "field" ? fields : targets, source);
-    const value = u32(fieldsOfPredicate.get("atLeast"), "predicate threshold", source === "target" ? 1 : 0);
-    if (source === "target" && targets[sourceCode - 1].kind === "flag" && value !== 1) {
-      throw new InvalidDefinition(node(expr), "A flag threshold must be 1.");
-    }
-    return { name, source, code: sourceCode, value };
-  });
-  const operations: Operation[] = [];
-
-  function actions(expr: Given | undefined, label: string): Action[] {
-    if (!expr) return [];
-    const array = itemsOf(expr);
-    if (!array || array.length > maxActions) {
-      throw new InvalidDefinition(node(expr), `The ${label} must be an array of at most ${maxActions} literal actions.`);
-    }
-    return array.map(element => {
-      const action = properties(element, "field update");
-      assertKeys(action, ["field", "kind", "value"]);
-      const field = code(action.get("field"), fields, "field");
-      const kind = requireValue(action.get("kind"), "update kind");
-      if (kind !== "add" && kind !== "subtract") throw new InvalidDefinition(node(element), "Unsupported field update.");
-      return { code: field, kind, value: u32(action.get("value"), "update amount") };
-    });
-  }
-
-  for (const [name, expr] of named(properties(root.get("operations"), "operation table"), "operations")) {
-    const fieldsOfOperation = properties(expr, "operation");
-    assertKeys(fieldsOfOperation, ["predicate", "apply", "reconcile", "contribution", "requiresStable", "verification"]);
-    const predicateName = fieldsOfOperation.get("predicate");
-    const predicate = predicateName ? code(predicateName, predicates, "predicate") : 0;
-    const guard = predicates[predicate - 1];
-    const apply = actions(fieldsOfOperation.get("apply"), "apply list");
-    const reconcile = actions(fieldsOfOperation.get("reconcile"), "reconcile list");
-    const requiredNode = fieldsOfOperation.get("requiresStable");
-    const required = requiredNode ? requireValue(requiredNode, "stability requirement") : false;
-    if (typeof required !== "boolean") throw new InvalidDefinition(node(requiredNode ?? expr), "requiresStable must be boolean.");
-
-    const contributionNode = fieldsOfOperation.get("contribution");
-    let contribution: Contribution | undefined;
-    if (contributionNode) {
-      const data = properties(contributionNode, "permanent contribution");
-      assertKeys(data, ["target", "value"]);
-      const target = code(data.get("target"), targets, "target");
-      const value = u32(data.get("value"), "contribution amount", 1);
-      if (targets[target - 1].kind === "flag" && value !== 1) {
-        throw new InvalidDefinition(node(contributionNode), "A flag contribution must be 1.");
-      }
-      contribution = { code: target, value };
-    }
-
-    const stableByConstruction = contribution !== undefined && guard?.source !== "field" && !apply.length && !reconcile.length;
-    if ((required || contribution) && !stableByConstruction) {
-      const path = guard ? `${name} -> ${guard.name}` : name;
-      diagnostics.push(diagnostic(node(expr), 1001,
-        `${path}: No permanent contribution is established by this operation's guard and updates.`));
-    }
-    if (!required && !contribution && guard?.source === "field") {
-      diagnostics.push(diagnostic(node(expr), 1001,
-        `${name} -> ${guard.name}: A concurrent operation may invalidate this mutable field predicate before replay.`,
-        false));
-    }
-    if (!contribution && guard?.source === "target") {
-      diagnostics.push(diagnostic(node(predicateName ?? expr), 1003,
-        `${name}: A ledger guard requires a permanent contribution in a definePartitionedGame game.`));
-    }
-
-    const verification = fieldsOfOperation.get("verification");
-    if (verification) {
-      const raw = literalOf(verification);
-      const queries = raw === undefined ? [undefined] : Array.isArray(raw) ? raw : [raw];
-      for (const query of queries) {
-        const result = await verifyDefinedGame(query, options.resourceLimit);
-        if (result.status === "disproven") {
-          diagnostics.push(diagnostic(node(verification), 1002,
-            `${name}: The property is false in the supplied model. Counterexample: ${JSON.stringify(result.counterexample)}`,
-            required || contribution !== undefined));
-        } else if (result.status === "unknown") {
-          diagnostics.push(diagnostic(node(verification), 1003, `${name}: The property could not be established in the supplied model. ${result.reason}`,
-            required || contribution !== undefined));
-        }
-      }
-    }
-    operations.push({ name, predicate, apply, reconcile, contribution });
-  }
-  return { fields, targets, predicates, operations };
-}
-
-async function verifyDefinedGame(value: unknown, resourceLimit?: number): Promise<VerificationResult> {
-  if (value === undefined || !value || typeof value !== "object" || Array.isArray(value)) {
-    return { status: "unknown", reason: "A definePartitionedGame proof must be literal model data." };
-  }
-  const query = value as unknown as VerificationQuery;
-  if (!query.model?.fields || typeof query.model.fields !== "object" || Array.isArray(query.model.fields)) {
-    return { status: "unknown", reason: "A definePartitionedGame proof must declare the bounded fields in its model." };
-  }
-  const domain: Expr[] = [];
-  for (const [name, sort] of Object.entries(query.model.fields)) {
-    if (sort !== "int") continue;
-    const field = { kind: "field", name } as const;
-    domain.push({ kind: "ge", left: field, right: { kind: "int", value: 0 } });
-    domain.push({ kind: "le", left: field, right: { kind: "int", value: maxU32 } });
-  }
-  if (query.model.invariant) domain.push(query.model.invariant);
-  return verify({ ...query, model: { ...query.model, invariant: { kind: "and", operands: domain } } }, { resourceLimit });
+  return games.every(g => g.requiredRoot === "partial") ? "partial" : "full";
 }
 
 /** Each device type's distance thresholds and table budgets, from `neighborhood.distance` and `deviceTypes`. */

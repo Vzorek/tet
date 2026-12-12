@@ -37,7 +37,8 @@ struct PackageSource {
  * @brief Everything in a package except its code, which stays in storage as ranges.
  *
  * Wire format, little endian; strN is a uN length followed by that many bytes:
- * 'G', str16 name, u32 revision, u8 pause (0 or 1), u8 root requirement, u8 execution ABI (1 Bayou, 2 partial),
+ * 'G', str16 name, u32 revision, u8 pause and corrections (b0 pausable, b1-b2 0 "pausedCorrectionsOnly" or 2
+ * "liveCorrections"), u8 root requirement, u8 runtime ABI (2),
  * u32 setup schema hash,
  * u16 keys x {u32 key, str8 name, u8 kind (b0 flag, b1-b2 source), u32 min, u32 max, u8 labels x {str8 label,
  * u32 value}},
@@ -64,9 +65,9 @@ struct PackageSource {
  * docs/storage.md.
  */
 struct PackageIndex {
-    /// The execution ABI: BayouJs, classes on Bayou replicas; Partial, the partial-root runtime's generated exports.
-    enum class Execution : std::uint8_t { BayouJs = 1, Partial = 2 };
-
+    /// The runtime the classes' logic is built for: the generated exports of `JsGame` (requests, timeline events,
+    /// reactions, LVars, shared values). A package of another number is refused.
+    static constexpr std::uint8_t runtime_abi = 2;
     static constexpr std::size_t max_keys = 64;
     static constexpr std::size_t max_labels = 128; ///< Across all keys.
     static constexpr std::size_t max_environment = 64;
@@ -239,14 +240,10 @@ struct PackageIndex {
     std::uint32_t revision = 0;
     /// Whether the root may pause a session. A pausable game discards events made during a pause; see docs/architecture.md.
     bool allow_pause = false;
-    /// Whether the full root may reconcile local state; a game with a partial root has only `Never`. See
-    /// docs/full-root.md.
+    /// Whether the full root may change a device's own state while the game runs (`corrections: "liveCorrections"`); a
+    /// game with a partial root has only `Never`. See docs/full-root.md.
     Reconciliation reconciliation = Reconciliation::Never;
     RootType required_root = RootType::Partial;
-    /// BayouJs: classes run on Bayou replicas. Partial: they use the partial-root runtime's exports (requests,
-    /// timeline events, reactions, LVars), which firmware before ABI 2 does not have. See
-    /// docs/state.md.
-    Execution execution = Execution::BayouJs;
     std::uint32_t setup_schema_hash = 0; ///< Diagnostics only.
     std::vector<Key> keys;
     std::vector<Environment> environment;
@@ -743,7 +740,7 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
 
     const auto pause = in.get(1);
 
-    // b0 pausable, b1–b2 remote reconciliation (0 never, 2 always), which only a game with a full root may relax.
+    // b0 pausable, b1–b2 corrections (0 "pausedCorrectionsOnly", 2 "liveCorrections").
     if (pause > 5 || (pause >> 1) == 1)
         throw std::runtime_error("invalid package pause flag");
 
@@ -757,19 +754,11 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
 
     out.required_root = static_cast<RootType>(root);
 
-    const auto execution = in.get(1);
+    if (in.get(1) != PackageIndex::runtime_abi)
+        throw std::runtime_error("unsupported package runtime ABI: rebuild this game");
 
-    if (execution != static_cast<std::uint8_t>(PackageIndex::Execution::BayouJs) &&
-        execution != static_cast<std::uint8_t>(PackageIndex::Execution::Partial))
-        throw std::runtime_error("unsupported package execution ABI");
-
-    out.execution = static_cast<PackageIndex::Execution>(execution);
-
-    // ABI 2 is LocalPlay, which reconciles nothing; Bayou histories (ABI 1) run only games the root replays whole.
-    if ((out.execution == PackageIndex::Execution::Partial) != (out.reconciliation == Reconciliation::Never))
-        throw std::runtime_error(out.reconciliation == Reconciliation::Never
-                                     ? "a Bayou package must reconcile remotely (\"liveCorrections\")"
-                                     : "a LocalPlay package reconciles nothing");
+    if (out.reconciliation == Reconciliation::Always && out.required_root != RootType::Full)
+        throw std::runtime_error("live corrections need a full root");
 
     out.setup_schema_hash = static_cast<std::uint32_t>(in.get(4));
     detail::read_keys(in, out);

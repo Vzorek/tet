@@ -490,10 +490,11 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     }
 
     /**
-     * Applies the root's pause correction `correction`; `PartialSession` passes one only while the
-     * session is paused at the pause it names. One newer than the last applied is journaled as an `X` record, which goes to
-     * the root like any record and is its delivery, and sets the values it names
-     * (docs/full-root.md). Ignored: applied already, or another device's.
+     * Applies the root's correction `correction`; `PartialSession` passes one of a pause only while the session is
+     * paused at it, a live one at once. One newer than the last applied is journaled as an `X` record, which goes to the
+     * root like any record and is its delivery, and sets the values it names, or runs the merge it names on this
+     * device's own state (docs/full-root.md). An open run of ticks is journaled first, so that the root replays both in
+     * the same order. Ignored: applied already, or another device's.
      */
     Result correct(const Correction& correction) {
         if (m_full)
@@ -502,8 +503,17 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         if (correction.number <= m_corrected || correction.device != m_owner)
             return Result::Ignored;
 
+        close();
+
+        if (m_full)
+            return Result::Full;
+
         auto candidate = m_state;
         correction.apply(m_game, candidate);
+
+        if (correction.event)
+            Replay::run_merge(m_game, m_session, m_owner, {.sequence = m_sequence}, candidate, correction);
+
         std::array<std::uint8_t, Correction::max_bytes> bytes{};
         const auto encoded = correction.encode(bytes);
         m_staged.reset();
@@ -517,7 +527,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         return Result::Applied;
     }
 
-    /// The number of the newest pause correction applied.
+    /// The number of the newest correction applied.
     std::uint32_t corrected() const {
         return m_corrected;
     }

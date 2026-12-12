@@ -20,12 +20,6 @@ export interface ScopedOperationVerification {
   deviceClass: string;
   operation: string;
   role: ScopedRole;
-  /**
-   * Whether a concurrent replay exists: device events of a game with a full root, against every operation of the class
-   * (the root may send any of them down into the device's history). Games with a partial root and the root class's
-   * single-writer inputs have none, so their stability and commutativity are not checked.
-   */
-  replayed: boolean;
   predicateMonotonicity: VerificationResult;
   invariantPreservation: VerificationResult;
   preconditionStability: VerificationResult;
@@ -183,15 +177,12 @@ function isRootClass(game: GameModel): boolean {
   return !!game.classInfo?.root;
 }
 
-/** The ways an event's merge runs, in order. */
-const merges = (operation: Operation): RuleArm[] => operation.reconcileArms ?? [{ predicates: [], apply: operation.reconcile }];
-
 function inputsOf(game: GameModel, catalog: Catalog): Input[] {
   const root = isRootClass(game);
   return [
     ...game.operations.map((operation): Input => ({
       role: root ? "root-event" : "event", name: operation.name, located: located(operation), predicates: operationPredicates(game, operation),
-      apply: operation.apply, reconcile: merges(operation).map(arm => arm.apply), captures: operation.captures ?? [], timed: !!operation.timed, operation,
+      apply: operation.apply, reconcile: [operation.reconcile], captures: operation.captures ?? [], timed: !!operation.timed, operation,
     })),
     ...(game.requests ?? []).flatMap(request => ruleArms(request).map((arm): Input => ({
       role: "request", name: request.name, located: located(request), predicates: arm.predicates.map(index => game.predicates[index - 1]),
@@ -625,101 +616,6 @@ function seedSafe(result: VerificationResult, random: boolean): VerificationResu
 }
 const usesRandom = (inputs: readonly Input[]) => inputs.some(input => input.captures.some(capture => !capture.payloadWord));
 
-export function scopedModel(game: GameModel, operation: Operation, catalog: Catalog = catalogOf([game])) {
-  const fields: Record<string, "int" | "bool"> = {};
-  const domain: Expr[] = [];
-  const initial = game.fields.map((item, index) => {
-    const name = `s${index}`;
-    fields[name] = "int";
-    domain.push(bounded(field(name), item.min ?? 0, item.max ?? wordMax));
-    return field(name);
-  });
-  const captures = (op: Operation, prefix: string, exactDomain: boolean) => {
-    const map = new Map<string, Expr>();
-    const limits: Expr[] = [];
-    let index = 0;
-    for (const descriptor of op.captures ?? []) {
-      for (let element = 0; element < descriptor.count; ++element) {
-        const name = `${prefix}${index++}`;
-        fields[name] = "int";
-        const value = field(name);
-        map.set(`${descriptor.code}:${element}`, value);
-        limits.push(bounded(value, descriptor.min, descriptor.max));
-      }
-    }
-    // The recorded game time is fixed per event like a recorded input: replay never reads a live clock.
-    if (op.timed) {
-      const name = `${prefix}${index++}`;
-      fields[name] = "int";
-      map.set("time", field(name));
-      limits.push(bounded(field(name), 0, wordMax));
-    }
-    if (exactDomain) domain.push(...limits);
-    return { map, limits: and(...limits) };
-  };
-  // In a game with a full root, reactions are operations of the same histories, so the concurrent choice includes them. A reaction
-  // tests its guard inside its action (step 8); the model over-approximates it: each may apply its action or not.
-  const reactions = (game.reactions ?? []).flatMap(reaction => ruleArms(reaction).map((arm): Operation => ({
-    name: `on ${reaction.timelineEvent}`, predicate: 0, predicates: arm.predicates, apply: arm.apply, reconcile: [],
-    captures: [...catalog.timelineEvents.get(reaction.timelineEvent)?.data ?? [], ...reaction.physical ?? []],
-    timed: !!reaction.timed,
-  })));
-  const concurrentOperations = [...game.operations, ...reactions];
-  const ownCaptures = captures(operation, "a", true);
-  // One independent event's capture vector suffices for the nondeterministic concurrent choice.
-  const concurrentCaptures = concurrentOperations.map(op => captures(op, "b", false));
-  for (const name of Object.keys(fields)) if (name.startsWith("b")) domain.push(bounded(field(name), 0, wordMax));
-  fields.choice = "int";
-  domain.push(bounded(field("choice"), 0, Math.max(0, concurrentOperations.length - 1)));
-
-  function semantics(op: Operation, values: Map<string, Expr>) {
-    const reaction = reactions.indexOf(op);
-    // The optional list extends the legacy single-index form without changing its meaning.
-    const guard = reaction >= 0 ? yes : guardOf(game, operationPredicates(game, op), values, initial);
-    const apply = actionsOf(game, op.apply, values, initial, catalog);
-    if (reaction >= 0) {
-      const pick = `p${reaction}`;
-      fields[pick] = "bool";
-      const replay = initial.map((original, index) => choose(and(field(pick), apply.valid), apply.state[index], original));
-      return { guard, enabled: apply.valid, replay, apply: apply.state };
-    }
-    const merged = merges(op).reduceRight<readonly Expr[]>((otherwise, arm) => {
-      const merge = actionsOf(game, arm.apply, values, initial, catalog);
-      const holds = guardOf(game, arm.predicates.map(code => game.predicates[code - 1]), values, initial);
-      return initial.map((original, index) => choose(holds, choose(merge.valid, merge.state[index], original), otherwise[index]));
-    }, initial);
-    const enabled = and(guard, apply.valid);
-    const replay = initial.map((_, index) => choose(enabled, apply.state[index], merged[index]));
-    return { guard, enabled, replay, apply: apply.state };
-  }
-  const own = semantics(operation, ownCaptures.map);
-  let concurrent = [...initial];
-  for (let index = concurrentOperations.length - 1; index >= 0; --index) {
-    const other = semantics(concurrentOperations[index], concurrentCaptures[index].map);
-    const selected = and(bin("eq", field("choice"), int(index)), concurrentCaptures[index].limits);
-    concurrent = concurrent.map((otherwise, item) => choose(selected, other.replay[item], otherwise));
-  }
-  const assignments = (state: Expr[]) => Object.fromEntries(state.flatMap((value, index) => value === initial[index] ? [] : [[`s${index}`, value]]));
-  const invariant = and(...domain);
-  const transitions: Record<string, StateTransition> = {
-    operation: { precondition: own.enabled, assignments: assignments(own.apply) },
-    replay: { assignments: assignments(own.replay) },
-    concurrent: { assignments: assignments(concurrent) },
-  };
-  const order = and(scope(invariant, "left"), scope(invariant, "right"), ...Object.keys(fields).map(name => {
-    const index = name.startsWith("s") ? Number(name.slice(1)) : -1;
-    const immutable = index < 0 || isConstant(game.fields[index]);
-    return bin(immutable ? "eq" : "le", { kind: "field", name, scope: "left" }, { kind: "field", name, scope: "right" });
-  }));
-  const model: SemanticModel = { fields, invariant, order, transitions };
-  withinBudget([invariant, order, own.guard, ...Object.values(transitions).flatMap(t => [t.precondition ?? yes, ...Object.values(t.assignments)])]);
-  const elisionInvariant = and(
-    ...initial.map(value => bounded(value, 0, wordMax)),
-    ...domain.slice(game.fields.length),
-  );
-  return { model, guard: own.guard, elisionInvariant };
-}
-
 function catalogOf(classes: readonly GameModel[], widened: Catalog["widened"] = "all"): Catalog {
   const requests = new Map(classes.flatMap(game => game.requests ?? []).map(request => [request.code, request]));
   const timelineEvents = new Map((classes.find(game => game.package?.timelineEvents)?.package?.timelineEvents ?? [])
@@ -727,11 +623,11 @@ function catalogOf(classes: readonly GameModel[], widened: Catalog["widened"] = 
   return { requests, timelineEvents, widened };
 }
 
-function emptyResult(game: GameModel, input: Input, replayed: boolean): ScopedOperationVerification {
+function emptyResult(game: GameModel, input: Input): ScopedOperationVerification {
   const unavailable = unknown("The game model does not establish this property");
   return {
     scope: "bounded-scalar-state",
-    deviceClass: game.classInfo?.name ?? "game", operation: input.name, role: input.role, replayed,
+    deviceClass: game.classInfo?.name ?? "game", operation: input.name, role: input.role,
     predicateMonotonicity: unavailable, invariantPreservation: unavailable,
     preconditionStability: unavailable, commutativity: unavailable,
     invariantConfluence: unknown("Ordered replay has no modeled binary state merge or joint-reachability proof"),
@@ -740,35 +636,10 @@ function emptyResult(game: GameModel, input: Input, replayed: boolean): ScopedOp
   };
 }
 
-/** A device event of a game with a full root: replayed against concurrent operations, as before games with a partial root. */
-async function verifyReplayed(game: GameModel, operation: Operation, result: ScopedOperationVerification,
-  catalog: Catalog, options: VerificationOptions): Promise<void> {
-  const { model, guard, elisionInvariant } = scopedModel(game, operation, catalog);
-  result.predicateMonotonicity = await verify({ model, property: "predicate-monotonicity", predicate: guard }, options);
-  result.invariantPreservation = await verify({ model, property: "invariant-preservation", operation: "replay" }, options);
-  result.preconditionStability = await verify({ model, property: "precondition-stability", operation: "operation", concurrentOperation: "concurrent" }, options);
-  result.commutativity = await verify({ model, property: "commutativity", operation: "replay", concurrentOperation: "concurrent" }, options);
-  // Prove a guard tautology using a fresh marker, not a stability implication (which can be vacuous).
-  const marker = "guardHolds";
-  const tautology: SemanticModel = {
-    ...model, fields: { ...model.fields, [marker]: "bool" },
-    invariant: and(model.invariant!, field(marker)),
-    transitions: { test: { assignments: { [marker]: guard } } },
-  };
-  result.predicateAlwaysTrue = await verify({ model: tautology, property: "invariant-preservation", operation: "test" }, options);
-  // Direct Game::check/admit callers may provide a state outside declared
-  // bounds. An action can repair that state before the final bounds check,
-  // so bounds-specific truth alone cannot justify deleting its guard.
-  result.predicateTrueForAllU32Inputs = result.predicateAlwaysTrue.status === "proven"
-    ? await verify({ model: { ...tautology, invariant: and(elisionInvariant, field(marker)) },
-      property: "invariant-preservation", operation: "test" }, options)
-    : result.predicateAlwaysTrue;
-}
-
 /**
- * An input with one writer and no concurrent replay: a device event or reaction of a game with a partial root, or the root class's
- * event or request rule. Bounds, overflow and all-or-nothing execution as for replayed events; LVar reads are
- * variables over their ranges; recorded reads are fixed inputs over the read field's range.
+ * An input with one writer: a device's event or reaction, or the root class's event or request rule. Bounds, overflow
+ * and all-or-nothing execution; LVar reads are variables over their ranges; recorded reads are fixed inputs over the
+ * read field's range.
  */
 async function verifySingleWriter(game: GameModel, input: Input, result: ScopedOperationVerification,
   catalog: Catalog, options: VerificationOptions): Promise<void> {
@@ -803,9 +674,9 @@ async function verifySingleWriter(game: GameModel, input: Input, result: ScopedO
  * Whether each input's outputs stay in their declared ranges, reading the catalog's widened keys over u32. In a game with a full root, an
  * event may also send from its merge, which runs when its guard fails.
  */
-async function verifyOutputs(game: GameModel, input: Input, replayed: boolean, catalog: Catalog,
+async function verifyOutputs(game: GameModel, input: Input, merged: boolean, catalog: Catalog,
   options: VerificationOptions): Promise<Map<string, VerificationResult>> {
-  const paths = [input.apply, ...replayed ? input.reconcile ?? [] : []];
+  const paths = [input.apply, ...merged ? input.reconcile ?? [] : []];
   const keys = [...new Set(paths.flatMap(items => outputKeys(game, items)))];
   const results = new Map<string, VerificationResult>();
   if (!keys.length) return results;
@@ -813,9 +684,9 @@ async function verifyOutputs(game: GameModel, input: Input, replayed: boolean, c
     for (const [index, items] of paths.entries()) {
       const space = new Space();
       const state = stateVars(game, space);
-      const reserve = replayed ? undefined : reserveVars(game, space, state);
+      const reserve = merged ? undefined : reserveVars(game, space, state);
       const values = captureVars(game, input, space, "a", catalog);
-      const lvars = replayed || input.role === "reaction" ? undefined : new Lvars(space, "l", game, catalog);
+      const lvars = merged || input.role === "reaction" ? undefined : new Lvars(space, "l", game, catalog);
       // A merge runs without the guard; dropping the guard there only widens the premise.
       const guard = index === 0 ? guardOf(game, input.predicates, values, state, lvars, space) : yes;
       const actions = actionsOf(game, items, values, state, catalog, reserve, space);
@@ -854,14 +725,8 @@ export async function verifyScopedPackage(classes: readonly GameModel[], options
     const partial = game.package?.kind === "partial";
     const root = isRootClass(game);
     const device = !partial && !root;
-    // Under corrections "pausedCorrectionsOnly" a full root never re-judges a device's local part: local fields have one
-    // writer, as under a partial root, and only the merge action of a dropped global part runs later
-    // (docs/state.md).
-    // A game without package metadata is a single-object game, replayed whole.
-    const final = game.package !== undefined && (game.package.corrections ?? "pausedCorrectionsOnly") === "pausedCorrectionsOnly";
-    return { game, inputs: inputsOf(game, open).map(input => ({ input,
-      merged: device && input.role === "event",
-      replayed: device && !final && input.role !== "root-event" && input.role !== "request" })) };
+    // A device's fields have one writer, the device; only the merge of an event runs later, in its place (docs/state.md).
+    return { game, inputs: inputsOf(game, open).map(input => ({ input, merged: device && input.role === "event" })) };
   });
   // Rounds: a key is narrowed once every sender is proven to keep it in range, reading only keys narrowed in earlier
   // rounds, so no proof relies on itself. Keys never proven stay widened.
@@ -891,21 +756,14 @@ export async function verifyScopedPackage(classes: readonly GameModel[], options
   for (const { game, inputs } of plans) {
     const random = usesRandom(inputs.flatMap(item => item.input.operation ? [item.input] : []));
     const results: ScopedOperationVerification[] = [];
-    for (const { input, replayed } of inputs) {
-      const result = emptyResult(game, input, replayed);
+    for (const { input } of inputs) {
+      const result = emptyResult(game, input);
       result.outputBounds = outputs.get(input)!;
       try {
         if (input.operation?.contribution) {
           result.guaranteedEffectPreservation = unknown("Stable ledger retention is enforced by construction, outside the scalar SMT model");
         }
-        if (replayed && input.role === "event") {
-          await verifyReplayed(game, input.operation!, result, catalog, options);
-        } else {
-          await verifySingleWriter(game, input, result, catalog, options);
-          if (replayed) {
-            result.preconditionStability = result.commutativity = unknown("A reaction in a game with a full root is a history operation applied once per timeline event, its guard inside its action; its stability is not checked (docs/rules.md)");
-          }
-        }
+        await verifySingleWriter(game, input, result, catalog, options);
       } catch (error) {
         if (error instanceof VerificationTimeout) throw error;
         const failed = unknown(error instanceof Error ? error.message : String(error));
@@ -1042,7 +900,6 @@ async function verifyRoot(game: GameModel, all: readonly Input[], catalog: Catal
 export function applyScopedVerification(game: GameModel, results: ScopedOperationVerification[], diagnostics: ts.Diagnostic[]): void {
   for (const [index, operation] of game.operations.entries()) {
     const result = results[index];
-    const node = operation.sourceNode;
     // Evaluating a seeded capture also validates context.id.sequence != 0.
     // The scalar SMT model assumes a captured value exists; proving its numeric
     // comparison tautological does not prove that the caller supplied a seed.
@@ -1054,16 +911,6 @@ export function applyScopedVerification(game: GameModel, results: ScopedOperatio
       operation.predicates = [];
       result.predicateElided = true;
     }
-    // Stability matters only where a concurrent replay exists.
-    if (!node || operation.contribution || !result.replayed || result.preconditionStability.status === "proven") continue;
-    const proof = result.preconditionStability;
-    diagnostics.push({
-      file: node.getSourceFile(), start: node.getStart(), length: node.getWidth(), source: "GAME",
-      category: ts.DiagnosticCategory.Warning, code: proof.status === "disproven" ? 1001 : 1003,
-      messageText: `${operation.name} -> ${operation.name}Dependency: ${proof.status === "disproven"
-        ? `A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: ${JSON.stringify(proof.counterexample)}`
-        : `Precondition stability is unverified. ${proof.reason}`}`,
-    });
   }
 }
 

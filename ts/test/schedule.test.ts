@@ -44,7 +44,7 @@ function scheduled(predicates: GameModel["predicates"], operations: Operation[])
     targets: [], predicates, operations };
 }
 
-test("the schedule example builds; scheduled events read a mutable due time and are never proven stable", async () => {
+test("the schedule example builds; scheduled events read a mutable due time", async () => {
   const output = await mkdtemp(join(tmpdir(), "tet-schedule-example-"));
   try {
     const project = fileURLToPath(new URL("../../games/schedule/tsconfig.json", import.meta.url));
@@ -52,8 +52,7 @@ test("the schedule example builds; scheduled events read a mutable due time and 
     assert.deepEqual(errors(result.diagnostics), []);
     for (const name of ["ring", "tick"]) {
       const verification = result.verification?.find(item => item.operation === name);
-      // A concurrent instance, a cancel or a reschedule changes the pending time, so the guard can flip.
-      assert.equal(verification?.preconditionStability.status, "disproven");
+      // A cancel or a reschedule changes the pending time, so the guard can flip.
       assert.equal(verification?.predicateMonotonicity.status, "disproven");
       assert.equal(verification?.predicateElided, false);
     }
@@ -106,32 +105,27 @@ test("the schedule example builds; scheduled events read a mutable due time and 
   }
 });
 
-test("the scalar model: a due guard is unstable, a schedule overflows past u32, and untimed schedules are unknown", async () => {
+test("the scalar model: a due guard may not hold, a schedule overflows past u32, and untimed schedules are unknown", async () => {
   const ringOperation: Operation = { name: "ring", predicate: 1, timed: true, due: 2,
     apply: [{ code: 2, kind: "set", value: 0 }, { code: 1, kind: "add", value: 1 }], reconcile: [{ code: 1, kind: "add", value: 1 }] };
   const arm: Operation = { name: "arm", predicate: 0, timed: true,
     apply: [{ code: 2, kind: "schedule", value: 30_000 }], reconcile: [{ code: 2, kind: "schedule", value: 30_000 }] };
   const game = scheduled([{ name: "ringDue", source: "due", code: 2, value: 0 }], [ringOperation, arm]);
   const [ring, armed] = await verifyScopedGame(game);
-  assert.equal(ring.preconditionStability.status, "disproven");
   assert.equal(ring.predicateAlwaysTrue.status, "disproven");
   // Scheduling is enabled at any recorded time, but its effect fails past u32; that is part of the precondition.
-  assert.equal(armed.preconditionStability.status, "proven");
   assert.equal(armed.invariantPreservation.status, "proven");
 
   // Without a recorded time neither a due guard nor a schedule is modeled: unknown, never proven.
   const untimed = scheduled([{ name: "ringDue", source: "due", code: 2, value: 0 }],
     [{ ...ringOperation, timed: false }, { ...arm, timed: false }]);
-  for (const result of await verifyScopedGame(untimed)) {
-    assert.equal(result.preconditionStability.status, "unknown");
-    assert.equal(result.commutativity.status, "unknown");
-  }
+  for (const result of await verifyScopedGame(untimed)) assert.equal(result.invariantPreservation.status, "unknown");
 });
 
 test("timers are checked at build time", async () => {
   assert.equal(await buildErrors(`const alarm = player.timer("ring");
-player.on("arm", alarm.start(seconds(5))).precondition(player.state.local.rings.atLeast(0), ring);
-player.on(alarm, ring).precondition(player.state.local.rings.atLeast(0), ring);
+player.on("arm", alarm.start(seconds(5))).precondition(player.state.local.rings.atLeast(0));
+player.on(alarm, ring).precondition(player.state.local.rings.atLeast(0));
 `), "");
   assert.match(await buildErrors(`player.on(player.timer("ring"), ring);\n`),
     /Nothing starts the timer "ring": no event or reaction has ring\.start\(ms\)/);
@@ -180,8 +174,8 @@ export default definePackage({ root: "full", classes: [timer] });
   }
   // A self-scheduling event and a cancel build.
   await scratch(`${header}const tick = player.timer("tick");
-player.on(tick, sequence(ring, tick.start(seconds(1)))).precondition(player.state.local.rings.atLeast(0), ring);
-player.on("stop", tick.cancel()).precondition(player.state.local.rings.atLeast(0), ring);
+player.on(tick, sequence(ring, tick.start(seconds(1)))).precondition(player.state.local.rings.atLeast(0));
+player.on("stop", tick.cancel()).precondition(player.state.local.rings.atLeast(0));
 ${footer}`, async (project, dir) => {
     const runtime = await buildGame(project, join(dir, "runtime"));
     assert.deepEqual(errors(runtime.diagnostics), []);
@@ -190,13 +184,7 @@ ${footer}`, async (project, dir) => {
   });
 });
 
-test("a pausable package records each event's creation time, refuses stable events and says so in its package byte", async () => {
-  const game = scheduled([], [{ name: "full", predicate: 0, timed: true, apply: [], reconcile: [],
-    captures: [{ name: "inputs", code: 1, min: 0, max: 9, count: 87, payloadWord: 1 }] }]);
-  // The code and mark bytes, 87 u8 inputs and the u32 game time; pausable, the u32 creation time too.
-  assert.deepEqual(deviceLimitProblems(game), []);
-  assert.match(deviceLimitProblems(game, true)[0].message, /full takes 97 B as a payload; a device accepts at most 96 B/);
-
+test("a pausable package refuses stable events and says so in its package byte", async () => {
   // The counter is global, so the game has a full root.
   const counted = `import { deviceClass, definePackage, Sum, number } from AUTHORING;
 const player = deviceClass({ name: "player", state: { local: { seen: Sum() }, global: { n: number({ min: 0, max: 9 }, 0) } } });

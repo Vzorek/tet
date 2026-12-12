@@ -1,31 +1,28 @@
 // A game with a full root and a root class through Node over the Schwi radio
-// (docs/full-root.md): the full-claims example, its referee on a
-// full root and three player devices. A claim is a stable event of the player's history that adds to the claims LVar;
-// the organizer's call is a root event that reads it and pushes a timeline event for every resident, and each
-// resident's reaction is an operation of its own history. Covers the root event's LVar threshold, reactions committed
-// once, a resident that missed the push and catches up, and a root restart replaying to the same state. A game with a
+// (docs/full-root.md): the full-claims example, under corrections "liveCorrections", its referee on a full root and three
+// player devices. A claim is a player's event that adds to `claims`, a value of the game; the organizer's call is a root
+// event whose precondition tests it, and pushes a timeline event for every resident, whose reaction changes its own
+// state. Covers the root event's test of the value, every reaction applied once on the device and on the root's view of
+// it, a resident that missed the push and catches up, and a root restart replaying to the same state. A game with a
 // full root has no requests.
-#include "bricks/tet/bayou/root_services.hpp"
+#include "bricks/tet/node.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 #include "support/schwi_common.hpp"
 
 #include <algorithm>
 #include <array>
-#include <filesystem>
 #include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <random>
 #include <string>
-#include <unistd.h>
 #include <vector>
 
 namespace {
 
 namespace tet = bricks::tet;
-namespace bayou = tet::bayou;
 namespace partial = tet::partial;
 using namespace tet::test;
 using Status = tet::test::Node::Status;
@@ -37,7 +34,6 @@ enum : std::size_t { Root, Ann, Ben, Cat, Count };
 enum : std::size_t { Heard, Last };
 
 std::vector<std::uint8_t> package;
-std::filesystem::path archive_root;
 
 constexpr std::uint64_t mac(std::size_t index) {
     return 0x02'00'00'00'00'00ULL + index + 1;
@@ -49,7 +45,6 @@ struct Act {
 
 struct Resident {
     std::size_t index;
-    std::filesystem::path archive;
     std::uint64_t skew;
     std::chrono::milliseconds booted{0};
     std::chrono::milliseconds now{0};
@@ -60,8 +55,8 @@ struct Resident {
     std::unique_ptr<tet::test::Node> node;
     std::map<std::uint8_t, std::size_t> sent; ///< Frames by tag.
 
-    Resident(std::size_t i, std::filesystem::path directory)
-        : index(i), archive(std::move(directory)), skew(1000 + 333'333 * i), random(i),
+    explicit Resident(std::size_t i)
+        : index(i), skew(1000 + 333'333 * i), random(i),
           transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
         boot();
         transport.register_callback([this](Packet packet) { router->handle_packet(packet); });
@@ -74,17 +69,10 @@ struct Resident {
     void boot() {
         node.reset();
         router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
-        tet::test::Node::RootServices services;
-
-        // The root replays the players' class and plays the referee itself: two engines.
-        if (index == Root)
-            services = bayou::file_root_services(archive, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
-                                                           .total_arena_bytes = 2 * bayou::SessionGame::arena_bytes});
-
         node = std::make_unique<tet::test::Node>(
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
             mac(index), "generic", index == Root ? "game" : "player", Router::max_payload_size, index == Root, [this] { return random(); },
-            tet::RootType::Full, std::move(services));
+            tet::RootType::Full);
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             require(bytes.size() <= Router::max_payload_size, "every packet must fit the transport");
             ++sent[bytes[0]];
@@ -116,11 +104,9 @@ struct Field {
     std::chrono::milliseconds now{0};
     std::uint16_t setup = 1;
 
-    explicit Field(const std::filesystem::path& directory) {
+    Field() {
         const auto type = sim.add_device_class(
-            [index = std::size_t{0}, directory]() mutable {
-                return State{.resident = std::make_unique<Resident>(index++, directory)};
-            },
+            [index = std::size_t{0}]() mutable { return State{.resident = std::make_unique<Resident>(index++)}; },
             schwi::on<Act>([](schwi::Context& ctx, State& state, const Act& act) {
                 bind(ctx, *state.resident);
                 act.run(state.resident->local());
@@ -157,15 +143,17 @@ struct Field {
         return *resident(i).node;
     }
 
-    /// Owner `i`'s number: its position among the members the root lists, plus two.
-    std::uint32_t owner(std::size_t i) {
-        return tet::test::owner_of(node(Root).device().state(), mac(i));
+    const tet::test::Node::PartialSession& run(std::size_t i) {
+        const auto* out = node(i).partial();
+        require(out != nullptr, "a session is loaded");
+        return *out;
     }
 
-    const tet::FullSession& run(std::size_t i) {
-        const auto* out = node(i).full();
-        require(out != nullptr, "a full session is loaded");
-        return *out;
+    /// Player `i`'s own play.
+    const partial::LocalPlay& local(std::size_t i) {
+        const auto* play = run(i).local();
+        require(play != nullptr, "the player plays its class");
+        return *play;
     }
 
     void near(std::size_t i) {
@@ -234,16 +222,20 @@ struct Field {
         return *play;
     }
 
-    /// The root's committed state of a player's history.
-    const bayou::SessionGame::State& committed(std::size_t i) {
-        const auto* history = node(Root).owner(owner(i));
-        require(history != nullptr, "the root holds every player's history");
-        return history->committed_view();
+    /// Value `index` of the root's view of player `i`, read by its class's layout.
+    std::uint64_t viewed(std::size_t i, std::size_t index) {
+        const auto* views = run(Root).views();
+        require(views != nullptr, "the full root keeps views of its devices");
+        const auto* device = views->device(mac(i));
+        require(device != nullptr && device->broken.empty(), "the root follows every player");
+        return views->loaded(device->class_index)->value(device->view->actual(), index);
     }
 
-    /// Value `index` of the root's committed state of a player's history, read by its class's layout.
-    std::uint32_t committed(std::size_t i, std::size_t index) {
-        return node(Root).owner_game(owner(i))->value(committed(i), index);
+    /// The value of the game `claims`, as the root counts it.
+    std::int32_t claims() {
+        auto* order = root().order();
+        require(order != nullptr, "the root orders the values of the game");
+        return order->values()[0].value;
     }
 
     /// The root's records of the class, in journal order.
@@ -270,50 +262,46 @@ struct Field {
         return true;
     }
 
-    /// Every player's history holds `timeline_events` timeline events and the root committed them, each reaction once.
+    /// Every player applied `timeline_events` timeline events, each reaction once, and the root's view of it shows them.
     void every_device_applied(std::uint32_t timeline_events, const std::string& what) {
-        const auto committed_all = [&] {
-            return std::ranges::all_of(std::array{Ann, Ben, Cat}, [&](std::size_t i) {
-                return node(Root).owner_game(owner(i))->timeline_events(committed(i)) == timeline_events &&
-                       node(Root).owner(owner(i))->view() == committed(i);
-            });
+        const auto viewed_all = [&] {
+            return std::ranges::all_of(std::array{Ann, Ben, Cat},
+                                       [&](std::size_t i) { return viewed(i, Heard) == timeline_events; });
         };
-        require(settle(committed_all), (what + ": the root committed every resident's reactions").c_str());
+        require(settle(viewed_all), (what + ": the root's views show every resident's reactions").c_str());
 
         for (const auto i : {Ann, Ben, Cat}) {
-            require(run(i).timeline_events() == timeline_events && run(i).timeline().applied() == timeline_events,
-                    (what + ": the resident's history holds every timeline event").c_str());
+            require(local(i).timeline_events() == timeline_events && run(i).timeline().applied() == timeline_events,
+                    (what + ": the resident applied every timeline event").c_str());
             require(shown(i)->find("heard=" + std::to_string(timeline_events) + " ") != std::string::npos,
                     (what + ": its reaction ran once per timeline event").c_str());
-            require(committed(i, Heard) == timeline_events, (what + ": the root committed each reaction once").c_str());
+            require(local(i).value(Heard) == timeline_events, (what + ": its state counts each once").c_str());
         }
     }
 };
 
-/// The root's records are root events only, each recording the claims it read, at least the threshold.
+/// The root's records are root events only, one per call.
 void require_calls(const std::vector<partial::RootRecord>& records, std::size_t count) {
     require(records.size() == count, "one record per call");
 
     for (const auto& record : records)
-        require(record.kind == partial::RootRecord::event_kind && record.reads.size() == 1 &&
-                    record.reads[0].value >= 3,
-                "a root event that read the claims LVar");
+        require(record.kind == partial::RootRecord::event_kind, "a root event");
 }
 
-void claims(const std::filesystem::path& directory) {
-    Field field(directory);
+void claims() {
+    Field field;
     field.create();
 
     for (std::size_t i = 0; i < Count; ++i)
-        require(field.node(i).status() == Status::Loaded && field.node(i).full(), "every device plays a full session");
+        require(field.node(i).status() == Status::Loaded && field.node(i).partial(), "every device plays the session");
 
-    require(field.node(Root).owner(field.owner(Root)) == nullptr, "the root class is no history");
+    require(field.run(Root).root() && field.run(Root).views(), "the root plays the root class and follows the players");
     field.start();
 
-    // The organizer's call reads the claims LVar, joined from the histories' contributions: refused below three.
+    // The organizer's call tests the claims, which the players' events add to: refused below three.
     require(field.claim(Ann) && field.claim(Ben), "claims are events");
     field.pass(10'000ms);
-    require(field.root().lvar(0) == 2, "the root read both claims");
+    require(field.claims() == 2, "the root counted both claims");
     require(!field.call() && field.root().timeline_events() == 0, "two claims do not open a round");
     require(field.claim(Cat), "Cat claims");
     require(field.settle([&] { return field.call(); }, 30'000ms), "the third claim opens one");
@@ -341,7 +329,7 @@ void claims(const std::filesystem::path& directory) {
     field.pass(1000ms);
     require(field.call(), "the organizer calls a third round");
     field.pass(10'000ms);
-    require(field.root().timeline_events() == 3 && field.run(Ben).timeline_events() == 2,
+    require(field.root().timeline_events() == 3 && field.local(Ben).timeline_events() == 2,
             "Ben, away, missed timeline event 3");
     field.near(Ben);
     field.pass(30'000ms);
@@ -353,7 +341,7 @@ void claims(const std::filesystem::path& directory) {
     field.pass(5000ms);
     require(field.node(Root).status() == Status::Loaded, "the root loads again");
     require(field.shown(Root) == before && field.root().timeline_events() == 3, "replayed to the same state");
-    require(field.root().replayed() == 3, "from its three records");
+    require(field.root().events() == 3, "from its three records");
     field.start();
     require(field.call(), "the organizer calls after the restart");
     require(field.root().timeline_events() == 4 && field.shown(Root) == "rounds=4", "the root goes on");
@@ -369,8 +357,8 @@ void claims(const std::filesystem::path& directory) {
 
 /// A full timeline refuses the root class's push and the game goes on, as in a game with a partial root: the call counts
 /// its round, the organizer is warned, nobody fails, and a restarted root replays the refused push the same.
-void full_timeline(const std::filesystem::path& directory) {
-    Field field(directory);
+void full_timeline() {
+    Field field;
     field.create();
     field.start();
     std::size_t toggles = 0;
@@ -416,12 +404,7 @@ void full_timeline(const std::filesystem::path& directory) {
 int main(int argc, char** argv) {
     require(argc == 2, "usage: full_root_schwi_tests <bayou-js-dir>");
     package = read_package(argv[1], "claims");
-    char pattern[] = "/tmp/tet-full-root-XXXXXX";
-    const char* directory = mkdtemp(pattern);
-    require(directory != nullptr, "a temporary archive directory");
-    archive_root = directory;
-    claims(archive_root / "claims");
-    full_timeline(archive_root / "full-timeline");
-    std::filesystem::remove_all(archive_root);
+    claims();
+    full_timeline();
     std::cout << "Games with a full root with a root class passed\n";
 }

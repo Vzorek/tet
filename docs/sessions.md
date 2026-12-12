@@ -94,7 +94,6 @@ A class change reaches a device as a link (`LinkFrame::What::Link`, `Unlink`), f
 
 A device that started over and loses the root's answer joins again, and is admitted once more: each lost answer costs one admission.
 
-In a game under Bayou histories (`corrections: "liveCorrections"`), a device plays only once it has its owner number.
 
 Why a device does not play is under `problem` in its [`status`](console.md#status):
 

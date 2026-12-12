@@ -1,11 +1,10 @@
 import { definePackage, deviceClass, event, all, guards, number, stack, Sum, defineGame } from "../authoring.js";
 
 // A game with a full root and a root class (docs/full-root.md). A player device's claim
-// is a stable event of its own history that adds to the `claims` of the game. The organizer calls a round with an
+// is an event of its own that adds to the `claims` of the game. The organizer calls a round with an
 // event of the game, which reads them: once the player devices have claimed three times in all, each call counts a round and
-// pushes a timeline event every device. Each device's reaction to the timeline event is an operation of its own history. A game with a full root has no
-// requests: they are partial-root only. corrections is "liveCorrections": the game covers a root class
-// beside Bayou histories, which only "liveCorrections" keeps (docs/state.md).
+// pushes a timeline event every device. Each device reacts to the timeline event on its own state. A game with a full root has no
+// requests: they are partial-root only. corrections is "liveCorrections", which changes nothing here (docs/full-root.md).
 export const game = defineGame({
   state: {
     local: { rounds: number({ min: 0, max: 1000 }, 0) },

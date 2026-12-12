@@ -15,19 +15,27 @@
 namespace bricks::tet::partial {
 
 /**
- * @brief A pause correction (docs/full-root.md): the organizer's absolute values
- * for some of one device's values, which the root sends while the session is paused at the pause it names.
+ * @brief A correction (docs/full-root.md): the organizer's absolute values for some of one device's values, or, under
+ * `corrections: "liveCorrections"`, the merge of one of its events, which the device runs on its own state.
+ *
+ * Under "pausedCorrectionsOnly" the root sends one only while the session is paused at the pause it names; under
+ * "liveCorrections" it names no pause (`live`) and goes at any time.
  *
  * Its bytes, the same in the root's `X` record, the device's `X` record and the `0xc7` frame: kind, the device's 6-byte
- * id, the u32 correction number, the u16 count of the timeline's starts and pauses at the pause, a u8 count of writes,
- * then each write: the u32 field code, the u32 key (an LVar slot's key value, else 0) and the u64 value.
+ * id, the u32 correction number, the u16 count of the timeline's starts and pauses at the pause (or `live`), the u8
+ * code of the event whose merge it runs (0 for the organizer's values), a u8 count, then: of values, each write: the
+ * u32 field code, the u32 key (an LVar slot's key value, else 0) and the u64 value; of a merge, the u32 session clock
+ * the event was made at and the count's bytes of the event's recorded values.
  */
 struct Correction {
     static constexpr std::uint8_t kind = 'X';
     static constexpr std::size_t max_writes = 16;
-    static constexpr std::size_t header_bytes = 1 + device_id_bytes + 4 + 2 + 1;
+    static constexpr std::size_t header_bytes = 1 + device_id_bytes + 4 + 2 + 1 + 1;
     static constexpr std::size_t write_bytes = 4 + 4 + 8;
     static constexpr std::size_t max_bytes = header_bytes + max_writes * write_bytes;
+    static constexpr std::size_t max_values = max_writes * write_bytes - 4;
+    /// The pause of a correction that is not tied to one.
+    static constexpr std::uint32_t live = 0xffff;
 
     struct Write {
         std::uint32_t code = 0;
@@ -41,31 +49,45 @@ struct Correction {
     std::uint32_t number = 0;
     std::uint32_t pause = 0;
     std::vector<Write> writes{};
+    std::uint8_t event = 0;           ///< The event whose merge it runs; 0: it sets `writes`.
+    std::uint32_t when = 0;           ///< Of a merge: when the event was made.
+    std::vector<std::uint8_t> values{}; ///< Of a merge: the event's recorded values.
 
     static bool is(std::span<const std::uint8_t> bytes) {
         return !bytes.empty() && bytes[0] == kind;
     }
 
     std::size_t size() const {
-        return header_bytes + writes.size() * write_bytes;
+        return header_bytes + (event ? 4 + values.size() : writes.size() * write_bytes);
     }
 
     /// The bytes, into `out`; nothing if they do not fit it.
     std::optional<std::span<const std::uint8_t>> encode(std::span<std::uint8_t> out) const {
+        if (writes.size() > max_writes || values.size() > max_values || out.size() < size())
+            return std::nullopt;
+
         bayou::detail::PacketWriter writer(out);
         writer.byte(kind);
         writer.value(device, device_id_bytes);
         writer.value(number, 4);
         writer.value(pause, 2);
-        writer.byte(static_cast<std::uint8_t>(writes.size()));
+        writer.byte(event);
+        writer.byte(static_cast<std::uint8_t>(event ? values.size() : writes.size()));
 
-        for (const auto& write : writes) {
+        if (event) {
+            writer.value(when, 4);
+
+            for (const auto byte : values)
+                writer.byte(byte);
+        }
+
+        for (const auto& write : event ? std::span<const Write>{} : std::span(writes)) {
             writer.value(write.code, 4);
             writer.value(write.key, 4);
             writer.value(write.value, 8);
         }
 
-        return writes.size() <= max_writes ? writer.written() : std::nullopt;
+        return writer.written();
     }
 
     /// The correction `bytes` hold, or nothing if they are malformed; unless `whole`, it may be followed by more.
@@ -78,14 +100,29 @@ struct Correction {
         std::uint8_t count = 0;
 
         if (!reader.value(out.device, device_id_bytes) || !reader.value(out.number, 4) || !reader.value(out.pause, 2) ||
-            !reader.byte(count) || count > max_writes)
+            !reader.byte(out.event) || !reader.byte(count))
             return std::nullopt;
 
-        out.writes.resize(count);
-
-        for (auto& write : out.writes) {
-            if (!reader.value(write.code, 4) || !reader.value(write.key, 4) || !reader.value(write.value, 8))
+        if (out.event) {
+            if (count > max_values || !reader.value(out.when, 4))
                 return std::nullopt;
+
+            out.values.resize(count);
+
+            for (auto& byte : out.values) {
+                if (!reader.byte(byte))
+                    return std::nullopt;
+            }
+        } else {
+            if (count > max_writes)
+                return std::nullopt;
+
+            out.writes.resize(count);
+
+            for (auto& write : out.writes) {
+                if (!reader.value(write.code, 4) || !reader.value(write.key, 4) || !reader.value(write.value, 8))
+                    return std::nullopt;
+            }
         }
 
         return !whole || reader.remaining() == 0 ? std::optional(std::move(out)) : std::nullopt;
@@ -109,7 +146,7 @@ struct Correction {
         return std::nullopt;
     }
 
-    /// Sets `state`'s values that the writes name in `game`.
+    /// Sets `state`'s values that the writes name in `game`; a merge sets none.
     template <class Game> void apply(const Game& game, typename Game::State& state) const {
         for (const auto& write : writes) {
             if (const auto at = index(game, write.code, write.key); at)
@@ -171,14 +208,14 @@ struct CorrectionFrame {
 };
 
 /**
- * @brief A full root's pause corrections in a session: each one issued, and whether its device's `X` record arrived. While
- * the session is paused at their pause it sends each device's oldest pending one, many devices' in one frame, one frame a
- * second at most, each frame from where the last stopped; a resume ends them undelivered. Rebuilt from the root's
- * journal at boot.
+ * @brief A full root's corrections in a session: each one issued, and whether its device's `X` record arrived. It sends
+ * each device's oldest pending one, many devices' in one frame, one frame a second at most, each frame from where the
+ * last stopped: one of a pause while the session is paused at it, as a resume ends it undelivered; a `live` one until it
+ * arrives. Rebuilt from the root's journal at boot.
  */
 class Corrections final : public Airtime::Source {
   public:
-    /// Pending: paused at its pause, sent until its `X` arrives.
+    /// Pending: live, or paused at its pause; sent until its `X` arrives.
     /// Delivered: its `X` arrived. Undelivered: resumed first, unless its `X` arrives later.
     enum class Status : std::uint8_t { Pending, Delivered, Undelivered };
 
@@ -207,6 +244,14 @@ class Corrections final : public Airtime::Source {
         return m_entries.empty() ? 1 : m_entries.back().correction.number + 1;
     }
 
+    /// Whether the merge of `device`'s event `event` made at `when` was issued.
+    bool merged(DeviceId device, std::uint32_t when, std::uint8_t event) const {
+        return std::ranges::any_of(m_entries, [&](const Entry& entry) {
+            const auto& c = entry.correction;
+            return c.event == event && c.device == device && c.when == when;
+        });
+    }
+
     /// A correction issued, journaled.
     void add(Correction correction) {
         m_entries.push_back({.correction = std::move(correction)});
@@ -224,7 +269,8 @@ class Corrections final : public Airtime::Source {
         if (entry.delivered)
             return Status::Delivered;
 
-        return now() == entry.correction.pause ? Status::Pending : Status::Undelivered;
+        return entry.correction.pause == Correction::live || now() == entry.correction.pause ? Status::Pending
+                                                                                              : Status::Undelivered;
     }
 
     std::span<const Entry> entries() const {

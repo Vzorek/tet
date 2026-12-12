@@ -2,7 +2,6 @@
 
 #include "bricks/tet/airtime.hpp"
 #include "bricks/tet/device.hpp"
-#include "bricks/tet/full_session.hpp"
 #include "bricks/tet/hardware.hpp"
 #include "bricks/tet/library.hpp"
 #include "bricks/tet/linking.hpp"
@@ -52,15 +51,11 @@ using NodeStorage = BasicNodeStorage<chronicler::Chronicler>;
  * kind of `Hardware`.
  *
  * Fetches the setup and game that session control names, from the root in its reach, chooses its class
- * (docs/sessions.md) and plays it through a `Session`, telling the root its class meanwhile: a
- * `partial::PartialSession` for a package of ABI 2 (a partial root, or a full root in the default mode), a `FullSession`
- * for a game with a full root under `corrections: "liveCorrections"` (ABI 1), once the root's answer gives it its owner
- * number. A device without a class reports itself unassigned without waiting for the game. The
+ * (docs/sessions.md) and plays it through a `partial::PartialSession`, telling the root its class meanwhile. A device
+ * without a class reports itself unassigned without waiting for the game. The
  * hardware's events reach the session's device adapter by name; a render tick (`tick`) runs the renderer when what it
  * reads changed, a visit finished or its period passed, and hands its result to the hardware, or, while a hard error
- * stops the game, the error. The device journal is a `Log`
- * (`chronicler::Journal`); games with a full root need `chronicler::Chronicler`, as their Bayou histories write to it
- * directly. See docs/architecture.md.
+ * stops the game, the error. The device journal is a `Log` (`chronicler::Journal`). See docs/architecture.md.
  */
 template <Hardware H, chronicler::Journal Log = chronicler::Chronicler>
     requires std::constructible_from<typename H::State, std::optional<std::string>>
@@ -82,8 +77,6 @@ class Node {
     };
 
     using Storage = BasicNodeStorage<Log>;
-
-    using RootServices = RootSessionServices;
 
     /// Broadcasts a packet by Flood with a TTL (`Airtime::flood`), or to neighbours only; may be empty.
     std::function<void(const std::vector<std::uint8_t>&, std::uint8_t ttl)> send;
@@ -115,10 +108,9 @@ class Node {
      */
     Node(H& hardware, Storage storage, std::uint64_t mac, std::string device_type, std::string class_name,
          std::size_t limit, bool is_root, std::function<std::uint64_t()> random,
-         RootType root_capability = RootType::Partial, RootServices services = {})
+         RootType root_capability = RootType::Partial)
         : m_hardware(hardware), m_sensors(hardware), m_mac(mac), m_is_root(is_root), m_root_capability(root_capability),
           m_device_type(std::move(device_type)), m_class_name(std::move(class_name)), m_random(std::move(random)),
-          m_services(std::move(services)),
           m_library(storage.first_library, storage.second_library),
           m_replicator(m_library, mac, m_device_type, limit, is_root, m_random),
           m_device(storage.journal, mac, limit, is_root, m_random,
@@ -126,9 +118,6 @@ class Node {
           m_airtime(limit) {
         if (limit < bayou::link_datagram_bytes)
             throw std::runtime_error("transport cannot carry one tet datagram");
-
-        if (!m_services.commitment.select)
-            throw std::runtime_error("commitment policy requires a selector");
 
         m_airtime.send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             if (send)
@@ -420,16 +409,10 @@ class Node {
 
     /**
      * @brief Root: pause the session.
-     * @throws std::runtime_error If no session is loaded, this device does not command it, its game does not allow
-     * pausing (`allowPause`, see docs/sessions.md), or the timeline has no
+     * @throws std::runtime_error If no session is loaded, this device does not command it, or the timeline has no
      * room for it beside a root restart's (docs/sessions.md).
      */
     void pause(std::uint64_t local_ms) {
-        const auto& control = m_device.state();
-
-        if (m_is_root && control.seq != 0 && control.root == m_mac)
-            require_pausable(control);
-
         m_device.pause(local_ms);
         push(local_ms);
     }
@@ -755,70 +738,22 @@ class Node {
         return m_partial;
     }
 
-    /// The loaded session of a game with a full root, or null: its root class's play and timeline events, for diagnostics
-    /// and tests.
-    const FullSession* full() const {
-        return m_full;
-    }
-
-    /// An event into `owner`'s history; whether the session must be active is `FullSession::submit`'s rule.
-    bayou::Result submit(std::uint32_t owner, const bayou::SessionGame::Payload& payload, std::uint64_t local_ms) {
-        load();
-        if (!m_full)
-            return m_device.active() ? bayou::Result::Invalid : bayou::Result::Waiting;
-
-        return m_full->submit(owner, payload, local_ms);
-    }
-
-    const bayou::SessionReplica* owner(std::uint32_t id) const {
-        return m_full ? m_full->owner(id) : nullptr;
-    }
-
     /// This device's own class, whose layouts read its records; nothing before a session loads.
     const bayou::SessionGame* game() const {
-        return m_full ? m_full->game() : m_partial ? m_partial->game() : nullptr;
-    }
-
-    /// The logic of owner `id`'s history, which reads its views.
-    const bayou::SessionGame* owner_game(std::uint32_t id) const {
-        return m_full ? m_full->owner_game(id) : nullptr;
-    }
-
-    bool checkpoint() {
-        load();
-        return !m_full || m_full->checkpoint();
+        return m_partial ? m_partial->game() : nullptr;
     }
 
     /// Other devices' frames this resident carries in a full-root session; see docs/radio.md.
     const bayou::Relay& relay() const {
         static const bayou::Relay closed;
-
-        if (m_full)
-            return m_full->relay();
-
         const auto* relay = m_partial ? m_partial->relay() : nullptr;
         return relay ? *relay : closed;
-    }
-
-    using Published = FullSession::Published;
-
-    /// The latest value of `owner`'s global field `code` this device has learnt, from any number of hops away.
-    std::optional<Published> global(std::uint32_t owner, std::uint32_t code) const {
-        return m_full ? m_full->global(owner, code) : std::nullopt;
-    }
-
-    /**
-     * @brief An environment field's value: the start value the root resolved for the session, joined with every
-     * contribution this device has learnt of. Empty on a device that runs no class of the game.
-     */
-    std::optional<std::uint32_t> environment(std::uint32_t code) const {
-        return m_full ? m_full->environment(code) : std::nullopt;
     }
 
     /// Publications of this session: tables and counters; see docs/full-root.md.
     const bayou::PublicationTraffic& publications() const {
         static const bayou::PublicationTraffic closed;
-        return m_full ? m_full->publications() : closed;
+        return m_partial ? m_partial->publications() : closed;
     }
 
     /**
@@ -1059,7 +994,6 @@ class Node {
     std::string m_class_name; ///< The class it declares.
     std::string m_stored;     ///< The class the organizer stored on it, or empty.
     std::function<std::uint64_t()> m_random;
-    RootServices m_services;
     std::uint32_t m_loaded_session = 0; ///< The session that m_status describes, with its root.
     std::uint64_t m_loaded_root = 0;
     Status m_status = Status::Idle;
@@ -1106,8 +1040,7 @@ class Node {
     mutable std::optional<Current> m_current;
     // Declared last so it is destroyed first: the session borrows the library, the device, its journal and the airtime.
     std::unique_ptr<Session> m_session;
-    FullSession* m_full = nullptr;       ///< m_session, for what only Bayou sessions offer.
-    PartialSession* m_partial = nullptr; ///< m_session, for what only partial-root sessions offer.
+    PartialSession* m_partial = nullptr; ///< m_session, for what only `PartialSession` offers.
 
     /// A guest has left once the reader reports none: it is no neighbor, and its host's `onLeave` runs (docs/cards.md).
     void see_off(std::uint64_t local_ms) {
@@ -1147,15 +1080,6 @@ class Node {
 
         m_shown = Shown{.paused = paused, .guest = guest, .view = {view.begin(), view.end()}, .at = local_ms};
         return done ? RenderReason::GuestDone : changed ? RenderReason::Changed : RenderReason::Periodic;
-    }
-
-    /// Root: refuse a command that would pause a session of a game that does not allow pausing.
-    void require_pausable(const Register& control) const {
-        const auto index = decode_package_index(m_library.package_source(control.game));
-
-        // Every game with a partial root may be paused (docs/sessions.md).
-        if (!index.allow_pause && index.execution != PackageIndex::Execution::Partial)
-            throw std::runtime_error("game " + index.name + " does not allow pausing");
     }
 
     /// Before every command naming a session.
@@ -1691,7 +1615,7 @@ class Node {
         settle(Status::Waiting, "");
     }
 
-    /// The old session's histories go first; they wrote to the journal's previous session, which a new session released.
+    /// The old session's play goes first; they wrote to the journal's previous session, which a new session released.
     void switch_session(const Register& control) {
         m_card.class_index = GuestFrame::no_class;
         unload();
@@ -1716,7 +1640,6 @@ class Node {
     }
 
     void unload() {
-        m_full = nullptr;
         m_partial = nullptr;
         m_session.reset();
         m_shown.reset();
@@ -1832,8 +1755,7 @@ class Node {
 
     /**
      * The setup, then the game: a device that has no class stops before it needs the game. A device that has both
-     * plays at once and tells the root its class meanwhile; under Bayou histories (`FullSession`) it waits for the
-     * root's answer, which gives it its owner number.
+     * plays at once and tells the root its class meanwhile.
      */
     void attempt(const Register& control) {
         if (!available(setup_id(control.setup), "setup " + std::to_string(control.setup)))
@@ -1863,12 +1785,6 @@ class Node {
         // Partial root distributes packages and session control, without replay or archival.
         if (!supports_root(control.root_type, index.required_root))
             throw std::runtime_error("session root does not support this game");
-
-        // A game with a partial root built before the partial-root runtime (ABI 1) asked devices to commit their own
-        // Bayou histories.
-        if (index.required_root == RootType::Partial && index.execution != PackageIndex::Execution::Partial)
-            throw HardError(Error::Package,
-                            "rebuild this game: games with a partial root run on the partial-root runtime");
 
         // Loading never depends on what the root has heard; commands check device adapters against that.
         if (m_is_root)
@@ -1909,14 +1825,6 @@ class Node {
                 m_joiner.start(*own);
                 m_airtime.flood().adapt(true);
             }
-
-            if (index.execution != PackageIndex::Execution::Partial && !m_admitted) {
-                if (!m_session)
-                    open_session(control, setup, nullptr);
-
-                settle(Status::Waiting, "joining");
-                return;
-            }
         }
 
         open_session(control, setup, &index, own);
@@ -1929,10 +1837,9 @@ class Node {
     }
 
     /**
-     * A partial-root session or a package of ABI 2 runs as a `PartialSession`, a game with a full root under "liveCorrections"
-     * as a `FullSession`: its routing and, unless this device only routes for the others (`index` null), its
-     * histories. A device without a class in the game does not need it: in a full-root session it routes for the
-     * others, in a partial-root session it plays nothing. `own` is the class this device plays and its row.
+     * The session: its routing and, unless this device plays no part (`index` null), its play. A device without a class
+     * in the game does not need it: in a full-root session it relays for the others, in a partial-root session it plays
+     * nothing. `own` is the class this device plays and its row.
      */
     void open_session(const Register& control, const Setup& setup, const PackageIndex* index,
                       std::optional<Admission> own = std::nullopt) {
@@ -1944,25 +1851,10 @@ class Node {
                                  .random = m_random,
                                  .own = own,
                                  .owner = m_is_root ? 0 : m_owner};
-        const auto partial =
-            index ? index->execution == PackageIndex::Execution::Partial : control.root_type == RootType::Partial;
-
-        if (partial) {
-            auto session = std::make_unique<PartialSession>(std::move(resident), m_device, m_airtime, m_library,
-                                                            control, setup, index, m_sensors);
-            m_partial = session.get();
-            m_session = std::move(session);
-            return;
-        }
-
-        if constexpr (std::same_as<Log, chronicler::Chronicler>) {
-            auto session = std::make_unique<FullSession>(std::move(resident), m_device, m_airtime, m_library,
-                                                         m_services, control, setup, index, m_sensors);
-            m_full = session.get();
-            m_session = std::move(session);
-        } else {
-            throw HardError(Error::Package, "games with a full root need a Chronicler journal on this device");
-        }
+        auto session = std::make_unique<PartialSession>(std::move(resident), m_device, m_airtime, m_library, control,
+                                                        setup, index, m_sensors);
+        m_partial = session.get();
+        m_session = std::move(session);
     }
 };
 

@@ -117,7 +117,7 @@ export function siteError(): Error {
 }
 
 /** Calls that declare a part of the game besides the statements: refused, as those are, in an encounter's callback. */
-const declarations = new Set(["DeviceClass", "defineGame", "definePartitionedGame", "definePackage"]);
+const declarations = new Set(["DeviceClass", "defineGame", "definePackage"]);
 
 export interface Authoring {
   api: Record<string, unknown>;
@@ -461,7 +461,6 @@ export function createAuthoring(): Authoring {
     deviceClass: (...args: unknown[]) => new DeviceClass("DeviceClass", args),
     // The game itself is a class, the root's (device-class.ts).
     defineGame: (...args: unknown[]) => new DeviceClass("defineGame", args),
-    definePartitionedGame: declaration("definePartitionedGame"),
     definePackage: declaration("definePackage"),
     // A setup file's (setup-file.ts): its rows are plain data, read after the game is built.
     defineSetup: (...args: unknown[]) => record("defineSetup", args, undefined, {}, {}, true),

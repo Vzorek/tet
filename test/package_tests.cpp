@@ -66,7 +66,7 @@ std::vector<std::uint8_t> from_hex(std::string_view text) {
  * existed. It still checks byte offsets and the test encoder independently; its schema hash is arbitrary.
  */
 constexpr std::string_view golden_hex = R"(
-    47  0600 676f6c64656e  07000000  04 01 01  44332211
+    47  0600 676f6c64656e  07000000  04 01 02  44332211
     0200
       01000080 04 7465616d 00 00000000 01000000 02  03 726564 00000000  04 626c7565 01000000
       02000080 05 61726d6564 01 00000000 01000000 00
@@ -90,6 +90,7 @@ PackageSpec golden_spec() {
     return {.name = "golden",
             .revision = 7,
             .allow_pause = false,
+            .reconciliation = Reconciliation::Always,
             .required_root = RootType::Full,
             .setup_schema_hash = 0x11223344,
             .keys = {{.key = 0x80000001,
@@ -155,20 +156,21 @@ void malformed_packages() {
     longer.push_back(0);
     require(refusal([&] { decode_package_index(longer); }) == "trailing bytes in Tet package", "trailing bytes");
 
-    // The pause byte follows the name and revision: b0 pausable, b1–b2 remote reconciliation (0 never, 2 always);
-    // other values are invalid.
+    // The pause byte follows the name and revision: b0 pausable, b1–b2 corrections (0 "pausedCorrectionsOnly", 2
+    // "liveCorrections"); other values are invalid.
     auto pausable = bytes;
     pausable[1 + 2 + 6 + 4] = 5;
     require(decode_package_index(pausable).allow_pause, "a pausable package");
     pausable[1 + 2 + 6 + 4] = 1;
-    require(refusal([&] { decode_package_index(pausable); }) == "a Bayou package must reconcile remotely (\"liveCorrections\")",
-            "never is LocalPlay's (ABI 2)");
+    require(decode_package_index(pausable).allow_pause &&
+                decode_package_index(pausable).reconciliation == Reconciliation::Never,
+            "paused corrections only");
     pausable[1 + 2 + 6 + 4] = 3;
     require(refusal([&] { decode_package_index(pausable); }) == "invalid package pause flag", "no third setting");
     pausable[1 + 2 + 6 + 4] = 4;
     require(!decode_package_index(pausable).allow_pause &&
                 decode_package_index(pausable).reconciliation == Reconciliation::Always,
-            "always reconciled");
+            "live corrections");
     pausable[1 + 2 + 6 + 4] = 6;
     require(refusal([&] { decode_package_index(pausable); }) == "invalid package pause flag", "pause byte");
 
@@ -177,13 +179,9 @@ void malformed_packages() {
         change(spec);
         return refusal([&] { decode_package_index(test::encode_package(spec)); }) == message;
     };
-    require(rejects(
-                [](PackageSpec& spec) {
-                    spec.execution = PackageIndex::Execution::Partial;
-                    spec.reconciliation = Reconciliation::Always;
-                },
-                "a LocalPlay package reconciles nothing"),
-            "LocalPlay (ABI 2) only reconciles never");
+    require(rejects([](PackageSpec& spec) { spec.required_root = RootType::Partial; },
+                    "live corrections need a full root"),
+            "a game with a partial root has paused corrections only");
 
     require(rejects([](auto& s) { s.expected_hours = 0; }, "invalid package expected hours"), "a session of no hours");
     require(decode_package_index(from_hex(golden_hex)).expected_hours == 8, "the golden game expects 8 hours");
@@ -291,9 +289,13 @@ void malformed_packages() {
                 "package class responds to a class that is no resident",
             "a responder answers resident classes");
 
-    auto abi = bytes;
-    abi[15] = 0;
-    require(refusal([&] { decode_package_index(abi); }) == "unsupported package execution ABI", "execution ABI");
+    // The runtime ABI: 2, or the game is built for a runtime this one is not.
+    for (const std::uint8_t other : {0, 1, 3}) {
+        auto abi = bytes;
+        abi[15] = other;
+        require(refusal([&] { decode_package_index(abi); }) == "unsupported package runtime ABI: rebuild this game",
+                "runtime ABI");
+    }
 
     auto flags = bytes;
     flags[115] = 128;
@@ -715,16 +717,15 @@ void shared_guest_golden_package(const std::string& path) {
     require(refused, "a guest game is refused");
 }
 
-/// An ABI 2 header is an ABI 1 header with another ABI byte: no device limit, so any number of devices may join.
+/// A header of paused corrections only round-trips; there is no device limit, so any number of devices may join.
 void partial_header() {
     auto spec = golden_spec();
-    spec.execution = PackageIndex::Execution::Partial;
     spec.reconciliation = Reconciliation::Never;
     const auto bytes = test::encode_package(spec);
     const auto index = decode_package_index(bytes);
-    require(index.execution == PackageIndex::Execution::Partial && test::encode_package(test::decode_spec(bytes)) == bytes &&
+    require(index.reconciliation == Reconciliation::Never && test::encode_package(test::decode_spec(bytes)) == bytes &&
                 bytes.size() == test::encode_package(golden_spec()).size(),
-            "an ABI 2 header round-trips, as long as ABI 1's");
+            "a header of paused corrections only round-trips");
 
     constexpr std::uint64_t root = 0x10;
     const auto team = Setup::Value{.key = 0x80000001, .value = 1};

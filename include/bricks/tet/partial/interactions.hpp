@@ -23,8 +23,7 @@ namespace bricks::tet::partial {
  *
  * It answers a rule's reads as the device makes an event (`Live`), from the carrier's neighbor table, the guest it holds
  * and the device adapter's poll function, finds the neighbors that entered or left a binding (`meet`) and the ticks whose period came
- * (`due`). It makes no event itself: under a partial root `LocalPlay` journals them, under a full root `FullSession`
- * submits them to the device's own history. A binding keeps the neighbor it bound last while that one is among the
+ * (`due`). It makes no event itself: `LocalPlay` journals them. A binding keeps the neighbor it bound last while that one is among the
  * nearest; the poll function runs only when the hardware's version changed since the last poll. Replay never uses it.
  * See docs/full-root.md.
  */

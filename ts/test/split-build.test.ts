@@ -9,7 +9,7 @@ import type { GameModel } from "../analysis/game-model.js";
 import { frameProblems } from "../analysis/partial-frames.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
-// A game with a full root in the default mode is built for LocalPlay: ABI 2 classes with global fields (docs/storage.md).
+// A game with a full root is built for LocalPlay: ABI 2 classes with global fields (docs/storage.md).
 const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 
 /** The build's errors, its package bytes and class `logic`'s generated code. */
@@ -21,7 +21,7 @@ async function build(source: string, logic = 1, global = "lights: Max({ min: 0, 
       strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true,
     }, include: ["game.ts"] }));
     await writeFile(join(dir, "game.ts"), `
-      import { definePackage, defineGame, deviceClass, event, observe, transaction, all, sequence, seconds, Max, number } from ${JSON.stringify(authoring)};
+      import { definePackage, defineGame, deviceClass, event, observe, transaction, all, sequence, seconds, Max, Flag, Sum, Bounded, number } from ${JSON.stringify(authoring)};
       export const game = defineGame({ state: { global: { ${global} } } });
       export const player = deviceClass({ name: "player", state: {
         local: { ecto: number({ min: 0, max: 100 }, 0) },
@@ -38,7 +38,7 @@ async function build(source: string, logic = 1, global = "lights: Max({ min: 0, 
     const errors = result.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)).join("");
     const bytes = result.files.length ? await readFile(join(out, "package.bin")) : undefined;
     const code = result.files.length ? await readFile(join(out, `class-${logic}.js`), "utf8") : "";
-    return { errors, bytes, logic: code };
+    return { errors, bytes, logic: code, files: result.files.map(file => file.slice(out.length + 1)) };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -71,14 +71,57 @@ test("the default mode builds ABI 2 classes with global fields and a global read
     export default definePackage({ root: "full", classes: [player] });`);
   assert.match(merged.errors, /GAME1003: The merge of event "bust" would never run: only tests of values of the game are checked again later/);
 
-  // Under "liveCorrections" the classes stay Bayou's.
+  // Under "liveCorrections" too: the classes are ABI 2, and a merge runs only for a test of a value of the game.
   const always = await build(`player.on("bust", player.state.local.ecto.add(1)).precondition(player.state.local.ecto.atMost(9), player.state.local.ecto.add(1));
-    export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });`, 1, "");
-  assert.equal(always.errors, "");
-  assert.deepEqual(header(always.bytes!), { root: 1, abi: 1 });
+    export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });`);
+  assert.match(always.errors, /GAME1003: The merge of event "bust" would never run/);
 });
 
-test("transactions build in the default mode and stay refused under always", async () => {
+// docs/full-root.md, live corrections: an event with a merge, and its merge, may change the class's own fields.
+const grab = `player.on("grab", [player.state.local.ecto.set(1), game.state.global.orb.raise()])
+    .precondition(game.state.global.orb.atMost(0), [player.state.local.ecto.set(0)], "auto");`;
+const field = "orb: Flag(), taps: Sum(), medkits: Bounded({ min: 0, max: 10 }, 10)";
+
+test("under liveCorrections a merge may change the class's own fields, which the generated merge writes", async () => {
+  const live = await build(`${grab}
+    export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });`, 1, field);
+  assert.equal(live.errors, "");
+  assert.deepEqual(header(live.bytes!), { root: 1, abi: 2 });
+  // The pause byte: corrections 2 in bits 1–2.
+  const at = 1 + 2 + live.bytes!.readUInt16LE(1) + 4;
+  assert.equal(live.bytes![at] >> 1, 2);
+  // The merge, a handler entry after the events: ecto is field 0.
+  assert.match(live.logic, /api\.merge\(1, \d+, 0\);/);
+  assert.match(live.logic, /n\.set\(0, 0\);\s*return true;/);
+
+  const paused = await build(`${grab}
+    export default definePackage({ root: "full", classes: [player] });`, 1, field);
+  assert.match(paused.errors, /The action of event "grab" also changes the player's own state, which a merge cannot take back yet/);
+  const merge = await build(`player.on("grab", game.state.global.orb.raise())
+    .precondition(game.state.global.orb.atMost(0), [player.state.local.ecto.set(0)], "auto");
+    export default definePackage({ root: "full", classes: [player] });`, 1, field);
+  assert.match(merge.errors, /The merge of event "grab" changes the player's own state, which is not supported yet/);
+
+  // Still not a JS callback, nor an amount of the device's own state.
+  const amount = await build(`player.on("grab", [player.state.local.ecto.set(1), game.state.global.orb.raise()])
+    .precondition(game.state.global.orb.atMost(0), [player.state.local.ecto.set(player.state.global.score)]);
+    export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });`, 1, field);
+  assert.match(amount.errors, /An amount in the merge of event "grab" is the player's own state/);
+});
+
+test("under liveCorrections a game has shared values of every kind, counts of devices and invariants", async () => {
+  const live = await build(`${grab}
+    player.on("step", [player.state.local.ecto.add(1), game.state.global.taps.add(1)]);
+    player.on("heal", game.state.global.medkits.subtract(1)).precondition(game.state.global.medkits.atLeast(1));
+    player.on("ready", player.state.global.late.set(1))
+      .precondition(player.all.where(player.state.global.late.atLeast(1)).count().atMost(1));
+    player.invariant("ecto at most 100", state => state.ecto <= 100);
+    export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });`, 1, field);
+  assert.equal(live.errors, "");
+  assert.ok(live.files?.includes("invariants.js"), live.files?.join());
+});
+
+test("transactions build under either setting of corrections", async () => {
   // A player gives a ghost nearby ectoplasm.
   const source = (options: string) => `
     export const ghost = deviceClass({ name: "ghost", state: { local: { soul: number({ min: 0, max: 5 }, 5) } } });
@@ -96,8 +139,9 @@ test("transactions build in the default mode and stay refused under always", asy
   const global = await build(source("").replace("ghost.state.local.soul, 1)", "ghost.state.local.soul, 1).request(player.state.global.score.add(1))"));
   assert.match(global.errors, /A transaction's rules write local fields only/);
 
-  const always = await build(source(`, corrections: "liveCorrections"`));
-  assert.match(always.errors, /GAME1016: Transaction "player.give" needs corrections: "pausedCorrectionsOnly"/);
+  const always = await build(source(`, corrections: "liveCorrections"`), 2);
+  assert.equal(always.errors, "");
+  assert.match(always.logic, /api\.transaction\(1, 1, 0, 30000, 0\);/);
 });
 
 test("every journal record fits one uplink event, 1,427 bytes (GAME1013)", () => {
@@ -107,8 +151,8 @@ test("every journal record fits one uplink event, 1,427 bytes (GAME1013)", () =>
     count: 1, payloadWord: i + 1 }));
   const game = (n: number): GameModel => ({ classInfo: { name: "player", code: 1, root: false }, fields: [], targets: [],
     predicates: [], operations: [{ name: "tell", predicate: 0, apply: [], reconcile: [], captures: values(n) }] });
-  assert.deepEqual(frameProblems([game(355)], "full", true), []);
-  assert.deepEqual(frameProblems([game(356)], "full", true).map(item => item.message), [
+  assert.deepEqual(frameProblems([game(355)], "full"), []);
+  assert.deepEqual(frameProblems([game(356)], "full").map(item => item.message), [
     "Event player.tell in its journal record may take 1430 bytes (6 fixed + 1424 for inputs, recorded reads and game time); " +
     "one uplink event holds 1427."]);
   // Kept on the device alone, as under a partial root, it needs only fit a datagram.

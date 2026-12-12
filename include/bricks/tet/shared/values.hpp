@@ -418,6 +418,7 @@ struct Entry {
     bool merge : 1 = false;     ///< A change of a merge.
     bool whole : 1 = false;     ///< What its event wrote is here, if anything.
     bool alone : 1 = false;     ///< Its event wrote nothing.
+    bool taken : 1 = false;     ///< `merged` was, so its device was told (`Order::taken`).
 
     /// An event's tests come before what it wrote.
     std::uint8_t phase() const {

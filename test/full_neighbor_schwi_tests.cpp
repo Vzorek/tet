@@ -5,10 +5,10 @@
 // function reads; a storm's reaction reads the battery. Each device plays its class in `LocalPlay` and sends every
 // record to the root, which replays it into its actual view of the device: the neighbor values travel on the
 // advertisement and each record holds what it read, so the root never asks a neighbor table. Merged tick runs replay
-// as their firings; a pack out of the root's reach plays on and syncs everything once back. Ticks under
-// corrections "liveCorrections" (full-ticks) still play on Bayou histories, and its encounter events name a charger's
-// whole id. The root's console views and encounter log, also across a root restart.
-#include "bricks/tet/bayou/root_services.hpp"
+// as their firings; a pack out of the root's reach plays on and syncs everything once back. A game under corrections
+// "liveCorrections" (full-ticks) plays the same way: its ticks fire out of the root's reach and sync once back, and its
+// encounter events name a charger's whole id. The root's console views and encounter log, also across a root restart.
+#include "bricks/tet/node.hpp"
 #include "bricks/tet/console_views.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
@@ -16,7 +16,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <filesystem>
 #include <format>
 #include <functional>
 #include <iostream>
@@ -24,13 +23,11 @@
 #include <random>
 #include <sstream>
 #include <string>
-#include <unistd.h>
 #include <vector>
 
 namespace {
 
 namespace tet = bricks::tet;
-namespace bayou = tet::bayou;
 using namespace tet::test;
 
 /// Schwi's signal strength as the radio would report it: whole dBm, none if the backend gave none.
@@ -50,8 +47,6 @@ using Classes = std::array<const char*, Count>;
 constexpr Classes classes{"game", "charger", "charger", "pack", "pack"};
 
 std::vector<std::uint8_t> package;
-std::filesystem::path archive_root;
-std::filesystem::path archive; ///< The root's archive of the field being made, a directory per field.
 
 constexpr std::uint64_t mac(std::size_t index) {
     return 0x02'00'00'00'00'00ULL + index;
@@ -81,22 +76,14 @@ struct Resident {
         transport.register_callback([this](Packet packet) { router->handle_packet(packet); });
     }
 
-    /// Starts the node again on its storage and, for the root, its archive, as after a power cut.
+    /// Starts the node again on its storage, as after a power cut.
     void boot() {
         node.reset();
         router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
-        tet::test::Node::RootServices services;
-
-        // Under "liveCorrections" the root plays the base and replays the chargers' and packs' histories: three engines.
-        if (index == Root)
-            services =
-                bayou::file_root_services(archive, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
-                                                         .total_arena_bytes = 3 * bayou::SessionGame::arena_bytes});
-
         node = std::make_unique<tet::test::Node>(
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
             mac(index), "generic", kind, Router::max_payload_size, index == Root, [this] { return random(); },
-            tet::RootType::Full, std::move(services));
+            tet::RootType::Full);
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             router->send(packet(bytes), ttl);
         };
@@ -174,11 +161,6 @@ struct Field {
         return *resident(i).node;
     }
 
-    /// Owner `i`'s number: its position among the members the root lists, plus two.
-    std::uint32_t owner(std::size_t i) {
-        return tet::test::owner_of(node(Root).device().state(), mac(i));
-    }
-
     void act(std::size_t i, std::function<void(tet::test::Node&, std::uint64_t)> action) {
         now += 5ms;
         sim.at(now, nodes[i], Act{.run = [this, i, action](std::uint64_t local) { action(node(i), local); }});
@@ -194,7 +176,7 @@ struct Field {
         }
     }
 
-    /// A power cut: `i` starts again from its journal, the root from its archive too.
+    /// A power cut: `i` starts again from its journal.
     void restart(std::size_t i) {
         act(i, [this, i](tet::test::Node&, std::uint64_t) {
             resident(i).booted = resident(i).now;
@@ -231,13 +213,6 @@ struct Field {
         return std::stoull(text.substr(at + word.size() + 1));
     }
 
-    /// Under "liveCorrections": owner `i`'s history on `holder`.
-    const bayou::SessionReplica& history(std::size_t holder, std::size_t i) {
-        const auto* replica = node(holder).owner(owner(i));
-        require(replica != nullptr, "the history is held");
-        return *replica;
-    }
-
     /// Passes time a second at a time until `done`, for at most `limit`; whether it got done.
     bool settle(const std::function<bool()>& done, std::chrono::milliseconds limit = 120'000ms) {
         for (auto waited = 0ms; !done(); waited += 1000ms) {
@@ -252,7 +227,7 @@ struct Field {
 
     const tet::test::Node::PartialSession& run(std::size_t i) {
         const auto* out = node(i).partial();
-        require(out != nullptr, "the default mode plays as a partial session");
+        require(out != nullptr, "a session is loaded");
         return *out;
     }
 
@@ -270,17 +245,9 @@ struct Field {
                views(i).view->actual() == run(i).local()->state();
     }
 
-    /// Under "liveCorrections": the root committed every operation of a pack's history, and the pack holds the committed state.
-    bool committed(std::size_t i) {
-        const auto& root = history(Root, i);
-        const auto& progress = root.progress();
-        return progress.committed == progress.received[0] + progress.received[1] &&
-               root.view() == root.committed_view() && history(i, i).view() == root.committed_view();
-    }
 };
 
 void walk() {
-    archive = archive_root / "walk";
     Field field;
     field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.create_session(field.setup, local); });
     field.pass(3000ms);
@@ -407,10 +374,8 @@ void open(Field& field, bool merging) {
         field.set(i, "battery", 80);
     }
 
-    // A test knob: whether the pack's ticks merge (docs/storage.md); under "liveCorrections"
-    // they never do.
-    if (!field.node(Pat).full())
-        const_cast<tet::test::Node::PartialSession&>(field.run(Pat)).local()->merging = merging;
+    // A test knob: whether the pack's ticks merge (docs/storage.md).
+    const_cast<tet::test::Node::PartialSession&>(field.run(Pat)).local()->merging = merging;
 
     field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
 }
@@ -429,7 +394,6 @@ struct Script {
 /// Pat's play in the root's reach by `script`. Its state is taken at the end, then the root holds everything it made
 /// and its actual view agrees: merged runs replay on the root as their firings did on the pack.
 Played play(bool merging, const Script& script) {
-    archive = archive_root / ((merging ? "merged-" : "plain-") + script.name);
     Field field;
     open(field, merging);
     const auto written = field.resident(Pat).journal.bytes_written;
@@ -466,7 +430,6 @@ Played play(bool merging, const Script& script) {
  * sends them all and the root's actual view agrees. Returns the records it made out of reach.
  */
 std::uint32_t out_of_reach(int minutes) {
-    archive = archive_root / "out-of-reach";
     Field field;
     open(field, true);
     field.pass(2000ms);
@@ -506,7 +469,6 @@ std::pair<std::uint32_t, std::uint32_t> random_play(std::uint64_t seed) {
     std::mt19937_64 random(seed);
 
     for (std::size_t f = 0; f < 2; ++f) {
-        archive = archive_root / ("random-" + std::to_string(seed) + "-" + std::to_string(f));
         fields[f] = std::make_unique<Field>();
         open(*fields[f], f == 0);
         fields[f]->pass(2000ms);
@@ -607,7 +569,6 @@ void measured_runs() {
  * values, field descriptions, and the encounters the root admitted, which place Pat at charger A and then away.
  */
 void console_views() {
-    archive = archive_root / "console";
     Field field;
     const auto check = [](bool ok, const std::string& what) {
         if (!ok)
@@ -689,7 +650,7 @@ void console_views() {
           "Pat leaving A is logged after what the organizer read: " + query("encounters 0") + " undocked " +
               std::to_string(field.pack(Pat, "undocked")));
 
-    // A restarted root replays its archive in admission order, so its log numbers the same encounters the same: the
+    // A restarted root replays its journal in admission order, so its log numbers the same encounters the same: the
     // organizer's page, which reads only what is newer than it has, stays right (docs/admin-internals.md).
     const auto log = [&] {
         std::vector<std::string> entries;
@@ -756,74 +717,56 @@ void encounter_log() {
 }
 
 /**
- * Ticks under corrections "liveCorrections" (full-ticks; docs/full-root.md):
- * each firing is its own operation, replayed by the root in commit order. Pat fires out of the root's reach while the
- * root empties its charge in Pat's history: the firings after the empty are refused at commit and do nothing, and Pat
- * adopts the committed state.
+ * Ticks under corrections "liveCorrections" (full-ticks; docs/full-root.md): the pack plays them in `LocalPlay` as in
+ * the default mode. Pat fires out of the root's reach, as many shots as it likes, and once back the root's view agrees.
  */
-void always_ticks(const std::vector<std::uint8_t>& ticks) {
-    archive = archive_root / "liveCorrections";
+void live_ticks(const std::vector<std::uint8_t>& ticks) {
     Field field(ticks, {"game", "pack", "pack", "pack", "pack"});
     open(field, true);
-    field.set(Pat, "button", 1);
-    field.pass(5000ms);
-    require(field.history(Pat, Pat).progress().received[1] >= 4, "each firing is its own operation");
-
     field.move(Pat, {0, 35});
     field.pass(2000ms);
-    constexpr bayou::SessionGame::Payload empty{1}; // The code of the pack's first event, "empty".
-    auto emptied = bayou::Result::Invalid;
-    field.act(Root,
-              [&](tet::test::Node& n, std::uint64_t local) { emptied = n.submit(field.owner(Pat), empty, local); });
-    require(emptied == bayou::Result::Applied, "the root empties Pat's charge in its history");
-    field.pass(5000ms);
+    field.set(Pat, "button", 1);
+    field.pass(30'000ms);
+    field.set(Pat, "button", 0);
     const auto shots = field.pack(Pat, "shots");
+    require(shots >= 10 && field.pack(Pat, "charge") == 60 - 5 * shots, "Pat fires out of the root's reach");
 
     field.move(Pat, {5, 0});
-    require(field.settle([&] { return field.committed(Pat); }), "the root commits Pat's history and Pat adopts it");
-    require(field.pack(Pat, "charge") == 0, "the empty holds");
-    require(field.pack(Pat, "shots") < shots, "a firing refused at commit does nothing");
-    std::cout << "ticks under always: " << shots << " shots on the pack, " << field.pack(Pat, "shots")
-              << " committed\n";
+    require(field.settle([&] { return field.agreed(Pat); }), "back in reach, the root's view of Pat agrees");
+    require(field.pack(Pat, "shots") == shots, "and nothing Pat did is undone");
+    std::cout << "ticks under liveCorrections: " << shots << " shots out of reach\n";
 }
 
 /**
- * The encounter events of a game that runs as a `FullSession` (full-ticks, under corrections "liveCorrections"): Pat docks
- * at charger A and leaves it, and both events record A's whole 6-byte id, which the root commits. `Interactions::meet`
- * once kept the leaving neighbors in 32-bit words, so the leave recorded 1 for 020000000001.
+ * The encounter events of a game under corrections "liveCorrections" (full-ticks): Pat docks at charger A and leaves it,
+ * and both events record A's whole 6-byte id, which the root's view of Pat shows too. `Interactions::meet` once kept the
+ * leaving neighbors in 32-bit words, so the leave recorded 1 for 020000000001.
  */
-void always_encounters(const std::vector<std::uint8_t>& ticks) {
-    archive = archive_root / "always-encounters";
+void live_encounters(const std::vector<std::uint8_t>& ticks) {
     Field field(ticks);
     open(field, true);
     field.pass(5000ms);
     field.move(Pat, {1, 5});
     require(field.settle([&] { return field.pack(Pat, "station") == mac(ChargerA); }),
-            "Pat docks at A under always, its station A's whole id");
+            "Pat docks at A, its station A's whole id");
     field.move(Pat, {5, 0});
     require(field.settle([&] { return field.pack(Pat, "left") == mac(ChargerA); }),
-            "Pat leaves A under always, the onLeave event naming A's whole id");
-    require(field.settle([&] { return field.committed(Pat); }), "the root commits Pat's history");
-    require(field.pack(Pat, "left") == mac(ChargerA), "and the committed leave names A whole");
-    std::cout << "encounters under always: left " << std::hex << field.pack(Pat, "left") << std::dec << "\n";
+            "Pat leaves A, the onLeave event naming A's whole id");
+    require(field.settle([&] { return field.agreed(Pat); }), "the root's view of Pat agrees");
+    std::cout << "encounters under liveCorrections: left " << std::hex << field.pack(Pat, "left") << std::dec << "\n";
 }
 
 } // namespace
 
 int main(int argc, char** argv) {
     require(argc == 2, "usage: full_neighbor_schwi_tests <bayou-js-dir>");
-    char pattern[] = "/tmp/tet-full-neighbor-XXXXXX";
-    const char* directory = mkdtemp(pattern);
-    require(directory != nullptr, "a temporary archive directory");
-    archive_root = directory;
     package = read_package(argv[1], "full-charging");
     encounter_log();
-    always_ticks(read_package(argv[1], "full-ticks"));
-    always_encounters(read_package(argv[1], "full-ticks"));
+    live_ticks(read_package(argv[1], "full-ticks"));
+    live_encounters(read_package(argv[1], "full-ticks"));
     walk();
     console_views();
     merged_runs();
     measured_runs();
-    std::filesystem::remove_all(archive_root);
     std::cout << "Neighborhood interactions under a full root passed\n";
 }

@@ -160,27 +160,17 @@ export default definePackage({ classes: [player] });\n`);
 
   const full = await build(`const other = deviceClass({ name: "other", state: { global: { score: number(0) } } });
 ${player}player.on("hit", player.state.local.health.subtract(1))
-  .precondition(player.state.local.health.atLeast(1), player.state.local.health.subtract(1));
+  .precondition(player.state.local.health.atLeast(1));
 export default definePackage({ corrections: "liveCorrections", classes: [other, player] });\n`);
   const [derived] = full.found.filter(item => item.code === 1010);
   assert.match(derived.text, /a game with a full root: it has global field "score"/);
   assert.equal(derived.at, "number(0)");
   assert.deepEqual(errors(full.found), []);
 
-  // Partial-root-only constructs in a game derived to need a full root are errors, naming what made it full.
-  const mixed = await build(`${player}player.on("hit", player.state.local.health.subtract(1))
-    .precondition(player.state.local.health.atLeast(1), player.state.local.health.subtract(1));
-player.on("heal", player.state.local.health.add(1));
-export default definePackage({ corrections: "liveCorrections", classes: [player] });\n`);
-  assert.deepEqual(errors(mixed.found).map(item => [item.at, item.text]), [[
-    'player.on("heal", player.state.local.health.add(1))',
-    'Event "heal" without a merge action needs corrections: "pausedCorrectionsOnly" or a game with a partial root: under corrections: "liveCorrections" the root replays whole events, and a refused one needs a merge action.',
-  ]]);
-
   // Declared roots print no derivation.
   for (const root of ["partial", "full"]) {
     const declared = await build(`${player}player.on("hit", player.state.local.health.subtract(1))
-      .precondition(player.state.local.health.atLeast(1), player.state.local.health.subtract(1));
+      .precondition(player.state.local.health.atLeast(1));
 export default definePackage({ root: "${root}"${root === "full" ? ', corrections: "liveCorrections"' : ""}, classes: [player] });\n`);
     assert.equal(declared.found.filter(item => item.code === 1010).length, 0, root);
   }
@@ -232,22 +222,21 @@ test("reads and writes of another class's fields are refused in any game (GAME10
 test("atMost and LVar thresholds stay where one writer or growth makes them last", async () => {
   // atMost: a device's own field, in games with a partial or a full root alike; a game with a full root runs it since step 8.
   const full = await build(`${player}player.on("low", player.state.local.health.add(1))
-    .precondition(player.state.local.health.atMost(5), player.state.local.health.add(1));
+    .precondition(player.state.local.health.atMost(5));
 export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });\n`);
   assert.deepEqual(errors(full.found).map(item => item.text), []);
-  // An LVar threshold in a device event of a game with a full root stays partial-root only.
+  // Under "liveCorrections" a value of the game is tested, its merge changing the device's own state.
   const threshold = await build(`const game = defineGame({ state: { global: { alarms: Sum() } } });
 ${player}player.on("alarmed", player.state.local.health.set(1))
   .precondition(game.state.global.alarms.atLeast(3), player.state.local.health.set(1));
 export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });\n`);
-  assert.match(errors(threshold.found).map(item => item.text).join("\n"),
-    /A test of a value of the game needs a game with a partial root or corrections: "pausedCorrectionsOnly"; this package declares root: "full" and corrections: "liveCorrections"/);
-  // Nor does one under "liveCorrections" read a value.
+  assert.deepEqual(errors(threshold.found).map(item => item.text), []);
+  // And read.
   const read = await build(`const game = defineGame({ state: { global: { alarms: Sum() } } });
 ${player}const seen = player.input("watch", { alarms: observe.global(game.state.global.alarms) });
-player.on(seen, player.state.local.health.set(seen.alarms)).precondition(player.state.local.health.atLeast(0), player.state.local.health.set(0));
+player.on(seen, player.state.local.health.set(seen.alarms)).precondition(player.state.local.health.atLeast(0));
 export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });\n`);
-  assert.match(errors(read.found).map(item => item.text).join("\n"), /observe.global, which needs the partial-root runtime/);
+  assert.deepEqual(errors(read.found).map(item => item.text), []);
   // With a partial root a value grows, so only atLeast tests it.
   const upper = await build(`const game = defineGame({ state: { global: { alarms: Sum() } } });
 ${player}player.on("calm", player.state.local.health.set(1)).precondition(game.state.global.alarms.atMost(3));
@@ -340,19 +329,6 @@ ${player}export default definePackage({ classes: [player] });\n`);
     'Timeline event "tell" in a device\'s journal (L record) may take 1449 bytes (9 fixed + 1440 for its data); one radio frame holds 1447.',
     'Request "ask" in a 0xc1 request frame may take 1465 bytes (25 fixed + 1440 for its data); one radio frame holds 1447.',
   ]);
-  // In a game with a full root a reaction must fit a device's payload bytes (GAME1005).
-  const full = { ...game(24), requests: [] };
-  const device: GameModel = { classInfo: { name: "player", code: 2, root: false }, fields: [], targets: [], predicates: [],
-    operations: [], reactions: [{ timelineEvent: 1, predicates: [], apply: [] }], package: full.package };
-  assert.deepEqual(frameProblems([full, device], "full").map(item => [item.code, item.message]), [[1005,
-    'The reaction of player to "tell" takes 100 B as a payload (96 B of data); a device accepts at most 96 B.']]);
-  const fits = { ...game(23), requests: [] };
-  assert.deepEqual(frameProblems([fits, { ...device, package: fits.package }], "full"), []);
-  // A reaction that schedules records its game time too.
-  const six = { ...game(23), requests: [] };
-  const timed: GameModel = { ...device, package: six.package, reactions: [{ timelineEvent: 1, predicates: [], apply: [], timed: true }] };
-  assert.deepEqual(frameProblems([six, timed], "full").map(item => item.message), [
-    'The reaction of player to "tell" takes 100 B as a payload (92 B of data and its game time); a device accepts at most 96 B.']);
 });
 
 test("the frame budget is the firmware's datagram", async () => {

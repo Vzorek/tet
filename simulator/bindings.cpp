@@ -1,7 +1,7 @@
 #include "engine.hpp"
 #include "bricks/admin/core.hpp"
 #include "bricks/admin/root.hpp"
-#include "bricks/tet/bayou/session.hpp"
+#include "bricks/tet/game/js_game.hpp"
 #include <emscripten/bind.h>
 #include <emscripten/val.h>
 #include <cmath>
