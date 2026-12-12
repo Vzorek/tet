@@ -44,7 +44,8 @@ Prints one line, `TET STATUS <field>=<value> ...`, and no `TET OK`. Numbers are 
 - **`heap`**, **`minheap`**, **`block`**, **`stack`**: bytes free: now, the least ever, in the largest block, the least ever on the main task's stack.
 - **`loop_us`**: longest pass of the main loop since the last `status`, in µs.
 - **`uptime`**: ms since boot.
-- **`reset`**: why it booted, as ESP-IDF's `esp_reset_reason_t`.
+- **`reset`**: why it booted, as ESP-IDF's `esp_reset_reason_t`; 7 after the task watchdog restarted it.
+- **`failures`**, **`dropped`**: records in the failure log; records it overwrote since it was erased.
 - **`node_us`**, **`tick_us`**, **`command_us`**: not on `rg_box`: the longest radio and game pass, the longest drawing of the screen, the last command.
 - **`internal`**, **`mininternal`**, **`psram`**, **`journal`**, **`archive`**, **`archived`**: `s3-root` only: internal RAM free now and at least; PSRAM free/total; the journal's records/bytes; the archive's bytes used/total and files/bytes.
 
@@ -54,7 +55,7 @@ Prints `TET PEER <mac> <type> root=<0|1> <n> ms ago` for each device heard. `rg_
 
 ### `failures`
 
-Prints the failure log, oldest first: `TET FAILURE <error> session=<session> uptime=<ms> <reason>`. Result: how many places of the log are used.
+Prints the failure log, oldest first: `TET FAILURE <error> session=<session> uptime=<ms> <reason>`. Result: how many places of the log are used. A full log overwrites its oldest records ([storage](storage.md#partitions)).
 
 ### `root <0|1>`
 
@@ -245,7 +246,8 @@ Both keep the root setting, class, name and failure log.
 - **`TET LASTFAIL <error> session=<session> uptime=<ms> <reason>`**: at boot: the last failure logged.
 - **`TET OUTPUT <ms> <output>`**: the screen changed; `null` without a game.
 - **`TET ERROR <Name>`**: a hard error stopped the game.
-- **`TET FAIL <reason>`**: an unexpected error. On `rg_box` it also stops the game.
+- **`TET FAIL <reason>`**: an unexpected error reached the main loop; the game stops with the hard error `Internal` (`Memory` for a failed allocation) until a new session ([recovery](devices.md#recovery)).
+- **`TET NVS <error>: erased`**: at boot, NVS could not be read and was erased: the root setting, class and name are gone.
 - **`TET BLINK`**: the organizer asked it to show itself. Not on `rg_box`.
 
 ## If the device does not boot
@@ -254,7 +256,6 @@ Both keep the root setting, class, name and failure log.
   - **`wipe`**, **`restart`**: as above.
   - **`clearlegacy`**: erases the session of an older firmware and keeps the library. Not on a root.
   - **`identifier off`**: `rg_box` only.
-- **`TET FAILURES FULL <n> records ...`**, every 5 seconds: no command works. Erase the log from a computer: `parttool.py erase_partition --partition-name tet_failures`.
 
 ## See
 

@@ -63,6 +63,23 @@ only: a restart or a new image hears everyone again, so no board carries the ben
 
 All devices of a field need the same version of Tet.
 
+## Recovery
+
+Every device recovers the same way (`devices/common/recovery.hpp`):
+
+- **An exception that reaches the main loop** is printed as `TET FAIL <reason>` and stops the game on the device with the hard
+  error `Internal`, or `Memory` for a failed allocation (`std::bad_alloc`), until a new session; the failure log keeps it. Not a
+  restart: such an exception is most often a mistake that the same input makes again, and the journal's replay after a restart
+  would make it again, a loop of restarts that shows nothing.
+- **A failed allocation elsewhere**, such as the Wi-Fi driver's buffers in a burst of frames, is the allocating code's to handle;
+  most retry by themselves. Only an allocation by Tet's own code, which throws `std::bad_alloc`, is the hard error `Memory`.
+- **A hang**: the main task feeds the task watchdog once a pass. Without that for 30 s (`CONFIG_ESP_TASK_WDT_TIMEOUT_S`), the
+  watchdog restarts the device (`CONFIG_ESP_TASK_WDT_PANIC`), and the journal replays at boot. `wipe` leaves the watchdog
+  before it erases, since erasing a large journal takes longer.
+- **NVS that cannot be read** (no free page, or a newer format) is erased and set up again at boot, as ESP-IDF's examples do; the
+  device says `TET NVS <error>: erased` and has to be given its root setting and class again.
+- **A full failure log** overwrites its oldest records and counts them ([storage](storage.md#partitions)).
+
 ## One of them is the root
 
 A game needs a *root*: the device at the organizer's computer. Any device can be one, but only an `s3-root` can run a game with a [full root](state.md#settings). On its [console](console.md), send `root 1` and then restart it. `root 0` makes it an ordinary device again.

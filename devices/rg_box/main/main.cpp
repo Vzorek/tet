@@ -13,6 +13,7 @@
 #include "bricks/tet/words.hpp"
 #include "../../common/corrections_console.hpp"
 #include "../../common/radio_power.hpp"
+#include "../../common/recovery.hpp"
 
 #include "driver/uart.h"
 #include "driver/uart_vfs.h"
@@ -52,14 +53,6 @@
 #include <vector>
 
 namespace {
-
-/// Set by ESP-IDF on any failed heap allocation, from whichever task it failed on; the main loop turns it into
-/// `Error::Memory`. The callback may not allocate, so it only sets this.
-std::atomic<bool> allocation_failed{false};
-
-void on_allocation_failed(std::size_t, std::uint32_t, const char*) {
-    allocation_failed.store(true);
-}
 
 using Transport = bricks::disnet::esp_now::EspNow;
 using Router = bricks::disnet::Flood<Transport>;
@@ -204,7 +197,7 @@ bricks::tet::NodeStorage storage(bool is_root) {
             .second_library = find_partition("tet_lib_b")};
 }
 
-/// Found once at boot, so recording a failure later allocates nothing. Never erased by the firmware.
+/// Found once at boot, so recording a failure later allocates nothing. `wipe` keeps it; a full log overwrites its oldest.
 bricks::tet::FailureLog& failures() {
     static bricks::tet::FailureLog log(find_partition("tet_failures"));
     return log;
@@ -215,17 +208,6 @@ void print_failure(const char* tag, const bricks::tet::FailureLog::Failure& fail
     printf("%s %.*s session=%llx uptime=%lu %.*s\n", tag, static_cast<int>(name(failure.error).size()),
            name(failure.error).data(), static_cast<unsigned long long>(failure.session),
            static_cast<unsigned long>(failure.uptime_ms), static_cast<int>(detail.size()), detail.data());
-}
-
-/// A full failure log stops the boot here; only a PC clears it, e.g. `parttool.py erase_partition
-/// --partition-name tet_failures`.
-[[noreturn]] void failures_full() {
-    while (true) {
-        printf("TET FAILURES FULL %u records; erase partition tet_failures from a PC\n",
-               static_cast<unsigned>(failures().used()));
-        fflush(stdout);
-        vTaskDelay(pdMS_TO_TICKS(5000));
-    }
 }
 
 /// Erases the partitions named; `tet_root_journal`, which a partition table may leave out, only where it is.
@@ -348,12 +330,14 @@ void print_status(Node& node, bool is_root) {
     for (const auto& [kind, count] : stats.sent)
         printf("%02x:%u,", kind, count);
 
-    printf(" heap=%u minheap=%u block=%u stack=%u loop_us=%lld uptime=%llu reset=%d problem=\"%s\" warning=\"%s\" "
+    printf(" heap=%u minheap=%u block=%u stack=%u loop_us=%lld uptime=%llu reset=%d failures=%u dropped=%lu "
+           "problem=\"%s\" warning=\"%s\" "
            "output=%s\n",
            static_cast<unsigned>(esp_get_free_heap_size()), static_cast<unsigned>(esp_get_minimum_free_heap_size()),
            static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)),
            static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)), stats.longest_loop_us, now_ms(),
-           static_cast<int>(esp_reset_reason()), node.problem().c_str(), node.warning().c_str(),
+           static_cast<int>(esp_reset_reason()), static_cast<unsigned>(failures().used()),
+           static_cast<unsigned long>(failures().dropped()), node.problem().c_str(), node.warning().c_str(),
            node.render(now_ms()).value_or("null").c_str());
     fflush(stdout);
     stats.longest_loop_us = 0;
@@ -566,9 +550,11 @@ class Console {
         } else if (name == "loss") {
             reach.loss_percent = static_cast<unsigned>(read_hex(in));
         } else if (name == "wipe") {
+            bricks::tet::recovery::unwatch();
             erase_partitions({"tet_journal", "tet_root_journal", "tet_lib_a", "tet_lib_b"});
             restart();
         } else if (name == "wipelib") {
+            bricks::tet::recovery::unwatch();
             erase_partitions({"tet_lib_a", "tet_lib_b"});
             restart();
         } else if (name == "peers") {
@@ -647,8 +633,11 @@ class Console {
 
     std::uint64_t started_session = 0;
 
+    bricks::tet::recovery::watch();
+
     while (true) {
         const auto began = esp_timer_get_time();
+        bricks::tet::recovery::feed();
 
         try {
             std::deque<Packet> batch;
@@ -681,19 +670,20 @@ class Console {
                 return bricks::tet::rg_box::card_result(result);
             });
 
-            if (allocation_failed.exchange(false))
-                node.stop(bricks::tet::Error::Memory, "an allocation failed");
-
             console.poll();
             update_shell(*console_hardware, node, is_root);
             node.tick(now_ms());
             watch.poll(node);
-        } catch (const std::exception& error) {
-            node.stop(bricks::tet::Error::Internal, error.what());
-            update_shell(*console_hardware, node, is_root);
-            node.tick(now_ms());
-            printf("TET FAIL %s\n", error.what());
-            fflush(stdout);
+        } catch (...) {
+            bricks::tet::recovery::failed(node, std::current_exception());
+
+            // The screen shows the hard error at once; if that throws too, the next pass tries again.
+            try {
+                update_shell(*console_hardware, node, is_root);
+                node.tick(now_ms());
+            } catch (...) {
+            }
+
             vTaskDelay(pdMS_TO_TICKS(500));
         }
 
@@ -727,6 +717,7 @@ void recovery_command(const std::string& name) {
 /// Boot failed, for example on session-control storage of older firmware. Storage is never cleared on its own:
 /// `clearlegacy` clears a device journal of older firmware and keeps the library, `wipe` erases everything.
 [[noreturn]] void recover_boot(const std::string& reason) {
+    bricks::tet::recovery::unwatch();
     std::string line;
     std::uint64_t next_report = 0;
 
@@ -757,13 +748,9 @@ void recovery_command(const std::string& name) {
 extern "C" void app_main() {
     ESP_ERROR_CHECK(uart_driver_install(console_uart, 2048, 4096, 0, nullptr, 0));
     uart_vfs_dev_use_driver(console_uart);
-    ESP_ERROR_CHECK(nvs_flash_init());
-    ESP_ERROR_CHECK(heap_caps_register_failed_alloc_callback(on_allocation_failed));
+    bricks::tet::recovery::init_nvs();
 
     try {
-        if (failures().full())
-            failures_full();
-
         if (const auto last = failures().newest())
             print_failure("TET LASTFAIL", *last);
 

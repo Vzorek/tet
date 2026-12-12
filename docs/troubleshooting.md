@@ -42,7 +42,7 @@ The game goes on. The bell of the admin page shows:
 ## A device does not start
 
 - It goes on restarting, or its screen stays dark: [install Tet](devices.md#building) again, and [erase everything](console.md).
-- Its log of errors is full: it says `TET FAILURES FULL` to a computer, and stops. Erase everything.
+- It says `TET FAIL boot: mount tet_archive: ...` to a computer (`s3-root`): its archive is damaged. `wipe` erases it and the session.
 
 ## Devices notice each other too late or from too far
 

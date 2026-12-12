@@ -1,5 +1,5 @@
-// The failure log: append-only, once per session and code, torn slots skipped, full stops
-// (docs/storage.md).
+// The failure log: written in turn, once per session and code, torn slots skipped; when full, the oldest sector is
+// overwritten and the dropped records counted (docs/storage.md).
 
 #include "bricks/tet/failure_log.hpp"
 
@@ -28,7 +28,7 @@ void records_survive_and_dedupe() {
     esp_partition_t flash(2 * 4096);
     {
         FailureLog log(&flash);
-        require(!log.full() && log.capacity() == 128 && !log.newest(), "an erased log is empty");
+        require(log.capacity() == 128 && !log.newest() && log.used() == 0 && log.dropped() == 0, "an erased log is empty");
         require(log.record(Error::StorageFull, 7, 1000, "device journal full"), "a failure");
         require(log.record(Error::StorageFull, 7, 2000, "again"), "the same session and code");
         require(log.used() == 1, "is logged once");
@@ -61,15 +61,34 @@ void torn_slot_is_skipped() {
     require(again.record(Error::Clock, 2, 6, "next") && again.newest()->error == Error::Clock, "the next one follows");
 }
 
+/// A full log keeps booting and recording: the oldest sector's records give way, and are counted.
 void full_log() {
-    esp_partition_t flash(4096);
+    esp_partition_t flash(2 * 4096);
     FailureLog log(&flash);
 
     for (std::uint64_t session = 0; session < log.capacity(); ++session)
         require(log.record(Error::Internal, session, 0, "x"), "fills");
 
-    require(log.full() && !log.record(Error::Internal, 999, 0, "x"), "then refuses");
-    require(FailureLog(&flash).full(), "and a restart finds it full");
+    require(log.used() == 128 && log.dropped() == 0, "full, nothing dropped yet");
+    require(log.record(Error::Memory, 1000, 0, "newest"), "a full log still records");
+    require(log.used() == 65 && log.dropped() == 64, "the oldest sector's 64 records are dropped and counted");
+    require(log.newest()->session == 1000 && log.newest()->number == 129, "the newest is the one just written");
+
+    FailureLog again(&flash);
+    require(again.dropped() == 64 && again.newest()->session == 1000, "a restart finds the same");
+    std::uint64_t expected = 64;
+    again.each([&](const FailureLog::Failure& failure) {
+        require(failure.session == expected, "oldest first, from the first one kept");
+        expected = expected == 127 ? 1000 : expected + 1;
+    });
+    require(expected == 1001, "all that are left");
+
+    for (std::uint64_t session = 2000; session < 2064; ++session)
+        require(again.record(Error::Internal, session, 0, "x"), "goes round");
+
+    require(again.dropped() == 128 && again.newest()->session == 2063, "and drops the next sector in its turn");
+    require(FailureLog(&flash).record(Error::Clock, 3000, 0, "y") && FailureLog(&flash).newest()->session == 3000,
+            "a restart in the second round goes on after the newest");
 }
 
 } // namespace

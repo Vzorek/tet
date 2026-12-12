@@ -8,8 +8,16 @@ A device keeps two things: a *library* of games and setups, and a *journal* of t
 
 - **`tet_journal`**: the journal.
 - **`tet_lib_a`**, **`tet_lib_b`**: the library. Two, so that one can be rewritten while the other holds.
-- **`tet_failures`**: the [hard errors](troubleshooting.md#a-device-shows-an-error), up to 128. A device whose log is full does not start.
-- **`tet_archive`**: on an `s3-root`, for games with `corrections: "liveCorrections"`.
+- **`tet_failures`**: the [hard errors](troubleshooting.md#a-device-shows-an-error), 128 records of 64 bytes (`FailureLog`,
+  `failure_log.hpp`), each numbered one above the last. One is written when a hard error stops a session, at most once per
+  session and code, without allocating. When the log is full, the next record erases the oldest 4 KiB sector (64 records) and
+  takes its place: the device keeps booting, and `status` counts the records dropped (`dropped=`, the oldest number left less
+  one). This was chosen over refusing to boot: a log that stops a device in the field costs more than the diagnosis it
+  keeps. `wipe` does not erase it; erasing the partition from a computer starts the count again.
+- **`tet_archive`**: on an `s3-root`, for games with `corrections: "liveCorrections"`: LittleFS, one file per owner history,
+  `<session>-<owner>-<class>.bayou` (`file_root_services`). The first history a session opens deletes the files of every
+  other session, so the archive holds one session's histories. Only an erased archive is formatted at boot (a new device, or
+  `wipe`, which erases its superblocks); one that fails to mount otherwise stops the boot with its files kept, until `wipe`.
 - **`nvs`**: the class it declares, the class the organizer stored on it, its name, and whether it is the root.
 
 A journal has 576 KB on a `semaphore` and an `rg_box`, 7 MB on an `s3-root`; the library 2 × 256 KB or 2 × 1 MB.

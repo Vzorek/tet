@@ -17,3 +17,6 @@ CONFIG_LV_FONT_MONTSERRAT_18=y
 CONFIG_CJSON_NESTING_LIMIT=16
 CONFIG_LV_USE_KEYBOARD=y
 CONFIG_LV_USE_TEXTAREA=y
+# A main task that stops feeding the task watchdog for 30 s restarts the device (../common/recovery.hpp); the journal replays.
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=30
