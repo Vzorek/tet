@@ -74,6 +74,20 @@ With a full root, a device that does not hear the root also keeps other devices'
 
 A message heard straight from its sender has a strength, in dBm. A device's neighbors are those it heard lately; one is `touch` or `near` by how strong it is heard (`partial/neighborhood.hpp`). The numbers come from the game: see [distance](rules.md#distance).
 
+## Measured
+
+On Schwi's ns-3 ESP-NOW radio, 100 devices in a 10 m square, flag race for 120 s, seeds 1 to 3 (`flag_race_schwi_tests <dir> crowd --ns3 100`). Each device runs as its firmware does: each 20 ms pass polls the mesh once, then the node, and frames heard in between wait in the firmware's radio queue (`Cadence::Firmware`, `radio/firmware_mesh.hpp`). *Air* is the airtime of every frame sent, over the run's length; above 100 % frames overlap and collide. The times are until every device shows the value, median / 90th percentile / largest, in seconds.
+
+| Mesh and radio | air | frames/s per device | heard by | shared value | award | radio queue overflow |
+| --- | --- | --- | --- | --- | --- | --- |
+| bricks c15fb401: a ring of 64 duplicate records; 8 frames read per pass; Tet's radio without the rules above | 109–321 % | 9.0–33.8 | 13–30 % | 0.18–1.39 / 0.72–2.77 / 1.43–5.74 | 0.34–2.04 / 1.19–2.79 / 1.48–4.42 | 0.7–1.5 million |
+| bricks 38d2f50f: duplicate records by time; 8 frames read per pass; Tet's radio without the rules above | 113–119 % | 9.5–10.2 | 27–29 % | 0.21–0.23 / 0.74–0.83 / 1.62–1.81 | 0.24–0.48 / 0.56–1.03 / 1.43–1.55 | 0.72–0.74 million |
+| bricks 38d2f50f, the whole queue read each pass, the rules above | 57–58 % | 2.9 | 48–51 % | 0.10–0.12 / 0.58–0.60 / 1.37–1.63 | 0.06–0.08 / 0.08–0.14 / 0.10–0.28 | 0–38 |
+
+Every score, claim and award arrived in every run. The busiest second still takes 123–126 % of the air.
+
+The clock, 11 devices on a line on Schwi's radio, the far half away for 1, 5 or 15 minutes (`flag_race_schwi_tests <dir> clock`): 10 s after the far half comes back, the largest difference from the root's clock is 14–50 ms, against 19–57 ms when devices took the clock only at a command. After a pause and a start it is 20 ms.
+
 ## See
 
 - [Architecture](architecture.md): what the messages are for.
