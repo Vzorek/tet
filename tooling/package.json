@@ -19,7 +19,8 @@
     "prepare:assets": "node scripts/assemble.mjs",
     "test": "node --test --test-isolation=none test/*.test.mjs",
     "prepack": "npm run prepare:assets",
-    "test:browser": "node test/browser.mjs"
+    "test:browser": "node test/browser.mjs",
+    "test:admin-browser": "node test/admin-browser.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.26.0",

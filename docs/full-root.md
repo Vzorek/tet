@@ -85,8 +85,9 @@ Everything else is as in the default mode: values of the game, transactions, inv
 
 ## On a computer
 
-The full root also runs on a computer, with a board at its USB as its radio: the admin service on a laptop (`--full-root`,
-[admin page, inside](admin-internals.md#the-hosts)), or the Android app. The computer runs the same root as an `s3-root` (`ComputerRoot` in
+The full root also runs on a computer, with a board at its USB as its radio: `tet studio` or `tet root`, when the organizer picks
+**This computer** ([the root](admin.md#the-root)); the admin service on a laptop (`--full-root`,
+[admin page, inside](admin-internals.md#the-hosts)); or the Android app. The computer runs the same root as an `s3-root` (`ComputerRoot` in
 `computer/computer_root.hpp`, a `Node` built for the computer), and the board, a `semaphore`, a Logic board or a `robodeck` in *gateway
 mode* (`gateway 1`), runs no game: it keeps its mesh and carries the root's messages over its serial console
 (`include/bricks/tet/radio/gateway.hpp`, `devices/common/gateway_mode.hpp`). To devices on the air nothing differs: the root
@@ -104,8 +105,8 @@ has the board's MAC, and its messages are sent and heard by the board's radio.
 - **Identity.** The root takes the MAC and device type of the first board that is its radio, and keeps them in the
   file `root`. It refuses any other board later: devices know their root by its MAC. A board that answers the gateway's
   heartbeat as an ordinary device is asked its `status`, for its MAC, and the root's `status` says `root=0` with it: the
-  admin page asks, as for a board root, whether to make it the root. Agreed (`root 1 now`), the board is told `gateway 1`,
-  which restarts it as a gateway. The organizer decides; the root never takes a board by itself.
+  admin page makes it the gateway only once the organizer has picked it and agreed ([the root](admin.md#the-root)). Agreed
+  (`root 1 now`), the board is told `gateway 1`, which restarts it as a gateway. The organizer decides; the root never takes a board by itself.
 - **Storage.** The root's journal and library are files in the workspace, in `full-root/`: `journal` (32 MB) and
   `library-a`, `library-b` (1 MB each), kept as Chronicler keeps partitions, every write written through and flushed each
   pass (`FilePartition`, with the partition API of `computer/flash/`). Its hard errors go to `failures`. A restarted service

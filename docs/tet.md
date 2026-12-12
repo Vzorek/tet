@@ -31,7 +31,7 @@ Makes a project with the example game, in a new or empty folder. The game gets t
 
 Opens Studio on the project. Files are saved in the folder; **File → Reload from disk** takes what another editor has changed.
 
-It serves the [admin page](admin.md) too, at the address it prints after `Admin:`, and runs the root that the organizer picks there: a device at a USB port, or this computer with a board at its USB as its gateway. The folder is the admin's workspace: what is prepared is in `.tet/admin/`, and so is the journal of a root on this computer.
+It serves the [admin page](admin.md) too, at the address it prints after `Admin:`, and runs the root that the organizer picks there: a device at a USB port, or this computer with a board at its USB as its gateway ([the root](admin.md#the-root)). The folder is the admin's workspace: what is prepared is in `.tet/admin/`, and so is the journal of a root on this computer.
 
 - **`--no-open`**: prints the address instead of opening a browser.
 - **`--listen <port>`**: at this port.

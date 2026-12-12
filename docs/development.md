@@ -77,7 +77,7 @@ Tet uses components of [bricks](https://github.com/haberturdeur/bricks), at the 
 - **The compiler**: `npm test --prefix ts`. It builds every game and compares the packages with `test/fixtures/game-build-hashes.txt`; `TET_UPDATE_BUILD_HASHES=1` before it rewrites the file.
 - **One of them**: `npm run compile --prefix ts`, then `node --test ts/dist/test/<name>.test.js`.
 - **Studio**: [built](../studio/README.md) first, `npm --prefix studio test`; those in a browser are `npm --prefix studio run test:<name>`.
-- **`tet`**: [prepared](tet.md#install) as for `npm pack`, `npm --prefix tooling test`.
+- **`tet`**: [prepared](tet.md#install) as for `npm pack`, `npm --prefix tooling test`; in a browser, `npm --prefix tooling run test:browser` and `test:admin-browser`.
 - **The admin**: [its README](../admin/README.md).
 - **The flasher and `scripts/firmware.py`**: [the flasher's README](../flasher/README.md); `firmware_script` in `ctest` tests the script without ESP-IDF.
 - **These pages**: `docs.test.ts`, of the compiler's tests, checks that links lead somewhere.

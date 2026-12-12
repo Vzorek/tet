@@ -163,7 +163,7 @@ Each type's `device.json` lists the roots it can be, in `"root"`: `"partial"`, `
 
 ### Gateway mode
 
-`gateway 1` on the console of a `semaphore`, a Logic board or a `robodeck` stores it in NVS and restarts the board as a *gateway*: it runs no game and keeps no journal, and lends its radio to the root on the computer at its USB ([the gateway](console.md#the-gateway)). It boots with `TET READY <mac> root=0 gateway=1 ...`. `gateway 0` makes it an ordinary device again; `isolate`, `hear`, `loss`, `status` and `restart` work as before (`devices/common/gateway_mode.hpp`). When the admin service runs the root itself and an ordinary board is at its USB, the page asks whether to make it the root, as for a board root; agreed, the service sends `gateway 1` (`ComputerRoot` in `computer/computer_root.hpp`).
+`gateway 1` on the console of a `semaphore`, a Logic board or a `robodeck` stores it in NVS and restarts the board as a *gateway*: it runs no game and keeps no journal, and lends its radio to the root on the computer at its USB ([the gateway](console.md#the-gateway)). It boots with `TET READY <mac> root=0 gateway=1 ...`. `gateway 0` makes it an ordinary device again; `isolate`, `hear`, `loss`, `status` and `restart` work as before (`devices/common/gateway_mode.hpp`). When the organizer picks **This computer** as the root and an ordinary board as its gateway ([the root](admin.md#the-root)), the page asks first; agreed, the computer sends the board `gateway 1` (`ComputerRoot` in `computer/computer_root.hpp`).
 
 ## Trying on boards
 

@@ -126,6 +126,7 @@ function view() {
   $('panel').querySelector('h2').textContent = $('toggle-panel').title = name; $('toggle-panel').setAttribute('aria-label', name); $('panel').setAttribute('aria-label', name);
   if (preparing() && !was) {
     sideShown('devices', !narrow.matches); sideShown('panel', true);
+    hostAt = 0; listRoots();
   } else if (!preparing() && was) layout();
   scrollTo(0, 0);
   showBar(); renderMap(); refresh();
@@ -599,7 +600,7 @@ const sessionKey = () => observedRoot && [observedRoot.mac, observedRoot.session
 /// Whether the session on the root was ever started, as the root says.
 const played = () => hasSession() && observedRoot.started;
 function observe(observed) {
-  // An ordinary device is no root: connecting makes it one, once the organizer agrees (`asRoot`).
+  // An ordinary device is no root: picking it makes it one, once the organizer agrees (`showRoots`).
   if (observed?.root === false) observed = null;
   const was = observedRoot, changedSession = !observed || observed.session !== was?.session;
   observedRoot = observed;
@@ -879,19 +880,82 @@ function keep(list) {
 }
 function whatOf([c, ...more]) { return more.length ? `${eventName(c.class, c.event)} · ${more.length + 1}` : `${shortName(c.device)} · ${eventName(c.class, c.event)}`; }
 /// Reads the root's status without a word: as the page opens, after the root refused something, and now and then while it is not connected.
-let retryAt = 0, retryIn = 0, missing = '', rootMac = '', otherRoot = false, declined = '';
-/// A connected device that is not the root becomes the root, in place, if the organizer agrees: asked every time, until
-/// declined for that device, which the plug asks again (docs/admin.md). Its status as the root, or nothing.
-async function asRoot(result) {
-  const o = result?.observed;
-  if (!o || o.root !== false) return result;
-  if (declined === o.mac) return null;
-  if (!await ask($('tool-connect'), t('makeRootQ'), t('makeRoot'), t(o.computer ? 'makeRadioLoss' : 'makeRootLoss'))) {
-    declined = o.mac;
-    notice(t('notRoot'), true);
-    return null;
+let retryAt = 0, retryIn = 0, missing = '', rootMac = '', otherRoot = false;
+/// What the device at the plug said last, also when it is not the root: the picker's only device where the host lists none.
+let seen = null;
+/// The root the organizer picks (docs/admin.md#the-root): one of the devices at the host's USB, or this computer with one of them as its
+/// gateway. The host lists them (`/api/host`, of `tet studio` and `tet root`); one that does not shows the device at the plug alone.
+let host = usb ? null : undefined, hostAt = 0;
+async function hostAsk(fields) {
+  const response = await fetch('/api/host', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Bricks-Admin': '1' }, body: new URLSearchParams(fields) });
+  if (response.status === 404 || response.status === 405) { host = null; return null; }
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error);
+  return body;
+}
+async function listRoots() {
+  if (host === null || !preparing() || Date.now() - hostAt < 3000) return;
+  hostAt = Date.now();
+  try { const listed = await hostAsk({ op: 'devices' }); if (listed) host = listed; } catch (error) { notice(error.message, true); }
+  showRoots();
+}
+function showRoots() {
+  const changeable = host ? host.changeable : !hasSession(), list = $('root-list');
+  const role = d => [t(d.gateway ? 'isGateway' : d.root ? 'isRoot' : 'isOrdinary'), d.capability === 'full' ? t('fullRoot') : '', d.port ?? ''].filter(Boolean).join(' · ');
+  const choice = (icon, name, detail, chosen, act) => {
+    const item = make('button', '', { type: 'button', className: 'plain row', innerHTML: icons[icon] });
+    item.setAttribute('role', 'radio'); item.setAttribute('aria-checked', chosen);
+    item.append(make('strong', name), make('small', detail));
+    item.onclick = () => (busy ? null : !changeable ? notice(t('rootFixed'), true) : chosen ? look(false, true) : act(item));
+    return item;
+  };
+  const rows = [];
+  if (host) {
+    const pick = host.pick, gateway = pick?.kind === 'computer' && host.devices.find(d => d.port === pick.port);
+    for (const d of host.devices.filter(d => !(pick?.kind === 'computer' && d.port === pick.port)))
+      rows.push(choice('plug', d.mac ?? d.port, role(d), pick?.kind === 'board' && pick.port === d.port, anchor => pickBoard(anchor, d)));
+    rows.push(choice('laptop', t('thisComputer'), gateway?.mac ? t('gatewayIs', { mac: gateway.mac }) : t('noGateway'), pick?.kind === 'computer', pickComputer));
+  } else if (seen) {
+    const icon = seen.computer ? 'laptop' : 'plug', name = seen.computer ? t('thisComputer') : seen.mac;
+    rows.push(choice(icon, name, seen.computer ? t('gatewayIs', { mac: seen.mac }) : role(seen), seen.root, anchor => makeRoot(anchor, seen.computer ? 'makeRadioLoss' : 'makeRootLoss')));
   }
-  return askRoot({ op: 'make-root', mac: o.mac, session: o.session, running: o.running });
+  list.replaceChildren(...rows);
+  $('root-why').hidden = rows.length > 1 || !!seen;
+  say('root-why', t(changeable ? 'noDevices' : 'rootFixed'));
+}
+/// The device at the plug becomes the root, once the organizer agrees to what it loses.
+async function makeRoot(anchor, loss) {
+  if (!seen || seen.root || !await ask(anchor, t('makeRootQ'), t('makeRoot'), t(loss))) return;
+  try { await askRoot({ op: 'make-root', mac: seen.mac, session: seen.session, running: seen.running }); } catch (error) { notice(error.message, true, error.detail); }
+  await look(false, true);
+}
+/// A board as the root: what it loses is asked first, if it was not the root.
+async function pickBoard(anchor, d) {
+  if ((!d.root || d.gateway) && !await ask(anchor, t('makeRootQ'), t('makeRoot'), t('makeRootLoss'))) return;
+  await choose(anchor, { kind: 'board', port: d.port });
+}
+/// This computer as the root: which board is its gateway, and what that board loses, if it was not one.
+function pickComputer(anchor) {
+  const boards = host.devices.filter(d => d.gateway || d.capability !== 'full');
+  if (!boards.length) { notice(t('noDevices'), true); return; }
+  menu(anchor, [[t('gatewayQ')], ...boards.map(d => ['plug', `${d.mac ?? d.port} · ${role(d)}`, async () => {
+    if (!d.gateway && !await ask(anchor, t('makeGatewayQ'), t('makeGateway'), t('makeRadioLoss'))) return;
+    await choose(anchor, { kind: 'computer', port: d.port });
+  }])]);
+  function role(d) { return t(d.gateway ? 'isGateway' : d.root ? 'isRoot' : 'isOrdinary'); }
+}
+/// Tells the host the pick, and makes the device the root as agreed: it may take some seconds to answer.
+async function choose(anchor, pick) {
+  lock(true);
+  try {
+    await hostAsk({ op: 'choose', ...pick });
+    for (let tries = 0; tries < 20; tries++) {
+      const result = await askRoot({ op: 'status' }).catch(() => null), o = result?.observed;
+      if (o) { if (!o.root) await askRoot({ op: 'make-root', mac: o.mac, session: o.session, running: o.running }); break; }
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  } catch (error) { notice(error.message, true, error.detail); } finally { lock(false); }
+  hostAt = 0; await look(false, true); await listRoots();
 }
 /// `loudly`: as the plug was pressed, a root that does not answer says why; otherwise the bar says it is not connected.
 async function look(quietly = false, loudly = false) {
@@ -899,12 +963,15 @@ async function look(quietly = false, loudly = false) {
   if (!quietly) { asking = true; showBar(); }
   let result;
   try { result = await askRoot({ op: 'status' }); } catch (error) { if (loudly) notice(error.message, true, error.detail); }
-  try { result = await asRoot(result); } catch (error) { result = null; notice(error.message, true, error.detail); }
+  seen = result?.observed ?? null;
+  if (seen && !seen.root) { if (loudly) notice(t('notRoot'), true); result = null; }
   if (mark !== rootMark) return;
-  asking = false; rootButtons();
+  asking = false; rootButtons(); showRoots();
   // A workspace command may be running, such as reading the map's picture; only a root command, which changes the mark, makes this old.
   if (result) { observe(result.observed); await back(); refresh(); }
+  listRoots();
 }
+$('root-again').onclick = () => { hostAt = 0; look(false, true); };
 /// The root answers again: what it has is said plainly, whatever the last command came to; that is not repeated.
 async function back() {
   retryIn = 0;
@@ -923,7 +990,6 @@ async function back() {
 const acts = {
   'tool-connect': async () => {
     if (usb && !observedRoot && !await usb.choose()) { notice(noRootText(), true); return; }
-    declined = '';
     await look(false, true);
   }, 'tool-ready': runSteps, 'tool-new': runSteps,
   'tool-play': () => (going() ? pauseSession() : startSession()),

@@ -55,7 +55,7 @@ The root runs in the `tet` process, not in the page, so that every client of tha
 
 The page posts to `/api/root`: `status`, `upload`, `create`, `start`, `pause`, `link`, `place`, `param`, `conflict`, `make-root` and others. There is no way to send the root an arbitrary line.
 
-A device that is not the root answers only `status`, with `root` false and `loaded` false; everything else is refused (`Connected station is not a TET root`). `make-root`, bound like a command to what the page saw, sends it `root 1 now` and answers with its status as the root ([console](console.md#root-01-now)). The page asks the organizer before it sends it (`asRoot` in `web/app.js`).
+A device that is not the root answers only `status`, with `root` false and `loaded` false; everything else is refused (`Connected station is not a TET root`). `make-root`, bound like a command to what the page saw, sends it `root 1 now` and answers with its status as the root ([console](console.md#root-01-now)). The page sends it only for the device the organizer picked as the root, and asks first (`showRoots` in `web/app.js`).
 
 `upload` stores a setup under its number (`store` in `src/root.cpp`). `create` takes the setup's number, four hexadecimal digits. `session` reads the loaded session: its number, the root, the game, the setup's number and the setup as the root holds it. The workspace keeps it with the game it was made from only if that setup is the same (`record-session` in `src/core.cpp`).
 

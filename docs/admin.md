@@ -2,7 +2,7 @@
 
 The *admin page* is where the organizer prepares a game, starts it and watches it. It needs the [root](devices.md#one-of-them-is-the-root), connected by USB.
 
-Any device will do: connected, a device that is not the root yet becomes it. The page asks first, every time, beside the plug; **Make it the root** makes it one at once, without a restart. One that is the root already connects without a question. Declined, the page leaves it alone until the plug is pressed again. A device made the root stops playing as an ordinary device, and a game it once ran as the root is gone ([what it keeps](devices.md#what-it-keeps)).
+The organizer picks which device is the root, under **Prepare** ([the root](#the-root)). Connecting a device asks nothing.
 
 ## Open it
 
@@ -25,9 +25,22 @@ Press **Prepare**, the wrench.
 4. **Give each a class**: in the list on the left, such as player or charger. Tick several to give all of them one. The lamp makes a device blink.
 5. **Place them**: drag what stays in one place from the list onto the map. The picture icon adds a picture of the place.
 
+Before step 1, pick the root if it is not picked yet ([the root](#the-root)).
+
 Only devices that nobody told what they are need step 4. A class can change at any time, also during the game: the page asks first, and the device starts its new class over.
 
 A device gets the setup, the game and its class only from the root, close by. To set up or fix a device, bring it near the root.
+
+### The root
+
+**The root**, on top of the panel, lists every device at the USB that answers, with what it is now: the root, a gateway or an ordinary device, and whether it can be a full root. Under them is **This computer**. The root picked now is marked.
+
+- **A device**: it becomes the root. One that was not the root asks first: it stops playing as an ordinary device, and a game it ran as the root before is gone ([what it keeps](devices.md#what-it-keeps)). A gateway becomes an ordinary device first, and restarts.
+- **This computer**: the computer runs a [full root](full-root.md#on-a-computer) itself, and asks which board at its USB is its *gateway*, the board that carries its radio: a `semaphore`, a Logic board or a `robodeck`. A board that is no gateway yet asks first: it stops playing as an ordinary device.
+
+The root can be changed only until a game is made ready. Where the page lists no devices, as in the page without a service or the admin service, it shows the device at the plug alone, and picking it makes it the root.
+
+**This computer** needs `tet studio` or `tet root`, or the admin service started with `--full-root`.
 
 ### Setups
 
@@ -87,7 +100,7 @@ Press a dot to see its state. Without a file of names, added under **More**, its
 
 NOTE: the state of devices, and where they walk, show only in a game with a full root.
 
-A game with a full root needs a root that can be one: an S3 root, or the admin service on a laptop that runs the root itself. Pressing such a game on another root says so. When the root runs in the service, a bell says when its board is unplugged: the game goes on, but the root hears nobody until the board is back.
+A game with a full root needs a root that can be one: an S3 root, or this computer, with a gateway at its USB. Pressing such a game on another root says so. When the root runs in the service, a bell says when its board is unplugged: the game goes on, but the root hears nobody until the board is back.
 
 ## Change
 

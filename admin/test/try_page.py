@@ -29,7 +29,7 @@ admin = pathlib.Path(__file__).resolve().parents[1]
 scenarios = {
     'ready': 'a game ready to play; once it is on the root, devices join one by one, meet, move and are switched off (W1, W2, W4, W5, W10, W14-W16)',
     'empty': 'nothing prepared and nothing on the root (W1, W3)',
-    'device': 'an ordinary device at the USB instead of the root: the page asks before it makes it the root',
+    'device': 'an ordinary device at the USB instead of the root: picked under Prepare, the page asks before it makes it the root',
     'no-root': 'a game ready to play, but the service has no root; Replug in the controls plugs one in (W6)',
     'unplug': 'the root is unplugged while the setup is being sent (W6)',
     'lost-create': 'the root creates the session but is unplugged before it answers (W6)',
