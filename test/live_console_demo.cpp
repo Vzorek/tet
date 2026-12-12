@@ -12,7 +12,7 @@
 // new terminal, as the admin makes its terminal exclusive. Not a test: nothing is checked.
 #include "bricks/tet/node.hpp"
 #include "support/recording_hardware.hpp"
-#include "support/root_console.hpp"
+#include "../computer/root_console.hpp"
 #include "support/runtime_packages.hpp"
 #include "support/schwi_common.hpp"
 
@@ -243,7 +243,7 @@ int main(int argc, char** argv) {
     raid = argc == 4 && std::string(argv[3]) == "raid-boss";
     int terminal = open_terminal(link);
     Field field(read_package(argv[1], raid ? "raid-boss" : "full-charging"));
-    RootConsole console([&](auto run) { field.act(Root, std::move(run)); });
+    tet::computer::RootConsole<tet::test::Node> console([&](auto run) { field.act(Root, std::move(run)); });
     field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.create_session(field.setup, local); });
     field.pass(raid ? 6000ms : 3000ms);
     for (const auto i : {Pat, Quin}) {

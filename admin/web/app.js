@@ -984,6 +984,7 @@ async function sendSetup() {
 }
 async function createSession() {
   if (!canReplaceSession()) return false;
+  if (installed()?.root === 'full' && observedRoot?.capability !== 'full') { notice(t('needsFullRoot'), true); return false; }
   const draft = chosenSession().id, yes = agreed && agreed === gameKey();
   agreed = '';
   if (hasSession() && !yes && !await ask($('tool-ready'), t('replaceQ', { name: onRootName() }), t('replace'), t('itsProgressLost'))) return false;

@@ -2,6 +2,11 @@
 #include "bricks/admin/stream_console.hpp"
 #include <string>
 namespace bricks::admin {
+/// A serial port as the root's console wants it: raw, 115200 baud, nonblocking and held by this program alone.
+/// @throws std::runtime_error If it cannot be opened so.
+int open_serial(const std::string& path);
+/// Closes what `open_serial` opened, so that it can be opened again; nothing for -1.
+void close_serial(int fd);
 // POSIX host adapter; path is trusted startup configuration, never HTTP input.
 class SerialRootConsole final : public RootConsole {
   public:

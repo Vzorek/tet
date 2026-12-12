@@ -25,6 +25,8 @@ import tempfile
 
 repo = pathlib.Path(__file__).resolve().parents[1]
 schema = 1
+# The roots a device type can be (docs/devices.md#one-of-them-is-the-root): alone, or as a computer root's radio.
+root_kinds = {'partial', 'full', 'full-via-computer'}
 chips = {'esp32', 'esp32c2', 'esp32c3', 'esp32c5', 'esp32c6', 'esp32h2', 'esp32p4', 'esp32s2', 'esp32s3'}
 photo_types = {'.webp', '.jpg', '.jpeg', '.png'}
 photo_limit = 200 * 1024
@@ -93,6 +95,11 @@ def describe(folder):
         raise Refused(f'{folder.name}: device.json says chip {meta["chip"]}, sdkconfig.defaults '
                       f'{target[1] if target else "no CONFIG_IDF_TARGET"}')
 
+    root = meta.get('root')
+    if not isinstance(root, list) or 'partial' not in root or not set(root) <= root_kinds or len(set(root)) != len(root):
+        raise Refused(f'{folder.name}: device.json "root" must list the roots it can be: "partial", and "full" or '
+                      f'"full-via-computer"')
+
     photos = meta.get('photos', [])
     if not isinstance(photos, list):
         raise Refused(f'{folder.name}: device.json "photos" must be a list of file names')
@@ -106,7 +113,7 @@ def describe(folder):
             raise Refused(f'{folder.name}: photo {name} has {-(-path.stat().st_size // 1024)} KB, more than {photo_limit // 1024} KB')
 
     return {'folder': folder, 'device': folder.name, 'name': meta['name'], 'description': meta['description'],
-            'chip': meta['chip'], 'photos': photos}
+            'chip': meta['chip'], 'root': root, 'photos': photos}
 
 
 # Building.
@@ -169,6 +176,7 @@ def build_device(device, common, files, options):
 
     settings_flash = flasher['flash_settings']
     return {'device': device['device'], 'name': device['name'], 'description': device['description'], 'chip': device['chip'],
+            'root': device['root'],
             'flash': {'size': settings_flash['flash_size'], 'mode': settings_flash['flash_mode'], 'freq': settings_flash['flash_freq']},
             'psram': 'CONFIG_SPIRAM=y' in settings, **common, 'parts': parts,
             'photos': [put(files, (device['folder'] / name).read_bytes(), pathlib.Path(name).suffix.lower()) for name in device['photos']]}

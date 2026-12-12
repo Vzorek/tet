@@ -1,4 +1,5 @@
 #include "bricks/admin/server.hpp"
+#include <filesystem>
 #include <sys/select.h>
 #include "bricks/admin/root.hpp"
 #include "bricks/admin/serial_root.hpp"
@@ -364,9 +365,15 @@ void HttpServer::run(const std::atomic_bool& stop) {
 }
 } // namespace bricks::admin
 #ifndef BRICKS_ADMIN_EMBEDDED
+#ifdef BRICKS_ADMIN_COMPUTER_ROOT
+#include "bricks/admin/computer_root.hpp"
+#endif
 int main(int argc, char** argv) {
-    if (argc != 4 && argc != 5) {
-        std::cerr << "Usage: admin-service STORAGE_DIRECTORY WEB_DIRECTORY PORT [ROOT_SERIAL_PATH]\n";
+    // With --full-root the service runs the full root itself, the board at the path its radio (docs/full-root.md).
+    const bool full_root = argc == 6 && std::string(argv[4]) == "--full-root";
+    if (argc != 4 && argc != 5 && !full_root) {
+        std::cerr << "Usage: admin-service STORAGE_DIRECTORY WEB_DIRECTORY PORT [ROOT_SERIAL_PATH | --full-root "
+                     "BRIDGE_SERIAL_PATH]\n";
         return 2;
     }
 
@@ -376,12 +383,22 @@ int main(int argc, char** argv) {
             throw std::runtime_error("Invalid port");
 
         bricks::admin::FileStore store(argv[1]);
-        std::unique_ptr<bricks::admin::SerialRootConsole> console;
+        std::unique_ptr<bricks::admin::RootConsole> console;
         std::unique_ptr<bricks::admin::RootProxy> root;
-        if (argc == 5) {
+        if (full_root) {
+#ifdef BRICKS_ADMIN_COMPUTER_ROOT
+            using bricks::admin::ComputerRootConsole;
+            console = std::make_unique<ComputerRootConsole>(ComputerRootConsole::serial(argv[5]),
+                                                            std::filesystem::path(argv[1]) / "full-root");
+#else
+            throw std::runtime_error("This service was built without a root of its own (ADMIN_COMPUTER_ROOT)");
+#endif
+        } else if (argc == 5) {
             console = std::make_unique<bricks::admin::SerialRootConsole>(argv[4]);
-            root = std::make_unique<bricks::admin::RootProxy>(*console);
         }
+
+        if (console)
+            root = std::make_unique<bricks::admin::RootProxy>(*console);
 
         const char* asked = std::getenv("ADMIN_ADDRESS");
         const std::string address = asked ? asked : "127.0.0.1";

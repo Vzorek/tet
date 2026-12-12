@@ -1,0 +1,310 @@
+#pragma once
+// A full root on a computer, such as the admin service on a laptop or phone, with a board at its USB as its radio
+// (docs/full-root.md#on-a-computer). Build it with computer/flash on the include path, before bricks' chronicler/host_flash.
+
+#include "bricks/tet/node.hpp"
+#include "bricks/tet/radio/bridge.hpp"
+#include "root_console.hpp"
+
+#include <cerrno>
+#include <cstdint>
+#include <cstdio>
+#include <fcntl.h>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <random>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <unistd.h>
+#include <vector>
+
+namespace bricks::tet::computer {
+
+/**
+ * @brief A partition kept in a file of its size: read whole when opened, and every write and erase written through
+ * (computer/flash/esp_partition.h). `flush` makes what was written durable.
+ */
+class FilePartition {
+  public:
+    /// Opens the file at `path`, or makes one of `size` erased bytes. @throws std::runtime_error If it has another size.
+    FilePartition(const std::filesystem::path& path, std::size_t size) : m_partition(size) {
+        const bool existed = std::filesystem::exists(path);
+
+        if (existed && std::filesystem::file_size(path) != size)
+            throw std::runtime_error(path.string() + " has another size than a partition of " + std::to_string(size) +
+                                     " bytes");
+
+        m_partition.file = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+
+        if (m_partition.file < 0)
+            throw std::runtime_error("cannot open " + path.string());
+
+        if (existed) {
+            for (std::size_t done = 0; done < size;) {
+                const auto n = ::pread(m_partition.file, m_partition.bytes.data() + done, size - done,
+                                       static_cast<off_t>(done));
+                if (n <= 0)
+                    throw std::runtime_error("cannot read " + path.string());
+
+                done += static_cast<std::size_t>(n);
+            }
+        } else if (esp_partition_erase_range(&m_partition, 0, size) != ESP_OK) {
+            throw std::runtime_error("cannot write " + path.string());
+        }
+
+        flush();
+    }
+
+    ~FilePartition() {
+        ::close(m_partition.file);
+    }
+
+    FilePartition(const FilePartition&) = delete;
+    FilePartition& operator=(const FilePartition&) = delete;
+
+    esp_partition_t* get() {
+        return &m_partition;
+    }
+
+    /// What was written since the last flush reaches the disk.
+    void flush() {
+        if (!m_partition.dirty)
+            return;
+
+        ::fdatasync(m_partition.file);
+        m_partition.dirty = false;
+    }
+
+  private:
+    esp_partition_t m_partition;
+};
+
+/// A computer's hardware: no events of its own, and its screen is the console's `status`.
+class ComputerHardware {
+  public:
+    using Events = utility::type_list::type<>;
+    using State = std::optional<std::string>;
+
+    template <typename Event> void on(std::function<void(const Event&)>) {}
+
+    void apply(const State&) {}
+
+    void error(Error) {}
+
+    std::optional<GuestType> guest() const {
+        return std::nullopt;
+    }
+
+    std::optional<std::int32_t> reading(std::string_view) const {
+        return std::nullopt;
+    }
+
+    std::uint32_t physical_version() const {
+        return 0;
+    }
+};
+
+/**
+ * @brief The full root, run on a computer, with a board's radio (`bridge::Computer`).
+ *
+ * The root takes the identity of the first board that is its radio: its MAC and device type, kept in the folder's
+ * `root` file, beside the journal (`journal`) and the library (`library-a`, `library-b`). It refuses any other board
+ * later, as devices know their root by its MAC. A board that answers the bridge's heartbeat as an ordinary device is
+ * told to become a bridge (`bridge 1`), which restarts it. Until a board was its radio once, there is no root.
+ *
+ * The root runs whether its radio is there or not, as a board's root does out of everyone's reach: it says nothing and
+ * hears nothing while unplugged. Its console (`answer`) is a board root's, with `computer=1` and `link=up|down` in
+ * `status`.
+ */
+class ComputerRoot {
+  public:
+    using Node = tet::Node<ComputerHardware>;
+
+    struct Config {
+        std::filesystem::path directory;
+        /// The journal and each half of the library; multiples of 4096.
+        std::size_t journal_bytes = 32 * 1024 * 1024;
+        std::size_t library_bytes = 1024 * 1024;
+        /// Whether a board that is not a bridge is told to become one.
+        bool make_bridge = true;
+        /// The class the root declares, as `class` on a board's console; empty: none.
+        std::string class_name;
+        std::function<std::uint64_t()> random;
+    };
+
+    /// `write` sends a line to the board's port, as `bridge::Computer::Write`.
+    ComputerRoot(Config config, bridge::Computer::Write write)
+        : m_config(std::move(config)), m_write(std::move(write)),
+          m_bridge([this](std::string_view line) { return m_write(line); }),
+          m_console([this](auto run) { run(*m_node, m_now); }) {
+        if (!m_config.random)
+            m_config.random = [engine = std::make_shared<std::mt19937_64>(std::random_device{}())] { return (*engine)(); };
+
+        std::filesystem::create_directories(m_config.directory);
+        m_journal = std::make_unique<FilePartition>(m_config.directory / "journal", m_config.journal_bytes);
+        m_first = std::make_unique<FilePartition>(m_config.directory / "library-a", m_config.library_bytes);
+        m_second = std::make_unique<FilePartition>(m_config.directory / "library-b", m_config.library_bytes);
+
+        if (std::ifstream in(m_config.directory / "root"); in) {
+            std::string mac, type;
+
+            if (in >> mac >> type)
+                make(std::stoull(mac, nullptr, 16), type);
+        }
+
+        m_bridge.deliver = [this](const bridge::Heard& heard, std::uint64_t now) {
+            if (m_node)
+                m_node->receive(heard.received(now));
+        };
+        m_bridge.accept = [this](const bridge::Computer::Heartbeat& board) {
+            m_making = false;
+
+            if (!m_node) {
+                std::ofstream(m_config.directory / "root") << detail::hex_number(board.mac, 12) << ' ' << board.type
+                                                           << '\n';
+                make(board.mac, board.type);
+            }
+
+            m_other_board = board.mac != m_mac ? std::optional(board.mac) : std::nullopt;
+            return !m_other_board;
+        };
+        m_bridge.other = [this](std::string_view line, std::uint64_t now) {
+            // An ordinary device does not know `hb`.
+            if (line.starts_with("TET ERROR hb:") && m_config.make_bridge && (!m_making || now >= m_made + 10'000)) {
+                m_making = true;
+                m_made = now;
+                m_write("bridge 1");
+            }
+        };
+    }
+
+    /// Bytes from the board's port.
+    void feed(std::string_view bytes, std::uint64_t now) {
+        m_now = std::max(m_now, now);
+        m_bridge.feed(bytes, m_now);
+    }
+
+    /// The board's port closed: the root goes on without its radio.
+    void lost() {
+        m_bridge.lost();
+    }
+
+    /// Each pass, as a board's loop: the bridge, the root, its render tick; then what was written reaches the disk.
+    void poll(std::uint64_t now) {
+        m_now = std::max(m_now, now);
+        m_bridge.poll(m_now);
+
+        if (m_node) {
+            m_node->poll(m_now);
+            m_node->tick(m_now);
+        }
+
+        m_journal->flush();
+        m_first->flush();
+        m_second->flush();
+    }
+
+    /// A console line's answer: lines a command prints before its answer come first, one a line.
+    std::string answer(const std::string& line, std::uint64_t now) {
+        m_now = std::max(m_now, now);
+        const auto verb = line.substr(0, line.find(' '));
+
+        if (!m_node)
+            return "TET ERROR " + verb + ": no board has been this root's radio yet";
+
+        try {
+            if (verb == "in") {
+                const auto before = m_node->_events;
+                m_node->input(line.substr(std::min(line.size(), verb.size() + 1)), m_now);
+                return "TET OK in " + detail::hex_number(m_node->_events - before);
+            }
+
+            if (verb == "peers") {
+                std::string out;
+
+                for (const auto& [mac, peer] : m_node->replicator()._peers)
+                    out += "TET PEER " + detail::hex_number(mac, 12) + " " + peer.device_type +
+                           " root=" + (peer.is_root ? "1" : "0") + " " + std::to_string(m_now - peer.heard_ms) +
+                           " ms ago\n";
+
+                return out + "TET OK peers " + detail::hex_number(m_node->replicator()._peers.size());
+            }
+
+            if (verb == "root" || verb == "class" || verb == "wipe" || verb == "wipelib" || verb == "restart" ||
+                verb == "isolate" || verb == "hear" || verb == "loss" || verb == "set" || verb == "label")
+                return "TET ERROR " + verb + ": not on a root on a computer";
+        } catch (const std::exception& error) {
+            return "TET ERROR " + verb + ": " + error.what();
+        }
+
+        return m_console.answer(*m_node, m_mac, m_now, line);
+    }
+
+    /// The root, once a board was its radio.
+    Node* node() {
+        return m_node.get();
+    }
+
+    /// Whether the radio is there.
+    bool linked() const {
+        return m_bridge.up();
+    }
+
+    const bridge::Computer& radio() const {
+        return m_bridge;
+    }
+
+  private:
+    Config m_config;
+    bridge::Computer::Write m_write;
+    bridge::Computer m_bridge;
+    RootConsole<Node> m_console;
+    std::unique_ptr<FilePartition> m_journal, m_first, m_second;
+    ComputerHardware m_hardware;
+    std::unique_ptr<Node> m_node;
+    std::uint64_t m_mac = 0;
+    std::uint64_t m_now = 0;
+    std::optional<std::uint64_t> m_other_board;
+    bool m_making = false;
+    std::uint64_t m_made = 0;
+
+    void make(std::uint64_t mac, const std::string& type) {
+        m_mac = mac;
+        m_node = std::make_unique<Node>(m_hardware,
+                                        Node::Storage{.journal = m_journal->get(),
+                                                      .first_library = m_first->get(),
+                                                      .second_library = m_second->get()},
+                                        mac, type, m_config.class_name, disnet::mesh::payload_bytes, true, m_config.random,
+                                        RootType::Full);
+        m_node->send = [this](const disnet::mesh::SendOptions& options, std::span<const std::uint8_t> bytes) {
+            return m_bridge.send(options, bytes);
+        };
+        m_node->writable = [this](std::uint8_t priority) { return m_bridge.writable(priority); };
+        m_node->air = [this] { return m_bridge.air(); };
+        m_node->on_failure = [this](Error error, std::uint64_t session, std::string_view problem) {
+            std::ofstream(m_config.directory / "failures", std::ios::app)
+                << tet::name(error) << " session=" << detail::hex_number(session) << " " << problem << '\n';
+        };
+        m_console.status_fields = [this] {
+            std::string out = std::string("computer=1 link=") + (m_bridge.up() ? "up" : "down");
+
+            if (m_other_board)
+                out += " other=" + detail::hex_number(*m_other_board, 12);
+
+            return out;
+        };
+        m_console.status_warning = [this]() -> std::string {
+            if (m_other_board)
+                return "Another board is at the USB: this root's radio is " + detail::hex_number(m_mac, 12) + ".";
+
+            return m_bridge.up() ? "" : "The root's radio is unplugged.";
+        };
+    }
+};
+
+} // namespace bricks::tet::computer

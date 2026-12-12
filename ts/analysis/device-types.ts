@@ -5,16 +5,34 @@ import type { GameModel } from "./game-model.js";
 export const interfaceNames: readonly string[] = ["nfc"];
 
 /**
- * What the repo's device types (devices) host and are guests of, and the hardware events they make, by the names in
- * their firmware. `generic` is any device, so it is checked nowhere.
+ * A root a device type can be (docs/devices.md#one-of-them-is-the-root): `partial`, `full` alone, or `full-via-computer`, the
+ * radio of a full root that runs on a computer (docs/full-root.md#on-a-computer).
  */
-const deviceTypes: Readonly<Record<string, { hosts?: readonly string[]; guestOf?: readonly string[]; events?: readonly string[] }>> = {
-  rg_box: { hosts: ["nfc"], events: ["tap", "light", "primary", "secondary", "back", "tick"] },
-  semaphore: { events: ["tap", "light"] },
-  "s3-root": { events: ["tap", "light"] },
+export type RootKind = "partial" | "full" | "full-via-computer";
+
+/**
+ * What the repo's device types (devices) host and are guests of, the hardware events they make, by the names in
+ * their firmware, and the roots they can be, as their `device.json` says. `generic` is any device, so it is checked
+ * nowhere.
+ */
+const deviceTypes: Readonly<Record<string, { hosts?: readonly string[]; guestOf?: readonly string[];
+  events?: readonly string[]; root?: readonly RootKind[] }>> = {
+  rg_box: { hosts: ["nfc"], events: ["tap", "light", "primary", "secondary", "back", "tick"], root: ["partial"] },
+  semaphore: { events: ["tap", "light"], root: ["partial", "full-via-computer"] },
+  "s3-root": { events: ["tap", "light"], root: ["partial", "full"] },
   logic2: { events: ["left_up", "left_down", "left_left", "left_right", "left_enter",
-    "right_up", "right_down", "right_left", "right_right", "right_enter"] },
+    "right_up", "right_down", "right_left", "right_right", "right_enter"], root: ["partial", "full-via-computer"] },
   card: { guestOf: ["nfc"] },
+};
+
+/** The roots a device type can be, if it is one of the repo's boards. */
+export const rootKinds = (deviceType: string): readonly RootKind[] | undefined => deviceTypes[deviceType]?.root;
+
+/** Whether a game that needs a `full` or `partial` root can run with a device of the type as its root: alone, or as the
+ * radio of a computer root when `computer` is true. */
+export const canBeRoot = (deviceType: string, needs: "partial" | "full", computer = false): boolean => {
+  const kinds = rootKinds(deviceType) ?? [];
+  return needs === "partial" ? kinds.includes("partial") : kinds.includes("full") || (computer && kinds.includes("full-via-computer"));
 };
 
 /** The hardware events of a device type, if it is one of the repo's. */

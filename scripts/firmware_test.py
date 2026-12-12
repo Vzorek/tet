@@ -9,7 +9,7 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import firmware  # noqa: E402
 
-meta = '{"name": {"en": "Thing", "cs": "Věc"}, "description": {"en": "a thing", "cs": "věc"}, "chip": "esp32c3", "photos": %s}'
+meta = '{"name": {"en": "Thing", "cs": "Věc"}, "description": {"en": "a thing", "cs": "věc"}, "chip": "esp32c3", "root": ["partial"], "photos": %s}'
 
 
 def entry(device, branch, commit, date, photos=()):
@@ -52,6 +52,13 @@ class Devices(unittest.TestCase):
         folder = self.device('a')
         (folder / 'sdkconfig.defaults').write_text('CONFIG_IDF_TARGET="esp32s3"\n')
         with self.assertRaisesRegex(firmware.Refused, 'says chip esp32c3, sdkconfig.defaults esp32s3'):
+            firmware.devices(self.root)
+
+    def test_its_roots_are_listed(self):
+        folder = self.device('a')
+        self.assertEqual(firmware.devices(self.root)[0]['root'], ['partial'])
+        (folder / 'device.json').write_text((meta % '[]').replace('["partial"]', '["full"]'))
+        with self.assertRaisesRegex(firmware.Refused, 'a: device.json "root" must list'):
             firmware.devices(self.root)
 
     def test_photos_are_listed(self):

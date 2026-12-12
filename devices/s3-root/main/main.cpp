@@ -430,7 +430,7 @@ void print_status(Node& node, bool is_root) {
 
     const auto [records, journal_bytes] = journal_use(node);
 
-    printf("TET STATUS mac=%012llx root=%d seq=%llu session=%08lx setup=%04x game=%016llx timeline=%u/%uB running=%d started=%d provisioning=%d "
+    printf("TET STATUS mac=%012llx root=%d capability=full seq=%llu session=%08lx setup=%04x game=%016llx timeline=%u/%uB running=%d started=%d provisioning=%d "
            "clock=%d time=%llu items=%u received=%u overflowed=%u error=%s ttl=%u radio=%d hear=%s loss=%u sent=",
            device_mac(), is_root, state.seq, static_cast<unsigned long>(state.session),
            static_cast<unsigned>(state.setup), static_cast<unsigned long long>(state.game),

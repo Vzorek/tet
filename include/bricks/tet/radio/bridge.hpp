@@ -1,0 +1,567 @@
+#pragma once
+
+#include "bricks/disnet/mesh.hpp"
+#include "bricks/tet/radio/flood_ttl.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+/**
+ * A board's radio lent to a full root on a computer (docs/full-root.md#on-a-computer): the board keeps the mesh, and the root's
+ * messages cross its serial console as lines among the console's own (docs/console.md#the-bridge).
+ *
+ * - `TET RX <base64>`, board to computer, for each message the mesh delivers (`encode_heard`).
+ * - `tx <base64>`, computer to board, a message to send (`encode_send`); answered `TET OK tx <free>`.
+ * - `hb`, computer to board, every `heartbeat_ms`; answered `TET OK hb <mac> <type> <ms> <free> <frames> <bytes> <dropped>`.
+ *
+ * Numbers in answers are hexadecimal, as in every `TET OK`.
+ */
+namespace bricks::tet::bridge {
+
+namespace mesh = disnet::mesh;
+
+/// Messages of the computer that the board holds until its mesh takes them.
+inline constexpr std::size_t queue_frames = 8;
+/// How often the computer asks the board how it is (`hb`).
+inline constexpr std::uint64_t heartbeat_ms = 500;
+/// Without a line from the computer for this long, the board stops printing what it hears; without an answer from the
+/// board for this long, the computer counts its radio lost.
+inline constexpr std::uint64_t silent_ms = 2000;
+/// A record's fixed part: what the mesh said of a message heard, and how to send one.
+inline constexpr std::size_t heard_header_bytes = 24;
+inline constexpr std::size_t send_header_bytes = 9;
+/// The longest line either side writes: a full message's record in base64, and its prefix.
+inline constexpr std::size_t line_bytes = 16 + 4 * ((heard_header_bytes + mesh::payload_bytes + 2) / 3);
+
+inline constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+inline std::string base64(std::span<const std::uint8_t> bytes) {
+    std::string out;
+    out.reserve(4 * ((bytes.size() + 2) / 3));
+
+    for (std::size_t i = 0; i < bytes.size(); i += 3) {
+        const std::uint32_t group = std::uint32_t{bytes[i]} << 16 |
+                                    (i + 1 < bytes.size() ? std::uint32_t{bytes[i + 1]} << 8 : 0) |
+                                    (i + 2 < bytes.size() ? std::uint32_t{bytes[i + 2]} : 0);
+        out += alphabet[group >> 18 & 63];
+        out += alphabet[group >> 12 & 63];
+        out += i + 1 < bytes.size() ? alphabet[group >> 6 & 63] : '=';
+        out += i + 2 < bytes.size() ? alphabet[group & 63] : '=';
+    }
+
+    return out;
+}
+
+/// Nothing for text that is not base64 with its padding.
+inline std::optional<std::vector<std::uint8_t>> unbase64(std::string_view text) {
+    if (text.size() % 4)
+        return std::nullopt;
+
+    std::vector<std::uint8_t> out;
+    out.reserve(text.size() / 4 * 3);
+
+    for (std::size_t i = 0; i < text.size(); i += 4) {
+        std::uint32_t group = 0;
+        std::size_t padding = 0;
+
+        for (std::size_t j = 0; j < 4; ++j) {
+            const auto c = text[i + j];
+            std::uint32_t value = 0;
+
+            if (c == '=' && i + 4 == text.size() && j >= 2) {
+                ++padding;
+            } else {
+                const auto at = alphabet.find(c);
+
+                if (at == std::string_view::npos || padding)
+                    return std::nullopt;
+
+                value = static_cast<std::uint32_t>(at);
+            }
+
+            group = group << 6 | value;
+        }
+
+        out.push_back(static_cast<std::uint8_t>(group >> 16));
+
+        if (padding < 2)
+            out.push_back(static_cast<std::uint8_t>(group >> 8));
+
+        if (padding < 1)
+            out.push_back(static_cast<std::uint8_t>(group));
+    }
+
+    return out;
+}
+
+/// A message the board's mesh delivered, as the computer hands it to its root.
+struct Heard {
+    mesh::MessageId id;
+    mesh::StationId target;
+    mesh::Kind kind = mesh::Kind::Neighborhood;
+    std::uint8_t ttl = 0;
+    std::uint8_t hops = 0;
+    std::uint8_t priority = 0;
+    std::optional<std::int8_t> rssi;
+    std::vector<std::uint8_t> payload;
+
+    /// As the network would have delivered it on the computer, at `local_ms` of its clock.
+    mesh::Received received(std::uint64_t local_ms) const {
+        return {.id = id, .target = target, .kind = kind, .ttl = ttl, .hops = hops, .priority = priority,
+                .received_at_ms = local_ms, .rssi = rssi, .payload = payload};
+    }
+};
+
+/// A message of the root, as the board hands it to its mesh.
+struct Send {
+    mesh::SendOptions options;
+    std::vector<std::uint8_t> payload;
+};
+
+namespace detail {
+
+inline void put(std::vector<std::uint8_t>& out, std::uint64_t value, unsigned bytes) {
+    for (unsigned i = 0; i < bytes; ++i)
+        out.push_back(static_cast<std::uint8_t>(value >> 8 * i));
+}
+
+inline std::uint64_t get(std::span<const std::uint8_t> in, std::size_t at, unsigned bytes) {
+    std::uint64_t value = 0;
+
+    for (unsigned i = 0; i < bytes; ++i)
+        value |= std::uint64_t{in[at + i]} << 8 * i;
+
+    return value;
+}
+
+inline void put(std::vector<std::uint8_t>& out, const mesh::StationId& station) {
+    out.insert(out.end(), station.data(), station.data() + 6);
+}
+
+inline mesh::StationId station(std::span<const std::uint8_t> in, std::size_t at) {
+    mesh::StationId out;
+    std::copy_n(in.begin() + static_cast<std::ptrdiff_t>(at), 6, out.data());
+    return out;
+}
+
+} // namespace detail
+
+/// `TET RX <base64>`: origin, boot, sequence, target, kind, TTL, hops, priority, whether there is a strength and the
+/// strength, then the payload; little endian.
+inline std::string encode_heard(const mesh::Received& message) {
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(heard_header_bytes + message.payload.size());
+    detail::put(bytes, message.id.origin);
+    detail::put(bytes, message.id.boot, 2);
+    detail::put(bytes, message.id.sequence, 4);
+    detail::put(bytes, message.target);
+    bytes.push_back(static_cast<std::uint8_t>(message.kind));
+    bytes.push_back(message.ttl);
+    bytes.push_back(message.hops);
+    bytes.push_back(message.priority);
+    bytes.push_back(message.rssi ? 1 : 0);
+    bytes.push_back(static_cast<std::uint8_t>(message.rssi.value_or(0)));
+    bytes.insert(bytes.end(), message.payload.begin(), message.payload.end());
+    return "TET RX " + base64(bytes);
+}
+
+inline std::optional<Heard> decode_heard(std::string_view text) {
+    const auto bytes = unbase64(text);
+
+    if (!bytes || bytes->size() < heard_header_bytes || bytes->size() > heard_header_bytes + mesh::payload_bytes)
+        return std::nullopt;
+
+    const std::span<const std::uint8_t> in(*bytes);
+    Heard out;
+    out.id = {.origin = detail::station(in, 0),
+              .boot = static_cast<std::uint16_t>(detail::get(in, 6, 2)),
+              .sequence = static_cast<std::uint32_t>(detail::get(in, 8, 4))};
+    out.target = detail::station(in, 12);
+    out.kind = static_cast<mesh::Kind>(in[18]);
+    out.ttl = in[19];
+    out.hops = in[20];
+    out.priority = in[21];
+
+    if (in[22])
+        out.rssi = static_cast<std::int8_t>(in[23]);
+
+    out.payload.assign(in.begin() + heard_header_bytes, in.end());
+    return out;
+}
+
+/// `tx <base64>`: kind, TTL, target, priority, then the payload.
+inline std::string encode_send(const mesh::SendOptions& options, std::span<const std::uint8_t> payload) {
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(send_header_bytes + payload.size());
+    bytes.push_back(static_cast<std::uint8_t>(options.kind));
+    bytes.push_back(options.ttl);
+    detail::put(bytes, options.target);
+    bytes.push_back(options.priority);
+    bytes.insert(bytes.end(), payload.begin(), payload.end());
+    return "tx " + base64(bytes);
+}
+
+inline std::optional<Send> decode_send(std::string_view text) {
+    const auto bytes = unbase64(text);
+
+    if (!bytes || bytes->size() <= send_header_bytes || bytes->size() > send_header_bytes + mesh::payload_bytes ||
+        (*bytes)[0] >= mesh::known_kinds)
+        return std::nullopt;
+
+    const std::span<const std::uint8_t> in(*bytes);
+    return Send{.options = {.kind = static_cast<mesh::Kind>(in[0]),
+                            .ttl = in[1],
+                            .target = detail::station(in, 2),
+                            .priority = std::min<std::uint8_t>(in[8], mesh::max_priority)},
+                .payload = std::vector<std::uint8_t>(in.begin() + send_header_bytes, in.end())};
+}
+
+/**
+ * @brief The board's side: hands the computer's messages to its mesh, in order of priority as the mesh takes them, and prints
+ * what the mesh delivers while the computer is there.
+ *
+ * `Network` is the board's mesh (`writable(priority)`, `send`). Lines go out through `print`, without their newline.
+ */
+template <class Network> class Board {
+  public:
+    using Print = std::function<void(std::string_view line)>;
+
+    /// What `hb` reports beside the queue.
+    struct Report {
+        std::uint64_t mac = 0;
+        std::string_view type;
+        AirHeard air;
+    };
+
+    Board(Network& network, Print print) : m_network(network), m_print(std::move(print)) {}
+
+    /**
+     * @brief A console line; false if it is none of the bridge's (`tx`, `hb`), for the console to run.
+     */
+    bool command(std::string_view line, std::uint64_t now, const Report& report) {
+        const auto verb = line.substr(0, line.find(' '));
+
+        if (verb != "tx" && verb != "hb")
+            return false;
+
+        m_heard_computer = now;
+        m_computer = true;
+        char answer[96];
+
+        if (verb == "hb") {
+            std::snprintf(answer, sizeof answer, "TET OK hb %012llx %.*s %llx %x %llx %llx %llx",
+                          static_cast<unsigned long long>(report.mac), static_cast<int>(report.type.size()),
+                          report.type.data(), static_cast<unsigned long long>(now), static_cast<unsigned>(free()),
+                          static_cast<unsigned long long>(report.air.frames),
+                          static_cast<unsigned long long>(report.air.bytes),
+                          static_cast<unsigned long long>(m_dropped));
+            m_print(answer);
+            return true;
+        }
+
+        const auto send = decode_send(line.size() > 3 ? line.substr(3) : std::string_view());
+
+        if (!send) {
+            m_print("TET ERROR tx: not a message");
+            return true;
+        }
+
+        if (m_queue.size() == queue_frames) {
+            // The computer sent past what it was told was free: the least urgent, oldest first, goes.
+            const auto last = std::max_element(m_queue.begin(), m_queue.end(), [](const Send& a, const Send& b) {
+                return a.options.priority < b.options.priority;
+            });
+            m_queue.erase(last);
+            ++m_dropped;
+        }
+
+        m_queue.push_back(*send);
+        drain();
+        std::snprintf(answer, sizeof answer, "TET OK tx %x", static_cast<unsigned>(free()));
+        m_print(answer);
+        return true;
+    }
+
+    /// Each pass: what waits goes to the mesh as it takes it.
+    void poll(std::uint64_t now) {
+        if (m_computer && now >= m_heard_computer + silent_ms)
+            m_computer = false;
+
+        drain();
+    }
+
+    /// A message the mesh delivered: printed while the computer is there.
+    void heard(const mesh::Received& message) {
+        if (m_computer)
+            m_print(encode_heard(message));
+    }
+
+    /// Whether the computer spoke within `silent_ms`.
+    bool computer() const {
+        return m_computer;
+    }
+
+    std::size_t free() const {
+        return queue_frames - m_queue.size();
+    }
+
+    /// Messages of the computer that did not fit the queue.
+    std::uint64_t dropped() const {
+        return m_dropped;
+    }
+
+  private:
+    Network& m_network;
+    Print m_print;
+    std::vector<Send> m_queue;
+    std::uint64_t m_heard_computer = 0;
+    std::uint64_t m_dropped = 0;
+    bool m_computer = false;
+
+    void drain() {
+        while (!m_queue.empty()) {
+            // The most urgent first, and of those the oldest.
+            const auto next = std::min_element(m_queue.begin(), m_queue.end(), [](const Send& a, const Send& b) {
+                return a.options.priority < b.options.priority;
+            });
+
+            if (!m_network.writable(next->options.priority))
+                return;
+
+            m_network.send(next->options, next->payload);
+            m_queue.erase(next);
+        }
+    }
+};
+
+/**
+ * @brief The computer's side: the root's network, through the board.
+ *
+ * It sends the root's messages as `tx` lines while the board has room for them (`writable`), asks the board how it is
+ * every `heartbeat_ms`, and hands what the board heard to `deliver`. The radio is *up* while the board answered within
+ * `silent_ms`, and only then is the root writable. Lines that are none of the bridge's go to `other`.
+ */
+class Computer {
+  public:
+    /// Writes one line to the board, adding its newline; false if the port failed.
+    using Write = std::function<bool(std::string_view line)>;
+
+    /// The board as its last `hb` answered.
+    struct Heartbeat {
+        std::uint64_t mac = 0;
+        std::string type;
+        std::uint64_t ms = 0; ///< Its clock.
+        AirHeard air;
+        std::uint64_t dropped = 0;
+    };
+
+    std::function<void(const Heard&, std::uint64_t now)> deliver;
+    std::function<void(std::string_view line, std::uint64_t now)> other;
+    /// Told each `hb` answer; false keeps the radio down, for a board that is not this root's.
+    std::function<bool(const Heartbeat&)> accept;
+
+    explicit Computer(Write write) : m_write(std::move(write)) {}
+
+    /// Bytes read from the board's port, split anywhere.
+    void feed(std::string_view bytes, std::uint64_t now) {
+        for (const auto c : bytes) {
+            if (c != '\n') {
+                if (m_pending.size() < 2 * line_bytes)
+                    m_pending += c;
+
+                continue;
+            }
+
+            if (!m_pending.empty() && m_pending.back() == '\r')
+                m_pending.pop_back();
+
+            line(m_pending, now);
+            m_pending.clear();
+        }
+    }
+
+    /// Each pass: the heartbeat, and the radio's loss when the board stopped answering.
+    void poll(std::uint64_t now) {
+        if (m_asked && now >= *m_asked + silent_ms) {
+            down();
+            m_asked.reset();
+        }
+
+        if (!m_asked && now >= m_last_ask + heartbeat_ms) {
+            m_last_ask = now;
+            m_asked = now;
+
+            if (!m_write("hb"))
+                lost();
+        }
+    }
+
+    /// The port is gone; what was said is forgotten.
+    void lost() {
+        down();
+        m_asked.reset();
+        m_pending.clear();
+    }
+
+    bool up() const {
+        return m_up;
+    }
+
+    const std::optional<Heartbeat>& board() const {
+        return m_board;
+    }
+
+    /// Messages sent to the board since the radio came up.
+    std::uint64_t sent() const {
+        return m_sent;
+    }
+
+    std::uint64_t received() const {
+        return m_received;
+    }
+
+    // The root's network (`Node::send`, `Node::writable`, `Node::air`).
+
+    mesh::SendResult send(const mesh::SendOptions& options, std::span<const std::uint8_t> payload) {
+        if (payload.size() > mesh::payload_bytes)
+            return mesh::SendResult::TooLarge;
+
+        if (!writable(options.priority))
+            return mesh::SendResult::Busy;
+
+        ++m_unanswered;
+        ++m_sent;
+
+        if (!m_write(encode_send(options, payload)))
+            lost();
+
+        return mesh::SendResult::Queued;
+    }
+
+    bool writable(std::uint8_t) const {
+        return m_up && m_free > m_unanswered;
+    }
+
+    AirHeard air() const {
+        return m_board ? m_board->air : AirHeard{};
+    }
+
+  private:
+    Write m_write;
+    std::string m_pending;
+    std::optional<Heartbeat> m_board;
+    std::optional<std::uint64_t> m_asked; ///< When the unanswered `hb` was sent.
+    std::uint64_t m_last_ask = 0;
+    std::size_t m_free = 0;       ///< Room in the board's queue, as it last said.
+    std::size_t m_unanswered = 0; ///< `tx` sent since.
+    std::uint64_t m_sent = 0;
+    std::uint64_t m_received = 0;
+    bool m_up = false;
+
+    void down() {
+        m_up = false;
+        m_free = m_unanswered = 0;
+    }
+
+    static std::optional<std::uint64_t> hex(std::string_view word) {
+        std::uint64_t value = 0;
+
+        if (word.empty() || word.size() > 16)
+            return std::nullopt;
+
+        for (const auto c : word) {
+            const int digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+
+            if (digit < 0)
+                return std::nullopt;
+
+            value = value << 4 | static_cast<unsigned>(digit);
+        }
+
+        return value;
+    }
+
+    static std::vector<std::string_view> words(std::string_view text) {
+        std::vector<std::string_view> out;
+
+        while (!text.empty()) {
+            const auto start = text.find_first_not_of(' ');
+
+            if (start == std::string_view::npos)
+                break;
+
+            text.remove_prefix(start);
+            const auto end = text.find(' ');
+            out.push_back(text.substr(0, end));
+            text.remove_prefix(end == std::string_view::npos ? text.size() : end);
+        }
+
+        return out;
+    }
+
+    void line(std::string_view text, std::uint64_t now) {
+        if (text.starts_with("TET RX ")) {
+            if (!m_up)
+                return;
+
+            if (const auto heard = decode_heard(text.substr(7))) {
+                ++m_received;
+
+                if (deliver)
+                    deliver(*heard, now);
+            }
+
+            return;
+        }
+
+        if (text.starts_with("TET OK tx ") || text.starts_with("TET ERROR tx:")) {
+            if (m_unanswered)
+                --m_unanswered;
+
+            if (const auto free = text.starts_with("TET OK") ? hex(text.substr(10)) : std::nullopt)
+                m_free = static_cast<std::size_t>(*free);
+
+            return;
+        }
+
+        if (text.starts_with("TET OK hb ")) {
+            const auto w = words(text.substr(10));
+
+            if (w.size() != 7)
+                return;
+
+            const auto mac = hex(w[0]), ms = hex(w[2]), free = hex(w[3]), frames = hex(w[4]), bytes = hex(w[5]),
+                       dropped = hex(w[6]);
+
+            if (!mac || !ms || !free || !frames || !bytes || !dropped)
+                return;
+
+            m_asked.reset();
+            m_board = Heartbeat{.mac = *mac, .type = std::string(w[1]), .ms = *ms,
+                            .air = {.frames = *frames, .bytes = *bytes}, .dropped = *dropped};
+
+            if (accept && !accept(*m_board)) {
+                down();
+                return;
+            }
+
+            m_up = true;
+            // Every `tx` sent before this `hb` is answered by now; those still unanswered came after it.
+            m_free = static_cast<std::size_t>(*free);
+            return;
+        }
+
+        if (other)
+            other(text, now);
+    }
+};
+
+} // namespace bricks::tet::bridge

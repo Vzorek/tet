@@ -10,7 +10,7 @@ Each type has a folder of its name in `devices/`.
 
 An ESP32-C3 board with lamps, which flash when the organizer looks for it.
 
-- **Root**: partial.
+- **Root**: partial; full as the radio of a root on a computer ([bridge mode](#bridge-mode)).
 - **Events**: `tap` and `light`, which come from the [console](console.md).
 - **Readings**: `button` and `battery`, set from the console.
 - **Screen**: prints what it would show.
@@ -38,7 +38,8 @@ The box of the routing game: ESP32, a 320×240 touch screen, a card reader, a sp
 
 RoboticsBrno's Logic, versions 2.0 and 2.1: an ESP32-S3, ten buttons in two crosses, and two strips of LEDs. Tet uses only the buttons and the strips.
 
-- **Root**: partial.
+- **Root**: partial; full as the radio of a root on a computer ([bridge mode](#bridge-mode)), at the 115200 baud of its
+  USB-UART bridge.
 - **Events**: `left_up`, `left_down`, `left_left`, `left_right`, `left_enter`, and the same with `right_`: a press of the button.
 - **Readings**: each button by its name, 1 while it is held.
 - **Screen**: [a colour for each LED](screens.md#the-logic-board), or for a whole strip: the 5 LEDs on top, and the 10×10. LEDs are dimmed to an eighth. A hard error turns the top strip red. When the organizer looks for it, both flash white.
@@ -95,7 +96,15 @@ Every device recovers the same way (`devices/common/recovery.hpp`):
 
 ## One of them is the root
 
-A game needs a *root*: the device at the organizer's computer. Any device can be one, but only an `s3-root` can run a game with a [full root](state.md#settings). On its [console](console.md), send `root 1` and then restart it. `root 0` makes it an ordinary device again.
+A game needs a *root*: the device at the organizer's computer. Any device can be a partial root. A game with a [full root](state.md#settings) needs an `s3-root`, or a computer that runs the root itself with a `semaphore` or a `logic2` as its radio ([on a computer](full-root.md#on-a-computer)).
+
+On a board's [console](console.md), send `root 1` and then restart it. `root 0` makes it an ordinary device again.
+
+Each type's `device.json` lists the roots it can be, in `"root"`: `"partial"`, `"full"` alone, and `"full-via-computer"` as the radio of a root on a computer (`root_kinds` in `scripts/firmware.py`, `rootKinds` in `ts/analysis/device-types.ts`). A board's `status` says what it can be alone: `capability=partial` or `capability=full`. The admin page refuses to make a game with a full root ready on a partial root, and says what would do.
+
+### Bridge mode
+
+`bridge 1` on the console of a `semaphore` or a `logic2` stores it in NVS and restarts the board as a *bridge*: it runs no game and keeps no journal, and lends its radio to the root on the computer at its USB ([the bridge](console.md#the-bridge)). It boots with `TET READY <mac> root=0 bridge=1 ...`. `bridge 0` makes it an ordinary device again; `isolate`, `hear`, `loss`, `status` and `restart` work as before (`devices/common/bridge_mode.hpp`). The admin service tells a board to become a bridge when it runs the root itself.
 
 ## Trying on boards
 

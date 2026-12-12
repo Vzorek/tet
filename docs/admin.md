@@ -5,7 +5,7 @@ The *admin page* is where the organizer prepares a game, starts it and watches i
 ## Open it
 
 - **In a browser**: the page that needs no service, in Chrome, Edge or a new Firefox. Once opened, it works without internet. Press the plug and choose the root.
-- **On a laptop**: the admin service, at `http://127.0.0.1:8787/`. It connects by itself.
+- **On a laptop**: the admin service, at `http://127.0.0.1:8787/`. It connects by itself. It can also be the root itself, for a game with a full root, with a `semaphore` or a `logic2` at its USB as the root's radio ([on a computer](full-root.md#on-a-computer)).
 - **On a phone**: the Tet Organizer app for Android. Press **USB root**.
 
 [How it works](admin-internals.md) says how to build each. What you prepare stays where you prepared it. To move it, use **Save everything to a file** under **More**, in the browser.
@@ -83,6 +83,8 @@ The map shows where devices are. A square stays in its place. A circle walks; it
 Press a dot to see its state. Without a file of names, added under **More**, its values are only numbered. The pencil gives it a nickname for this session.
 
 NOTE: the state of devices, and where they walk, show only in a game with a full root.
+
+A game with a full root needs a root that can be one: an S3 root, or the admin service on a laptop that runs the root itself. Pressing such a game on another root says so. When the root runs in the service, a bell says when its board is unplugged: the game goes on, but the root hears nobody until the board is back.
 
 ## Change
 

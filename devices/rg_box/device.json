@@ -2,5 +2,6 @@
   "name": { "en": "RG box", "cs": "RG box" },
   "description": { "en": "ESP32 box of the routing game: touch screen, card reader, speaker", "cs": "Krabička ESP32 ze směrovací hry: dotyková obrazovka, čtečka karet, reproduktor" },
   "chip": "esp32",
+  "root": ["partial"],
   "photos": []
 }
