@@ -54,7 +54,7 @@ Every save in the workspace names the version it changes, so that two pages cann
 
 ## Seeing the game
 
-Every 5 seconds the page reads the root's copy of each device, and who met whom (`device` and `encounters` on the console). A device is drawn at the last placed one it met, as told by the game's `onEnter` and `onLeave` and by cards: a game without them shows no one walking. Only a [full root](full-root.md) has these copies.
+Every 5 seconds the page reads the root's copy of each device, and who met whom (`device` and `encounters` on the console). The list of devices, this view and the notes have no maximum of their own: the page reads as many devices as the root has, one line each. A read that takes longer than its time fails and asks for a refresh; the notes of a setup hold up to 65535 devices. A device is drawn at the last placed one it met, as told by the game's `onEnter` and `onLeave` and by cards: a game without them shows no one walking. Only a [full root](full-root.md) has these copies.
 
 ## Tests
 

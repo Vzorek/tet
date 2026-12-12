@@ -60,6 +60,9 @@ class BasicDevice {
 
             for (const auto& increment : m_journal.take_increments())
                 apply_increment(increment);
+
+            for (const auto& admission : m_journal.take_admissions())
+                m_register.admitted.push_back(decode_admission(admission));
         }
 
         m_journal.compact_with([this] { return control_record(m_register, m_restart_paused, m_saved_time); });
@@ -107,15 +110,10 @@ class BasicDevice {
                       .setup_hash = setup_hash,
                       .root_type = root_type};
 
-        if (self) {
-            next.admitted.push_back(*self);
-            next.admitted.back().owner = 2;
-        }
-
         m_authorize_root_session(next);
         begin_command(local_ms);
 
-        if (!command(std::move(next), local_ms))
+        if (!command(std::move(next), local_ms) || (self && !admit(*self)))
             throw std::runtime_error(_error);
 
         // The session's clock starts with it.
@@ -200,8 +198,9 @@ class BasicDevice {
      * @brief Notes the class and setup row a device joined with, kept with the register and never sent
      * (docs/sessions.md): on the root, any device's, which it numbers; on another device, its own, with the owner number
      * the root answered. A device already admitted so is not admitted again, unless `again`: on the root, a device that
-     * started over gets a new owner number for the same class.
-     * @return False if no session is loaded, the admissions fill a journal record, or the journal refused it.
+     * started over gets a new owner number for the same class. Each admission is a journal record of its own, so they
+     * grow with the devices.
+     * @return False if no session is loaded, or the journal refused it.
      */
     bool admit(Admission admission, bool again = false) {
         require_binding();
@@ -214,18 +213,17 @@ class BasicDevice {
             !again && known && known->same(admission) && (commands_session() || known->owner == admission.owner))
             return true;
 
-        auto next = m_register;
-
         // The root numbers its admissions; another device keeps the number the root gave it.
         if (commands_session())
-            admission.owner = static_cast<std::uint32_t>(next.admitted.size() + 2);
+            admission.owner = static_cast<std::uint32_t>(m_register.admitted.size() + 2);
 
-        next.admitted.push_back(admission);
-
-        if (control_record(next, m_restart_paused, m_saved_time).size() > m_journal.max_record_size())
+        if (!m_journal.store_admission(encode(admission))) {
+            refused("admission");
             return false;
+        }
 
-        return adopt(std::move(next), m_restart_paused);
+        m_register.admitted.push_back(admission);
+        return true;
     }
 
     /**
@@ -251,6 +249,15 @@ class BasicDevice {
 
         m_register = std::move(next);
         m_relinked = stored;
+
+        // The root's admissions go on into the new journal session, each an `M` record again.
+        for (const auto& admission : m_register.admitted) {
+            if (!m_journal.store_admission(encode(admission))) {
+                refused("admission");
+                return false;
+            }
+        }
+
         m_event_floor = 0;
         return true;
     }
@@ -408,7 +415,7 @@ class BasicDevice {
 
     static constexpr std::uint64_t s_reference_delay_ms = 2000;
     static constexpr std::uint64_t s_save_period_ms = 10'000;
-    static constexpr std::uint32_t control_format = 0x36435942;
+    static constexpr std::uint32_t control_format = 0x37435942;
     std::function<void(const Register&)> m_authorize_root_session;
     BasicDeviceJournal<Log> m_journal;
     Register m_register;
@@ -668,9 +675,6 @@ class BasicDevice {
         if (is_new) {
             const bool switched = !same;
 
-            if (!switched)
-                received.admitted = m_register.admitted;
-
             if (!adopt(received))
                 return Receive::Rejected;
 
@@ -761,27 +765,22 @@ class BasicDevice {
     }
 
     /**
-     * A change of the register within its session, an `I` record's payload, if `next` only adds admissions and timeline
-     * entries to the stored register: the new seq as a varint, whether its last pause was a root restart's, a varint
-     * count of the new admissions and the admissions, a varint count of the new entries and the entries, as the register
-     * encodes them, the first entry's time after the stored last. Nothing if `next` changes anything else, which a `K`
-     * of the whole state then stores.
+     * A change of the register within its session, an `I` record's payload, if `next` only adds timeline entries to the
+     * stored register: the new seq as a varint, whether its last pause was a root restart's, a varint count of the new
+     * entries and the entries, as the register encodes them, the first entry's time after the stored last. Nothing if
+     * `next` changes anything else, which a `K` of the whole state then stores.
      */
     std::optional<std::vector<std::uint8_t>> increment_record(const Register& next, bool restart_paused) const {
         const auto& before = m_register.timeline._entries;
         const auto& after = next.timeline._entries;
-        const auto& admitted = m_register.admitted;
 
         if (!same_session(next) || next.seq < m_register.seq || after.size() < before.size() ||
-            !std::equal(before.begin(), before.end(), after.begin()) || next.admitted.size() < admitted.size() ||
-            !std::equal(admitted.begin(), admitted.end(), next.admitted.begin()))
+            !std::equal(before.begin(), before.end(), after.begin()))
             return std::nullopt;
 
         std::vector<std::uint8_t> bytes;
         detail::put_varint(bytes, next.seq);
         detail::put(bytes, restart_paused, 1);
-        detail::put_varint(bytes, next.admitted.size() - admitted.size());
-        detail::put_admissions(bytes, std::span(next.admitted).subspan(admitted.size()));
         detail::put_varint(bytes, after.size() - before.size());
         detail::put_entries(bytes, std::span(after).subspan(before.size()),
                             before.empty() ? std::nullopt : std::optional(before.back().time));
@@ -793,7 +792,6 @@ class BasicDevice {
         detail::Reader in{.bytes = bytes};
         const auto seq = detail::get_varint(in, 64);
         m_restart_paused = in.get(1) != 0;
-        detail::get_admissions(in, detail::get_varint(in, 32), m_register.admitted);
         detail::get_entries(in, detail::get_varint(in, 14), m_register.timeline._entries);
 
         if (in.remaining() != 0 || seq < m_register.seq || !m_register.timeline.valid())
@@ -864,6 +862,9 @@ class BasicDevice {
 
         const bool switched = !same_session(next);
         const auto increment = switched ? std::nullopt : increment_record(next, restart_pause);
+
+        // Admissions are stored by `admit` alone: a new session has none yet.
+        next.admitted = switched ? std::vector<Admission>{} : m_register.admitted;
 
         // In force while it is stored, so a copy-forward the write sets off compacts the new state, not the old.
         auto previous = std::exchange(m_register, next);

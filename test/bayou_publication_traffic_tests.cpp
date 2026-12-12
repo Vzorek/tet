@@ -247,20 +247,15 @@ void environment_frames_order_by_committed_count() {
     require(traffic.component(2, environment_code) == 5u && traffic.component(3, environment_code) == 1u);
 }
 
-void frames_refused_past_capacity() {
+/// Every owner heard is kept: the entries grow with the devices.
+void frames_kept_for_every_owner() {
     Traffic traffic;
-    auto many = session();
+    traffic.open(session());
 
-
-    traffic.open(std::move(many));
-
-    for (std::uint32_t owner = 2; owner < 2 + Traffic::slots; ++owner)
+    for (std::uint32_t owner = 2; owner < 1002; ++owner)
         traffic.receive(1, global(owner, 1, owner, 0), 0);
 
-    require(traffic._refused == 0);
-    traffic.receive(1, global(2 + Traffic::slots, 1, 1, 0), 0);
-    require(traffic._refused == 1 && !traffic.global(2 + Traffic::slots, code(1)));
-    require(traffic.global(2, code(1))->value == 2);
+    require(traffic.global(2, code(1))->value == 2 && traffic.global(1001, code(1))->value == 1001);
 }
 
 /// Values of one owner that a test sets.
@@ -328,7 +323,7 @@ int main() {
     residents_without_the_package_relay_opaquely();
     older_neighbours_are_answered_and_equal_ones_postpone_refresh();
     environment_frames_order_by_committed_count();
-    frames_refused_past_capacity();
+    frames_kept_for_every_owner();
     own_values_are_packed_and_batched();
     std::cout << "sizeof(PublicationTraffic) = " << sizeof(Traffic) << " bytes\n";
     std::cout << "Publication traffic tests passed\n";

@@ -1,4 +1,4 @@
-// Gossip of shared values (docs/radio.md) at its largest: 100 devices in one place that
+// Gossip of shared values (docs/radio.md) at its largest: 100 devices in one place, and 150 whose answer takes pages, that
 // lose half of what they hear. All end on the root's value, also after the root was off for minutes and
 // for a device that comes late, and the frames it takes stay few. No radio: a frame is heard at once or not at all.
 #include "bricks/tet/shared/gossip.hpp"
@@ -10,6 +10,7 @@
 #include <iostream>
 #include <memory>
 #include <random>
+#include <set>
 #include <source_location>
 #include <vector>
 
@@ -28,11 +29,14 @@ void require(bool ok, const char* what, std::source_location where = std::source
 const std::array slots{Slot{.kind = Kind::Sum}};
 constexpr std::size_t devices = 100;
 
+/// A device's own value that the root's answer carries, four bytes wide, of class 1.
+const Devices scores{.fields = {{.cls = 1, .index = 0, .low = 0, .high = 1'000'000}}, .counts = {}};
+
 struct Device final : Store {
     DeviceId id;
     Held has;
 
-    explicit Device(DeviceId own) : id(own), has(slots, own) {}
+    explicit Device(DeviceId own, const Devices& table = {}) : id(own), has(slots, own, table) {}
 
     std::uint32_t number() const override { return has.number(); }
     Confirmation answer(std::uint32_t) override { return has.confirmation(); }
@@ -45,7 +49,9 @@ struct Device final : Store {
 };
 
 struct Root final : Store {
-    Order order{slots};
+    Order order;
+
+    explicit Root(const Devices& table = {}) : order(slots, table) {}
 
     std::uint32_t number() const override { return order.number(); }
     Confirmation answer(std::uint32_t since) override { return order.confirm(since); }
@@ -59,17 +65,20 @@ struct Root final : Store {
 
 struct Area {
     std::mt19937_64 random{1};
+    std::size_t devices;
+    bool own; ///< Each write also sets the device's own value, which the root's answer carries.
     Root root;
     std::vector<std::unique_ptr<Device>> players;
     std::vector<std::unique_ptr<Gossip>> gossip; ///< The root's, then each player's.
-    std::vector<bool> on = std::vector<bool>(devices + 1, true);
+    std::vector<bool> on;
     std::uint64_t now = 0;
     std::size_t floods = 0, frames = 0, bytes = 0;
 
-    Area() {
+    explicit Area(std::size_t count = ::devices, bool owns = false)
+        : devices(count), own(owns), root(owns ? scores : Devices{}), on(count + 1, true) {
         for (std::size_t i = 0; i <= devices; ++i) {
             if (i)
-                players.push_back(std::make_unique<Device>(i));
+                players.push_back(std::make_unique<Device>(i, own ? scores : Devices{}));
 
             Store& store = i ? static_cast<Store&>(*players.back()) : root;
             gossip.push_back(std::make_unique<Gossip>(
@@ -89,10 +98,14 @@ struct Area {
 
                 if (i && play && random() % 1500 == 0) {
                     auto& has = players[i - 1]->has;
-                    has.hold({.device = i,
-                              .number = static_cast<std::uint16_t>(has.heard(i) + 1),
-                              .when = static_cast<std::uint32_t>(now),
-                              .parts = {{Operation::Add, 0, 1}}});
+                    const auto number = static_cast<std::uint16_t>(has.heard(i) + 1);
+                    Write write{.device = i, .number = number, .when = static_cast<std::uint32_t>(now),
+                                .parts = {{Operation::Add, 0, 1}}};
+
+                    if (own)
+                        write.parts.push_back({Operation::Own, 0, 100'000 + number});
+
+                    has.hold(write);
                 }
 
                 std::array<std::uint8_t, 1447> output{};
@@ -129,6 +142,21 @@ struct Area {
     }
 };
 
+/// 150 devices, each with a four-byte value of its own: the root's answer takes two frames, and every device ends on
+/// the root's value, also one that was off while the others played.
+void a_crowd() {
+    Area crowd(150, true);
+    crowd.on[150] = false;
+    crowd.pass("150 devices", 120, true);
+    require(AnswerFrame::split(crowd.root.order.confirm()).size() > 1, "the answer takes more than one frame");
+    crowd.on[150] = true;
+
+    for (int i = 0; i < 12 && !crowd.settled(); ++i)
+        crowd.pass("150 devices, and one late", 5, false);
+
+    require(crowd.settled(), "all 150 end on the root's value");
+}
+
 /// No device writes for the organizer over the air.
 void no_one_is_the_organizer() {
     Device device(1);
@@ -155,7 +183,7 @@ void repairs_wait() {
     Device device(1);
     Gossip gossip(device, 7, 1, [] { return 0; }, [](std::uint64_t at) { return static_cast<std::uint32_t>(at); });
     std::array<std::uint8_t, 100> output{}, digest{};
-    const auto asked = *AnswerFrame::write(digest, 7, AnswerFrame::digest_tag, {});
+    const auto asked = AnswerFrame::write(digest, 7, Digest{});
 
     const auto given = [&](std::uint64_t from) {
         bool out = false;
@@ -174,23 +202,111 @@ void repairs_wait() {
     require(!given(2000) && given(3000), "handed over 2 s after it was made");
 }
 
-/// An answer that does not fit its frame is not taken as sent: the root tries again.
-void an_answer_that_did_not_fit_is_sent_again() {
+/// The root's answer takes as many pages as its counters need, and a device takes it once it has them all, in any
+/// order; a device that has it hands it over to a neighbour in pages too.
+void answers_in_pages() {
+    constexpr std::size_t many = 400; // Past the 256 that a table once named.
     Root root;
-    Gossip gossip(root, 7, 0, [] { return 0; }, [](std::uint64_t at) { return static_cast<std::uint32_t>(at); });
-    require(root.order.count({.device = 1, .number = 1, .when = 1, .event = 0, .parts = {{Operation::Add, 0, 1}}}, 1),
-            "counted");
-    std::array<std::uint8_t, 4> small{};
-    require(!gossip.poll(1000, small), "no room for the answer");
+
+    for (std::size_t i = 1; i <= many; ++i)
+        require(root.take({.device = i, .number = 1, .when = 1, .parts = {{Operation::Add, 0, 1}}}, 1), "counted");
+
+    const auto time = [](std::uint64_t at) { return static_cast<std::uint32_t>(at); };
+    Gossip flood(root, 7, 0, [] { return 0; }, time);
+    std::vector<std::vector<std::uint8_t>> pages;
     std::array<std::uint8_t, 1447> output{};
-    const auto frame = gossip.poll(2000, output);
-    require(frame && !frame->nearby && output[0] == AnswerFrame::tag, "sent once it fits");
+
+    while (const auto frame = flood.poll(0, output)) {
+        if (output[0] == AnswerFrame::tag)
+            pages.emplace_back(output.begin(), output.begin() + static_cast<std::ptrdiff_t>(frame->bytes));
+    }
+
+    require(pages.size() == 3, "400 counters take three pages");
+
+    Device device(1);
+    Gossip gossip(device, 7, 1, [] { return 0; }, time);
+    gossip.receive(pages[2], 0);
+    gossip.receive(pages[1], 0);
+    require(device.has.number() == 0, "pages alone are not the answer");
+    gossip.receive(pages[0], 0);
+    require(device.has.number() == root.number() && device.has.shown(0) == static_cast<std::int32_t>(many) &&
+                device.has.counted(many) == 1,
+            "all of them are");
+
+    // A neighbour that has none asks with its digest, and gets the answer, in pages.
+    Device late(2);
+    Gossip behind(late, 7, 2, [] { return 0; }, time);
+    std::size_t sent = 0;
+
+    for (std::uint64_t now = 0; now < 30'000; now += 20) {
+        while (const auto frame = gossip.poll(now, output)) {
+            sent += output[0] == AnswerFrame::tag;
+            behind.receive(std::span(output).first(frame->bytes), now);
+        }
+
+        while (const auto frame = behind.poll(now, output))
+            gossip.receive(std::span(output).first(frame->bytes), now);
+    }
+
+    require(sent == 3, "three pages");
+
+    require(late.has.number() == root.number() && late.has.counted(many) == 1, "handed over whole");
+}
+
+/// A digest names as many devices as one frame holds, and the rest in turns; one that names only some is compared on
+/// those alone.
+void digests_in_turns() {
+    constexpr std::size_t many = 250;
+    Device device(1);
+
+    for (std::size_t i = 1; i <= many; ++i)
+        require(device.has.hold({.device = i, .number = 1, .when = 1, .parts = {{Operation::Add, 0, 1}}}), "held");
+
+    Gossip gossip(device, 7, 1, [] { return 0; }, [](std::uint64_t at) { return static_cast<std::uint32_t>(at); });
+    std::array<std::uint8_t, 1447> output{};
+    std::set<DeviceId> named;
+
+    for (std::uint64_t now = 0; now < 60'000; now += 20) {
+        while (const auto frame = gossip.poll(now, output)) {
+            const auto digest = output[0] == AnswerFrame::digest_tag
+                                    ? AnswerFrame::read_digest(std::span(output).first(frame->bytes), 7)
+                                    : std::nullopt;
+
+            if (!digest)
+                continue;
+
+            require(!digest->complete && digest->counters.size() == AnswerFrame::digest_devices, "a full digest");
+
+            for (const auto& counter : digest->counters)
+                named.insert(counter.device);
+        }
+    }
+
+    require(named.size() == many, "every device is named in turns");
+
+    // A neighbour that names some it has heard all of asks for none of the rest.
+    Device other(2);
+    Gossip compared(other, 7, 2, [] { return 0; }, [](std::uint64_t at) { return static_cast<std::uint32_t>(at); });
+
+    for (std::size_t i = 1; i <= many; ++i)
+        require(other.has.hold({.device = i, .number = 1, .when = 1, .parts = {{Operation::Add, 0, 1}}}), "held too");
+
+    Digest some{.number = 0, .counters = {{.device = 1, .counted = 1}}, .complete = false};
+    const auto bytes = AnswerFrame::write(output, 7, some);
+    compared.receive(std::span(output).first(bytes), 10'000);
+
+    for (std::uint64_t now = 10'000; now < 11'000; now += 20) {
+        while (const auto frame = compared.poll(now, output))
+            require(!frame->nearby || output[0] != WriteFrame::tag, "nothing is repaired");
+    }
 }
 
 } // namespace
 
 int main() {
-    an_answer_that_did_not_fit_is_sent_again();
+    answers_in_pages();
+    digests_in_turns();
+    a_crowd();
     repairs_wait();
     no_one_is_the_organizer();
     Area place;

@@ -79,8 +79,9 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     /// An event's merge applies by itself this long after the event, when most that happened before it is heard: the
     /// package's `auto_merge_ms`; set before `open`.
     std::uint32_t settle_ms = 120'000;
-    /// The entries the table of shared values reserves (`shared::Order`); set before `open`.
-    std::size_t capacity = shared::Order::default_capacity;
+    /// The entries the table of shared values reserves at once (`shared::Order`), from the devices and hours the
+    /// session expects; set before `open`. It grows past them.
+    std::size_t expected_entries = 0;
 
     /// Each timeline event once it is durable, to push into the session's timeline; never for one replayed.
     std::function<void(const TimelineEvent&)> on_timeline_event;
@@ -132,17 +133,14 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         m_settled = 0;
 
         if (m_game.shares())
-            m_order = std::make_unique<shared::Order>(m_game.shared(), m_game.devices(), capacity);
+            m_order = std::make_unique<shared::Order>(m_game.shared(), m_game.devices(), expected_entries);
 
         recover();
         publish();
     }
 
-    /// The bytes of request `type`'s data: a transaction report's, or those of a type the root's class has a rule for.
+    /// The bytes of request `type`'s data, of a type the root's class has a rule for.
     std::optional<std::size_t> request_bytes(std::uint8_t type) const {
-        if (type == Report::type)
-            return Report::bytes;
-
         return m_game.rules(type) ? m_game.data_bytes(Game::Entry::Request, type) : std::nullopt;
     }
 

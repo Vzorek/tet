@@ -21,8 +21,8 @@ Many devices change a [value of the game](state.md#values-of-the-game), and all 
 1. A device's event makes a *write*: which value, how it changes, when. The device counts it on top of what it knows and shows it.
 2. The write is flooded. Others count it too.
 3. The root puts it in its place, by when it happened, and works out the values (`shared/order.hpp`). It keeps the whole session, and the values at each minute, so that a write that comes hours late goes in its right place.
-4. The root's *answer* gives the values, and how many writes of each device are in them. An answer that does not fit its frame is not sent, and the root tries again a second later (`Gossip::own_answer`); one that never fits, at about 100 devices with values of devices, is not sent at all, and nothing warns yet.
-5. Each device takes the answer, and counts on top only the writes it does not contain.
+4. The root's *answer* gives the values, and how many writes of each device are in them.
+5. Each device takes the answer, and counts on top only the writes it does not contain. An answer comes in as many frames as its devices need (`shared::AnswerFrame`); a device takes it once it has them all (`shared::Pages`). The values of the game are on the first, so a game has at most 177 of them (`device_limits::game_values`).
 
 A device that misses answers shows the last one and the writes it has heard of. The next answer or a neighbor sets it right.
 
@@ -38,7 +38,7 @@ A device works out a count from the root's answer and the writes it holds on top
 
 The build lays these values out, and the runtime checks the table as the game's code registers it (`JsGame`, `field(…, 4)` and `field(…, 5)`): a class's fields together, each from 0 to at most 2^31 − 1, in at most 4 bytes of the answer, and every count reading fields of its own class. A package that breaks this does not load.
 
-The table of writes and tests is reserved when the session starts: 390,000 entries (`shared::Order`), 16 bytes each. One write a device every 30 seconds, with one test each, fills half of it in 8 hours at 100 devices. A full table counts what comes, last, and tests nothing any more: once full, also a smaller write that would still fit counts last, and no test is added, so the values counted while full are never computed again without them. The `warning` of `status` on the [console](console.md) says so.
+The table of writes and tests (`shared::Order`) keeps every entry of the session, 16 bytes each. When the session starts it takes what the session is expected to need: one write a device every 30 seconds, with one test each, for the devices of the setup and the game's `expectedHours` (`Order::entries_per_device_hour`). That is about 3 MB in 8 hours at 100 devices. Past that it grows by blocks of 64 KB, so it never needs a second copy of itself. A root without the memory for it stops with `Memory`: at the start, if the expected size does not fit, else when a block does not.
 
 ## Conflicts
 

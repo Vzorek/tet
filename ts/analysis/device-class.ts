@@ -673,6 +673,10 @@ export function readDeviceClasses(
   const nestedValues = new Map<string, Nested>();
   /** The package's shared values, in slot order. */
   const sharedValues: SharedValue[] = [];
+  /** The root's answer carries every value of the game in its first page (`device_limits::game_values`). */
+  const tooManyShared = (node: Where) => {
+    if (sharedValues.length > deviceLimits.gameValues) fail(node, `A package has at most ${deviceLimits.gameValues} values of the game: the root's answer carries them all in one frame.`);
+  };
   /** The values of devices that `all` reads, and its counts of them, whose slots follow the shared values'. */
   const deviceValues: DeviceValues = { fields: [], counts: [] };
 
@@ -1036,6 +1040,7 @@ export function readDeviceClasses(
       }
       if (kind && (fullKinds.includes(kind) || full && (reconciliation ?? "pausedCorrectionsOnly") === "pausedCorrectionsOnly")) {
         sharedValues.push(sharedValue(codec, name, kind));
+        tooManyShared(codec);
         continue;
       }
       const metadata = { name, scope: "environment" as const, section: "state" as const, ownerClass: game.classInfo!.code, fieldCode: fieldCode() };
@@ -1099,6 +1104,7 @@ export function readDeviceClasses(
         for (let entry = 0; entry < room; ++entry) {
           sharedValues.push({ ...value, name: `${name}.${fixed?.[entry] ?? entry}.${field}`, nested: { name: path, entry } });
         }
+        tooManyShared(inner);
         continue;
       }
       partialOnly.push({ node: nodeOf(inner), what: `${factory} "${name}" of the game` });

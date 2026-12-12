@@ -95,6 +95,18 @@ export default definePackage({ root: "full", classes: [player] });
     ["bases.0.taken", "bases.1.taken", "bases.2.taken", "bases.3.taken", "teams.red.points", "teams.blue.points"]);
 });
 
+test("a game has at most 177 values of the game: the root's answer carries them in one frame", async () => {
+  const game = (count: number) => `export const game = defineGame({ state: {
+  global: { grid: indexed({ f0: Sum(), f1: Sum(), f2: Sum(), f3: Sum(), f4: Sum(), f5: Sum(), f6: Sum(), f7: Sum(), f8: Sum(), f9: Sum(), f10: Sum(), f11: Sum() }, { count: ${count} }) },
+} });
+export const player = deviceClass({ name: "player" });
+player.on("score", game.state.global.grid.get(0).f0.add(1));
+export default definePackage({ root: "full", classes: [player] });
+`;
+  await builds(game(14));
+  await refused(game(15), /at most 177 values of the game/);
+});
+
 test("the build refuses a name past the fewest the setup gives, and an index past the count", async () => {
   await refused(race(fromSetup, `player.on("sixth", teams.get(teamNames[5]).points.add(1));`),
     /teamNames\[5\] may be no name: a setup may have only 2 names/);

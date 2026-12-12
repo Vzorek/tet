@@ -23,6 +23,7 @@ test("the build's device limits are the firmware's", async () => {
     payloadBytes: constants.get("payload_bytes"),
     captures: constants.get("captures"),
     entries: constants.get("entries"),
+    gameValues: constants.get("game_values"),
     stateBytes: constants.get("state_bytes"),
     neighborhoodBytes: constants.get("neighborhood_bytes"),
     neighborBytes: constants.get("neighbor_bytes"),

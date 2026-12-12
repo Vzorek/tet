@@ -208,7 +208,6 @@ class PublicationTraffic final : public TrafficClass {
         bool operator==(const Value&) const = default;
     };
 
-    static constexpr std::size_t slots = 128; ///< Entries kept: one per owner and kind.
     static constexpr std::uint32_t refresh_ms = 15'000;
     /// The least time between two frames of own values that changed: changes meanwhile wait and go together.
     static constexpr std::uint32_t batch_ms = 1'000;
@@ -374,7 +373,6 @@ class PublicationTraffic final : public TrafficClass {
     std::size_t _sent = 0;      ///< Entries of this resident's own global values sent.
     std::size_t _forwarded = 0; ///< Entries kept from others or of environment components, passed on or refreshed.
     std::size_t _received = 0;  ///< Entries accepted.
-    std::size_t _refused = 0;   ///< Entries dropped because all `slots` were taken.
 
   private:
     /// This resident's own global values as last read, and when they were last sent.
@@ -516,11 +514,6 @@ class PublicationTraffic final : public TrafficClass {
 
         if (stored && entry.revision < stored->revision) {
             stored->pending = true;
-            return;
-        }
-
-        if (!stored && m_stored.size() == slots) {
-            ++_refused;
             return;
         }
 

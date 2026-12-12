@@ -8,6 +8,7 @@
 #include <limits>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <tuple>
 #include <vector>
 
@@ -393,18 +394,21 @@ struct Confirmation {
     }
 };
 
+/// A device's place in a table of writes (`DeviceTable`).
+using DeviceIndex = std::uint16_t;
+
 /// One part of a write, as tables keep it: a write's parts are neighbours. The root's also holds the tests of the event
 /// that made it and the changes of that event's merge (`Order::check`), under the same number.
 struct Entry {
     std::uint32_t when = 0;
     std::int32_t amount = 0;
     std::uint16_t number = 0; ///< Of an event that wrote nothing (`alone`), that of its device's next write.
-    std::uint8_t device = 0;  ///< Its index.
+    DeviceIndex device = 0;   ///< Its index.
     std::uint8_t event = 0;
     std::uint8_t slot = 0;
-    Operation operation = Operation::Add;
+    Operation operation : 4 = Operation::Add; ///< Set by assignment: braces would narrow it.
     // The rest is a test's, but for `merge`.
-    Application application : 2;
+    Application application : 2 = Application::Auto;
     bool merges : 1 = false;    ///< Its event has a merge.
     bool failed : 1 = false;    ///< The first test of its event that does not hold there.
     bool dismissed : 1 = false; ///< The organizer lets its event stand,
@@ -420,35 +424,40 @@ struct Entry {
         return tests(operation) ? 0 : 1;
     }
 
-    static Entry of(std::uint8_t device, const Write& write, const Part& part) {
-        return {write.when, part.amount, write.number, device, write.event, part.slot, part.operation, {}};
+    static Entry of(DeviceIndex device, const Write& write, const Part& part) {
+        Entry out{.when = write.when, .amount = part.amount, .number = write.number, .device = device,
+                  .event = write.event, .slot = part.slot};
+        out.operation = part.operation;
+        return out;
     }
 };
 
 static_assert(sizeof(Entry) == 16);
 
-/// The devices that tables of writes name by a one-byte index.
+/// The devices that tables of writes name by a two-byte index.
 class DeviceTable {
   public:
-    static constexpr std::size_t max_devices = 256;
+    static constexpr std::size_t max_devices = 0x10000;
 
-    /// The index of `id`, which is added if it is new; nothing if there are too many devices.
-    std::optional<std::uint8_t> index(DeviceId id) {
-        const auto at = find(id);
+    /// The index of `id`, which is added if it is new.
+    /// @throws std::length_error Past `max_devices`, which no game reaches.
+    DeviceIndex index(DeviceId id) {
+        if (const auto at = find(id))
+            return *at;
 
-        if (at || m_ids.size() == max_devices)
-            return at;
+        if (m_ids.size() == max_devices)
+            throw std::length_error("more than 65536 devices wrote shared values");
 
         m_ids.push_back(id);
-        return static_cast<std::uint8_t>(m_ids.size() - 1);
+        return static_cast<DeviceIndex>(m_ids.size() - 1);
     }
 
-    std::optional<std::uint8_t> find(DeviceId id) const {
+    std::optional<DeviceIndex> find(DeviceId id) const {
         const auto at = std::ranges::find(m_ids, id, [](PackedId held) { return DeviceId{held}; });
-        return at != m_ids.end() ? std::optional(static_cast<std::uint8_t>(at - m_ids.begin())) : std::nullopt;
+        return at != m_ids.end() ? std::optional(static_cast<DeviceIndex>(at - m_ids.begin())) : std::nullopt;
     }
 
-    DeviceId id(std::uint8_t index) const {
+    DeviceId id(DeviceIndex index) const {
         return m_ids[index];
     }
 
@@ -464,7 +473,7 @@ class DeviceTable {
     struct Moment {
         std::uint32_t when = 0;
         std::uint16_t number = 0;
-        std::uint8_t device = 0;
+        DeviceIndex device = 0;
         std::uint8_t wrote = 0;
         std::uint8_t event = 0;
         std::uint8_t phase = 0;

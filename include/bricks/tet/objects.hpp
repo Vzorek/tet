@@ -136,7 +136,7 @@ constexpr std::uint64_t notes_id(std::uint16_t number) {
  * follow, in that order.
  */
 struct Notes {
-    static constexpr std::size_t max_devices = 2000;
+    static constexpr std::size_t max_devices = 0xffff; ///< As many as its u16 count holds.
     static constexpr std::size_t max_text = 32; ///< Bytes of a map's name or a nickname.
 
     /// Where a device stands: on the map of that name, in ten-thousandths of its width and height.

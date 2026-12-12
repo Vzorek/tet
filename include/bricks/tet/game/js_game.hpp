@@ -1943,7 +1943,7 @@ class JsGame final {
             }
 
             if (!kind.isUndefined() && word(kind.to<double>()) == 3) {
-                if (at(0) > static_cast<std::uint32_t>(shared::Kind::Bounded) || m_shared.size() == 255)
+                if (at(0) > static_cast<std::uint32_t>(shared::Kind::Bounded) || m_shared.size() == device_limits::game_values)
                     throw std::runtime_error("shared value capacity or kind");
 
                 m_shared.push_back({.kind = static_cast<shared::Kind>(at(0)),

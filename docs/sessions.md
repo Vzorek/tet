@@ -31,7 +31,7 @@ A setup stored on the root anew under the session's number changes the hash in t
 
 A new session throws away what was left of the old one.
 
-The root also keeps the devices it admitted (`Register::admitted`) in its journal, each with its owner number. Another device keeps its own admissions there, and the class the root linked it to in this session. These do not travel.
+The root also keeps the devices it admitted (`Register::admitted`) in its journal, each with its owner number, one record each: there is no limit to them but the journal. Another device keeps its own admissions there, and the class the root linked it to in this session. These do not travel.
 
 ## The timeline
 

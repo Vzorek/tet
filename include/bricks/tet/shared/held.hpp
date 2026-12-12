@@ -166,7 +166,7 @@ class Held {
             if (!m_progress[i].counted)
                 continue;
 
-            out.counters.push_back({m_devices.id(static_cast<std::uint8_t>(i)), m_progress[i].counted});
+            out.counters.push_back({m_devices.id(static_cast<DeviceIndex>(i)), m_progress[i].counted});
 
             if (i < m_places.size())
                 m_table.pack(m_places[i], m_root_own, out.counters.back());
@@ -181,7 +181,7 @@ class Held {
             return 0;
 
         auto values = m_root_own;
-        const auto set = [&](std::uint8_t device, std::uint8_t field, std::int32_t value) {
+        const auto set = [&](DeviceIndex device, std::uint8_t field, std::int32_t value) {
             if (device < m_places.size() && field < m_table.fields.size() && m_places[device].cls == m_table.fields[field].cls)
                 values[m_table.at(m_places[device], field)] = value;
         };
@@ -210,7 +210,7 @@ class Held {
 
         for (std::size_t i = 0; i < m_progress.size(); ++i) {
             if (m_progress[i].heard > m_progress[i].counted)
-                out.push_back({m_devices.id(static_cast<std::uint8_t>(i)), m_progress[i].heard});
+                out.push_back({m_devices.id(static_cast<DeviceIndex>(i)), m_progress[i].heard});
         }
 
         return out;
@@ -244,7 +244,7 @@ class Held {
         Effect effect;
         std::uint32_t when = 0;
         std::uint16_t number = 0;
-        std::uint8_t device = 0;
+        DeviceIndex device = 0;
         std::uint8_t slot = 0;
         bool own = false;
     };
@@ -275,7 +275,7 @@ class Held {
     }
 
     /// Gives device `index` a place among the values of devices, for its class `cls`; false if it has another.
-    bool place(std::uint8_t index, std::uint8_t cls) {
+    bool place(DeviceIndex index, std::uint8_t cls) {
         m_places.resize(std::max<std::size_t>(m_places.size(), index + 1));
 
         if (m_places[index].cls == Place::none && cls != Place::none && m_table.of(cls).second)
@@ -285,7 +285,7 @@ class Held {
     }
 
     /// Whether every value of its own that `write` sets is of a field of its device's class.
-    bool placed(std::uint8_t index, const Write& write) {
+    bool placed(DeviceIndex index, const Write& write) {
         return std::ranges::all_of(write.parts, [&](const Part& part) {
             return part.operation != Operation::Own ||
                    (part.slot < m_table.fields.size() && place(index, m_table.fields[part.slot].cls));
@@ -293,17 +293,17 @@ class Held {
     }
 
     /// The index of device `id`, which is added if it is new.
-    std::optional<std::uint8_t> add(DeviceId id) {
+    std::optional<DeviceIndex> add(DeviceId id) {
         const auto index = m_devices.index(id);
 
-        if (index && *index == m_progress.size())
+        if (index == m_progress.size())
             m_progress.emplace_back();
 
         return index;
     }
 
     /// Adds a write to its device's combined effects; false if it needs new ones and there is no room.
-    bool combine(std::uint8_t index, const Write& write) {
+    bool combine(DeviceIndex index, const Write& write) {
         const auto changes = [this](const Part& part) {
             return part.slot < (part.operation == Operation::Own ? m_table.fields.size() : m_slots.size());
         };

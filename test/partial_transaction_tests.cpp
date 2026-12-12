@@ -285,8 +285,9 @@ struct World {
     std::set<std::pair<std::uint32_t, std::uint32_t>> cut;
     std::function<bool(const Device&, std::uint8_t tag, Kind)> drop;
     std::mt19937 rng{1};
-    std::map<std::pair<std::uint32_t, std::uint32_t>, partial::Report> ledger; ///< By (reporter, request sequence).
+    std::map<std::pair<std::uint32_t, std::uint32_t>, partial::Report> ledger; ///< By (reporter, record).
     std::size_t offers = 0, answers = 0, exchange_bytes = 0, adverts = 0;
+    bool acks = true; ///< Whether the root is in reach and acknowledges requests.
     std::map<std::uint32_t, int> reboots; ///< Times each device went down.
     long doubled_a = 0, doubled_b = 0;    ///< Units of the loss legs that reboots may have doubled (`forget`).
     long held_settled = 0;                ///< Reboots of a giving responder whose initiator had settled (`forget`).
@@ -335,22 +336,32 @@ struct World {
         return report.role == Role::Initiator ? reporter : static_cast<std::uint32_t>(report.counterpart);
     }
 
-    /// The root: takes every request and acknowledges it, keeping the reports by (owner, request sequence).
+    /// The root: acknowledges every request. Endings stay on their devices: the ledger reads them from the journals, by
+    /// (owner, record).
     void collect(Device& device) {
-        for (const auto& request : device.outbox->requests()) {
+        require(std::ranges::none_of(device.outbox->requests(),
+                                     [](const auto& request) { return request.type == partial::Report::type; }),
+                "an ending is never sent");
+
+        device.journal->records([&](const auto& entry, std::span<const std::uint8_t> bytes, std::size_t) {
+            if (bytes[0] != partial::LocalRecords::request_kind)
+                return true;
+
+            auto request = partial::LocalRecords::request<partial::Outbox::Request>(bytes);
+
             if (request.type != partial::Report::type)
-                continue;
+                return true;
 
-            require(request.data.size() == 28, "a report takes 28 bytes at its widths");
+            require(request.sequence == 0, "an ending is numbered 0");
+            request.data.resize(partial::Report::bytes);
             const auto report = partial::Report::decode(request.data);
-            require(report.has_value(), "a report request decodes");
-            const auto key = std::pair(device.owner, request.sequence);
-            const auto known = ledger.find(key);
-            require(known == ledger.end() || known->second == *report, "a report sent again is the same report");
-            ledger[key] = *report;
-        }
+            require(report.has_value(), "an ending decodes");
+            ledger[std::pair(device.owner, entry.handle.entry_id)] = *report;
+            return true;
+        });
 
-        device.outbox->acknowledge(device.outbox->made());
+        if (acks)
+            device.outbox->acknowledge(device.outbox->made());
     }
 
     void exchange(Device& from, std::span<const std::uint8_t> bytes) {
@@ -1088,7 +1099,7 @@ void responder_reboot(const Loader& load, const Loader& barter) {
  * Transactions are atomic at the root: it sees none started or unfinished. The charger's accepts
  * are lost and the pack reboots, abandoning its part; while the charger's escrow is open neither side has journaled
  * anything of it, under either kind of root. The pack's abandoned answer ends the charger's part, whose one record
- * arrives once.
+ * is journaled once, and under a full root uploaded once.
  */
 void atomic(const Loader& load) {
     for (const auto full : {false, true}) {
@@ -1117,8 +1128,8 @@ void atomic(const Loader& load) {
 
         world.drop = nullptr;
         require(world.until([&] { return charger.escrows(sale, Role::Responder) == 0; }), "the charger's part ends");
-        require(ended(Role::Initiator) == 0 && ended(Role::Responder) == (full ? 0 : 1),
-                "under a partial root the charger's report arrives once; the pack's abandoned part never");
+        require(ended(Role::Initiator) == 0 && ended(Role::Responder) == 1,
+                "the charger journals its ending once; the pack's abandoned part never");
 
         if (full)
             require(std::ranges::count(charger.uploaded(), 'R') == 1 && none(pack.uploaded()),
@@ -1153,7 +1164,7 @@ void endings_past_outbox(const Loader& load) {
 /// the ending did not happen: the reboot's held mark ends the charger's part given up, after the pack settled
 /// (`responder_reboot`).
 void torn_records(const Loader& load) {
-    for (int writes = 0; writes < 4; ++writes) {
+    for (int writes = 0; writes < 8; ++writes) {
         World world(load);
         auto& pack = world.add(Pack, 10, 0);
         auto& charger = world.add(Charger, 20, 1);
@@ -1310,8 +1321,8 @@ void visit_keeps_the_responder_table(const Loader& load) {
 }
 
 /// The responder table: a duplicate offer gets the stored answer, an older one stale; a full table does not answer
-/// until an entry's give-up time has passed; a late offer is refused. The escrow ring: a fifth escrow gives up the
-/// oldest, journaled and reported as a give-up. A restart replays the state exactly, rebuilds the responder table and
+/// until an entry's give-up time has passed; a late offer is refused. The escrow ring: a fifth accept finds no slot and
+/// goes unanswered, and every open part stays. A restart replays the state exactly, rebuilds the responder table and
 /// brings back the held part, which it gives up.
 void tables(const Loader& load) {
     World world(load);
@@ -1337,30 +1348,25 @@ void tables(const Loader& load) {
         require(offers.send(owner, 1) == Play::Result::Applied, "more initiators");
 
     require(charger.escrows(sale, Role::Responder) == 4, "the escrow ring is full");
-    require(offers.send(14, 1) == Play::Result::Applied, "a fifth accept");
+    require(offers.send(14, 1) == Play::Result::Ignored && offers.owed().empty(), "a fifth accept gets no answer");
     require(charger.escrows(sale, Role::Responder) == 4 &&
-                charger.play->transactions().find(Role::Responder, 10, 4) == nullptr,
-            "gives up the oldest escrow for its slot");
-    world.run(100);
-    require(world.reported(sale, Role::Responder, Ending::GivenUp) == 1 && charger[Till] == 10,
-            "reported as a give-up, which takes the points");
-    require(charger.kinds().find('R') != std::string::npos, "journaled as its ending");
-    require(charger.play->transactions().resolved().size() == 5, "the responder table is full");
-
-    require(offers.send(15, 1) == Play::Result::Ignored, "a sixth initiator finds no entry whose time has passed");
-    require(offers.owed().empty(), "it gets no answer");
+                charger.play->transactions().find(Role::Responder, 10, 4) != nullptr && charger[Till] == 0 &&
+                charger.kinds().find('R') == std::string::npos,
+            "and gives up no open part");
+    require(charger.play->transactions().resolved().size() == 4, "it takes no entry of the responder table");
 
     world.run(give_up_ms + 100);
     require(charger.escrows(sale, Role::Responder) == 0, "every escrow was given up");
-    require(world.reported(sale, Role::Responder, Ending::GivenUp) == 5, "and reported");
+    require(world.reported(sale, Role::Responder, Ending::GivenUp) == 4 && charger[Till] == 40,
+            "each ending journaled, taking the points");
     require(offers.send(15, 1) == Play::Result::Applied, "once entries have expired, the sixth initiator is taken");
     require(offers.send(10, 5, world.game) == Play::Result::Applied, "a late offer is journaled");
     owed = offers.owed();
-    require(!owed.empty() && owed.back().kind == Kind::Refuse && charger[Till] == 50, "and refused");
+    require(!owed.empty() && owed.back().kind == Kind::Refuse && charger[Till] == 40, "and refused");
 
     const auto counted = world.count();
-    require(counted.a == counted.a0 + 50, "the initiators are not playing: the till holds 50 points of five endings");
-    require(counted.b == counted.b0 - 500, "five escrows given up: loss drops their charge");
+    require(counted.a == counted.a0 + 40, "the initiators are not playing: the till holds 40 points of four endings");
+    require(counted.b == counted.b0 - 400, "four escrows given up: loss drops their charge");
 
     // The state replays exactly. The tables are RAM, but 15's held mark brings its open part back
     // and the responder's endings rebuild the table, so a duplicate gets the stored accept.
@@ -1374,8 +1380,8 @@ void tables(const Loader& load) {
     require(offers.send(15, 1) == Play::Result::Ignored && offers.owed().back().kind == Kind::Accept,
             "a duplicate after the restart gets the stored accept");
     world.run(100);
-    require(charger.escrows(sale, Role::Responder) == 0 && charger[Till] == 60 &&
-                world.reported(sale, Role::Responder, Ending::GivenUp) == 6,
+    require(charger.escrows(sale, Role::Responder) == 0 && charger[Till] == 50 &&
+                world.reported(sale, Role::Responder, Ending::GivenUp) == 5,
             "the first expire gives the held part up once, taking the points");
     state = charger.play->state();
     world.restart(charger);
@@ -2093,15 +2099,32 @@ void held_back(const Loader& load) {
         require(round() == Play::Result::Applied && b.trader[Coins] == 0, "then the round begins");
         require(b.world.press(b.trader, "pay") == Play::Result::Applied, "and transactions start again");
     }
-    { // Every open transaction keeps room in the outbox for the report it ends in.
+    { // Out of the root's reach, with the outbox full, transactions still start and end: an ending takes no room.
         Barter b(load);
+        b.world.acks = false;
+        const std::array<std::uint8_t, 1> data{1};
 
-        for (int i = 0; i < 62; ++i)
-            b.trader.outbox->push(0, {});
+        while (!b.trader.outbox->full())
+            b.trader.outbox->push(1, data);
 
-        b.press(b.trader, "vend");
-        b.press(b.trader, "ward");
-        require(b.world.press(b.trader, "swap") == Play::Result::Full, "two fit, a third does not");
+        // 80 trades: a swap and a sale each round, then the coins and gold earned again and the stall's goods and gems
+        // made again.
+        for (int round = 0; round < 40; ++round) {
+            for (const auto* event : {"swap", "sell"}) {
+                require(b.world.press(b.trader, event) == Play::Result::Applied, "a transaction starts");
+                require(b.world.until([&] {
+                    return b.trader.escrows(swap, Role::Initiator) == 0 && b.trader.escrows(sell, Role::Initiator) == 0;
+                }),
+                        "and ends");
+            }
+
+            b.press(b.trader, "earn", 2);
+            b.press(b.stall, "make");
+        }
+
+        require(b.trader.outbox->full() && b.trader[Goods] == 40 && b.trader[Gems] == 40 &&
+                    std::ranges::count(b.trader.kinds(), 'R') >= 80,
+                "80 trades ended, none sent");
     }
 
     for (const auto reboots : {false, true}) {

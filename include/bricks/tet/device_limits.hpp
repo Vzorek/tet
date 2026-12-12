@@ -25,6 +25,9 @@ inline constexpr std::size_t payload_bytes = 96;
 inline constexpr std::size_t captures = 64;
 /// Entries of one `keyed` or `indexed` value of the game.
 inline constexpr std::size_t entries = 16;
+/// Values of the game of one package: the first page of the root's answer holds all of them, eight bytes each
+/// (`shared::AnswerFrame`).
+inline constexpr std::size_t game_values = 177;
 /// A class's state in bytes, its values at their widths (docs/errors.md): its scalar fields, hidden
 /// ones included, then its own LVar components or a game with a full root's timeline number.
 inline constexpr std::size_t state_bytes = 256;
@@ -60,8 +63,8 @@ inline constexpr std::size_t transaction_changes = 8;
 /// Data values one transaction carries from its initiator to its responder, and their bytes at most, four each.
 inline constexpr std::size_t transaction_data = 4;
 inline constexpr std::size_t transaction_data_bytes = 4 * transaction_data;
-/// Open transactions one device holds in escrow, as initiator or responder; when a new one needs a slot and none is
-/// free, the oldest is abandoned.
+/// Open transactions one device holds in escrow, as initiator or responder. When none is free, an initiator's new one
+/// gives up its oldest, and a responder leaves the offer unanswered.
 inline constexpr std::size_t escrows = 4;
 /// The default RAM budget of one device's transaction tables (`partial::Transactions::bytes`), which a package may set
 /// per device type: its escrows, the transactions it closed last, the answers it owes and its

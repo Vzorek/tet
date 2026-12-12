@@ -32,7 +32,7 @@ A game:
 - 32 classes, the game among them
 - 1359 bytes of timeline events in a session. One takes 7 and its values; a pause and resume take 12; a change of a runtime param counts as an event.
 - 64 setup values, counted over all classes
-- 255 [values of the game](state.md#values-of-the-game) and [counts of devices](state.md#other-devices) together
+- 255 [values of the game](state.md#values-of-the-game) and [counts of devices](state.md#other-devices) together, at most 177 of them values of the game. This is a known limitation: all values of the game travel in the first frame of the root's answer.
 - 64 KB, once built
 
 A class:
@@ -54,7 +54,6 @@ An event:
 A session:
 
 - 65535 requests, or changes of values of the game and of its own values that `all` reads, from each device
-- 390,000 changes and tests that the root keeps: then it tests no more
 
 A number is whole, from 0 to 4294967295; a value of the game's, and one that `all` reads, up to 2147483647. A timer or period is at least a second.
 

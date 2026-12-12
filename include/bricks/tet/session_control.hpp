@@ -298,10 +298,10 @@ struct Admission {
 /**
  * @brief What the network plays: one session of a setup. Written only by the root: the highest `seq` wins.
  *
- * Journal format, little endian: 'R', u64 seq, u32 session, the root's 6-byte id, u64 game, u16 setup, u64 setup hash,
- * u8 root type, a varint count of admissions, each a 6-byte id, a u8 class index, a u8 setup row and the owner number as
- * a varint, then a varint count of timeline entries, each: u8 type, the time as a varint (the first absolute, the others the difference from the one before), and
- * for a game event a u8 argument count and the arguments. On the air the admissions are left out (`RegisterPacket`).
+ * Format, little endian: 'R', u64 seq, u32 session, the root's 6-byte id, u64 game, u16 setup, u64 setup hash, u8 root
+ * type, then a varint count of timeline entries, each: u8 type, the time as a varint (the first absolute, the others the
+ * difference from the one before), and for a game event a u8 argument count and the arguments. The admissions are not in
+ * it: the journal keeps each in a record of its own (`encode(const Admission&)`), and they do not travel.
  */
 struct Register {
     std::uint64_t seq = 0;     ///< Zero before the first command.
@@ -337,10 +337,9 @@ struct Register {
 };
 
 /**
- * @brief A register as sent to other devices, with the sender's clock, without the admissions.
+ * @brief A register as sent to other devices, with the sender's clock.
  *
- * Wire format: the register's journal format without the admissions and their count, then u32 time, 0 if unknown, and
- * u32 latest, little endian.
+ * Wire format: the register's format, then u32 time, 0 if unknown, and u32 latest, little endian.
  */
 struct RegisterPacket {
     /// Bytes of a packet whose timeline is full: one datagram.
@@ -376,24 +375,6 @@ inline void put_entries(std::vector<std::uint8_t>& out, std::span<const Timeline
     }
 }
 
-inline void put_admissions(std::vector<std::uint8_t>& out, std::span<const Admission> admitted) {
-    for (const auto& admission : admitted) {
-        put(out, admission.id, device_id_bytes);
-        out.push_back(admission.class_index);
-        out.push_back(admission.row);
-        put_varint(out, admission.owner);
-    }
-}
-
-inline void get_admissions(Reader& in, std::uint64_t count, std::vector<Admission>& admitted) {
-    for (std::uint64_t i = 0; i < count; ++i) {
-        Admission admission{.id = in.get(device_id_bytes), .class_index = static_cast<std::uint8_t>(in.get(1))};
-        admission.row = static_cast<std::uint8_t>(in.get(1));
-        admission.owner = static_cast<std::uint32_t>(get_varint(in, 32));
-        admitted.push_back(admission);
-    }
-}
-
 /// Appends `count` entries to `events`, the first's time after the last one there, or absolute if there is none.
 inline void get_entries(Reader& in, std::uint64_t count, std::vector<TimelineEntry>& events) {
     for (std::uint64_t i = 0; i < count; ++i) {
@@ -412,8 +393,7 @@ inline void get_entries(Reader& in, std::uint64_t count, std::vector<TimelineEnt
     }
 }
 
-/// The register, with its admissions or without them.
-inline std::vector<std::uint8_t> put_register(const Register& state, bool admitted) {
+inline std::vector<std::uint8_t> put_register(const Register& state) {
     std::vector<std::uint8_t> out{register_magic};
     put(out, state.seq, 8);
     put(out, state.session, 4);
@@ -422,22 +402,13 @@ inline std::vector<std::uint8_t> put_register(const Register& state, bool admitt
     put(out, state.setup, 2);
     put(out, state.setup_hash, 8);
     out.push_back(static_cast<std::uint8_t>(state.root_type));
-
-    if (admitted) {
-        put_varint(out, state.admitted.size());
-        put_admissions(out, state.admitted);
-    }
-
     put_varint(out, state.timeline._entries.size());
     put_entries(out, state.timeline._entries, std::nullopt);
     return out;
 }
 
-/**
- * The register, with its admissions or without them.
- * @throws std::runtime_error If the bytes are malformed.
- */
-inline Register get_register(Reader& in, bool admitted) {
+/// @throws std::runtime_error If the bytes are malformed.
+inline Register get_register(Reader& in) {
     if (in.get(1) != register_magic)
         throw std::runtime_error("unknown register format");
 
@@ -449,10 +420,6 @@ inline Register get_register(Reader& in, bool admitted) {
     out.setup = static_cast<std::uint16_t>(in.get(2));
     out.setup_hash = in.get(8);
     const auto root_type = in.get(1);
-
-    if (admitted)
-        get_admissions(in, get_varint(in, 32), out.admitted);
-
     get_entries(in, get_varint(in, 14), out.timeline._entries);
 
     if (out.seq == 0 || out.session == 0 || out.root == 0 || root_type > 1 ||
@@ -465,20 +432,44 @@ inline Register get_register(Reader& in, bool admitted) {
 
 } // namespace detail
 
-/// The register as the device journal stores it, with its admissions.
+/// The register as the device journal stores it, without its admissions.
 inline std::vector<std::uint8_t> encode(const Register& state) {
-    return detail::put_register(state, true);
+    return detail::put_register(state);
 }
 
 /**
  * @throws std::runtime_error If the bytes are malformed.
  */
 inline Register decode_register(detail::Reader& in) {
-    return detail::get_register(in, true);
+    return detail::get_register(in);
+}
+
+/// An admission as its journal record holds it: the 6-byte id, a u8 class index, a u8 setup row and the owner number as
+/// a varint.
+inline std::vector<std::uint8_t> encode(const Admission& admission) {
+    std::vector<std::uint8_t> out;
+    detail::put(out, admission.id, device_id_bytes);
+    out.push_back(admission.class_index);
+    out.push_back(admission.row);
+    detail::put_varint(out, admission.owner);
+    return out;
+}
+
+/// @throws std::runtime_error If the bytes are malformed.
+inline Admission decode_admission(std::span<const std::uint8_t> bytes) {
+    detail::Reader in{.bytes = bytes};
+    Admission out{.id = in.get(device_id_bytes), .class_index = static_cast<std::uint8_t>(in.get(1))};
+    out.row = static_cast<std::uint8_t>(in.get(1));
+    out.owner = static_cast<std::uint32_t>(detail::get_varint(in, 32));
+
+    if (in.remaining() != 0)
+        throw std::runtime_error("invalid admission");
+
+    return out;
 }
 
 inline std::vector<std::uint8_t> encode(const RegisterPacket& packet) {
-    auto out = detail::put_register(packet.state, false);
+    auto out = detail::put_register(packet.state);
 
     for (const auto time : {packet.time, packet.latest})
         detail::put(out, std::min<std::uint64_t>(time, UINT32_MAX), 4);
@@ -492,7 +483,7 @@ inline std::vector<std::uint8_t> encode(const RegisterPacket& packet) {
 inline RegisterPacket decode_register_packet(std::span<const std::uint8_t> bytes) {
     detail::Reader in{.bytes = bytes};
     RegisterPacket out;
-    out.state = detail::get_register(in, false);
+    out.state = detail::get_register(in);
     out.time = in.get(4);
     out.latest = in.get(4);
 
