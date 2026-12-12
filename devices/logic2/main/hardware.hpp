@@ -30,8 +30,8 @@ template <std::size_t... Index> struct PressList<std::index_sequence<Index...>> 
     using type = bricks::utility::type_list::type<Press<Index>...>;
 };
 
-/// Logic v2.0 (RoboticsBrno's RB3205-Logic hardware/v2.0, and Logic_library's include/platform/2_0.hpp); v2.1 is
-/// taken to be the same.
+/// Logic v2.0 (RoboticsBrno's RB3205-Logic hardware/v2.0 as of 57f25ba, and Logic_library's include/platform/2_0.hpp).
+/// The v2.1 drawings keep the strips, their power and the buzzer, but move the buttons (docs/devices.md).
 struct Pins {
     /// In the order of `buttons`. To ground when pressed, with no resistor of their own.
     static constexpr std::array<gpio_num_t, 10> buttons{GPIO_NUM_47, GPIO_NUM_7,  GPIO_NUM_1,  GPIO_NUM_6, GPIO_NUM_5,
@@ -39,7 +39,7 @@ struct Pins {
     static constexpr gpio_num_t display = GPIO_NUM_45; ///< 100 WS2812B, the 10×10: LED y * 10 + x (Display.cpp).
     static constexpr gpio_num_t status = GPIO_NUM_46;  ///< 5 WS2812C, above the 10×10.
     static constexpr gpio_num_t led_power = GPIO_NUM_0; ///< High: both strips have power.
-    /// The piezo (BZ1, a Murata PKLCS1212E), through an N-MOSFET from 5 V, which `led_power` does not switch.
+    /// The piezo BZ1, through an N-MOSFET from 5 V, which `led_power` does not switch. The same pin on v2.0 and v2.1.
     static constexpr gpio_num_t buzzer = GPIO_NUM_21;
 };
 

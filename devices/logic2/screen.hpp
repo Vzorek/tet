@@ -53,18 +53,19 @@ struct Sound {
     static constexpr std::size_t max_id = 64;
 };
 
-/// The rg_box's cues (docs/screens.md), each as a few tones near the piezo's loudest, some 2 to 4 kHz.
+/// The rg_box's cues (docs/screens.md). Each is a few tones from 3 to 4.8 kHz, around the 4 kHz resonance of v2.1's
+/// piezo, a Murata PKLCS1212E4001 (docs/devices.md); told apart by pitch, rise or fall, and rhythm.
 inline constexpr std::array<std::string_view, 5> cues{"accept", "beep", "drop", "error", "points"};
 
 namespace detail {
 
-inline constexpr std::array<Tone, 2> accept{{{2000, 60}, {3000, 90}}};
-inline constexpr std::array<Tone, 1> beep{{{2700, 80}}};
-inline constexpr std::array<Tone, 2> drop{{{3000, 80}, {2000, 140}}};
-inline constexpr std::array<Tone, 3> error{{{1000, 150}, {0, 60}, {1000, 150}}};
-inline constexpr std::array<Tone, 4> points{{{2000, 60}, {2500, 60}, {3000, 60}, {4000, 160}}};
+inline constexpr std::array<Tone, 2> accept{{{3500, 60}, {4500, 90}}};
+inline constexpr std::array<Tone, 1> beep{{{4000, 80}}};
+inline constexpr std::array<Tone, 2> drop{{{4500, 80}, {3200, 140}}};
+inline constexpr std::array<Tone, 3> error{{{3000, 150}, {0, 60}, {3000, 150}}};
+inline constexpr std::array<Tone, 4> points{{{3200, 60}, {3600, 60}, {4000, 60}, {4800, 160}}};
 inline constexpr std::array<Tone, 5> locate{{{4000, 40}, {0, 60}, {4000, 40}, {0, 60}, {4000, 40}}};
-inline constexpr std::array<Tone, 1> hard_error{{{500, 600}}};
+inline constexpr std::array<Tone, 1> hard_error{{{2800, 600}}};
 
 } // namespace detail
 
@@ -89,9 +90,9 @@ inline std::span<const Tone> sound_tones(const Sound& sound) {
     return sound._cue.empty() ? std::span<const Tone>(sound._tones) : cue_tones(sound._cue);
 }
 
-/// When the organizer looks for the board: three short high chirps, unlike any cue.
+/// When the organizer looks for the board: three short chirps at the resonance, the loudest it can, unlike any cue.
 inline constexpr std::span<const Tone> locate_tones = detail::locate;
-/// When the game stops on a hard error: one long low tone, unlike any cue.
+/// When the game stops on a hard error: one long tone, lower than any cue.
 inline constexpr std::span<const Tone> hard_error_tones = detail::hard_error;
 
 /// Each LED's colour, in the order of its strip's wiring: the 5 LEDs on top, and the 10×10 below them; and the sound.

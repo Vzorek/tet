@@ -113,7 +113,7 @@ The sound is a part of what `render` returns, not a command, because a render ru
 
 `show()` returns `{"status": ..., "display": ..., "sound": ...}`. Each strip is 6 hex digits (`rrggbb`) for each LED in its wiring order: the 10×10 row by row from the top left, LED `y * 10 + x`. Instead of the digits, `#rrggbb` sets a whole strip. A strip left out is dark. `sound` is `{"cue": ..., "id": ...}` or `{"tones": [[hz, ms], ...], "id": ...}`, left out for none. Plain text is dark and silent. Anything else, such as a text of another length, an unknown cue or a tone out of range, is refused whole: both strips dark, no sound.
 
-The board plays each cue as a few short tones between 1 and 4 kHz, where a piezo of its kind is loud; the variant fitted, and so its loudest frequency, is not known (`cue_tones` in `devices/logic2/screen.hpp`). A new sound cuts off the one playing. The board has its own two: three short high chirps when the organizer looks for it, and one long low tone when a hard error stops the game. A cue lasts at most 0.4 s.
+The board plays each cue as a few short tones from 3 to 4.8 kHz, around the 4 kHz resonance of the v2.1 board's piezo (`cue_tones` in `devices/logic2/screen.hpp`); tones of your own far from it are quieter. How loud they are on a v2.0 board is not known (see [Devices](devices.md#logic2)). A new sound cuts off the one playing. The board has its own two: three short chirps at 4 kHz when the organizer looks for it, and one long 2.8 kHz tone, below every cue, when a hard error stops the game. A cue lasts at most 0.4 s.
 
 ## Readings
 

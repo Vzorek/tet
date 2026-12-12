@@ -140,13 +140,18 @@ int main() {
     melody.play(tune, 0);
     require(melody.at(10)._hz == 440);
     melody.play(cue_tones("beep"), 20);
-    require((melody.at(20) == Melody::Step{._hz = 2700, ._until_ms = 100}));
+    require((melody.at(20) == Melody::Step{._hz = 4000, ._until_ms = 100}));
     melody.play({}, 30);
     require(melody.at(30) == Melody::Step{} && !melody.busy());
 
-    // The board's own sounds differ from every cue.
+    // The board's own sounds differ from every cue. Cues stay near the v2.1 piezo's 4 kHz resonance; the hard error's
+    // tone is below all of them.
     for (const auto& name : cues) {
         const auto tones = cue_tones(name);
+
+        for (const auto tone : tones)
+            require(tone._hz == 0 || (tone._hz >= 3000 && tone._hz <= 4800 && tone._hz > hard_error_tones[0]._hz));
+
         require(!std::equal(tones.begin(), tones.end(), locate_tones.begin(), locate_tones.end()));
         require(!std::equal(tones.begin(), tones.end(), hard_error_tones.begin(), hard_error_tones.end()));
     }
