@@ -1,0 +1,26 @@
+' The look of every diagram. White, so that it can be read on a dark page too.
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam defaultFontName sans-serif
+skinparam defaultFontSize 17
+skinparam defaultFontColor #222222
+skinparam sequence {
+  ArrowColor #222222
+  ArrowThickness 2
+  LifeLineBorderColor #999999
+  ParticipantBackgroundColor #E8EEF7
+  ParticipantBorderColor #5B7BA8
+  ParticipantPadding 12
+  DividerBackgroundColor #E8EEF7
+  DividerBorderColor #5B7BA8
+}
+skinparam note {
+  BackgroundColor #F4F4F4
+  BorderColor #BBBBBB
+}
+hide footbox
+
+' What is lost, what went well, and what stops.
+!$lost = "#C62828"
+!$good = "#D5EFD5"
+!$bad = "#F8D7D7"

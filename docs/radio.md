@@ -89,6 +89,7 @@ The clock, 11 devices on a line on Schwi's radio, the far half away for 1, 5 or 
 
 ## See
 
+- [Timelines](timelines.md): how messages get from device to device, in pictures.
 - [Architecture](architecture.md): what the messages are for.
 - [Full root](full-root.md): values of the game.
 - [Console](console.md): `peers` and `status` show what is heard.

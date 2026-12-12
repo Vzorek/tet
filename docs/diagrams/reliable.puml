@@ -1,0 +1,22 @@
+@startuml
+!include style.iuml
+participant "Device" as D
+participant "Device between" as B
+participant "Root" as R
+note left of D : 0 s
+D -> B : events #5, #6
+B -[$lost]x R : events #5, #6
+note left of D : 1 s: no answer
+D -> B : events #5, #6
+B -> R : events #5, #6
+rnote over R $good : new: keeps them
+R -> B : ack up to #6
+B -[$lost]x D : ack up to #6
+note left of D : 3 s: no answer
+D -> B : events #5, #6
+B -> R : events #5, #6
+rnote over R : has #5 and #6\nalready: skips them
+R -> B : ack up to #6
+B -> D : ack up to #6
+rnote over D $good : done
+@enduml

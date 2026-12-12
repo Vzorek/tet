@@ -46,6 +46,7 @@ How Tet works, for who changes it:
 - [architecture.md](architecture.md): the parts, and the way of one event from a button to the root
 - [sessions.md](sessions.md): starting, pausing, joining, the clock
 - [radio.md](radio.md): every radio message
+- [timelines.md](timelines.md): how messages get from device to device, in pictures
 - [storage.md](storage.md): what devices keep, and the formats of games and setups
 - [full-root.md](full-root.md): how a full root orders and corrects
 - [compiler.md](compiler.md): how a game is checked and built

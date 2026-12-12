@@ -1,0 +1,15 @@
+@startuml
+!include style.iuml
+participant "Root" as R
+participant "Device A" as A
+participant "Device B" as B
+rnote over B : switched off
+R -> A : register 8: start
+rnote over A $good : plays
+... some minutes ...
+rnote over B : switched on
+B -> A : summary: register 7
+rnote over A : 8 is newer than 7
+A -> B : register 8: start
+rnote over B $good : plays
+@enduml

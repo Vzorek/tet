@@ -20,6 +20,7 @@ The first line comes first: with the compiler, CMake builds the games that the C
 - Emscripten, for Studio and the pages that need no service
 - ESP-IDF 6.1, for firmware
 - JDK 21 and the Android SDK, for the Android app
+- Java and [PlantUML](https://plantuml.com/download), for the pictures in these pages
 
 CMake fetches what else it needs: bricks, and mQuickJS, which runs JavaScript on devices.
 
@@ -82,6 +83,14 @@ Tet uses components of [bricks](https://github.com/haberturdeur/bricks), at the 
 - **These pages**: `docs.test.ts`, of the compiler's tests, checks that links lead somewhere.
 
 Most tests that end in `schwi_tests` play whole games on a simulated radio, Schwi. Their devices are the real runtime.
+
+## Diagrams
+
+```sh
+PLANTUML_JAR=<plantuml.jar> scripts/diagrams.sh
+```
+
+Draws each `docs/diagrams/*.puml` to the SVG beside it, which the pages show. Commit both. `style.iuml` is the look of all.
 
 ## Changing a format
 

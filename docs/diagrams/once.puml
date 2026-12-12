@@ -1,0 +1,15 @@
+@startuml
+!include style.iuml
+participant "Neighbor 1" as B
+participant "Device" as A
+participant "Neighbor 2" as C
+A -> B : state: 5 goods
+& A -[$lost]x C : state: 5 goods
+rnote over B $good : has 5
+& rnote over C $bad : misses it
+... 5 seconds ...
+A -> B : state: 4 goods
+& A -> C : state: 4 goods
+rnote over B $good : has 4
+& rnote over C $good : has 4
+@enduml

@@ -1,0 +1,16 @@
+@startuml
+!include style.iuml
+participant "Device" as D
+participant "Neighbor" as N
+D -> N : want the game: all pieces
+N -> D : piece 1 of 5
+N -[$lost]x D : piece 2
+N -> D : piece 3
+N -[$lost]x D : piece 4
+N -> D : piece 5
+rnote over D : has **1** _ **3** _ **5**,\nand no more come
+D -> N : want the game: missing 2 and 4
+N -> D : piece 2
+N -> D : piece 4
+rnote over D $good : has **1 2 3 4 5**,\nthe hash is right:\nstores the game
+@enduml

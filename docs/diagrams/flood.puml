@@ -1,0 +1,9 @@
+@startuml
+!include style.iuml
+participant "     A     " as A
+participant "     B     " as B
+participant "     C     " as C
+participant "     D     " as D
+A -> B : TTL 2
+B -> C : TTL 1
+@enduml
