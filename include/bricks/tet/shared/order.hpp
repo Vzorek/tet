@@ -295,9 +295,13 @@ class Order {
     }
 
     /// As `conflicts`, for the console: `report(device, entry, fixed)` also has the values there would be now with its
-    /// merge applied, or none. How much each would
-    /// change is worked out once, while it stays open.
+    /// merge applied (`preview`), or none. They depend only on what the order holds, so a restarted root that replayed
+    /// the same lists the same. They are worked out again only once the order changed since the last listing.
     template <class Report> void list(Report&& report) {
+        values();
+
+        // The order as it was when `m_fixes` were worked out: the writes and decisions counted, and the values.
+        const bool same = m_fixes_number == m_number && m_fixes_entries == m_entries.size() && m_fixes_values == m_values;
         std::vector<Fix> fixes;
 
         conflicts([&](DeviceId device, const Entry& entry) {
@@ -307,22 +311,24 @@ class Order {
                 const auto known = std::ranges::find_if(m_fixes, [&](const Fix& fix) {
                     return fix.when == entry.when && fix.device == entry.device && fix.event == entry.event;
                 });
-                fixes.push_back(known != m_fixes.end() ? *known : Fix{entry.when, entry.device, entry.event, {}});
-                auto& changes = fixes.back().changes;
 
-                if (known == m_fixes.end()) {
+                if (same && known != m_fixes.end()) {
+                    fixed = known->fixed;
+                } else {
                     for (const auto& value : preview(device, entry.when))
-                        changes.push_back(std::int64_t{value.value} - m_values[changes.size()].value);
+                        fixed.push_back(value.value);
                 }
 
-                for (std::size_t i = 0; i < changes.size(); ++i)
-                    fixed.push_back(Effect{changes[i], m_slots[i].low, m_slots[i].high}.apply(m_values[i].value));
+                fixes.push_back(Fix{entry.when, entry.device, entry.event, fixed});
             }
 
             report(device, entry, fixed);
         });
 
         m_fixes = std::move(fixes);
+        m_fixes_number = m_number;
+        m_fixes_entries = m_entries.size();
+        m_fixes_values = m_values;
     }
 
     /// How many events are conflicts, undecided, of `application`.
@@ -501,7 +507,7 @@ class Order {
         std::uint32_t when = 0;
         DeviceIndex device = 0;
         std::uint8_t event = 0;
-        std::vector<std::int64_t> changes;
+        std::vector<std::int32_t> fixed; ///< The values with its merge applied; none if it cannot be.
     };
 
     /// The last write counted of a device, and how many were counted in all by then.
@@ -731,6 +737,9 @@ class Order {
     std::uint32_t m_settled = 0;          ///< Up to then, merges apply by themselves.
     std::array<std::size_t, 3> m_open{};  ///< Conflicts, by `Application`.
     std::vector<Fix> m_fixes;             ///< Of the conflicts last listed.
+    std::uint32_t m_fixes_number = 0;     ///< `m_number` when `m_fixes` were worked out.
+    std::size_t m_fixes_entries = 0;
+    std::vector<Value> m_fixes_values;
     Blocks<Entry> m_entries;              ///< In the order things happened, then those not replayed yet as they came.
     std::size_t m_replayed = 0;
     std::vector<std::uint32_t> m_minutes; ///< The minutes with a write.

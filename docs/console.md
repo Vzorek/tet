@@ -228,7 +228,7 @@ on one line. All but the mac is decimal.
 - **`auto|high|low`**: who applies its merge.
 - **`merge|none`**: whether it has one.
 - **`open`**: undecided; **`merged`**: the merge took its place; **`unneeded`**: merged, but the test holds again.
-- **`fix`**: what `apply` would make of the values, `<value>:<amount>,...`; `same` for no change; `-` if it cannot be applied.
+- **`fix`**: what `apply` would make of the values now, `<value>:<amount>,...`; `same` for no change; `-` if it cannot be applied. It depends only on what the root holds, so a restarted root shows the same (`Order::list`).
 
 ### `conflicts apply|dismiss <mac> <time>`
 

@@ -465,6 +465,12 @@ int main(int argc, char** argv) {
         field.pass(5000ms);
         alone_healed = kept;
         alone_restarted = conflicts(field);
+        // An open conflict's merge preview (`fix`) is what the order holds: the same after a restart.
+        if (alone_restarted != alone_healed) {
+            print(alone_healed);
+            print(alone_restarted);
+            require(false, "a restarted root lists its conflicts as before, fix included");
+        }
     }
 
     bridged = true;
@@ -512,8 +518,8 @@ int main(int argc, char** argv) {
     field.start_computer();
     field.pass(5000ms);
     require(field.computer->linked(), "restarted, it finds its board");
-    // As a root on its board: a restart gives another preview of an open conflict's merge (`fix`), alike on both.
-    if (kept != alone_healed || conflicts(field) != alone_restarted || copies(field) != copied || field.hp() != hp) {
+    // As a root on its board, and as before the restart, fix included.
+    if (kept != alone_healed || conflicts(field) != kept || conflicts(field) != alone_restarted || copies(field) != copied || field.hp() != hp) {
         std::fprintf(stderr, "hp %lld then %lld\n", static_cast<long long>(hp), static_cast<long long>(field.hp()));
         print(alone_healed);
         print(alone_restarted);
