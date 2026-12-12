@@ -32,6 +32,8 @@ jobs:
       - name: Build
         shell: bash
         run: |
+          # The container runs as another user than the checkout's owner; git refuses such a folder unless told.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           . "$IDF_PATH/export.sh" >/dev/null
           export IDF_CCACHE_ENABLE=1 CCACHE_DIR="$PWD/.cache/ccache" IDF_COMPONENT_CACHE_PATH="$PWD/.cache/components"
           python3 scripts/firmware.py --builds "$RUNNER_TEMP/builds" build stage
