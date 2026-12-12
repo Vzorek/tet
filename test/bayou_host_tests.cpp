@@ -274,6 +274,57 @@ class Field {
     }
 };
 
+/**
+ * Provisioning (docs/sessions.md): before the first start a card held to a host gets its class; the organizer's values
+ * for it reach the host, which writes them at the card's next visit and tells the root.
+ */
+void cards_in_provisioning(Field& field) {
+    auto& reader = field.a().hardware();
+    FakeCard card(720);
+    field.new_session();
+    field.root().provision(true, field._now);
+    field.run(field._now + 2000);
+    require(field.a().provisioning() && field.a().started_session() != 0);
+
+    reader._guest = tet::GuestType::Card;
+    auto visit = field.visit(field.a(), card, "load");
+    require(visit.outcome == Outcome::NoEvent && visit.game != nullptr && visit.slot.events == 0);
+    field.run(field._now + 3000);
+
+    const auto revisits = field.a().revisits();
+    const tet::partial::Correction::Write cargo{.code = visit.game->field(0).code, .value = 3};
+    const auto number = field.root().correct(card.id(), {&cargo, 1}, field._now);
+    field.run(field._now + 2000);
+    require(field.a().revisits() == revisits + 1);
+
+    visit = field.visit(field.a(), card, "load");
+    require(visit.outcome == Outcome::Committed && !visit.journaled && at(visit.slot.state, Truck::cargo) == 3);
+    // The box adapter's provisioning screen, with the card on the reader.
+    require(field.a().render(field._now) == "prepare " + std::to_string(card.id()));
+    require(field.visit(field.a(), card, "load").outcome == Outcome::NoEvent);
+    field.run(field._now + 4000);
+
+    const auto& corrections = field.root().partial()->root()->corrections();
+    require(corrections.entries().back().correction.number == number &&
+            corrections.status(corrections.entries().back()) == tet::partial::Corrections::Status::Delivered);
+
+    // A device's values the same way, under either root.
+    // Its own value again, so that the tests after this one play on as before.
+    const auto kept = box(field.a(), 0);
+    const tet::partial::Correction::Write same{.code = field.a().game()->field(0).code, .value = kept};
+    const auto own = field.root().correct(a_mac, {&same, 1}, field._now);
+    field.run(field._now + 3000);
+    require(field.a().partial()->local()->corrected() == own && box(field.a(), 0) == kept);
+
+    field.root().provision(false, field._now);
+    field.root().start(field._now);
+    field.run(field._now + 2000);
+    visit = field.visit(field.a(), card, "load");
+    require(visit.outcome == Outcome::Committed && visit.slot.events != 0);
+    reader._guest.reset();
+    field.run(field._now + 3000);
+}
+
 /// The build's card layout for the example truck, and the reasons a package is refused.
 void package_carries_the_card_layout(const std::string& packages) {
     const auto bytes = tet::test::read_package(packages, "trucks");
@@ -667,7 +718,7 @@ void missed_timeline_events(Field& field) {
     field.run(field._now + 10'000);
     const auto& timeline = field.b().device().state().timeline;
     const auto last = std::ranges::find_if(timeline._entries.rbegin(), timeline._entries.rend(),
-                                           [](const auto& entry) { return !entry.boundary(); });
+                                           [](const auto& entry) { return entry.game(); });
     require(last != timeline._entries.rend());
     const auto shifted = static_cast<std::uint32_t>(timeline.elapsed(last->time));
 
@@ -1619,6 +1670,7 @@ int main(int argc, char** argv) {
         refusals(field);
         labelling(field);
         guest_on_a_host(field);
+        cards_in_provisioning(field);
         rendering_a_visit(field);
         done_ends_with_a_hard_error(field);
         missed_timeline_events(field);
@@ -1652,6 +1704,7 @@ int main(int argc, char** argv) {
 
     Field field(packages, "trucks-partial", tet::RootType::Partial);
     guest_requests_under_a_partial_root(field);
+    cards_in_provisioning(field);
     guest_buys_under_a_partial_root(field);
     host_requests_first_after_a_cut(field);
     visits_in_halves(field);

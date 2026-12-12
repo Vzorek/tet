@@ -676,6 +676,58 @@ void register_timeline() {
     require(refused(padded), "a non-canonical varint is refused");
 }
 
+/// Provisioning is a pair of timeline entries in a pause (docs/sessions.md): they round-trip, stop no clock, are no game
+/// events, and each begins a phase of their own; one in a running session, two begins in a row, or a start inside it
+/// are refused.
+void timeline_provisioning() {
+    auto state = with_events(1);
+    auto& timeline = state.timeline;
+    timeline.toggle(3'000);
+    const auto paused = timeline.phase();
+    timeline.provision(true, 3'500);
+    require(timeline.provisioning() && !timeline.running() && timeline.phase() == paused + 1,
+            "provisioning begins in the pause, a phase of its own");
+    state.timeline._entries.push_back({.type = 1, .time = 3'600, .args = {5}});
+    timeline.provision(false, 4'000);
+    timeline.toggle(4'000);
+    require(!timeline.provisioning() && timeline.running() && timeline.game_events() == 2 &&
+                timeline.boundaries() == 3 && timeline.phase() == paused + 3,
+            "it ends in the pause, and the game starts after it");
+    require(timeline.elapsed(5'000) == 3'000, "game time stands while provisioning, as in any pause");
+    const auto back = bricks::tet::decode_register_packet(bricks::tet::encode(RegisterPacket{.state = state, .time = 9}));
+    require(back.state == state && back.state.timeline.bytes() == timeline.bytes(), "it round-trips, without arguments");
+
+    const auto throws = [](auto run) {
+        try {
+            run();
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+
+        return false;
+    };
+    require(throws([&] { timeline.provision(true, 6'000); }), "not while running");
+    timeline.toggle(6'000);
+    timeline.provision(true, 6'000);
+    require(throws([&] { timeline.provision(true, 6'100); }), "not twice");
+
+    const auto bad = [&](auto change) {
+        auto copy = state;
+        change(copy.timeline._entries);
+        return refused(bricks::tet::encode(RegisterPacket{.state = copy, .time = 1}));
+    };
+    require(bad([](auto& events) { events.push_back({.type = TimelineEntry::start, .time = 7'000}); }),
+            "a start inside provisioning is refused");
+    require(bad([](auto& events) { events.push_back({.type = TimelineEntry::provision, .time = 7'000}); }),
+            "a second begin is refused");
+    require(bad([](auto& events) {
+                events.pop_back();
+                events.pop_back();
+                events.push_back({.type = TimelineEntry::provision, .time = 7'000});
+            }),
+            "a begin while running is refused");
+}
+
 /// A device's side: applies the timeline's game events into a list, with their game times.
 struct Listener {
     std::vector<std::pair<std::uint32_t, std::uint32_t>> applied{}; ///< Number and game time.
@@ -905,6 +957,7 @@ int main(int argc, char** argv) {
     root_records();
     ack_batch();
     register_timeline();
+    timeline_provisioning();
     timeline_flood();
     timeline_budget();
     timeline_flash();

@@ -68,6 +68,12 @@ Both ask first. Every [card](cards.md) begins anew too.
 
 A device that is switched on later joins by itself, if it has a class. One that is switched off and on again goes on where it was.
 
+## Provisioning
+
+**Provisioning**, the card with a pencil, is for preparing devices and cards while the game is paused: before it starts, or between its parts. No rules run, and devices show their provisioning screen. Press it again to go back to the pause. Both ask first. **Start** waits until then.
+
+To set values, open the box of a device, or of a card held to a reader: each value has a field. Fill in those to change and press the tick. A partial root names values only with the file of names, under **More**.
+
 ## Watch
 
 The list on the left shows who plays. One not heard for a minute shows how long it has been.

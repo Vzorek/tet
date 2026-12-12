@@ -88,6 +88,53 @@ std::string round_trip(const std::vector<std::uint8_t>& package, const std::stri
     return engine.export_trace();
 }
 
+/// Device `device`'s first value in a frame: its code and value.
+std::pair<std::uint32_t, std::uint32_t> first_field(const std::string& frame, std::size_t device) {
+    auto at = frame.find("{\"index\":" + std::to_string(device) + ",");
+    at = frame.find("\"fields\":[[", at);
+    require(at != std::string::npos, "the device has values");
+    at += 11;
+    const auto comma = frame.find(',', at);
+    return {static_cast<std::uint32_t>(std::stoul(frame.substr(at, comma - at))),
+            static_cast<std::uint32_t>(std::stoul(frame.substr(comma + 1)))};
+}
+
+/// Provisioning (docs/sessions.md) through the root's console: before the first start, devices show their provisioning
+/// screen and take no input; the organizer sets a value of a device under a partial root; no start until it ends.
+void provisioning(const std::vector<std::uint8_t>& package) {
+    Engine engine(package, scenario());
+    engine.advance_to(3000);
+    contains(engine.console("provision on"), "TET OK provision");
+    contains(engine.console("status"), "running=0 provisioning=1");
+    engine.advance_to(5000);
+    contains(engine.read_frame(), "\"provisioning\":true");
+    contains(engine.read_frame(), "\"shown\":\"Provisioning\"");
+    require(!engine.dispatch(1, "pick"), "no input in provisioning");
+    contains(engine.console("start"), "TET ERROR start: leave provisioning first");
+
+    // Red's first value, one more than it is; Red has no reader, so the value is hers.
+    const auto frame = engine.read_frame();
+    const auto [code, value] = first_field(frame, 1);
+    auto at = frame.find("\"mac\":\"", frame.find("{\"index\":1,")) + 7;
+    std::string mac = frame.substr(at, frame.find('"', at) - at);
+    std::erase(mac, ':');
+    contains(engine.console("correct " + mac + " " + std::to_string(code) + " " + std::to_string(value + 1)),
+             "TET OK correct 1");
+    engine.advance_to(8000);
+    require(first_field(engine.read_frame(), 1).second == value + 1, "the device took the organizer's value");
+    contains(engine.console("corrections"), "TET CORRECTION 1 " + mac + " pending");
+
+    contains(engine.console("provision off"), "TET OK provision");
+    contains(engine.console("corrections"), "TET CORRECTION 1 " + mac + " sent");
+    contains(engine.console("correct " + mac + " " + std::to_string(code) + " 0"), "TET ERROR correct:");
+    engine.advance_to(9000);
+    contains(engine.read_frame(), "\"provisioning\":false");
+    contains(engine.console("start"), "TET OK start");
+    engine.advance_to(10000);
+    require(engine.dispatch(1, "pick"), "and the game goes on");
+    std::cout << "Provisioning through the root's console passed\n";
+}
+
 void movement(const std::vector<std::uint8_t>& package) {
     using namespace std::chrono_literals;
     auto plan = scenario();
@@ -180,6 +227,7 @@ int main(int argc, char** argv) {
     require(whole.read_frame() == split.read_frame() && whole.export_trace() == split.export_trace(),
             "advanceTo chunk size must not change rendering, device state or network scheduling");
     movement(package);
+    provisioning(package);
     require(round_trip(package, argc >= 3 ? argv[2] : "") == round_trip(package),
             "same seed and actions must produce identical Schwi trace");
     rejects([] { Engine::decode_hex("G0"); });

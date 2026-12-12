@@ -143,7 +143,8 @@ class LinkSender final : public Airtime::Source {
  * @brief `0xcc`: a device tells the root by Flood which card is on its reader, or that none is any more.
  *
  * Wire format, little endian: the tag, u32 session, the card's 6-byte id (0: none), u8 class index (`no_class`: it has none
- * in this session, or not one the device hosts), u8 1 if it is labelled, u8 colour, u16 marking.
+ * in this session, or not one the device hosts), u8 1 if it is labelled, u8 colour, u16 marking, u32 the newest
+ * correction it wrote to the card in provisioning (0: none; docs/sessions.md).
  */
 struct GuestFrame {
     static constexpr std::uint8_t tag = 0xcc;
@@ -153,6 +154,7 @@ struct GuestFrame {
     DeviceId card = 0;
     std::uint8_t class_index = no_class;
     std::optional<bayou::CardLabel> label{};
+    std::uint32_t corrected = 0;
 
     std::vector<std::uint8_t> encode() const {
         std::vector<std::uint8_t> out{tag};
@@ -162,6 +164,7 @@ struct GuestFrame {
         out.push_back(label.has_value());
         out.push_back(label ? label->colour : 0);
         detail::put(out, label ? label->marking : 0, 2);
+        detail::put(out, corrected, 4);
         return out;
     }
 
@@ -178,6 +181,7 @@ struct GuestFrame {
             const auto labelled = in.get(1);
             const auto colour = static_cast<std::uint8_t>(in.get(1));
             const auto marking = static_cast<std::uint16_t>(in.get(2));
+            out.corrected = static_cast<std::uint32_t>(in.get(4));
 
             if (labelled)
                 out.label = bayou::CardLabel{.colour = colour, .marking = marking};

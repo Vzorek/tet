@@ -15,17 +15,19 @@
 namespace bricks::tet::partial {
 
 /**
- * @brief A correction (docs/full-root.md): the organizer's absolute values for some of one device's values, or, under
- * `corrections: "liveCorrections"`, the merge of one of its events, which the device runs on its own state.
+ * @brief A correction (docs/full-root.md): the organizer's absolute values for some of one device's or card's values,
+ * or, under `corrections: "liveCorrections"`, the merge of one of a device's events, which the device runs on its own
+ * state.
  *
- * Under "pausedCorrectionsOnly" the root sends one only while the session is paused at the pause it names; under
- * "liveCorrections" it names no pause (`live`) and goes at any time.
+ * The organizer's values go while the session stays in the phase they name: a pause, or provisioning in it
+ * (docs/sessions.md). Under "liveCorrections" a correction made outside a pause, and every merge, names no phase
+ * (`live`) and goes at any time.
  *
  * Its bytes, the same in the root's `X` record, the device's `X` record and the `0xc7` frame: kind, the device's 6-byte
- * id, the u32 correction number, the u16 count of the timeline's starts and pauses at the pause (or `live`), the u8
- * code of the event whose merge it runs (0 for the organizer's values), a u8 count, then: of values, each write: the
- * u32 field code, the u32 key (an LVar slot's key value, else 0) and the u64 value; of a merge, the u32 session clock
- * the event was made at and the count's bytes of the event's recorded values.
+ * id, the u32 correction number, the u16 phase (`Timeline::phase`, or `live`), the u8 code of the event whose merge it
+ * runs (0 for the organizer's values), a u8 count, then: of values, each write: the u32 field code, the u32 key (an LVar
+ * slot's key value, else 0) and the u64 value; of a merge, the u32 session clock the event was made at and the count's
+ * bytes of the event's recorded values.
  */
 struct Correction {
     static constexpr std::uint8_t kind = 'X';
@@ -47,7 +49,7 @@ struct Correction {
 
     DeviceId device = 0;
     std::uint32_t number = 0;
-    std::uint32_t pause = 0;
+    std::uint32_t pause = 0; ///< The phase it belongs to (`Timeline::phase`).
     std::vector<Write> writes{};
     std::uint8_t event = 0;           ///< The event whose merge it runs; 0: it sets `writes`.
     std::uint32_t when = 0;           ///< Of a merge: when the event was made.
@@ -155,7 +157,7 @@ struct Correction {
     }
 };
 
-/// The `0xc7` frame: the root's pending pause corrections, at most one per device, by Flood: the tag, the session, then
+/// The `0xc7` frame: the root's pending corrections, at most one per device, by Flood: the tag, the session, then
 /// the corrections' bytes to its end.
 struct CorrectionFrame {
     static constexpr std::uint8_t tag = 0xc7;
@@ -208,16 +210,17 @@ struct CorrectionFrame {
 };
 
 /**
- * @brief A full root's corrections in a session: each one issued, and whether its device's `X` record arrived. It sends
- * each device's oldest pending one, many devices' in one frame, one frame a second at most, each frame from where the
- * last stopped: one of a pause while the session is paused at it, as a resume ends it undelivered; a `live` one until it
- * arrives. Rebuilt from the root's journal at boot.
+ * @brief A root's corrections in a session: each one issued, and whether it arrived: a device's `X` record, or a host's
+ * word that it wrote a card's. It sends each device's oldest pending one, many devices' in one frame, one frame a second
+ * at most, each frame from where the last stopped: one of a phase while the session stays in it, as another phase ends
+ * it undelivered; a `live` one until it arrives. Under a partial root no `X` record comes back: a device's are then only
+ * sent. Rebuilt from the root's journal at boot.
  */
 class Corrections final : public Airtime::Source {
   public:
-    /// Pending: live, or paused at its pause; sent until its `X` arrives.
-    /// Delivered: its `X` arrived. Undelivered: resumed first, unless its `X` arrives later.
-    enum class Status : std::uint8_t { Pending, Delivered, Undelivered };
+    /// Pending: live, or in its phase; sent until it arrives. Delivered: it arrived. Undelivered: its phase ended first,
+    /// unless it arrives later. Sent: its phase ended, and whether it arrived is not known (`confirmed`).
+    enum class Status : std::uint8_t { Pending, Delivered, Undelivered, Sent };
 
     struct Entry {
         Correction correction{};
@@ -228,8 +231,10 @@ class Corrections final : public Airtime::Source {
     /// A frame packs corrections up to one airtime token's bytes (`AirtimeConfig::token_bytes`), the first always.
     static constexpr std::size_t packed_bytes = 250;
 
-    /// The session's starts and pauses now, as `Timeline::boundaries` counts them.
-    std::function<std::uint32_t()> boundaries;
+    /// The session's phase now (`Timeline::phase`).
+    std::function<std::uint32_t()> phase;
+    /// Every device's `X` records come back: under a full root.
+    bool confirmed = true;
     std::size_t _sent = 0; ///< Frames sent.
 
     void open(std::uint32_t session) {
@@ -269,8 +274,10 @@ class Corrections final : public Airtime::Source {
         if (entry.delivered)
             return Status::Delivered;
 
-        return entry.correction.pause == Correction::live || now() == entry.correction.pause ? Status::Pending
-                                                                                              : Status::Undelivered;
+        if (entry.correction.pause == Correction::live || now() == entry.correction.pause)
+            return Status::Pending;
+
+        return confirmed ? Status::Undelivered : Status::Sent;
     }
 
     std::span<const Entry> entries() const {
@@ -324,7 +331,7 @@ class Corrections final : public Airtime::Source {
     DeviceId m_last = 0;                 ///< The last frame's last device.
 
     std::uint32_t now() const {
-        return boundaries ? boundaries() : 0;
+        return phase ? phase() : 0;
     }
 };
 

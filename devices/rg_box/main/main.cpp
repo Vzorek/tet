@@ -317,12 +317,12 @@ void print_status(Node& node, bool is_root) {
     auto& device = node.device();
     const auto& state = device.state();
 
-    printf("TET STATUS mac=%012llx root=%d seq=%llu session=%08lx setup=%04x game=%016llx timeline=%u/%uB running=%d started=%d "
+    printf("TET STATUS mac=%012llx root=%d seq=%llu session=%08lx setup=%04x game=%016llx timeline=%u/%uB running=%d started=%d provisioning=%d "
            "clock=%d time=%llu items=%u received=%u overflowed=%u error=%s ttl=%u radio=%d hear=%s loss=%u sent=",
            device_mac(), is_root, state.seq, static_cast<unsigned long>(state.session),
            static_cast<unsigned>(state.setup), static_cast<unsigned long long>(state.game),
            static_cast<unsigned>(state.timeline._entries.size()), static_cast<unsigned>(state.timeline.bytes()),
-           state.timeline.running(), state.timeline.boundaries() != 0, device.clock()._synchronized, device.clock().now(now_ms()),
+           state.timeline.running(), state.timeline.boundaries() != 0, device.provisioning(), device.clock()._synchronized, device.clock().now(now_ms()),
            static_cast<unsigned>(node.library().items().size()), stats.received, stats.overflowed,
            node.error() ? std::string(bricks::tet::name(*node.error())).c_str() : "none",
            static_cast<unsigned>(node.airtime().flood().ttl()), radio_dbm(), reach.text().c_str(), reach.loss_percent);
@@ -478,6 +478,8 @@ class Console {
             m_node.start(now_ms());
         } else if (name == "pause") {
             m_node.pause(now_ms());
+        } else if (name == "provision") {
+            corrections_console::provision(m_node, in, now_ms());
         } else if (name == "correct") {
             result = corrections_console::correct(m_node, read_hex(in), in, now_ms());
         } else if (name == "corrections") {
@@ -630,6 +632,7 @@ class Console {
     fflush(stdout);
 
     std::uint64_t started_session = 0;
+    std::uint32_t revisits = 0;
 
     bricks::tet::recovery::watch();
 
@@ -654,9 +657,15 @@ class Console {
             console_hardware->poll();
             node.set_identifier(console_hardware->identifier());
 
-            // A session's first start initializes cards: one that lies on the reader since before is visited now.
+            // A session's first start, or provisioning, initializes cards: one that lies on the reader since before is visited now.
             if (const auto session = node.started_session(); session != started_session) {
                 started_session = session;
+                console_hardware->card_again();
+            }
+
+            // In provisioning the organizer's values for the card that lies there are written at a visit.
+            if (const auto count = node.revisits(); count != revisits) {
+                revisits = count;
                 console_hardware->card_again();
             }
 

@@ -528,7 +528,7 @@ std::string Engine::read_frame() const {
         auto* const powered = resident.node();
 
         if (!powered) {
-            out << ",\"status\":\"Off\",\"problem\":\"\",\"active\":false,\"error\":null,\"shown\":null,\"renders\":0,"
+            out << ",\"status\":\"Off\",\"problem\":\"\",\"active\":false,\"provisioning\":false,\"error\":null,\"shown\":null,\"renders\":0,"
                    "\"inputsAccepted\":0,\"framesSent\":"
                 << resident.frames << ",\"state\":[],\"fields\":[],\"classIndex\":null}";
             continue;
@@ -538,6 +538,7 @@ std::string Engine::read_frame() const {
         const auto& hardware = node.hardware();
         out << ",\"status\":" << quote(status_name(node.status())) << ",\"problem\":" << quote(node.problem())
             << ",\"active\":" << (node.device().active() ? "true" : "false")
+            << ",\"provisioning\":" << (node.provisioning() ? "true" : "false")
             << ",\"error\":" << (node.error() ? quote(std::string(tet::name(*node.error()))) : "null")
             << ",\"shown\":" << (hardware._shown ? quote(*hardware._shown) : "null")
             << ",\"renders\":" << hardware._renders << ",\"inputsAccepted\":" << node._events

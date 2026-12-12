@@ -47,11 +47,11 @@ class RootConsole {
             char out[256];
             std::snprintf(out, sizeof out,
                           "TET STATUS mac=%012llx root=1 seq=%llu session=%08llx setup=%04x game=%016llx running=%d started=%d "
-                          "error=%s",
+                          "provisioning=%d error=%s",
                           static_cast<unsigned long long>(mac), static_cast<unsigned long long>(state.seq),
                           static_cast<unsigned long long>(state.session), static_cast<unsigned>(state.setup),
                           static_cast<unsigned long long>(state.game),
-                          state.timeline.running(), state.timeline.boundaries() != 0,
+                          state.timeline.running(), state.timeline.boundaries() != 0, root.provisioning(),
                           root.error() ? std::string(tet::name(*root.error())).c_str() : "none");
             return out + (" problem=\"" + root.problem() + "\" warning=\"" + root.warning() + "\"");
         }
@@ -97,6 +97,17 @@ class RootConsole {
                 } else if (verb == "start" || verb == "pause") {
                     verb == "start" ? node.start(at) : node.pause(at);
                     out = done(0);
+                } else if (verb == "provision") {
+                    Words in(rest);
+                    corrections_console::provision(node, in, at);
+                    out = done(0);
+                } else if (verb == "correct") {
+                    Words in(rest);
+                    std::string mac;
+                    in >> mac;
+                    out = done(corrections_console::correct(node, detail::read_hex_number(mac), in, at, print));
+                } else if (verb == "corrections") {
+                    out = done(corrections_console::list(node, print));
                 } else if (verb == "share" || verb == "conflicts") {
                     Words in(rest);
                     out = done(verb == "share" ? corrections_console::share(node, in, at, print)

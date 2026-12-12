@@ -6,6 +6,7 @@ Which game is on, with which setup, whether it is paused, and what time it is. T
 create <setup number>   # on the console of the root; the admin page does it for you
 start
 pause
+provision on            # from a pause; `provision off` goes back to it
 ```
 
 ## What there is
@@ -35,15 +36,28 @@ The root also keeps the devices it admitted (`Register::admitted`) in its journa
 
 ## The timeline
 
-The list of all starts and pauses, and of the game's timeline events, in order, with their times. It is sent whole, so a device that was away learns all it missed.
+The list of all starts and pauses, of the begins and ends of [provisioning](#provisioning), and of the game's timeline events, in order, with their times (`Timeline`, `TimelineEntry`). It is sent whole, so a device that was away learns all it missed.
 
-It has room for 1399 bytes. When it is full the root refuses more of the game's events, and the game goes on; some room is kept for the organizer's pauses.
+It has room for 1399 bytes. When it is full the root refuses more of the game's events, and the game goes on; some room is kept for the organizer's pauses. Provisioning begins only if there is room for its end and a start after it.
+
+Each start, pause, begin and end of provisioning begins a new *phase* (`Timeline::phase`). A correction belongs to the phase it was made in.
 
 ## Pausing
 
 A new session is paused. While paused a device takes no input, no timers or ticks run, and meetings and cards do nothing. The root's own buttons work, and messages go round.
 
 A device that has not heard of the pause plays on, and what it does counts. One that has not heard of the start ignores its buttons.
+
+## Provisioning
+
+A kind of pause, in which the organizer prepares the game: before it starts, or between its parts. Any game can go into it from a pause (`provision on`, `Device::provision`), and leaving it goes back to the pause (`provision off`). Both are entries of the timeline (`TimelineEntry::provision`, `TimelineEntry::provisioned`), so every device learns of them in order. It does not start from there: `start` is refused until provisioning ends.
+
+- **No rules run**, as in a pause. The time stands too. A device takes no input, and makes no events.
+- **The organizer sets values** freely, of a device, or of a card held to a host (`correct`, `Node::correct`). Under either root; under a full root also of devices in a plain pause. The root keeps each in its journal (`X`) and sends it until it arrives. One that has not arrived when its phase ends is dropped.
+- **A card held to a host** gets its class and first values, also before the first start. The host writes the organizer's values to it at once, and tells the root (`GuestFrame`). Nothing else happens in the visit.
+- **Devices show another screen**: the device adapter's [`provisioning`](screens.md#provisioningnow-reason), else the word *Provisioning* and the card on the reader.
+
+Under `corrections: "liveCorrections"` there is the screen only: the root sets no values.
 
 ## The clock
 

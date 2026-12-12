@@ -16,4 +16,8 @@ defineAdapter<typeof box>(game => ({
     const shown = guestRefused !== undefined ? guestRefused : guestId !== undefined ? String(guestId) : "reading";
     return served + " " + guestType + " " + shown + (reason === "guestDone" ? " done" : "");
   },
+  // While the organizer prepares the game: the card to prepare.
+  provisioning(now, reason, guestType, guestId) {
+    return "prepare " + (guestId !== undefined ? String(guestId) : "-");
+  },
 }));

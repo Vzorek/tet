@@ -131,6 +131,40 @@ class BasicDevice {
     }
 
     /**
+     * @brief Root: into provisioning, from a pause, or out of it back to the pause: a timeline entry
+     * (docs/sessions.md). Its begin leaves room for its end and a start after it, beside a root restart's.
+     * @throws std::runtime_error If no session is loaded, it runs, or the timeline has no room.
+     */
+    void provision(bool on, std::uint64_t now) {
+        if (m_register.seq != 0)
+            require_binding();
+
+        begin_command(now);
+
+        if (m_register.seq == 0)
+            throw std::runtime_error("no session is loaded");
+
+        if (m_register.timeline.running())
+            throw std::runtime_error("provisioning begins only while the session is paused");
+
+        if (m_register.timeline.provisioning() == on)
+            return;
+
+        auto next = m_register;
+        const auto after = Timeline::boundary_bytes + Timeline::restart_reserve;
+        next.timeline.provision(on, m_clock.now(now), on ? Timeline::provisioning_bytes + after : after);
+
+        // Not a start or pause: a restart pause before it stays the last pause.
+        if (!command(std::move(next), now, m_restart_paused))
+            throw std::runtime_error(_error);
+    }
+
+    /// Whether the organizer prepares the game: a kind of pause.
+    bool provisioning() const {
+        return m_register.timeline.provisioning();
+    }
+
+    /**
      * @brief A register.
      * @param sender Original transport sender, if known.
      */
@@ -488,6 +522,9 @@ class BasicDevice {
 
         if (m_register.timeline.running() == running)
             return;
+
+        if (m_register.timeline.provisioning())
+            throw std::runtime_error("leave provisioning first");
 
         auto next = m_register;
         organizer_toggle(next.timeline, local_ms);

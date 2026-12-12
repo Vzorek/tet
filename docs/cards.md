@@ -55,7 +55,7 @@ box.on("close", box.state.neighborhood.open.set(0)).precondition(absent(truck.to
 
 NOTE: a card taken away too early keeps what it had, and nothing happened. Only in the last moment of writing is that uncertain. Let the screen say when it is done.
 
-While the game is paused, a card can be read but nothing happens.
+While the game is paused, a card can be read but nothing happens. In [provisioning](sessions.md#provisioning) the organizer can set its values while it is held to a host.
 
 ## Which card is what
 

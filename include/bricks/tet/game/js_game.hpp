@@ -998,6 +998,40 @@ class JsGame final {
     }
 
     /**
+     * The device adapter's provisioning screen: its `provisioning(now, reason, guestType, guestId, guestRefused)`, as
+     * `render` without the pause; nothing if it has none (docs/screens.md).
+     */
+    std::optional<std::string> provisioning(const State& state, DeviceTime time, const std::optional<Guest>& guest = {},
+                                            RenderReason reason = RenderReason::Changed, const Reads* reads = nullptr) {
+        // A package built without the adapter as the renderer's `this` has no provisioning screen.
+        if (!m_renderer || m_state || !m_renderer_self || !m_renderer_self->isObject())
+            return std::nullopt;
+
+        auto snapshot = state;
+        Invocation active(*this, snapshot, time.game);
+        m_reads = reads;
+        m_seat.enter();
+        const auto context = m_seat.machine().context();
+        const jac::Value screen = m_renderer_self->template to<jac::Object>().get("provisioning");
+
+        if (JS_IsFunction(context.get(), screen.getVal()) == 0)
+            return std::nullopt;
+
+        const auto function = jac::Value(screen).template to<jac::Function>();
+        const auto none = jac::Value::undefined(context);
+        const auto why = interned(name(reason));
+        const auto now = static_cast<double>(time.now);
+
+        if (!guest)
+            return function.template callThis<std::string>(*m_renderer_self, now, why, none, none, none);
+
+        const auto id = guest->id ? jac::Value::from(context, static_cast<double>(*guest->id)) : none;
+        const auto refused = guest->refused.empty() ? none : interned(guest->refused);
+        return function.template callThis<std::string>(*m_renderer_self, now, why, interned(name(guest->type)), id,
+                                                       refused);
+    }
+
+    /**
      * Partial-root runtime: hardware input as a complete event record in `out`, or nothing if the event translation
      * function (the `adapter` export) ignores it. It returns the event code and its inputs as for `input`; the device
      * then records its reads and, for a timed event, its game time. Replay never calls it. A guest class's runs on a

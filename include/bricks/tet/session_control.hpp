@@ -60,16 +60,20 @@ inline std::uint64_t get_varint(Reader& in, unsigned max_bits) {
 inline constexpr std::size_t register_header_bytes = 1 + 8 + 4 + device_id_bytes + 8 + 2 + 8 + 1;
 
 /**
- * @brief One entry of a session's timeline: a start, a pause, or an event the game's root pushed, with its arguments.
+ * @brief One entry of a session's timeline: a start, a pause, the begin or end of provisioning, or an event the game's
+ * root pushed, with its arguments.
  *
- * `time` is the game clock time the root pushed it at. Starts and pauses carry no arguments. See
- * docs/sessions.md.
+ * `time` is the game clock time the root pushed it at. Only game events carry arguments. See docs/sessions.md.
  */
 struct TimelineEntry {
     static constexpr std::uint8_t start = 0xfe; ///< The session runs from here: its first start, or a resume.
     static constexpr std::uint8_t pause = 0xff;
+    /// Provisioning begins, in a pause: a kind of pause in which no rules run and values are set freely.
+    static constexpr std::uint8_t provision = 0xfd;
+    /// Provisioning ends, back to the pause.
+    static constexpr std::uint8_t provisioned = 0xfc;
     /// Game types are 1 to this; the build numbers them by name from 1.
-    static constexpr std::uint8_t last_game_type = 0xfd;
+    static constexpr std::uint8_t last_game_type = 0xfb;
     /// Argument bytes of one game event: one byte counts them, a transport length.
     static constexpr std::size_t max_args = 255;
 
@@ -84,11 +88,21 @@ struct TimelineEntry {
         return type == start || type == pause;
     }
 
+    /// Whether the begin or end of provisioning.
+    bool provisioning() const {
+        return type == provision || type == provisioned;
+    }
+
+    /// Whether an event of the game, which carries arguments.
+    bool game() const {
+        return type >= 1 && type <= last_game_type;
+    }
+
     /// Encoded bytes after an entry at `previous`, or as the first entry when there is none.
     std::size_t bytes(std::optional<std::uint64_t> previous) const {
         std::size_t out = 1 + detail::varint_size(previous ? time - *previous : time);
 
-        if (boundary())
+        if (!game())
             return out;
 
         return out + 1 + args.size();
@@ -98,9 +112,11 @@ struct TimelineEntry {
 };
 
 /**
- * @brief The ordered list of what the root pushed in one session: its starts and pauses, and the game's own events.
+ * @brief The ordered list of what the root pushed in one session: its starts and pauses, the begins and ends of
+ * provisioning, and the game's own events.
  *
- * A session loads paused; starts and pauses alternate, the first a start. Times never decrease, a start or pause comes
+ * A session loads paused; starts and pauses alternate, the first a start. Provisioning begins and ends only while
+ * paused, the two alternate, and a start comes only after its end. Times never decrease, a start or pause comes
  * strictly after the start or pause before it, and no entry comes more than a u32 of milliseconds after the one before.
  * The list lives in the session-control register, so one datagram bounds it in bytes (`capacity`). Order is position:
  * a device applies the entries in order, so whether a game event came before or after a pause is the same everywhere.
@@ -116,6 +132,8 @@ struct Timeline {
     static constexpr std::size_t restart_reserve = 3 * boundary_bytes;
     /// Room a game event leaves besides: one more organizer pause and resume.
     static constexpr std::size_t organizer_reserve = 2 * boundary_bytes;
+    /// Bytes of a begin or end of provisioning, at its widest: as a start's.
+    static constexpr std::size_t provisioning_bytes = boundary_bytes;
     /// Bytes of a game event's type, time difference and argument count at their widest, before its arguments.
     static constexpr std::size_t event_fixed_bytes = 1 + 5 + 1;
 
@@ -141,25 +159,34 @@ struct Timeline {
 
     bool valid() const {
         std::size_t boundaries = 0;
+        bool provisioning = false;
         std::optional<std::uint64_t> previous;
         std::uint64_t last_boundary = 0;
 
         for (const auto& event : _entries) {
-            const bool game = event.type >= 1 && event.type <= TimelineEntry::last_game_type;
-
-            if (!game && !event.boundary())
+            if (!event.game() && !event.boundary() && !event.provisioning())
                 return false;
 
-            if ((event.boundary() && !event.args.empty()) || event.args.size() > TimelineEntry::max_args)
+            if ((!event.game() && !event.args.empty()) || event.args.size() > TimelineEntry::max_args)
                 return false;
 
             if (previous && (event.time < *previous || event.time - *previous > std::numeric_limits<std::uint32_t>::max()))
                 return false;
 
+            if (event.provisioning()) {
+                const auto expected = provisioning ? TimelineEntry::provisioned : TimelineEntry::provision;
+
+                if (event.type != expected || boundaries % 2 == 1)
+                    return false;
+
+                provisioning = !provisioning;
+            }
+
             if (event.boundary()) {
                 const auto expected = boundaries % 2 == 0 ? TimelineEntry::start : TimelineEntry::pause;
 
-                if (event.type != expected || event.time == 0 || (boundaries && event.time <= last_boundary))
+                if (event.type != expected || event.time == 0 || (boundaries && event.time <= last_boundary) ||
+                    provisioning)
                     return false;
 
                 last_boundary = event.time;
@@ -180,11 +207,22 @@ struct Timeline {
 
     /// The game's own events.
     std::uint32_t game_events() const {
-        return static_cast<std::uint32_t>(_entries.size() - boundaries());
+        return static_cast<std::uint32_t>(std::ranges::count_if(_entries, [](const auto& event) { return event.game(); }));
     }
 
     bool running() const {
         return boundaries() % 2 == 1;
+    }
+
+    /// Whether in provisioning: a kind of pause (docs/sessions.md).
+    bool provisioning() const {
+        return std::ranges::count_if(_entries, [](const auto& event) { return event.provisioning(); }) % 2 == 1;
+    }
+
+    /// The phase the session is in: its starts, pauses, and begins and ends of provisioning so far. A correction
+    /// belongs to one (`partial::Correction`).
+    std::uint32_t phase() const {
+        return static_cast<std::uint32_t>(_entries.size() - game_events());
     }
 
     /// The last start's or pause's time; 0 before the first start.
@@ -260,6 +298,30 @@ struct Timeline {
         const auto earliest = std::max(last + 1, last_time());
         TimelineEntry next{.type = running() ? TimelineEntry::pause : TimelineEntry::start,
                            .time = std::max(time, earliest)};
+
+        if (!_entries.empty() && next.time - last_time() > std::numeric_limits<std::uint32_t>::max())
+            throw std::runtime_error("the session lasted too long");
+
+        if (!fits(next, reserve))
+            throw std::runtime_error("the timeline is full: too many pauses in one session");
+
+        _entries.push_back(std::move(next));
+    }
+
+    /**
+     * @brief Appends the begin or the end of provisioning at `time`, or at the last entry's time if later.
+     * @throws std::runtime_error If the session runs, it is already so, it does not fit with `reserve` bytes left, or
+     * the session lasted too long.
+     */
+    void provision(bool on, std::uint64_t time, std::size_t reserve = 0) {
+        if (running())
+            throw std::runtime_error("provisioning begins only while the session is paused");
+
+        if (provisioning() == on)
+            throw std::runtime_error(on ? "already in provisioning" : "not in provisioning");
+
+        TimelineEntry next{.type = on ? TimelineEntry::provision : TimelineEntry::provisioned,
+                           .time = std::max(time, last_time())};
 
         if (!_entries.empty() && next.time - last_time() > std::numeric_limits<std::uint32_t>::max())
             throw std::runtime_error("the session lasted too long");
@@ -367,7 +429,7 @@ inline void put_entries(std::vector<std::uint8_t>& out, std::span<const Timeline
         put_varint(out, previous ? event.time - *previous : event.time);
         previous = event.time;
 
-        if (event.boundary())
+        if (!event.game())
             continue;
 
         out.push_back(static_cast<std::uint8_t>(event.args.size()));
@@ -382,7 +444,7 @@ inline void get_entries(Reader& in, std::uint64_t count, std::vector<TimelineEnt
         const auto time = get_varint(in, events.empty() ? 61 : 32);
         event.time = events.empty() ? time : events.back().time + time;
 
-        if (!event.boundary()) {
+        if (event.game()) {
             event.args.resize(in.get(1));
 
             for (auto& arg : event.args)

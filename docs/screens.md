@@ -50,6 +50,14 @@ It may read:
 
 A variable of the file, such as an open menu, lives on this device until it restarts. The game never sees it.
 
+### `provisioning(now, reason)`
+
+What the device shows in [provisioning](sessions.md#provisioning), in place of `render`: for example how to prepare a card. It gets what `render` gets, without `paused`. Without it the device shows the word *Provisioning*, and the card on its reader.
+
+```
+provisioning: (now, reason, guestType, guestId) => (guestId === undefined ? "Hold a truck here" : "Truck ready"),
+```
+
 ### The RG box
 
 An RG box shows plain text as it is. For buttons, return JSON:

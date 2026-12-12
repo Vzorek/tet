@@ -247,6 +247,25 @@ with service() as (root, request, port):
     assert code == 409 and not body['uncertain'], body
 
 with service() as (root, request, port):
+    # Provisioning: from a pause, values of a device or a card by field code, and back to the pause.
+    setup = request({'op':'upload', **observation(request), 'artifact':artifact(request)})[1]['object']
+    request({'op':'create', **observation(request), 'setup':setup[-4:]})
+    def ask(op, **fields): return request({'op':op, **observation(request), **fields})
+    code, body = ask('correct', device='020000000004', values='3-1')
+    assert code == 409 and 'only in provisioning' in body['error'], body
+    code, body = ask('provision', on='1')
+    assert code == 200 and body['observed']['provisioning'] == '1', body
+    code, body = ask('start')
+    assert code == 409 and 'leave provisioning' in body['error'], body
+    code, body = ask('correct', device='020000000004', values='3-1_7.2-40')
+    assert code == 200 and root.corrected == [['020000000004', '3', '1', '7:2', '40']], body
+    for wrong in (dict(values=''), dict(values='3'), dict(values='x-1'), dict(values='3--1'), dict(device='4'), dict(values='_'.join(['1-1'] * 17))):
+        assert request({'op':'correct', **observation(request), 'device':'020000000004', 'values':'1-1', **wrong})[0] == 400, wrong
+    assert ask('provision', on='2')[0] == 400
+    code, body = ask('provision', on='0')
+    assert code == 200 and body['observed']['provisioning'] == '0' and body['observed']['running'] == '0', body
+
+with service() as (root, request, port):
     # Classes linked by hand, and what the setup on the root says of the devices.
     root.classes, root.types = ['root', 'router', 'truck'], {'semaphore': ['router', 'truck'], 'reader': ['truck']}
     data = artifact(request)

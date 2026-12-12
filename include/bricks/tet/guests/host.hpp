@@ -6,6 +6,7 @@
 #include "bricks/tet/session_control.hpp"
 #include "bricks/tet/setup_validation.hpp"
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -294,8 +295,20 @@ class Host {
      * `active` false runs nothing and writes nothing but a provisioning, and before the session's first start not that.
      * Whatever applied is committed: the missed timeline events and both `onEnter`s also without an event, or before a refused one.
      */
+    /// In provisioning: sets the organizer's values on a card's state; true if it changed it (docs/cards.md).
+    using Prepare = std::function<bool(DeviceId card, const SessionGame& game, SessionGame::State& state)>;
+
+    /**
+     * One visit in provisioning: like a paused one, but a card new to the session is provisioned also before the first
+     * start, and what `prepare` sets is written to the card. Neither the host's journal nor its rules see it.
+     */
+    Visit visit(CardSession& card, const std::string& input, DeviceTime time, Own& own, const Timeline& timeline,
+                const Prepare& prepare) {
+        return visit(card, input, time, false, own, timeline, &prepare);
+    }
+
     Visit visit(CardSession& card, const std::string& input, DeviceTime time, bool active, Own& own,
-                const Timeline& timeline) {
+                const Timeline& timeline, const Prepare* prepare = nullptr) {
         // A guest still entered, whose host has not seen it leave, leaves first.
         left(own, time, active);
 
@@ -303,7 +316,7 @@ class Host {
         Visit result;
         CardImage::Header header;
         auto* hosted = m_classes.empty() ? nullptr : open(card, header, result, timeline.game_events(),
-                                                         active || timeline.boundaries() != 0);
+                                                         active || prepare || timeline.boundaries() != 0);
 
         if (!hosted)
             return result;
@@ -326,8 +339,12 @@ class Host {
         m_neighbor.emplace(Neighbor{
             .card = image.header.card, .class_index = class_index, .game = *hosted->game, .slot = image.slot});
 
-        if (!active)
+        if (!active) {
+            if (prepare && (*prepare)(image.header.card, *hosted->game, m_neighbor->slot.state))
+                write(store, image, result);
+
             return result;
+        }
 
         auto& next = m_neighbor->slot;
         const Visiting reads(turn.reads, own, m_host, m_class);
@@ -407,6 +424,22 @@ class Host {
 
     static SessionGame& game(const Hosted& hosted) {
         return *hosted.game;
+    }
+
+    /// Writes the neighbor's slot to the card, outside the game: the organizer's values in provisioning.
+    template <class Store> void write(Store& store, const CardImage& image, Visit& result) {
+        auto& next = m_neighbor->slot;
+        next.revision = image.slot.revision + 1;
+        const auto committed = store.commit(image, next);
+        result.outcome = outcome(committed);
+
+        if (committed != CardStore::Commit::Committed) {
+            m_neighbor.reset();
+            return;
+        }
+
+        result.slot = next;
+        result.number = next.events;
     }
 
     static Visit::Outcome outcome(CardStore::Commit commit) {
@@ -562,7 +595,7 @@ class Host {
         std::uint32_t position = 0;
 
         for (const auto& entry : timeline._entries) {
-            if (entry.boundary() || ++position <= next.timeline)
+            if (!entry.game() || ++position <= next.timeline)
                 continue;
 
             const auto game_time =

@@ -525,6 +525,58 @@ void live_corrections(const std::vector<std::uint8_t>& package) {
 }
 
 /**
+ * Provisioning (docs/sessions.md): from a pause, also before the first start, the organizer sets a device's values; a
+ * correction belongs to its phase, so one made in the plain pause ends when provisioning begins, and the game starts
+ * only once provisioning is left. The device shows its provisioning screen.
+ */
+void provisioning(const std::vector<std::uint8_t>& package) {
+    Field field(package);
+    field.open();
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.pause(local); });
+    field.pass(2000ms);
+
+    // Ben is out of reach: his correction of the plain pause is not delivered before provisioning begins.
+    field.away(Ben);
+    field.pass(2000ms);
+    const auto missed = correct(field, Ben, {write(field, Ecto, 4)});
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.provision(true, local); });
+    field.pass(1000ms);
+    require(status(field, missed) == Status::Undelivered, "provisioning ends the pause's pending correction");
+    require(field.settle([&] { return field.node(Ann).provisioning(); }), "Ann hears of provisioning");
+    std::optional<std::string> screen;
+    field.act(Ann, [&](tet::test::Node& n, std::uint64_t local) { screen = n.render(local); });
+    require(screen == std::optional<std::string>("Provisioning"),
+            "without a screen of the game's, the device shows its own");
+    require(!field.input(Ann, "bust"), "no event in provisioning");
+    const auto& timeline = field.node(Root).device().state().timeline;
+    require(timeline._entries.back().type == tet::TimelineEntry::provision && timeline.provisioning(),
+            "provisioning begins with an entry of the timeline");
+
+    const auto set = correct(field, Ann, {write(field, Score, 9)});
+    require(field.settle([&] { return status(field, set) == Status::Delivered && field.agreed(Ann); }, 20'000ms),
+            "delivered in provisioning");
+    require(field.value(Ann, Score) == 9 && field.root(Ann, Score) == 9, "set on her device and in the root's view");
+
+    std::string refused;
+    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
+        try {
+            n.start(local);
+        } catch (const std::runtime_error& error) {
+            refused = error.what();
+        }
+    });
+    require(refused == "leave provisioning first", "no start from provisioning");
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.provision(false, local); });
+    require(!field.node(Root).provisioning() && !field.node(Root).device().active() &&
+                timeline._entries.back().type == tet::TimelineEntry::provisioned,
+            "back to the pause, with an entry of the timeline");
+    require(field.settle([&] { return !field.node(Ann).provisioning(); }), "Ann hears of it");
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
+    require(field.node(Root).device().active(), "and on from there");
+    std::cout << "provisioning: a kind of pause, with its own corrections and screen\n";
+}
+
+/**
  * A full root warns when its journal (256 KiB here) cannot hold its members' records for the game's expected hours; it
  * checks when a session loads, so a restart after the players joined counts them.
  */
@@ -837,6 +889,7 @@ int main(int argc, char** argv) {
     pausable(read_package(argv[1], "lights-score-paused"));
     corrections(read_package(argv[1], "lights-score-paused"));
     live_corrections(read_package(argv[1], "lights-score-live"));
+    provisioning(read_package(argv[1], "lights-score"));
     expected_hours(read_package(argv[1], "lights-score"));
     invariants(read_package(argv[1], "full-invariants"));
     relaying(read_package(argv[1], "lights-score"), true);

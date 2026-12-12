@@ -54,9 +54,11 @@ At most once a second the root checks the game's [invariants](rules.md#invariant
 
 ## Corrections
 
-While the game is paused, after its first start, `correct` on the console sets values of a device. The root floods the correction each second until the device's record of it (`X`) comes back. What has not arrived when the game goes on is dropped.
+While the game is paused, after its first start, `correct` on the console sets values of a device. The root floods the correction each second until the device's record of it (`X`) comes back. What has not arrived when the game goes on, or when [provisioning](sessions.md#provisioning) begins or ends, is dropped.
 
 This is the only way to change a device's own state but by the game's rules. With [live corrections](#live-corrections) the organizer corrects at any time, and a merge may change it too.
+
+Each correction names its *phase* (`Timeline::phase`): the pause, or provisioning in it. A device applies it only in that phase. With live corrections, one made outside provisioning, and every merge, names no phase (`Correction::live`) and is applied whenever it arrives. In provisioning the same corrections set values under a partial root too, and of cards (`PartialSession::correct`).
 
 ## Publishing
 
