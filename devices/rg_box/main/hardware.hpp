@@ -67,6 +67,9 @@ class BoxHardware {
     }
 
     const std::string& identifier() const { return m_identifier; }
+
+    /// Whether a finger is on the screen now.
+    bool touched() { return m_display.touched(); }
     void set_identifier(const std::string& value) {
         Settings::store_identifier(value);
         m_identifier = value;

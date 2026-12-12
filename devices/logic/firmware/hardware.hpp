@@ -36,7 +36,9 @@ template <std::size_t... Index> struct PressList<std::index_sequence<Index...>> 
  * name, as is `in <name>` on the console; `reading(<name>)` is 1 while it is held. Each render sets the LEDs of both
  * strips (`decode_screen`), plays its sound once until the sound changes, and is printed as `TET OUTPUT <ms> <output>`
  * when it changes. A hard error turns the status strip red and the 10×10 dark, sounds `hard_error_tones`, and prints
- * `TET ERROR <Name>`. `blink` flashes both strips white for 5 s and sounds `locate_tones`.
+ * `TET ERROR <Name>`. `blink` flashes both strips white for 5 s and sounds `locate_tones`. On the root, the status
+ * strip is blue in place of the game's, but for a hard error; `confirm` flashes both strips blue for 2 s as it becomes the
+ * root (docs/devices.md#one-of-them-is-the-root).
  */
 class LogicHardware {
   public:
@@ -52,6 +54,10 @@ class LogicHardware {
         inputs.mode = GPIO_MODE_INPUT;
         inputs.pull_up_en = GPIO_PULLUP_ENABLE;
         ESP_ERROR_CHECK(gpio_config(&inputs));
+
+        // A button held from power-on, as the buttons that make the root are, is no press.
+        for (std::size_t i = 0; i < buttons.size(); ++i)
+            m_held[i] = gpio_get_level(Pins::buttons[i]) == 0;
 
         gpio_config_t power{};
         power.pin_bit_mask = 1ULL << Pins::led_power;
@@ -137,6 +143,16 @@ class LogicHardware {
         m_buzzer.play(locate_tones);
     }
 
+    /// Whether the board is the root, shown until it changes.
+    void root(bool is_root) {
+        m_root = is_root;
+    }
+
+    /// The board has just become the root.
+    void confirm(std::uint64_t now_ms) {
+        m_confirm_until_ms = now_ms + s_confirm_ms;
+    }
+
     /// The board has no card reader.
     std::optional<bricks::tet::GuestType> guest() const {
         return std::nullopt;
@@ -153,6 +169,7 @@ class LogicHardware {
 
   private:
     static constexpr std::uint64_t s_blink_ms = 5000;
+    static constexpr std::uint64_t s_confirm_ms = 2000;
     static constexpr std::uint64_t s_phase_ms = 250;
     /// Unchanged colours are sent again this often, should the radio have disturbed a frame.
     static constexpr std::uint64_t s_refresh_ms = 1000;
@@ -170,6 +187,8 @@ class LogicHardware {
     std::optional<Screen> m_sent;
     std::uint64_t m_sent_ms = 0;
     std::uint64_t m_blink_until_ms = 0;
+    std::uint64_t m_confirm_until_ms = 0;
+    bool m_root = false;
 
     static constexpr std::size_t index_of(std::string_view name) {
         std::size_t i = 0;
@@ -182,9 +201,19 @@ class LogicHardware {
 
     void show(std::uint64_t now_ms) {
         constexpr Colour white{._red = 255, ._green = 255, ._blue = 255};
+        constexpr Colour blue{._blue = 255};
         Screen screen; // The strips only: copying the sound every pass would allocate.
         screen._status = m_screen._status;
         screen._display = m_screen._display;
+
+        if (m_root && !m_error)
+            screen._status.fill(blue);
+
+        if (now_ms < m_confirm_until_ms) {
+            const bool lit = now_ms / s_phase_ms % 2 == 0;
+            screen._status.fill(lit ? blue : Colour{});
+            screen._display.fill(lit ? blue : Colour{});
+        }
 
         if (now_ms < m_blink_until_ms) {
             const bool lit = now_ms / s_phase_ms % 2 == 0;

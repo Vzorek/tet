@@ -16,6 +16,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 namespace bricks::tet::robodeck {
@@ -53,7 +54,9 @@ inline constexpr std::size_t polled_buttons = 1;
  * The deck's buttons, its 64×64 panel and its RGB LED, and the serial console. A press is the event of its button's
  * name, as is `in <name>` on the console; `reading(<name>)` is 1 while it is held. Each render sets the panel's pixels
  * (`decode_screen`) and is printed as `TET OUTPUT <ms> <output>` when it changes. A hard error darkens the panel but for
- * a red frame, and prints `TET ERROR <Name>`. `blink` flashes a white frame on the panel, and the RGB LED, for 5 s.
+ * a red frame, and prints `TET ERROR <Name>`. `blink` flashes a white frame on the panel, and the RGB LED, for 5 s. On
+ * the root, the panel's top row is blue over the game's picture and the RGB LED glows dim blue; `confirm` flashes a blue
+ * frame and the LED for 2 s as it becomes the root (docs/devices.md#one-of-them-is-the-root).
  */
 class RoboDeckHardware {
   public:
@@ -145,6 +148,18 @@ class RoboDeckHardware {
         m_led.start(now_ms);
     }
 
+    /// Whether the deck is the root, shown until it changes: the panel's top row blue, the RGB LED a dim blue.
+    void root(bool is_root) {
+        m_root = is_root;
+        m_led.root(is_root);
+    }
+
+    /// The deck has just become the root: the panel's frame and the RGB LED flash blue for 2 s.
+    void confirm(std::uint64_t now_ms) {
+        m_confirm_until_ms = now_ms + s_confirm_ms;
+        m_led.confirm(now_ms);
+    }
+
     /// The deck has no card reader of its own.
     std::optional<bricks::tet::GuestType> guest() const {
         return std::nullopt;
@@ -166,11 +181,13 @@ class RoboDeckHardware {
     static constexpr bool flipped = false;
 #endif
     static constexpr std::uint64_t s_blink_ms = 5000;
+    static constexpr std::uint64_t s_confirm_ms = 2000;
     static constexpr std::uint64_t s_phase_ms = 250;
     /// An unchanged picture is sent again this often, should the display board have restarted or lost a frame.
     static constexpr std::uint64_t s_refresh_ms = 1000;
     static constexpr Colour s_red{._red = 255};
     static constexpr Colour s_white{._red = 255, ._green = 255, ._blue = 255};
+    static constexpr Colour s_blue{._blue = 255};
 
     Panel m_panel;
     bricks::tet::BlinkLeds<1> m_led;
@@ -182,9 +199,11 @@ class RoboDeckHardware {
     Screen m_screen;
     /// Counts changes of `m_screen` and `m_error`, so that a picture is compared without keeping a copy.
     std::uint32_t m_drawn = 0;
-    std::optional<std::pair<std::uint32_t, std::optional<Colour>>> m_sent;
+    std::optional<std::tuple<std::uint32_t, std::optional<Colour>, bool>> m_sent;
     std::uint64_t m_sent_ms = 0;
     std::uint64_t m_blink_until_ms = 0;
+    std::uint64_t m_confirm_until_ms = 0;
+    bool m_root = false;
 
     static constexpr std::size_t index_of(std::string_view name) {
         std::size_t i = 0;
@@ -198,12 +217,18 @@ class RoboDeckHardware {
     void show(std::uint64_t now_ms) {
         std::optional<Colour> frame;
 
+        const bool lit = now_ms / s_phase_ms % 2 == 0;
+
         if (m_error)
             frame = s_red;
-        else if (now_ms < m_blink_until_ms && now_ms / s_phase_ms % 2 == 0)
+        else if (now_ms < m_blink_until_ms && lit)
             frame = s_white;
+        else if (now_ms < m_confirm_until_ms && lit)
+            frame = s_blue;
 
-        const auto picture = std::pair(m_drawn, frame);
+        // The root's top row, over the game's picture but under a hard error, a blink and its own flash.
+        const bool root_row = m_root && !m_error;
+        const auto picture = std::tuple(m_drawn, frame, root_row);
 
         if (picture == m_sent && now_ms < m_sent_ms + s_refresh_ms)
             return;
@@ -213,7 +238,10 @@ class RoboDeckHardware {
         for (std::size_t y = 0; y < Screen::side; ++y)
             for (std::size_t x = 0; x < Screen::side; ++x) {
                 const bool edge = x == 0 || y == 0 || x == last || y == last;
-                m_panel.set(x, y, frame && edge ? *frame : m_error ? Colour{} : m_screen.at(x, y));
+                m_panel.set(x, y, frame && edge      ? *frame
+                                  : m_error            ? Colour{}
+                                  : root_row && y == 0 ? s_blue
+                                                       : m_screen.at(x, y));
             }
 
         m_sent = picture;

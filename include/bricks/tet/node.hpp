@@ -39,9 +39,12 @@ static_assert(RegisterPacket::max_bytes <= bayou::link_datagram_bytes,
  * library's two.
  */
 template <chronicler::Journal Log> struct BasicNodeStorage {
-    typename Log::Partition journal;
+    typename Log::Partition journal; ///< A root's own journal where the device has one, else the device's.
     chronicler::PartitionHandle first_library;
     chronicler::PartitionHandle second_library;
+    /// A root with a journal of its own: the device's journal, left as it was, from which it learns the last command
+    /// it knew of as a device (`Device::floor`).
+    std::optional<typename Log::Partition> device_journal{};
 };
 
 using NodeStorage = BasicNodeStorage<chronicler::Chronicler>;
@@ -137,7 +140,19 @@ class Node {
         if (!m_is_root)
             m_airtime.attach(m_guest_sender, Airtime::Priority::Requests);
 
+        if (m_is_root && storage.device_journal)
+            m_device.raise_floor(Device(*storage.device_journal, mac, limit, false, m_random, {}).state().seq);
+
         bind(static_cast<const typename H::Events*>(nullptr));
+    }
+
+    bool is_root() const {
+        return m_is_root;
+    }
+
+    /// Whether another root advertised itself at or after `since_ms` (docs/devices.md).
+    bool heard_root(std::uint64_t since_ms) const {
+        return m_replicator.heard_root(since_ms);
     }
 
     ~Node() {
@@ -160,6 +175,14 @@ class Node {
             throw std::runtime_error("a root's session control is never cleared: new sessions could reuse its session ids");
 
         Device::clear_legacy_storage(storage.journal);
+    }
+
+    /**
+     * @brief Begins a root's own journal anew, as a device becomes the root (docs/devices.md#one-of-them-is-the-root):
+     * the sessions of its earlier time as the root are gone. Formats it, which takes as long for any size.
+     */
+    static void clear_root_journal(typename Log::Partition journal) {
+        Log::create(journal, 0, false);
     }
 
     /**

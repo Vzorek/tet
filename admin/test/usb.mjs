@@ -3,9 +3,9 @@
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
-const status = mac => `TET STATUS root=1 mac=${mac} session=00000005 setup=0001 game=0000000000000003 seq=3 running=1 started=1 error=none\n`;
+const status = (mac, root = 1) => `TET STATUS root=${root} mac=${mac} session=00000005 setup=0001 game=0000000000000003 seq=3 running=1 started=1 error=none\n`;
 class Port {
-  commands = []; opens = 0; lose = ''; hang = false; stuck = false;
+  commands = []; opens = 0; lose = ''; hang = false; stuck = false; root = 1;
   constructor(mac, vendor = 0x303a) { this.mac = mac; this.vendor = vendor; }
   getInfo() { return { usbVendorId: this.vendor }; }
   async open() {
@@ -18,7 +18,8 @@ class Port {
       const command = new TextDecoder().decode(bytes).trim(), [verb] = command.split(' ');
       this.commands.push(command);
       if (verb === this.lose) { this.lose = ''; if (this.stuck) await new Promise(() => {}); return; }
-      if (this.mac) this.say(verb === 'status' ? status(this.mac) : verb.startsWith('sync') ? `TET ERROR ${verb}: unknown command\n` : `TET OK ${verb} 1\n`);
+      if (command === 'root 1 now') { this.root = 1; this.say('TET ROLE root=1\nTET OK root 0\n'); return; }
+      if (this.mac) this.say(verb === 'status' ? status(this.mac, this.root) : verb.startsWith('sync') ? `TET ERROR ${verb}: unknown command\n` : `TET OK ${verb} 1\n`);
     } });
   }
   async close() { if (this.readable.locked || this.writable.locked) throw new Error('locked'); }
@@ -80,5 +81,15 @@ picked = A; A.refuse = false;
 assert.equal(await page.choose(), true);
 assert.equal((await ask(page, 'op=status')).observed.mac, A.mac);
 assert.equal(page.taken(), false);
-console.log('USB: which port, lost answers, hung openings and writes, and a port taken passed');
+
+// An ordinary device answers its status and nothing else, until the page makes it the root, in place, over the same opening.
+page = await start(); ports = [A]; A.root = 0; A.commands = [];
+observed = (await ask(page, 'op=status')).observed;
+assert.deepEqual([observed.mac, observed.root, observed.loaded], [A.mac, false, false]);
+assert.match((await ask(page, 'op=pause&' + guard)).error, /not a TET root/);
+assert.ok(!A.commands.includes('pause'));
+observed = (await ask(page, 'op=make-root&' + guard)).observed;
+assert.deepEqual([observed.root, observed.loaded, A.root, A.opens], [true, true, 1, 1]);
+assert.equal(A.commands.filter(c => c === 'root 1 now').length, 1);
+console.log('USB: which port, lost answers, hung openings and writes, a port taken, and a device made the root passed');
 process.exit();

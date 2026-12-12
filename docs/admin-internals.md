@@ -34,13 +34,15 @@ Only one program may hold the root's console.
 
 ## Talking to the root
 
-The page posts to `/api/root`: `status`, `upload`, `create`, `start`, `pause`, `link`, `place`, `param`, `conflict` and others. There is no way to send the root an arbitrary line.
+The page posts to `/api/root`: `status`, `upload`, `create`, `start`, `pause`, `link`, `place`, `param`, `conflict`, `make-root` and others. There is no way to send the root an arbitrary line.
+
+A device that is not the root answers only `status`, with `root` false and `loaded` false; everything else is refused (`Connected station is not a TET root`). `make-root`, bound like a command to what the page saw, sends it `root 1 now` and answers with its status as the root ([console](console.md#root-01-now)). The page asks the organizer before it sends it (`asRoot` in `web/app.js`).
 
 `upload` stores a setup under its number (`store` in `src/root.cpp`). `create` takes the setup's number, four hexadecimal digits. `session` reads the loaded session: its number, the root, the game, the setup's number and the setup as the root holds it. The workspace keeps it with the game it was made from only if that setup is the same (`record-session` in `src/core.cpp`).
 
 A request that changes something says which root and session the page saw last, and whether the game ran: `mac`, `session` and `running` (`RootProxy::execute` in `src/root.cpp`). If the root's are others, nothing is done. The root's counter `seq` is not among them: devices that join move it, and a Pause would be refused while they do.
 
-Every answer carries the root's status, with `loaded` (it has a session) and `started` (that session was ever started), as the root says them (`started=` of the console's `status`). The page, Studio and the live view test those; none compares the session with zeros of its own, as the proxy formats "no session" its own way (`Status::no_session`).
+Every answer carries the root's status, with `loaded` (it has a session), `started` (that session was ever started) and `root` (it is the root), as the root says them (`started=` of the console's `status`). The page, Studio and the live view test those; none compares the session with zeros of its own, as the proxy formats "no session" its own way (`Status::no_session`).
 
 Start and Pause are sent until the root's status shows them done (`retried` in `web/app.js`): after a refusal because the root changed meanwhile, or an answer that got lost, the page reads the root's status and sends the command again while the session is the same and `running` is not yet what the command asked for, up to 10 times. Every other command is never sent twice: if its answer got lost, the page reads the root's status, and the organizer decides.
 

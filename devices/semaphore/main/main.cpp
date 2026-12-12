@@ -1,6 +1,7 @@
 // One image for every board: a device plays the class the organizer stored on it (`linked`), else its setup row's, else
 // the one it declares (`class`, both kept in NVS). Inputs, outputs and root commands go over the serial console, one command per line: the
 // console is the board's `Hardware` (docs/porting.md), the first one, for the bench.
+#include "bricks/buttons/idf.hpp"
 #include "bricks/disnet/esp_now.hpp"
 #include "bricks/disnet/mesh.hpp"
 #include "bricks/disnet/radio_link.hpp"
@@ -12,12 +13,14 @@
 #include "bricks/tet/console_views.hpp"
 #include "bricks/tet/failure_log.hpp"
 #include "bricks/tet/node.hpp"
+#include "bricks/tet/root_role.hpp"
 #include "bricks/tet/words.hpp"
 #include "../../common/blink_leds.hpp"
 #include "../../common/corrections_console.hpp"
 #include "../../common/radio_power.hpp"
 #include "../../common/recovery.hpp"
 
+#include "driver/gpio.h"
 #include "driver/usb_serial_jtag.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
@@ -50,6 +53,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -198,9 +202,15 @@ bricks::tet::NodeStorage storage(bool is_root) {
         is_root ? esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "tet_root_journal")
                 : nullptr;
 
-    return {.journal = root_journal ? root_journal : find_partition("tet_journal"),
+    if (!root_journal)
+        return {.journal = find_partition("tet_journal"),
+                .first_library = find_partition("tet_lib_a"),
+                .second_library = find_partition("tet_lib_b")};
+
+    return {.journal = root_journal,
             .first_library = find_partition("tet_lib_a"),
-            .second_library = find_partition("tet_lib_b")};
+            .second_library = find_partition("tet_lib_b"),
+            .device_journal = find_partition("tet_journal")};
 }
 
 /// Found once at boot, so recording a failure later allocates nothing. `wipe` keeps it; a full log overwrites its oldest.
@@ -229,7 +239,7 @@ void erase_partitions(std::initializer_list<const char*> labels) {
     }
 }
 
-bool load_is_root() {
+bricks::tet::RootSetting load_root_setting() {
     nvs_handle_t nvs;
     std::uint8_t value = 0;
 
@@ -238,7 +248,7 @@ bool load_is_root() {
         nvs_close(nvs);
     }
 
-    return value != 0;
+    return value > 2 ? bricks::tet::RootSetting::Root : static_cast<bricks::tet::RootSetting>(value);
 }
 
 /// A text kept in NVS; empty: none.
@@ -269,10 +279,10 @@ void store_text(const char* key, const std::string& name) {
     nvs_close(nvs);
 }
 
-void store_is_root(bool is_root) {
+void store_root_setting(bricks::tet::RootSetting setting) {
     nvs_handle_t nvs;
     ESP_ERROR_CHECK(nvs_open("tet", NVS_READWRITE, &nvs));
-    ESP_ERROR_CHECK(nvs_set_u8(nvs, "root", is_root));
+    ESP_ERROR_CHECK(nvs_set_u8(nvs, "root", static_cast<std::uint8_t>(setting)));
     ESP_ERROR_CHECK(nvs_commit(nvs));
     nvs_close(nvs);
 }
@@ -286,25 +296,72 @@ struct Light {
     static constexpr std::string_view name = "light";
 };
 
+/// A gesture of SW1 (`Button` 0) or SW2 (1) as the game's event, `sw1_clicked` for a click of SW1 (bricks buttons).
+template <std::size_t Button, typename Gesture>
+struct SwitchEvent {
+  private:
+    static constexpr auto text = [] {
+        std::array<char, 4 + Gesture::name.size()> out{'s', 'w', static_cast<char>('1' + Button), '_'};
+        std::copy(Gesture::name.begin(), Gesture::name.end(), out.begin() + 4);
+        return out;
+    }();
+
+  public:
+    static constexpr std::string_view name{text.data(), text.size()};
+};
+
+template <std::size_t Button>
+using SwitchEvents = bricks::utility::type_list::type<
+    SwitchEvent<Button, bricks::buttons::Pressed>, SwitchEvent<Button, bricks::buttons::Released>,
+    SwitchEvent<Button, bricks::buttons::Clicked>, SwitchEvent<Button, bricks::buttons::DoubleClicked>,
+    SwitchEvent<Button, bricks::buttons::HoldStarted>, SwitchEvent<Button, bricks::buttons::HoldEnded>>;
+
 /**
- * The serial console as the board's hardware. `in <event>` posts a named event; each render tick's result is printed
- * as `TET OUTPUT <ms> <output>` when it changes, and a hard error as `TET ERROR <Name>` when it starts or changes,
- * instead of the output. Its physical readings are placeholders a bench script sets with `set <reading> <value>`: a
- * `button` (0 or 1, from 0) and a `battery` percentage (from 100), until a board reads a real button and battery.
+ * The serial console and the two buttons as the board's hardware. The buttons' gestures are events (`sw1_clicked`,
+ * `both_clicked`, ...) and their statuses readings (`sw1`, `sw2`: 0 released, 1 pressed, 2 held past half a second); `in
+ * <event>` posts any event by its name. Each render tick's result is printed as `TET OUTPUT <ms> <output>` when it
+ * changes, and a hard error as `TET ERROR <Name>` when it starts or changes, instead of the output. A `battery`
+ * percentage (from 100) is a placeholder a bench script sets with `set battery <value>`, until a board reads its battery.
  */
 class ConsoleHardware {
   public:
-    using Events = bricks::utility::type_list::type<Tap, Light>;
+    using Events = bricks::utility::type_list::concat_t<bricks::utility::type_list::type<Tap, Light>, SwitchEvents<0>,
+                                                      SwitchEvents<1>,
+                                                      bricks::utility::type_list::type<bricks::buttons::BothClicked>>;
     using State = std::optional<std::string>;
 
     template <typename Event>
     void on(std::function<void(const Event&)> handler) {
-        std::get<std::function<void(const Event&)>>(m_handlers) = std::move(handler);
+        m_handlers[Event::name] = [handler = std::move(handler)] { handler(Event{}); };
     }
 
-    /// Posts the event named `name`; false if the console has none of that name.
+    /// Posts the event named `name`; false if the hardware has none of that name.
     bool post(std::string_view name) {
-        return post<Tap>(name) || post<Light>(name);
+        const auto found = m_handlers.find(name);
+
+        if (found == m_handlers.end() || !found->second)
+            return false;
+
+        found->second();
+        return true;
+    }
+
+    /// A gesture of the buttons, as the event of its button.
+    template <typename Gesture>
+    void gesture(const Gesture& gesture) {
+        if constexpr (std::is_same_v<Gesture, bricks::buttons::BothClicked>)
+            post(Gesture::name);
+        else
+            post(gesture._button == 0 ? SwitchEvent<0, Gesture>::name : SwitchEvent<1, Gesture>::name);
+    }
+
+    /// The buttons' statuses, for their readings.
+    void buttons(bricks::buttons::Statuses statuses) {
+        if (statuses == m_buttons)
+            return;
+
+        m_buttons = statuses;
+        ++m_version;
     }
 
     void apply(const State& state) {
@@ -326,19 +383,17 @@ class ConsoleHardware {
 
     /// Sets placeholder reading `name`, and says so (`update`); false if the console has none of that name.
     bool set(std::string_view name, std::int32_t value) {
-        auto* reading = name == "button" ? &m_button : name == "battery" ? &m_battery : nullptr;
-
-        if (!reading)
+        if (name != "battery")
             return false;
 
-        *reading = value;
+        m_battery = value;
         ++m_version;
         return true;
     }
 
     std::optional<std::int32_t> reading(std::string_view name) const {
-        if (name == "button")
-            return m_button;
+        if (name == "sw1" || name == "sw2")
+            return static_cast<std::int32_t>(m_buttons[name == "sw1" ? 0 : 1]);
 
         return name == "battery" ? std::optional(m_battery) : std::nullopt;
     }
@@ -363,26 +418,81 @@ class ConsoleHardware {
     }
 
   private:
-    std::tuple<std::function<void(const Tap&)>, std::function<void(const Light&)>> m_handlers;
+    std::map<std::string_view, std::function<void()>, std::less<>> m_handlers; ///< By the event's name.
     std::string m_shown = "?";
     std::optional<bricks::tet::Error> m_error;
-    std::int32_t m_button = 0;
+    bricks::buttons::Statuses m_buttons{};
     std::int32_t m_battery = 100;
-    std::uint32_t m_version = 0; ///< Raised by every `set`, as a board's `update()` would be.
-
-    template <typename Event>
-    bool post(std::string_view name) {
-        const auto& handler = std::get<std::function<void(const Event&)>>(m_handlers);
-
-        if (name != Event::name || !handler)
-            return false;
-
-        handler(Event{});
-        return true;
-    }
+    std::uint32_t m_version = 0; ///< Raised by every `set` and change of the buttons, as a board's `update()` would be.
 };
 
 using Node = bricks::tet::Node<ConsoleHardware>;
+
+/// Makes this device the root (docs/devices.md#one-of-them-is-the-root). Its own journal as the root begins anew, unless
+/// it is still the root and only listening for another at boot.
+void make_root() {
+    if (load_root_setting() != bricks::tet::RootSetting::Root)
+        Node::clear_root_journal(find_partition("tet_root_journal"));
+
+    store_root_setting(bricks::tet::RootSetting::Root);
+}
+
+/**
+ * The board's two buttons, SW1 at GPIO 1 and SW2 at GPIO 0, to ground when pressed (the board's own firmware, SemiSemafor's
+ * pinout.hpp). Neither is a strapping pin of the ESP32-C3 (2, 8 and 9), so holding them at reset changes nothing of its
+ * boot. Their gestures come from a bricks `buttons::Pair` through a bricks event loop without a task of its own, which
+ * `poll` runs on the main loop, so that they reach the node on the task that owns it.
+ */
+class Switches {
+  public:
+    explicit Switches(ConsoleHardware& hardware)
+        : m_pair(m_pins.held(), now_ms()),
+          m_loop(Loop::create_basic(loop_args())),
+          m_sender(m_loop, 0),
+          m_hardware(hardware) {
+        listen(static_cast<bricks::buttons::Events*>(nullptr));
+    }
+
+    /// Every pass of the main loop.
+    void poll(std::uint64_t now) {
+        m_pair.tick(now, m_pins.held(), m_sender);
+        m_loop.run(0);
+        m_hardware.buttons(m_pair.status());
+    }
+
+    /// Both held, debounced, also since switching on: they make the device the root.
+    bool both_held() const {
+        const auto held = m_pair.held();
+        return held[0] && held[1];
+    }
+
+  private:
+    using Loop = bricks::events::EventLoopManaged<bricks::buttons::EventBase>;
+
+    /// No task of its own: `poll` runs it. Room for more than a pass's events.
+    static esp_event_loop_args_t loop_args() {
+        esp_event_loop_args_t args{};
+        args.queue_size = 16;
+        args.task_name = nullptr;
+        return args;
+    }
+
+    bricks::buttons::GpioPair m_pins{GPIO_NUM_1, GPIO_NUM_0};
+    bricks::buttons::Pair m_pair;
+    Loop m_loop;
+    bricks::buttons::LoopSender<Loop> m_sender;
+    ConsoleHardware& m_hardware;
+
+    template <typename... Gestures>
+    void listen(bricks::utility::type_list::type<Gestures...>*) {
+        (m_loop.on<Gestures>([this](const Gestures& gesture) {
+            // A press in the first seconds may be the start of the root's buttons: it is not the game's.
+            if (gesture._start >= bricks::tet::RootHold::window_ms)
+                m_hardware.gesture(gesture);
+        }),
+         ...);
+    }
+};
 
 void restart() {
     printf("TET RESTARTING\n");
@@ -454,9 +564,38 @@ class PartialWatch {
 /// Console commands. Every one is answered with a line starting with TET OK, or TET ERROR.
 class Console {
   public:
-    Console(Node& node, ConsoleHardware& hardware, bool is_root) : m_node(node), m_hardware(hardware), m_is_root(is_root) {}
+    explicit Console(ConsoleHardware& hardware) : m_hardware(hardware) {}
+
+    /// The node to command, again each time the device changes its role.
+    void attach(Node& node, bool is_root) {
+        m_node = &node;
+        m_is_root = is_root;
+        m_becoming_root = false;
+    }
+
+    /// `root 1 now` asked this ordinary device to become the root; the next lines wait for the root's node.
+    bool becoming_root() const {
+        return m_becoming_root;
+    }
 
     void poll() {
+        // What came after `root 1 now`, for the root's node.
+        for (std::size_t i = 0; i < m_pending.size(); ++i) {
+            if (m_pending[i] != '\n') {
+                m_line += m_pending[i];
+                continue;
+            }
+
+            execute();
+            m_line.clear();
+
+            if (m_becoming_root) {
+                m_pending.erase(0, i + 1);
+                return;
+            }
+        }
+
+        m_pending.clear();
         char buffer[64];
         int count;
 
@@ -469,15 +608,22 @@ class Console {
 
                 execute();
                 m_line.clear();
+
+                if (m_becoming_root) {
+                    m_pending.assign(buffer + i + 1, buffer + count);
+                    return;
+                }
             }
         }
     }
 
   private:
-    Node& m_node;
+    Node* m_node = nullptr;
     ConsoleHardware& m_hardware;
-    bool m_is_root;
+    bool m_is_root = false;
+    bool m_becoming_root = false;
     std::string m_line;
+    std::string m_pending;
     std::vector<std::uint8_t> m_data;
 
     void execute() {
@@ -510,28 +656,28 @@ class Console {
         if (name.empty())
             return;
 
-        if (auto query = bricks::tet::library_query(m_node.library(), m_line)) {
+        if (auto query = bricks::tet::library_query(m_node->library(), m_line)) {
             printf("%s\n", query->c_str());
             return;
         }
 
-        if (auto query = bricks::tet::views_query(m_node.partial(), device_mac(), m_line, now_ms())) {
+        if (auto query = bricks::tet::views_query(m_node->partial(), device_mac(), m_line, now_ms())) {
             printf("%s\n", query->c_str());
             return;
         }
 
-        if (auto reply = bricks::tet::linking_command(m_node, m_line, now_ms())) {
+        if (auto reply = bricks::tet::linking_command(*m_node, m_line, now_ms())) {
             printf("%s\n", reply->c_str());
             return;
         }
 
-        if (auto reply = bricks::tet::params_command(m_node, m_line, now_ms())) {
+        if (auto reply = bricks::tet::params_command(*m_node, m_line, now_ms())) {
             printf("%s\n", reply->c_str());
             return;
         }
 
         if (name == "status") {
-            print_status(m_node, m_is_root);
+            print_status(*m_node, m_is_root);
             return;
         }
 
@@ -549,40 +695,40 @@ class Console {
         } else if (name == "put") {
             const auto data = std::move(m_data);
             m_data.clear();
-            result = m_node.library().put(data);
+            result = m_node->library().put(data);
         } else if (name == "failures") {
             failures().each([](const auto& failure) { print_failure("TET FAILURE", failure); });
             result = failures().used();
         } else if (name == "has") {
-            result = m_node.library().contains(read_hex(in));
+            result = m_node->library().contains(read_hex(in));
         } else if (name == "create") {
-            result = m_node.create_session(static_cast<std::uint16_t>(read_hex(in)), now_ms());
+            result = m_node->create_session(static_cast<std::uint16_t>(read_hex(in)), now_ms());
         } else if (name == "start") {
-            m_node.start(now_ms());
+            m_node->start(now_ms());
         } else if (name == "pause") {
-            m_node.pause(now_ms());
+            m_node->pause(now_ms());
         } else if (name == "provision") {
-            corrections_console::provision(m_node, in, now_ms());
+            corrections_console::provision(*m_node, in, now_ms());
         } else if (name == "correct") {
-            result = corrections_console::correct(m_node, read_hex(in), in, now_ms());
+            result = corrections_console::correct(*m_node, read_hex(in), in, now_ms());
         } else if (name == "corrections") {
-            result = corrections_console::list(m_node);
+            result = corrections_console::list(*m_node);
         } else if (name == "conflicts") {
-            result = corrections_console::conflicts(m_node, in, now_ms());
+            result = corrections_console::conflicts(*m_node, in, now_ms());
         } else if (name == "share") {
-            result = corrections_console::share(m_node, in, now_ms());
+            result = corrections_console::share(*m_node, in, now_ms());
         } else if (name == "in") {
             // Answers whether the event became an event of the game.
             std::string event;
             in >> event;
-            const auto before = m_node._events;
+            const auto before = m_node->_events;
 
             if (!m_hardware.post(event))
                 throw std::runtime_error("unknown event");
 
-            result = m_node._events - before;
+            result = m_node->_events - before;
         } else if (name == "set") {
-            // A placeholder physical reading: `set button 1`.
+            // A placeholder physical reading: `set battery 40`.
             std::string reading;
             std::int32_t value = 0;
             in >> reading >> value;
@@ -590,7 +736,23 @@ class Console {
             if (!m_hardware.set(reading, value))
                 throw std::runtime_error("unknown reading");
         } else if (name == "root") {
-            store_is_root(read_hex(in) != 0);
+            // `root 1` from the next restart, `root 1 now` at once, `root 0` from the next restart.
+            const bool root = read_hex(in) != 0;
+            std::string when;
+            in >> when;
+
+            if (when == "now" && root)
+                m_becoming_root = !m_is_root;
+            else if (!when.empty())
+                throw std::runtime_error("only root 1 takes now");
+            else if (!root)
+                store_root_setting(bricks::tet::RootSetting::Device);
+            else if (m_is_root)
+                store_root_setting(bricks::tet::RootSetting::Root);
+            else if (load_root_setting() != bricks::tet::RootSetting::Root) {
+                Node::clear_root_journal(find_partition("tet_root_journal"));
+                store_root_setting(bricks::tet::RootSetting::Made);
+            }
         } else if (name == "class") {
             std::string class_name;
             in >> class_name;
@@ -608,9 +770,9 @@ class Console {
             in >> colour >> marking;
 
             if (colour == "off")
-                m_node.label(std::nullopt);
+                m_node->label(std::nullopt);
             else
-                m_node.label(bricks::tet::bayou::CardLabel{.colour = static_cast<std::uint8_t>(std::stoul(colour)),
+                m_node->label(bricks::tet::bayou::CardLabel{.colour = static_cast<std::uint8_t>(std::stoul(colour)),
                                                            .marking = static_cast<std::uint16_t>(marking)});
         } else if (name == "isolate") {
             reach.isolated = read_hex(in) != 0;
@@ -633,11 +795,11 @@ class Console {
             erase_partitions({"tet_lib_a", "tet_lib_b"});
             restart();
         } else if (name == "peers") {
-            for (const auto& [mac, peer] : m_node.replicator()._peers)
+            for (const auto& [mac, peer] : m_node->replicator()._peers)
                 printf("TET PEER %012llx %s root=%d %llu ms ago\n", mac, peer.device_type.c_str(), peer.is_root,
                        now_ms() - peer.heard_ms);
 
-            result = m_node.replicator()._peers.size();
+            result = m_node->replicator()._peers.size();
         } else if (name == "restart") {
             restart();
         } else if (name == "crash") {
@@ -663,81 +825,119 @@ class Console {
     // Each pass reads every frame heard since the last.
     Mesh mesh(bricks::tet::firmware_mesh(transport.my_address(), static_cast<std::uint16_t>(esp_random())), links);
 
-    const bool is_root = load_is_root();
+    const auto setting = load_root_setting();
+
+    if (setting == bricks::tet::RootSetting::Made)
+        store_root_setting(bricks::tet::RootSetting::Root);
+
+    bricks::tet::RootRole role(setting, now_ms());
     // On the heap, off the 24 KiB main task; a loaded session (relay ring included) is a further heap allocation.
     const auto console_hardware = std::make_unique<ConsoleHardware>();
-    const auto owned = std::make_unique<Node>(*console_hardware, storage(is_root), device_mac(), device_type,
-                                              load_text("class"), bricks::disnet::mesh::payload_bytes, is_root, random_u64);
-    auto& node = *owned;
-
-    node.send = [&](const bricks::disnet::mesh::SendOptions& options, std::span<const std::uint8_t> bytes) {
-        if (reach.isolated)
-            return bricks::disnet::mesh::SendResult::Queued;
-
-        ++stats.sent[bytes[0]];
-        return mesh.send(options, bytes);
-    };
-    node.writable = [&](std::uint8_t priority) { return mesh.writable(priority); };
-    node.air = [&] {
-        const auto heard = link.heard();
-        return bricks::tet::AirHeard{.frames = heard.frames, .bytes = heard.bytes};
-    };
-    node.on_failure = [](bricks::tet::Error error, std::uint64_t session, std::string_view problem) {
-        failures().record(error, session, static_cast<std::uint32_t>(now_ms()), problem);
-    };
-    node.set_stored_class(load_text("linked"));
-    node.on_link = [](const std::string& class_name) { store_text("linked", class_name); };
     Leds leds(leds_pin);
-    node.on_blink = [&leds] {
-        leds.start(now_ms());
-        printf("TET BLINK\n");
-        fflush(stdout);
-    };
-
-    Console console(node, *console_hardware, is_root);
+    Console console(*console_hardware);
+    Switches switches(*console_hardware);
     PartialWatch watch;
-
-    printf("TET READY %012llx root=%d reset=%d radio=%d\n", device_mac(), is_root, static_cast<int>(esp_reset_reason()),
-           radio_dbm());
-    fflush(stdout);
+    bool booted = false;
 
     bricks::tet::recovery::watch();
 
+    // A node for each role: becoming the root starts it again, as the root, without a restart.
     while (true) {
-        const auto began = esp_timer_get_time();
-        bricks::tet::recovery::feed();
+        const bool is_root = role.is_root();
+        const auto owned = std::make_unique<Node>(*console_hardware, storage(is_root), device_mac(), device_type,
+                                                  load_text("class"), bricks::disnet::mesh::payload_bytes, is_root,
+                                                  random_u64);
+        auto& node = *owned;
 
-        try {
-            mesh.poll(now_ms(), [&](const bricks::disnet::mesh::Received& message) {
-                ++stats.received;
-                // The signal strength comes only with a message heard straight from its sender.
-                node.receive(message);
-            });
-            stats.overflowed = static_cast<unsigned>(link.overflow());
+        node.send = [&](const bricks::disnet::mesh::SendOptions& options, std::span<const std::uint8_t> bytes) {
+            if (reach.isolated)
+                return bricks::disnet::mesh::SendResult::Queued;
 
-            node.poll(now_ms());
+            ++stats.sent[bytes[0]];
+            return mesh.send(options, bytes);
+        };
+        node.writable = [&](std::uint8_t priority) { return mesh.writable(priority); };
+        node.air = [&] {
+            const auto heard = link.heard();
+            return bricks::tet::AirHeard{.frames = heard.frames, .bytes = heard.bytes};
+        };
+        node.on_failure = [](bricks::tet::Error error, std::uint64_t session, std::string_view problem) {
+            failures().record(error, session, static_cast<std::uint32_t>(now_ms()), problem);
+        };
+        node.set_stored_class(load_text("linked"));
+        node.on_link = [](const std::string& class_name) { store_text("linked", class_name); };
+        node.on_blink = [&leds] {
+            leds.start(now_ms());
+            printf("TET BLINK\n");
+            fflush(stdout);
+        };
 
-            stats.longest_node_us = std::max(stats.longest_node_us, esp_timer_get_time() - began);
-            console.poll();
-            const auto ticking = esp_timer_get_time();
-            node.tick(now_ms());
-            stats.longest_tick_us = std::max(stats.longest_tick_us, esp_timer_get_time() - ticking);
-            watch.poll(node);
-            leds.poll(now_ms());
-        } catch (...) {
-            bricks::tet::recovery::failed(node, std::current_exception());
-            vTaskDelay(pdMS_TO_TICKS(500));
+        console.attach(node, is_root);
+        leds.root(is_root);
+
+        if (!std::exchange(booted, true))
+            printf("TET READY %012llx root=%d reset=%d radio=%d\n", device_mac(), is_root,
+                   static_cast<int>(esp_reset_reason()), radio_dbm());
+        else
+            printf("TET ROLE root=%d\n", is_root);
+
+        fflush(stdout);
+
+        for (bool again = false; !again;) {
+            const auto began = esp_timer_get_time();
+            bricks::tet::recovery::feed();
+
+            try {
+                mesh.poll(now_ms(), [&](const bricks::disnet::mesh::Received& message) {
+                    ++stats.received;
+                    // The signal strength comes only with a message heard straight from its sender.
+                    node.receive(message);
+                });
+                stats.overflowed = static_cast<unsigned>(link.overflow());
+
+                node.poll(now_ms());
+
+                stats.longest_node_us = std::max(stats.longest_node_us, esp_timer_get_time() - began);
+                console.poll();
+                const auto ticking = esp_timer_get_time();
+                node.tick(now_ms());
+                stats.longest_tick_us = std::max(stats.longest_tick_us, esp_timer_get_time() - ticking);
+                watch.poll(node);
+
+                switches.poll(now_ms());
+                const auto since = role.listening_since();
+                const auto change = role.poll(now_ms(), now_ms(), since && node.heard_root(*since), switches.both_held(),
+                                              console.becoming_root());
+
+                if (role.confirmed())
+                    leds.confirm(now_ms());
+
+                if (change == bricks::tet::RootRole::Change::Root) {
+                    make_root();
+                    again = true;
+                } else if (change == bricks::tet::RootRole::Change::Device) {
+                    store_root_setting(bricks::tet::RootSetting::Device);
+                    printf("TET ROLE root=0\n");
+                    fflush(stdout);
+                }
+
+                leds.poll(now_ms());
+            } catch (...) {
+                bricks::tet::recovery::failed(node, std::current_exception());
+                vTaskDelay(pdMS_TO_TICKS(500));
+            }
+
+            stats.longest_loop_us = std::max(stats.longest_loop_us, esp_timer_get_time() - began);
+            vTaskDelay(loop_period);
         }
-
-        stats.longest_loop_us = std::max(stats.longest_loop_us, esp_timer_get_time() - began);
-        vTaskDelay(loop_period);
     }
 }
 
 void recovery_command(const std::string& name) {
     try {
         if (name == "clearlegacy") {
-            Node::clear_legacy_session_control(storage(load_is_root()), load_is_root());
+            const bool root = load_root_setting() != bricks::tet::RootSetting::Device;
+            Node::clear_legacy_session_control(storage(root), root);
             restart();
         } else if (name == "wipe") {
             erase_partitions({"tet_journal", "tet_root_journal", "tet_lib_a", "tet_lib_b"});

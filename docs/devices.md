@@ -8,11 +8,11 @@ Each type has a folder of its name in `devices/`.
 
 ### `semaphore`
 
-An ESP32-C3 board with lamps, which flash when the organizer looks for it.
+An ESP32-C3 board with lamps, which flash when the organizer looks for it, and two buttons: SW1 at GPIO 1 and SW2 at GPIO 0, to ground when pressed (the pins of the board's own firmware, SemiSemafor). Both held as it starts make it the [root](#one-of-them-is-the-root).
 
 - **Root**: partial.
-- **Events**: `tap` and `light`, which come from the [console](console.md).
-- **Readings**: `button` and `battery`, set from the console.
+- **Events**: for each button, by `sw1_` or `sw2_` and its gesture: `pressed`, `released`, `clicked`, `double_clicked`, `hold_started` and `hold_ended`; `both_clicked`, a click of both at once; `tap` and `light`, which come from the [console](console.md).
+- **Readings**: `sw1` and `sw2`, 0 released, 1 pressed, 2 held past half a second; `battery`, set from the console.
 - **Screen**: prints what it would show.
 - **Console**: over USB.
 
@@ -21,7 +21,7 @@ An ESP32-C3 board with lamps, which flash when the organizer looks for it.
 An ESP32-S3 board with 16 MB of flash and 8 MB of PSRAM (N16R8).
 
 - **Root**: partial or full.
-- Otherwise like `semaphore`. The console is at the board's UART connector.
+- Otherwise like `semaphore`, but without its two buttons. The console is at the board's UART connector.
 
 ### `rg_box`
 
@@ -114,12 +114,45 @@ Every device recovers the same way (`devices/common/recovery.hpp`):
   watchdog restarts the device (`CONFIG_ESP_TASK_WDT_PANIC`), and the journal replays at boot. `wipe` leaves the watchdog
   before it erases, since erasing a large journal takes longer.
 - **NVS that cannot be read** (no free page, or a newer format) is erased and set up again at boot, as ESP-IDF's examples do; the
-  device says `TET NVS <error>: erased` and has to be given its root setting and class again.
+  device says `TET NVS <error>: erased` and has to be made the root and given its class again.
 - **A full failure log** overwrites its oldest records and counts them ([storage](storage.md#partitions)).
 
 ## One of them is the root
 
-A game needs a *root*: the device at the organizer's computer. Any device can be one, but only an `s3-root` can run a game with a [full root](state.md#settings). On its [console](console.md), send `root 1` and then restart it. `root 0` makes it an ordinary device again.
+A game needs a *root*: the device at the organizer's computer. Any device can be one, but only an `s3-root` can run a game with a [full root](state.md#settings). There are three ways to make one:
+
+- **Connect it to the [admin page](admin.md).** The page asks, and makes it the root at once, without a restart.
+- **Hold its buttons** for 3 seconds, beginning within 10 seconds of switching it on. Later presses are the game's only.
+- **On its [console](console.md)**: `root 1 now`; or `root 1`, which counts from the next restart.
+
+| Type | Buttons that make it the root | How it shows that it is the root |
+| --- | --- | --- |
+| `semaphore` | both buttons, SW1 and SW2, also held while switching on | all lamps glow dim blue |
+| `s3-root` | BOOT, at GPIO 0, pressed after switching on: held while switching on, it starts the chip's loader instead | its LED glows dim blue |
+| `logic-v2.0`, `logic-v2.1` | both middle buttons, `left_enter` and `right_enter` (each version's pins), also held while switching on | the top strip is blue in place of the game's |
+| `robodeck` | BOOT, at GPIO 0, pressed after switching on: held while switching on, it starts the chip's loader instead | the panel's top row is blue over the game's picture, and its RGB LED glows dim blue |
+| `rg_box` | a finger anywhere on the screen | the bar on top is orange and its name begins with ROOT |
+
+The indication stays as long as the device is the root, and no game can hide it; only a hard error and the organizer's blink go over it. As a device becomes the root, it flashes: blue on the lamps, LED and strips, ROOT in the bar of an `rg_box`. Held on a device that is the root already, the buttons only flash.
+
+`semaphore` reads its buttons in the firmware as `Switches`, and `s3-root` and `robodeck` as `root_button`, in their `main.cpp`.
+
+### The semaphore's buttons
+
+The gestures come from the bricks `buttons` component (its `docs/gestures.md`), a port of the button library of the tet-jaculus firmware. It debounces each button for 20 ms. A press held past 500 ms is a hold; a release not followed by a second press within 200 ms is a click; a second press makes a double click instead. A click waits 300 ms for the other button's, to become `both_clicked` in place of the two, so a click reaches the game about 300 ms after its release. Its events pass through a bricks event loop that the main loop runs, so the game takes them on the main loop's task.
+
+A button held while switching on is no press until it is let go. A gesture that begins within the first 10 seconds, when both buttons may be making the device the root, is not the game's; the root's buttons see the buttons' debounced levels, holds from switching on included.
+
+
+### Falling back
+
+The buttons and the page only make a root. A device that was the root when it was switched off listens first as it boots: for 5 seconds, two of a root's advertisements (`root_listen_ms`, `RootListen` in `root_role.hpp`), it plays as an ordinary device. If another root advertised itself meanwhile, it stays an ordinary device, also after the next restart; if none did, it is the root again and goes on with its game. `root 1` and its restart skip the listening once. Nothing settles two roots that meet later: each shows that it is the root, and the organizer makes one of them an ordinary device by hand (`root 0` and a restart).
+
+### What it keeps
+
+A root has a journal of its own, the `tet_root_journal` partition, apart from the device's `tet_journal` ([storage](storage.md#partitions)). An ordinary device leaves the root's journal as it was, unused; a device that becomes the root begins it anew, unless it was the root at boot and only listening, and leaves its own journal as it was. The library, the class, the name and the failure log stay.
+
+A new root holds no session. It numbers its first session above the last command it knew of as an ordinary device, and above every command of another root that it hears, so that devices that followed the other root follow it (`Device::floor`). It plays no session of another root.
 
 ## Trying on boards
 

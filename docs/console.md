@@ -25,7 +25,7 @@ NOTE: `TET ERROR <Name>` without a colon is no answer: a hard error stopped the 
 
 Prints one line, `TET STATUS <field>=<value> ...`, and no `TET OK`. Numbers are decimal unless marked.
 
-- **`mac`**, **`root`**: the device's id; 1 if it is the root.
+- **`mac`**, **`root`**: the device's id; 1 if it is the root, 0 also while a former root listens at boot ([falling back](devices.md#falling-back)).
 - **`seq`**: the number of the root's last command that it knows, 0 before the first.
 - **`session`**, **`setup`**, **`game`**: the session's number, its setup's number and its game's id, hexadecimal; 0 for nothing.
 - **`running`**: 0 while paused.
@@ -59,9 +59,13 @@ Prints `TET PEER <mac> <type> root=<0|1> <n> ms ago` for each device heard. `rg_
 
 Prints the failure log, oldest first: `TET FAILURE <error> session=<session> uptime=<ms> <reason>`. Result: how many places of the log are used. A full log overwrites its oldest records ([storage](storage.md#partitions)).
 
-### `root <0|1>`
+### `root <0|1> [now]`
 
-Makes the device the root, or not, from the next restart.
+- **`root 1 now`**: makes the device the root at once, without a restart: it starts again as the root, prints `TET ROLE root=1`, and answers `TET OK root 0`. A command after it goes to the root. On a former root that listens at boot it ends the listening.
+- **`root 1`**: the root from the next restart, without listening at that boot.
+- **`root 0`**: an ordinary device from the next restart.
+
+A device that becomes the root begins its root journal anew, unless it is the root already or listens at boot ([what it keeps](devices.md#what-it-keeps)).
 
 ### `class [<name>]`
 
@@ -79,14 +83,15 @@ Labels each card read next, one marking higher each time. `label off` ends it. D
 
 Acts as if the hardware made the event. Result: 1 if the game took it.
 
-- `semaphore`, `s3-root`: `tap`, `light`.
+- `semaphore`: `tap`, `light`, and its buttons' events, such as `sw1_clicked` and `both_clicked`.
+- `s3-root`: `tap`, `light`.
 - `rg_box`: also `primary`, `secondary`, `back`, `tick`.
 - `logic-v2.0`, `logic-v2.1`: their buttons, `left_up` to `right_enter`; not `tap` or `light`.
 - `robodeck`: its buttons, `boot`, `up`, `down`, `left`, `right`; not `tap` or `light`.
 
 ### `set <reading> <value>`
 
-Sets a reading that the game can ask for: `button` (0 at first) or `battery` (100). The value is decimal. Not on `rg_box`, `logic-v2.0`, `logic-v2.1` or `robodeck`.
+Sets a reading that the game can ask for: `battery` (100 at first), and on `s3-root` also `button` (0). The value is decimal. Not on `rg_box`, `logic-v2.0`, `logic-v2.1` or `robodeck`.
 
 ### `restart`
 
@@ -247,20 +252,21 @@ NOTE: `fields` prints codes in hexadecimal without `0x`. A value that is no numb
 
 ## Erasing
 
-- **`wipe`**: erases the session and the library, and restarts.
+- **`wipe`**: erases the session, both journals and the library, and restarts.
 - **`wipelib`**: erases the library, and restarts.
 
-Both keep the root setting, class, name and failure log.
+Both keep whether it is the root, its class, name and failure log.
 
 ## Lines a device prints by itself
 
-- **`TET READY <mac> root=<0|1> reset=<n> radio=<dBm>`**: booted; `s3-root` adds `psram=<bytes>`.
+- **`TET READY <mac> root=<0|1> reset=<n> radio=<dBm>`**: booted; `s3-root` adds `psram=<bytes>`. `root=0` also while a former root listens.
+- **`TET ROLE root=<0|1>`**: it became the root, by `root 1 now`, its buttons or listening at boot; or, `root=0`, a former root heard another root and stays an ordinary device ([falling back](devices.md#falling-back)).
 - **`TET LASTFAIL <error> session=<session> uptime=<ms> <reason>`**: at boot: the last failure logged.
 - **`TET OUTPUT <ms> <output>`**: the screen changed; `null` without a game.
 - **`TET ERROR <Name>`**: a hard error stopped the game.
 - **`TET WARNING <text>`**: a new warning, the game goes on ([troubleshooting](troubleshooting.md#a-warning)); empty when it is over.
 - **`TET FAIL <reason>`**: an unexpected error reached the main loop; the game stops with the hard error `Internal` (`Memory` for a failed allocation) until a new session ([recovery](devices.md#recovery)).
-- **`TET NVS <error>: erased`**: at boot, NVS could not be read and was erased: the root setting, class and name are gone.
+- **`TET NVS <error>: erased`**: at boot, NVS could not be read and was erased: whether it is the root, its class and its name are gone.
 - **`TET BLINK`**: the organizer asked it to show itself. Not on `rg_box`.
 
 ## If the device does not boot

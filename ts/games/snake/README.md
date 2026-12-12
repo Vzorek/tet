@@ -119,8 +119,9 @@ Each item is what a designer would need, found while building this game.
 1. **Flash the board.** The folder of its version, here v2.0 (v2.1: `devices/logic-v2.1`), at the full radio power of
    a plain build: `idf.py -C devices/logic-v2.0 -B <build dir> build`, then
    `idf.py -C devices/logic-v2.0 -B <build dir> -p <port> flash`. Or from the [flasher](../../../docs/flasher.md).
-2. **Make it the root.** On its serial console (the USB port of the USB-UART bridge, 115200 baud), send `root 1`, then
-   `restart`. It answers `TET READY <mac> root=1`.
+2. **Make it the root.** Hold both middle buttons for 3 seconds as you switch it on: its top strip turns blue. Or
+   connect it to the [admin page](../../../docs/admin.md), which asks and makes it the root
+   ([how](../../../docs/devices.md#one-of-them-is-the-root)).
 3. **Install the game and its setup.** Run `tet build ts/games/snake`, then `tet deploy ts/games/snake --port <port>`.
    On the [admin page](../../../docs/admin.md), load the setup `.tet/setups/1.json` and make it ready.
 4. **Start.** Press ▶ on the admin page, or send `start` on the console. The 10×10 shows the play sign. Press either

@@ -27,8 +27,21 @@ struct ShellState {
     bool blink = false; ///< The organizer looks for this device, at this moment of its blinking.
     bool online = false;
     std::uint32_t game_seconds = 0;
+    bool root = false;       ///< This box is the root: its bar is orange, its name begins with ROOT.
+    bool confirming = false; ///< It has just become the root, at this moment of its flashing.
     bool operator==(const ShellState&) const = default;
 };
+
+/// The bar's colour: blue while the organizer looks for it, orange on the root, else black.
+inline std::uint32_t status_colour(const ShellState& native) {
+    return native.blink ? 0x0060ff : native.root ? 0xc05000 : 0;
+}
+
+/// The name on the left of the bar; on the root, after ROOT, so that no game can hide it.
+inline std::string status_identity(const ShellState& native, const StatusContribution& game) {
+    const auto& name = game.label.empty() ? native.identity : game.label;
+    return native.root ? "ROOT " + name : name;
+}
 
 inline std::string mm_ss(std::uint32_t seconds) {
     char text[24];
@@ -40,6 +53,9 @@ inline std::string mm_ss(std::uint32_t seconds) {
 inline std::string status_center(const ShellState& native, const StatusContribution& game) {
     if (native.blink)
         return "<<<<  >>>>";
+
+    if (native.confirming)
+        return "ROOT";
 
     switch (native.phase) {
     case Phase::Idle: return "Idle";

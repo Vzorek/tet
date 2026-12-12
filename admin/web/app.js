@@ -599,6 +599,8 @@ const sessionKey = () => observedRoot && [observedRoot.mac, observedRoot.session
 /// Whether the session on the root was ever started, as the root says.
 const played = () => hasSession() && observedRoot.started;
 function observe(observed) {
+  // An ordinary device is no root: connecting makes it one, once the organizer agrees (`asRoot`).
+  if (observed?.root === false) observed = null;
   const was = observedRoot, changedSession = !observed || observed.session !== was?.session;
   observedRoot = observed;
   if (changedSession) trouble = '';
@@ -877,12 +879,27 @@ function keep(list) {
 }
 function whatOf([c, ...more]) { return more.length ? `${eventName(c.class, c.event)} · ${more.length + 1}` : `${shortName(c.device)} · ${eventName(c.class, c.event)}`; }
 /// Reads the root's status without a word: as the page opens, after the root refused something, and now and then while it is not connected.
-let retryAt = 0, retryIn = 0, missing = '', rootMac = '', otherRoot = false;
-async function look(quietly = false) {
+let retryAt = 0, retryIn = 0, missing = '', rootMac = '', otherRoot = false, declined = '';
+/// A connected device that is not the root becomes the root, in place, if the organizer agrees: asked every time, until
+/// declined for that device, which the plug asks again (docs/admin.md). Its status as the root, or nothing.
+async function asRoot(result) {
+  const o = result?.observed;
+  if (!o || o.root !== false) return result;
+  if (declined === o.mac) return null;
+  if (!await ask($('tool-connect'), t('makeRootQ'), t('makeRoot'), t('makeRootLoss'))) {
+    declined = o.mac;
+    notice(t('notRoot'), true);
+    return null;
+  }
+  return askRoot({ op: 'make-root', mac: o.mac, session: o.session, running: o.running });
+}
+/// `loudly`: as the plug was pressed, a root that does not answer says why; otherwise the bar says it is not connected.
+async function look(quietly = false, loudly = false) {
   const mark = rootMark;
   if (!quietly) { asking = true; showBar(); }
   let result;
-  try { result = await askRoot({ op: 'status' }); } catch { /* the bar says it is not connected */ }
+  try { result = await askRoot({ op: 'status' }); } catch (error) { if (loudly) notice(error.message, true, error.detail); }
+  try { result = await asRoot(result); } catch (error) { result = null; notice(error.message, true, error.detail); }
   if (mark !== rootMark) return;
   asking = false; rootButtons();
   // A workspace command may be running, such as reading the map's picture; only a root command, which changes the mark, makes this old.
@@ -906,7 +923,8 @@ async function back() {
 const acts = {
   'tool-connect': async () => {
     if (usb && !observedRoot && !await usb.choose()) { notice(noRootText(), true); return; }
-    if (await rootCommand('status')) { await back(); refresh(); }
+    declined = '';
+    await look(false, true);
   }, 'tool-ready': runSteps, 'tool-new': runSteps,
   'tool-play': () => (going() ? pauseSession() : startSession()),
   'tool-provision': provisionSession,

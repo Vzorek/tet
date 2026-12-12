@@ -56,6 +56,7 @@ class Root:
         self.game = 0
         self.running = 0
         self.provisioning = 0
+        self.root = 1  # 0: an ordinary device, until `root 1 now`.
         self.corrected = []  # The `correct` lines the organizer sent.
         self.fail = None
         self.reject = None
@@ -167,8 +168,12 @@ class Root:
                 if op in ('device', 'fields', 'encounters'):
                     os.write(self.fd, (self.view(op, int(line.split()[1], 16)) + '\n').encode())
                     continue
+                if line == 'root 1 now':
+                    self.root = 1
+                    os.write(self.fd, b'TET ROLE root=1\r\nTET OK root 0\r\n')
+                    continue
                 if op == 'status':
-                    reply = f'TET STATUS mac=020000000001 root=1 seq={self.seq} session={self.session:08x} setup={self.setup:04x} game={self.game:016x} running={self.running} started={int(self.started)} provisioning={self.provisioning} error={self.hard_error or "none"} uptime=1234'
+                    reply = f'TET STATUS mac=020000000001 root={self.root} seq={self.seq} session={self.session:08x} setup={self.setup:04x} game={self.game:016x} running={self.running} started={int(self.started)} provisioning={self.provisioning} error={self.hard_error or "none"} uptime=1234'
                 else:
                     value = 0
                     if op == 'data':
