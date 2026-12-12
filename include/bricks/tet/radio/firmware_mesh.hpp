@@ -14,11 +14,14 @@ inline constexpr std::uint64_t firmware_loop_ms = 20;
 inline constexpr disnet::mesh::PacketQueue::Config firmware_radio_queue{.bytes = 8192, .packets = 48};
 
 /**
- * @brief The mesh as Tet's firmware runs it, polled once per pass of its loop: the mesh's defaults. The simulator's
+ * @brief The mesh as Tet's firmware runs it, polled once per pass of its loop: each poll reads every frame the radio
+ * queue holds, so that frames never wait a pass behind others. The rest is the mesh's defaults. The simulator's
  * firmware-cadence networks use the same (test/support/schwi_mesh.hpp).
  */
 inline disnet::mesh::Mesh::Config firmware_mesh(disnet::mesh::StationId self, std::uint16_t boot) {
-    return {.self = self, .boot = boot, .domain = 0};
+    disnet::mesh::Mesh::Config config{.self = self, .boot = boot, .domain = 0};
+    config.input_per_link = firmware_radio_queue.packets;
+    return config;
 }
 
 } // namespace bricks::tet

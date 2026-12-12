@@ -159,7 +159,8 @@ struct Resident {
             ++frames;
             return powered->network->send(options, payload);
         };
-        node.writable = [this] { return powered->network->writable(); };
+        node.writable = [this](std::uint8_t priority) { return powered->network->writable(priority); };
+        node.air = [this] { return powered->network->air_heard(); };
 
         if (context)
             powered->network->bind(*context);

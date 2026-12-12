@@ -78,7 +78,7 @@ struct Resident {
             count({payload.begin(), payload.end()});
             return network->send(options, payload);
         };
-        node->writable = [this] { return network->writable(); };
+        node->writable = [this](std::uint8_t priority) { return network->writable(priority); };
         network->receive = [this](const bricks::disnet::mesh::Received& message) { node->receive(message); };
     }
 

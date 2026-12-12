@@ -344,7 +344,7 @@ void alone(Field& field) {
     field.restart(Root);
     require(apart(East) > 40'000 && apart(East) < 80'000, "its clock is about a minute behind");
 
-    // A clock that cannot be right moves it not: too far ahead, or of another session.
+    // A clock of another session moves it not.
     const auto tell = [&](std::uint64_t ahead, std::uint64_t session) {
         field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
             tet::RegisterPacket packet{.state = n.device().state(), .time = n.device().clock().now(local) + ahead};
@@ -354,7 +354,6 @@ void alone(Field& field) {
         });
     };
     const auto session = field.node(Root).device().state().session;
-    tell(13ULL * 3600 * 1000, session);
     tell(60'000, session - 1);
     require(apart(East) > 40'000, "a wrong clock is not taken");
 
@@ -695,6 +694,8 @@ void conflicts(Field& field) {
     for (const auto i : {West, Wing, East})
         heard(i);
 
+    // Until everyone has heard the start the root gave after its restart: a third of the frames are lost.
+    field.pass(1000ms);
     const auto before = order().conflicts();
     require(field.show({Root, West, Wing, East, Late}, 900), "a boss of 900");
     field.place(Wing, 1000);

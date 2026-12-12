@@ -5,6 +5,7 @@
 #include "bricks/tet/setup_validation.hpp"
 #include "support/runtime_packages.hpp"
 
+#include <array>
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
@@ -417,16 +418,46 @@ void check_linking_formats() {
     wrong.push_back(0);
     require(!LinkFrame::read(wrong), "longer");
     wrong = bytes;
-    wrong[1 + 4 + device_id_bytes] = 4;
+    wrong[1 + 4] = 4;
     require(!LinkFrame::read(wrong), "of an unknown kind");
 
-    const auto answer = LinkFrame{.session = 1, .id = 2, .what = LinkFrame::What::Joined, .class_index = 3, .owner = 9};
+    const auto answer = LinkFrame{.session = 1,
+                                  .what = LinkFrame::What::Joined,
+                                  .joined = {{.id = 2, .class_index = 3, .owner = 9}, {.id = 5, .class_index = 1}}};
     const auto answers = answer.encode();
-    require(answers.size() == 1 + 4 + device_id_bytes + 1 + 1 + 4, "an answer: 17 bytes");
+    require(answers.size() == 1 + 4 + 1 + 1 + 2 * (device_id_bytes + 1 + 4), "an answer to two devices: 29 bytes");
     const auto back = LinkFrame::read(answers);
-    require(back && back->class_index == 3 && back->owner == 9 && !back->nearby() && bytes.size() &&
-                LinkFrame::read(bytes)->nearby(),
-            "an answer goes by Flood, a link to neighbours");
+    require(back && back->answer(2) && back->answer(2)->class_index == 3 && back->answer(2)->owner == 9 &&
+                back->concerns(5) && !back->concerns(4) && !back->nearby() && LinkFrame::read(bytes)->nearby(),
+            "an answer names each device, flooded; a link goes to neighbours");
+
+    auto none = answers;
+    none.resize(1 + 4 + 1);
+    none.push_back(0);
+    require(!LinkFrame::read(none), "an answer names at least one device");
+
+    // Answers wait half a second and go out together.
+    LinkSender sender;
+    std::array<std::uint8_t, 1447> output{};
+    for (DeviceId id = 1; id <= 140; ++id)
+        sender.send({.session = 4, .what = LinkFrame::What::Joined, .joined = {{.id = id}}});
+
+    require(!sender.poll(0, output) && !sender.poll(499, output), "answers are held for 500 ms");
+    const auto first = sender.poll(500, output);
+    const auto batch = LinkFrame::read(std::span(output).first(first ? first->bytes : 0));
+    require(first && !first->nearby && batch && batch->joined.size() == 130 && batch->session == 4,
+            "then as many as one frame holds go together");
+    const auto rest = sender.poll(500, output);
+    require(rest && LinkFrame::read(std::span(output).first(rest->bytes))->joined.size() == 10 && !sender.poll(600, output),
+            "the rest at the next turn, each once");
+
+    // A device admitted again, with another class, before its answer went: only the latest answer goes.
+    sender.send({.session = 4, .what = LinkFrame::What::Joined, .joined = {{.id = 7, .class_index = 1}}});
+    sender.send({.session = 4, .what = LinkFrame::What::Joined, .joined = {{.id = 7, .class_index = 2}}});
+    require(!sender.poll(1200, output), "held");
+    const auto latest = sender.poll(1700, output);
+    const auto only = LinkFrame::read(std::span(output).first(latest ? latest->bytes : 0));
+    require(only && only->joined.size() == 1 && only->answer(7)->class_index == 2, "the latest answer to a device wins");
 
     const JoinFrame join{.session = 1, .id = 2, .class_index = 0, .type = "generic", .name = "box-3"};
     const auto joins = join.encode();

@@ -465,7 +465,13 @@ void declared_again(Field& field) {
             "unlinked, it plays the class it declares");
     field.console("link shrine " + field.text(Own));
     require(field.becomes(Own, "joined shrine"), "and is linked in the running session");
-    field.console("unlink " + field.text(Own));
+
+    // A third of the frames are lost, so now and then all three copies of the word are: the organizer says it again.
+    for (int tries = 0; tries < 3 && !field.resident(Own).linked.empty(); ++tries) {
+        field.console("unlink " + field.text(Own));
+        field.pass(7000ms);
+    }
+
     require(field.becomes(Own, "joined altar"), "once more");
 
     auto& library = field.node(Root).library();

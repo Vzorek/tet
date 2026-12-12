@@ -72,7 +72,7 @@ struct Resident {
             require(payload.size() <= MeshNetwork::payload_bytes, "every packet must fit the transport");
             return network->send(options, payload);
         };
-        node->writable = [this] { return network->writable(); };
+        node->writable = [this](std::uint8_t priority) { return network->writable(priority); };
         // Receiving a history datagram reads session time, so it fails like a poll once the clock is exhausted (it
         // still relays datagrams then).
         network->receive = [this](const bricks::disnet::mesh::Received& message) {
@@ -426,19 +426,26 @@ void session_clock_exhaustion() {
     Field field;
     field.load();
 
-    // The root hears of ever later clocks, each as late as one can be.
-    constexpr std::uint64_t ahead = tet::GameClock::max_ahead_ms - 1000;
-
-    while (field.clock(Root) <= UINT32_MAX) {
-        field.healthy();
-        const auto before = field.clock(Root);
+    const auto later = [&](std::uint64_t time, std::uint64_t latest) {
         field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
-            n.receive(mac(North), tet::encode(tet::RegisterPacket{
-                                      .state = n.device().state(), .time = before, .latest = before + ahead}), local);
+            n.receive(mac(North),
+                      tet::encode(tet::RegisterPacket{.state = n.device().state(), .time = time, .latest = latest}),
+                      local);
         });
         field.pass(100ms);
-        require(field.clock(Root) > UINT32_MAX || field.clock(Root) + 1000 > std::min<std::uint64_t>(before + ahead, UINT32_MAX), "it moves there");
-    }
+    };
+
+    // The root that began the session follows no other clock.
+    const auto began = field.clock(Root);
+    later(began, began + 60'000);
+    require(field.clock(Root) < began + 10'000, "a later clock does not move the root that began the session");
+
+    // One that took the session up at its boot moves to a later clock it hears in its first minute, however late.
+    field.restart(Root);
+    field.pass(3000ms);
+    field.healthy();
+    later(field.clock(Root), UINT32_MAX - 500);
+    require(field.clock(Root) + 1000 > UINT32_MAX - 500, "it moves there");
 
     field.pass(3000ms);
     field.start();

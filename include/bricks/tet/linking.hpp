@@ -21,41 +21,75 @@ namespace bricks::tet {
 
 /**
  * @brief `0xcb`: the root tells one device in its reach the class the organizer stored on it, or that it has none any
- * more; or tells a device, flooded, that it admitted it with its class, or to show itself.
+ * more, or to show itself; or tells devices, flooded, that it admitted them, each with its class.
  *
- * Wire format, little endian: the tag, u32 session, the device's 6-byte id, u8 what, and for a link str8 class, for an
- * answer u8 class index and u32 owner number (0 but under a full root).
+ * Wire format, little endian: the tag, u32 session, u8 what; then for a link the device's 6-byte id and str8 class, for
+ * an unlink or a blink the id, for an answer u8 count (1 or more) and per device its id, u8 class index and u32 owner
+ * number (0 but under a full root).
  */
 struct LinkFrame {
     static constexpr std::uint8_t tag = 0xcb;
+    /// Bytes before an answer's devices, and per device.
+    static constexpr std::size_t answer_header_bytes = 1 + 4 + 1 + 1;
+    static constexpr std::size_t answer_bytes = device_id_bytes + 1 + 4;
 
     enum class What : std::uint8_t { Unlink, Link, Blink, Joined };
 
+    /// A device the root admitted, with its class.
+    struct Answer {
+        DeviceId id = 0;
+        std::uint8_t class_index = 0;
+        std::uint32_t owner = 0;
+
+        bool operator==(const Answer&) const = default;
+    };
+
     std::uint32_t session = 0;
-    DeviceId id = 0;
+    DeviceId id = 0; ///< A link's, an unlink's or a blink's device.
     What what = What::Unlink;
     std::string class_name{};     ///< A link's.
-    std::uint8_t class_index = 0; ///< An answer's: the class the root admitted the device with.
-    std::uint32_t owner = 0;      ///< An answer's.
+    std::vector<Answer> joined{}; ///< An answer's: the devices admitted.
 
     /// Whether it goes to neighbours only: what the organizer stores on a device reaches it only in the root's reach.
     bool nearby() const {
         return what == What::Link || what == What::Unlink;
     }
 
+    /// The answer to the device `device`, if this is one that names it.
+    const Answer* answer(DeviceId device) const {
+        const auto found = std::ranges::find(joined, device, &Answer::id);
+        return what == What::Joined && found != joined.end() ? &*found : nullptr;
+    }
+
+    /// Whether it is meant for the device `device`.
+    bool concerns(DeviceId device) const {
+        return what == What::Joined ? answer(device) != nullptr : id == device;
+    }
+
     std::vector<std::uint8_t> encode() const {
         std::vector<std::uint8_t> out{tag};
         detail::put(out, session, 4);
-        detail::put(out, id, device_id_bytes);
         out.push_back(static_cast<std::uint8_t>(what));
+
+        if (what == What::Joined) {
+            if (joined.empty() || joined.size() > 255)
+                throw std::invalid_argument("an answer names 1 to 255 devices");
+
+            out.push_back(static_cast<std::uint8_t>(joined.size()));
+
+            for (const auto& answer : joined) {
+                detail::put(out, answer.id, device_id_bytes);
+                out.push_back(answer.class_index);
+                detail::put(out, answer.owner, 4);
+            }
+
+            return out;
+        }
+
+        detail::put(out, id, device_id_bytes);
 
         if (what == What::Link)
             detail::put_string(out, class_name, 1);
-
-        if (what == What::Joined) {
-            out.push_back(class_index);
-            detail::put(out, owner, 4);
-        }
 
         return out;
     }
@@ -67,7 +101,7 @@ struct LinkFrame {
             if (in.get(1) != tag)
                 return std::nullopt;
 
-            LinkFrame out{.session = static_cast<std::uint32_t>(in.get(4)), .id = in.get(device_id_bytes)};
+            LinkFrame out{.session = static_cast<std::uint32_t>(in.get(4))};
             const auto what = in.get(1);
 
             if (what > static_cast<std::uint8_t>(What::Joined))
@@ -75,12 +109,22 @@ struct LinkFrame {
 
             out.what = static_cast<What>(what);
 
-            if (out.what == What::Link)
-                out.class_name = in.get_string(1);
-
             if (out.what == What::Joined) {
-                out.class_index = static_cast<std::uint8_t>(in.get(1));
-                out.owner = static_cast<std::uint32_t>(in.get(4));
+                const auto count = in.get(1);
+
+                if (count == 0)
+                    return std::nullopt;
+
+                for (std::uint64_t i = 0; i < count; ++i) {
+                    Answer answer{.id = in.get(device_id_bytes), .class_index = static_cast<std::uint8_t>(in.get(1))};
+                    answer.owner = static_cast<std::uint32_t>(in.get(4));
+                    out.joined.push_back(answer);
+                }
+            } else {
+                out.id = in.get(device_id_bytes);
+
+                if (out.what == What::Link)
+                    out.class_name = in.get_string(1);
             }
 
             return in.remaining() == 0 ? std::optional(std::move(out)) : std::nullopt;
@@ -90,24 +134,53 @@ struct LinkFrame {
     }
 };
 
-/// The root's `LinkFrame`s on their way, each sent a few times, as nothing acknowledges them, and an answer once; a
-/// device that missed all is told again when it next joins or says that it waits.
+/**
+ * @brief The root's `LinkFrame`s on their way, each sent a few times, as nothing acknowledges them; a device that missed
+ * all is told again when it next joins or says that it waits.
+ *
+ * Answers to joins are gathered for `answer_hold_ms` after the first and go out together, as many as one frame holds,
+ * once: at a session's start a hundred devices join within seconds, and one flooded frame per device would fill the
+ * air. A device whose answer is lost joins again.
+ */
 class LinkSender final : public Airtime::Source {
   public:
     static constexpr std::uint64_t period_ms = 2000;
     static constexpr unsigned times = 3;
+    static constexpr std::uint64_t answer_hold_ms = 500;
 
-    /// In place of what was on its way to the device, a blink beside it.
+    /// In place of what was on its way to the device, a blink beside it; an answer joins those on their way.
     void send(LinkFrame frame) {
+        if (frame.what == LinkFrame::What::Joined) {
+            // Answers of an older session are moot.
+            if (frame.session != m_session) {
+                m_answers.clear();
+                m_answers_since.reset();
+                m_session = frame.session;
+            }
+
+            // The latest answer to a device replaces one on its way, which may name a class it plays no more.
+            for (const auto& answer : frame.joined) {
+                std::erase_if(m_answers, [&](const LinkFrame::Answer& waiting) { return waiting.id == answer.id; });
+                m_answers.push_back(answer);
+            }
+
+            return;
+        }
+
         const auto blink = frame.what == LinkFrame::What::Blink;
         std::erase_if(m_due, [&](const Due& due) {
             return due.frame.id == frame.id && (due.frame.what == LinkFrame::What::Blink) == blink;
         });
-        const auto left = frame.what == LinkFrame::What::Joined ? 1u : times;
-        m_due.push_back({.frame = std::move(frame), .left = left});
+        m_due.push_back({.frame = std::move(frame)});
     }
 
     std::optional<Airtime::Frame> poll(std::uint64_t local_ms, std::span<std::uint8_t> output) override {
+        if (!m_answers.empty() && !m_answers_since)
+            m_answers_since = local_ms;
+
+        if (m_answers_since && local_ms >= *m_answers_since + answer_hold_ms)
+            return answers(output);
+
         const auto due =
             std::ranges::find_if(m_due, [&](const Due& candidate) { return local_ms >= candidate.next_ms; });
 
@@ -133,6 +206,25 @@ class LinkSender final : public Airtime::Source {
     };
 
     std::vector<Due> m_due;
+    std::vector<LinkFrame::Answer> m_answers;     ///< Answers gathered, oldest first.
+    std::optional<std::uint64_t> m_answers_since; ///< When the oldest of them came.
+    std::uint32_t m_session = 0;                  ///< Theirs.
+
+    /// The oldest answers gathered, as many as fit `output`; the rest wait for the next turn.
+    Airtime::Frame answers(std::span<std::uint8_t> output) {
+        const auto room = std::min<std::size_t>(255, (output.size() - LinkFrame::answer_header_bytes) / LinkFrame::answer_bytes);
+        const auto count = std::min(room, m_answers.size());
+        const LinkFrame frame{.session = m_session, .what = LinkFrame::What::Joined,
+                              .joined = {m_answers.begin(), m_answers.begin() + static_cast<std::ptrdiff_t>(count)}};
+        const auto bytes = frame.encode();
+        std::ranges::copy(bytes, output.begin());
+        m_answers.erase(m_answers.begin(), m_answers.begin() + static_cast<std::ptrdiff_t>(count));
+
+        if (m_answers.empty())
+            m_answers_since.reset();
+
+        return Airtime::Frame{.bytes = bytes.size(), .nearby = false};
+    }
 };
 
 /**

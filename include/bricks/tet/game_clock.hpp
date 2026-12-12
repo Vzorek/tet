@@ -13,8 +13,9 @@ namespace bricks::tet {
  */
 struct GameClock {
     static constexpr std::uint64_t tolerance_ms = 1000;
-    /// A clock further ahead than this is wrong: a game lasts about 12 hours.
-    static constexpr std::uint64_t max_ahead_ms = 12ULL * 3600 * 1000;
+    /// A clock further ahead than this is wrong: the whole range of a session's clock, which frames carry in 32 bits,
+    /// so 49.7 days.
+    static constexpr std::uint64_t max_ahead_ms = UINT32_MAX;
 
     std::int64_t _offset = 0; ///< Clock minus local clock.
     bool _synchronized = false;

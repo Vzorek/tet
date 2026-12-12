@@ -4,6 +4,7 @@
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
@@ -113,7 +114,9 @@ std::vector<std::uint8_t> command(std::uint64_t seq, std::uint32_t session, std:
 
 /// The root's answer to the player device, which declares the partial game's class 0, `player`.
 std::vector<std::uint8_t> listing(std::uint32_t session) {
-    return tet::LinkFrame{.session = session, .id = player_mac, .what = tet::LinkFrame::What::Joined, .owner = 2}
+    return tet::LinkFrame{.session = session,
+                          .what = tet::LinkFrame::What::Joined,
+                          .joined = {{.id = player_mac, .owner = 2}}}
         .encode();
 }
 
@@ -643,8 +646,8 @@ void devices_join_mid_run(const Packages& packages, bool full) {
     require(control.admitted.size() == root + 1, "a join with a class the game lacks is not admitted");
 }
 
-/// A device the root does not answer plays and goes on asking, after a minute only now and then, says that it waits for
-/// the root, and stops once the root answers.
+/// A device the root does not answer plays and goes on asking, ever less often, says that it waits for the root, and
+/// stops once the root answers.
 void unanswered_joins_go_on(const Packages& packages) {
     Resident spare(spare_mac);
     std::vector<std::uint64_t> joins;
@@ -667,22 +670,26 @@ void unanswered_joins_go_on(const Packages& packages) {
     require(spare.node->status() == Status::Loaded && spare.node->problem().empty(),
             "a device of a game with a partial root plays while it joins");
 
-    for (; now <= 60'000; now += 100)
-        spare.node->poll(now);
-
-    require(joins.size() >= 25 && joins.size() <= 30, "every 2 seconds for a minute");
-
     for (; now <= 1'800'000; now += 100)
         spare.node->poll(now);
 
-    require(joins.size() >= 48 && joins.size() <= 59, "then at most once a minute");
+    require(!joins.empty() && joins[0] < 4000, "the first join within 4 s, at random");
+
+    // Each wait twice the one before, from 2 s up to 60 s, and up to half as long again.
+    for (std::size_t i = 1; i < joins.size(); ++i) {
+        const auto wait = std::min<std::uint64_t>(2000ULL << std::min<std::size_t>(i - 1, 5), 60'000);
+        const auto gap = joins[i] - joins[i - 1];
+        require(gap >= wait && gap <= wait + wait / 2 + 100, "joins back off: 2 s, 4 s, 8 s ... up to 60 to 90 s");
+    }
+
+    require(joins.size() >= 22 && joins.size() <= 35, "so after the first minute at most once a minute");
     require(spare.node->status() == Status::Loaded && spare.node->problem() == "waiting for the root" &&
                 !spare.node->error(),
             "which is no error");
 
     spare.node->receive(
         root_mac,
-        tet::LinkFrame{.session = 1, .id = spare_mac, .what = tet::LinkFrame::What::Joined}.encode(), now);
+        tet::LinkFrame{.session = 1, .what = tet::LinkFrame::What::Joined, .joined = {{.id = spare_mac}}}.encode(), now);
     spare.node->poll(now);
     const auto asked = joins.size();
 

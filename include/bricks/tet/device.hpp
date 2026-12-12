@@ -22,8 +22,9 @@ namespace bricks::tet {
  * Durable session control and clock, kept in the device's one journal, which also holds the session's game records. Gameplay
  * and owner histories are owned by Node.
  *
- * A command is pushed once over the network; neighbours then pass the register on under a Trickle
- * timer (RFC 6206), which goes quiet while they agree. A command is a start, a pause, a new session, or a timeline event the
+ * A command is pushed once over the network. Neighbours then compare short summaries of their registers under a
+ * Trickle timer (RFC 6206), which goes quiet while they agree, and send the whole register only to a neighbour that is
+ * behind. Summaries also carry the clock, which devices slew toward the root's. A command is a start, a pause, a new session, or a timeline event the
  * game's root pushes (`push`): all are entries of the register's timeline. The root also keeps the devices it admitted
  * (`admit`), which it never sends. See docs/sessions.md. Frames go out through the resident's `Airtime`, from two
  * sources: `commands` and `neighbours`.
@@ -40,7 +41,8 @@ class BasicDevice {
     BasicDevice(typename Log::Partition journal, std::uint64_t writer, std::size_t limit, bool is_root,
            std::function<std::uint64_t()> random, std::function<void(const Register&)> authorize)
         : m_authorize_root_session(std::move(authorize)), m_journal(journal), m_writer(writer), m_limit(limit),
-          m_is_root(is_root), m_trickle(std::move(random)), m_commands(*this), m_neighbours(*this) {
+          m_is_root(is_root), m_random(random), m_trickle(std::move(random)), m_commands(*this),
+          m_neighbours(*this) {
         const auto format = stored_format(m_journal.log());
 
         if (format && *format != control_format)
@@ -62,6 +64,7 @@ class BasicDevice {
         m_journal.compact_with([this] { return control_record(m_register, m_restart_paused, m_saved_time); });
 
         m_restarted = commands_session();
+        m_resumed = m_restarted;
         m_clock.passed(earliest_time(), 0);
     }
 
@@ -115,7 +118,8 @@ class BasicDevice {
             throw std::runtime_error(_error);
 
         // The session's clock starts with it.
-        m_later.reset();
+        forget_clocks();
+        m_resumed = false;
         m_clock = {._offset = -static_cast<std::int64_t>(local_ms), ._synchronized = true};
         return static_cast<std::uint32_t>(number);
     }
@@ -129,7 +133,7 @@ class BasicDevice {
     }
 
     /**
-     * @brief A register.
+     * @brief A register or a summary of one.
      * @param sender Original transport sender, if known.
      */
     Receive receive(std::span<const std::uint8_t> bytes, std::uint64_t now,
@@ -137,11 +141,15 @@ class BasicDevice {
         if (bytes.size() > m_limit || bytes.empty())
             return Receive::Rejected;
 
+        if (bytes[0] == RegisterSummary::tag)
+            return receive_summary(bytes, now);
+
         if (bytes[0] != detail::register_magic)
             return Receive::Rejected;
 
         return receive_register(bytes, now, sender);
     }
+
 
     /// Keeps the clock and the Trickle timer; what falls due is sent when `neighbours` is asked.
     void poll(std::uint64_t now) {
@@ -150,9 +158,12 @@ class BasicDevice {
         if (m_register.seq == 0)
             return;
 
-        // The latest turn decides; a frame not sent by then gives way to it.
-        if (const auto turn = m_trickle.turn(now))
-            m_register_due = *turn;
+        // The latest turn decides; a frame not sent by then gives way to it. Turns soon after news send it whole. The
+        // root also speaks when agreeing neighbours kept it quiet for long, as every clock follows its own.
+        if (const auto turn = m_trickle.turn(now)) {
+            m_register_due = *turn || (commands_session() && now >= m_spoke_ms + s_root_quiet_ms);
+            m_whole_turn = m_news_ms && now < *m_news_ms + s_news_ms;
+        }
     }
 
     /**
@@ -165,12 +176,19 @@ class BasicDevice {
         m_trickle.heard(local_ms);
     }
 
+    /// A neighbour came into reach: the next summary goes out soon, so that whichever of the two is behind catches up.
+    void met(std::uint64_t local_ms) {
+        if (m_register.seq != 0)
+            m_trickle.reset(local_ms);
+    }
+
     /// The root's latest command, flooded once (`Airtime::flood`); `Airtime::Priority::Command`.
     Airtime::Source& commands() {
         return m_commands;
     }
 
-    /// The register, to neighbours only; `Airtime::Priority::Register`.
+    /// Summaries of the register, and the register to a neighbour that is behind, to neighbours only;
+    /// `Airtime::Priority::Register`.
     Airtime::Source& neighbours() {
         return m_neighbours;
     }
@@ -352,6 +370,27 @@ class BasicDevice {
 
     static constexpr std::uint64_t s_reference_delay_ms = 2000;
     static constexpr std::uint64_t s_save_period_ms = 10'000;
+    /// The whole register goes to a neighbour that is behind within this, at random, unless another sends it first.
+    static constexpr std::uint64_t s_full_spread_ms = 200;
+    /// For so long after a register with a command not known yet came, Trickle turns send it whole, as neighbours
+    /// likely lack it: six or seven turns. Later turns send summaries.
+    static constexpr std::uint64_t s_news_ms = 10'000;
+    /// The root speaks at its Trickle turn, agreeing neighbours or not, once it has been quiet this long.
+    static constexpr std::uint64_t s_root_quiet_ms = 4000;
+    /// A device behind asks with its own summary this often, until it has what it heard of or for `s_ask_for_ms` after
+    /// it last heard of it, as an ask or its answer may be lost.
+    static constexpr std::uint64_t s_ask_gap_ms = 250;
+    static constexpr std::uint64_t s_ask_for_ms = 3000;
+    /// A restarted root moves to a later clock it hears only so long after its boot; a device keeps a clock of its own
+    /// that ran further than the root's so long, for the root to move there.
+    static constexpr std::uint64_t s_move_window_ms = 60'000;
+    /// A device follows the clock of a neighbour nearer the root for so long after it last heard it. Neighbours that
+    /// agree keep quiet for many Trickle intervals in a crowd; the root speaks at least every 4 s or so.
+    static constexpr std::uint64_t s_depth_hold_ms = 48'000;
+    /// The latest of the clock samples of this long is the best: a copy only lags, by the time its frame took.
+    static constexpr std::uint64_t s_filter_ms = 30'000;
+    /// How fast a clock moves toward its best sample, in ms a second (`slew`).
+    static constexpr std::uint64_t s_slew_ms_per_s = 100;
     static constexpr std::uint32_t control_format = 0x35435942;
     std::function<void(const Register&)> m_authorize_root_session;
     BasicDeviceJournal<Log> m_journal;
@@ -362,17 +401,32 @@ class BasicDevice {
     std::size_t m_limit;
     bool m_is_root;
     bool m_restarted = false;
+    bool m_resumed = false; ///< The root took up this session at boot, rather than began it.
     std::optional<std::uint64_t> m_boot_ms;
     std::optional<std::uint64_t> m_last_alive;
     std::uint64_t m_now = 0;
     std::uint64_t m_saved_time = 0;
     std::uint64_t m_next_save_ms = 0;
     std::uint64_t m_event_floor = 0;
+    std::function<std::uint64_t()> m_random;
     Trickle m_trickle;
     bool m_restart_paused = false; ///< The register's last pause was a root restart's; stored with it.
     bool m_full = false;           ///< The journal refused a control or clock record in this session.
     bool m_push_due = false;       ///< A command not pushed yet.
     bool m_register_due = false;   ///< The Trickle timer's turn came and found too few agreeing neighbours.
+    std::optional<std::uint64_t> m_held_ms; ///< Since when it keeps a clock of its own that ran further than the root's.
+    std::uint64_t m_spoke_ms = 0;  ///< When this device last told its neighbours of its register.
+    std::optional<std::uint64_t> m_news_ms; ///< When a register came with a command not known yet.
+    bool m_whole_turn = false;     ///< This turn sends the whole register, not a summary.
+    std::optional<std::uint64_t> m_full_at; ///< When to send the whole register to a neighbour that is behind.
+    std::uint64_t m_ahead_seq = 0;          ///< The newest counter a neighbour's summary had.
+    std::uint64_t m_ask_until_ms = 0;       ///< Asks for it until then, unless it has it by then.
+    std::uint64_t m_ask_after_ms = 0;       ///< Asks again no sooner.
+    std::uint8_t m_depth = RegisterSummary::unknown_depth; ///< Of the clock this device follows.
+    std::uint64_t m_depth_until_ms = 0;     ///< When it stops following it, unless it hears it again.
+    std::optional<std::int64_t> m_best;     ///< The latest clock sample lately, minus the local clock.
+    std::uint64_t m_best_ms = 0;            ///< When it was taken.
+    std::optional<std::uint64_t> m_slewed_ms;
     Sender<true> m_commands;
     Sender<false> m_neighbours;
 
@@ -455,6 +509,7 @@ class BasicDevice {
             }
         }
 
+        slew(local_ms);
         save_clock(local_ms);
         m_now = std::max(m_now, m_clock.now(local_ms));
     }
@@ -485,14 +540,15 @@ class BasicDevice {
                         m_later ? static_cast<std::uint64_t>(std::max<std::int64_t>(static_cast<std::int64_t>(local_ms) + *m_later, 1)) : 0);
     }
 
-    /// The root: if someone had a later clock, the root had resumed its own too early. Moves it there and tells
-    /// everyone. A session that is going is paused in between, if those two boundaries leave the room that game events
-    /// leave, so that game time does not count what was skipped.
+    /// The root, within `s_move_window_ms` of a boot that took up its session: if someone had a later clock, the root
+    /// had resumed its own too early. Moves it there and tells everyone. A session that is going is paused in between,
+    /// if those two boundaries leave the room that game events leave, so that game time does not count what was
+    /// skipped. Later, the root's clock is the session's, and nobody else's moves it.
     void move_clock(std::uint64_t local_ms) {
         const auto now = m_clock.now(local_ms);
         const auto time = latest(local_ms);
 
-        if (m_restarted || !GameClock::ahead(time, now))
+        if (!m_resumed || local_ms >= *m_boot_ms + s_move_window_ms || m_restarted || !GameClock::ahead(time, now))
             return;
 
         auto next = m_register;
@@ -508,29 +564,145 @@ class BasicDevice {
     }
 
     /**
-     * A register of this session came; `is_new` if with a command not known yet. The whole rule is
-     * docs/sessions.md: a device has the time once someone who has it has told it since the latest
-     * command. A clock later than its own it only passes on, for the root to move there.
+     * A register or summary of this session came, with counter `seq`, the sender's clock `time` and the latest it
+     * knows of; `is_new` if with a command not known yet. The whole rule is docs/sessions.md: a device has the time
+     * once someone who has it has told it since the latest command. A clock of its own that ran further may be the
+     * session's, if the root restarted and resumed too early: the device keeps it, and passes it on as the latest it
+     * knows of, for the root to move there.
      */
-    void hear_clock(const RegisterPacket& packet, std::uint64_t local_ms, bool is_new) {
+    void hear_clock(std::uint64_t seq, std::uint64_t time, std::uint64_t latest_time, std::uint64_t local_ms,
+                    bool is_new) {
         const auto own = m_clock.now(local_ms);
-        const auto heard = std::max(packet.time, packet.latest);
+        const auto heard = std::max(time, latest_time);
 
         if (GameClock::ahead(heard, own) && heard > latest(local_ms))
             m_later = static_cast<std::int64_t>(heard) - static_cast<std::int64_t>(local_ms);
 
         // One who does not know the latest command does not know the time either.
-        if (packet.state.seq < m_register.seq)
+        if (seq < m_register.seq)
             return;
 
         if (is_new)
             m_clock._synchronized = false;
 
-        if (!m_clock._synchronized && packet.time != 0 && !GameClock::ahead(own, packet.time)) {
-            // What it knew to have passed is not believed if it is too far ahead.
-            m_clock._earliest = std::min(m_clock._earliest, packet.time);
-            m_clock.set(packet.time, local_ms);
+        if (m_clock._synchronized || time == 0)
+            return;
+
+        m_clock._earliest = std::min(m_clock._earliest, time);
+
+        // A clock of its own that ran further it keeps, unsure, so that it tells nobody it is the root's; later it
+        // slews back (`slew`). It never steps back.
+        if (GameClock::ahead(own, time)) {
+            m_best = static_cast<std::int64_t>(time) - static_cast<std::int64_t>(local_ms);
+            m_best_ms = local_ms;
+
+            if (!m_held_ms)
+                m_held_ms = local_ms;
+
+            return;
         }
+
+        // Samples from before are older than the clock it now has.
+        m_held_ms.reset();
+        m_best.reset();
+        m_clock.set(time, local_ms);
+    }
+
+    /**
+     * A summary of this session with the sender's clock, `depth` devices from the root's. A device follows the clock
+     * of the neighbour nearest the root it heard lately, one deeper than that one; a nearer one takes over at once. A
+     * copy of a clock only lags it, by however long its frame took, so the latest sample of `s_filter_ms` is the
+     * best (`slew`). Following only nearer clocks keeps two devices from pulling each other ahead.
+     */
+    void follow(const RegisterSummary& summary, std::uint64_t local_ms) {
+        if (commands_session() || !m_clock._synchronized || summary.time == 0 ||
+            summary.depth >= RegisterSummary::unknown_depth - 1)
+            return;
+
+        const auto depth = static_cast<std::uint8_t>(summary.depth + 1);
+        const bool lapsed = local_ms >= m_depth_until_ms;
+
+        if (depth > m_depth && !lapsed)
+            return;
+
+        const auto sample = static_cast<std::int64_t>(summary.time) - static_cast<std::int64_t>(local_ms);
+
+        if (depth < m_depth || lapsed || !m_best || local_ms >= m_best_ms + s_filter_ms || sample > *m_best) {
+            m_best = sample;
+            m_best_ms = local_ms;
+        }
+
+        m_depth = depth;
+        m_depth_until_ms = local_ms + s_depth_hold_ms;
+    }
+
+    /// The depth this device's clock has from the root's, as its summaries say.
+    std::uint8_t depth(std::uint64_t local_ms) const {
+        if (commands_session())
+            return m_clock._synchronized ? 0 : RegisterSummary::unknown_depth;
+
+        return m_clock._synchronized && local_ms < m_depth_until_ms ? m_depth : RegisterSummary::unknown_depth;
+    }
+
+    /// Moves the clock toward the best sample of the clock it follows, at `s_slew_ms_per_s`, so that game time neither
+    /// jumps nor steps back. A clock further behind than `GameClock::tolerance_ms` waits for the root's next command,
+    /// which a pause brackets. One that far ahead first holds for `s_move_window_ms`, as it may be the session's, which
+    /// a restarted root moves to, and goes on as the latest this device knows of; then it slews back. The root's clock
+    /// is never moved so.
+    void slew(std::uint64_t local_ms) {
+        const auto since = std::exchange(m_slewed_ms, local_ms);
+
+        if (commands_session() || !m_best)
+            return;
+
+        const auto error = *m_best - m_clock._offset;
+        const auto tolerance = static_cast<std::int64_t>(GameClock::tolerance_ms);
+
+        // Unsure, as its own clock ran further than the root's: once within reach of the root's, it is sure.
+        if (!m_clock._synchronized) {
+            if (!m_held_ms || !since || local_ms < *m_held_ms + s_move_window_ms)
+                return;
+
+            m_clock._offset += std::clamp(error, -step(*since, local_ms), step(*since, local_ms));
+
+            if (*m_best - m_clock._offset >= -tolerance) {
+                m_clock._synchronized = true;
+                m_held_ms.reset();
+            }
+
+            return;
+        }
+
+        if (local_ms >= m_depth_until_ms)
+            return;
+
+        // Further ahead, it holds for a while, for a restarted root to move there; then it slews back.
+        if (error >= -tolerance)
+            m_held_ms.reset();
+        else if (!m_held_ms)
+            m_held_ms = local_ms;
+
+        if (m_held_ms && local_ms < *m_held_ms + s_move_window_ms)
+            return;
+
+        if (error > tolerance || !since)
+            return;
+
+        m_clock._offset += std::clamp(error, -step(*since, local_ms), step(*since, local_ms));
+    }
+
+    /// How far `slew` moves the clock between two polls.
+    static std::int64_t step(std::uint64_t since, std::uint64_t local_ms) {
+        return static_cast<std::int64_t>((local_ms - std::min(since, local_ms)) * s_slew_ms_per_s / 1000);
+    }
+
+    /// Clocks of another session say nothing.
+    void forget_clocks() {
+        m_later.reset();
+        m_best.reset();
+        m_held_ms.reset();
+        m_depth = RegisterSummary::unknown_depth;
+        m_depth_until_ms = 0;
     }
 
     /// A game never runs on across a restart of the root. The pause takes effect at the boot or, if the
@@ -619,25 +791,48 @@ class BasicDevice {
 
             // Another session's clock says nothing, nor does how long this device is on.
             if (switched) {
-                m_later.reset();
+                forget_clocks();
 
                 if (!m_is_root)
                     m_clock = {._offset = -static_cast<std::int64_t>(local_ms)};
             }
 
             m_trickle.reset(local_ms);
+            m_news_ms = local_ms;
 
             if (!m_register.timeline._entries.empty())
                 m_clock.passed(m_register.timeline.last_time(), local_ms);
         }
 
         if (m_register.seq != 0 && same_session(received))
-            hear_clock(packet, local_ms, is_new);
+            hear_clock(received.seq, packet.time, packet.latest, local_ms, is_new);
         else if (m_register.seq == 0 && !m_clock._synchronized)
             m_clock.set(packet.time, local_ms);
 
-        judge(packet, local_ms);
+        judge(received.seq, received.session, received.root, packet.time, packet.latest, local_ms);
+
+        // Someone else told the neighbourhood the whole register already.
+        if (received.seq == m_register.seq && same_session(received))
+            m_full_at.reset();
+
         return is_new ? Receive::Accepted : Receive::Duplicate;
+    }
+
+    Receive receive_summary(std::span<const std::uint8_t> bytes, std::uint64_t local_ms) {
+        const auto summary = RegisterSummary::read(bytes);
+
+        if (!summary)
+            return Receive::Rejected;
+
+        if (same_session(summary->session, summary->root)) {
+            hear_clock(summary->seq, summary->time, summary->latest, local_ms, false);
+
+            if (summary->seq == m_register.seq)
+                follow(*summary, local_ms);
+        }
+
+        judge(summary->seq, summary->session, summary->root, summary->time, summary->latest, local_ms);
+        return Receive::Duplicate;
     }
 
     static std::optional<Airtime::Frame> write(const std::vector<std::uint8_t>& bytes, std::span<std::uint8_t> output,
@@ -661,43 +856,87 @@ class BasicDevice {
         return write(register_packet(local_ms), output, false);
     }
 
-    /// The register, at its turn.
+    RegisterSummary summary(std::uint64_t local_ms) const {
+        return {.seq = m_register.seq,
+                .session = m_register.session,
+                .root = m_register.root,
+                .time = m_clock.stamp(local_ms),
+                .latest = latest(local_ms),
+                .depth = depth(local_ms)};
+    }
+
+    /**
+     * The whole register to a neighbour that is behind, once its time came, or at the first Trickle turn after news, as
+     * neighbours likely lack it; else a summary at the Trickle timer's turn, or to ask a neighbour that is ahead.
+     */
     std::optional<Airtime::Frame> transmit_nearby(std::uint64_t local_ms, std::span<std::uint8_t> output) {
-        if (m_register.seq == 0 || !std::exchange(m_register_due, false))
+        const bool whole_turn = m_register_due && m_whole_turn;
+
+        if (m_register.seq != 0 && ((m_full_at && local_ms >= *m_full_at) || whole_turn)) {
+            m_full_at.reset();
+            m_register_due = false;
+            m_whole_turn = false;
+            m_spoke_ms = local_ms;
+            return write(register_packet(local_ms), output, true);
+        }
+
+        const bool asks = m_register.seq < m_ahead_seq && local_ms < m_ask_until_ms && local_ms >= m_ask_after_ms;
+
+        if (!(m_register.seq != 0 && std::exchange(m_register_due, false)) && !asks)
             return std::nullopt;
 
-        return write(register_packet(local_ms), output, true);
+        if (asks) {
+            m_ask_after_ms = local_ms + s_ask_gap_ms;
+        }
+
+        m_spoke_ms = local_ms;
+        return write(summary(local_ms).encode(), output, true);
     }
 
     /// Whether `other` is a register of the loaded session: its number from the same root.
     bool same_session(const Register& other) const {
-        return m_register.seq != 0 && other.session == m_register.session && other.root == m_register.root;
+        return same_session(other.session, other.root);
     }
 
-    /// Whether a neighbour with the register `packet` would learn from this device's clock, or of a later one.
-    bool tells_time(const RegisterPacket& packet, std::uint64_t local_ms) const {
+    bool same_session(std::uint32_t session, DeviceId root) const {
+        return m_register.seq != 0 && session == m_register.session && root == m_register.root;
+    }
+
+    /// Whether a neighbour with the clock `time` and `latest` would learn from this device's clock, or of a later one.
+    bool tells_time(std::uint64_t time, std::uint64_t latest_time, std::uint64_t local_ms) const {
         const auto now = m_clock.now(local_ms);
-        const auto lacks = m_clock._synchronized && packet.time == 0 && !GameClock::ahead(packet.latest, now);
-        return lacks || (packet.latest != 0 && GameClock::ahead(latest(local_ms), packet.latest));
+        const auto lacks = m_clock._synchronized && time == 0 && !GameClock::ahead(latest_time, now);
+        return lacks || (latest_time != 0 && GameClock::ahead(latest(local_ms), latest_time));
     }
 
-    /// Tell the Trickle timer whether a neighbour agrees, so that agreeing neighbourhoods go quiet and a
-    /// neighbour with an older register or without a clock is answered at once. A newer one is adopted first.
-    void judge(const RegisterPacket& packet, std::uint64_t local_ms) {
-        const auto& received = packet.state;
-
-        if (received.seq < m_register.seq) {
+    /// Tell the Trickle timer whether a neighbour agrees, so that agreeing neighbourhoods go quiet. A neighbour with an
+    /// older register gets the whole register soon; one without a clock a summary at once. Of a newer register, a
+    /// device that heard it whole adopted it first; one that heard only its summary says what it has, to be answered.
+    void judge(std::uint64_t seq, std::uint32_t session, DeviceId root, std::uint64_t time, std::uint64_t latest_time,
+               std::uint64_t local_ms) {
+        if (seq < m_register.seq) {
             m_trickle.inconsistent(local_ms);
+
+            if (!m_full_at)
+                m_full_at = local_ms + m_random() % s_full_spread_ms;
+
+            return;
+        }
+
+        if (seq > m_register.seq) {
+            m_trickle.inconsistent(local_ms);
+            m_ahead_seq = std::max(m_ahead_seq, seq);
+            m_ask_until_ms = local_ms + s_ask_for_ms;
             return;
         }
 
         // Equal counters of different sessions are two roots' commands; neither wins, so neither repeats.
-        if (!same_session(received)) {
+        if (!same_session(session, root)) {
             m_trickle.heard(local_ms);
             return;
         }
 
-        if (tells_time(packet, local_ms))
+        if (tells_time(time, latest_time, local_ms))
             m_trickle.inconsistent(local_ms);
         else
             m_trickle.consistent(local_ms);

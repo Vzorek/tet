@@ -611,6 +611,7 @@ class Console {
     });
     bricks::disnet::mesh::RadioLink link(radio, now_ms, {.queue = bricks::tet::firmware_radio_queue});
     std::array<bricks::disnet::mesh::Link*, 1> links{&link};
+    // Each pass reads every frame heard since the last.
     Mesh mesh(bricks::tet::firmware_mesh(transport.my_address(), static_cast<std::uint16_t>(esp_random())), links);
 
     const bool is_root = load_is_root();
@@ -628,7 +629,11 @@ class Console {
         ++stats.sent[bytes[0]];
         return mesh.send(options, bytes);
     };
-    node.writable = [&] { return mesh.writable(); };
+    node.writable = [&](std::uint8_t priority) { return mesh.writable(priority); };
+    node.air = [&] {
+        const auto heard = link.heard();
+        return bricks::tet::AirHeard{.frames = heard.frames, .bytes = heard.bytes};
+    };
     node.on_failure = [](bricks::tet::Error error, std::uint64_t session, std::string_view problem) {
         failures().record(error, session, static_cast<std::uint32_t>(now_ms()), problem);
     };

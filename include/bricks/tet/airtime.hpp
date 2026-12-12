@@ -16,9 +16,14 @@
 namespace bricks::tet {
 
 /// The budget of `Airtime`; the defaults: 4 frames/s per resident, a burst of 4, a transfer share of 1
-/// in 4. A token pays for `token_bytes`, so a larger frame spends as many tokens as its bytes take.
+/// in 4. A token pays for `token_bytes`, so a larger frame spends as many tokens as its bytes take. The root's rate
+/// grows with the devices it serves (`Airtime::serve`).
 struct AirtimeConfig {
     std::uint32_t frames_per_second = 4;
+    /// The root gets one frame a second more for every `devices_per_frame` devices it serves, up to
+    /// `root_frames_per_second`: 16 at 96 devices and more.
+    std::uint32_t devices_per_frame = 8;
+    std::uint32_t root_frames_per_second = 16;
     std::uint32_t burst = 4;
     std::uint32_t transfer_share = 4; ///< The transfer is asked first at least once in this many tokens.
     /// Bytes one token pays for: an ESP-NOW v1 frame, larger than every frame of the budget's time. A frame costs
@@ -35,7 +40,8 @@ struct AirtimeConfig {
  * least one, and the bucket may go into debt for a large frame, which the following tokens pay back. The object
  * transfer is the last source and takes every token the others leave; while it has data it is also asked first at every
  * `Config::transfer_share`-th token, so it neither starves the session sources nor is starved by them. Frames are
- * counted per source. A source is asked only while the network is `writable`, so a frame it writes is never refused.
+ * counted per source. A source is asked only while the network is `writable` for its priority, so a frame it writes is
+ * never refused.
  * Frames not sent to neighbours only are flooded with the TTL of `flood()`; uplink frames go toward the root. Every
  * frame carries its source's priority. See docs/radio.md.
  */
@@ -81,8 +87,8 @@ class Airtime {
 
     /// Hands a frame to the network; may be empty.
     std::function<SendResult(const SendOptions&, std::span<const std::uint8_t>)> send;
-    /// Whether the network takes the next frame; empty: always.
-    std::function<bool()> writable;
+    /// Whether the network takes the next frame of this network priority; empty: always.
+    std::function<bool(std::uint8_t priority)> writable;
 
     /// The network's priority of a source's frames: 0, the most urgent, for the root's commands.
     static std::uint8_t priority(Priority priority) {
@@ -104,9 +110,27 @@ class Airtime {
     /**
      * @param limit Largest frame the transport carries.
      */
-    explicit Airtime(std::size_t limit, Config config = {}) : m_config(config), m_flood(config.flood), m_frame(limit) {
-        if (!config.frames_per_second || !config.burst || !config.transfer_share || !config.token_bytes)
+    explicit Airtime(std::size_t limit, Config config = {})
+        : m_config(config), m_flood(config.flood), m_frame(limit), m_rate(config.frames_per_second) {
+        if (!config.frames_per_second || !config.burst || !config.transfer_share || !config.token_bytes ||
+            !config.devices_per_frame)
             throw std::runtime_error("airtime needs a rate, a burst, a transfer share and a token size");
+    }
+
+    /**
+     * @brief The root: the number of devices it serves now. Its rate is `Config::frames_per_second`, one frame a second
+     * more for every `Config::devices_per_frame` of them, and at most `Config::root_frames_per_second`. Other devices
+     * never call it and keep their rate.
+     */
+    void serve(std::size_t devices) {
+        const auto grown = m_config.frames_per_second + devices / m_config.devices_per_frame;
+        m_rate = static_cast<std::uint32_t>(
+            std::max<std::size_t>(m_config.frames_per_second, std::min<std::size_t>(grown, m_config.root_frames_per_second)));
+    }
+
+    /// Frames a second this device may send now.
+    std::uint32_t rate() const {
+        return m_rate;
     }
 
     Airtime(const Airtime&) = delete;
@@ -141,7 +165,7 @@ class Airtime {
         m_flood.poll(local_ms);
         refill(local_ms);
 
-        while (m_credit_ms >= static_cast<std::int64_t>(period_ms()) && (!writable || writable())) {
+        while (m_credit_ms >= static_cast<std::int64_t>(period_ms())) {
             const auto tokens = next(local_ms, highest);
 
             if (!tokens)
@@ -213,9 +237,10 @@ class Airtime {
     std::uint32_t m_since_transfer = 0;         ///< Frames sent by other sources since the transfer last sent.
     std::size_t m_total = 0;
     std::size_t m_total_bytes = 0;
+    std::uint32_t m_rate; ///< Frames a second: `Config::frames_per_second`, more on a root that serves many.
 
     std::uint64_t period_ms() const {
-        return 1000 / m_config.frames_per_second;
+        return 1000 / m_rate;
     }
 
     void refill(std::uint64_t local_ms) {
@@ -260,6 +285,9 @@ class Airtime {
     }
 
     std::size_t ask(Entry& entry, std::uint64_t local_ms) {
+        if (writable && !writable(priority(entry.priority)))
+            return 0;
+
         const auto frame = entry.source->poll(local_ms, m_frame);
         if (!frame)
             return 0;

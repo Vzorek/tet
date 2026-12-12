@@ -4,6 +4,7 @@
 #include "bricks/disnet/radio_link.hpp"
 #include "bricks/tet/device_id.hpp"
 #include "bricks/tet/radio/firmware_mesh.hpp"
+#include "bricks/tet/radio/flood_ttl.hpp"
 #include "support/schwi_transport.hpp"
 
 #include <algorithm>
@@ -135,12 +136,19 @@ class MeshNetwork {
         node.send = [this](const disnet::mesh::SendOptions& options, std::span<const std::uint8_t> payload) {
             return send(options, payload);
         };
-        node.writable = [this] { return writable(); };
+        node.writable = [this](std::uint8_t priority) { return writable(priority); };
+        node.air = [this] { return air_heard(); };
         receive = [&node](const disnet::mesh::Received& message) { node.receive(message); };
     }
 
-    bool writable() const {
-        return m_mesh.writable();
+    /// What its radio heard, every copy counted (`Node::air`).
+    AirHeard air_heard() const {
+        const auto heard = m_link.heard();
+        return {.frames = heard.frames, .bytes = heard.bytes};
+    }
+
+    bool writable(std::uint8_t priority) const {
+        return m_mesh.writable(priority);
     }
 
     disnet::mesh::SendResult send(const disnet::mesh::SendOptions& options, std::span<const std::uint8_t> payload) {

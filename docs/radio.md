@@ -6,7 +6,7 @@ Numbers are little endian. The tables say what is in a message; the bytes are in
 
 ## Who sends when
 
-A device sends at most four messages a second (`airtime.hpp`), where a long one counts as one for each 250 bytes, and those it passes on do not count. What matters most goes first:
+A device sends at most four messages a second (`airtime.hpp`), where a long one counts as one for each 250 bytes, and those it passes on do not count. The root answers everyone, so it sends one more a second for every 8 devices it admitted, up to 16 at 96 devices (`Airtime::serve`). Sixteen is four devices' worth, and sixteen messages of 250 bytes take about 4 % of the air: at 100 devices the root's acknowledgements and answers each name many devices, so more messages would add air but little news. What matters most goes first:
 
 1. the root's commands
 2. the root's acknowledgements
@@ -20,11 +20,13 @@ A device sends at most four messages a second (`airtime.hpp`), where a long one 
 
 Games get at least one message in four.
 
-A device passes on others' messages in the same order. When it holds too many, it drops the least important. It never drops its own: they wait until there is room.
+A device passes on others' messages by the same order, then first come first served, at most 2000 bytes a second, and drops one it could not pass on within 2 s (`mesh.hpp` in bricks' `disnet`). When it holds too many, it drops the least important. It never drops its own: one that does not fit pushes out a less important message of others, or waits until there is room. It passes on the first copy of a message it hears, or a later one if no copy went on before. It remembers a message for 4 s.
+
+Each pass of the firmware's loop, every 20 ms, reads every message heard since the last (`radio/firmware_mesh.hpp`).
 
 ## How far
 
-A message goes to the neighbors, to everyone (*flooded*), or toward the root, which travels as a flooded one but never with a TTL below 2. Only those in reach hear a message to the neighbors, and nobody passes it on. The others travel so many hops as their number, the *TTL*, says: with 2 the neighbors' neighbors hear them too. While a game is on the TTL starts at 10. Otherwise it is 3. It grows by 2, up to 16, when messages do not arrive, and falls by 1 each minute when they do, never below 2 (`radio/flood_ttl.hpp`). `ttl=` in `status` shows it.
+A message goes to the neighbors, to everyone (*flooded*), or toward the root, which travels as a flooded one but never with a TTL below 2. Only those in reach hear a message to the neighbors, and nobody passes it on. The others travel so many hops as their number, the *TTL*, says: with 2 the neighbors' neighbors hear them too. While a game is on the TTL starts at 10. Otherwise it is 3. It grows by 2, up to 16, when messages do not arrive while the channel is quiet, and falls by 1 each minute, never below 2 nor above 63 (`radio/flood_ttl.hpp`). The channel is quiet while the frames a device's radio heard in the last 4 s, every copy counted, took less than 15 % of the air: in a busier one messages are lost to collisions, and a longer reach would only add to them. `ttl=` in `status` shows it.
 
 ## Games and sessions
 
@@ -33,9 +35,10 @@ A message goes to the neighbors, to everyone (*flooded*), or toward the root, wh
 | `'A'` offer | version, id, device type, whether it is a root, name | to neighbors, every 2 s |
 | `'W'` want | what it wants, which pieces are missing | to the root, as a neighbor |
 | `'K'` piece | of what, its size, the number, the bytes | by the root, to neighbors, when asked |
-| `'R'` register | see [sessions](sessions.md#the-register) | flooded by the root, then to neighbors |
+| `'R'` register | see [sessions](sessions.md#the-register) | flooded by the root at a command; to neighbors for 10 s after a new command, and to a neighbor that is behind |
+| `'r'` summary | the register's counter, session and root, the sender's clock, the latest clock it knows of, how many devices from the root's clock it is | to neighbors, 0.1 to 2 s apart (Trickle), once the register is 10 s old; to ask a neighbor that is ahead |
 | `0xc3` join | session, id, class, setup row, device type, name | to the root |
-| `0xcb` link | session, id, what: a class, none, blink, or joined with its class and owner number | joined: flooded by the root; the rest to neighbors |
+| `0xcb` link | session, what, then for a class, none or blink the device's id (and the class); for joined each device's id, class and owner number, up to 130 | joined: flooded by the root, gathered for half a second; the rest to neighbors |
 | `0xcc` card | session, the card's id, class and label | to the root, by its host |
 
 Only the root gives out games and setups, to devices that hear it straight (`replicator.hpp`). Devices pass none on.

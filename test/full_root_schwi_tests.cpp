@@ -87,7 +87,7 @@ struct Resident {
             ++sent[payload[0]];
             return network->send(options, payload);
         };
-        node->writable = [this] { return network->writable(); };
+        node->writable = [this](std::uint8_t priority) { return network->writable(priority); };
         network->receive = [this](const bricks::disnet::mesh::Received& message) { node->receive(message); };
     }
 };
@@ -179,9 +179,10 @@ struct Field {
         }
     }
 
+    /// Devices join within 4 s of hearing the session, and the root answers half a second after the first.
     void create() {
         act(Root, [this](tet::test::Node& n, std::uint64_t local) { n.create_session(setup, local); });
-        pass(3000ms);
+        pass(6000ms);
     }
 
     void start() {
