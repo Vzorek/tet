@@ -229,8 +229,9 @@ export const serialLoader = (load) => async () => {
 };
 export const loadSerialPort = serialLoader(() => import("serialport"));
 
-/// Which device is the root, chosen by the organizer and kept in `<project>/.tet/admin/root.json`: `{ kind: "board",
-/// port }` or `{ kind: "computer", port }`, the port being the gateway's. One request to the root at a time.
+/// The root: the device at the USB as the root, or this computer with that device as its gateway, kept in
+/// `<project>/.tet/admin/root.json` as `{ kind: "board", port }` or `{ kind: "computer", port }`. One request to the
+/// root at a time.
 export class RootHost {
   /// `serial` gives `{ SerialPort, list }`, as the `serialport` package does, once asked; by default that package.
   constructor(folder, serial = loadSerialPort) {
@@ -272,69 +273,86 @@ export class RootHost {
     return status === 200 ? body.observed : null;
   }
 
-  /// Every USB device that answers as a Tet device, with what it is, and the root chosen: `{ pick, changeable, devices:
-  /// [{ port, mac, root, gateway, capability }] }`. The root's own port is not opened again: its root says.
-  devices() {
-    return this.#queue(async () => {
-      const observed = await this.#observed().catch(() => null);
-      const { SerialPort, list = () => SerialPort.list() } = await this.serial();
-      const ports = (await list()).filter((port) => port.vendorId);
-      const devices = (
-        await Promise.all(
-          ports.map(async ({ path }) => {
-            if (path === this.pick?.port) {
-              if (!observed) return { port: path, mac: null, root: false, gateway: false, capability: null };
-              const computer = this.pick.kind === "computer";
-              return {
-                port: path,
-                mac: observed.mac,
-                root: !computer && observed.root,
-                gateway: computer && observed.root && observed.linked,
-                capability: computer ? "partial" : observed.capability,
-              };
-            }
-            const fields = await probe(SerialPort, path);
-            return (
-              fields && {
-                port: path,
-                mac: fields.mac,
-                root: fields.root === "1",
-                gateway: fields.gateway === "1",
-                capability: fields.capability ?? (fields.gateway === "1" ? "partial" : null),
-              }
-            );
-          }),
-        )
-      ).filter(Boolean);
-      return { pick: this.pick, changeable: !observed?.loaded, devices };
-    });
+  /// The device at the USB, one at a time (docs/admin.md#the-root): the one the root uses while it is there, else the
+  /// first that answers `status`. One that is the root or a gateway already is taken up as such; an ordinary one waits
+  /// for `use`. `{ device: { port, mac, root, gateway, capability } | null, use: "root" | "gateway" | null, changeable }`.
+  device() {
+    return this.#queue(() => this.#device());
   }
 
-  /// Makes `pick` the root, if the root now has no game made ready: `{ status, body }`.
-  choose(pick) {
+  async #device() {
+    const { SerialPort, list = () => SerialPort.list() } = await this.serial();
+    const ports = (await list()).filter((port) => port.vendorId).map(({ path }) => path);
+    const observed = await this.#observed().catch(() => null);
+    const answer = (device) => ({
+      device,
+      use: !device || device.port !== this.pick?.port ? null
+        : this.pick.kind === "computer" ? "gateway" : device.root ? "root" : null,
+      changeable: !observed?.loaded,
+    });
+    if (this.pick && ports.includes(this.pick.port) && observed) {
+      const computer = this.pick.kind === "computer";
+      return answer({
+        port: this.pick.port,
+        mac: observed.mac,
+        root: !computer && observed.root,
+        gateway: computer && observed.root && observed.linked,
+        capability: computer ? null : observed.capability,
+      });
+    }
+    // This computer's root answers once its gateway has answered it.
+    if (this.pick?.kind === "computer" && ports.includes(this.pick.port) && !observed)
+      return answer({ port: this.pick.port, mac: null, root: false, gateway: false, capability: null });
+    // The root's port is gone, or holds a device its root cannot read, such as a gateway: the ports are asked.
+    if (this.pick?.kind === "board") await this.#close();
+    for (const port of ports) {
+      if (port === this.pick?.port && this.root) continue;
+      const fields = await probe(SerialPort, port);
+      if (!fields) continue;
+      const device = {
+        port, mac: fields.mac, root: fields.root === "1", gateway: fields.gateway === "1", capability: fields.capability ?? null,
+      };
+      if ((device.root || device.gateway) && !observed?.loaded) await this.#take({ kind: device.root ? "board" : "computer", port });
+      return answer(device);
+    }
+    return answer(null);
+  }
+
+  /// Uses the device at the USB `as` the root or as this computer's gateway, if the root has no game made ready yet:
+  /// `{ status, body }`. A gateway used as the root is told `gateway 0` first.
+  use(as) {
     return this.#queue(async () => {
-      if (!pick || !["board", "computer"].includes(pick.kind) || typeof pick.port !== "string" || !pick.port)
-        return adminRefusal(400, "Choose a board, or this computer with a board as its gateway");
+      if (as !== "root" && as !== "gateway") return adminRefusal(400, "Use the device as the root or as the gateway");
       const observed = await this.#observed().catch(() => null);
-      if (observed?.loaded)
-        return adminRefusal(409, "The root changes only before a game is made ready");
+      if (observed?.loaded) return adminRefusal(409, "The root changes only before a game is made ready");
+      const { device } = await this.#device();
+      if (!device) return adminRefusal(409, "No device at the USB answers");
       const { SerialPort } = await this.serial();
-      await this.root?.close();
-      this.root = null;
+      await this.#close();
       // A gateway is an ordinary device again before it can be a board's root: it restarts as one.
-      if (pick.kind === "board" && (await probe(SerialPort, pick.port))?.gateway === "1") {
-        await ask(SerialPort, pick.port, "gateway 0", (line) => (line.startsWith("TET READY ") ? line : null), 8000);
+      if (as === "root" && device.gateway) {
+        await ask(SerialPort, device.port, "gateway 0", (line) => (line.startsWith("TET READY ") ? line : null), 8000);
         // Its port may go and come back as it restarts.
         for (const end = Date.now() + 8000; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 300))) {
-          const fields = await probe(SerialPort, pick.port, 1000);
+          const fields = await probe(SerialPort, device.port, 1000);
           if (fields && fields.gateway !== "1") break;
         }
       }
-      await this.#use({ kind: pick.kind, port: pick.port });
-      await mkdir(this.folder, { recursive: true });
-      await writeFile(join(this.folder, "root.json"), JSON.stringify(this.pick) + "\n");
-      return { status: 200, body: { pick: this.pick } };
+      await this.#take({ kind: as === "root" ? "board" : "computer", port: device.port });
+      return { status: 200, body: { use: as, port: device.port } };
     });
+  }
+
+  async #close() {
+    await this.root?.close();
+    this.root = null;
+  }
+
+  /// Uses `pick`, and keeps it for the next start.
+  async #take(pick) {
+    await this.#use(pick);
+    await mkdir(this.folder, { recursive: true });
+    await writeFile(join(this.folder, "root.json"), JSON.stringify(this.pick) + "\n");
   }
 
   async #use(pick) {

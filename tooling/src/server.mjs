@@ -69,9 +69,9 @@ export async function serve(workspace, { port = 0, serial, studio = true, addres
           return json(status, body);
         }
         const fields = Object.fromEntries(new URLSearchParams(form));
-        if (fields.op === "devices") return json(200, await root.devices());
-        if (fields.op === "choose") {
-          const { status, body } = await root.choose({ kind: fields.kind, port: fields.port });
+        if (fields.op === "device") return json(200, await root.device());
+        if (fields.op === "use") {
+          const { status, body } = await root.use(fields.as);
           return json(status, body);
         }
         return json(404, { error: "Unknown operation" });

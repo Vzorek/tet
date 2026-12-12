@@ -600,7 +600,7 @@ const sessionKey = () => observedRoot && [observedRoot.mac, observedRoot.session
 /// Whether the session on the root was ever started, as the root says.
 const played = () => hasSession() && observedRoot.started;
 function observe(observed) {
-  // An ordinary device is no root: picking it makes it one, once the organizer agrees (`showRoots`).
+  // An ordinary device is no root: used as one, it becomes one once the organizer agrees (`useAs`).
   if (observed?.root === false) observed = null;
   const was = observedRoot, changedSession = !observed || observed.session !== was?.session;
   observedRoot = observed;
@@ -883,8 +883,9 @@ function whatOf([c, ...more]) { return more.length ? `${eventName(c.class, c.eve
 let retryAt = 0, retryIn = 0, missing = '', rootMac = '', otherRoot = false;
 /// What the device at the plug said last, also when it is not the root: the picker's only device where the host lists none.
 let seen = null;
-/// The root the organizer picks (docs/admin.md#the-root): one of the devices at the host's USB, or this computer with one of them as its
-/// gateway. The host lists them (`/api/host`, of `tet studio` and `tet root`); one that does not shows the device at the plug alone.
+/// The root (docs/admin.md#the-root): the device at the USB, one at a time, used as the root or as the gateway of this computer, which is
+/// then the root. The host says which device it is (`/api/host`, of `tet studio` and `tet root`); for one that does not, it is the device at
+/// the plug, which the page can only make the root it already serves.
 let host = usb ? null : undefined, hostAt = 0;
 async function hostAsk(fields) {
   const response = await fetch('/api/host', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Bricks-Admin': '1' }, body: new URLSearchParams(fields) });
@@ -894,61 +895,39 @@ async function hostAsk(fields) {
   return body;
 }
 async function listRoots() {
-  if (host === null || !preparing() || Date.now() - hostAt < 3000) return;
+  if (host === null || !preparing() || busy || Date.now() - hostAt < 3000) return;
   hostAt = Date.now();
-  try { const listed = await hostAsk({ op: 'devices' }); if (listed) host = listed; } catch (error) { notice(error.message, true); }
+  try { const slot = await hostAsk({ op: 'device' }); if (slot) host = slot; } catch (error) { notice(error.message, true); }
   showRoots();
 }
+setInterval(listRoots, 5000);
 function showRoots() {
-  const changeable = host ? host.changeable : !hasSession(), list = $('root-list');
-  const role = d => [t(d.gateway ? 'isGateway' : d.root ? 'isRoot' : 'isOrdinary'), d.capability === 'full' ? t('fullRoot') : '', d.port ?? ''].filter(Boolean).join(' · ');
-  const choice = (icon, name, detail, chosen, act) => {
-    const item = make('button', '', { type: 'button', className: 'plain row', innerHTML: icons[icon] });
-    item.setAttribute('role', 'radio'); item.setAttribute('aria-checked', chosen);
-    item.append(make('strong', name), make('small', detail));
-    item.onclick = () => (busy ? null : !changeable ? notice(t('rootFixed'), true) : chosen ? look(false, true) : act(item));
+  const changeable = host ? host.changeable : !hasSession();
+  const device = host ? host.device : seen && { ...seen, gateway: seen.computer && seen.root, root: !seen.computer && seen.root };
+  const use = host ? host.use : seen?.root ? (seen.computer ? 'gateway' : 'root') : null;
+  // Where the host does not say, the page serves one kind of root: the board's, or this computer's.
+  const offered = host ? ['root', 'gateway'] : seen ? [seen.computer ? 'gateway' : 'root'] : [];
+  const detail = d => [t(d.gateway ? 'isGateway' : d.root ? 'isRoot' : 'isOrdinary'), d.capability === 'full' ? t('fullRoot') : '', d.port ?? ''].filter(Boolean).join(' · ');
+  $('root-device').replaceChildren(...(device ? [make('span', '', { innerHTML: icons.plug }), make('strong', device.mac ?? ''), make('small', detail(device))] : []));
+  $('root-use').replaceChildren(...(device ? ['root', 'gateway'] : []).map(as => {
+    const item = make('button', '', { type: 'button', className: 'plain row', innerHTML: icons[as === 'root' ? 'plug' : 'laptop'] });
+    item.setAttribute('role', 'radio'); item.setAttribute('aria-checked', use === as);
+    item.append(make('span', t(as === 'root' ? 'useAsRoot' : 'useAsGateway')));
+    item.disabled = busy || !offered.includes(as);
+    item.onclick = () => (use === as ? look(false, true) : !changeable ? notice(t('rootFixed'), true) : useAs(item, as, device));
     return item;
-  };
-  const rows = [];
-  if (host) {
-    const pick = host.pick, gateway = pick?.kind === 'computer' && host.devices.find(d => d.port === pick.port);
-    for (const d of host.devices.filter(d => !(pick?.kind === 'computer' && d.port === pick.port)))
-      rows.push(choice('plug', d.mac ?? d.port, role(d), pick?.kind === 'board' && pick.port === d.port, anchor => pickBoard(anchor, d)));
-    rows.push(choice('laptop', t('thisComputer'), gateway?.mac ? t('gatewayIs', { mac: gateway.mac }) : t('noGateway'), pick?.kind === 'computer', pickComputer));
-  } else if (seen) {
-    const icon = seen.computer ? 'laptop' : 'plug', name = seen.computer ? t('thisComputer') : seen.mac;
-    rows.push(choice(icon, name, seen.computer ? t('gatewayIs', { mac: seen.mac }) : role(seen), seen.root, anchor => makeRoot(anchor, seen.computer ? 'makeRadioLoss' : 'makeRootLoss')));
-  }
-  list.replaceChildren(...rows);
-  $('root-why').hidden = rows.length > 1 || !!seen;
-  say('root-why', t(changeable ? 'noDevices' : 'rootFixed'));
+  }));
+  $('root-why').hidden = !!device && changeable;
+  say('root-why', t(device ? 'rootFixed' : 'noDevice'));
 }
-/// The device at the plug becomes the root, once the organizer agrees to what it loses.
-async function makeRoot(anchor, loss) {
-  if (!seen || seen.root || !await ask(anchor, t('makeRootQ'), t('makeRoot'), t(loss))) return;
-  try { await askRoot({ op: 'make-root', mac: seen.mac, session: seen.session, running: seen.running }); } catch (error) { notice(error.message, true, error.detail); }
-  await look(false, true);
-}
-/// A board as the root: what it loses is asked first, if it was not the root.
-async function pickBoard(anchor, d) {
-  if ((!d.root || d.gateway) && !await ask(anchor, t('makeRootQ'), t('makeRoot'), t('makeRootLoss'))) return;
-  await choose(anchor, { kind: 'board', port: d.port });
-}
-/// This computer as the root: which board is its gateway, and what that board loses, if it was not one.
-function pickComputer(anchor) {
-  const boards = host.devices.filter(d => d.gateway || d.capability !== 'full');
-  if (!boards.length) { notice(t('noDevices'), true); return; }
-  menu(anchor, [[t('gatewayQ')], ...boards.map(d => ['plug', `${d.mac ?? d.port} · ${role(d)}`, async () => {
-    if (!d.gateway && !await ask(anchor, t('makeGatewayQ'), t('makeGateway'), t('makeRadioLoss'))) return;
-    await choose(anchor, { kind: 'computer', port: d.port });
-  }])]);
-  function role(d) { return t(d.gateway ? 'isGateway' : d.root ? 'isRoot' : 'isOrdinary'); }
-}
-/// Tells the host the pick, and makes the device the root as agreed: it may take some seconds to answer.
-async function choose(anchor, pick) {
+/// Uses the device at the USB as the root or as the gateway, once the organizer agrees to what it loses if its role changes.
+async function useAs(anchor, as, device) {
+  const changes = as === 'root' ? !device.root || device.gateway : !device.gateway;
+  if (changes && !await (as === 'root' ? ask(anchor, t('makeRootQ'), t('makeRoot'), t('makeRootLoss')) : ask(anchor, t('makeGatewayQ'), t('makeGateway'), t('makeRadioLoss')))) return;
   lock(true);
   try {
-    await hostAsk({ op: 'choose', ...pick });
+    if (host) await hostAsk({ op: 'use', as });
+    // The device, or this computer once its gateway answers, then becomes the root as agreed: it may take some seconds.
     for (let tries = 0; tries < 20; tries++) {
       const result = await askRoot({ op: 'status' }).catch(() => null), o = result?.observed;
       if (o) { if (!o.root) await askRoot({ op: 'make-root', mac: o.mac, session: o.session, running: o.running }); break; }

@@ -2,13 +2,13 @@
 
 The *admin page* is where the organizer prepares a game, starts it and watches it. It needs the [root](devices.md#one-of-them-is-the-root), connected by USB.
 
-The organizer picks which device is the root, under **Prepare** ([the root](#the-root)). Connecting a device asks nothing.
+Under **Prepare**, the organizer says how the device at the USB is used: as the root, or as the gateway of this computer, which is then the root ([the root](#the-root)). Connecting a device asks nothing.
 
 ## Open it
 
 - **In a browser**: the page that needs no service, in Chrome, Edge or a new Firefox. Once opened, it works without internet. Press the plug and choose the device.
 - **With Studio**: `tet studio` on the game's folder serves the page too, at the address it prints after `Admin:` ([the `tet` command](tet.md#tet-studio-folder)). The folder is its workspace. On a computer without a screen, such as a Raspberry Pi, `tet root` serves the page and the root alone.
-- **On a laptop**: the admin service, at `http://127.0.0.1:8787/`. It connects by itself. It can also be the root itself, for a game with a full root, with a `semaphore`, a Logic board or a `robodeck` at its USB as the root's radio ([on a computer](full-root.md#on-a-computer)).
+- **On a laptop**: the admin service, at `http://127.0.0.1:8787/`. It connects by itself. It can also be the root itself, for a game with a full root, with any device at its USB as the root's radio ([on a computer](full-root.md#on-a-computer)).
 - **On a phone**: the Tet Organizer app for Android. Press **USB root**; or **Full root**, for the app to be the root itself with a `semaphore` at its USB as the root's radio.
 
 [How it works](admin-internals.md) says how to build each. What you prepare stays where you prepared it. To move it, use **Save everything to a file** under **More**, in the browser.
@@ -33,14 +33,14 @@ A device gets the setup, the game and its class only from the root, close by. To
 
 ### The root
 
-**The root**, on top of the panel, lists every device at the USB that answers, with what it is now: the root, a gateway or an ordinary device, and whether it can be a full root. Under them is **This computer**. The root picked now is marked.
+**The root**, on top of the panel, shows the device at the USB: its MAC, what it is now (the root, a gateway or an ordinary device), whether it can be a full root alone, and its port. One device at a time: unplug it and plug in another, and the panel shows that one. With several plugged in, it shows the one the root uses, else the first that answers. Under it, a switch:
 
-- **A device**: it becomes the root. One that was not the root asks first: it stops playing as an ordinary device, and a game it ran as the root before is gone ([what it keeps](devices.md#what-it-keeps)). A gateway becomes an ordinary device first, and restarts.
-- **This computer**: the computer runs a [full root](full-root.md#on-a-computer) itself, and asks which board at its USB is its *gateway*, the board that carries its radio: a `semaphore`, a Logic board or a `robodeck`. A board that is no gateway yet asks first: it stops playing as an ordinary device.
+- **Use as root**: the device is the root. One that was not asks first: it stops playing as an ordinary device, and a game it ran as the root before is gone ([what it keeps](devices.md#what-it-keeps)). A gateway becomes an ordinary device first, and restarts.
+- **Use as gateway**: this computer is the root, a [full root](full-root.md#on-a-computer), and the device is its *gateway*, the board that carries its radio. Any device can be one. One that is no gateway yet asks first: it stops playing as an ordinary device.
 
-The root can be changed only until a game is made ready. Where the page lists no devices, as in the page without a service or the admin service, it shows the device at the plug alone, and picking it makes it the root.
+A device that is the root or a gateway already is used as such when it is plugged in, without a question. The root can be changed only until a game is made ready.
 
-**This computer** needs `tet studio` or `tet root`, or the admin service started with `--full-root`.
+**Use as gateway** needs `tet studio` or `tet root`, or the admin service started with `--full-root`. The page without a service and the admin service show the device at the plug, and offer only the use they serve.
 
 ### Setups
 

@@ -1,6 +1,6 @@
-// The root picker of the admin page that `tet studio` serves (docs/admin.md#the-root), in Chromium, on simulated boards:
-// the boards and This computer are listed, nothing is asked as the page opens, and a board becomes the root only once the
-// organizer has picked it and agreed.
+// The root of the admin page that `tet studio` serves (docs/admin.md#the-root), in Chromium, on simulated boards: the
+// device at the USB with its switch, nothing asked as the page opens, its role changed only once the organizer has
+// agreed, and the next device plugged in in its place.
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -12,10 +12,7 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright")
 const base = await mkdtemp(join(tmpdir(), "tet-admin-browser-"));
 const root = join(base, "game");
 await initProject(root);
-const boards = {
-  "/simulated/a": new Board("0a0000000001"),
-  "/simulated/b": new Board("0a0000000002", { root: 1, capability: "full" }),
-};
+const boards = { "/simulated/a": new Board("0a0000000001") };
 const host = await serve(new Workspace(root), { serial: serial(boards) });
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH });
 const errors = [];
@@ -24,42 +21,48 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(host.admin + "#prepare");
   await page.locator("body[data-ready]").waitFor();
-  const choices = page.locator("#root-list [role=radio]");
-  await choices.nth(2).waitFor();
+  const device = page.locator("#root-device");
+  await device.locator("strong", { hasText: "0a0000000001" }).waitFor();
+  assert.match(await device.textContent(), /Ordinary device · \/simulated\/a/);
+  const uses = page.locator("#root-use [role=radio]");
   assert.deepEqual(
-    (await choices.allTextContents()).map((text) => text.replace(/\s+/g, " ").trim()),
-    [
-      "0a0000000001Ordinary device · /simulated/a",
-      "0a0000000002Root · can be a full root · /simulated/b",
-      "This computerRuns the root itself, with a board at its USB as its gateway",
-    ],
+    (await uses.allTextContents()).map((text) => text.trim()),
+    ["Use as root", "Use as gateway: this computer is the root"],
   );
-  assert.equal(await page.locator("#root-list [aria-checked=true]").count(), 0);
-  assert.ok(!boards["/simulated/a"].heard.includes("root 1 now"));
+  assert.equal(await page.locator("#root-use [aria-checked=true]").count(), 0);
+  assert.equal(boards["/simulated/a"].heard.filter((line) => line !== "status").length, 0);
 
-  // Picked, the ordinary board asks what it loses; declined, nothing changes.
-  await choices.nth(0).click();
+  // As the root, the ordinary device asks what it loses; declined, nothing changes.
   const asking = page.locator(".ask[role=alertdialog]");
+  await uses.nth(0).click();
   await asking.waitFor();
   assert.match(await asking.textContent(), /A game it ran as the root before is gone/);
   await asking.getByRole("button", { name: "Cancel" }).click();
-  assert.equal((await host.root.devices()).pick, null);
+  assert.equal((await host.root.device()).use, null);
 
-  // Agreed, it is the root, and shows as the pick.
-  await choices.nth(0).click();
+  // Agreed, it is the root, and the switch says so.
+  await uses.nth(0).click();
   await asking.getByRole("button", { name: "Make it the root" }).click();
-  await page.locator('#root-list [aria-checked=true]:has-text("0a0000000001")').waitFor({ timeout: 15000 });
+  await page.locator('#root-use [aria-checked=true]:has-text("Use as root")').waitFor({ timeout: 15000 });
   assert.ok(boards["/simulated/a"].heard.includes("root 1 now"));
-  assert.deepEqual((await host.root.devices()).pick, { kind: "board", port: "/simulated/a" });
 
-  // This computer asks for its gateway, among the boards that can be one.
-  await page.locator('#root-list [role=radio]:has-text("This computer")').click();
-  const menu = page.locator(".ask.menu");
-  await menu.waitFor();
-  assert.match(await menu.textContent(), /Which board is its gateway\?/);
-  assert.equal(await menu.locator("button").count(), 1);
+  // As the gateway: what it loses is asked, and this computer is then the root.
+  boards["/simulated/a"].root = 0;
+  await uses.nth(1).click();
+  await asking.waitFor();
+  assert.match(await asking.textContent(), /becomes the radio of the root on this computer/);
+  await asking.getByRole("button", { name: "Make it the gateway" }).click();
+  await page.locator('#root-use [aria-checked=true]:has-text("Use as gateway")').waitFor({ timeout: 15000 });
+  assert.ok(boards["/simulated/a"].heard.includes("gateway 1"));
+
+  // Unplugged, and another plugged in: the panel shows that one.
+  boards["/simulated/a"].port?.close();
+  delete boards["/simulated/a"];
+  boards["/simulated/b"] = new Board("0a0000000002", { root: 1, capability: "full" });
+  await page.locator("#root-again").click();
+  await device.locator("strong", { hasText: "0a0000000002" }).waitFor({ timeout: 15000 });
   assert.deepEqual(errors, []);
-  console.log("Admin page: the root picker passed");
+  console.log("Admin page: the root at the USB, its switch, and the next device passed");
 } finally {
   await browser.close();
   await host.close();

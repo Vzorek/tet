@@ -68,26 +68,19 @@ test("tet studio serves the admin page, with its workspace in the project", asyn
   assert.equal(none.body.error, "No root console configured");
 });
 
-test("the organizer picks a board as the root, then this computer with a board as its gateway", async (t) => {
-  const boards = {
-    "/simulated/a": new Board("0a0000000001"),
-    "/simulated/b": new Board("0a0000000002", { root: 1, capability: "full" }),
-  };
-  const { host, root, post } = await studio(t, boards);
-  const listed = await post("/api/host", { op: "devices" });
-  assert.equal(listed.status, 200);
-  assert.equal(listed.body.pick, null);
-  assert.equal(listed.body.changeable, true);
-  assert.deepEqual(
-    listed.body.devices.sort((a, b) => a.port.localeCompare(b.port)),
-    [
-      { port: "/simulated/a", mac: "0a0000000001", root: false, gateway: false, capability: "partial" },
-      { port: "/simulated/b", mac: "0a0000000002", root: true, gateway: false, capability: "full" },
-    ],
-  );
+test("the device at the USB is used as the root, then as this computer's gateway, and is replaced by the next", async (t) => {
+  const boards = { "/simulated/a": new Board("0a0000000001") };
+  const { root, post } = await studio(t, boards);
+  const slot = await post("/api/host", { op: "device" });
+  assert.equal(slot.status, 200);
+  assert.deepEqual(slot.body, {
+    device: { port: "/simulated/a", mac: "0a0000000001", root: false, gateway: false, capability: "partial" },
+    use: null,
+    changeable: true,
+  });
 
-  // A board: an ordinary device, until the organizer agrees to make it the root.
-  assert.equal((await post("/api/host", { op: "choose", kind: "board", port: "/simulated/a" })).status, 200);
+  // As the root: an ordinary device, until the organizer agrees to make it the root.
+  assert.equal((await post("/api/host", { op: "use", as: "root" })).status, 200);
   const ordinary = await post("/api/root", { op: "status" });
   assert.equal(ordinary.status, 200, JSON.stringify(ordinary.body));
   assert.equal(ordinary.body.observed.root, false);
@@ -95,19 +88,15 @@ test("the organizer picks a board as the root, then this computer with a board a
   const made = await post("/api/root", { op: "make-root", mac, session, running });
   assert.equal(made.body.observed?.root, true, JSON.stringify(made.body));
   assert.ok(boards["/simulated/a"].heard.includes("root 1 now"));
-  const asRoot = (await post("/api/host", { op: "devices" })).body;
-  assert.deepEqual(asRoot.pick, { kind: "board", port: "/simulated/a" });
-  assert.equal(asRoot.devices.find((d) => d.port === "/simulated/a").root, true);
-  assert.deepEqual(JSON.parse(await readFile(join(root, ".tet/admin/root.json"), "utf8")), asRoot.pick);
+  const asRoot = (await post("/api/host", { op: "device" })).body;
+  assert.equal(asRoot.use, "root");
+  assert.equal(asRoot.device.root, true);
+  assert.deepEqual(JSON.parse(await readFile(join(root, ".tet/admin/root.json"), "utf8")), { kind: "board", port: "/simulated/a" });
 
-  // This computer, its gateway the other board, once the organizer agrees.
+  // As the gateway: this computer is the root, once the organizer agrees.
   boards["/simulated/a"].root = 0;
-  const picked = await post("/api/host", { op: "choose", kind: "computer", port: "/simulated/a" });
-  assert.equal(picked.status, 200);
-  const asking = await until(
-    () => post("/api/root", { op: "status" }),
-    (r) => r.status === 200,
-  );
+  assert.equal((await post("/api/host", { op: "use", as: "gateway" })).status, 200);
+  const asking = await until(() => post("/api/root", { op: "status" }), (r) => r.status === 200);
   assert.equal(asking.body.observed.root, false);
   assert.equal(asking.body.observed.computer, true);
   assert.equal(asking.body.observed.mac, "0a0000000001");
@@ -123,31 +112,37 @@ test("the organizer picks a board as the root, then this computer with a board a
   assert.ok(boards["/simulated/a"].heard.includes("gateway 1"));
   assert.ok(boards["/simulated/a"].gateway);
   assert.ok((await stat(join(root, ".tet/admin/full-root/journal"))).size > 0);
-  const asComputer = (await post("/api/host", { op: "devices" })).body;
-  assert.deepEqual(asComputer.pick, { kind: "computer", port: "/simulated/a" });
-  assert.equal(asComputer.devices.find((d) => d.port === "/simulated/a").gateway, true);
+  const asGateway = (await post("/api/host", { op: "device" })).body;
+  assert.equal(asGateway.use, "gateway");
+  assert.equal(asGateway.device.gateway, true);
 
-  // Back to a board: the gateway becomes an ordinary device first.
-  const back = await post("/api/host", { op: "choose", kind: "board", port: "/simulated/a" });
-  assert.equal(back.status, 200);
+  // Back to the root: the gateway becomes an ordinary device first.
+  assert.equal((await post("/api/host", { op: "use", as: "root" })).status, 200);
   assert.ok(boards["/simulated/a"].heard.includes("gateway 0"));
   assert.equal(boards["/simulated/a"].gateway, false);
   assert.equal((await post("/api/root", { op: "status" })).body.observed.root, false);
+
+  // Unplugged, and another plugged in: the slot shows that one, and one that is the root already is used as the root.
+  boards["/simulated/a"].port?.close();
+  delete boards["/simulated/a"];
+  boards["/simulated/b"] = new Board("0a0000000002", { root: 1, capability: "full" });
+  const next = (await post("/api/host", { op: "device" })).body;
+  assert.equal(next.device.mac, "0a0000000002");
+  assert.equal(next.use, "root");
+  assert.equal((await post("/api/root", { op: "status" })).body.observed.mac, "0a0000000002");
 });
 
 test("the root changes only before a game is made ready", async (t) => {
-  const boards = {
-    "/simulated/a": new Board("0a0000000001", { root: 1, session: "00000007" }),
-    "/simulated/b": new Board("0a0000000002"),
-  };
+  const boards = { "/simulated/a": new Board("0a0000000001", { root: 1, session: "00000007" }) };
   const { post } = await studio(t, boards);
-  assert.equal((await post("/api/host", { op: "choose", kind: "board", port: "/simulated/a" })).status, 200);
+  const slot = (await post("/api/host", { op: "device" })).body;
+  assert.equal(slot.use, "root");
   assert.equal((await post("/api/root", { op: "status" })).body.observed.loaded, true);
-  assert.equal((await post("/api/host", { op: "devices" })).body.changeable, false);
-  const refused = await post("/api/host", { op: "choose", kind: "computer", port: "/simulated/b" });
+  assert.equal((await post("/api/host", { op: "device" })).body.changeable, false);
+  const refused = await post("/api/host", { op: "use", as: "gateway" });
   assert.equal(refused.status, 409);
   assert.equal(refused.body.error, "The root changes only before a game is made ready");
-  assert.equal((await post("/api/host", { op: "choose", kind: "phone", port: "/simulated/b" })).status, 400);
+  assert.equal((await post("/api/host", { op: "use", as: "phone" })).status, 400);
 });
 
 test("tet root serves the admin page and the root without Studio", async (t) => {
@@ -156,7 +151,7 @@ test("tet root serves the admin page and the root without Studio", async (t) => 
   assert.equal((await fetch(host.origin + "/api/tet/project")).status, 404);
   assert.equal((await fetch(host.origin + "/index.html")).status, 404);
   assert.equal((await fetch(host.admin)).status, 200);
-  assert.equal((await post("/api/host", { op: "choose", kind: "board", port: "/simulated/a" })).status, 200);
+  assert.equal((await post("/api/host", { op: "device" })).body.use, "root");
   assert.equal((await post("/api/root", { op: "status" })).body.observed.root, true);
 });
 
@@ -168,7 +163,7 @@ test("without the native serial port, the pages are served and only USB says wha
   assert.equal((await fetch(host.origin)).status, 200);
   assert.equal((await fetch(host.admin)).status, 200);
   assert.equal((await post("/api/workspace", { op: "list" })).status, 200);
-  for (const fields of [{ op: "devices" }, { op: "choose", kind: "board", port: "/simulated/a" }]) {
+  for (const fields of [{ op: "device" }, { op: "use", as: "root" }]) {
     const refused = await post("/api/host", fields);
     assert.equal(refused.status, 409);
     assert.match(refused.body.error, /native part of the serialport package.*No native build/);
