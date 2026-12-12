@@ -58,7 +58,7 @@ def service(connected=True):
 def observation(request):
     code, body = request({'op':'status'})
     assert code == 200, body
-    return {k:v for k,v in body['observed'].items() if k in ('mac', 'session', 'seq', 'running')}
+    return {k:v for k,v in body['observed'].items() if k in ('mac', 'session', 'running')}
 
 def artifact(request):
     code, body = request(dict(op='save-setup',revision=0,id='',name='Test',game='test',assignments='020000000001 ' + ' '.join(f'key{i}={i}' for i in range(64))), '/api/workspace')
@@ -76,9 +76,12 @@ with service() as (root, request, port):
     assert request({'op':'upload', **current, 'artifact':'ffff'})[0] == 400
     assert request([('op','status'), ('op','start')])[0] == 400
     assert len(root.commands) == before
-    stale = dict(current, seq='123')
+    stale = dict(current, session='00000123')
     assert request({'op':'start', **stale})[0] == 409
     assert root.commands[-1] == 'status'
+    # The guard has no counter: `seq`, which devices that join move, is not a field of a command.
+    assert request({'op':'start', **current, 'seq':'0'})[0] == 400
+    assert (body := request({'op':'status'})[1]['observed'])['loaded'] is False and body['started'] is False, body
     data = artifact(request)
     code, uploaded = request({'op':'upload', **current, 'artifact':data})
     assert code == 200, uploaded
@@ -86,9 +89,12 @@ with service() as (root, request, port):
     code, created = request({'op':'create', **current, 'setup':uploaded['object'][-4:]})
     assert code == 200 and created['observed']['running'] == '0', created
     current = observation(request)
+    assert request({'op':'status'})[1]['observed']['loaded'] is True
     assert request({'op':'start', **current})[0] == 200
     assert request({'op':'pause', **current})[0] == 409  # stale run observation
     current = observation(request)
+    assert request({'op':'status'})[1]['observed']['started'] is True
+    root.seq += 5  # Devices joined since the page looked: Pause still goes through.
     assert request({'op':'create', **current, 'setup':uploaded['object'][-4:]})[0] == 409
     assert request({'op':'pause', **current})[0] == 200
     root.fail = 'create'
@@ -101,7 +107,7 @@ with service() as (root, request, port):
     assert len(root.commands) == before
     # Looking passes over what still comes for the lost command, even a false status; the first sync goes unanswered.
     os.write(root.fd, b'TET OK create deadbeef\n')
-    root.late = ['TET OK create deadbeef', 'TET STATUS mac=020000000001 root=1 seq=99 session=000000ee setup=0001 game=00000000000000ee running=1 error=none']
+    root.late = ['TET OK create deadbeef', 'TET STATUS mac=020000000001 root=1 seq=99 session=000000ee setup=0001 game=00000000000000ee running=1 started=1 error=none']
     root.lose_syncs = 1
     code, body = request({'op':'status'})
     assert code == 200 and body['observed']['running'] == '0' and body['observed']['seq'] != '99', body
@@ -168,7 +174,7 @@ with service() as (root, request, port):
     code, body = ask('param', name='hit', value='1001')
     assert code == 409 and body == {'error': 'TET ERROR param: hit is from 1 through 1000', 'uncertain': False}, body
     assert ask('param', name='heal', value='1')[0] == 409
-    assert request({'op':'param', **dict(observation(request), seq='77'), 'name':'hit', 'value':'1'})[0] == 409
+    assert request({'op':'param', **dict(observation(request), mac='020000000099'), 'name':'hit', 'value':'1'})[0] == 409
     identity, before = observation(request), len(root.commands)
     for fields in (dict(name='hit'), dict(name='', value='1'), dict(name='hit 5\nstart', value='1'), dict(name='hit', value='-1'), dict(name='hit', value='4294967296'),
                    dict(name='hit', value='1 2'), dict(name='hit', value=''), dict(name='hit', value='0x10'), dict(name='hit', value='1', devices='a')):
@@ -216,7 +222,7 @@ with service() as (root, request, port):
     assert code == 409 and 'another change since' in body['error'] and root.shared[0] == 40, body
     code, body = ask('share', change='add', value='0', amount='-41', after=f'{10:x}'.zfill(16))
     assert code == 200 and root.shared[0] == -1 and body['warnings'] == ['invariant "alive" does not hold'], body
-    assert request({'op':'share', **dict(observation(request), seq='77'), 'change':'set', 'value':'0', 'amount':'1', 'after':f'{11:x}'.zfill(16)})[0] == 409
+    assert request({'op':'share', **dict(observation(request), mac='020000000099'), 'change':'set', 'value':'0', 'amount':'1', 'after':f'{11:x}'.zfill(16)})[0] == 409
     identity, before = observation(request), len(root.commands)
     good = {'conflict': dict(answer='apply', device='020000000004', time='9'), 'share': dict(change='set', value='0', amount='1', after='0' * 16)}
     for op, wrong in (('conflict', dict(answer='drop')), ('conflict', dict(device='4')), ('conflict', dict(device='02000000000g')), ('conflict', dict(time='-1')), ('conflict', dict(time='9 start')), ('conflict', dict(more='1')),
@@ -269,7 +275,7 @@ with service() as (root, request, port):
     assert len(root.commands) == before
     # One refused links none; neither does one sent on an old status.
     assert ask('link', **{'class':'router', 'devices':f'{a}_{b}'}) [0] == 409
-    assert request({'op':'link', **dict(observation(request), seq='77'), 'class':'truck', 'devices':a})[0] == 409
+    assert request({'op':'link', **dict(observation(request), mac='020000000099'), 'class':'truck', 'devices':a})[0] == 409
     assert listed()[0][a]['state'] == 'waiting'
     # Those that wait are told, and the session stays; the places and the nickname stay with the links.
     assert 'runtime' not in ask('link', **{'class':'truck', 'devices':f'{a}_{b}'})[1]

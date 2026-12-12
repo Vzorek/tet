@@ -63,7 +63,7 @@ struct ScriptedRoot : RootConsole {
 };
 
 const std::string status = "TET STATUS mac=020000000000 root=1 seq=3 session=00000007 setup=0001 game=00000000000000aa "
-                           "timeline=0/0B running=1 error=none";
+                           "timeline=0/0B running=1 started=1 error=none";
 
 void live() {
     ScriptedRoot root;
@@ -147,7 +147,7 @@ void live() {
 
     // No session: nothing to show.
     ScriptedRoot idle;
-    idle.replies = {{"status", "TET STATUS mac=020000000000 root=1 seq=0 session=0 setup=0 game=0 running=0 error=none"}};
+    idle.replies = {{"status", "TET STATUS mac=020000000000 root=1 seq=0 session=0 setup=0 game=0 running=0 started=0 error=none"}};
     RootProxy idle_proxy(idle);
     assert(idle_proxy.execute("op=live&since=0").status == 409);
 }
@@ -181,7 +181,7 @@ void labels() {
 
     ScriptedRoot root;
     root.replies = {{"status", "TET STATUS mac=020000000000 root=1 seq=3 session=00000007 setup=0005 game=" + id(game) +
-                                   " running=0 error=none"}};
+                                   " running=0 started=0 error=none"}};
     root.objects = {{game, package}};
     RootProxy proxy(root);
     const auto result = proxy.execute("op=labels");

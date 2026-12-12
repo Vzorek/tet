@@ -387,12 +387,12 @@ void print_status(Node& node, bool is_root) {
     auto& device = node.device();
     const auto& state = device.state();
 
-    printf("TET STATUS mac=%012llx root=%d seq=%llu session=%08lx setup=%04x game=%016llx timeline=%u/%uB running=%d "
+    printf("TET STATUS mac=%012llx root=%d seq=%llu session=%08lx setup=%04x game=%016llx timeline=%u/%uB running=%d started=%d "
            "clock=%d time=%llu items=%u received=%u overflowed=%u error=%s ttl=%u radio=%d hear=%s loss=%u sent=",
            device_mac(), is_root, state.seq, static_cast<unsigned long>(state.session),
            static_cast<unsigned>(state.setup), static_cast<unsigned long long>(state.game),
            static_cast<unsigned>(state.timeline._entries.size()), static_cast<unsigned>(state.timeline.bytes()),
-           state.timeline.running(), device.clock()._synchronized, device.clock().now(now_ms()),
+           state.timeline.running(), state.timeline.boundaries() != 0, device.clock()._synchronized, device.clock().now(now_ms()),
            static_cast<unsigned>(node.library().items().size()), stats.received, stats.overflowed,
            node.error() ? std::string(bricks::tet::name(*node.error())).c_str() : "none",
            static_cast<unsigned>(node.airtime().flood().ttl()), radio_dbm(), reach.text().c_str(), reach.loss_percent);

@@ -160,7 +160,7 @@ class Root:
                     os.write(self.fd, (self.view(op, int(line.split()[1], 16)) + '\n').encode())
                     continue
                 if op == 'status':
-                    reply = f'TET STATUS mac=020000000001 root=1 seq={self.seq} session={self.session:08x} setup={self.setup:04x} game={self.game:016x} running={self.running} error={self.hard_error or "none"} uptime=1234'
+                    reply = f'TET STATUS mac=020000000001 root=1 seq={self.seq} session={self.session:08x} setup={self.setup:04x} game={self.game:016x} running={self.running} started={int(self.started)} error={self.hard_error or "none"} uptime=1234'
                 else:
                     value = 0
                     if op == 'data':

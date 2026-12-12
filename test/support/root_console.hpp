@@ -46,11 +46,12 @@ class RootConsole {
             const auto& state = root.device().state();
             char out[256];
             std::snprintf(out, sizeof out,
-                          "TET STATUS mac=%012llx root=1 seq=%llu session=%08llx setup=%04x game=%016llx running=%d error=%s",
+                          "TET STATUS mac=%012llx root=1 seq=%llu session=%08llx setup=%04x game=%016llx running=%d started=%d "
+                          "error=%s",
                           static_cast<unsigned long long>(mac), static_cast<unsigned long long>(state.seq),
                           static_cast<unsigned long long>(state.session), static_cast<unsigned>(state.setup),
                           static_cast<unsigned long long>(state.game),
-                          state.timeline.running(),
+                          state.timeline.running(), state.timeline.boundaries() != 0,
                           root.error() ? std::string(tet::name(*root.error())).c_str() : "none");
             return out + (" problem=\"" + root.problem() + "\" warning=\"" + root.warning() + "\"");
         }

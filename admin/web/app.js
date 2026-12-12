@@ -1,4 +1,4 @@
-import { ago, askRoot, errorText, eventName, heardText, icons, initLive, language, locale, neverStarted, noRootText, openTrouble, renderMap, renewing, sharedName, shortName, t, texts, translate, warnings, withoutClass } from './live.js';
+import { ago, askRoot, errorText, eventName, heardText, icons, initLive, language, locale, noRootText, openTrouble, renderMap, renewing, sharedName, shortName, t, texts, translate, warnings, withoutClass } from './live.js';
 /// In a page built to work without a service, the root is at this computer's USB (docs/admin-internals.md).
 const usb = 'offline' in document.documentElement.dataset ? await import('./usb.js') : null;
 const mode = usb || new URLSearchParams(location.search).get('mode') === 'browser' ? 'browser' : 'service';
@@ -495,7 +495,8 @@ function isLoaded(session) { return !!observedRoot && (session?.associations || 
 const stopped = () => !!observedRoot && !!observedRoot.error && observedRoot.error !== 'none';
 const going = () => observedRoot?.running === '1' && !stopped();
 const loadedWell = () => loadedHere() && !stopped();
-const hasSession = () => !!observedRoot && observedRoot.session !== '0000000000000000';
+/// What the root says of itself: `loaded` and `started` in its status, not the session's digits.
+const hasSession = () => !!observedRoot?.loaded;
 const installed = () => rootGames?.games.find(game => game.selected && game.name === chosenSession()?.setup.game);
 const sent = () => !!observedRoot && uploadedSetup?.mac === observedRoot.mac && uploadedSetup.draft === chosenSession()?.id;
 
@@ -592,9 +593,8 @@ function showBar() {
 /// The name of what is on the root.
 const onRootName = () => ourSession()?.name ?? t('notPreparedHere');
 const sessionKey = () => observedRoot && [observedRoot.mac, observedRoot.session].join();
-/// Whether the session on the root was ever started, as far as can be told: not if nothing was sent to it since it was created, nor if it
-/// was created here and not seen running since, nor if the root says so in its list of devices.
-const played = () => hasSession() && observedRoot.seq !== String(BigInt('0x' + observedRoot.session)) && kept.get('bricks-unplayed') !== sessionKey() && !neverStarted();
+/// Whether the session on the root was ever started, as the root says.
+const played = () => hasSession() && observedRoot.started;
 function observe(observed) {
   const was = observedRoot, changedSession = !observed || observed.session !== was?.session;
   observedRoot = observed;
@@ -604,8 +604,6 @@ function observe(observed) {
     rootMac = observed.mac;
     readAt = Date.now();
     checkedAt = new Date().toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    neverStarted();  // It is told of every start.
-    if (going() && kept.get('bricks-unplayed') === sessionKey()) kept.set('bricks-unplayed', '');
     // What the last message said of the game no longer holds.
     const now = [sessionKey(), observed.running, observed.error].join();
     if (seenAs && now !== seenAs && !$('notice').classList.contains('error')) notice('');
@@ -629,16 +627,19 @@ const worked = { session: 'sessionRead' };
 /// fresh look, nothing was sent yet and it is sent once more.
 /// So does one that sets a value of the game.
 const aboutDevices = ['link', 'unlink', 'blink', 'place', 'nickname', 'param', 'share', 'conflict'];
+/// Start and Pause are sent until the root's status shows them done, as `running` says: after a refusal because the root changed
+/// meanwhile, or an answer lost on the way, the page reads the root again and sends once more while the session is the same.
+const retried = { start: '1', pause: '0' }, retries = 10;
 /// What is done about one device while another's is on its way waits for that.
 async function free() { while (busy) await new Promise(done => setTimeout(done, 100)); }
-async function rootCommand(op, extra = {}, again = false) {
+async function rootCommand(op, extra = {}, again = 0) {
   if (aboutDevices.includes(op)) await free();
   if (busy) return;
   const inspection = op === 'inspect-package';
-  const expected = observedRoot ? Object.fromEntries(['mac','session','seq','running'].map(key => [key, observedRoot[key]])) : {};
-  const devices = aboutDevices.includes(op), game = gameKey();
+  const expected = observedRoot ? Object.fromEntries(['mac','session','running'].map(key => [key, observedRoot[key]])) : {};
+  const devices = aboutDevices.includes(op), game = gameKey(), session = sessionKey();
   asking = !inspection && !devices;
-  let refused = false, changed = false;
+  let refused = false, changed = false, lost = false;
   lock(true, devices);
   if (!inspection) { ++rootMark; if (!devices) observe(null); }
   try {
@@ -646,9 +647,16 @@ async function rootCommand(op, extra = {}, again = false) {
     if (!inspection) observe(result.observed);
     notice(worked[op] ? t(worked[op]) : '');
     return result;
-  } catch (error) { if (error.uncertain && devices) observe(null); if (error.uncertain && !inspection) missing = ['status', 'catalog', 'session'].includes(op) ? missing || 'read' : 'command'; notice(error.message, true, error.detail); changed = /changed since/.test(error.detail); refused = !error.uncertain && !inspection && op !== 'status'; }
+  } catch (error) { if (error.uncertain && devices) observe(null); if (error.uncertain && !inspection) missing = ['status', 'catalog', 'session'].includes(op) ? missing || 'read' : 'command'; notice(error.message, true, error.detail); changed = /changed since/.test(error.detail); lost = !!error.uncertain; refused = !error.uncertain && !inspection && op !== 'status'; }
   finally { asking = false; lock(false); if (refused) await look(); }
-  if (devices && changed && !again && game && game === gameKey()) return rootCommand(op, extra, true);
+  if (devices && changed && !again && game && game === gameKey()) return rootCommand(op, extra, 1);
+  if (op in retried && (changed || lost) && session && again < retries) {
+    if (lost) await look();
+    if (session !== sessionKey()) return;
+    if (observedRoot.running === retried[op]) { missing = ''; notice(''); return { observed: observedRoot }; }
+    await new Promise(done => setTimeout(done, 500));
+    return rootCommand(op, extra, again + 1);
+  }
 }
 /// Links classes or unlinks them. The session goes on: a device whose class changes starts that class over.
 async function linkDevices(op, extra) { return rootCommand(op, extra); }
@@ -675,7 +683,6 @@ async function saveCards(lines, started) {
   kept.set(lostKey, JSON.stringify({ draft: session.id, root: observedRoot.mac, before, instead: before, update: true }));
   const made = await rootCommand('create', { setup: sent.object.slice(-4) });
   if (!made) { if (observedRoot) kept.set(lostKey, ''); return false; }
-  kept.set('bricks-unplayed', sessionKey());
   pendingAssociation = made.runtime; showAssociation();
   if (!await execute({ op: 'update-session', revision: state.revision, id: session.id }, true) || !await saveAssociation(session.id, before)) return false;
   notice(t('reloaded'));
@@ -982,7 +989,6 @@ async function createSession() {
     if (observedRoot) kept.set(lostKey, '');  // Refused: it was not created.
     return false;
   }
-  kept.set('bricks-unplayed', sessionKey());
   pendingAssociation = result.runtime; showAssociation();
   return saveAssociation(draft);
 }

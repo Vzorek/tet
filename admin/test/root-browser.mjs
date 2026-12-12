@@ -94,8 +94,8 @@ try {
     await hp.fill('30'); await hp.press('Enter'); await page.locator('#notice', {hasText:'value 0: 0 → 30.'}).waitFor(); await page.locator('#notice-undo').waitFor();
     await page.evaluate(async () => {
       const ask = async fields => (await fetch('/api/root', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Bricks-Admin': '1' }, body: new URLSearchParams(fields) })).json();
-      const { observed, shared } = await ask({ op: 'shared' }), { mac, session, run, seq, running } = observed;
-      await ask({ op: 'share', mac, session, run, seq, running, change: 'set', value: '0', amount: '0', after: shared.change });
+      const { observed, shared } = await ask({ op: 'shared' }), { mac, session, running } = observed;
+      await ask({ op: 'share', mac, session, running, change: 'set', value: '0', amount: '0', after: shared.change });
     });
     await page.locator('#notice-undo').waitFor({state:'hidden'});
     // A number being typed stays, with the keyboard, as other values come and go.
@@ -183,11 +183,11 @@ try {
     assert.equal((await prepared()).length, were.length - 1);
     assert.equal(await page.locator('#root-draft').inputValue(), was);
     await page.locator('#switch a:not([aria-current])').click();
-    // The root changes behind the page: the guard refuses, nothing is started, and connecting again goes on.
+    // The root changes behind the page: the guard refuses each try of Start, nothing is started, and connecting again goes on.
     await page.route('**/api/root', async route => {
       const body = new URLSearchParams(route.request().postData());
       if (body.get('op') !== 'start') return route.continue();
-      body.set('seq', '999');
+      body.set('session', '00000999');
       await route.continue({postData: body.toString()});
     });
     await page.locator('#tool-play').click(); await agree();

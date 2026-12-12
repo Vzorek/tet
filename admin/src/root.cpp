@@ -97,27 +97,32 @@ Fields parse(std::string_view form) {
 }
 
 struct Status {
+    /// The session of a root that has none, as `status` formats it.
+    static constexpr std::string_view no_session = "00000000";
+
     std::string mac, session, setup, game, seq, running, error;
     std::string problem, warning; ///< In the root's words (`Node::problem`, `Node::warning`), or empty.
+    bool started = false;         ///< Whether the session was ever started, as the root says (`started=`).
 
+    /// With `loaded` and `started`, which every client tests instead of comparing the session with zeros of its own.
     std::string json() const {
         return "{\"mac\":" + quote(mac) + ",\"session\":" + quote(session) + ",\"setup\":" + quote(setup) +
                ",\"game\":" + quote(game) + ",\"seq\":" + quote(seq) + ",\"running\":" + quote(running) +
                ",\"error\":" + quote(error) + ",\"problem\":" + quote(problem) + ",\"warning\":" + quote(warning) +
-               "}";
+               ",\"loaded\":" + (loaded() ? "true" : "false") + ",\"started\":" + (started ? "true" : "false") + "}";
     }
 
     /// Whether `other` is the same state, whatever each warns of.
     bool same(const Status& other) const {
         const auto state = [](const Status& s) {
-            return std::tie(s.mac, s.session, s.setup, s.game, s.seq, s.running, s.error);
+            return std::tie(s.mac, s.session, s.setup, s.game, s.seq, s.running, s.error, s.started);
         };
         return state(*this) == state(other);
     }
 
     /// Whether the root has a session at all.
     bool loaded() const {
-        return session != "00000000";
+        return session != no_session;
     }
 };
 
@@ -167,9 +172,10 @@ Status status(RootConsole& console) {
              fields.at("running"),
              fields.at("error"),
              status_text(line, "problem"),
-             status_text(line, "warning")};
+             status_text(line, "warning"),
+             fields.at("started") == "1"};
     if (s.mac.size() != 12 || s.mac == "000000000000" || s.session.size() != 8 || s.setup.size() != 4 ||
-        (s.running != "0" && s.running != "1"))
+        (s.running != "0" && s.running != "1") || (fields.at("started") != "0" && fields.at("started") != "1"))
         throw std::runtime_error("Invalid root status");
 
     return s;
@@ -930,7 +936,8 @@ RootResult RootProxy::execute(std::string_view form) {
 
             number(fields.at("since"), 10);
         } else {
-            // Per command, how many fields it has beside the five that say what was last seen of the root.
+            // Per command, how many fields it has beside `op` and the three that say what was last seen of the root: `mac`,
+            // `session` and `running`.
             static const std::map<std::string_view, std::size_t> commands = {
                 {"start", 0}, {"pause", 0}, {"upload", 1}, {"create", 1}, {"install-package", 1},
                 {"unlink", 1}, {"blink", 1}, {"place", 1}, {"nickname", 1}, {"link", 2}, {"param", 2},
@@ -939,7 +946,7 @@ RootResult RootProxy::execute(std::string_view form) {
             if (found == commands.end())
                 throw std::invalid_argument("Unknown root command");
 
-            if (fields.size() != 5 + found->second)
+            if (fields.size() != 4 + found->second)
                 throw std::invalid_argument("Unexpected fields");
 
             for (const auto* key : {"mac", "session"}) {
@@ -950,7 +957,6 @@ RootResult RootProxy::execute(std::string_view form) {
                 number(fields.at(key), 16);
             }
 
-            number(fields.at("seq"), 10);
             if (fields.at("running") != "0" && fields.at("running") != "1")
                 throw std::invalid_argument("Invalid running flag");
 
@@ -1090,8 +1096,9 @@ RootResult RootProxy::execute(std::string_view form) {
         if (op == "status")
             return {200, "{\"observed\":" + observed.json() + "}"};
 
+        // What a decision depends on: the root, its session and whether it runs. Not `seq`, which devices that join move,
+        // so that a Pause is not refused while they do.
         if (fields.at("mac") != observed.mac || fields.at("session") != observed.session ||
-            fields.at("seq") != observed.seq ||
             fields.at("running") != observed.running)
             return fail(409, "Root changed since observation. Refresh status before deciding again.");
 

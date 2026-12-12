@@ -44,12 +44,10 @@ const labelOf = id => said(id)?.name || printed.get(id)?.[0] || '';
 function known() { const o = workspace.observed(); return roster && (!o || renewing() || (o.session === roster.session && o.mac === roster.mac)) ? roster : null; }
 function said(id) { return known()?.list.find(d => d.id === id); }
 
-/// Whether the root's list of devices said that the session there was never started; its status cannot tell that from play once anything was changed.
-export function neverStarted() {
+/// Whether the session on the root was never started, as the root's status says.
+function neverStarted() {
   const o = workspace?.observed();
-  if (!o || known()?.session !== o.session) return false;
-  if (o.running === '1') roster.started = true;
-  return !roster.started;
+  return !!o?.loaded && !o.started;
 }
 
 /// Returns the function that reads the live view once, and tells whether it could.
@@ -599,7 +597,7 @@ function list(quietly = false) {
     body.append(item, ...(open ? members.flatMap(device => { const guest = guestOf(device); return guest ? [listRow(device), guestRow(guest, set)] : [listRow(device)]; }) : []));
   }
   // Wanting to know how to join comes before there is anyone.
-  const typed = $('live-find').value.trim(), run = o && o.session !== '0000000000000000';
+  const typed = $('live-find').value.trim(), run = !!o?.loaded;
   if (typed && !groups.size) body.append(element('li', t('nobodyMatches', { typed }), { className: 'empty' }));
   else if (set && !shown.length) { if (known()) body.append(element('li', t('nobodyYetSetting'), { className: 'empty' })); }
   else if (set && shown.length) { /* There are the setup's rows. */ }

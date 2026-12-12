@@ -29,6 +29,7 @@ Prints one line, `TET STATUS <field>=<value> ...`, and no `TET OK`. Numbers are 
 - **`seq`**: the number of the root's last command that it knows, 0 before the first.
 - **`session`**, **`setup`**, **`game`**: the session's number, its setup's number and its game's id, hexadecimal; 0 for nothing.
 - **`running`**: 0 while paused.
+- **`started`**: 1 once the session was first started; 0 before, and without a session.
 - **`timeline`**: entries/bytes.
 - **`clock`**, **`time`**: 1 if it knows the session's clock; that clock, in ms.
 - **`error`**: the hard error that stopped the game, or `none`.

@@ -95,6 +95,9 @@ try {
     game: "0000000000000000",
     seq: "0",
     running: "0",
+    error: "none",
+    loaded: false,
+    started: false,
   };
   await page.route("**/api/root", async (route) => {
     const request = route.request();
@@ -127,8 +130,9 @@ try {
   const installation = rootCalls.find((call) => call.op === "install-package");
   assert.ok(installation);
   assert.equal(installation.artifact, first.toString("hex"));
-  for (const [key, value] of Object.entries(observed))
-    assert.equal(installation[key], value);
+  for (const key of ["mac", "session", "running"])
+    assert.equal(installation[key], observed[key]);
+  assert.equal(installation.seq, undefined);
   await page.locator("#disconnect-root").click();
 
   const project = JSON.parse((await download("export-project")).toString());

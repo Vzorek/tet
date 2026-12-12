@@ -8,6 +8,9 @@ export interface Observed {
   seq: string;
   running: string;
   error: string;
+  /** Whether the root has a session, and whether it was ever started: the root's own word, not its digits. */
+  loaded: boolean;
+  started: boolean;
 }
 export interface RootReply {
   observed?: Observed;
@@ -73,7 +76,7 @@ export class DeploymentController {
     const fields = new URLSearchParams({ op });
     if (op === "install-package" || op === "start" || op === "pause") {
       if (!guard) throw new Error("Refresh root status before deciding again");
-      for (const key of ["mac", "session", "seq", "running"] as const)
+      for (const key of ["mac", "session", "running"] as const)
         fields.set(key, guard[key]);
     }
     if (artifact)
@@ -106,7 +109,9 @@ export class DeploymentController {
         !/^[0-9a-f]{12}$/.test(body.observed.mac) ||
         !/^[0-9a-f]{8}$/.test(body.observed.session) ||
         !/^\d+$/.test(body.observed.seq) ||
-        !/^[01]$/.test(body.observed.running)
+        !/^[01]$/.test(body.observed.running) ||
+        typeof body.observed.loaded !== "boolean" ||
+        typeof body.observed.started !== "boolean"
       )
         throw new Error("Malformed root observation");
       this.observed = body.observed;
@@ -157,7 +162,7 @@ export function mountDeployment(
       o.running !== "0" ||
       (options.hasArtifact ? !options.hasArtifact() : false);
     button("start-root").disabled =
-      busy || !o || o.running !== "0" || o.session === "0000000000000000";
+      busy || !o || o.running !== "0" || !o.loaded;
     button("pause-root").disabled = busy || !o || o.running !== "1";
   }
   async function refresh() {
@@ -165,7 +170,7 @@ export function mountDeployment(
     await controller.request("status");
     const catalog = await controller.request("catalog");
     let runtime: unknown = "No session loaded";
-    if (controller.observed?.session !== "0000000000000000")
+    if (controller.observed?.loaded)
       runtime = (await controller.request("session")).runtime;
     const o = controller.observed!;
     status.textContent = `Root ${o.mac} · ${o.running === "1" ? "running" : "paused"} · error: ${o.error}`;
