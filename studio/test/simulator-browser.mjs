@@ -42,7 +42,8 @@ try {
 
   // Somebody taken over stands still, walks as they are pulled, and goes on when given back.
   await game.locator("#tool-speed").click({ clickCount: 2, delay: 50 });
-  await dot("Ann").click();
+  // Another player's dot may lie over hers as they walk; the click is hers all the same.
+  await dot("Ann").dispatchEvent("click");
   const box = game.locator(".box.pinned", { hasText: "Ann" });
   await box.locator(".screen", { hasText: "charge=" }).waitFor();
   await box.getByRole("button", { name: "Take this player over" }).click();

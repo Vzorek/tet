@@ -55,7 +55,8 @@ assert.notEqual(after(7, 60), after(8, 60));
   }
 
   const { shared } = JSON.parse(game.ask("op=shared").body);
-  assert.deepEqual([shared.values, shared.conflicts], [[0, 0, 0, 0], []], "its shared values, and nothing to decide");
+  // `share` lists the values of the game, unlocked and won (docs/console.md); the counts of devices are not among them.
+  assert.deepEqual([shared.values, shared.conflicts], [[0, 0], []], "its shared values, and nothing to decide");
 
   game.ask("op=start");
   assert.equal(running(), "1");
@@ -99,8 +100,9 @@ assert.ok(["North", "South"].every(name => of(game, name).shown.startsWith("clos
 assert.equal(game.frame.devices.some(device => device.problem || device.error), false);
 
 // The organizer changes a number while it runs: a stronger beam closes the portals sooner.
-const quick = begin(), { observed: { error, ...seen } } = JSON.parse(quick.ask("op=status").body);
-const changed = quick.ask(new URLSearchParams({ op: "param", ...seen, name: "portal.attack", value: 5 }).toString());
+// A decision names what it depends on: the root, its session and whether it runs.
+const quick = begin(), { observed: { mac, session, running } } = JSON.parse(quick.ask("op=status").body);
+const changed = quick.ask(new URLSearchParams({ op: "param", mac, session, running, name: "portal.attack", value: 5 }).toString());
 assert.equal(changed.status, 200, changed.body);
 
 while (quick.time < 1200 && of(quick, "Base").shown !== "won")
