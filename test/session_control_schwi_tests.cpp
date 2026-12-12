@@ -859,7 +859,8 @@ int main() {
     // The Trickle state, clock forwarding and following, and the device journal's bookkeeping (its newest control and
     // clock) are a few fixed fields; nothing grows with neighbours or time.
     std::cout << "sizeof(Device) " << sizeof(Device) << " bytes\n";
-    require(sizeof(Device) <= 1192 + 4 * 128,
+    // The relinked class and the admissions found at boot (identity, capacity) take 80 bytes more.
+    require(sizeof(Device) <= 1192 + 4 * 128 + 80,
             "session control state stays fixed (1192 bytes before Trickle, the clock and the device journal)");
 
     // The root speaks at least every 4 s or so, as every clock follows its own.

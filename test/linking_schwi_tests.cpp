@@ -835,7 +835,12 @@ void told_while_joining(Field& field) {
 
     field.pass(1000ms);
     field.console("link shrine " + field.text(One));
-    field.pass(5000ms);
+
+    // A third of the frames are lost, and the root tells again every 6 s.
+    for (int i = 0; i < 1000 && field.resident(One).linked != "shrine"; ++i)
+        field.pass(20ms);
+
+    field.pass(1000ms);
     require(field.resident(One).linked == "shrine" && field.node(One).status() == tet::test::Node::Status::Loaded &&
                 !field.node(Root).device().state().admission(mac(One)),
             "told twice, it plays its last class, not admitted yet");

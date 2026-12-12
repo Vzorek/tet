@@ -170,8 +170,12 @@ class LinkSender final : public Airtime::Source {
 
         const auto blink = frame.what == LinkFrame::What::Blink;
 
-        if (!blink)
+        if (!blink) {
             std::erase_if(m_answers, [&](const LinkFrame::Answer& waiting) { return waiting.id == frame.id; });
+
+            if (m_answers.empty())
+                m_answers_since.reset();
+        }
 
         std::erase_if(m_due, [&](const Due& due) {
             return due.frame.id == frame.id && (due.frame.what == LinkFrame::What::Blink) == blink;
