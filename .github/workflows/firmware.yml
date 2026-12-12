@@ -35,6 +35,8 @@ jobs:
           # The container runs as another user than the checkout's owner; git refuses such a folder unless told.
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           . "$IDF_PATH/export.sh" >/dev/null
+          # bricks' components name each other by path in their git checkout, which older component managers refuse.
+          pip install -q -U "idf-component-manager>=3.1.3"
           export IDF_CCACHE_ENABLE=1 CCACHE_DIR="$PWD/.cache/ccache" IDF_COMPONENT_CACHE_PATH="$PWD/.cache/components"
           python3 scripts/firmware.py --builds "$RUNNER_TEMP/builds" build stage
       - uses: actions/upload-artifact@v4
