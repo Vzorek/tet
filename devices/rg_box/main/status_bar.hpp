@@ -2,10 +2,11 @@
 
 #include "../shell.hpp"
 #include "lvgl.h"
+#include "ui/fonts.hpp"
 
 namespace bricks::tet::rg_box {
 
-// Original routing box's 20px black bar: connection dot, identity, clock and FW.
+// Original routing box's 20px black bar, in its font: connection dot, identity, clock and FW.
 // This native layer survives game/main/popup changes and VM errors.
 class StatusBar {
   public:
@@ -79,7 +80,8 @@ class StatusBar {
 
     lv_obj_t* label(int x, int width) {
         auto* out = lv_label_create(m_bar);
-        lv_obj_set_pos(out, x, 2);
+        lv_obj_set_style_text_font(out, &roboto_15, 0);
+        lv_obj_set_pos(out, x, 1);
         lv_obj_set_width(out, width);
         lv_obj_set_style_text_color(out, lv_color_hex(0xffffff), 0);
         lv_label_set_long_mode(out, LV_LABEL_LONG_DOT);

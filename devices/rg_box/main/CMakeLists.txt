@@ -1,4 +1,6 @@
-idf_component_register(SRCS "main.cpp"
+# The routing box's fonts that the UI uses (ui/fonts.hpp).
+file(GLOB fonts "${CMAKE_CURRENT_LIST_DIR}/ui/fonts/*.c")
+idf_component_register(SRCS "main.cpp" ${fonts}
     EMBED_FILES "../audio/accept.wav" "../audio/beep.wav" "../audio/drop.wav" "../audio/error.wav" "../audio/points.wav"
     INCLUDE_DIRS "../../../include"
     REQUIRES esp_app_format chronicler disnet events mjaculus mfrc522 esp_driver_dac esp_timer esp_wifi esp_event esp_netif esp_hw_support nvs_flash esp_driver_uart esp_driver_spi esp_driver_gpio esp_lcd lvgl esp_lcd_touch_xpt2046 cjson)

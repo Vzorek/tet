@@ -33,6 +33,8 @@ The box of the routing game: ESP32, a 320×240 touch screen, a card reader, a sp
 - **Screen**: [text, or JSON](screens.md#the-rg-box), under a bar with the state of the game.
 - **Name**: tap the bar and type one, up to 12 letters, digits, `-` or `_`. A setup can then give the box values by its name.
 - **Console**: over UART.
+- **LVGL**: configured as in the routing game's box firmware, from its `lv_conf.h` in `devices/rg_box/main/`, which `CONFIG_LV_CONF_SKIP=n` in `sdkconfig.defaults` and the `main` include path in `CMakeLists.txt` bring in. The file decides over the `CONFIG_LV_` lines, copied from the same firmware: LVGL reads one only for what the file leaves undefined. Of its widgets only those the box creates are built: the label, button, keyboard, text area and the button matrix the keyboard is made of. Its other widgets, the simple and mono themes, flex and grid, observers, and every colour format but RGB565 are turned off; to use one, turn it on there. As in that firmware, LVGL runs on FreeRTOS, with a drawing task of its own, and takes its memory from the C library's heap, not a pool of its own. Like that firmware, it builds only the components `main` requires (`MINIMAL_BUILD`).
+- **Fonts**: two of the routing box's Roboto Mono fonts, in `main/ui/fonts/` (`main/ui/fonts.hpp`; their sources and licences in [`LICENSES.md`](../devices/rg_box/main/ui/fonts/LICENSES.md)): 25 px for titles, 15 px for the bar, bodies, buttons and the name dialog. The keyboard and its text area keep LVGL's Montserrat 14, which has the keyboard's symbols.
 
 ### `logic-v2.0` and `logic-v2.1`
 

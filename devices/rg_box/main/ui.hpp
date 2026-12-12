@@ -3,6 +3,7 @@
 #include "../interaction.hpp"
 #include "status_bar.hpp"
 #include "lvgl.h"
+#include "ui/fonts.hpp"
 
 namespace bricks::tet::rg_box {
 
@@ -100,6 +101,7 @@ class UserInterface {
     void init_settings(lv_obj_t* root) {
         m_settings = frame(root, 0, status_height, display_width, game_height);
         m_settings_message = lv_label_create(m_settings);
+        lv_obj_set_style_text_font(m_settings_message, &roboto_15, 0);
         lv_obj_set_pos(m_settings_message, 6, 2);
         lv_obj_set_width(m_settings_message, 308);
         m_identifier_input = lv_textarea_create(m_settings);
@@ -112,6 +114,7 @@ class UserInterface {
         lv_obj_set_pos(save, 218, 24);
         lv_obj_set_size(save, 96, 38);
         auto* text = lv_label_create(save);
+        lv_obj_set_style_text_font(text, &roboto_15, 0);
         lv_label_set_text(text, "Save");
         lv_obj_center(text);
         lv_obj_add_event_cb(save, [](lv_event_t* event) {
@@ -148,9 +151,12 @@ class UserInterface {
     }
 
     void init_panel(PanelWidgets& panel, lv_obj_t* root, int width, int height, bool popup) {
+        // The routing box's fonts: its message size for the title, its status bar's for the rest. The keyboard and
+        // its text area keep LVGL's default font, which has the keyboard's symbols.
         panel.title = lv_label_create(root);
-        lv_obj_set_pos(panel.title, 8, 4);
-        lv_obj_set_size(panel.title, width - 16, 26);
+        lv_obj_set_style_text_font(panel.title, &roboto_25, 0);
+        lv_obj_set_pos(panel.title, 8, 1);
+        lv_obj_set_size(panel.title, width - 16, 32);
         lv_label_set_long_mode(panel.title, LV_LABEL_LONG_DOT);
         lv_obj_set_style_text_color(panel.title, lv_color_hex(popup ? 0xffffff : 0x181818), 0);
         auto* body_area = frame(root, 0, 34, width, height - 94);
@@ -158,6 +164,7 @@ class UserInterface {
         lv_obj_add_flag(body_area, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_set_scroll_dir(body_area, LV_DIR_VER);
         panel.body = lv_label_create(body_area);
+        lv_obj_set_style_text_font(panel.body, &roboto_15, 0);
         lv_obj_set_pos(panel.body, 8, 4);
         lv_obj_set_width(panel.body, width - 24);
         lv_obj_set_style_text_color(panel.body, lv_color_hex(popup ? 0xffffff : 0x181818), 0);
@@ -169,6 +176,7 @@ class UserInterface {
             lv_obj_set_pos(panel.buttons[i], 4 + (button_width + 4) * i, height - 52);
             lv_obj_set_size(panel.buttons[i], button_width, 48);
             panel.labels[i] = lv_label_create(panel.buttons[i]);
+            lv_obj_set_style_text_font(panel.labels[i], &roboto_15, 0);
             lv_obj_set_width(panel.labels[i], button_width - 10);
             lv_label_set_long_mode(panel.labels[i], LV_LABEL_LONG_DOT);
             lv_obj_center(panel.labels[i]);

@@ -372,7 +372,10 @@ cmake --build /tmp/rg-box-ui-build -j4
 ctest --test-dir /tmp/rg-box-ui-build --output-on-failure
 ```
 
-It writes main, popup, closed and error PPM previews into the build directory.
+It writes main, popup, closed, error and settings PPM previews into the build directory.
+It compiles the two fonts the UI uses from `devices/rg_box/main/ui/fonts/`, but
+keeps its own `lv_conf.h` (32-bit colour, no OS): the firmware's LVGL
+configuration is checked only by building the firmware.
 See [RG box hardware and interaction](../docs/devices.md) for UI ownership,
 input rules and validation limits.
 
