@@ -54,33 +54,19 @@ struct Resident {
     std::chrono::milliseconds now{0};
     esp_partition_t journal{16 * 4096}, first{32 * 4096}, second{32 * 4096};
     std::mt19937_64 random;
-    SchwiTransport transport;
-    std::unique_ptr<Router> router;
+    std::unique_ptr<MeshNetwork> network;
     std::unique_ptr<Node> node;
 
-    explicit Resident(std::size_t i)
-        : index(i), skew(1000 + 333'333 * i), random(i),
-          transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
-        router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
+    explicit Resident(std::size_t i) : index(i), skew(1000 + 333'333 * i), random(i) {
+        network = std::make_unique<MeshNetwork>(mac(index), [this] { return local(); });
         node = std::make_unique<Node>(
             Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
-            "generic", classes[index], Router::max_payload_size, index == Root, [this] { return random(); });
-        node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
-            router->send(packet(bytes), ttl);
-        };
-        node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { router->send(packet(bytes), 1); };
-        router->register_callback([this](Packet received) {
-            node->receive(mac(received.source.value - 1u), received.payload, local(), received.rssi);
-        });
-        transport.register_callback([this](Packet packet) { router->handle_packet(packet); });
+            "generic", classes[index], MeshNetwork::payload_bytes, index == Root, [this] { return random(); });
+        network->serve(*node);
     }
 
     std::uint64_t local() const {
         return static_cast<std::uint64_t>(now.count()) + skew;
-    }
-
-    static Packet packet(const std::vector<std::uint8_t>& bytes) {
-        return {.source = {}, .target = SchwiTransport::broadcast_address(), .source_seq = 0, .payload = bytes};
     }
 };
 
@@ -107,7 +93,7 @@ struct Field {
             }),
             schwi::on<schwi::PacketReceived>([](schwi::Context& ctx, State& state, const schwi::PacketReceived& event) {
                 bind(ctx, *state.resident);
-                state.resident->transport.handle_radio_receive(event.payload, dbm(event.rssi));
+                state.resident->network->heard(mac(event.source.value), event.payload, dbm(event.rssi));
             }));
 
         // The base in the middle, 5 m from each charger and player: no player hears a charger yet.
@@ -129,7 +115,7 @@ struct Field {
 
     static void bind(schwi::Context& ctx, Resident& resident) {
         resident.now = std::chrono::duration_cast<std::chrono::milliseconds>(ctx.now().time_since_epoch());
-        resident.transport.bind(ctx);
+        resident.network->bind(ctx);
     }
 
     Resident& resident(std::size_t i) {

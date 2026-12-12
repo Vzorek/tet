@@ -78,9 +78,14 @@ class Node {
 
     using Storage = BasicNodeStorage<Log>;
 
-    /// Broadcasts a packet by Flood with a TTL (`Airtime::flood`), or to neighbours only; may be empty.
-    std::function<void(const std::vector<std::uint8_t>&, std::uint8_t ttl)> send;
-    std::function<void(const std::vector<std::uint8_t>&)> send_nearby;
+    /// Hands a frame to the network (`disnet::mesh::Network::send`), with its kind, TTL and priority; may be empty.
+    std::function<disnet::mesh::SendResult(const disnet::mesh::SendOptions&, std::span<const std::uint8_t>)> send;
+    /// Whether the network takes the next frame of this network priority (`disnet::mesh::Mesh::writable`); empty:
+    /// always.
+    std::function<bool(std::uint8_t priority)> writable;
+    /// What the radio heard so far, every copy counted (`disnet::mesh::RadioLink::heard`), to judge whether the channel
+    /// is quiet (`FloodTtl`); empty: each message delivered counts once, which in a crowd is a fraction of the air.
+    std::function<AirHeard()> air;
 
     /// Told when a hard error stops a session, with the session and why, e.g. to keep it in the `FailureLog`; may be empty.
     std::function<void(Error, std::uint64_t session, std::string_view problem)> on_failure;
@@ -119,14 +124,10 @@ class Node {
         if (limit < bayou::link_datagram_bytes)
             throw std::runtime_error("transport cannot carry one tet datagram");
 
-        m_airtime.send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
-            if (send)
-                send(bytes, ttl);
+        m_airtime.send = [this](const disnet::mesh::SendOptions& options, std::span<const std::uint8_t> bytes) {
+            return send ? send(options, bytes) : disnet::mesh::SendResult::Queued;
         };
-        m_airtime.send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
-            if (send_nearby)
-                send_nearby(bytes);
-        };
+        m_airtime.writable = [this](std::uint8_t priority) { return !writable || writable(priority); };
         m_airtime.attach(m_device.commands(), Airtime::Priority::Command);
         m_airtime.attach(m_device.neighbours(), Airtime::Priority::Register);
         m_airtime.attach(m_replicator, Airtime::Priority::Transfer);
@@ -596,6 +597,16 @@ class Node {
         return applied;
     }
 
+    /// A message the network received, at its arrival time on the local clock.
+    void receive(const disnet::mesh::Received& message) {
+        DeviceId sender = 0;
+
+        for (const auto byte : std::span(message.id.origin.data(), device_id_bytes))
+            sender = sender << 8 | byte;
+
+        receive(sender, message.payload, message.received_at_ms, message.rssi);
+    }
+
     /**
      * Sender is the original transport sender, not the last relay hop. `rssi` is the frame's signal strength in dBm
      * when the radio measured it and the frame came straight from its sender; it tells how far a neighbor is.
@@ -604,9 +615,20 @@ class Node {
                  std::optional<std::int8_t> rssi = std::nullopt) {
         m_now = local_ms;
         m_device.heard(local_ms);
+        if (!air)
+            m_airtime.flood().heard(local_ms, bytes.size());
         heard(sender, local_ms);
 
         if (!bytes.empty() && Replicator::handles(bytes[0])) {
+            // A neighbour not heard for a while compares registers with this device soon, not at the next Trickle
+            // turn, which may be 2 s away.
+            if (bytes[0] == Replicator::advertise_magic) {
+                const auto peer = m_replicator._peers.find(sender);
+
+                if (peer == m_replicator._peers.end() || local_ms >= peer->second.heard_ms + met_after_ms)
+                    m_device.met(local_ms);
+            }
+
             m_replicator.receive(bytes, local_ms);
             return;
         }
@@ -619,7 +641,7 @@ class Node {
         }
 
         if (!bytes.empty() && bytes[0] == LinkFrame::tag) {
-            if (const auto frame = LinkFrame::read(bytes); frame && frame->id == m_mac)
+            if (const auto frame = LinkFrame::read(bytes); frame && frame->concerns(m_mac))
                 linked(sender, *frame);
 
             return;
@@ -643,7 +665,7 @@ class Node {
             return;
         }
 
-        if (!bytes.empty() && bytes[0] == detail::register_magic) {
+        if (!bytes.empty() && (bytes[0] == detail::register_magic || bytes[0] == RegisterSummary::tag)) {
             m_device.receive(bytes, local_ms, sender);
             return;
         }
@@ -689,8 +711,17 @@ class Node {
         m_card.session = static_cast<std::uint32_t>(m_device.state().session);
         m_card.corrected = m_partial && m_card.card ? m_partial->prepared(m_card.card) : 0;
         m_guest_sender.now(m_card, local_ms);
+
+        // The root answers everyone it admitted, so its budget grows with them (docs/radio.md).
+        if (m_is_root)
+            m_airtime.serve(m_device.state().admitted.size());
+
+        hear_air(local_ms);
         m_airtime.poll(local_ms);
     }
+
+    /// A neighbour whose advertisement comes after this long without one is met anew (`Device::met`).
+    static constexpr std::uint64_t met_after_ms = 10'000;
 
     /// The renderer runs at least this often while nothing it reads changes.
     static constexpr std::uint64_t render_period_ms = 1000;
@@ -914,25 +945,24 @@ class Node {
         return m_airtime;
     }
 
-    /// The same, to configure its Flood TTL (`Airtime::flood`).
+    /// The same, to configure its flood TTL (`Airtime::flood`).
     Airtime& airtime() {
         return m_airtime;
     }
 
   private:
     /**
-     * A device's join, by Flood until the root answers it: `quick_tries` times every
-     * `period_ms`, then every `slow_ms` and up to `slow_spread_ms` more, so that a hundred devices without a root do
-     * not fill the air. Each join sent again is a failed delivery for the Flood TTL, which adapts while the device
-     * joins, as an uplink's retries are. A device without a class says by the same frame that it waits for one, ever
-     * less often, as nothing answers that until the organizer links it.
+     * A device's join, toward the root until the root answers it. The first goes within `spread_ms`, at random, so that
+     * a hundred devices that hear of a session at once do not join at once. Each later one waits twice as long as the
+     * one before, from `period_ms` up to `slow_ms`, and up to half as long again, at random. Each join sent again is a
+     * failed delivery for the flood TTL, which adapts while the device joins, as an uplink's retries are. A device
+     * without a class says by the same frame that it waits for one, ever less often, as nothing answers that until the
+     * organizer links it.
      */
     class Joiner final : public Airtime::Source {
       public:
         static constexpr std::uint64_t period_ms = 2000;
-        static constexpr std::size_t quick_tries = 30;
         static constexpr std::uint64_t slow_ms = 60'000;
-        static constexpr std::uint64_t slow_spread_ms = 30'000;
         static constexpr std::uint64_t first_wait_ms = 10'000;
         static constexpr std::uint64_t longest_wait_ms = 60'000;
         static constexpr std::uint64_t spread_ms = 4000;
@@ -943,17 +973,25 @@ class Node {
             if (m_node.status() == Status::Unassigned) {
                 // Those that begin to wait at once, for a new session, speak one after another.
                 if (std::exchange(m_begins, false))
-                    m_next = local_ms + m_node.m_random() % spread_ms;
+                    m_waits_next = local_ms + m_node.m_random() % spread_ms;
 
-                if (local_ms < m_next)
+                if (local_ms < m_waits_next)
                     return std::nullopt;
 
-                m_next = local_ms + m_wait_ms + m_node.m_random() % spread_ms;
+                m_waits_next = local_ms + m_wait_ms + m_node.m_random() % spread_ms;
                 m_wait_ms = std::min(2 * m_wait_ms, longest_wait_ms);
                 return frame(JoinFrame::no_class, Admission::no_row, output);
             }
 
-            if (!m_node.m_joining || m_node.m_admitted || local_ms < m_next)
+            if (!m_node.m_joining || m_node.m_admitted)
+                return std::nullopt;
+
+            if (!m_next) {
+                m_next = local_ms + m_node.m_random() % spread_ms;
+                m_join_wait_ms = period_ms;
+            }
+
+            if (local_ms < *m_next)
                 return std::nullopt;
 
             // Slow tries are too rare to raise the TTL again, so each starts it over.
@@ -963,7 +1001,8 @@ class Node {
                 m_node.m_airtime.flood().missed(local_ms);
 
             ++m_tries;
-            m_next = local_ms + (unanswered() ? slow_ms + m_node.m_random() % slow_spread_ms : period_ms);
+            m_next = local_ms + m_join_wait_ms + m_node.m_random() % (m_join_wait_ms / 2);
+            m_join_wait_ms = std::min(2 * m_join_wait_ms, slow_ms);
 
             return frame(m_own.class_index, m_own.row, output);
         }
@@ -971,8 +1010,13 @@ class Node {
         /// Joins as `own` from now on, as a new session's first try.
         void start(const Admission& own) {
             m_own = own;
-            m_next = 0;
+            m_next.reset();
             m_tries = 0;
+        }
+
+        /// Asks again within `spread_ms`, and then as often as at first.
+        void again() {
+            m_next.reset();
         }
 
         /// Waits for a class from now on.
@@ -981,9 +1025,9 @@ class Node {
             m_wait_ms = first_wait_ms;
         }
 
-        /// The quick tries are spent: the root is off or too far.
+        /// The waits have grown to `slow_ms`: the root is off or too far.
         bool unanswered() const {
-            return m_tries >= quick_tries;
+            return m_tries && m_join_wait_ms >= slow_ms;
         }
 
         /// The class it joins with.
@@ -994,8 +1038,10 @@ class Node {
       private:
         Node& m_node;
         Admission m_own{};
-        std::uint64_t m_next = 0;
+        std::optional<std::uint64_t> m_next; ///< Empty until the first try of a session is scheduled.
+        std::uint64_t m_waits_next = 0;           ///< When it next says that it waits for a class.
         std::size_t m_tries = 0;
+        std::uint64_t m_join_wait_ms = period_ms; ///< The wait after the next try.
         bool m_begins = false; ///< It has not said yet that it waits.
         std::uint64_t m_wait_ms = first_wait_ms;
 
@@ -1063,6 +1109,7 @@ class Node {
     std::string m_problem;
     std::optional<Error> m_error; ///< The hard error that stopped the session `m_loaded_session`.
     std::uint64_t m_now = 0;      ///< The latest local time this device was given, for hardware events.
+    AirHeard m_air{};             ///< What the radio had heard at the last poll (`air`).
     std::optional<Guest> m_visited; ///< What the last `visit` read of the guest on the reader, until it leaves.
     bool m_done = false;            ///< A visit finished since the last render: the next is `RenderReason::GuestDone`.
 
@@ -1294,10 +1341,8 @@ class Node {
     void answer(DeviceId id, std::uint8_t class_index) {
         const auto& control = m_device.state();
         m_link_sender.send({.session = control.session,
-                            .id = id,
                             .what = LinkFrame::What::Joined,
-                            .class_index = class_index,
-                            .owner = control.owner(id)});
+                            .joined = {{.id = id, .class_index = class_index, .owner = control.owner(id)}}});
     }
 
     /**
@@ -1344,14 +1389,17 @@ class Node {
         if (frame.what == LinkFrame::What::Joined) {
             // Its first answer while it joins; later, only a newer owner number for the same class: the root admitted
             // it again, and an older answer still on its way says nothing.
-            if (!m_own || frame.class_index != m_own->class_index || (m_admitted ? frame.owner <= m_owner : !m_joining))
+            const auto* answer = frame.answer(m_mac);
+
+            if (!answer || !m_own || answer->class_index != m_own->class_index ||
+                (m_admitted ? answer->owner <= m_owner : !m_joining))
                 return;
 
             m_admitted = true;
-            m_owner = frame.owner;
+            m_owner = answer->owner;
             // Kept with the register, so that after a reboot it plays without asking again.
             auto own = *m_own;
-            own.owner = frame.owner;
+            own.owner = answer->owner;
             m_device.admit(own);
             stop_joining();
             m_attempted.reset();
@@ -1360,16 +1408,22 @@ class Node {
                 m_problem.clear();
 
             if (m_session)
-                m_session->admitted(frame.owner);
+                m_session->admitted(answer->owner);
 
             load();
             return;
         }
 
         // Told again after its class did not fit, it tries again. Told what it has already, it joins again, which
-        // tells the root that it heard.
+        // tells the root that it heard; told again while the root has not answered, it is near the root now, and asks
+        // it again soon.
         if (stored() == frame.class_name && m_error != Error::Setup) {
+            const auto unanswered = m_joining && !m_admitted;
             rejoin();
+
+            if (unanswered)
+                m_joiner.again();
+
             return;
         }
 
@@ -1706,6 +1760,20 @@ class Node {
         m_airtime.poll(local_ms, Airtime::Priority::Command);
     }
 
+    /// What the radio heard since the last poll, for the flood TTL to judge the channel. A count that went back is a
+    /// new link's, and starts over.
+    void hear_air(std::uint64_t local_ms) {
+        if (!air)
+            return;
+
+        const auto now = air();
+
+        if (now.frames >= m_air.frames && now.bytes >= m_air.bytes)
+            m_airtime.flood().heard(local_ms, now.frames - m_air.frames, now.bytes - m_air.bytes);
+
+        m_air = now;
+    }
+
     /// Tells the session the original sender of a frame, whatever it is.
     void heard(std::uint64_t sender, std::uint64_t local_ms) {
         if (m_session)
@@ -1899,7 +1967,7 @@ class Node {
      */
     void open_session(const Register& control, const Setup& setup, const PackageIndex* index,
                       std::optional<Admission> own = std::nullopt) {
-        // The old session goes first: it detaches its sources and resets the Flood TTL, which the new one then sets.
+        // The old session goes first: it detaches its sources and resets the flood TTL, which the new one then sets.
         unload();
         SessionResident resident{.mac = m_mac,
                                  .is_root = m_is_root,

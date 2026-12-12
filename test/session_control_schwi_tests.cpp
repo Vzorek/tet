@@ -27,13 +27,12 @@ struct Wipe {};
 struct Load {};
 struct Toggle {};
 
-/// One resident: Device over real Chronicler partitions, Disnet Flood and Schwi, with receiver-side loss.
+/// One resident: Device over real Chronicler partitions, disnet's mesh and Schwi, with receiver-side loss.
 struct Resident {
     std::uint8_t id;
     bool is_root;
     esp_partition_t journal{8 * 4096};
-    SchwiTransport transport;
-    Router router;
+    MeshNetwork network;
     std::mt19937_64 random;
     std::unique_ptr<Device> device;
     std::unique_ptr<Airtime> airtime;
@@ -41,23 +40,25 @@ struct Resident {
     std::uint64_t now = 0;
     std::size_t pushed = 0;
     std::size_t nearby = 0;
+    std::size_t whole = 0; ///< Whole registers sent to neighbours.
     std::vector<std::uint64_t> reached; ///< When this resident first held each command sequence.
     std::optional<std::uint64_t> booted;
     std::optional<std::uint64_t> clock_at; ///< When the clock was first known after the last boot.
 
     Resident(std::uint8_t index, bool root)
-        : id(index), is_root(root), transport(SchwiAddress{.value = static_cast<std::uint8_t>(index + 1)}),
-          router(transport, Router::Config{.ttl = bricks::tet::fixed_flood_ttl}), random(1000 + index) {
-        router.register_callback([this](Packet packet) {
+        : id(index), is_root(root), network(mac(), [this] { return local(); }), random(1000 + index) {
+        network.receive = [this](const bricks::disnet::mesh::Received& message) {
             if (device)
-                device->receive(packet.payload, local());
+                device->receive(message.payload, local());
 
             observe();
-        });
-        transport.register_callback([this](Packet packet) {
-            if (std::uniform_real_distribution<>(0.0, 1.0)(random) >= loss)
-                router.handle_packet(packet);
-        });
+        };
+    }
+
+    /// A frame Schwi delivered from resident `from`, unless it is lost.
+    void heard(std::size_t from, const std::vector<std::byte>& frame) {
+        if (std::uniform_real_distribution<>(0.0, 1.0)(random) >= loss)
+            network.heard(0x100 + from, frame);
     }
 
     std::uint64_t mac() const {
@@ -70,7 +71,7 @@ struct Resident {
     }
 
     void bind(bricks::schwi::Context& context) {
-        transport.bind(context);
+        network.bind(context);
         now = static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::milliseconds>(context.now().time_since_epoch()).count());
     }
@@ -78,18 +79,19 @@ struct Resident {
     void boot() {
         airtime.reset();
         device = std::make_unique<Device>(
-            &journal, mac(), Router::max_payload_size, is_root, [this] { return random(); }, [](const bricks::tet::Register&) {});
-        airtime = std::make_unique<Airtime>(Router::max_payload_size);
+            &journal, mac(), MeshNetwork::payload_bytes, is_root, [this] { return random(); }, [](const bricks::tet::Register&) {});
+        airtime = std::make_unique<Airtime>(MeshNetwork::payload_bytes);
         airtime->attach(device->commands(), Airtime::Priority::Command);
         airtime->attach(device->neighbours(), Airtime::Priority::Register);
-        airtime->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
-            ++pushed;
-            send(bytes, ttl);
+        airtime->send = [this](const bricks::disnet::mesh::SendOptions& options,
+                               std::span<const std::uint8_t> payload) {
+            require(payload.size() <= MeshNetwork::payload_bytes, "a register fits one packet");
+            ++(options.kind == bricks::disnet::mesh::Kind::Neighborhood ? nearby : pushed);
+            whole += options.kind == bricks::disnet::mesh::Kind::Neighborhood &&
+                     payload[0] == bricks::tet::detail::register_magic;
+            return network.send(options, payload);
         };
-        airtime->send_nearby = [this](const std::vector<std::uint8_t>& bytes) {
-            ++nearby;
-            send(bytes, 1);
-        };
+        airtime->writable = [this](std::uint8_t priority) { return network.writable(priority); };
         booted = now;
         clock_at.reset();
         observe();
@@ -102,12 +104,6 @@ struct Resident {
         journal = esp_partition_t{8 * 4096};
         reached.clear();
         boot();
-    }
-
-    void send(const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
-        require(bytes.size() <= Router::max_payload_size, "a register fits one packet");
-        router.send({.source = {}, .target = SchwiTransport::broadcast_address(), .source_seq = 0, .payload = bytes},
-                    ttl);
     }
 
     void observe() {
@@ -181,7 +177,7 @@ class Field {
                                                                 std::unique_ptr<Resident>& resident,
                                                                 const bricks::schwi::PacketReceived& event) {
                 resident->bind(context);
-                resident->transport.handle_radio_receive(event.payload);
+                resident->heard(event.source.value, event.payload);
             }));
 
         for (std::size_t i = 0; i < count; ++i) {
@@ -216,6 +212,15 @@ class Field {
 
         for (std::size_t i = 0; i < size(); ++i)
             out += resident(i).pushed + resident(i).nearby;
+
+        return out;
+    }
+
+    std::size_t whole() {
+        std::size_t out = 0;
+
+        for (std::size_t i = 0; i < size(); ++i)
+            out += resident(i).whole;
 
         return out;
     }
@@ -271,7 +276,7 @@ struct Latency {
     }
 };
 
-/// Register packets per second sent by agreeing, fully connected residents: the higher of two minutes, from
+/// Register summaries per second sent by agreeing, fully connected residents: the higher of two minutes, from
 /// 10 s to 70 s and from 70 s to 130 s, so that a rate creeping up would show.
 double agreeing_rate(std::size_t count, double loss) {
     Field field(count, loss);
@@ -286,7 +291,9 @@ double agreeing_rate(std::size_t count, double loss) {
     field.run(70'000);
 
     const auto middle = field.sent();
+    const auto whole = field.whole();
     field.run(130'000);
+    require(field.whole() == whole, "agreeing residents send summaries, never the whole register");
 
     for (std::size_t i = 0; i < count; ++i)
         require(field.resident(i).device->state().seq == 2 && field.resident(i).device->clock()._synchronized,
@@ -458,7 +465,7 @@ void timeline_cap() {
         void boot() {
             device.reset();
             device = std::make_unique<Device>(
-                &journal, 0x100, Router::max_payload_size, true, [this] { return random(); }, [](const bricks::tet::Register&) {});
+                &journal, 0x100, MeshNetwork::payload_bytes, true, [this] { return random(); }, [](const bricks::tet::Register&) {});
             now = 0;
             device->poll(now);
             now = 2'500;
@@ -552,7 +559,7 @@ void control_and_clock_survive_restart() {
     std::mt19937_64 random{3};
     const auto boot = [&] {
         auto device = std::make_unique<Device>(
-            &journal, 0x100, Router::max_payload_size, true, [&] { return random(); }, [](const bricks::tet::Register&) {});
+            &journal, 0x100, MeshNetwork::payload_bytes, true, [&] { return random(); }, [](const bricks::tet::Register&) {});
         device->poll(0);
         device->poll(2'500);
         return device;
@@ -613,7 +620,7 @@ void full_journal_stops_input() {
 
     esp_partition_t journal{8 * 4096};
     std::mt19937_64 random{4};
-    Device resident(&journal, 0x200, Router::max_payload_size, false, [&] { return random(); }, [](const bricks::tet::Register&) {});
+    Device resident(&journal, 0x200, MeshNetwork::payload_bytes, false, [&] { return random(); }, [](const bricks::tet::Register&) {});
     bricks::tet::Register state{.seq = 1, .session = 1, .root = 0x100, .game = game, .timeline = {}};
     state.timeline.toggle(1'000);
     require(resident.receive(bricks::tet::encode(RegisterPacket{.state = state, .time = 2'000}), 0, 0x100) ==
@@ -653,6 +660,24 @@ void full_journal_stops_input() {
     require(!resident.full() && resident._error.empty(), "and the journal is usable again");
 }
 
+/// What a device told its neighbours of the clock: from a summary, or from the whole register it sends after news.
+struct Told {
+    std::uint64_t time = 0;
+    std::uint64_t latest = 0;
+};
+
+std::optional<Told> told(std::span<const std::uint8_t> frame) {
+    if (const auto summary = bricks::tet::RegisterSummary::read(frame))
+        return Told{.time = summary->time, .latest = summary->latest};
+
+    try {
+        const auto packet = bricks::tet::decode_register_packet(frame);
+        return Told{.time = packet.time, .latest = packet.latest};
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
 /// A device, alone, as it hears registers
 /// (docs/sessions.md).
 void later_clocks() {
@@ -660,7 +685,7 @@ void later_clocks() {
 
     esp_partition_t journal{8 * 4096};
     std::mt19937_64 random{4};
-    Device resident(&journal, 0x200, Router::max_payload_size, false, [&] { return random(); }, [](const bricks::tet::Register&) {});
+    Device resident(&journal, 0x200, MeshNetwork::payload_bytes, false, [&] { return random(); }, [](const bricks::tet::Register&) {});
     std::uint64_t now = 600'000; // It is long on.
     bricks::tet::Register state{.seq = 1, .session = 1, .root = 0x100, .game = game, .timeline = {}};
 
@@ -668,17 +693,18 @@ void later_clocks() {
         resident.receive(bricks::tet::encode(RegisterPacket{.state = state, .time = time, .latest = latest}), now, 0x100);
     };
     const auto clock = [&] { return resident.clock().now(now); };
+    // What it tells its neighbours of the clock.
     const auto said = [&](std::uint64_t within) {
-        std::vector<std::uint8_t> bytes(Router::max_payload_size);
+        std::vector<std::uint8_t> bytes(MeshNetwork::payload_bytes);
 
         for (const auto end = now + within; now < end; now += 10) {
             resident.poll(now);
 
             if (const auto frame = resident.neighbours().poll(now, bytes))
-                return std::optional(bricks::tet::decode_register_packet(std::span(bytes).first(frame->bytes)));
+                return told(std::span(bytes).first(frame->bytes));
         }
 
-        return std::optional<RegisterPacket>{};
+        return std::optional<Told>{};
     };
 
     hear(0);
@@ -734,25 +760,26 @@ void passed_on() {
 
     esp_partition_t journal{8 * 4096};
     std::mt19937_64 random{4};
-    Device resident(&journal, 0x200, Router::max_payload_size, false, [&] { return random(); }, [](const bricks::tet::Register&) {});
+    Device resident(&journal, 0x200, MeshNetwork::payload_bytes, false, [&] { return random(); }, [](const bricks::tet::Register&) {});
     const bricks::tet::Register state{.seq = 1, .session = 1, .root = 0x100, .game = game, .timeline = {}};
     std::uint64_t now = 1000;
     resident.receive(bricks::tet::encode(RegisterPacket{.state = state, .time = 50'000, .latest = 90'000}), now, 0x100);
-    std::vector<std::uint8_t> bytes(Router::max_payload_size);
-    std::optional<RegisterPacket> said;
+    std::vector<std::uint8_t> bytes(MeshNetwork::payload_bytes);
+    std::optional<Told> said;
 
     for (; now < 5000 && !said; now += 10) {
         resident.poll(now);
 
         if (const auto frame = resident.neighbours().poll(now, bytes))
-            said = bricks::tet::decode_register_packet(std::span(bytes).first(frame->bytes));
+            said = told(std::span(bytes).first(frame->bytes));
     }
 
     require(said && said->time < 60'000 && said->latest >= 90'000, "by its own clock, with the later one");
 }
 
-/// A device that played on for longer than a game lasts reboots, and the root comes back with a new command: its clock
-/// holds.
+/// A device whose clock ran further than the root's reboots, and the root comes back with a new command: the device
+/// keeps its own clock and passes it on as the latest it knows of, for a restarted root to move there. When the root
+/// does not, it slews back toward the root's after a minute, and never steps back.
 void too_far_ahead() {
     using bricks::tet::RegisterPacket;
 
@@ -763,7 +790,7 @@ void too_far_ahead() {
     state.timeline.toggle(hour);
 
     const auto boot = [&] {
-        return std::make_unique<Device>(&journal, 0x200, Router::max_payload_size, false, [&] { return random(); },
+        return std::make_unique<Device>(&journal, 0x200, MeshNetwork::payload_bytes, false, [&] { return random(); },
                                         [](const bricks::tet::Register&) {});
     };
     auto resident = boot();
@@ -776,7 +803,43 @@ void too_far_ahead() {
     require(resident->clock().now(0) > 14 * hour, "it goes on from what it saved");
     ++state.seq;
     resident->receive(bricks::tet::encode(RegisterPacket{.state = state, .time = 2 * hour, .latest = 2 * hour}), 1000, 0x100);
-    require(resident->clock()._synchronized && resident->clock().now(1000) == 2 * hour, "it takes the root's time");
+    const auto own = resident->clock().now(1000);
+    require(!resident->clock()._synchronized && own > 14 * hour, "it keeps its own time, unsure");
+    std::vector<std::uint8_t> bytes(MeshNetwork::payload_bytes);
+    std::optional<Told> said;
+
+    for (std::uint64_t now = 1000; now < 5000 && !said; now += 10) {
+        resident->poll(now);
+
+        if (const auto frame = resident->neighbours().poll(now, bytes))
+            said = told(std::span(bytes).first(frame->bytes));
+    }
+
+    require(said && said->latest > 14 * hour, "and tells of it as the latest");
+
+    // The root's summaries go on, and the root does not move.
+    auto last = resident->clock().now(5000);
+    std::uint64_t root_time = 2 * hour + 4000;
+    std::uint64_t at_65 = 0;
+
+    for (std::uint64_t now = 5000; now < 185'000; now += 100, root_time += 100) {
+        if (now % 1000 == 0) {
+            const bricks::tet::RegisterSummary summary{
+                .seq = state.seq, .session = state.session, .root = state.root, .time = root_time, .latest = root_time, .depth = 0};
+            resident->receive(summary.encode(), now, 0x100);
+        }
+
+        resident->poll(now);
+        const auto clock = resident->clock().now(now);
+        require(clock + 1 >= last, "it never steps back");
+        last = clock;
+
+        if (now == 65'000)
+            at_65 = clock;
+    }
+
+    require(at_65 + 1000 >= own + 64'000 && at_65 <= own + 64'000 + 1000, "it holds for a minute");
+    require(resident->clock().now(185'000) + 6'000 < own + 184'000, "then slews back, 100 ms a second");
 }
 
 } // namespace
@@ -793,14 +856,14 @@ int main() {
     too_far_ahead();
     full_journal_stops_input();
 
-    // The Trickle state, clock forwarding and the device journal's bookkeeping (its newest control and clock) are a
-    // few fixed fields; nothing grows with neighbours or time.
+    // The Trickle state, clock forwarding and following, and the device journal's bookkeeping (its newest control and
+    // clock) are a few fixed fields; nothing grows with neighbours or time.
     std::cout << "sizeof(Device) " << sizeof(Device) << " bytes\n";
-    // The relinked class (a short string) and the admissions boot found take 64 bytes more.
-    require(sizeof(Device) <= 1192 + 128 + 128 + 128 + 64,
-            "session control state stays fixed (1192 bytes before Trickle and the device journal)");
+    require(sizeof(Device) <= 1192 + 4 * 128,
+            "session control state stays fixed (1192 bytes before Trickle, the clock and the device journal)");
 
-    require(agreeing_rate(4, 0.0) <= 1.2, "four agreeing residents are quieter than 2 packets/s");
+    // The root speaks at least every 4 s or so, as every clock follows its own.
+    require(agreeing_rate(4, 0.0) <= 1.5, "four agreeing residents are quieter than 2 packets/s");
     require(agreeing_rate(20, 0.0) <= 2.0, "twenty agreeing residents are quieter than 10 packets/s");
     require(agreeing_rate(20, 0.3) <= 3.0, "loss costs little extra traffic");
 

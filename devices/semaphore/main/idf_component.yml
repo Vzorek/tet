@@ -4,16 +4,16 @@ dependencies:
   chronicler:
     git: https://github.com/haberturdeur/bricks.git
     path: chronicler
-    version: c027d42217f1fbde6acb9df48f6a08392882fe62
+    version: 4ad171313e5f7b5673ce748a902c24676f699ce0
   disnet:
     git: https://github.com/haberturdeur/bricks.git
     path: disnet
-    version: c027d42217f1fbde6acb9df48f6a08392882fe62
+    version: 4ad171313e5f7b5673ce748a902c24676f699ce0
   events:
     git: https://github.com/haberturdeur/bricks.git
     path: events
-    version: c027d42217f1fbde6acb9df48f6a08392882fe62
+    version: 4ad171313e5f7b5673ce748a902c24676f699ce0
   mjaculus:
     git: https://github.com/haberturdeur/bricks.git
     path: mjaculus
-    version: c027d42217f1fbde6acb9df48f6a08392882fe62
+    version: 4ad171313e5f7b5673ce748a902c24676f699ce0

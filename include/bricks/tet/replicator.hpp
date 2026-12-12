@@ -29,8 +29,7 @@ namespace bricks::tet {
  * docs/sessions.md.
  *
  * Wire formats, little endian:
- * Advertise 'A', u8 version, u64 mac, str8 device_type, u8 root, str8 identifier (empty: none),
- * u8 count x {u8 kind, u64 id}: the objects it serves, none from a device.
+ * Advertise 'A', u8 version, u64 mac, str8 device_type, u8 root, str8 identifier (empty: none).
  * Want 'W', u8 version, u64 id, u32 size (0 if unknown), u8 length, bitmap of missing chunks;
  * Chunk 'K', u8 version, u64 id, u32 size, u16 index, bytes.
  *
@@ -194,7 +193,6 @@ class Replicator final : public Airtime::Source {
     std::set<std::uint64_t> m_rejected; ///< Intact objects this firmware cannot read.
     std::vector<Pending> m_pending;
     std::uint64_t m_next_advertise_ms = 0;
-    std::size_t m_advertise_cursor = 0;
 
     std::uint64_t jitter(std::uint64_t range) {
         return m_random() % range;
@@ -216,25 +214,13 @@ class Replicator final : public Airtime::Source {
         return Airtime::Frame{.bytes = bytes.size(), .nearby = true};
     }
 
-    /// One packet's worth of objects at a time, in turn.
-    std::vector<std::uint8_t> advertise() {
+    /// Who this device is. A device that wants an object asks the root for it, so the advert lists none.
+    std::vector<std::uint8_t> advertise() const {
         std::vector<std::uint8_t> out{advertise_magic, s_version};
         detail::put(out, m_mac, 8);
         detail::put_string(out, m_device_type, 1);
         detail::put(out, m_is_root, 1);
         detail::put_string(out, m_identifier, 1);
-
-        const auto& items = m_library.items();
-        const auto room = std::min<std::size_t>((m_limit - out.size() - 1) / 9, 255);
-        const auto count = m_is_root ? std::min(room, items.size()) : 0;
-        detail::put(out, count, 1);
-
-        for (std::size_t i = 0; i < count; ++i) {
-            const auto& item = items[m_advertise_cursor++ % items.size()];
-            detail::put(out, static_cast<std::uint8_t>(item.kind), 1);
-            detail::put(out, item.id, 8);
-        }
-
         return out;
     }
 
@@ -247,9 +233,7 @@ class Replicator final : public Airtime::Source {
         if (!valid_device_identifier(identifier) || !valid_device_type(device_type))
             return;
 
-        const auto count = in.get(1);
-
-        if (in.remaining() != count * 9)
+        if (in.remaining() != 0)
             return;
 
         _peers[mac] = {.device_type = std::move(device_type),

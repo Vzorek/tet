@@ -2,6 +2,7 @@
 
 #include "bricks/tet/lvar/result.hpp"
 #include "bricks/disnet/flood.hpp"
+#include "schwi_mesh.hpp"
 #include "support/schwi_transport.hpp"
 
 #include <algorithm>
@@ -26,16 +27,10 @@ inline void require(bool condition, const char* message, std::source_location wh
     }
 }
 
-/**
- * Microseconds a frame of `bytes` tet bytes takes on air as the firmware sends it: ESP-NOW v2 over 802.11b at 1 Mbps
- * with a long preamble (192 µs), a 24-byte MAC header, a 4-byte FCS, ESP-NOW's 8 action bytes (category, OUI, random)
- * and 7 bytes per vendor element of up to 250 bytes, around disnet's 16-byte `EspNow` and 7-byte `Flood` headers. The
- * same model as Schwi's ns-3 radio; for measurements, not for scheduling.
- */
+/// Microseconds a frame of `bytes` tet bytes takes on air as the firmware sends it, with the mesh's header
+/// (`frame_air_us`).
 inline double air_us(std::size_t bytes) {
-    const auto body = bytes + 16 + 7;
-    const auto elements = std::max<std::size_t>(1, (body + 249) / 250);
-    return 192.0 + 8.0 * static_cast<double>(24 + 4 + 8 + 7 * elements + body);
+    return frame_air_us(bytes + bricks::disnet::mesh::header_bytes);
 }
 
 } // namespace bricks::tet::test

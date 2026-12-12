@@ -1,12 +1,12 @@
 # Radio
 
-Every message that devices send each other. They use ESP-NOW, on one channel, without encryption. A message is at most 1447 bytes, and all are sent to everyone in reach; *flooded* ones are passed on by whoever hears them.
+Every message that devices send each other. They use ESP-NOW, on one channel, without encryption, and the mesh of bricks' `disnet` (`mesh.hpp`). A message is at most 1447 bytes, and all are sent to everyone in reach; all but those to neighbors are passed on by whoever hears them.
 
 Numbers are little endian. The tables say what is in a message; the bytes are in `radio/frames.hpp`, `partial/frames.hpp`, `shared/gossip.hpp`, `session_control.hpp` and `linking.hpp`.
 
 ## Who sends when
 
-A device sends at most four messages a second (`airtime.hpp`), where a long one counts as one for each 250 bytes, and those it passes on do not count. What matters most goes first:
+A device sends at most four messages a second (`airtime.hpp`), where a long one counts as one for each 250 bytes, and those it passes on do not count. The root answers everyone, so it sends one more a second for every 8 devices it admitted, up to 16 at 96 devices (`Airtime::serve`). Sixteen is four devices' worth, and sixteen messages of 250 bytes take about 4 % of the air: at 100 devices the root's acknowledgements and answers each name many devices, so more messages would add air but little news. What matters most goes first:
 
 1. the root's commands
 2. the root's acknowledgements
@@ -20,21 +20,26 @@ A device sends at most four messages a second (`airtime.hpp`), where a long one 
 
 Games get at least one message in four.
 
+A device passes on others' messages by the same order, then first come first served, at most 2000 bytes a second, and drops one it could not pass on within 2 s (`mesh.hpp` in bricks' `disnet`). When it holds too many, it drops the least important. It never drops its own: one that does not fit pushes out a less important message of others, or waits until there is room. It passes on the first copy of a message it hears, or a later one if no copy went on before. It remembers a message for 4 s.
+
+Each pass of the firmware's loop, every 20 ms, reads every message heard since the last (`radio/firmware_mesh.hpp`).
+
 ## How far
 
-A flooded message travels so many hops as its number, the *TTL*, says: with 1 only the neighbors hear it and nobody passes it on, with 2 their neighbors too. Messages to neighbors only go with 1. While a game is on the TTL of the others starts at 10. Otherwise it is 3. It grows by 2, up to 16, when messages do not arrive, and falls by 1 each minute when they do (`radio/flood_ttl.hpp`). `ttl=` in `status` shows it.
+A message goes to the neighbors, to everyone (*flooded*), or toward the root, which travels as a flooded one but never with a TTL below 2. Only those in reach hear a message to the neighbors, and nobody passes it on. The others travel so many hops as their number, the *TTL*, says: with 2 the neighbors' neighbors hear them too. While a game is on the TTL starts at 10. Otherwise it is 3. It grows by 2, up to 16, when messages do not arrive while the channel is quiet, and falls by 1 each minute, never below 2 nor above 63 (`radio/flood_ttl.hpp`). The channel is quiet while the frames a device's radio heard in the last 4 s, every copy counted, took less than 15 % of the air: in a busier one messages are lost to collisions, and a longer reach would only add to them. `ttl=` in `status` shows it.
 
 ## Games and sessions
 
 | Message | Contains | Sent |
 | --- | --- | --- |
-| `'A'` offer | version, id, device type, whether it is a root, name, the objects it serves (only a root has any) | to neighbors, every 2 s |
+| `'A'` offer | version, id, device type, whether it is a root, name | to neighbors, every 2 s |
 | `'W'` want | what it wants, which pieces are missing | to the root, as a neighbor |
 | `'K'` piece | of what, its size, the number, the bytes | by the root, to neighbors, when asked |
-| `'R'` register | see [sessions](sessions.md#the-register) | flooded by the root, then to neighbors |
-| `0xc3` join | session, id, class, setup row, whether a class is stored on it, whether it started over, device type, name | flooded |
-| `0xcb` link | session, id, what: a class, none, blink, or joined with its class and owner number | joined: flooded by the root; the rest to neighbors |
-| `0xcc` card | session, the card's id, class and label, the last correction written to it | flooded by its host |
+| `'R'` register | see [sessions](sessions.md#the-register) | flooded by the root at a command; to neighbors for 10 s after a new command, and to a neighbor that is behind |
+| `'r'` summary | the register's counter, session and root, the sender's clock, the latest clock it knows of, how many devices from the root's clock it is | to neighbors, 0.1 to 2 s apart (Trickle), once the register is 10 s old; to ask a neighbor that is ahead |
+| `0xc3` join | session, id, class, setup row, whether a class is stored on it, whether it started over, device type, name | to the root |
+| `0xcb` link | session, what, then for a class, none or blink the device's id (and the class); for joined each device's id, class and owner number, up to 130 | joined: flooded by the root, gathered for half a second; the rest to neighbors |
+| `0xcc` card | session, the card's id, class and label, the last correction written to it | to the root, by its host |
 
 Only the root gives out games and setups, to devices that hear it straight (`replicator.hpp`). Devices pass none on. A setup is fetched again when its hash is not the register's.
 
@@ -43,7 +48,7 @@ Only the root gives out games and setups, to devices that hear it straight (`rep
 | Message | Contains | Sent |
 | --- | --- | --- |
 | `0xc0` state | session, sender, its class, the game's values, the sender's neighborhood values | to neighbors, as often as the game says and when a value changes |
-| `0xc1` events | session, id, owner number, number of the first, then each with its length | flooded to the root |
+| `0xc1` events | session, id, owner number, number of the first, then each with its length | to the root |
 | `0xc2` acknowledgement | session, then for up to 90 devices the id, owner number and last event that the root has | flooded by the root |
 | `0xc5` offer | session, sender, its class, kind of transaction, to whom, its number, when it ends, data | to neighbors |
 | `0xc6` answer | session, sender, and for each offer: yes, no or finished | to neighbors |
@@ -67,6 +72,20 @@ With a full root, a device that does not hear the root also keeps other devices'
 ## Neighbors
 
 A message heard straight from its sender has a strength, in dBm. A device's neighbors are those it heard lately; one is `touch` or `near` by how strong it is heard (`partial/neighborhood.hpp`). The numbers come from the game: see [distance](rules.md#distance).
+
+## Measured
+
+On Schwi's ns-3 ESP-NOW radio, 100 devices in a 10 m square, flag race for 120 s, seeds 1 to 3 (`flag_race_schwi_tests <dir> crowd --ns3 100`). Each device runs as its firmware does: each 20 ms pass polls the mesh once, then the node, and frames heard in between wait in the firmware's radio queue (`Cadence::Firmware`, `radio/firmware_mesh.hpp`). *Air* is the airtime of every frame sent, over the run's length; above 100 % frames overlap and collide. The times are until every device shows the value, median / 90th percentile / largest, in seconds.
+
+| Mesh and radio | air | frames/s per device | heard by | shared value | award | radio queue overflow |
+| --- | --- | --- | --- | --- | --- | --- |
+| bricks c15fb401: a ring of 64 duplicate records; 8 frames read per pass; Tet's radio without the rules above | 109–321 % | 9.0–33.8 | 13–30 % | 0.18–1.39 / 0.72–2.77 / 1.43–5.74 | 0.34–2.04 / 1.19–2.79 / 1.48–4.42 | 0.7–1.5 million |
+| bricks 38d2f50f: duplicate records by time; 8 frames read per pass; Tet's radio without the rules above | 113–119 % | 9.5–10.2 | 27–29 % | 0.21–0.23 / 0.74–0.83 / 1.62–1.81 | 0.24–0.48 / 0.56–1.03 / 1.43–1.55 | 0.72–0.74 million |
+| bricks 38d2f50f, the whole queue read each pass, the rules above | 57–58 % | 2.9 | 48–51 % | 0.10–0.12 / 0.58–0.60 / 1.37–1.63 | 0.06–0.08 / 0.08–0.14 / 0.10–0.28 | 0–38 |
+
+Every score, claim and award arrived in every run. The busiest second still takes 123–126 % of the air.
+
+The clock, 11 devices on a line on Schwi's radio, the far half away for 1, 5 or 15 minutes (`flag_race_schwi_tests <dir> clock`): 10 s after the far half comes back, the largest difference from the root's clock is 14–50 ms, against 19–57 ms when devices took the clock only at a command. After a pause and a start it is 20 ms.
 
 ## See
 

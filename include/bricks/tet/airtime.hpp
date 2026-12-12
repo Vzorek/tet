@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bricks/disnet/network.hpp"
 #include "bricks/tet/radio/flood_ttl.hpp"
 
 #include <algorithm>
@@ -15,9 +16,14 @@
 namespace bricks::tet {
 
 /// The budget of `Airtime`; the defaults: 4 frames/s per resident, a burst of 4, a transfer share of 1
-/// in 4. A token pays for `token_bytes`, so a larger frame spends as many tokens as its bytes take.
+/// in 4. A token pays for `token_bytes`, so a larger frame spends as many tokens as its bytes take. The root's rate
+/// grows with the devices it serves (`Airtime::serve`).
 struct AirtimeConfig {
     std::uint32_t frames_per_second = 4;
+    /// The root gets one frame a second more for every `devices_per_frame` devices it serves, up to
+    /// `root_frames_per_second`: 16 at 96 devices and more.
+    std::uint32_t devices_per_frame = 8;
+    std::uint32_t root_frames_per_second = 16;
     std::uint32_t burst = 4;
     std::uint32_t transfer_share = 4; ///< The transfer is asked first at least once in this many tokens.
     /// Bytes one token pays for: an ESP-NOW v1 frame, larger than every frame of the budget's time. A frame costs
@@ -30,18 +36,20 @@ struct AirtimeConfig {
  * @brief The resident's only radio scheduler: one token bucket for every frame the resident sends.
  *
  * Tokens accrue at `Config::frames_per_second` up to `Config::burst`. While a token is free, sources are asked in
- * fixed priority for one frame each; the first that writes one spends a token per `Config::token_bytes` it has, at least
- * one, and the bucket may go into debt for a large frame, which the following tokens pay back. The object transfer is the last
- * source and takes every token the others leave; while it has data it is also asked first at every
+ * fixed priority for one frame each; the first that writes one spends a token per `Config::token_bytes` it has, at
+ * least one, and the bucket may go into debt for a large frame, which the following tokens pay back. The object
+ * transfer is the last source and takes every token the others leave; while it has data it is also asked first at every
  * `Config::transfer_share`-th token, so it neither starves the session sources nor is starved by them. Frames are
- * counted per source. Frames not sent to neighbours only go by Flood with the TTL of `flood()`. See
- * docs/radio.md.
+ * counted per source. A source is asked only while the network is `writable` for its priority, so a frame it writes is
+ * never refused.
+ * Frames not sent to neighbours only are flooded with the TTL of `flood()`; uplink frames go toward the root. Every
+ * frame carries its source's priority. See docs/radio.md.
  */
 class Airtime {
   public:
     /// Fixed priorities, highest first, as in docs/radio.md.
     enum class Priority : std::uint8_t {
-        Command = 1,      ///< The root's register push, by Flood: a start, a pause, a session, a timeline event.
+        Command = 1,      ///< The root's register push, flooded: a start, a pause, a session, a timeline event.
         Ack = 2,          ///< The root's acknowledgements of uplink events.
         Register = 3,     ///< Session control passed on between neighbours.
         Shared = 4,       ///< Shared values, before the events that changed them (`shared::Gossip`).
@@ -54,7 +62,7 @@ class Airtime {
 
     using Config = AirtimeConfig;
 
-    /// A frame a source wrote into the output: its size, and whether it goes to neighbours only instead of by Flood.
+    /// A frame a source wrote into the output: its size, and whether it goes to neighbours only instead of flooded.
     struct Frame {
         std::size_t bytes = 0;
         bool nearby = true;
@@ -74,15 +82,55 @@ class Airtime {
     /// A full root's device with shared values has the most, ten: five of Node and five of its session.
     static constexpr std::size_t max_sources = 12;
 
-    std::function<void(const std::vector<std::uint8_t>&, std::uint8_t ttl)> send; ///< By Flood; may be empty.
-    std::function<void(const std::vector<std::uint8_t>&)> send_nearby;
+    using SendOptions = disnet::mesh::SendOptions;
+    using SendResult = disnet::mesh::SendResult;
+
+    /// Hands a frame to the network; may be empty.
+    std::function<SendResult(const SendOptions&, std::span<const std::uint8_t>)> send;
+    /// Whether the network takes the next frame of this network priority; empty: always.
+    std::function<bool(std::uint8_t priority)> writable;
+
+    /// The network's priority of a source's frames: 0, the most urgent, for the root's commands.
+    static std::uint8_t priority(Priority priority) {
+        return static_cast<std::uint8_t>(static_cast<std::uint8_t>(priority) - 1);
+    }
+
+    /// What a frame of a source is sent as: to the neighbours, toward the root (uplink frames), or flooded.
+    SendOptions options(Priority source, const Frame& frame) const {
+        using disnet::mesh::Kind;
+
+        if (frame.nearby)
+            return {.kind = Kind::Neighborhood, .priority = priority(source)};
+
+        return {.kind = source == Priority::Requests ? Kind::Root : Kind::Flood,
+                .ttl = m_flood.ttl(),
+                .priority = priority(source)};
+    }
 
     /**
      * @param limit Largest frame the transport carries.
      */
-    explicit Airtime(std::size_t limit, Config config = {}) : m_config(config), m_flood(config.flood), m_frame(limit) {
-        if (!config.frames_per_second || !config.burst || !config.transfer_share || !config.token_bytes)
+    explicit Airtime(std::size_t limit, Config config = {})
+        : m_config(config), m_flood(config.flood), m_frame(limit), m_rate(config.frames_per_second) {
+        if (!config.frames_per_second || !config.burst || !config.transfer_share || !config.token_bytes ||
+            !config.devices_per_frame)
             throw std::runtime_error("airtime needs a rate, a burst, a transfer share and a token size");
+    }
+
+    /**
+     * @brief The root: the number of devices it serves now. Its rate is `Config::frames_per_second`, one frame a second
+     * more for every `Config::devices_per_frame` of them, and at most `Config::root_frames_per_second`. Other devices
+     * never call it and keep their rate.
+     */
+    void serve(std::size_t devices) {
+        const auto grown = m_config.frames_per_second + devices / m_config.devices_per_frame;
+        m_rate = static_cast<std::uint32_t>(
+            std::max<std::size_t>(m_config.frames_per_second, std::min<std::size_t>(grown, m_config.root_frames_per_second)));
+    }
+
+    /// Frames a second this device may send now.
+    std::uint32_t rate() const {
+        return m_rate;
     }
 
     Airtime(const Airtime&) = delete;
@@ -162,7 +210,7 @@ class Airtime {
         return std::max<std::size_t>(1, (bytes + m_config.token_bytes - 1) / m_config.token_bytes);
     }
 
-    /// The TTL of frames sent by Flood.
+    /// The TTL of flooded frames and those toward the root.
     FloodTtl& flood() {
         return m_flood;
     }
@@ -189,9 +237,10 @@ class Airtime {
     std::uint32_t m_since_transfer = 0;         ///< Frames sent by other sources since the transfer last sent.
     std::size_t m_total = 0;
     std::size_t m_total_bytes = 0;
+    std::uint32_t m_rate; ///< Frames a second: `Config::frames_per_second`, more on a root that serves many.
 
     std::uint64_t period_ms() const {
-        return 1000 / m_config.frames_per_second;
+        return 1000 / m_rate;
     }
 
     void refill(std::uint64_t local_ms) {
@@ -236,6 +285,9 @@ class Airtime {
     }
 
     std::size_t ask(Entry& entry, std::uint64_t local_ms) {
+        if (writable && !writable(priority(entry.priority)))
+            return 0;
+
         const auto frame = entry.source->poll(local_ms, m_frame);
         if (!frame)
             return 0;
@@ -250,13 +302,8 @@ class Airtime {
         m_since_transfer =
             entry.priority == Priority::Transfer ? 0 : std::min(m_since_transfer + 1, m_config.transfer_share);
 
-        const std::vector<std::uint8_t> bytes(m_frame.begin(),
-                                              m_frame.begin() + static_cast<std::ptrdiff_t>(frame->bytes));
-
-        if (frame->nearby && send_nearby)
-            send_nearby(bytes);
-        else if (!frame->nearby && send)
-            send(bytes, m_flood.ttl());
+        if (send)
+            send(options(entry.priority, *frame), std::span<const std::uint8_t>(m_frame).first(frame->bytes));
 
         return tokens(frame->bytes);
     }

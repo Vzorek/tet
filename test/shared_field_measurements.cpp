@@ -8,6 +8,7 @@
 // One run a process, as ns-3 allows no more. Each phase prints one line.
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
+#include "support/flood_sender.hpp"
 #include "support/schwi_common.hpp"
 
 #include "bricks/schwi/ns3_radio.hpp"
@@ -143,10 +144,7 @@ struct Resident {
             mac(index), "generic", index == root ? "game" : counting ? "member" : index % 2 ? "altar" : "shrine",
             Flood::max_payload_size,
             index == root, [this] { return random(); }, tet::RootType::Full);
-        node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
-            router->send(packet(bytes), ttl);
-        };
-        node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { router->send(packet(bytes), 1); };
+        node->send = bricks::tet::flood_sender(*router);
         router->register_callback([this](Packet received) {
             node->receive(mac(received.source.value - 1u), received.payload, local(), received.rssi);
         });
@@ -268,7 +266,7 @@ struct Field {
     }
 
     const tet::shared::Order* order() {
-        const auto* run = resident(root).off ? nullptr : node(root).partial();
+        const auto* session = resident(root).off ? nullptr : node(root).partial();
         return session && session->root() ? session->root()->order() : nullptr;
     }
 
@@ -444,7 +442,7 @@ struct Field {
         const auto from = now;
         const auto ready = [&] {
             for (std::size_t i = 1; i < count; ++i) {
-                if (!held(i) || !node(root).device().state().member(mac(i)))
+                if (!held(i) || !node(root).device().state().admission(mac(i)))
                     return false;
             }
 

@@ -556,7 +556,54 @@ inline RegisterPacket decode_register_packet(std::span<const std::uint8_t> bytes
 }
 
 /**
- * @brief `0xc3`: a device tells the root the class it plays and the setup row that matched it, by Flood until the root
+ * @brief A register in short, as neighbours compare theirs at each Trickle turn, with the sender's clock and how far
+ * that clock is from the root's.
+ *
+ * Wire format, little endian: `'r'`, u64 counter, u32 session, the root's 6-byte id, u32 time (0 if unknown), u32
+ * latest, u8 depth: 0 from the root, one more per device that its clock came through, `unknown_depth` if it does not
+ * follow the root's.
+ */
+struct RegisterSummary {
+    static constexpr std::uint8_t tag = 'r';
+    static constexpr std::uint8_t unknown_depth = 0xff;
+    static constexpr std::size_t bytes = 1 + 8 + 4 + device_id_bytes + 4 + 4 + 1;
+
+    std::uint64_t seq = 0;
+    std::uint32_t session = 0;
+    DeviceId root = 0;
+    std::uint64_t time = 0;
+    std::uint64_t latest = 0;
+    std::uint8_t depth = unknown_depth;
+
+    std::vector<std::uint8_t> encode() const {
+        std::vector<std::uint8_t> out{tag};
+        detail::put(out, seq, 8);
+        detail::put(out, session, 4);
+        detail::put(out, root, device_id_bytes);
+
+        for (const auto value : {time, latest})
+            detail::put(out, std::min<std::uint64_t>(value, UINT32_MAX), 4);
+
+        out.push_back(depth);
+        return out;
+    }
+
+    static std::optional<RegisterSummary> read(std::span<const std::uint8_t> frame) {
+        if (frame.size() != bytes || frame[0] != tag)
+            return std::nullopt;
+
+        detail::Reader in{.bytes = frame, .offset = 1};
+        RegisterSummary out{.seq = in.get(8), .session = static_cast<std::uint32_t>(in.get(4))};
+        out.root = in.get(device_id_bytes);
+        out.time = in.get(4);
+        out.latest = in.get(4);
+        out.depth = static_cast<std::uint8_t>(in.get(1));
+        return out;
+    }
+};
+
+/**
+ * @brief `0xc3`: a device tells the root the class it plays and the setup row that matched it, until the root
  * answers, more rarely after the first minute (docs/sessions.md); or it has no class, and waits until the organizer
  * stores one on it.
  *
