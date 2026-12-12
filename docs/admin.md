@@ -6,7 +6,7 @@ The *admin page* is where the organizer prepares a game, starts it and watches i
 
 - **In a browser**: the page that needs no service, in Chrome, Edge or a new Firefox. Once opened, it works without internet. Press the plug and choose the root.
 - **On a laptop**: the admin service, at `http://127.0.0.1:8787/`. It connects by itself. It can also be the root itself, for a game with a full root, with a `semaphore` or a `logic2` at its USB as the root's radio ([on a computer](full-root.md#on-a-computer)).
-- **On a phone**: the Tet Organizer app for Android. Press **USB root**.
+- **On a phone**: the Tet Organizer app for Android. Press **USB root**; or **Full root**, for the app to be the root itself with a `semaphore` at its USB as the root's radio.
 
 [How it works](admin-internals.md) says how to build each. What you prepare stays where you prepared it. To move it, use **Save everything to a file** under **More**, in the browser.
 

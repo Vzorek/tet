@@ -35,7 +35,7 @@ Both cores are C++, native or as WebAssembly.
   cmake --build build-admin-wasm -j3
   ```
 
-- **Android** (`android/`): an app that runs the service on the phone. The root is at the phone's USB. [How to build it](../admin/android/README.md).
+- **Android** (`android/`): an app that runs the service on the phone. The root is at the phone's USB; with **Full root** the app runs the root itself, and the board at its USB is the root's radio. [How to build it](../admin/android/README.md).
 - **A board** (`esp/`): the service on an ESP32-S3 with an SD card and its own Wi-Fi. [How to build it](../admin/esp/README.md).
 
 Only one program may hold the root's console.

@@ -86,7 +86,7 @@ Everything else is as in the default mode: values of the game, transactions, inv
 ## On a computer
 
 The full root also runs on a computer, with a board at its USB as its radio: the admin service on a laptop (`--full-root`,
-[admin page, inside](admin-internals.md#the-hosts)). The computer runs the same root as an `s3-root` (`ComputerRoot` in
+[admin page, inside](admin-internals.md#the-hosts)), or the Android app. The computer runs the same root as an `s3-root` (`ComputerRoot` in
 `computer/computer_root.hpp`, a `Node` built for the computer), and the board, a `semaphore` or a `logic2` in *bridge
 mode* (`bridge 1`), runs no game: it keeps its mesh and carries the root's messages over its serial console
 (`include/bricks/tet/radio/bridge.hpp`, `devices/common/bridge_mode.hpp`). To devices on the air nothing differs: the root
@@ -118,8 +118,9 @@ The serial line limits what the root hears and says: an `s3-root` takes every fr
 what the line carries. The `semaphore`'s USB carries far more than the air; a `logic2`'s USB-UART bridge runs at 115200
 baud, about 8 KB of messages a second each way after base64, which a crowd of devices near the root fills.
 
-NOTE: only the admin service on a laptop runs a root of its own. The Android app and the page without a service drive a
-board's root only.
+The Android app runs the same root with **Full root** in place of **USB root** (`ComputerRootConsole::transfer`), its files
+in the app's workspace. The app opens only Espressif's own USB, so its radio is a `semaphore`. The page without a service
+drives a board's root only.
 
 ## See
 

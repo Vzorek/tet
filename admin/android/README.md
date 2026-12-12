@@ -13,6 +13,10 @@ cmake --build /tmp/bricks-admin-wasm -j4
 admin/android/gradlew -PwasmWebDir=/tmp/bricks-admin-wasm/web assembleDebug assembleDebugAndroidTest lintDebug
 ```
 
+The native library holds the [full root](../../docs/full-root.md#on-a-computer) for **Full root**, and so builds bricks'
+Chronicler and mJaculus: from the commit in `bricks.commit`, fetched, or from the checkout in the environment's
+`BRICKS_DIR`; mJaculus's mquickjs likewise from its repository, or from `MQUICKJS_DIR`.
+
 `ANDROID_HOME` must point to the SDK. The APK is
 `admin/android/app/build/outputs/apk/debug/app-debug.apk`.
 
