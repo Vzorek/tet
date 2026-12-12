@@ -131,6 +131,15 @@ try {
     await page.locator('#tool-play').click(); await agree(page);
     await page.locator('#bar.running').waitFor();
     await page.locator('.dot, #live-devices .pick').first().waitFor({ state: 'attached' });
+    // Built for a site with the flasher (scripts/firmware.py), the bar links to it, and asks first while the root is connected.
+    if (await page.locator('#flasher').count()) {
+      assert.equal(await page.locator('#flasher').getAttribute('href'), '../');
+      await page.locator('#flasher').click();
+      await page.locator('.ask', { hasText: 'Open the flasher?' }).waitFor();
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('.ask').count(), 0);
+      assert.equal(page.url().split('#')[0], url);
+    }
     await shot(page, kind + '-running');
     // A value, and a class for a device that waits.
     if (!await page.locator('#panel').isVisible()) await page.locator('#toggle-panel').click();

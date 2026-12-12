@@ -1,4 +1,4 @@
-# Builds every firmware in devices/ and publishes it with the flasher on GitHub Pages: docs/flasher.md. scripts/firmware.py does the work.
+# Builds every firmware in devices/ and publishes it with the flasher and the admin page on GitHub Pages: docs/flasher.md. scripts/firmware.py does the work.
 name: firmware
 on:
   # A build when something firmware is made of changes; a release, published to the flasher, for a version tag.
@@ -10,7 +10,11 @@ on:
       - 'include/**'
       - 'bricks.commit'
       - 'flasher/**'
-      - 'admin/offline/**'
+      - 'admin/offline/**'  # The admin page at admin/, and keep.cmake, which the flasher's page uses too.
+      - 'admin/web/**'
+      - 'admin/src/**'
+      - 'admin/include/**'
+      - 'admin/CMakeLists.txt'
       - 'scripts/firmware.py'
       - '.github/workflows/firmware.yml'
   workflow_dispatch:
@@ -68,6 +72,11 @@ jobs:
         with:
           name: firmware
           path: stage
+      # The admin page, which site builds into admin/, is WebAssembly.
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 7.0.5
+          actions-cache-folder: emsdk-cache
       - name: Publish
         env:
           GIT_AUTHOR_NAME: github-actions[bot]

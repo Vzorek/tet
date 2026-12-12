@@ -49,13 +49,14 @@ A plain `idf.py build` of a device is for games, at full radio power; the bench'
 build directory of their own ([radio power](devices.md#radio-power)). `radio_power` in `ctest` checks the defaults and the bench
 scripts' refusal of a build for games.
 
-Every push to GitHub builds the firmware of every folder in `devices/`, at full radio power, and publishes it with the
-[flasher](flasher.md) on GitHub Pages: `https://tet.vzorek.com/`, the index at `firmware/index.json`. The Action
+A push to GitHub that changes the firmware or the pages builds the firmware of every folder in `devices/`, at full radio power;
+a version tag or a manual run also publishes it with the [flasher](flasher.md) and the admin page on GitHub Pages:
+`https://tet.vzorek.com/` the flasher, `admin/` the admin page, the index at `firmware/index.json`. The Action
 `.github/workflows/firmware.yml` runs `scripts/firmware.py`, which does all of it:
 
 ```sh
 scripts/firmware.py build <stage>                 # every firmware: parts, photos, entries.json
-scripts/firmware.py site <site> <stage>           # into a site: firmware/index.json, firmware/files/, the page
+scripts/firmware.py site <site> <stage>           # into a site: firmware/index.json, firmware/files/, both pages (needs emcmake)
 gh workflow run firmware.yml --ref <branch>       # build and publish a branch by hand, on GitHub
 ```
 

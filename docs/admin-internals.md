@@ -36,6 +36,8 @@ Both cores are C++, native or as WebAssembly.
   cmake --build build-admin-wasm -j3
   ```
 
+  `-DADMIN_FLASHER=<address>` gives the page a link to the flasher in its bar (`data-flasher` on the page, which `offline/static.cmake` sets and `web/app.js` reads). `scripts/firmware.py site` builds it so, with `../`, and publishes `static/` at `https://tet.vzorek.com/admin/`, beside the flasher ([the site](flasher.md#the-site)).
+
 - **Android** (`android/`): an app that runs the service on the phone. The root is at the phone's USB; with **Full root** the app runs the root itself, and the board at its USB is the root's radio. [How to build it](../admin/android/README.md).
 - **A board** (`esp/`): the service on an ESP32-S3 with an SD card and its own Wi-Fi. [How to build it](../admin/esp/README.md).
 

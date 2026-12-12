@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Builds the firmware of every device in devices/ and publishes it with the flasher's page (docs/flasher.md).
+"""Builds the firmware of every device in devices/ and publishes it with the flasher's page and the admin page (docs/flasher.md).
 
     scripts/firmware.py build STAGE [--bench] [--dirty]     builds every firmware into STAGE: its parts, photos, entries.json
     scripts/firmware.py site SITE STAGE...                  adds the builds in STAGE to the site in SITE: the flasher's page,
-                                                            firmware/index.json, firmware/files/; drops old builds
+                                                            the admin page at admin/, firmware/index.json, firmware/files/;
+                                                            drops old builds
     scripts/firmware.py publish [STAGE]                     builds (unless STAGE is given), adds it to the `firmware` branch
                                                             of origin, and pushes that branch: GitHub Pages serves it
 
 A firmware is a folder of devices/ with CMakeLists.txt and main/; its device.json names it (devices/README.md). build needs
-ESP-IDF's environment; site and publish need npm and cmake. Builds are for games, at full radio power, as a plain idf.py build is;
+ESP-IDF's environment; site and publish need npm, cmake and Emscripten (emcmake). Builds are for games, at full radio power, as a plain idf.py build is;
 --bench builds with the bench's low power (-DTET_BENCH=ON), which site and publish refuse unless --bench is given to them too.
 """
 import argparse
@@ -261,17 +262,19 @@ def site(options):
         if f'files/{path.name}' not in used:
             path.unlink()
 
-    # The page anew: nothing of an earlier one stays.
+    # The pages anew, both built before anything is replaced: nothing of earlier ones stays.
+    flasher, admin = page(options.builds.resolve()), admin_page(options.builds.resolve(), options.j)
     for path in out.iterdir():
         if path.name != 'firmware':
             shutil.rmtree(path) if path.is_dir() else path.unlink()
-    page(out, options.builds.resolve())
+    shutil.copytree(flasher, out, dirs_exist_ok=True)
+    shutil.copytree(admin, out / 'admin')
     (out / '.nojekyll').write_text('')
     print(f'{len(index["builds"])} firmwares in {index_path}')
 
 
-def page(out, builds):
-    """The flasher's page, kept offline by its service worker, which knows only the page's own files."""
+def page(builds):
+    """The flasher's page, in a folder of builds: kept offline by its service worker, which knows only the page's own files."""
     here, modules, folder = repo / 'flasher', builds / 'npm', builds / 'page'
     modules.mkdir(parents=True, exist_ok=True)
     for name in ('package.json', 'package-lock.json'):
@@ -289,7 +292,18 @@ def page(out, builds):
     for size in (192, 512):
         shutil.copy(repo / f'admin/offline/icon-{size}.png', folder)
     run('cmake', f'-DOUT={folder}', '-DNAME=tet-flasher', '-P', repo / 'admin/offline/keep.cmake')
-    shutil.copytree(folder, out, dirs_exist_ok=True)
+    return folder
+
+
+def admin_page(builds, jobs):
+    """The admin page that needs no service (docs/admin-internals.md), built as WebAssembly into a folder of builds, for admin/
+    beside the flasher: its link to the flasher leads to ../, and its service worker, in admin/, keeps admin/ only."""
+    if not shutil.which('emcmake'):
+        raise Refused('emcmake is not on PATH: the admin page is built with Emscripten; activate the emsdk')
+    folder = builds / 'admin-wasm'
+    run('emcmake', 'cmake', '-S', repo / 'admin', '-B', folder, '-DADMIN_FLASHER=../')
+    run('cmake', '--build', folder, '-j', jobs)
+    return folder / 'static'
 
 
 # Publishing.
@@ -316,7 +330,7 @@ def publish(options):
                 archive = subprocess.run(['git', '-C', repo, 'archive', 'refs/firmware-publish/old'], check=True, capture_output=True).stdout
                 run('tar', '-x', '-C', out, input=archive)
             site(argparse.Namespace(site=out, stages=[stage], keep=options.keep, main=options.main, branches=branches,
-                                    bench=False, builds=options.builds))
+                                    bench=False, builds=options.builds, j=options.j))
 
             # A tree of the folder, by an index of its own: the checkout is not touched.
             work = dict(os.environ, GIT_INDEX_FILE=str(pathlib.Path(scratch) / 'index'), GIT_DIR=git('rev-parse', '--absolute-git-dir'),

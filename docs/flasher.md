@@ -1,7 +1,23 @@
 # Flasher
 
 A web page that puts Tet's firmware on a device over USB, in Chrome, Edge or a recent Firefox. It is served by GitHub Pages
-together with the firmware: a version tag (`v*`) builds the firmware of every device type and adds it there as a release.
+together with the firmware and the [admin page](admin.md): a version tag (`v*`) builds the firmware of every device type and adds it
+there as a release.
+
+## The site
+
+`https://tet.vzorek.com/` has:
+
+- `/`: the flasher;
+- `/admin/`: the [admin page](admin.md) that needs no service, with a board at the browser's USB as the root
+  ([how it works](admin-internals.md#the-hosts));
+- `/firmware/`: `index.json` and the firmware's files.
+
+Each page links to the other from its bar: the flasher by the eye (**Admin page**), the admin page by the chip (**Flasher**). The
+flasher asks first when leaving loses its list of devices done or its console, and offers no link while it writes; the admin page
+asks first while a root is connected, as leaving lets go of it. Each page has its own service worker, beside it, which keeps that
+page's files only (`keep.cmake`): the flasher's in `/`, under the name `tet-flasher`, the admin page's in `/admin/`, under
+`tet-admin`. A browser keeps them apart by scope, the nearer one serving `/admin/`.
 
 ## Using it
 
@@ -36,15 +52,20 @@ prefix>`, `lang=en|cs`, `speed=921600|460800|115200`, `erase=1`, `log`.
   `flash_files`, and the photos, under their hashes into `STAGE/files/`, and one entry for each device into
   `STAGE/entries.json`. A new device folder needs no change to the script.
 - **`site SITE STAGE…`** adds the entries to `SITE/firmware/index.json`, copies their files into `SITE/firmware/files/`, drops old
-  builds and the files that only they used, and puts the flasher's page at `SITE/`.
+  builds and the files that only they used, and puts the flasher's page at `SITE/` and the admin page at `SITE/admin/`. Both are
+  built anew each time, before anything of the old ones is removed, so a page that does not build leaves the site's pages as they
+  were. The flasher's page needs npm (esptool-js); the admin page is the WebAssembly build of `admin/` with Emscripten (`emcmake`),
+  configured with `-DADMIN_FLASHER=../`, which gives it its link to the flasher (`admin_page`); without `emcmake` on `PATH`,
+  `site` refuses.
 - **`publish [STAGE]`** builds unless given a stage, takes the `firmware` branch of `origin`, runs `site` on it, and pushes it back
   as a single commit without parents. It pushes with `--force-with-lease`; if another publish came in between, it starts again
   from the new tip, up to five times.
 
 The Action has three jobs: `build` in the `espressif/idf:v6.1` container, on a push to any branch but `firmware` that changes
-what firmware is made of (`devices/`, `include/`, `bricks.commit`, the flasher's page, `scripts/firmware.py`, the workflow), on
-every `v*` tag and on `workflow_dispatch`; `publish`, only for a tag or `workflow_dispatch`, which runs `publish stage` with
-the build's artifact; `deploy`, which deploys the tip of the
+what firmware or the pages are made of (`devices/`, `include/`, `bricks.commit`, the flasher's page, the admin page's `admin/web/`,
+`admin/offline/`, `admin/src/`, `admin/include/` and `admin/CMakeLists.txt`, `scripts/firmware.py`, the workflow), on every `v*`
+tag and on `workflow_dispatch`; `publish`, only for a tag or `workflow_dispatch`, which installs Emscripten (`setup-emsdk`, a
+pinned version, cached) and runs `publish stage` with the build's artifact; `deploy`, which deploys the tip of the
 `firmware` branch to GitHub Pages. `workflow_dispatch` with `deploy_only` runs `deploy` alone. Builds of one branch cancel the older ones still running, except on `main`, whose every commit
 is kept. Deploys are in one concurrency group: a waiting deploy is replaced by a newer one, which deploys a tip that has
 everything. The build caches ccache and the component manager's downloads, keyed by `bricks.commit` and the locks.
@@ -109,7 +130,7 @@ A change to this shape changes `schema`; the page refuses an index of another sc
 
 ## Where it is published, and why
 
-GitHub Pages, at `https://tet.vzorek.com/`: the page at the root, the firmware under `firmware/`. Pages serves every file
+GitHub Pages, at `https://tet.vzorek.com/`: the page at the root, the admin page under `admin/`, the firmware under `firmware/`. Pages serves every file
 with `Access-Control-Allow-Origin: *`, so a flasher served elsewhere (Studio's host, a local server) can read the index and the
 parts too. GitHub Release assets were turned down: their downloads redirect from `github.com` to
 `release-assets.githubusercontent.com`, and neither answer has `Access-Control-Allow-Origin`, so a browser refuses them. The
@@ -124,8 +145,9 @@ Pages is set up once in the repository's settings: Pages, Source: GitHub Actions
 gh workflow run firmware.yml --ref <branch>
 ```
 
-runs the same Action on GitHub for that branch. To build on this computer instead, from a clean checkout with ESP-IDF's
-environment, npm and cmake:
+runs the same Action on GitHub for that branch: it builds, publishes and deploys, so that both pages and the firmware are on
+`https://tet.vzorek.com/` once it is done. To build on this computer instead, from a clean checkout with ESP-IDF's environment, npm,
+cmake and an activated emsdk:
 
 ```sh
 scripts/firmware.py publish && gh workflow run firmware.yml -f deploy_only=true
@@ -140,5 +162,5 @@ scripts/firmware.py build ~/.cache/tet-firmware/stage
 scripts/firmware.py site ~/.cache/tet-firmware/out ~/.cache/tet-firmware/stage
 ```
 
-and serve `out` with any server that sends `Access-Control-Allow-Origin: *` for the firmware; the
+and serve `out` (the admin page at `out/admin/`) with any server that sends `Access-Control-Allow-Origin: *` for the firmware; the
 [flasher's README](../flasher/README.md) has the commands and tests.

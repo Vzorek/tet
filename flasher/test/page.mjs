@@ -1,5 +1,5 @@
 // The flasher's page in Chromium, with a fake of esptool-js and of a device: what is written, erased and asked, and what is said of each
-// trouble; how it reads index.json and what it refuses.
+// trouble; how it reads index.json and what it refuses; the admin page beside it, and the links between them.
 //   node flasher/test/page.mjs <site made by scripts/firmware.py> [screenshots]
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -94,6 +94,25 @@ try {
     assert.deepEqual((await beside.locator('#devices .device').evaluateAll(all => all.map(d => d.dataset.device))).sort(), kinds);
     await beside.close();
   }
+  // The admin page is beside it, at admin/, kept by a service worker of its own that knows only its files; each links to the other.
+  {
+    const list = async name => [...(await readFile(`${folder}/${name}`, 'utf8')).matchAll(/^  '([^']+)': '/gm)].map(m => m[1]);
+    const flasherFiles = await list('sw.js'), adminFiles = await list('admin/sw.js');
+    for (const name of ['index.html', 'app.js', 'core.js', 'core.wasm', 'root.js', 'root.wasm', 'usb.js', 'manifest.webmanifest']) assert.ok(adminFiles.includes(name), name);
+    assert.ok(!flasherFiles.some(name => name.startsWith('admin/')), flasherFiles.join());
+    assert.match(await readFile(folder + '/admin/index.html', 'utf8'), /<html lang="en" data-offline data-flasher="\.\.\/">/);
+    const there = await context.newPage();
+    there.on('pageerror', e => errors.push(e.message));
+    await there.goto(`${server.url}?lang=en`); await there.locator('body[data-ready]').waitFor();
+    assert.equal(await there.locator('#admin').getAttribute('aria-label'), texts.en.toAdmin);
+    await there.locator('#admin').click(); // Nothing to lose: not asked.
+    await there.waitForURL(server.url + 'admin/'); await there.locator('body[data-ready]').waitFor();
+    assert.equal(await there.locator('#flasher').getAttribute('href'), '../');
+    assert.equal(await there.locator('#flasher svg').count(), 1);
+    await there.locator('#flasher').click(); // No root: not asked.
+    await there.waitForURL(server.url); await there.locator('body[data-ready]').waitFor();
+    await there.close();
+  }
   await pick(page, 'semaphore');
   assert.equal(await page.locator('[data-device="semaphore"]').getAttribute('aria-checked'), 'true');
   assert.equal(await page.locator('#chip').innerText(), 'ESP32-C3');
@@ -115,6 +134,11 @@ try {
   await page.evaluate(() => unplug()); await says(page, 'idle');
   assert.deepEqual(await flash(page, c3(), 'done'), normal);
   assert.equal(await page.locator('#count').innerText(), '2');
+  // Leaving for the admin page loses the list of devices done: asked first.
+  await page.locator('#admin').click(); await look(page, 'ask'); await says(page, 'askAdmin');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'yes');
+  await page.locator('#no').click(); await look(page, 'done');
+  assert.equal(new URL(page.url()).pathname, '/flasher/');
   // A new one, without any table, is erased without asking, as nothing that it holds can be found.
   assert.deepEqual(await flash(page, c3({ table: null }), 'done'), ['erase', ...normal]);
 
@@ -238,6 +262,14 @@ try {
   page = await open('lang=en', offline);
   await page.locator('#kept[title="Works offline"]').waitFor();
   await page.locator('body[data-kept]').waitFor();
+  // The admin page's service worker, at admin/, keeps the admin page; the flasher's stays the flasher's.
+  {
+    const admin = await offline.newPage(); admin.on('pageerror', e => errors.push(e.message));
+    await admin.goto(server.url + 'admin/'); await admin.locator('body[data-ready]').waitFor();
+    await admin.evaluate(() => navigator.serviceWorker.ready);
+    assert.deepEqual((await admin.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).map(r => r.scope))).sort(), [server.url, server.url + 'admin/']);
+    await admin.close();
+  }
   await shot(page, 'desktop');
   await offline.setOffline(true); await page.reload(); await page.locator('body[data-ready]').waitFor();
   await page.locator('#go:not([disabled])').waitFor();
@@ -245,5 +277,5 @@ try {
   const part = newest.semaphore.parts[2];
   assert.equal(await page.evaluate(async url => (await (await caches.open('tet-flasher-firmware')).match(url)).arrayBuffer().then(b => b.byteLength), new URL(part.path, server.index).href), part.size);
   assert.deepEqual(errors, []);
-  console.log('Flasher page: the index, device types, builds, keeping, erasing, asking, refusing (chip, damage), troubles, the console, presets and no network passed');
+  console.log('Flasher page: the index, device types, builds, keeping, erasing, asking, refusing (chip, damage), troubles, the console, presets, no network and the admin page beside it passed');
 } finally { await browser.close(); server.close(); }

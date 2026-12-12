@@ -1,5 +1,5 @@
 # Makes the folder that any web host can serve, under any path: the page, with its root at the browser's USB, kept for use offline.
-# cmake -DSOURCE=admin -DBUILD=<a Wasm build> -P static.cmake
+# cmake -DSOURCE=admin -DBUILD=<a Wasm build> [-DFLASHER=<the flasher's address, relative to the page>] -P static.cmake
 set(out ${BUILD}/static)
 file(REMOVE_RECURSE ${out})
 file(GLOB page ${SOURCE}/web/* ${SOURCE}/offline/*.png)
@@ -14,7 +14,12 @@ foreach(part "<html lang=\"en\">" "${head}")
         message(FATAL_ERROR "The page no longer has ${part}")
     endif()
 endforeach()
-string(REPLACE "<html lang=\"en\">" "<html lang=\"en\" data-offline>" html "${html}")
+set(marks "data-offline")
+if(FLASHER)
+    # The page's bar links to it (app.js).
+    string(APPEND marks " data-flasher=\"${FLASHER}\"")
+endif()
+string(REPLACE "<html lang=\"en\">" "<html lang=\"en\" ${marks}>" html "${html}")
 string(REPLACE "${head}" "${head}<link rel=\"manifest\" href=\"./manifest.webmanifest\"><link rel=\"icon\" href=\"./icon-192.png\">" html "${html}")
 file(WRITE ${out}/index.html "${html}")
 

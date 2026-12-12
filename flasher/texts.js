@@ -3,6 +3,7 @@ export const texts = {
   en: {
     title: 'Tet · Firmware', heading: 'Firmware for devices', otherCode: 'CZ', inOther: 'Česky', themeAuto: 'Colours as the device has them', themeLight: 'Light', themeDark: 'Dark',
     worksOffline: 'Works offline', notOffline: 'Does not work offline yet', cancel: 'Cancel',
+    toAdmin: 'Admin page: run a game', askAdmin: ['Open the admin page?', 'The list of devices done here and the log are gone.'], yesAdmin: 'Open the admin page',
     first: 'Install on a device', next: 'Install on the next device', again: 'Try again',
     idle: ['Plug in a device', 'Connect it by USB and press the button. The browser then asks which one it is.'],
     choosing: ['Choose the device', 'Pick it in the browser’s list. If it is not there, try another cable (some only charge) or another USB port.'],
@@ -28,6 +29,7 @@ export const texts = {
   cs: {
     title: 'Tet · Firmware', heading: 'Firmware do zařízení', otherCode: 'EN', inOther: 'English', themeAuto: 'Barvy podle zařízení', themeLight: 'Světlé', themeDark: 'Tmavé',
     worksOffline: 'Funguje i bez internetu', notOffline: 'Bez internetu zatím nefunguje', cancel: 'Zrušit',
+    toAdmin: 'Organizátor: řízení hry', askAdmin: ['Otevřít organizátora?', 'Seznam hotových zařízení a záznam zmizí.'], yesAdmin: 'Otevřít organizátora',
     first: 'Nahrát do zařízení', next: 'Nahrát do dalšího', again: 'Zkusit znovu',
     idle: ['Připojte zařízení', 'Zapojte ho přes USB a stiskněte tlačítko. Prohlížeč se pak zeptá, které to je.'],
     choosing: ['Vyberte zařízení', 'Najděte ho v nabídce prohlížeče. Když tam není, zkuste jiný kabel (některé jen nabíjejí) nebo jiný port USB.'],

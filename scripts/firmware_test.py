@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Tests of firmware.py without ESP-IDF: which folders are firmware, what device.json must hold, photos, and index.json's pruning."""
+"""Tests of firmware.py without ESP-IDF: which folders are firmware, what device.json must hold, photos, index.json's pruning,
+and what the site holds: the flasher's page, the admin page at admin/, the firmware."""
+import argparse
 import copy
+import json
 import pathlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import firmware  # noqa: E402
@@ -122,6 +126,62 @@ class Index(unittest.TestCase):
             change(bad)
             with self.assertRaises(firmware.Refused):
                 firmware.check_index(bad)
+
+
+class Site(unittest.TestCase):
+    """site with stand-ins for the pages, which need npm and Emscripten: page/admin_page are checked by flasher/test/page.mjs."""
+    def setUp(self):
+        self.scratch = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.scratch.name)
+        self.stage = self.root / 'stage'
+        (self.stage / 'files').mkdir(parents=True)
+        (self.stage / 'files/a.bin').write_bytes(b'abcd')
+        (self.stage / 'entries.json').write_text(json.dumps([entry('a', 'main', 'e' * 40, '2026-12-02T00:00:00Z')]))
+        self.out = self.root / 'site'
+
+    def tearDown(self):
+        self.scratch.cleanup()
+
+    def folder(self, name, files):
+        folder = self.root / 'builds' / name
+        folder.mkdir(parents=True, exist_ok=True)
+        for file, text in files.items():
+            (folder / file).write_text(text)
+        return folder
+
+    def site(self, admin=None):
+        flasher = self.folder('page', {'index.html': 'flasher', 'sw.js': "'index.html'"})
+        admin = admin or (lambda builds, jobs: self.folder('admin-wasm/static', {'index.html': 'admin', 'core.wasm': '', 'sw.js': "'index.html'"}))
+        with mock.patch.object(firmware, 'page', lambda builds: flasher), mock.patch.object(firmware, 'admin_page', admin):
+            firmware.site(argparse.Namespace(site=self.out, stages=[self.stage], keep=20, main='main', branches=None, bench=False,
+                                             builds=self.root / 'builds', j='2'))
+
+    def test_the_site_has_the_flasher_the_admin_page_and_the_firmware(self):
+        self.site()
+        self.assertEqual((self.out / 'index.html').read_text(), 'flasher')
+        self.assertEqual((self.out / 'admin/index.html').read_text(), 'admin')
+        self.assertTrue((self.out / 'admin/core.wasm').is_file() and (self.out / 'admin/sw.js').is_file())
+        self.assertEqual([b['device'] for b in json.loads((self.out / 'firmware/index.json').read_text())['builds']], ['a'])
+        self.assertTrue((self.out / 'firmware/files/a.bin').is_file() and (self.out / '.nojekyll').is_file())
+
+    def test_nothing_of_an_earlier_admin_page_stays(self):
+        self.site()
+        (self.out / 'admin/old.js').write_text('')
+        self.site()
+        self.assertFalse((self.out / 'admin/old.js').exists())
+
+    def test_a_page_that_does_not_build_leaves_the_pages_as_they_were(self):
+        self.site()
+        def broken(builds, jobs):
+            raise firmware.Refused('emcmake is not on PATH')
+        with self.assertRaisesRegex(firmware.Refused, 'emcmake'):
+            self.site(broken)
+        self.assertEqual((self.out / 'admin/index.html').read_text(), 'admin')
+
+    def test_without_emscripten_the_admin_page_is_refused(self):
+        with mock.patch.object(firmware.shutil, 'which', lambda name: None):
+            with self.assertRaisesRegex(firmware.Refused, 'emcmake is not on PATH'):
+                firmware.admin_page(self.root, '2')
 
 
 if __name__ == '__main__':

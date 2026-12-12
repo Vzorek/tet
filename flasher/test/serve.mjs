@@ -1,15 +1,15 @@
-// Serves a site that firmware.py made: the page at /flasher/, under the headers of Studio's host, with its firmware/ beside it as on
+// Serves a site that firmware.py made: the page at /flasher/, the admin page at /flasher/admin/, under the headers of Studio's host, with its firmware/ beside it as on
 // Pages; and the same firmware/ apart, at another origin and with CORS, as GitHub Pages serves it to a page elsewhere.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.webmanifest': 'application/manifest+json' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.webmanifest': 'application/manifest+json', '.wasm': 'application/wasm' };
 function server(folder, prefix, head, port = 0) {
   const it = createServer(async (request, reply) => {
     const path = normalize(new URL(request.url, 'http://x').pathname);
     if (prefix && path === '/') { reply.writeHead(200, { ...head, 'Content-Type': 'text/html' }).end('Studio'); return; }
     try {
-      const file = path.slice(prefix.length + 1) || 'index.html', data = await readFile(join(folder, file));
+      const file = path.slice(prefix.length + 1).replace(/(^|\/)$/, '$1index.html'), data = await readFile(join(folder, file));
       reply.writeHead(200, { ...head, 'Content-Type': types[extname(file)] ?? 'application/octet-stream' }).end(data);
     } catch { reply.writeHead(404, head).end(); }
   });

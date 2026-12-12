@@ -6,7 +6,7 @@ const $ = id => document.getElementById(id), { serial } = navigator, preset = ne
 const svg = path => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
 const icons = {
   plug: svg('M9 3v5M15 3v5M6 8h12v3a6 6 0 01-12 0zM12 17v4'), tick: svg('M5 13l4 4L19 7'), alert: svg('M12 4l9 16H3zM12 10v4M12 17v.1'), write: svg('M12 4v12M7 11l5 5 5-5M4 20h16'),
-  play: svg('M7 4l13 8-13 8z'), stop: svg('M6 6h12v12H6z'), restart: svg('M4 12a8 8 0 108-8H6M10 8L6 4l4-4'), copy: svg('M9 9h11v11H9zM15 9V4H4v11h5'), bin: svg('M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13'), send: svg('M4 12h15M13 6l6 6-6 6'),
+  admin: svg('M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 100 6 3 3 0 000-6'), play: svg('M7 4l13 8-13 8z'), stop: svg('M6 6h12v12H6z'), restart: svg('M4 12a8 8 0 108-8H6M10 8L6 4l4-4'), copy: svg('M9 9h11v11H9zM15 9V4H4v11h5'), bin: svg('M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13'), send: svg('M4 12h15M13 6l6 6-6 6'),
   kept: svg('M7 19h10a4 4 0 000-8 6 6 0 00-11.500-1A4.500 4.500 0 007 19zM9 14l2 2 4-4'), notKept: svg('M7 19h10a4 4 0 000-8 6 6 0 00-11.500-1A4.500 4.500 0 007 19zM4 4l16 16'),
   sun: svg('M12 8a4 4 0 100 8 4 4 0 000-8M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6L19 19M5 19l1.4-1.4M17.6 6.4L19 5'), moon: svg('M20 14A8 8 0 1110 4a7 7 0 0010 10z'), half: svg('M12 3a9 9 0 100 18 9 9 0 000-18M12 3v18M12 7h7M12 11h9M12 15h8'),
 };
@@ -59,6 +59,7 @@ function show(name, values = {}, look = '') {
   const writes = name === 'writing';
   $('bar').hidden = !writes; $('bar').firstChild.style.width = (values.percent ?? 0) + '%'; $('bar').setAttribute('aria-valuenow', values.percent ?? 0);
   $('asking').hidden = look !== 'ask';
+  $('admin').hidden = busy;
   $('go').hidden = busy || look === 'ask'; $('go').textContent = t(button); $('go').disabled = !versions.length || !!lack;
   for (const id of ['version', 'wipe', 'speed']) $(id).disabled = busy || look === 'ask';
   for (const item of $('devices').children) item.disabled = busy || look === 'ask';
@@ -67,9 +68,10 @@ function show(name, values = {}, look = '') {
 }
 function ask(question, yes, values) {
   const before = shown;
-  $('yes').textContent = t(yes); $('yes').dataset.t = yes; $('yes').className = yes === 'yesAgain' ? '' : 'danger';
+  const harmless = ['yesAgain', 'yesAdmin'].includes(yes);
+  $('yes').textContent = t(yes); $('yes').dataset.t = yes; $('yes').className = harmless ? '' : 'danger';
   show(question, values, 'ask');
-  $(yes === 'yesAgain' ? 'yes' : 'no').focus();
+  $(harmless ? 'yes' : 'no').focus();
   return new Promise(resolve => { answer = resolve; }).then(is => { answer = null; show(...before); return is; });
 }
 $('yes').onclick = () => answer?.(true);
@@ -141,6 +143,14 @@ $('language').onclick = () => { language = language === 'en' ? 'cs' : 'en'; stor
 $('theme').onclick = () => { const all = Object.keys(themes); stored.set('bricks-theme', all[(all.indexOf(stored.get('bricks-theme') ?? '') + 1) % all.length]); translate(); };
 dark.onchange = translate;
 $('kept').onclick = () => log(t($('kept').dataset.title));
+// The admin page, beside it on the site (docs/flasher.md): asked first where leaving loses the list of devices done or the console; not while it writes.
+$('admin').onclick = async event => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+  event.preventDefault();
+  if (busy || shown[2] === 'ask') return;
+  if ((seen.size || listening) && !await ask('askAdmin', 'yesAdmin')) return;
+  location.href = $('admin').href;
+};
 
 // The log.
 function log(text, part = false) {

@@ -13,6 +13,17 @@ const keeping = new Map();
 let state = { revision: 0, setups: [], sessions: [] }, store, busy = false, dirty = false;
 const setupForm = $('setup-form');
 const kept = { get: key => { try { return localStorage.getItem(key); } catch { return null; } }, set: (key, value) => { try { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key); } catch { /* not kept */ } } };
+/// On a site with the flasher, where it is (docs/flasher.md): the bar links to it, and asks first while a root is connected, which leaving lets go of.
+const flasher = document.documentElement.dataset.flasher;
+if (flasher) {
+  $('language').insertAdjacentHTML('beforebegin', '<a id="flasher" class="icon" data-icon="flasher" data-title="toFlasher"></a>');
+  $('flasher').href = flasher;
+  $('flasher').onclick = async event => {
+    if (!observedRoot || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    if (await ask($('flasher'), t('flasherQ'), t('openFlasher'), t('flasherLoses'))) location.href = $('flasher').href;
+  };
+}
 
 for (const item of document.querySelectorAll('[data-icon]')) {
   item.insertAdjacentHTML('afterbegin', icons[item.dataset.icon]);
