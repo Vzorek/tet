@@ -83,6 +83,47 @@ Tests of the device's own state count as the device saw them, as in the default 
 
 Everything else is as in the default mode: values of the game, transactions, invariants, counts of devices, pauses and the admin page. A device away from the root plays on and keeps its records in its journal, as any device does.
 
+## On a computer
+
+The full root also runs on a computer, with a board at its USB as its radio: the admin service on a laptop (`--full-root`,
+[admin page, inside](admin-internals.md#the-hosts)), or the Android app. The computer runs the same root as an `s3-root` (`ComputerRoot` in
+`computer/computer_root.hpp`, a `Node` built for the computer), and the board, a `semaphore`, a Logic board or a `robodeck` in *bridge
+mode* (`bridge 1`), runs no game: it keeps its mesh and carries the root's messages over its serial console
+(`include/bricks/tet/radio/bridge.hpp`, `devices/common/bridge_mode.hpp`). To devices on the air nothing differs: the root
+has the board's MAC, and its messages are sent and heard by the board's radio.
+
+- **The mesh stays on the board.** The board passes on others' messages as any device does, and hands the computer each
+  message its mesh delivers, with its sender, signal strength and the rest of what the mesh says of it. The computer sends
+  each message of the root with its kind, TTL and priority, and the board puts it in its mesh as its own. The lines are in
+  [the console](console.md#the-bridge).
+- **Clocks.** The root's clock, and so the game's, is the computer's. The board's clock times only its mesh; it says it in
+  every answer to the heartbeat.
+- **Flow.** The board holds up to 8 of the root's messages until its mesh takes them, the most urgent first. The root
+  sends only while the board has room, as it says in each answer, and only while the radio is there: so a message waits in
+  the root, as it waits for a busy mesh on a board.
+- **Identity.** The root takes the MAC and device type of the first board that is its radio, and keeps them in the
+  file `root`. It refuses any other board later: devices know their root by its MAC. A board that answers the bridge's
+  heartbeat as an ordinary device is asked its `status`, for its MAC, and the root's `status` says `root=0` with it: the
+  admin page asks, as for a board root, whether to make it the root. Agreed (`root 1 now`), the board is told `bridge 1`,
+  which restarts it as a bridge. The organizer decides; the root never takes a board by itself.
+- **Storage.** The root's journal and library are files in the workspace, in `full-root/`: `journal` (32 MB) and
+  `library-a`, `library-b` (1 MB each), kept as Chronicler keeps partitions, every write written through and flushed each
+  pass (`FilePartition`, with the partition API of `computer/flash/`). Its hard errors go to `failures`. A restarted service
+  replays the journal, as a board does at boot.
+- **Unplugged.** Without an answer from the board for 2 s, the radio is lost. The root goes on, as a root out of everyone's
+  reach: it says nothing and hears nothing, devices keep their records and pass them on when they hear it again, and the
+  admin page still shows what it has. `status` says `link=down`, and the warning says that the radio is unplugged. The
+  service opens the port again each second; once the board answers, the root goes on through it. The board, without a line
+  from the computer for 2 s, stops sending what it hears.
+
+The serial line limits what the root hears and says: an `s3-root` takes every frame from its own radio, the computer only
+what the line carries. The `semaphore`'s USB carries far more than the air; the USB-UART bridge of a Logic board or a `robodeck` runs at 115200
+baud, about 8 KB of messages a second each way after base64, which a crowd of devices near the root fills.
+
+The Android app runs the same root with **Full root** in place of **USB root** (`ComputerRootConsole::transfer`), its files
+in the app's workspace. The app opens only Espressif's own USB, so its radio is a `semaphore`. The page without a service
+drives a board's root only.
+
 ## See
 
 - [State](state.md): groups, conditions and merges in a game.

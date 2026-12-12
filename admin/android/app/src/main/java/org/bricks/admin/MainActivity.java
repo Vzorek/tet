@@ -24,8 +24,10 @@ public final class MainActivity extends Activity {
   LinearLayout actions = new LinearLayout(this);
   Button start = new Button(this); start.setText("Start server"); start.setOnClickListener(v -> startForegroundService(new Intent(this, OrganizerService.class)));
   Button stop = new Button(this); stop.setText("Stop"); stop.setOnClickListener(v -> stopService(new Intent(this, OrganizerService.class)));
-  Button connect = new Button(this); connect.setText("USB root"); connect.setOnClickListener(v -> chooseRoot());
-  actions.addView(start); actions.addView(stop); actions.addView(connect); layout.addView(actions);
+  Button connect = new Button(this); connect.setText("USB root"); connect.setOnClickListener(v -> chooseRoot(false));
+  // The phone runs the full root itself, the board its radio (docs/full-root.md#on-a-computer).
+  Button full = new Button(this); full.setText("Full root"); full.setOnClickListener(v -> chooseRoot(true));
+  actions.addView(start); actions.addView(stop); actions.addView(connect); actions.addView(full); layout.addView(actions);
   status = new TextView(this); layout.addView(status);
   if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) WebView.setWebContentsDebuggingEnabled(true);
   web = new WebView(this); web.getSettings().setJavaScriptEnabled(true); web.getSettings().setDomStorageEnabled(true);
@@ -48,13 +50,16 @@ public final class MainActivity extends Activity {
   if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
   if (OrganizerService.status.equals("Stopped")) startForegroundService(new Intent(this, OrganizerService.class));
  }
- private void chooseRoot() {
+ /// Whether the root chosen last runs on the phone, until its USB permission comes.
+ static volatile boolean fullRoot;
+ private void chooseRoot(boolean full) {
+  fullRoot = full;
   UsbManager manager = getSystemService(UsbManager.class);
   java.util.ArrayList<UsbDevice> devices = new java.util.ArrayList<>();
   for (UsbDevice device : manager.getDeviceList().values()) if (device.getVendorId() == 0x303a && device.getProductId() == 0x1001) devices.add(device);
   if (devices.isEmpty()) { new AlertDialog.Builder(this).setMessage("Connect an Espressif USB Serial/JTAG root over USB OTG.").setPositiveButton("OK", null).show(); return; }
   String[] names = devices.stream().map(UsbDevice::getDeviceName).toArray(String[]::new);
-  new AlertDialog.Builder(this).setTitle("Choose root console").setItems(names, (dialog, index) -> {
+  new AlertDialog.Builder(this).setTitle(full ? "Choose the root's radio" : "Choose root console").setItems(names, (dialog, index) -> {
    UsbDevice device = devices.get(index);
    if (manager.hasPermission(device)) connect(device);
    else {
@@ -63,11 +68,11 @@ public final class MainActivity extends Activity {
    }
   }).show();
  }
- private void connect(UsbDevice device) { startForegroundService(new Intent(this, OrganizerService.class).putExtra("usbName", device.getDeviceName())); }
+ private void connect(UsbDevice device) { startForegroundService(new Intent(this, OrganizerService.class).putExtra("usbName", device.getDeviceName()).putExtra("fullRoot", fullRoot)); }
  public static final class UsbPermissionReceiver extends BroadcastReceiver {
   public void onReceive(Context context, Intent intent) {
    UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
-   if (device != null && intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) context.startForegroundService(new Intent(context, OrganizerService.class).putExtra("usbName", device.getDeviceName()));
+   if (device != null && intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) context.startForegroundService(new Intent(context, OrganizerService.class).putExtra("usbName", device.getDeviceName()).putExtra("fullRoot", fullRoot));
   }
  }
  public final class Downloads {

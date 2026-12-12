@@ -10,7 +10,7 @@ Each type has a folder of its name in `devices/`.
 
 An ESP32-C3 board with lamps, which flash when the organizer looks for it, and two buttons: SW1 at GPIO 1 and SW2 at GPIO 0, to ground when pressed (the pins of the board's own firmware, SemiSemafor). Both held as it starts make it the [root](#one-of-them-is-the-root).
 
-- **Root**: partial.
+- **Root**: partial; full as the radio of a root on a computer ([bridge mode](#bridge-mode)).
 - **Events**: for each button, by `sw1_` or `sw2_` and its gesture: `pressed`, `released`, `clicked`, `double_clicked`, `hold_started` and `hold_ended`; `both_clicked`, a click of both at once; `tap` and `light`, which come from the [console](console.md).
 - **Readings**: `sw1` and `sw2`, 0 released, 1 pressed, 2 held past half a second; `battery`, set from the console.
 - **Screen**: prints what it would show.
@@ -38,7 +38,8 @@ The box of the routing game: ESP32, a 320×240 touch screen, a card reader, a sp
 
 RoboticsBrno's Logic, versions 2.0 and 2.1: an ESP32-S3, ten buttons in two crosses, two strips of LEDs, and a buzzer. Tet uses the buttons, the strips and the buzzer. The two versions are two device types, each with its firmware folder, `devices/logic-v2.0` and `devices/logic-v2.1`, because their buttons are on other pins. The firmware is one: `devices/logic/firmware`, built with the folder's `main/pins.hpp`, the only file that differs. A game names both at once as the family `logic` ([screens](screens.md#the-logic-boards)).
 
-- **Root**: partial.
+- **Root**: partial; full as the radio of a root on a computer ([bridge mode](#bridge-mode)), at the 115200 baud of its
+  USB-UART bridge.
 - **Events**: `left_up`, `left_down`, `left_left`, `left_right`, `left_enter`, and the same with `right_`: a press of the button.
 - **Readings**: each button by its name, 1 while it is held.
 - **Screen**: [a colour for each LED](screens.md#the-logic-boards), or for a whole strip: the 5 LEDs on top, and the 10×10. LEDs are dimmed to an eighth. A hard error turns the top strip red and sounds one long low tone. When the organizer looks for it, both flash white and it chirps three times.
@@ -119,7 +120,7 @@ Every device recovers the same way (`devices/common/recovery.hpp`):
 
 ## One of them is the root
 
-A game needs a *root*: the device at the organizer's computer. Any device can be one, but only an `s3-root` can run a game with a [full root](state.md#settings). There are three ways to make one:
+A game needs a *root*: the device at the organizer's computer. Any device can be a partial root. A game with a [full root](state.md#settings) needs an `s3-root`, or a computer that runs the root itself with a `semaphore`, a Logic board or a `robodeck` as its radio ([on a computer](full-root.md#on-a-computer)). There are three ways to make one:
 
 - **Connect it to the [admin page](admin.md).** The page asks, and makes it the root at once, without a restart.
 - **Hold its buttons** for 3 seconds, beginning within 10 seconds of switching it on. Later presses are the game's only.
@@ -135,7 +136,7 @@ A game needs a *root*: the device at the organizer's computer. Any device can be
 
 The indication stays as long as the device is the root, and no game can hide it; only a hard error and the organizer's blink go over it. As a device becomes the root, it flashes: blue on the lamps, LED and strips, ROOT in the bar of an `rg_box`. Held on a device that is the root already, the buttons only flash.
 
-`semaphore` reads its buttons in the firmware as `Switches`, and `s3-root` and `robodeck` as `root_button`, in their `main.cpp`.
+`semaphore` reads its buttons in the firmware as `Switches` and `s3-root` as `root_button`, in their `main.cpp`; the Logic boards and `robodeck` read them as their hardware's readings, `left_enter` and `right_enter` or `boot`.
 
 ### The semaphore's buttons
 
@@ -153,6 +154,12 @@ The buttons and the page only make a root. A device that was the root when it wa
 A root has a journal of its own, the `tet_root_journal` partition, apart from the device's `tet_journal` ([storage](storage.md#partitions)). An ordinary device leaves the root's journal as it was, unused; a device that becomes the root begins it anew, unless it was the root at boot and only listening, and leaves its own journal as it was. The library, the class, the name and the failure log stay.
 
 A new root holds no session. It numbers its first session above the last command it knew of as an ordinary device, and above every command of another root that it hears, so that devices that followed the other root follow it (`Device::floor`). It plays no session of another root.
+
+Each type's `device.json` lists the roots it can be, in `"root"`: `"partial"`, `"full"` alone, and `"full-via-computer"` as the radio of a root on a computer (`root_kinds` in `scripts/firmware.py`, `rootKinds` in `ts/analysis/device-types.ts`). A board's `status` says what it can be alone: `capability=partial` or `capability=full`. The admin page refuses to make a game with a full root ready on a partial root, and says what would do.
+
+### Bridge mode
+
+`bridge 1` on the console of a `semaphore`, a Logic board or a `robodeck` stores it in NVS and restarts the board as a *bridge*: it runs no game and keeps no journal, and lends its radio to the root on the computer at its USB ([the bridge](console.md#the-bridge)). It boots with `TET READY <mac> root=0 bridge=1 ...`. `bridge 0` makes it an ordinary device again; `isolate`, `hear`, `loss`, `status` and `restart` work as before (`devices/common/bridge_mode.hpp`). When the admin service runs the root itself and an ordinary board is at its USB, the page asks whether to make it the root, as for a board root; agreed, the service sends `bridge 1` (`ComputerRoot` in `computer/computer_root.hpp`).
 
 ## Trying on boards
 

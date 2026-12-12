@@ -7,7 +7,7 @@ import java.io.*;
 import java.util.concurrent.*;
 public final class OrganizerService extends Service {
  static { System.loadLibrary("organizer"); }
- static native void nativeStart(String data, String web, int port, Object usb);
+ static native void nativeStart(String data, String web, int port, Object usb, boolean fullRoot);
  static native void nativeStop();
  public static volatile String status = "Stopped";
  // One FIFO across service instances: an old stop must not tear down a newly started host.
@@ -22,6 +22,7 @@ public final class OrganizerService extends Service {
  }
  public int onStartCommand(Intent intent, int flags, int startId) {
   final String usbName = intent == null ? null : intent.getStringExtra("usbName");
+  final boolean fullRoot = intent != null && intent.getBooleanExtra("fullRoot", false);
   status = "Starting";
   worker.execute(() -> {
    try {
@@ -36,7 +37,7 @@ public final class OrganizerService extends Service {
      if (device == null || !manager.hasPermission(device)) throw new IOException("USB root not available or permission denied");
      usb = new UsbConsole(manager, device);
     }
-    nativeStart(new File(getFilesDir(), "workspace").getPath(), web.getPath(), 8787, usb);
+    nativeStart(new File(getFilesDir(), "workspace").getPath(), web.getPath(), 8787, usb, fullRoot && usb != null);
     status = "Ready";
    } catch (Exception e) { status = "Failed: " + e.getMessage(); nativeStop(); if (usb != null) { usb.close(); usb = null; } }
   });

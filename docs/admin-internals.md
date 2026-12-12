@@ -20,6 +20,14 @@ Both cores are C++, native or as WebAssembly.
 ## The hosts
 
 - **The service** (`admin-service`), on a laptop. The workspace is a folder. Only this computer can open it, at `http://127.0.0.1:8787/`. The root must be plugged in when it starts; unplugged later, it is found again.
+
+  With `--full-root <port>` in place of the root's port, the service runs a [full root](full-root.md#on-a-computer) itself, and the board at that port, a `semaphore`, a Logic board or a `robodeck`, is only its radio (`ComputerRootConsole` in `src/computer_root.cpp`):
+
+  ```sh
+  build-admin/admin-service workspace build-admin/web 8787 --full-root /dev/ttyACM0
+  ```
+
+  The root's journal and library are in the workspace's `full-root/`. A thread runs the root and the board's port every 20 ms; the port need not be there when the service starts, and is opened again each second while it is gone. `-DADMIN_COMPUTER_ROOT=OFF` builds the service without it, and without bricks and mJaculus, which it fetches (`cmake/bricks.cmake`).
 - **Without a service**: a Wasm build makes `static/`, a folder for any web host, at an `https` address. The workspace is in the browser, and the root at its USB. The page offers every serial port, of any vendor: Espressif's own USB, a WCH bridge or a Logic board's CP2102 (`offline/usb.js`); the organizer picks the root's. After the first visit it works offline.
 
   ```sh
@@ -27,7 +35,7 @@ Both cores are C++, native or as WebAssembly.
   cmake --build build-admin-wasm -j3
   ```
 
-- **Android** (`android/`): an app that runs the service on the phone. The root is at the phone's USB. [How to build it](../admin/android/README.md).
+- **Android** (`android/`): an app that runs the service on the phone. The root is at the phone's USB; with **Full root** the app runs the root itself, and the board at its USB is the root's radio. [How to build it](../admin/android/README.md).
 - **A board** (`esp/`): the service on an ESP32-S3 with an SD card and its own Wi-Fi. [How to build it](../admin/esp/README.md).
 
 Only one program may hold the root's console.
@@ -42,7 +50,7 @@ A device that is not the root answers only `status`, with `root` false and `load
 
 A request that changes something says which root and session the page saw last, and whether the game ran: `mac`, `session` and `running` (`RootProxy::execute` in `src/root.cpp`). If the root's are others, nothing is done. The root's counter `seq` is not among them: devices that join move it, and a Pause would be refused while they do.
 
-Every answer carries the root's status, with `loaded` (it has a session), `started` (that session was ever started) and `root` (it is the root), as the root says them (`started=` of the console's `status`). The page, Studio and the live view test those; none compares the session with zeros of its own, as the proxy formats "no session" its own way (`Status::no_session`).
+Every answer carries the root's status, with `loaded` (it has a session), `started` (that session was ever started), and `root` (it is the root), as the root says them (`started=` of the console's `status`), and `capability` (`partial` or `full`), `computer` (the root runs in the service) and `linked` (its radio is there). The page does not make a game that needs a full root ready on a partial root (`createSession` in `web/app.js`), and says what would do. The page, Studio and the live view test those; none compares the session with zeros of its own, as the proxy formats "no session" its own way (`Status::no_session`).
 
 Start and Pause are sent until the root's status shows them done (`retried` in `web/app.js`): after a refusal because the root changed meanwhile, or an answer that got lost, the page reads the root's status and sends the command again while the session is the same and `running` is not yet what the command asked for, up to 10 times. Every other command is never sent twice: if its answer got lost, the page reads the root's status, and the organizer decides.
 

@@ -33,11 +33,15 @@ is all the build and the flasher know of the device type:
   "name": { "en": "Semaphore", "cs": "Semafor" },
   "description": { "en": "ESP32-C3 board with lamps; console over USB", "cs": "Deska ESP32-C3 se světly; konzole přes USB" },
   "chip": "esp32c3",
+  "root": ["partial", "full-via-computer"],
   "photos": ["photos/front.webp"]
 }
 ```
 
 - `chip` is the ESP-IDF target, the same as `CONFIG_IDF_TARGET` in `sdkconfig.defaults`; the build checks that they agree.
+- `root` lists the roots the type can be: `"partial"`, then `"full"` for a full root alone or `"full-via-computer"` for the
+  radio of a full root on a computer ([which device can be the root](../docs/devices.md#one-of-them-is-the-root)). The build
+  checks the list, and `ts/test/device-types.test.ts` that `ts/analysis/device-types.ts` says the same.
 - `photos` are paths within the folder, the first being what the flasher shows to choose the type by. None yet: the flasher then
   draws a board with the chip on it.
 

@@ -32,7 +32,8 @@ endif()
 add_test(NAME package_tests COMMAND package_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-golden.hex
     ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-guest-golden.hex)
 
-foreach(host_test airtime_tests uplink_tests shared_tests shared_gossip_tests partial_carrier_tests bayou_setup_tests)
+foreach(host_test airtime_tests uplink_tests shared_tests shared_gossip_tests partial_carrier_tests bayou_setup_tests
+        bridge_tests)
     add_executable(${host_test} ${host_test}.cpp)
     target_include_directories(${host_test} PRIVATE ../include ${bricks_SOURCE_DIR}/events/include ${bricks_SOURCE_DIR}/utility/include)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -583,6 +584,24 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_dependencies(live_console_demo bayou_js_packages)
     target_include_directories(live_console_demo PRIVATE ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
     target_link_libraries(live_console_demo PRIVATE tet_runtime schwi)
+
+    # The full root on a computer, its radio a simulated board (docs/full-root.md#on-a-computer). Its partitions are files, so
+    # Chronicler is built with host/flash in place of bricks' host_flash, for every part of this test.
+    add_library(tet_computer_runtime STATIC ${bricks_SOURCE_DIR}/chronicler/chronicler.cpp)
+    target_include_directories(tet_computer_runtime PUBLIC ../include ../computer/flash ${bricks_SOURCE_DIR}/chronicler/include
+        ${bricks_SOURCE_DIR}/events/include ${bricks_SOURCE_DIR}/utility/include)
+    target_link_libraries(tet_computer_runtime PUBLIC mjaculus::mjaculus)
+    add_executable(computer_root_schwi_tests computer_root_schwi_tests.cpp)
+    add_dependencies(computer_root_schwi_tests bayou_js_packages)
+    target_include_directories(computer_root_schwi_tests PRIVATE
+        ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
+    target_link_libraries(computer_root_schwi_tests PRIVATE tet_computer_runtime schwi)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(computer_root_schwi_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME computer_root_schwi_tests COMMAND computer_root_schwi_tests ${BAYOU_JS_DIR}
+        ${CMAKE_CURRENT_BINARY_DIR}/computer_root_work)
+    set_tests_properties(computer_root_schwi_tests PROPERTIES TIMEOUT 600)
 
     # The flag-race example (ts/games/flag-race) with six residents and a partial root; its congestion run with twenty
     # residents is a ctest entry of its own, as it takes longer.

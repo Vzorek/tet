@@ -9,18 +9,26 @@ const logicEvents = ["left_up", "left_down", "left_left", "left_right", "left_en
   "right_up", "right_down", "right_left", "right_right", "right_enter"];
 
 /**
- * What the repo's device types (devices) host and are guests of, and the hardware events they make, by the names in
- * their firmware. `generic` is any device, so it is checked nowhere.
+ * A root a device type can be (docs/devices.md#one-of-them-is-the-root): `partial`, `full` alone, or `full-via-computer`, the
+ * radio of a full root that runs on a computer (docs/full-root.md#on-a-computer).
  */
-const deviceTypes: Readonly<Record<string, { hosts?: readonly string[]; guestOf?: readonly string[]; events?: readonly string[] }>> = {
-  rg_box: { hosts: ["nfc"], events: ["tap", "light", "primary", "secondary", "back", "tick"] },
+export type RootKind = "partial" | "full" | "full-via-computer";
+
+/**
+ * What the repo's device types (devices) host and are guests of, the hardware events they make, by the names in
+ * their firmware, and the roots they can be, as their `device.json` says. `generic` is any device, so it is checked
+ * nowhere.
+ */
+const deviceTypes: Readonly<Record<string, { hosts?: readonly string[]; guestOf?: readonly string[];
+  events?: readonly string[]; root?: readonly RootKind[] }>> = {
+  rg_box: { hosts: ["nfc"], events: ["tap", "light", "primary", "secondary", "back", "tick"], root: ["partial"] },
   // Its buttons' gestures, by the bricks buttons component's names, and the console's two.
   semaphore: { events: ["tap", "light", ...["sw1", "sw2"].flatMap(button => ["pressed", "released", "clicked", "double_clicked",
-    "hold_started", "hold_ended"].map(gesture => `${button}_${gesture}`)), "both_clicked"] },
-  "s3-root": { events: ["tap", "light"] },
-  "logic-v2.0": { events: logicEvents },
-  "logic-v2.1": { events: logicEvents },
-  robodeck: { events: ["boot", "up", "down", "left", "right"] },
+    "hold_started", "hold_ended"].map(gesture => `${button}_${gesture}`)), "both_clicked"], root: ["partial", "full-via-computer"] },
+  "s3-root": { events: ["tap", "light"], root: ["partial", "full"] },
+  "logic-v2.0": { events: logicEvents, root: ["partial", "full-via-computer"] },
+  "logic-v2.1": { events: logicEvents, root: ["partial", "full-via-computer"] },
+  robodeck: { events: ["boot", "up", "down", "left", "right"], root: ["partial", "full-via-computer"] },
   card: { guestOf: ["nfc"] },
 };
 
@@ -34,6 +42,16 @@ const deviceFamilies: Readonly<Record<string, readonly string[]>> = {
 
 /** The device types that an adapter declared for `name` runs on: a family's, or the one type. */
 export const familyMembers = (name: string): readonly string[] => deviceFamilies[name] ?? [name];
+
+/** The roots a device type can be, if it is one of the repo's boards. */
+export const rootKinds = (deviceType: string): readonly RootKind[] | undefined => deviceTypes[deviceType]?.root;
+
+/** Whether a game that needs a `full` or `partial` root can run with a device of the type as its root: alone, or as the
+ * radio of a computer root when `computer` is true. */
+export const canBeRoot = (deviceType: string, needs: "partial" | "full", computer = false): boolean => {
+  const kinds = rootKinds(deviceType) ?? [];
+  return needs === "partial" ? kinds.includes("partial") : kinds.includes("full") || (computer && kinds.includes("full-via-computer"));
+};
 
 /** The hardware events of a device type, if it is one of the repo's. */
 export const deviceEvents = (deviceType: string): readonly string[] | undefined => deviceTypes[deviceType]?.events;

@@ -173,7 +173,7 @@ class Root:
                     os.write(self.fd, b'TET ROLE root=1\r\nTET OK root 1\r\n')
                     continue
                 if op == 'status':
-                    reply = f'TET STATUS mac=020000000001 root={self.root} seq={self.seq} session={self.session:08x} setup={self.setup:04x} game={self.game:016x} running={self.running} started={int(self.started)} provisioning={self.provisioning} error={self.hard_error or "none"} uptime=1234'
+                    reply = f'TET STATUS mac=020000000001 root={self.root} capability=full seq={self.seq} session={self.session:08x} setup={self.setup:04x} game={self.game:016x} running={self.running} started={int(self.started)} provisioning={self.provisioning} error={self.hard_error or "none"} uptime=1234'
                 else:
                     value = 0
                     if op == 'data':

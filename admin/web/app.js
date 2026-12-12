@@ -886,7 +886,7 @@ async function asRoot(result) {
   const o = result?.observed;
   if (!o || o.root !== false) return result;
   if (declined === o.mac) return null;
-  if (!await ask($('tool-connect'), t('makeRootQ'), t('makeRoot'), t('makeRootLoss'))) {
+  if (!await ask($('tool-connect'), t('makeRootQ'), t('makeRoot'), t(o.computer ? 'makeRadioLoss' : 'makeRootLoss'))) {
     declined = o.mac;
     notice(t('notRoot'), true);
     return null;
@@ -1002,6 +1002,7 @@ async function sendSetup() {
 }
 async function createSession() {
   if (!canReplaceSession()) return false;
+  if (installed()?.root === 'full' && observedRoot?.capability !== 'full') { notice(t('needsFullRoot'), true); return false; }
   const draft = chosenSession().id, yes = agreed && agreed === gameKey();
   agreed = '';
   if (hasSession() && !yes && !await ask($('tool-ready'), t('replaceQ', { name: onRootName() }), t('replace'), t('itsProgressLost'))) return false;

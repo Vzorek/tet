@@ -24,11 +24,11 @@ public final class HostTest extends InstrumentationTestCase {
  public void testNativeHostPersistsAcrossRestart() throws Exception {
   File base = new File(getInstrumentation().getTargetContext().getCacheDir(), "host-test-" + System.nanoTime()); assertTrue(base.mkdirs());
   try {
-   OrganizerService.nativeStart(base.getPath(), base.getPath(), 18787, null);
+   OrganizerService.nativeStart(base.getPath(), base.getPath(), 18787, null, false);
    assertTrue(request("op=list").contains("\"revision\":0"));
    assertTrue(request("op=save-setup&revision=0&id=&name=Android&game=test&assignments=020000000001").contains("\"revision\":1"));
    OrganizerService.nativeStop();
-   OrganizerService.nativeStart(base.getPath(), base.getPath(), 18787, null);
+   OrganizerService.nativeStart(base.getPath(), base.getPath(), 18787, null, false);
    assertTrue(request("op=list").contains("Android"));
   } finally { OrganizerService.nativeStop(); }
  }

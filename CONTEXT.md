@@ -146,6 +146,11 @@ _Avoid_: relay (as a noun for a device), host, proxy
 **Repeater**:
 A _resident_ with no _device class_: it only relays.
 
+**Bridge**:
+A board at the USB of a computer that runs the _root_ itself: it carries the root's messages between the computer and
+the air, and plays no _device class_. To other devices it is the root.
+_Avoid_: host, relay, dongle
+
 ## Game runtime
 
 **Game definition**:

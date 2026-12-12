@@ -16,6 +16,7 @@
 #include "bricks/tet/root_role.hpp"
 #include "bricks/tet/words.hpp"
 #include "../../common/blink_leds.hpp"
+#include "../../common/bridge_mode.hpp"
 #include "../../common/corrections_console.hpp"
 #include "../../common/radio_power.hpp"
 #include "../../common/recovery.hpp"
@@ -287,6 +288,28 @@ void store_root_setting(bricks::tet::RootSetting setting) {
     nvs_close(nvs);
 }
 
+/// Whether the board is the radio of a full root on a computer (`bridge 1`): it then runs no Node
+/// (devices/common/bridge_mode.hpp).
+bool load_bridge() {
+    nvs_handle_t nvs;
+    std::uint8_t value = 0;
+
+    if (nvs_open("tet", NVS_READONLY, &nvs) == ESP_OK) {
+        nvs_get_u8(nvs, "bridge", &value);
+        nvs_close(nvs);
+    }
+
+    return value != 0;
+}
+
+void store_bridge(bool bridge) {
+    nvs_handle_t nvs;
+    ESP_ERROR_CHECK(nvs_open("tet", NVS_READWRITE, &nvs));
+    ESP_ERROR_CHECK(nvs_set_u8(nvs, "bridge", bridge));
+    ESP_ERROR_CHECK(nvs_commit(nvs));
+    nvs_close(nvs);
+}
+
 /// The console's events, by the names the `semaphore` device adapters know.
 struct Tap {
     static constexpr std::string_view name = "tap";
@@ -505,7 +528,7 @@ void print_status(Node& node, bool is_root) {
     auto& device = node.device();
     const auto& state = device.state();
 
-    printf("TET STATUS mac=%012llx root=%d seq=%llu session=%08lx setup=%04x game=%016llx timeline=%u/%uB running=%d started=%d provisioning=%d "
+    printf("TET STATUS mac=%012llx root=%d capability=partial seq=%llu session=%08lx setup=%04x game=%016llx timeline=%u/%uB running=%d started=%d provisioning=%d "
            "clock=%d time=%llu items=%u received=%u overflowed=%u error=%s ttl=%u radio=%d hear=%s loss=%u sent=",
            device_mac(), is_root, state.seq, static_cast<unsigned long>(state.session),
            static_cast<unsigned>(state.setup), static_cast<unsigned long long>(state.game),
@@ -735,6 +758,11 @@ class Console {
 
             if (!m_hardware.set(reading, value))
                 throw std::runtime_error("unknown reading");
+        } else if (name == "bridge") {
+            // A bridge from the next boot, which is now.
+            store_bridge(read_hex(in) != 0);
+            printf("TET OK bridge 0\n");
+            restart();
         } else if (name == "root") {
             // `root 1` from the next restart, `root 1 now` at once, `root 0` from the next restart.
             const bool root = read_hex(in) != 0;
@@ -814,6 +842,76 @@ class Console {
     }
 };
 
+/// The board as the radio of a full root on a computer, in place of its Node (devices/common/bridge_mode.hpp).
+template <class Link> [[noreturn]] void run_bridge(Mesh& mesh, const Link& link) {
+    using Network = bricks::tet::bridge_mode::Gated<Mesh>;
+    Network network{mesh, reach.isolated};
+    const auto hex = [](bricks::tet::Words& in) {
+        std::string text;
+        in >> text;
+        return std::strtoull(text.c_str(), nullptr, 16);
+    };
+
+    printf("TET READY %012llx root=0 bridge=1 reset=%d radio=%d\n", device_mac(), static_cast<int>(esp_reset_reason()),
+           radio_dbm());
+    fflush(stdout);
+    bricks::tet::bridge_mode::run<Network>({
+        .network = network,
+        .mac = device_mac(),
+        .type = device_type,
+        .now_ms = now_ms,
+        .air =
+            [&link] {
+                const auto heard = link.heard();
+                return bricks::tet::AirHeard{.frames = heard.frames, .bytes = heard.bytes};
+            },
+        .read = [](char* buffer, int size) { return static_cast<int>(usb_serial_jtag_read_bytes(buffer, size, 0)); },
+        .command = [hex](const std::string& line) -> std::optional<std::uint64_t> {
+            bricks::tet::Words in(line);
+            std::string name;
+            in >> name;
+
+            if (name == "bridge") {
+                store_bridge(hex(in) != 0);
+                printf("TET OK bridge 0\n");
+                restart();
+            }
+
+            if (name == "restart")
+                restart();
+
+            if (name == "isolate") {
+                reach.isolated = hex(in) != 0;
+                return 0;
+            }
+
+            if (name == "hear") {
+                std::lock_guard lock(reach_mutex);
+                reach.allowed.clear();
+
+                for (std::uint64_t mac; (mac = hex(in)) != 0;)
+                    reach.allowed.insert(mac);
+
+                return 0;
+            }
+
+            if (name == "loss") {
+                reach.loss_percent = static_cast<unsigned>(hex(in));
+                return 0;
+            }
+
+            return std::nullopt;
+        },
+        .status =
+            [] {
+                return "radio=" + std::to_string(radio_dbm()) + " hear=" + reach.text() +
+                       " loss=" + std::to_string(reach.loss_percent) +
+                       " heap=" + std::to_string(esp_get_free_heap_size()) + " reset=" +
+                       std::to_string(static_cast<int>(esp_reset_reason()));
+            },
+    });
+}
+
 [[noreturn]] void run() {
     init_radio();
 
@@ -826,6 +924,9 @@ class Console {
     std::array<bricks::disnet::mesh::Link*, 1> links{&link};
     // Each pass reads every frame heard since the last.
     Mesh mesh(bricks::tet::firmware_mesh(transport.my_address(), static_cast<std::uint16_t>(esp_random())), links);
+
+    if (load_bridge())
+        run_bridge(mesh, link);
 
     const auto setting = load_root_setting();
 

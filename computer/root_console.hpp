@@ -1,11 +1,10 @@
 #pragma once
 
-#include "../../devices/common/corrections_console.hpp"
+#include "../devices/common/corrections_console.hpp"
 #include "bricks/tet/console_library.hpp"
 #include "bricks/tet/console_linking.hpp"
 #include "bricks/tet/console_params.hpp"
 #include "bricks/tet/console_views.hpp"
-#include "schwi_common.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -17,13 +16,21 @@
 #include <utility>
 #include <vector>
 
-namespace bricks::tet::test {
+namespace bricks::tet::computer {
 
-/// A simulated full root's console: answers a line as the root's firmware does.
-class RootConsole {
+/**
+ * @brief A full root's console off a board: answers a line as the root's firmware does (docs/console.md), for a root on
+ * a host (`ComputerRoot`) and a simulated one. A command that prints lines before its answer returns them all, one a line.
+ */
+template <class Node> class RootConsole {
   public:
-    /// Runs what may send in the simulation, through which an exception does not pass.
+    /// Runs what may send: on a computer at once, in a simulation in its time; an exception does not pass through it.
     using Act = std::function<void(std::function<void(Node&, std::uint64_t local)>)>;
+
+    /// `status` fields of the root's place, such as a computer's radio, before `problem`; may be empty.
+    std::function<std::string()> status_fields;
+    /// What the organizer should know of the root's place, before the game's warning; may be empty.
+    std::function<std::string()> status_warning;
 
     explicit RootConsole(Act act) : m_act(std::move(act)) {}
 
@@ -47,13 +54,19 @@ class RootConsole {
             char out[256];
             std::snprintf(out, sizeof out,
                           "TET STATUS mac=%012llx root=1 seq=%llu session=%08llx setup=%04x game=%016llx running=%d started=%d "
-                          "provisioning=%d error=%s",
+                          "provisioning=%d error=%s capability=full",
                           static_cast<unsigned long long>(mac), static_cast<unsigned long long>(state.seq),
                           static_cast<unsigned long long>(state.session), static_cast<unsigned>(state.setup),
                           static_cast<unsigned long long>(state.game),
                           state.timeline.running(), state.timeline.boundaries() != 0, root.provisioning(),
                           root.error() ? std::string(tet::name(*root.error())).c_str() : "none");
-            return out + (" problem=\"" + root.problem() + "\" warning=\"" + root.warning() + "\"");
+            auto warning = status_warning ? status_warning() : std::string();
+
+            if (!root.warning().empty())
+                warning += (warning.empty() ? "" : " ") + root.warning();
+
+            return out + (status_fields ? " " + status_fields() : std::string()) + " problem=\"" + root.problem() +
+                   "\" warning=\"" + warning + "\" output=" + root.render(local).value_or("null");
         }
 
         if (auto out = library_query(root.library(), line))
@@ -130,4 +143,4 @@ class RootConsole {
     }
 };
 
-} // namespace bricks::tet::test
+} // namespace bricks::tet::computer

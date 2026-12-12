@@ -24,15 +24,14 @@ SerialRootConsole::~SerialRootConsole() {
     close();
 }
 
-void SerialRootConsole::open() {
-    fd_ = ::open(path_.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
-    if (fd_ < 0)
+int open_serial(const std::string& path) {
+    int fd = ::open(path.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
         throw std::runtime_error("Cannot open root console");
 
     termios config{};
-    if (flock(fd_, LOCK_EX | LOCK_NB) || tcgetattr(fd_, &config)) {
-        ::close(fd_);
-        fd_ = -1;
+    if (flock(fd, LOCK_EX | LOCK_NB) || tcgetattr(fd, &config)) {
+        ::close(fd);
         throw std::runtime_error("Cannot exclusively own root console");
     }
 
@@ -41,19 +40,29 @@ void SerialRootConsole::open() {
     cfsetospeed(&config, B115200);
     config.c_cflag |= CLOCAL | CREAD;
     config.c_cflag &= ~(HUPCL | CRTSCTS);
-    if (tcsetattr(fd_, TCSANOW, &config) || tcflush(fd_, TCIFLUSH) || ioctl(fd_, TIOCEXCL)) {
-        close();
+    if (tcsetattr(fd, TCSANOW, &config) || tcflush(fd, TCIFLUSH) || ioctl(fd, TIOCEXCL)) {
+        close_serial(fd);
         throw std::runtime_error("Cannot configure root console");
     }
+
+    return fd;
 }
 
-void SerialRootConsole::close() {
-    if (fd_ < 0)
+void close_serial(int fd) {
+    if (fd < 0)
         return;
 
     // Until this, the terminal refuses to be opened again.
-    ioctl(fd_, TIOCNXCL);
-    ::close(fd_);
+    ioctl(fd, TIOCNXCL);
+    ::close(fd);
+}
+
+void SerialRootConsole::open() {
+    fd_ = open_serial(path_);
+}
+
+void SerialRootConsole::close() {
+    close_serial(fd_);
     fd_ = -1;
 }
 

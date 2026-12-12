@@ -32,7 +32,7 @@ prefix>`, `lang=en|cs`, `speed=921600|460800|115200`, `erase=1`, `log`.
 
 - **`build STAGE`** builds every folder of `devices/` that has `CMakeLists.txt` and `main/`, for the chip in its
   `sdkconfig.defaults`, at full radio power. It fails when a folder has no `device.json`, when
-  `device.json`'s chip is not the target, or when a photo is too big. It writes the parts named by `flasher_args.json`'s
+  `device.json`'s chip is not the target, when its `root` lists no partial root or an unknown one, or when a photo is too big. It writes the parts named by `flasher_args.json`'s
   `flash_files`, and the photos, under their hashes into `STAGE/files/`, and one entry for each device into
   `STAGE/entries.json`. A new device folder needs no change to the script.
 - **`site SITE STAGE…`** adds the entries to `SITE/firmware/index.json`, copies their files into `SITE/firmware/files/`, drops old
@@ -79,6 +79,7 @@ device type and commit:
       "name": { "en": "Semaphore", "cs": "Semafor" },
       "description": { "en": "…", "cs": "…" },
       "chip": "esp32c3",
+      "root": ["partial", "full-via-computer"],
       "flash": { "size": "4MB", "mode": "dio", "freq": "80m" },
       "psram": false,
       "commit": "<40 hex digits>",
@@ -94,7 +95,7 @@ device type and commit:
 }
 ```
 
-- `device` is the folder in `devices/`; `name`, `description`, `chip` and `photos` come from its `device.json`.
+- `device` is the folder in `devices/`; `name`, `description`, `chip`, `root` and `photos` come from its `device.json`.
 - `chip` is ESP-IDF's target; the page compares it with esptool-js's chip name (`esp32c3` is `ESP32-C3`).
 - `flash` is `flasher_args.json`'s `flash_settings`; `psram` whether the build needs PSRAM (`CONFIG_SPIRAM`).
 - `version` is `devices/VERSION`; the image itself says `<version>-<commit, 8 digits>`. `bricks` is `bricks.commit`.

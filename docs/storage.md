@@ -21,7 +21,8 @@ A device keeps two things: a *library* of games and setups, and a *journal* of t
 
 The device's journal has 576 KB on a `semaphore`, a Logic board, a `robodeck` and an `rg_box`, 1 MB on an `s3-root`; the root's
 journal 832 KB on a `semaphore`, a Logic board and a `robodeck`, 576 KB on an `rg_box`, 9.9 MB on an `s3-root`; the library
-2 × 256 KB or 2 × 1 MB.
+2 × 256 KB or 2 × 1 MB. A root on a computer keeps the same partitions as files: `journal` of 32 MB and `library-a`,
+`library-b` of 1 MB, in the workspace's `full-root/` ([on a computer](full-root.md#on-a-computer)).
 
 ## The library
 
