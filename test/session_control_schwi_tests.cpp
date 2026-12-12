@@ -594,7 +594,7 @@ void many_admissions_survive_restart() {
 
     auto device = boot();
     device->poll(0);
-    device->begin_session(game, 1, bricks::tet::RootType::Partial, 2'500);
+    device->begin_session(game, 1, 0, bricks::tet::RootType::Partial, 2'500);
 
     for (std::uint32_t i = 0; i < many; ++i)
         require(device->admit({.id = 0x500000 + i, .class_index = 1, .row = 0}), "admitted");
@@ -796,7 +796,8 @@ int main() {
     // The Trickle state, clock forwarding and the device journal's bookkeeping (its newest control and clock) are a
     // few fixed fields; nothing grows with neighbours or time.
     std::cout << "sizeof(Device) " << sizeof(Device) << " bytes\n";
-    require(sizeof(Device) <= 1192 + 128 + 128 + 128,
+    // The relinked class (a short string) and the admissions boot found take 64 bytes more.
+    require(sizeof(Device) <= 1192 + 128 + 128 + 128 + 64,
             "session control state stays fixed (1192 bytes before Trickle and the device journal)");
 
     require(agreeing_rate(4, 0.0) <= 1.2, "four agreeing residents are quieter than 2 packets/s");
