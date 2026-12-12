@@ -20,14 +20,14 @@ An ESP32-C3 board with lamps, which flash when the organizer looks for it, and t
 
 An ESP32-S3 board with 16 MB of flash and 8 MB of PSRAM (N16R8).
 
-- **Root**: partial or full; also a gateway ([gateway mode](#gateway-mode)).
+- **Root**: partial or full; full also as the gateway of a root on a computer ([gateway mode](#gateway-mode)).
 - Otherwise like `semaphore`, but without its two buttons. The console is at the board's UART connector.
 
 ### `rg_box`
 
 The box of the routing game: ESP32, a 320×240 touch screen, a card reader, a speaker.
 
-- **Root**: partial; also a gateway ([gateway mode](#gateway-mode)).
+- **Root**: partial; full as the gateway of a root on a computer ([gateway mode](#gateway-mode)).
 - **Events**: `primary`, `secondary` and `back`, its buttons on the screen; `tick`, once a second; `tap` and `light`, only from the console.
 - **Readings**: `card`, `audio`.
 - **Screen**: [text, or JSON](screens.md#the-rg-box), under a bar with the state of the game.
@@ -159,7 +159,7 @@ A root has a journal of its own, the `tet_root_journal` partition, apart from th
 
 A new root holds no session. It numbers its first session above the last command it knew of as an ordinary device, and above every command of another root that it hears, so that devices that followed the other root follow it (`Device::floor`). It plays no session of another root.
 
-Each type's `device.json` lists the roots it can be, in `"root"`: `"partial"`, `"full"` alone, and `"full-via-computer"` as the radio of a root on a computer (`root_kinds` in `scripts/firmware.py`, `rootKinds` in `ts/analysis/device-types.ts`). A board's `status` says what it can be alone: `capability=partial` or `capability=full`. The admin page refuses to make a game with a full root ready on a partial root, and says what would do.
+Each type's `device.json` lists the roots it can be, in `"root"`: `"partial"`, `"full"` alone, and `"full-via-computer"` as the gateway of a root on a computer, which every type lists (`root_kinds` in `scripts/firmware.py`, `rootKinds` in `ts/analysis/device-types.ts`). A board's `status` says what it can be alone: `capability=partial` or `capability=full`. The admin page refuses to make a game with a full root ready on a partial root, and says what would do.
 
 ### Gateway mode
 

@@ -25,7 +25,7 @@ import tempfile
 
 repo = pathlib.Path(__file__).resolve().parents[1]
 schema = 1
-# The roots a device type can be (docs/devices.md#one-of-them-is-the-root): alone, or as a computer root's radio.
+# The roots a device type can be (docs/devices.md#one-of-them-is-the-root): alone, or as a computer root's gateway.
 root_kinds = {'partial', 'full', 'full-via-computer'}
 chips = {'esp32', 'esp32c2', 'esp32c3', 'esp32c5', 'esp32c6', 'esp32h2', 'esp32p4', 'esp32s2', 'esp32s3'}
 photo_types = {'.webp', '.jpg', '.jpeg', '.png'}
@@ -97,8 +97,8 @@ def describe(folder):
 
     root = meta.get('root')
     if not isinstance(root, list) or 'partial' not in root or not set(root) <= root_kinds or len(set(root)) != len(root):
-        raise Refused(f'{folder.name}: device.json "root" must list the roots it can be: "partial", and "full" or '
-                      f'"full-via-computer"')
+        raise Refused(f'{folder.name}: device.json "root" must list the roots it can be: "partial", then "full" or '
+                      f'"full-via-computer" or both')
 
     photos = meta.get('photos', [])
     if not isinstance(photos, list):

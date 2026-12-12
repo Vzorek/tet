@@ -38,11 +38,12 @@ test("each board's roots are its device.json's", async () => {
   }
 });
 
-test("a full root is an s3-root alone, or a semaphore, a Logic board or a robodeck with a computer", () => {
+test("a full root is an s3-root alone, or any board as the gateway of a computer", () => {
   assert.ok(canBeRoot("s3-root", "full"));
   assert.ok(!canBeRoot("semaphore", "full"));
-  for (const type of ["semaphore", "logic-v2.0", "logic-v2.1", "robodeck"]) assert.ok(canBeRoot(type, "full", true), type);
-  assert.ok(!canBeRoot("rg_box", "full", true));
+  assert.ok(!canBeRoot("rg_box", "full"));
+  for (const type of ["semaphore", "logic-v2.0", "logic-v2.1", "robodeck", "s3-root", "rg_box"])
+    assert.ok(canBeRoot(type, "full", true), type);
   assert.ok(canBeRoot("rg_box", "partial"));
   assert.ok(!canBeRoot("card", "partial"));
 });

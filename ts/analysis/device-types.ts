@@ -33,7 +33,7 @@ const consoleEvents: DeviceEventTable = { tap: {}, light: {} };
 
 /**
  * A root a device type can be (docs/devices.md#one-of-them-is-the-root): `partial`, `full` alone, or `full-via-computer`, the
- * radio of a full root that runs on a computer (docs/full-root.md#on-a-computer).
+ * gateway of a full root that runs on a computer (docs/full-root.md#on-a-computer), which every board can be.
  */
 export type RootKind = "partial" | "full" | "full-via-computer";
 
@@ -51,9 +51,9 @@ const semaphoreEvents: DeviceEventTable = Object.fromEntries([
  */
 const deviceTypes: Readonly<Record<string, { hosts?: readonly string[]; guestOf?: readonly string[];
   events?: DeviceEventTable; root?: readonly RootKind[] }>> = {
-  rg_box: { hosts: ["nfc"], events: { ...consoleEvents, primary: {}, secondary: {}, back: {}, tick: {} }, root: ["partial"] },
+  rg_box: { hosts: ["nfc"], events: { ...consoleEvents, primary: {}, secondary: {}, back: {}, tick: {} }, root: ["partial", "full-via-computer"] },
   semaphore: { events: { ...consoleEvents, ...semaphoreEvents }, root: ["partial", "full-via-computer"] },
-  "s3-root": { events: consoleEvents, root: ["partial", "full"] },
+  "s3-root": { events: consoleEvents, root: ["partial", "full", "full-via-computer"] },
   "logic-v2.0": { events: logicEvents, root: ["partial", "full-via-computer"] },
   "logic-v2.1": { events: logicEvents, root: ["partial", "full-via-computer"] },
   robodeck: { events: { boot: {}, up: {}, down: {}, left: {}, right: {} }, root: ["partial", "full-via-computer"] },

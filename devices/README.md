@@ -39,9 +39,10 @@ is all the build and the flasher know of the device type:
 ```
 
 - `chip` is the ESP-IDF target, the same as `CONFIG_IDF_TARGET` in `sdkconfig.defaults`; the build checks that they agree.
-- `root` lists the roots the type can be: `"partial"`, then `"full"` for a full root alone or `"full-via-computer"` for the
-  radio of a full root on a computer ([which device can be the root](../docs/devices.md#one-of-them-is-the-root)). The build
-  checks the list, and `ts/test/device-types.test.ts` that `ts/analysis/device-types.ts` says the same.
+- `root` lists the roots the type can be: `"partial"`, then `"full"` for a full root alone and `"full-via-computer"` for the
+  gateway of a full root on a computer, which every type can be
+  ([which device can be the root](../docs/devices.md#one-of-them-is-the-root)). The build checks the list, and
+  `ts/test/device-types.test.ts` that `ts/analysis/device-types.ts` says the same.
 - `photos` are paths within the folder, the first being what the flasher shows to choose the type by. None yet: the flasher then
   draws a board with the chip on it.
 

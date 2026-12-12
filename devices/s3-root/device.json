@@ -2,6 +2,6 @@
   "name": { "en": "Root (S3)", "cs": "Ústředna (S3)" },
   "description": { "en": "ESP32-S3 N16R8 board that can be a full root; console over UART", "cs": "Deska ESP32-S3 N16R8, může být plnou ústřednou; konzole přes UART" },
   "chip": "esp32s3",
-  "root": ["partial", "full"],
+  "root": ["partial", "full", "full-via-computer"],
   "photos": []
 }
