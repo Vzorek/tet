@@ -1,0 +1,101 @@
+{
+ "seed": 7,
+ "duration": 26000,
+ "devices": [
+  {
+   "name": "Board",
+   "className": "game",
+   "x": 10,
+   "y": 10
+  }
+ ],
+ "actions": [
+  {
+   "time": 1000,
+   "type": "command",
+   "name": "start"
+  },
+  {
+   "time": 1300,
+   "type": "input",
+   "device": 0,
+   "name": "enter"
+  },
+  {
+   "time": 1500,
+   "type": "input",
+   "device": 0,
+   "name": "left"
+  },
+  {
+   "time": 1600,
+   "type": "input",
+   "device": 0,
+   "name": "down"
+  },
+  {
+   "time": 2600,
+   "type": "input",
+   "device": 0,
+   "name": "right"
+  },
+  {
+   "time": 3000,
+   "type": "input",
+   "device": 0,
+   "name": "enter"
+  },
+  {
+   "time": 5500,
+   "type": "input",
+   "device": 0,
+   "name": "down"
+  },
+  {
+   "time": 6500,
+   "type": "input",
+   "device": 0,
+   "name": "left"
+  },
+  {
+   "time": 11500,
+   "type": "input",
+   "device": 0,
+   "name": "up"
+  },
+  {
+   "time": 12500,
+   "type": "input",
+   "device": 0,
+   "name": "right"
+  },
+  {
+   "time": 13500,
+   "type": "input",
+   "device": 0,
+   "name": "down"
+  },
+  {
+   "time": 15000,
+   "type": "input",
+   "device": 0,
+   "name": "enter"
+  },
+  {
+   "time": 15500,
+   "type": "input",
+   "device": 0,
+   "name": "left"
+  },
+  {
+   "time": 17500,
+   "type": "command",
+   "name": "pause"
+  },
+  {
+   "time": 20500,
+   "type": "command",
+   "name": "start"
+  }
+ ]
+}

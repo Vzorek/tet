@@ -1,0 +1,65 @@
+[
+ {
+  "device": 0,
+  "field": "status",
+  "equals": "Loaded"
+ },
+ {
+  "device": 0,
+  "field": "error",
+  "equals": null
+ },
+ {
+  "device": 0,
+  "field": "shown",
+  "equals": "..........\n..........\n..........\n..........\n.......xxx\n..........\n..........\n..........\n..........\n..........\nover score 0 best 2 body 47,48,49 food 15"
+ },
+ {
+  "action": 1,
+  "accepted": true
+ },
+ {
+  "action": 2,
+  "accepted": false
+ },
+ {
+  "action": 3,
+  "accepted": true
+ },
+ {
+  "action": 4,
+  "accepted": true
+ },
+ {
+  "action": 5,
+  "accepted": false
+ },
+ {
+  "action": 6,
+  "accepted": true
+ },
+ {
+  "action": 7,
+  "accepted": true
+ },
+ {
+  "action": 8,
+  "accepted": true
+ },
+ {
+  "action": 9,
+  "accepted": true
+ },
+ {
+  "action": 10,
+  "accepted": true
+ },
+ {
+  "action": 11,
+  "accepted": true
+ },
+ {
+  "action": 12,
+  "accepted": false
+ }
+]

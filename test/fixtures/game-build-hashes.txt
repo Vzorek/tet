@@ -61,9 +61,10 @@ flag-race/class-1.js c4916bebaf2a00a3b33e5e19c21da0f7675e989348bd120e05130d52a20
 flag-race/class-2.js 0d07e5146acf69b7046cb5d8c064521b64e349669f676593d9805bcc6acfa77b
 flag-race/adapter-player-generic.js 45bb90dc4b9a66249a7fba5dfb6f9ed6382f6aadea51dfae55b61521d6bba3ec
 flag-race/adapter-player-semaphore.js 090581465f3e641827044d15970be1cdd638c1df74ad21fc2575311c121ae604
+flag-race/adapter-player-logic2.js 9868d8eba061ea5288c7577797a0a7470eaa9c08f79cdf173fab6588b9e89f61
 flag-race/adapter-game-generic.js ee4aa56886af480783b750986079993bcf472ee337fa28333fcf02309beb0ed8
 flag-race/adapter-game-semaphore.js 1dc007125ae4585af1b4a5760c4ad41c49991c8194d85ebdb620b13b91c9ce81
-flag-race/package.bin 158791901ea58e90094fe33da35c449f49319f0045b02948b316424dd6bde689
+flag-race/package.bin a39eaadffcc08fc030b701882b27b568fdd8ca0e23909a023d77c7f156789df9
 flag-race/setup-1.json 0881352e89c3c8ff595a5cbf19a58b6a5b60ff3f2164bd0b1ce08d81176cb9c7
 full-bench warning GAME1019 ts/games/full-bench/game.ts:49:22 Class panel's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 full-bench/class-1.js 805ab0666f5c94fec69e6cba7cdb0489ab3d4dda52746de9d5a903c90c682877
@@ -223,6 +224,13 @@ scoped-setup/class-1.js 2d2a7bd6b165dc687f1f788b6baad6d74a6597a80591ba078fb9f6db
 scoped-setup/class-2.js 36ceb8e741ad1c1e8344dcd193af61b4e524605b4d48fcbb95d4dc7297e95aa4
 scoped-setup/adapter-player-generic.js 3f21b19432fc8fa37ff801189751bc3b7c49806a600a4af560dcdf4dd01df2e8
 scoped-setup/package.bin 6548d43c5d2f9384a25933696334b88d6b627b62cea6f5bb0d1d496490acbd92
+snake warning GAME1019 ts/games/snake/game.ts:29:20 Class game's JS callbacks (2) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
+snake/class-1.js 07538db09f05f818e65affe3dc2b70a1ab2169f66694fa93e5480b792099240c
+snake/class-2.js f850b386fd70bd56827218f2c01bcedaedc473c0cee10ce460283363d78231c1
+snake/adapter-game-generic.js fc02bdbdb3f39cd05516b5e95ca2171cca5591c5015ac16d93b0dc73ab038df3
+snake/adapter-game-logic2.js d7ee047d7c979a8684fe63bd70616f1f4d418c905b5b39d00d0f82761be2ae09
+snake/package.bin f4d6e88c9c7c2a34faf64c6559a71470b7973a9e5fcb3567f2e69034bee58efd
+snake/setup-1.json faa777204ce068c5891a5b9246d1f4f96f3bba433db877d42ac822e5d9d537e9
 stress-games/quest warning GAME1001 ts/games/stress-games/quest/game.ts:374:53 receiveFuel -> receiveFuelDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"0","s1":"5","s2":"0","s3":"0","s4":"0","s5":"0","s6":"88","s7":"0","s8":"0","s9":"0","s10":"0","s11":"0","s12":"0","s13":"0","s14":"0","s15":"0","choice":"8"},"afterConcurrent":{"s0":"0","s1":"5","s2":"0","s3":"0","s4":"0","s5":"0","s6":"100","s7":"0","s8":"0","s9":"0","s10":"0","s11":"0","s12":"0","s13":"0","s14":"0","s15":"0","choice":"8"}}}
 stress-games/quest warning GAME1001 ts/games/stress-games/quest/game.ts:384:55 runGenerator -> runGeneratorDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"0","s1":"9","s2":"0","s3":"0","s4":"0","s5":"0","s6":"4","s7":"0","s8":"0","s9":"0","s10":"0","s11":"0","s12":"91","s13":"0","s14":"0","s15":"0","choice":"12"},"afterConcurrent":{"s0":"0","s1":"9","s2":"0","s3":"0","s4":"0","s5":"0","s6":"0","s7":"0","s8":"0","s9":"0","s10":"0","s11":"0","s12":"100","s13":"0","s14":"0","s15":"0","choice":"12"}}}
 stress-games/quest warning GAME1001 ts/games/stress-games/quest/game.ts:395:17 distributeCell -> distributeCellDependency: A concurrent operation can invalidate the effective precondition in the bounded game model. Counterexample: {"check":"precondition-stability","states":{"before":{"s0":"0","s1":"5","s2":"0","s3":"0","s4":"0","s5":"999","s6":"0","s7":"0","s8":"0","s9":"0","s10":"0","s11":"0","s12":"100","s13":"0","s14":"0","s15":"0","choice":"3"},"afterConcurrent":{"s0":"0","s1":"5","s2":"0","s3":"0","s4":"0","s5":"1000","s6":"0","s7":"0","s8":"0","s9":"0","s10":"0","s11":"0","s12":"90","s13":"0","s14":"0","s15":"0","choice":"3"}}}

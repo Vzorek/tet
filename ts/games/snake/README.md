@@ -1,0 +1,143 @@
+# Snake
+
+Classic snake on one RoboticsBrno [Logic board](../../../docs/devices.md#logic2). The board is the root and the only
+device in the game.
+
+## Rules
+
+- The field is the 10×10. The snake starts `startLength` (3) cells long in row 4, its head at column 4, heading right.
+- It takes one step a second.
+- An arrow of either cross sets its next move. An arrow back into the snake, against the way of its last step, is
+  refused. Of several arrows within one second, the last one counts.
+- Eating the food grows the snake by one and scores a point. The next food appears on a random free cell.
+- Walls end the round; the snake doesn't wrap around. Running into itself also ends it; the cell its tail leaves in the
+  same step is free. A full board (no free cell left) ends the round too.
+- Either middle button (`left_enter`, `right_enter`) starts a new round once none is on. The best score is kept across
+  rounds.
+- While the organizer pauses the game, the snake stands still.
+
+The 10×10 shows a green play sign before the first round. During a round it shows the snake in green, its head brighter,
+and the food in red. When the round is over, the snake stays where it died, in orange-red, until the next round.
+
+The 5 LEDs on top count the score in fives. Each LED is a point. The first five are green, the next five yellow, then
+orange, violet, cyan, white. A full strip in one colour is a multiple of five. The strip turns blue while the organizer
+pauses the game. It never shows red, which is how the firmware shows a [hard error](../../../docs/troubleshooting.md).
+
+`startLength` (1–5) is a `runtime` param: the organizer can change it on the admin page while the game runs, and it
+applies from the next round. The speed is the step's second, which is fixed (below).
+
+## Where the logic lives
+
+**All of it is in the game's rules (`game.ts`, `snake.ts`), on the game's `local` state.** The screen only draws that
+state. The snake lives in the game code, its body and its next move in local state, one step
+a second.
+
+The state (`game.state.local`):
+
+| Field | What |
+| --- | --- |
+| `body` | `ring(100, { min: 0, max: 99 })`: the snake's cells, `y * 10 + x`, tail first, head last (`last()`) |
+| `heading` | the way of the last step: 0 up, 1 right, 2 down, 3 left |
+| `next` | the way of the next step, as the arrows set it |
+| `food` | the food's cell |
+| `draw` | the round's last random number, from which the next food is placed |
+| `playing`, `rounds`, `score`, `best` | whether a round is on, how many there were, its points, the best of them |
+
+The rules:
+
+- **`start`** (a middle button): `game.input("start", { roll: random.u32(...) })`, a `run()` callback that makes a new
+  snake, places the first food from `roll`, and starts the timer `step` for a second later. Only when no round is on.
+- **`up`, `right`, `down`, `left`** (the arrows): plain actions, `next.set(way)`, with a precondition that a round is
+  on and that `heading` is not the opposite way. So a reverse is refused by the rule, not by the screen.
+- **The timer `step`**: a `run()` callback (`snake.ts`, `step`). It takes `next` as the new `heading`, computes the new
+  head from `body.last()`, and ends the round at a wall or on the body (but not on the cell the tail leaves). On the
+  food it appends the head, adds a point and places a new food; else it drops the tail and appends the head. While the
+  round goes on it starts `step` again for a second later. The game has no `every`, so the timer that restarts itself
+  is its tick; a timer's delay is at least a second, which is the speed chosen.
+- **The food** (`snake.ts`, `place`): A random number below the count of free cells (`100 -
+  body.size()`); then the cells from the top left, skipping those in `body`, one less for each free one, until it is
+  zero there. No free cell ends the round.
+
+Why `run()` for `start` and `step`: rule actions can't do a step. A list has `append`, `pop` (the newest) and `clear`,
+and `at()` takes only a literal index, so the tail can't be dropped; an amount is a field, a number, a param or an
+input, never `head + 1`, so the new head can't be computed; and there is no loop for the food. A `run()` callback is
+the DSL's way for this: it runs on the root as part of the event, and a replay computes the same. The cost is that the
+build's checker can't verify it (`GAME1019`), and treats both events as changing anything they name.
+
+**The randomness.** `start`'s `roll` is a Tet draw, the same wherever the event is replayed. The timer's rule can't
+hand a draw to its callback (below), so each food after the first takes the next number of a small generator from
+`draw`, which is local state (`snake.ts`, `advance`). A replay computes the same foods; there is one real draw a round.
+
+**What the screens do.** `game-logic2.ts` reads `body`, `food`, `playing`, `rounds` and `score` and draws them
+(`picture.ts`); its buttons only make the events. `render` runs when the state changes and once a second, as on every
+device, which is enough for one step a second. The generic adapter (`game-generic.ts`) shows the 10×10 as text (`@`
+head, `o` body, `*` food, `x` the snake once over) and a line with the state: `playing score 1 best 0 body 44,54,55,56
+food 52`. Its buttons are `up`, `right`, `down`, `left` and `enter`.
+
+**A Logic board restarting mid-round** loses nothing: every step is in its journal, and it replays them.
+
+### The cost: one journaled event a second
+
+Each step is an event of the root, written to the journal (docs/storage.md). A step's `E` record is 10 bytes
+(`partial/root_records.hpp`: kind, time, code, read count, timeline count, flags), 13 with Chronicler's length and CRC.
+The root also writes a snapshot of its state every 256 records, about 120 bytes. So a round costs about 13.5 bytes a
+second, some 3,600 records and 48 KB an hour; an arrow press adds a record too.
+
+The Logic board's journal is 576 KB, and with a partial root it keeps every record of the session. So **a session holds
+about 11–12 hours of play**, then the game stops with `StorageFull`, and the organizer has to start a new session.
+Steps happen only while a round is on and the game isn't paused. A restart replays at most the 256 records since the
+last snapshot, so it stays quick.
+
+## What Tet lacked
+
+Each item is what a designer would need, found while building this game.
+
+1. **A list can't drop its oldest element.** A ring has `append`, `pop` (the newest) and `clear`, in actions and in
+   callbacks. A snake (a queue) has to drop its tail, so `step` copies the body, clears it and appends all but the
+   tail, up to 100 cells a step. Smallest addition: `shift()` on a ring, dropping the oldest.
+2. **Rule actions can't compute a cell or loop.** An amount is never `head + 1`, `at()` takes only a literal index, and
+   there is no loop over cells, so the step and the food walk are JavaScript (`run()`), which the checker can't verify
+   (`GAME1019`). Smallest additions for the food alone: a bounded loop over a range in actions, or a helper such as
+   `random.free(<list>, <cells>)` that draws one of the cells not in a list. A declarative step would also need amounts
+   computed from a list element (`body.last()` plus a field) and tests on them.
+3. **A timer's rule can't give its callback a random draw.** `random.capture` in a rule is invisible to its `run()`
+   (`device-class.ts` skips `run` when it looks for the rule's draws, and a timer's callback types have no `inputs`), and
+   a timer takes no input. So only `start` draws, and the step's foods come from a generator in local state. Smallest
+   addition: let a rule's `run()` read the rule's `random.capture` as `inputs`, as an input's draws are.
+4. **A package needs a device class.** The build refuses a game without one (`GAME1003`), though here the root plays
+   alone. `game.ts` declares `nobody`, a class no device plays.
+5. **`tet` projects can't import `devices/logic2/screen.js`.** A project only reads its own `.ts` and `.json` files, and
+   the `tet` package doesn't ship the helper. `picture.ts` keeps its colours as the strip's `rrggbb` text and joins them
+   itself.
+6. **Studio can't preview a Logic board.** It shows a device's `render` as text. A scenario device can set
+   `"deviceType": "logic2"`, and then the simulator runs the real logic2 adapter in mQuickJS. But Studio shows the JSON,
+   not the LEDs.
+7. **Setup values exclude runtime params.** setups.md says a setup's `values` are "the values of `defineGame`'s
+   `params`", but `tet build` refuses runtime ones (`GAME1024`). So a setup can't pick the start length. The docs or the
+   build should say which.
+
+## Playing it on a Logic board
+
+1. **Flash the board.** For play, add the field radio settings:
+   `idf.py -C devices/logic2 -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;../common/field.defaults" build`, then
+   `idf.py -C devices/logic2 -p <port> flash`.
+2. **Make it the root.** On its serial console (the USB port of the USB-UART bridge, 115200 baud), send `root 1`, then
+   `restart`. It answers `TET READY <mac> root=1`.
+3. **Install the game and its setup.** Run `tet build ts/games/snake`, then `tet deploy ts/games/snake --port <port>`.
+   On the [admin page](../../../docs/admin.md), load the setup `.tet/setups/1.json` and make it ready.
+4. **Start.** Press ▶ on the admin page, or send `start` on the console. The 10×10 shows the play sign. Press either
+   middle button to play.
+
+## Tests
+
+- `tet test ts/games/snake` plays `scenario.json` on the simulator with the generic adapter: a reverse refused, two
+  turns and a meal, a middle button refused during a round, three turns and a second meal, a crash into itself, a new
+  round with a reverse refused, a pause that holds the snake, and a crash into the right wall. `expectations.json`
+  checks which presses the rules took and the final screen, `over score 0 best 2 body 47,48,49 food 15`. The same
+  scenario with `"deviceType": "logic2"` and the logic2 button names takes the same presses and ends with the same
+  snake on the LEDs.
+- `ts/test/snake.test.ts` builds the game; runs `step` and `place` on a ring that behaves as Tet's (moving, eating and
+  growing, entering the tail's cell, a crash into itself and into a wall, food only on free cells, a full board); plays
+  the scenario and checks `body`, `food` and `score` at nine moments; and draws the LEDs from given states with the
+  built logic2 adapter (play sign, snake, head, food, score strip, the snake once over, blue while paused).
+- Not run on a board this time; the logic2 firmware builds.
