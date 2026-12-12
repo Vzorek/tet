@@ -44,6 +44,8 @@ idf.py -C devices/semaphore build
 idf.py -C devices/semaphore -p /dev/ttyACM0 flash
 ```
 
+Or, without ESP-IDF, from the [flasher](flasher.md) page: it has the firmware of every push, at full radio power.
+
 NOTE: a firmware built this way has a weak radio, for a table full of devices. For play, add `-DSDKCONFIG_DEFAULTS="sdkconfig.defaults;../common/field.defaults"` to the first build.
 
 All devices of a field need the same version of Tet.

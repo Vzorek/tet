@@ -94,7 +94,7 @@ _visit_ is the card held to the reader. Its _device type_ is the tag's model.
 
 **Hop**:
 One edge of the _network_: two _residents_ within radio reach, or a _guest_ and the
-_host_ it is visiting. Each has a cost:
+_host_ it is visiting. Each has a cost, which exists only to define the _neighborhood_:
 
 | Cost | Between | Networks |
 | --- | --- | --- |

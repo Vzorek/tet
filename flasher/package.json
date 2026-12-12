@@ -1,0 +1,5 @@
+{
+  "type": "module",
+  "private": true,
+  "dependencies": { "esptool-js": "0.7.1" }
+}

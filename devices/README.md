@@ -15,7 +15,29 @@ device folders' bench scripts. What each device is:
 | `s3-root` | [`s3-root/`](s3-root/) | ESP32-S3 N16R8 (16 MiB flash, 8 MiB PSRAM): the same console over UART0, a full root when chosen as root (with a LittleFS history archive), else a resident |
 
 `idf.py build` makes images for the bench, with little radio power. Images for games also take
-`common/field.defaults`, which has full power.
+`common/field.defaults`, which has full power; these are what [`scripts/firmware.py`](../scripts/firmware.py) builds and the
+[flasher](../docs/flasher.md) offers.
+
+## device.json and photos
+
+Every firmware folder (one with `CMakeLists.txt` and `main/`) has a `device.json`; `scripts/firmware.py` fails without it. It
+is all the build and the flasher know of the device type:
+
+```json
+{
+  "name": { "en": "Semaphore", "cs": "Semafor" },
+  "description": { "en": "ESP32-C3 board with lamps; console over USB", "cs": "Deska ESP32-C3 se světly; konzole přes USB" },
+  "chip": "esp32c3",
+  "photos": ["photos/front.webp"]
+}
+```
+
+- `chip` is the ESP-IDF target, the same as `CONFIG_IDF_TARGET` in `sdkconfig.defaults`; the build checks that they agree.
+- `photos` are paths within the folder, the first being what the flasher shows to choose the type by. None yet: the flasher then
+  draws a board with the chip on it.
+
+A photo goes into `<folder>/photos/`: WebP (or JPEG, PNG), 4:3, 800×600, the whole board on a plain background, at most 200 KB
+(the build fails over that). For example `cwebp -q 80 -resize 800 600 board.jpg -o devices/semaphore/photos/front.webp`.
 
 ## semaphore
 

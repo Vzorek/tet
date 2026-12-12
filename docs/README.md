@@ -26,6 +26,7 @@ Then tell it what game you want: who plays, where, for how long, and how one win
 ## Running a game
 
 - [devices.md](devices.md): the device types, what each can do, how to put Tet on them
+- [flasher.md](flasher.md): the page that puts firmware on devices, and how the firmware gets there
 - [admin.md](admin.md): prepare, start and watch a game from the admin page
 - [troubleshooting.md](troubleshooting.md): what to do when a device or a game stops
 
