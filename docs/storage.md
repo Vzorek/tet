@@ -75,7 +75,7 @@ One list of records, only ever added to (`device_journal.hpp`), kept by the comp
 - **`E`**: an event: when, which, and all it read.
 - **`C`**: many ticks at once.
 - **`L`**: a timeline event and what it did.
-- **`R`**: a request, or the end of a transaction. **`H`**: a promise to give something in one.
+- **`R`**: a request, or the end of a transaction, which is numbered 0 and not sent to a partial root. **`H`**: a promise to give something in one.
 - **`V`**: what a card did here.
 - **`W`**: a change of a value of the game. **`A`**: a page of the root's last answer, one record each.
 - **`X`**: a correction.

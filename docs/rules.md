@@ -198,7 +198,7 @@ player.on("buy", transaction({ onPart: "loss" })
 
 A half changes only numbers; a `move` only those in `local` state. A change past a field's limit refuses the trade.
 
-NOTE: a trade that is still open with a neighbor cannot be started again. A fifth open trade gives up the oldest.
+NOTE: a trade that is still open with a neighbor cannot be started again. A fifth open trade that a device starts gives up its oldest. A device that answers with all four taken leaves the offer unanswered, and the other sends it again. The end of a trade stays on the device; with a partial root, trading needs no root.
 
 ## The game
 

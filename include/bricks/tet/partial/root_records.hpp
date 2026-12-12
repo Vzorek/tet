@@ -34,8 +34,8 @@ struct LvarRead {
  * Each holds the LVar values its rule read, whether it applied, the timeline event count after it and the timeline
  * event it emitted, if any, so the timeline event list is part of the journal. A timeline event the session's timeline
  * could not take is kept, marked `refused`: it has no number and does not count, and replay refuses it again from the
- * mark. Values are at their widths with no counts, sized by the root class: a request's data by its rule (a
- * transaction report's `Report::bytes`), a root event's by its captures, the emitted timeline event's by its layout;
+ * mark. Values are at their widths with no counts, sized by the root class: a request's data by its rule,
+ * a root event's by its captures, the emitted timeline event's by its layout;
  * the sequence and the timeline count are u16s (docs/storage.md), an LVar value a u32, and
  * the reads keep their one-byte count. See docs/architecture.md and
  * docs/sessions.md.
@@ -163,12 +163,9 @@ struct RootRecord {
     static constexpr std::uint8_t emitted_flag = 2;
     static constexpr std::uint8_t refused_flag = 4;
 
-    /// The bytes of a `kind` record's values for `code`: a request's or a report's data, or a root event's.
+    /// The bytes of a `kind` record's values for `code`: a request's data, or a root event's.
     template <class Game>
     static std::optional<std::size_t> values_bytes(const Game& game, std::uint8_t kind, std::uint8_t code) {
-        if (kind == request_kind && code == Report::type)
-            return Report::bytes;
-
         return kind == request_kind ? game.data_bytes(Game::Entry::Request, code)
                                     : game.record_bytes(Game::Entry::Event, code);
     }

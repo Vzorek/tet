@@ -63,8 +63,8 @@ inline constexpr std::size_t transaction_changes = 8;
 /// Data values one transaction carries from its initiator to its responder, and their bytes at most, four each.
 inline constexpr std::size_t transaction_data = 4;
 inline constexpr std::size_t transaction_data_bytes = 4 * transaction_data;
-/// Open transactions one device holds in escrow, as initiator or responder; when a new one needs a slot and none is
-/// free, the oldest is abandoned.
+/// Open transactions one device holds in escrow, as initiator or responder. When none is free, an initiator's new one
+/// gives up its oldest, and a responder leaves the offer unanswered.
 inline constexpr std::size_t escrows = 4;
 /// The default RAM budget of one device's transaction tables (`partial::Transactions::bytes`), which a package may set
 /// per device type: its escrows, the transactions it closed last, the answers it owes and its

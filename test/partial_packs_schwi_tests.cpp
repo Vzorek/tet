@@ -4,8 +4,8 @@
 // its periods afterwards, and the base's storm warning shields the packs whose battery holds. It measures a pack's
 // journal over five minutes with its ticks merging and not (docs/storage.md). With a
 // ghost, packs walk up to the charger to buy charge (`sale`, loss), one walks off before its offer is heard and loses
-// its points at the give-up time, and a beaming pack traps the ghost's ectoplasm (`trap`, doubling); the root keeps
-// every side's report (docs/architecture.md).
+// its points at the give-up time, and a beaming pack traps the ghost's ectoplasm (`trap`, doubling); each side journals
+// its ending, which stays on the device (docs/storage.md).
 #include "bricks/tet/node.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/schwi_common.hpp"
@@ -335,23 +335,28 @@ std::uint32_t word(Field& field, std::size_t i, std::size_t word) {
     return field.node(i).partial()->local()->value(word);
 }
 
-/// The reports of transaction `type` by `role` that ended with `ending`, as the root journals them; all with no type.
+/// The endings of transaction `type` by `role` that ended with `ending`, as the devices journal them; all with no type.
 std::size_t reports(Field& field, std::uint8_t type = 0, tet::bayou::TransactionRole role = {},
                     tet::partial::Ending ending = {}) {
-    const auto& game = *field.node(Root).partial()->game();
     std::size_t count = 0;
 
-    field.node(Root).device().journal().records([&](const auto&, std::span<const std::uint8_t> bytes, std::size_t) {
-        if (bytes[0] != tet::partial::RootRecord::request_kind)
-            return true;
+    for (std::size_t i = 0; i < field.count; ++i) {
+        if (i == Root)
+            continue;
 
-        const auto record = tet::partial::RootRecord::decode(bytes, game);
-        const auto report =
-            record.code == tet::partial::Report::type ? tet::partial::Report::decode(record.values) : std::nullopt;
-        count +=
-            report && (type == 0 || (report->transaction == type && report->role == role && report->ending == ending));
-        return true;
-    });
+        field.node(i).device().journal().records([&](const auto&, std::span<const std::uint8_t> bytes, std::size_t) {
+            if (bytes[0] != tet::partial::LocalRecords::request_kind)
+                return true;
+
+            const auto request = tet::partial::LocalRecords::request<tet::partial::Outbox::Request>(bytes);
+            const auto data = std::span(request.data).first(std::min(request.data.size(), tet::partial::Report::bytes));
+            const auto report =
+                request.type == tet::partial::Report::type ? tet::partial::Report::decode(data) : std::nullopt;
+            count += report &&
+                     (type == 0 || (report->transaction == type && report->role == role && report->ending == ending));
+            return true;
+        });
+    }
 
     return count;
 }
@@ -552,7 +557,7 @@ void trade() {
     field.pass(3000ms);
     require(reports(field, sale, Role::Initiator, Ending::Settled) == 1 &&
                 reports(field, sale, Role::Responder, Ending::Settled) == 1,
-            "the root has both sides' reports");
+            "both sides journal their endings");
 
     // Quin walks up, buys, and walks off out of reach before the offer goes out: its points are lost at the give-up
     // time, the sale being loss; the charger never had them.
@@ -564,7 +569,7 @@ void trade() {
     require(word(field, Quin, Points) == 20 && word(field, Charger, Till) == 10, "Quin's 10 points are lost");
     field.move(Quin, {-5, 0});
     field.pass(3000ms);
-    require(reports(field, sale, Role::Initiator, Ending::GivenUp) == 1, "Quin reports its give-up");
+    require(reports(field, sale, Role::Initiator, Ending::GivenUp) == 1, "Quin journals its give-up");
 
     // Pat, beaming beside the ghost and the charger, wears the ghost down; it hands Pat its ectoplasm.
     field.move(Ghost, {1, 4});
@@ -575,11 +580,11 @@ void trade() {
     field.pass(3000ms);
     require(reports(field, trap, Role::Initiator, Ending::Settled) == 1 &&
                 reports(field, trap, Role::Responder, Ending::Settled) == 1,
-            "the root has the trap's reports");
+            "both sides journal the trap's endings");
 
     const auto use = usage(field.node(Pat));
-    std::cout << "trade: Pat's journal " << use.records << " game records, " << use.bytes << " B; the root journals "
-              << reports(field) << " reports\n";
+    std::cout << "trade: Pat's journal " << use.records << " game records, " << use.bytes << " B; the devices journal "
+              << reports(field) << " endings\n";
 
     for (std::size_t i = 0; i < field.count; ++i)
         require(field.node(i).error() == std::nullopt, "nobody failed");

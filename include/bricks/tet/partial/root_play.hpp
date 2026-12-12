@@ -139,11 +139,8 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         publish();
     }
 
-    /// The bytes of request `type`'s data: a transaction report's, or those of a type the root's class has a rule for.
+    /// The bytes of request `type`'s data, of a type the root's class has a rule for.
     std::optional<std::size_t> request_bytes(std::uint8_t type) const {
-        if (type == Report::type)
-            return Report::bytes;
-
         return m_game.rules(type) ? m_game.data_bytes(Game::Entry::Request, type) : std::nullopt;
     }
 

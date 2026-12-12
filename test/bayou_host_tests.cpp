@@ -1232,8 +1232,8 @@ void host_requests_first_after_a_cut(Field& field) {
 }
 
 /**
- * Under a partial root a truck's purchase is resolved within the visit like any: the box's ending is an `R` report in
- * its outbox, which the root acknowledges, and the ware moves from the box to the card.
+ * Under a partial root a truck's purchase is resolved within the visit like any: the box's ending is an `R` record that
+ * stays on the box, never in its outbox, and the ware moves from the box to the card.
  */
 void guest_buys_under_a_partial_root(Field& field) {
     const auto& outbox = field.a().partial()->outbox();
@@ -1241,11 +1241,11 @@ void guest_buys_under_a_partial_root(Field& field) {
     FakeCard card(1500);
     field.settle();
     const auto before = wares();
+    const auto endings = std::ranges::count(kinds(field), tet::partial::LocalRecords::request_kind);
     const auto visit = field.visit(field.a(), card, "buy");
     require(visit.outcome == Outcome::Committed && visit.slot.state[9] == 1 && wares() == before - 1);
-    require(std::ranges::count(outbox.requests(), std::uint8_t{0}, &tet::partial::Outbox::Request::type) == 1);
-    field.settle();
-    require(outbox.requests().empty());
+    require(std::ranges::count(kinds(field), tet::partial::LocalRecords::request_kind) == endings + 1 &&
+            std::ranges::count(outbox.requests(), std::uint8_t{0}, &tet::partial::Outbox::Request::type) == 0);
 }
 
 /// Transactions in two halves within a visit, started by the truck and by the box: both halves, or the starter's error
@@ -1294,7 +1294,16 @@ void refused_purchase(Field& field) {
     require(box(field.a(), 1) == 0);
     const auto visit = field.visit(field.a(), card, "buy");
     require(visit.journaled && !visit.event_refused && visit.slot.state[9] == bought && box(field.a(), 1) == 0);
-    const auto report = Report::decode(field.a().partial()->outbox().requests().back().data);
+    // The box's ending stays on it: its newest `R` record.
+    std::optional<Report> report;
+    tet::DeviceJournal(&field._a_flash.journal).records([&](const auto&, std::span<const std::uint8_t> bytes, auto) {
+        if (bytes[0] == tet::partial::LocalRecords::request_kind) {
+            const auto request = tet::partial::LocalRecords::request<tet::partial::Outbox::Request>(bytes);
+            report = Report::decode(std::span(request.data).first(std::min(request.data.size(), Report::bytes)));
+        }
+
+        return true;
+    });
     require(report && report->ending == tet::partial::Ending::Refused && report->visit);
 
     const auto inspections = visit.slot.state[5];

@@ -56,8 +56,9 @@ namespace bricks::tet::partial {
  * A class with global fields (a game with a full root in the default mode) is their only writer, as of every other
  * field: an action applies all its writes or none, each clamping to its bounds, and nothing from the root
  * overwrites them. Under such a root every
- * record but a `P` is journaled to be sent to the root by `uploads` (a `RecordUplink`), and a part's ending bypasses
- * the outbox. The root's pause corrections are applied by `correct`, each journaled as an `X` record. See
+ * record but a `P` is journaled to be sent to the root by `uploads` (a `RecordUplink`). A part's ending stays on the
+ * device: it never goes through the outbox. The root's pause corrections are applied by `correct`, each journaled as an
+ * `X` record. See
  * docs/storage.md and docs/full-root.md.
  */
 template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Host::Own, public shared::Store {
@@ -448,7 +449,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
         // A reaction whose requests find the outbox full waits with its timeline event, so replay meets the same
         // outcome.
-        m_event_waits = held || !spare_room(m_staged.count);
+        m_event_waits = held || !room(m_staged.count);
 
         if (m_event_waits)
             return Result::Full;
@@ -592,8 +593,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
      * An offer from neighbor `offer.sender`, of class `initiator_class`, heard at `time` (see
      * docs/architecture.md). One for another device, of a type this class
      * does not respond to, or from another class is ignored. A duplicate gets the stored answer, an older one stale; a
-     * new initiator that finds the responder table full, or an offer that finds no room in the outbox for its report or
-     * a timeline event waiting, gets no answer, and the initiator sends it again. Otherwise it is accepted or refused
+     * new initiator that finds the responder table full or a timeline event waiting, or an accept that finds every
+     * escrow slot taken, gets no answer, and the initiator sends it again. Otherwise it is accepted or refused
      * (late, by the rule's guard or action tried on a copy, without the funds for this side's legs or room for the
      * initiator's). A part that ends
      * there (refused, or accepted without legs to give) journals its ending, which applies it, and then owes its
@@ -616,7 +617,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                                                               : Kind::Refuse;
             m_book.owe({.counterpart = initiator, .sequence = offer.sequence, .kind = kind});
             return Result::Ignored;
-        } else if ((!last && !m_book.room(time.game)) || !spare_room(1) || m_event_waits) {
+        } else if ((!last && !m_book.room(time.game)) || m_event_waits) {
             return Result::Ignored;
         }
 
@@ -639,13 +640,9 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             accepted = call && decide(m_game, candidate, *side, *call, context(0, initiator), reads, offered);
         }
 
-        // A new escrow takes a slot: the oldest open one is given up first, and the offer weighed again after it.
-        if (accepted && side->gives() && m_book.full()) {
-            if (!give_up(m_book.oldest(), time))
-                return Result::Full;
-
-            return this->offer(initiator_class, offer, time);
-        }
+        // A new escrow needs a slot: with none free the offer goes unanswered, and the initiator sends it again.
+        if (accepted && side->gives() && m_book.full())
+            return Result::Ignored;
 
         Report report{.transaction = offer.type,
                       .role = Role::Responder,
@@ -930,16 +927,18 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
      * one transaction it may start, fit the outbox.
      */
     bool fits(const bayou::Host::Held& sent) {
-        auto count = m_sent.requests.size() + sent.requests.size() + sent.starts.size();
+        auto count = m_sent.requests.size() + sent.requests.size();
 
+        // A part's ending stays on this device.
         for (const auto& candidate : m_candidates)
-            count += candidate.sent.requests.size();
+            count += static_cast<std::size_t>(std::ranges::count_if(
+                candidate.sent.requests, [](const auto& request) { return request.first != Report::type; }));
 
         m_staged.reset();
         sent.pass(m_staged);
         const auto valid = !m_full && !m_staged.overflow && sent.starts.size() <= 1;
         m_staged.reset();
-        return valid && spare_room(count);
+        return valid && room(count);
     }
 
     /// This device's state after the visit's records so far.
@@ -1139,7 +1138,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
     /**
      * Whether `requests` more fit the outbox's 64 unacknowledged; after a restart the journal holds the same count.
-     * Always under a full root, where no request goes through the outbox.
+     * Always under a full root, where no request goes through the outbox. A part's ending never takes room.
      * @throws HardError With `Error::Requests` if they would number past `max_request_sequence`: a record's u16
      * sequence never wraps.
      */
@@ -1151,11 +1150,6 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             throw HardError(Error::Requests, "the session's 65,535 requests are made");
 
         return m_outbox.requests().size() + requests <= Outbox::capacity;
-    }
-
-    /// Whether `requests` more fit beside the report that each open transaction will end in.
-    bool spare_room(std::size_t requests) const {
-        return requests == 0 || room(requests + m_book.escrows().size());
     }
 
     /**
@@ -1219,8 +1213,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         if (m_game.execute(candidate, call, context(), reads, m_staged) != Game::Outcome::Applied || m_staged.overflow)
             return Result::Refused;
 
-        // The transaction it starts ends in a report, which needs room too; none starts while a timeline event waits.
-        if (!spare_room(m_staged.count + (m_staged.started ? 1 : 0)) || (m_staged.started && m_event_waits))
+        // None starts while a timeline event waits.
+        if (!room(m_staged.count) || (m_staged.started && m_event_waits))
             return Result::Full;
 
         m_staged.write.event = static_cast<std::uint8_t>(call.code);
@@ -1485,13 +1479,12 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     }
 
     /**
-     * Journals a part's ending `report` at `time` as an `R` record of type 0, pushed to be synced (its report to the
-     * root), and applies it. False if the outbox or the journal has no room: the part stays open. The outbox takes the
-     * report alone; under a full root the record uplink carries the record,
-     * numbered 0, and the outbox never sees it.
+     * Journals a part's ending `report` at `time` as an `R` record of type 0, numbered 0, and applies it. False if the
+     * journal has no room: the part stays open. It stays on this device: the outbox never sees it, and under a full
+     * root the record uplink carries the record.
      */
     bool finish(Report report, const Changes& changes, bayou::DeviceTime time) {
-        if (m_full || !room(1))
+        if (m_full)
             return false;
 
         m_staged.reset();
@@ -1499,20 +1492,12 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         Live reads(m_interactions, time);
         const auto rest = ended(candidate, report, changes, reads);
         const auto encoded = report.encode();
-        typename Outbox::Request request{.sequence = uploads ? 0 : m_outbox.made() + 1,
-                                         .type = Report::type,
-                                         .data = {encoded.begin(), encoded.end()}};
+        typename Outbox::Request request{.type = Report::type, .data = {encoded.begin(), encoded.end()}};
         request.data.insert(request.data.end(), rest.begin(), rest.end());
         LocalRecords::Bytes bytes;
-        request.handle = journal(LocalRecords::encode(request, bytes), true);
 
-        if (!request.handle)
+        if (!journal(LocalRecords::encode(request, bytes)))
             return false;
-
-        request.data.resize(Report::bytes);
-
-        if (!uploads && !m_outbox.push(request))
-            throw std::runtime_error("a report overflows the outbox");
 
         // An open escrow's `P` waits for its removal (`end`), so that no held mark of it follows its ending.
         const auto initiator = report.role == Role::Initiator ? m_owner : report.counterpart;
@@ -1883,17 +1868,16 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     }
 
     /// Journals the staged write as a `W` record, then each staged request as an `R` record pushed to be synced, which
-    /// it hands to the outbox.
+    /// it hands to the outbox. A visit's transaction ending, numbered 0, stays on this device (`finish`).
     void send() {
         write(m_staged.write);
 
         for (std::size_t i = 0; i < m_staged.count; ++i) {
             auto request = m_staged.requests[i];
-            // Under a full root only a visit's transaction endings are staged, which the record uplink carries
-            // (`finish`).
-            request.sequence = uploads ? 0 : m_outbox.made() + 1;
+            const auto ending = request.type == Report::type;
+            request.sequence = uploads || ending ? 0 : m_outbox.made() + 1;
             LocalRecords::Bytes bytes;
-            request.handle = upload(LocalRecords::encode(request, bytes), true);
+            request.handle = upload(LocalRecords::encode(request, bytes), !ending);
 
             // Reserved with its record, so this holds; if not, the request still goes out from RAM, the device is full,
             // and a restart journals it again from replay.
@@ -1902,10 +1886,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             else
                 m_full = true;
 
-            if (request.type == Report::type)
-                request.data.resize(Report::bytes);
-
-            if (!uploads && !m_outbox.push(request))
+            if (!uploads && !ending && !m_outbox.push(request))
                 throw std::runtime_error("requests overflow the outbox");
         }
 
@@ -2245,15 +2226,21 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                     auto request = LocalRecords::request<typename Outbox::Request>(bytes);
                     request.handle = entry.handle;
 
-                    // The outbox takes a part's ending as its report alone.
-                    if (request.type == Report::type)
-                        request.data.resize(Report::bytes);
+                    // A part's ending, numbered 0, stays on this device.
+                    if (request.type == Report::type) {
+                        const auto ending = std::ranges::find(boot.pending, Report::type, &Outbox::Request::type);
 
-                    std::erase_if(boot.pending, [&](const auto& made) { return made.sequence <= request.sequence; });
-                    boot.made = std::max(boot.made, request.sequence);
+                        if (ending != boot.pending.end())
+                            boot.pending.erase(ending);
+                    } else {
+                        std::erase_if(boot.pending, [&](const auto& made) {
+                            return made.type != Report::type && made.sequence <= request.sequence;
+                        });
+                        boot.made = std::max(boot.made, request.sequence);
 
-                    if (boot.first_unsynced && index >= *boot.first_unsynced)
-                        boot.unsynced.push_back(request);
+                        if (boot.first_unsynced && index >= *boot.first_unsynced)
+                            boot.unsynced.push_back(request);
+                    }
 
                     if (index >= after) {
                         replay.apply(played, bytes);
@@ -2299,10 +2286,13 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         write(boot.unwritten);
 
         for (auto& request : boot.pending) {
+            const auto ending = request.type == Report::type;
             LocalRecords::Bytes bytes;
-            request.handle = upload(LocalRecords::encode(request, bytes), true);
+            request.handle = upload(LocalRecords::encode(request, bytes), !ending);
             m_full = m_full || !request.handle;
-            boot.unsynced.push_back(request);
+
+            if (!ending)
+                boot.unsynced.push_back(request);
         }
 
         // Under a full root the record uplink sends what is unsynced.
@@ -2323,7 +2313,9 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
      * a visit neither, so that it takes no resident's entry.
      */
     void resolved(const typename Outbox::Request& request, std::vector<Transactions::Escrow>& held) {
-        const auto report = request.type == Report::type ? Report::decode(request.data) : std::nullopt;
+        // An ending's record holds its report, then what it changed.
+        const auto data = std::span(request.data).first(std::min(request.data.size(), Report::bytes));
+        const auto report = request.type == Report::type ? Report::decode(data) : std::nullopt;
 
         if (!report || report->role != Role::Responder || report->visit)
             return;
@@ -2355,7 +2347,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     void made(Boot& boot) {
         for (std::size_t i = 0; i < m_staged.count; ++i) {
             auto request = m_staged.requests[i];
-            request.sequence = ++boot.made;
+            request.sequence = request.type == Report::type ? 0 : ++boot.made;
             boot.pending.push_back(request);
         }
 
