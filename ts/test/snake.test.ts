@@ -39,7 +39,7 @@ test("snake builds as a partial-root package that the Logic board, the root, pla
     const result = await buildGame(project, dir);
     assert.deepEqual(result.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)), []);
     assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-game-generic.js", "adapter-game-logic2.js",
-      "class-1.js", "class-2.js", "package.bin", "setup-1.json"]);
+      "class-1.js", "package.bin", "setup-1.json"]);
     const bytes = Buffer.from(await readFile(join(dir, "package.bin")));
     assert.ok(bytes.length < 64 * 1024, "a package is at most 64 KB");
   } finally { await rm(dir, { recursive: true, force: true }); }
@@ -103,15 +103,15 @@ test("the simulator plays scenario.json: turns, meals, a crash into itself, a ne
   assert.deepEqual(result.failures, []);
   // The game's state by time: the last line of what the generic screen shows.
   const at = new Map(result.changes.map(change => [change.slice(0, change.indexOf(" s,")), change.split("\n").pop()]));
-  assert.equal(at.get("1.5"), "playing score 0 best 0 body 42,43,44 food 56");
-  assert.equal(at.get("2.6"), "playing score 0 best 0 body 43,44,54 food 56");
-  assert.equal(at.get("5"), "playing score 1 best 0 body 44,54,55,56 food 52");
-  assert.equal(at.get("12.5"), "playing score 2 best 0 body 65,64,63,62,52 food 8");
-  assert.equal(at.get("15"), "over score 2 best 2 body 64,63,62,52,53 food 8");
-  assert.equal(at.get("15.5"), "playing score 0 best 2 body 42,43,44 food 15");
-  assert.equal(at.get("18"), "paused score 0 best 2 body 44,45,46 food 15");
-  assert.equal(at.get("21"), "playing score 0 best 2 body 45,46,47 food 15");
-  assert.equal(at.get("24"), "over score 0 best 2 body 47,48,49 food 15");
+  assert.equal(at.get("1.5"), "playing score 0 best 0 body 42,43,44 food 46");
+  assert.equal(at.get("2"), "playing score 0 best 0 body 43,44,54 food 46");
+  assert.equal(at.get("5"), "playing score 1 best 0 body 54,55,45,46 food 79");
+  assert.equal(at.get("11"), "playing score 2 best 0 body 66,76,77,78,79 food 31");
+  assert.equal(at.get("14"), "over score 2 best 2 body 77,78,79,69,68 food 31");
+  assert.equal(at.get("15.5"), "playing score 0 best 2 body 42,43,44 food 40");
+  assert.equal(at.get("18"), "paused score 0 best 2 body 44,45,46 food 40");
+  assert.equal(at.get("21"), "playing score 0 best 2 body 45,46,47 food 40");
+  assert.equal(at.get("24"), "over score 0 best 2 body 47,48,49 food 40");
 });
 
 type Colour = string;

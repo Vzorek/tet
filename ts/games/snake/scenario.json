@@ -46,16 +46,28 @@
    "name": "enter"
   },
   {
+   "time": 3500,
+   "type": "input",
+   "device": 0,
+   "name": "up"
+  },
+  {
+   "time": 4500,
+   "type": "input",
+   "device": 0,
+   "name": "right"
+  },
+  {
    "time": 5500,
    "type": "input",
    "device": 0,
    "name": "down"
   },
   {
-   "time": 6500,
+   "time": 8500,
    "type": "input",
    "device": 0,
-   "name": "left"
+   "name": "right"
   },
   {
    "time": 11500,
@@ -67,7 +79,7 @@
    "time": 12500,
    "type": "input",
    "device": 0,
-   "name": "right"
+   "name": "left"
   },
   {
    "time": 13500,

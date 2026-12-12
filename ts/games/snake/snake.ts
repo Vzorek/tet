@@ -20,7 +20,7 @@ export interface Snake {
 
 /**
  * The next of the round's random numbers: one Tet draw starts the round (`start`'s `roll`), and each food takes the next
- * from it, as a rule run by a timer can't hand its draw to a JS callback (README.md, "What Tet lacked").
+ * from it, as the tick's rule can't hand its draw to a JS callback (README.md, "What Tet lacked").
  */
 function advance(draw: number) {
   return (Math.imul(draw, 1103515245) + 12345) & 0x7fffffff;

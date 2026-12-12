@@ -46,14 +46,14 @@ The state (`game.state.local`):
 The rules:
 
 - **`start`** (a middle button): `game.input("start", { roll: random.u32(...) })`, a `run()` callback that makes a new
-  snake, places the first food from `roll`, and starts the timer `step` for a second later. Only when no round is on.
+  snake and places the first food from `roll`. Only when no round is on.
 - **`up`, `right`, `down`, `left`** (the arrows): plain actions, `next.set(way)`, with a precondition that a round is
   on and that `heading` is not the opposite way. So a reverse is refused by the rule, not by the screen.
-- **The timer `step`**: a `run()` callback (`snake.ts`, `step`). It takes `next` as the new `heading`, computes the new
-  head from `body.last()`, and ends the round at a wall or on the body (but not on the cell the tail leaves). On the
-  food it appends the head, adds a point and places a new food; else it drops the tail and appends the head. While the
-  round goes on it starts `step` again for a second later. The game has no `every`, so the timer that restarts itself
-  is its tick; a timer's delay is at least a second, which is the speed chosen.
+- **The step**: `game.every(seconds(1), ...)`, the game's tick, which the root runs while the game is not paused, with
+  the precondition that a round is on. A `run()` callback (`snake.ts`, `step`). It takes `next` as the new `heading`,
+  computes the new head from `body.last()`, and ends the round at a wall or on the body (but not on the cell the tail
+  leaves). On the food it appends the head, adds a point and places a new food; else it drops the tail and appends the
+  head. A second is the shortest period of an `every`, which is the speed chosen.
 - **The food** (`snake.ts`, `place`): A random number below the count of free cells (`100 -
   body.size()`); then the cells from the top left, skipping those in `body`, one less for each free one, until it is
   zero there. No free cell ends the round.
@@ -64,7 +64,7 @@ input, never `head + 1`, so the new head can't be computed; and there is no loop
 the DSL's way for this: it runs on the root as part of the event, and a replay computes the same. The cost is that the
 build's checker can't verify it (`GAME1019`), and treats both events as changing anything they name.
 
-**The randomness.** `start`'s `roll` is a Tet draw, the same wherever the event is replayed. The timer's rule can't
+**The randomness.** `start`'s `roll` is a Tet draw, the same wherever the event is replayed. The tick's rule can't
 hand a draw to its callback (below), so each food after the first takes the next number of a small generator from
 `draw`, which is local state (`snake.ts`, `advance`). A replay computes the same foods; there is one real draw a round.
 
@@ -100,19 +100,17 @@ Each item is what a designer would need, found while building this game.
    (`GAME1019`). Smallest additions for the food alone: a bounded loop over a range in actions, or a helper such as
    `random.free(<list>, <cells>)` that draws one of the cells not in a list. A declarative step would also need amounts
    computed from a list element (`body.last()` plus a field) and tests on them.
-3. **A timer's rule can't give its callback a random draw.** `random.capture` in a rule is invisible to its `run()`
-   (`device-class.ts` skips `run` when it looks for the rule's draws, and a timer's callback types have no `inputs`), and
-   a timer takes no input. So only `start` draws, and the step's foods come from a generator in local state. Smallest
+3. **A tick's rule can't give its callback a random draw.** `random.capture` in a rule is invisible to its `run()`
+   (`device-class.ts` skips `run` when it looks for the rule's draws, and a tick's callback types have no `inputs`), and
+   a tick takes no input. So only `start` draws, and the step's foods come from a generator in local state. Smallest
    addition: let a rule's `run()` read the rule's `random.capture` as `inputs`, as an input's draws are.
-4. **A package needs a device class.** The build refuses a game without one (`GAME1003`), though here the root plays
-   alone. `game.ts` declares `nobody`, a class no device plays.
-5. **`tet` projects can't import `devices/logic2/screen.js`.** A project only reads its own `.ts` and `.json` files, and
+4. **`tet` projects can't import `devices/logic2/screen.js`.** A project only reads its own `.ts` and `.json` files, and
    the `tet` package doesn't ship the helper. `picture.ts` keeps its colours as the strip's `rrggbb` text and joins them
    itself.
-6. **Studio can't preview a Logic board.** It shows a device's `render` as text. A scenario device can set
+5. **Studio can't preview a Logic board.** It shows a device's `render` as text. A scenario device can set
    `"deviceType": "logic2"`, and then the simulator runs the real logic2 adapter in mQuickJS. But Studio shows the JSON,
    not the LEDs.
-7. **Setup values exclude runtime params.** setups.md says a setup's `values` are "the values of `defineGame`'s
+6. **Setup values exclude runtime params.** setups.md says a setup's `values` are "the values of `defineGame`'s
    `params`", but `tet build` refuses runtime ones (`GAME1024`). So a setup can't pick the start length. The docs or the
    build should say which.
 
@@ -131,9 +129,10 @@ Each item is what a designer would need, found while building this game.
 ## Tests
 
 - `tet test ts/games/snake` plays `scenario.json` on the simulator with the generic adapter: a reverse refused, two
-  turns and a meal, a middle button refused during a round, three turns and a second meal, a crash into itself, a new
-  round with a reverse refused, a pause that holds the snake, and a crash into the right wall. `expectations.json`
-  checks which presses the rules took and the final screen, `over score 0 best 2 body 47,48,49 food 15`. The same
+  turns, a middle button refused during a round, two turns and a meal, two turns and a second meal, three turns into
+  itself, a new round with a reverse refused, a pause that holds the snake, and a crash into the right wall. The steps
+  come on the game's whole seconds. `expectations.json` checks which presses the rules took and the final screen,
+  `over score 0 best 2 body 47,48,49 food 40`. The same
   scenario with `"deviceType": "logic2"` and the logic2 button names takes the same presses and ends with the same
   snake on the LEDs.
 - `ts/test/snake.test.ts` builds the game; runs `step` and `place` on a ring that behaves as Tet's (moving, eating and

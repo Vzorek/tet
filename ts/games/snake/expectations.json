@@ -12,7 +12,7 @@
  {
   "device": 0,
   "field": "shown",
-  "equals": "..........\n..........\n..........\n..........\n.......xxx\n..........\n..........\n..........\n..........\n..........\nover score 0 best 2 body 47,48,49 food 15"
+  "equals": "..........\n..........\n..........\n..........\n.......xxx\n..........\n..........\n..........\n..........\n..........\nover score 0 best 2 body 47,48,49 food 40"
  },
  {
   "action": 1,
@@ -60,6 +60,14 @@
  },
  {
   "action": 12,
+  "accepted": true
+ },
+ {
+  "action": 13,
+  "accepted": true
+ },
+ {
+  "action": 14,
   "accepted": false
  }
 ]
