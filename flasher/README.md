@@ -1,7 +1,7 @@
 # Flasher
 
 A page that installs Tet's firmware on devices; how it behaves, where the firmware comes from and why: [flasher](../docs/flasher.md).
-It is published at https://vzorek.github.io/tet/ by the `firmware` GitHub Action.
+It is published at https://tet.vzorek.com/ by the `firmware` GitHub Action.
 
 A local site, with ESP-IDF's environment, npm and cmake:
 

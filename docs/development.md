@@ -50,7 +50,7 @@ build directory of their own ([radio power](devices.md#radio-power)). `radio_pow
 scripts' refusal of a build for games.
 
 Every push to GitHub builds the firmware of every folder in `devices/`, at full radio power, and publishes it with the
-[flasher](flasher.md) on GitHub Pages: `https://vzorek.github.io/tet/`, the index at `firmware/index.json`. The Action
+[flasher](flasher.md) on GitHub Pages: `https://tet.vzorek.com/`, the index at `firmware/index.json`. The Action
 `.github/workflows/firmware.yml` runs `scripts/firmware.py`, which does all of it:
 
 ```sh

@@ -302,7 +302,9 @@ def publish(options):
         build(argparse.Namespace(stage=stage, bench=False, dirty=False, branch=options.branch, branch_out=options.branch_out,
                                  builds=options.builds, j=options.j))
     remote, ref = options.remote, f'refs/heads/{options.branch_out}'
-    branches = ','.join(line.split('refs/heads/', 1)[1] for line in git('ls-remote', '--heads', remote).splitlines())
+    # Releases are tags; a build is named by its branch or tag (GITHUB_REF_NAME), and stays while that is on origin.
+    refs = [line.split('\t', 1)[1] for line in git('ls-remote', '--heads', '--tags', remote).splitlines()]
+    branches = ','.join(ref.split('/', 2)[2] for ref in refs if not ref.endswith('^{}'))
 
     for attempt in range(5):
         old = git('ls-remote', remote, ref).split('\t')[0]

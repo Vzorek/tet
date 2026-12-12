@@ -1,7 +1,7 @@
 # Flasher
 
 A web page that puts Tet's firmware on a device over USB, in Chrome, Edge or a recent Firefox. It is served by GitHub Pages
-together with the firmware: every push to the repository builds the firmware of every device type and adds it there.
+together with the firmware: a version tag (`v*`) builds the firmware of every device type and adds it there as a release.
 
 ## Using it
 
@@ -41,8 +41,10 @@ prefix>`, `lang=en|cs`, `speed=921600|460800|115200`, `erase=1`, `log`.
   as a single commit without parents. It pushes with `--force-with-lease`; if another publish came in between, it starts again
   from the new tip, up to five times.
 
-The Action has three jobs: `build` in the `espressif/idf:v6.1` container, on every push to any branch but `firmware` and on
-`workflow_dispatch`; `publish`, which runs `publish stage` with the build's artifact; `deploy`, which deploys the tip of the
+The Action has three jobs: `build` in the `espressif/idf:v6.1` container, on a push to any branch but `firmware` that changes
+what firmware is made of (`devices/`, `include/`, `bricks.commit`, the flasher's page, `scripts/firmware.py`, the workflow), on
+every `v*` tag and on `workflow_dispatch`; `publish`, only for a tag or `workflow_dispatch`, which runs `publish stage` with
+the build's artifact; `deploy`, which deploys the tip of the
 `firmware` branch to GitHub Pages. `workflow_dispatch` with `deploy_only` runs `deploy` alone. Builds of one branch cancel the older ones still running, except on `main`, whose every commit
 is kept. Deploys are in one concurrency group: a waiting deploy is replaced by a newer one, which deploys a tip that has
 everything. The build caches ccache and the component manager's downloads, keyed by `bricks.commit` and the locks.
@@ -61,13 +63,14 @@ builds of uncommitted changes, unless `site --bench` is given for trying the pag
 
 ### Pruning
 
-Of `main`, the builds of the newest 20 commits stay (`--keep`); of every other branch, the newest commit only. Builds of branches
-that are no longer on `origin` are dropped at the next publish. A rebuild of the same commit on the same branch replaces its
+A build is named by its tag or branch. Each tag keeps its build, a release, while the tag is on `origin`; of `main`, the builds of
+the newest 20 commits stay (`--keep`); of every other branch, the newest commit only. Builds of tags and branches that are no
+longer on `origin` are dropped at the next publish. A rebuild of the same commit on the same branch replaces its
 entry. Files are named by their content, so a part that did not change between commits is stored once.
 
 ## index.json
 
-`firmware/index.json` beside the page (`https://vzorek.github.io/tet/firmware/index.json` on Pages), schema 1. Paths are relative to it. Builds are newest first; one entry per
+`firmware/index.json` beside the page (`https://tet.vzorek.com/firmware/index.json` on Pages), schema 1. Paths are relative to it. Builds are newest first; one entry per
 device type and commit:
 
 ```json
@@ -106,7 +109,7 @@ A change to this shape changes `schema`; the page refuses an index of another sc
 
 ## Where it is published, and why
 
-GitHub Pages, at `https://vzorek.github.io/tet/`: the page at the root, the firmware under `firmware/`. Pages serves every file
+GitHub Pages, at `https://tet.vzorek.com/`: the page at the root, the firmware under `firmware/`. Pages serves every file
 with `Access-Control-Allow-Origin: *`, so a flasher served elsewhere (Studio's host, a local server) can read the index and the
 parts too. GitHub Release assets were turned down: their downloads redirect from `github.com` to
 `release-assets.githubusercontent.com`, and neither answer has `Access-Control-Allow-Origin`, so a browser refuses them. The

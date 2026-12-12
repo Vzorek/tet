@@ -1,8 +1,18 @@
 # Builds every firmware in devices/ and publishes it with the flasher on GitHub Pages: docs/flasher.md. scripts/firmware.py does the work.
 name: firmware
 on:
+  # A build when something firmware is made of changes; a release, published to the flasher, for a version tag.
   push:
     branches-ignore: [firmware]  # What this publishes.
+    tags: ['v*']  # Path filters do not apply to tags.
+    paths:
+      - 'devices/**'
+      - 'include/**'
+      - 'bricks.commit'
+      - 'flasher/**'
+      - 'admin/offline/**'
+      - 'scripts/firmware.py'
+      - '.github/workflows/firmware.yml'
   workflow_dispatch:
     inputs:
       deploy_only:
@@ -48,6 +58,7 @@ jobs:
   # Into the firmware branch, which holds what Pages serves; a publish that comes meanwhile makes the script try again.
   publish:
     needs: build
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

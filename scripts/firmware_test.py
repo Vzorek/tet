@@ -102,6 +102,12 @@ class Index(unittest.TestCase):
         index = firmware.merge(old, [entry('a', 'main', 'e' * 40, '2026-12-02T00:00:00Z')], keep=20, branches={'main'})
         self.assertEqual([(b['branch'], b['date']) for b in index['builds']], [('main', '2026-12-02T00:00:00Z')])
 
+    def test_each_release_tag_keeps_its_build(self):
+        old = {'schema': 1, 'builds': [entry('a', 'v0.1.0', 'f' * 40, '2026-12-01T00:00:00Z')]}
+        index = firmware.merge(old, [entry('a', 'v0.2.0', 'e' * 40, '2026-12-02T00:00:00Z')], keep=20,
+                               branches={'main', 'v0.1.0', 'v0.2.0'})
+        self.assertEqual([b['branch'] for b in index['builds']], ['v0.2.0', 'v0.1.0'])
+
     def test_photos_are_in_the_index(self):
         index = firmware.merge({}, [entry('a', 'main', 'e' * 40, '2026-12-02T00:00:00Z', ['files/0123.webp'])], keep=20)
         firmware.check_index(index)
