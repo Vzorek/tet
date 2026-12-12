@@ -18,7 +18,7 @@ class Port {
       const command = new TextDecoder().decode(bytes).trim(), [verb] = command.split(' ');
       this.commands.push(command);
       if (verb === this.lose) { this.lose = ''; if (this.stuck) await new Promise(() => {}); return; }
-      if (command === 'root 1 now') { this.root = 1; this.say('TET ROLE root=1\nTET OK root 0\n'); return; }
+      if (command === 'root 1 now') { this.root = 1; this.say('TET ROLE root=1\nTET OK root 1\n'); return; }
       if (this.mac) this.say(verb === 'status' ? status(this.mac, this.root) : verb.startsWith('sync') ? `TET ERROR ${verb}: unknown command\n` : `TET OK ${verb} 1\n`);
     } });
   }

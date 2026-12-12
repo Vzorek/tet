@@ -584,13 +584,13 @@ void console_views() {
     field.pass(5000ms);
     field.move(Pat, {1, 5});
     check(field.settle([&] { return field.pack(Pat, "docked") == 1; }), "Pat docks at A");
-    const auto arrival = std::format("{:x}.{:x}.e.", mac(Pat), mac(ChargerA));
+    const auto arrival = std::format("{:012x}.{:012x}.e.", mac(Pat), mac(ChargerA));
     check(field.settle([&] { return query("encounters 0").find(arrival) != std::string::npos; }),
           "the root admits Pat's arrival");
 
     // The root itself, then the four devices, then the end.
     const auto root = query("device 0");
-    check(root.starts_with("TET OK device 5 20000000000 2 root 0 0 0 "), "index 0 is the root: " + root);
+    check(root.starts_with("TET OK device 5 020000000000 2 root 0 0 0 "), "index 0 is the root: " + root);
     check(query("device 5") == "TET OK device 5 0", "an index past the devices ends the list");
     check(refused("device") && refused("device x") && refused("device 1 2"), "malformed queries are refused");
 
@@ -631,7 +631,7 @@ void console_views() {
 
     // Pat walks back out of A's reach: it leaves A, after what the organizer read last.
     field.move(Pat, {5, 0});
-    const auto departure = std::format("{:x}.{:x}.l.", mac(Pat), mac(ChargerA));
+    const auto departure = std::format("{:012x}.{:012x}.l.", mac(Pat), mac(ChargerA));
     check(field.settle([&] { return query("encounters " + newest).find(departure) != std::string::npos; }),
           "Pat leaving A is logged after what the organizer read: " + query("encounters 0") + " undocked " +
               std::to_string(field.pack(Pat, "undocked")));

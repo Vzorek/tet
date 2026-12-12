@@ -533,6 +533,8 @@ class Console {
         } else if (name == "root") {
             // `root 1` from the next restart, `root 1 now` at once, `root 0` from the next restart.
             const bool root = read_hex(in) != 0;
+            // Answered with the setting asked for: `TET OK root 1`.
+            result = root;
             std::string when;
             in >> when;
 

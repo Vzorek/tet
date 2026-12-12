@@ -61,8 +61,8 @@ Prints the failure log, oldest first: `TET FAILURE <error> session=<session> upt
 
 ### `root <0|1> [now]`
 
-- **`root 1 now`**: makes the device the root at once, without a restart: it starts again as the root, prints `TET ROLE root=1`, and answers `TET OK root 0`. A command after it goes to the root. On a former root that listens at boot it ends the listening.
-- **`root 1`**: the root from the next restart, without listening at that boot.
+- **`root 1 now`**: makes the device the root at once, without a restart: it starts again as the root, prints `TET ROLE root=1`, and answers `TET OK root 1`. A command after it goes to the root. On a former root that listens at boot it ends the listening.
+- **`root 1`**: the root from the next restart, without listening at that boot. Each `root` answers with the value it was given: `TET OK root 1` or `TET OK root 0`.
 - **`root 0`**: an ordinary device from the next restart.
 
 A device that becomes the root begins its root journal anew, unless it is the root already or listens at boot ([what it keeps](devices.md#what-it-keeps)).

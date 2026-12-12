@@ -170,7 +170,7 @@ class Root:
                     continue
                 if line == 'root 1 now':
                     self.root = 1
-                    os.write(self.fd, b'TET ROLE root=1\r\nTET OK root 0\r\n')
+                    os.write(self.fd, b'TET ROLE root=1\r\nTET OK root 1\r\n')
                     continue
                 if op == 'status':
                     reply = f'TET STATUS mac=020000000001 root={self.root} seq={self.seq} session={self.session:08x} setup={self.setup:04x} game={self.game:016x} running={self.running} started={int(self.started)} provisioning={self.provisioning} error={self.hard_error or "none"} uptime=1234'
@@ -353,11 +353,11 @@ class Root:
             d = self.devices[argument]
             ms = int((time.monotonic() - d['at']) * 1000) if 'at' in d else d['heard']
             heard = '-' if ms is None else format(ms, 'x')
-            return f"TET OK device {count:x} {d['id']:x} {d['class']:x} {d['kind']} 9 {heard} {int(d['broken'])} {d['values'] or '-'}"
+            return f"TET OK device {count:x} {d['id']:012x} {d['class']:x} {d['kind']} 9 {heard} {int(d['broken'])} {d['values'] or '-'}"
         if op == 'fields':
             fields = self.fields.get(argument, [])
             return f"TET OK fields {argument:x} {len(fields):x} 0 {','.join(fields) or '-'}"
         newest = len(self.encounters)
         oldest = max(min(1, newest), newest - 63)
-        entries = [f'{i:x}.{a:x}.{b:x}.{kind}.0' for i, (a, b, kind) in enumerate(self.encounters, 1) if i > argument and i >= oldest][:16]
+        entries = [f'{i:x}.{a:012x}.{b:012x}.{kind}.0' for i, (a, b, kind) in enumerate(self.encounters, 1) if i > argument and i >= oldest][:16]
         return f"TET OK encounters {newest:x} {oldest:x} {','.join(entries) or '-'}"

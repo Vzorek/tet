@@ -179,7 +179,7 @@ void make_root() {
             asked.emplace_back(command);
             if (command == "root 1 now") {
                 root = true;
-                return "TET OK root 0";
+                return "TET OK root 1";
             }
 
             return "TET STATUS mac=020000000009 root=" + std::string(root ? "1" : "0") +

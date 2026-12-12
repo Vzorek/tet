@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bricks/tet/partial/encounter_log.hpp"
+#include "bricks/tet/wire.hpp"
 #include "bricks/tet/words.hpp"
 
 #include <algorithm>
@@ -39,7 +40,8 @@ struct Reply {
  * Read-only bounded console queries of a full root's views, for the organizer's live view (docs/console.md,
  * docs/admin-internals.md). `session` is the root's partial session (`Node::partial()`), null when none is loaded; `root` is
  * the root's own id. Answers nothing for a command that is not one of them; throws for a malformed one or when no
- * full root's views are loaded: no session, or a partial root. All numbers are hexadecimal. A reply is at most about 3 KiB: the longest is
+ * full root's views are loaded: no session, or a partial root. All numbers are hexadecimal; an ID, a MAC or a card's, has
+ * 12 digits. A reply is at most about 3 KiB: the longest is
  * `fields` for 64 fields with 64-bit ranges (64 × 45 bytes); a `device` reply holds at most 256 state bytes of values
  * (about 0.7 KiB), an `encounters` reply 16 entries (about 1.1 KiB).
  *
@@ -80,6 +82,8 @@ std::optional<std::string> views_query(const Run* session, std::uint64_t root, s
 
     Reply out;
     out << "TET OK " << verb << ' ';
+    // A device's id, a MAC or a card's, at its 12 digits (docs/console.md).
+    const auto mac = [](std::uint64_t id) { return detail::hex_number(id, 12); };
 
     if (verb == "encounters") {
         const auto& log = views->encounters();
@@ -93,7 +97,7 @@ std::optional<std::string> views_query(const Run* session, std::uint64_t root, s
 
         for (auto i = first; log.newest() != 0 && i <= last; ++i) {
             const auto& entry = log.at(static_cast<std::uint32_t>(i));
-            out << (i == first ? "" : ",") << entry.number << '.' << entry.device << '.' << entry.neighbor << '.'
+            out << (i == first ? "" : ",") << entry.number << '.' << mac(entry.device) << '.' << mac(entry.neighbor) << '.'
                 << kinds[static_cast<std::size_t>(entry.kind)] << '.' << entry.made;
         }
 
@@ -149,14 +153,14 @@ std::optional<std::string> views_query(const Run* session, std::uint64_t root, s
     };
 
     if (number == 0) {
-        out << root << ' ' << session->class_index() << " root 0 0 0 ";
+        out << mac(root) << ' ' << session->class_index() << " root 0 0 0 ";
         values(*session->game(), session->root()->state());
         return out.text;
     }
 
     const auto& device = *devices[number - 1];
     const auto heard = session->heard(device.id);
-    out << device.id << ' ' << device.class_index << ' ' << (device.owner ? "member " : "guest ") << device.admitted
+    out << mac(device.id) << ' ' << device.class_index << ' ' << (device.owner ? "member " : "guest ") << device.admitted
         << ' ';
 
     if (heard && *heard <= now_ms)
