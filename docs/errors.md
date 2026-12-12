@@ -30,7 +30,7 @@ The build checks a game before it can run. What it says has a number, `GAME1005`
 A game:
 
 - 32 classes, the game among them
-- 1367 bytes of timeline events in a session. One takes 7 and its values; a pause and resume take 12; a change of a runtime param counts as an event.
+- 1359 bytes of timeline events in a session. One takes 7 and its values; a pause and resume take 12; a change of a runtime param counts as an event.
 - 64 setup values, counted over all classes
 - 255 [values of the game](state.md#values-of-the-game) and [counts of devices](state.md#other-devices) together
 - 64 KB, once built

@@ -24,7 +24,7 @@ namespace bricks::tet {
  * more; or tells a device by Flood that it admitted it with its class, or to show itself.
  *
  * Wire format, little endian: the tag, u32 session, the device's 6-byte id, u8 what, and for a link str8 class, for an
- * answer u8 class index and u32 owner number (0 but under a full root).
+ * answer u8 class index and u32 owner number.
  */
 struct LinkFrame {
     static constexpr std::uint8_t tag = 0xcb;
@@ -97,11 +97,15 @@ class LinkSender final : public Airtime::Source {
     static constexpr std::uint64_t period_ms = 2000;
     static constexpr unsigned times = 3;
 
-    /// In place of what was on its way to the device, a blink beside it.
+    /// In place of what was on its way to the device: a blink beside the rest, and an answer beside a link, which
+    /// replaces an answer.
     void send(LinkFrame frame) {
-        const auto blink = frame.what == LinkFrame::What::Blink;
+        const auto kind = [](LinkFrame::What what) {
+            return what == LinkFrame::What::Blink ? 0 : what == LinkFrame::What::Joined ? 1 : 2;
+        };
         std::erase_if(m_due, [&](const Due& due) {
-            return due.frame.id == frame.id && (due.frame.what == LinkFrame::What::Blink) == blink;
+            return due.frame.id == frame.id &&
+                   (kind(due.frame.what) == kind(frame.what) || (kind(frame.what) == 2 && kind(due.frame.what) == 1));
         });
         const auto left = frame.what == LinkFrame::What::Joined ? 1u : times;
         m_due.push_back({.frame = std::move(frame), .left = left});

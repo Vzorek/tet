@@ -78,6 +78,20 @@ class Library {
         return find(id) != nullptr;
     }
 
+    /// The hash of a stored object's bytes (`object_id`), which names a setup's content beside its number.
+    /// @throws std::runtime_error If it is not stored.
+    std::uint64_t content_hash(std::uint64_t id) const {
+        if (const auto known = m_hashes.find(id); known != m_hashes.end())
+            return known->second;
+
+        return m_hashes[id] = object_id(read(id));
+    }
+
+    /// Whether the object `id` is stored with these contents.
+    bool contains(std::uint64_t id, std::uint64_t hash) const {
+        return contains(id) && content_hash(id) == hash;
+    }
+
     const Item* find(std::uint64_t id) const {
         const auto it = std::find_if(m_items.begin(), m_items.end(), [&](const Item& i) { return i.id == id; });
         return it == m_items.end() ? nullptr : &*it;
@@ -231,6 +245,7 @@ class Library {
     std::vector<std::uint64_t> m_used; ///< Games, least recently used first.
     std::set<std::uint64_t> m_pinned;
     std::size_t m_free = 0; ///< Bytes certain to fit.
+    mutable std::map<std::uint64_t, std::uint64_t> m_hashes; ///< `content_hash` of objects read since they were stored.
     bool m_faulted = false; ///< A compaction failed; the old half takes over at the next boot.
 
     void check_fault() const {
@@ -354,6 +369,7 @@ class Library {
     /// A later copy of an id takes the place of an earlier one.
     void add(std::uint64_t id, ObjectKind kind, std::size_t size, std::vector<std::size_t> records) {
         const auto it = std::ranges::find(m_items, id, &Item::id);
+        m_hashes.erase(id);
 
         if (it == m_items.end())
             m_items.push_back({.id = id, .kind = kind, .size = size, .records = std::move(records)});
@@ -458,6 +474,7 @@ class Library {
         const auto old_used = std::move(m_used);
 
         m_items.clear();
+        m_hashes.clear();
         m_used.clear();
         begin_half(1 - m_active, m_epoch + 1);
 

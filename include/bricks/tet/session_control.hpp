@@ -57,7 +57,7 @@ inline std::uint64_t get_varint(Reader& in, unsigned max_bits) {
 } // namespace detail
 
 /// Bytes of a register packet before its entry count: the magic, seq, session, root, game, setup and root type.
-inline constexpr std::size_t register_header_bytes = 1 + 8 + 4 + device_id_bytes + 8 + 2 + 1;
+inline constexpr std::size_t register_header_bytes = 1 + 8 + 4 + device_id_bytes + 8 + 2 + 8 + 1;
 
 /**
  * @brief One entry of a session's timeline: a start, a pause, or an event the game's root pushed, with its arguments.
@@ -285,7 +285,7 @@ struct Admission {
     DeviceId id = 0;
     std::uint8_t class_index = 0;
     std::uint8_t row = no_row;
-    std::uint32_t owner = 0; ///< Under a full root, the device's owner number: its place among the root's admissions plus 2.
+    std::uint32_t owner = 0; ///< The device's owner number: its place among the root's admissions plus 2.
 
     /// Whether `other` admits the same device with the same class and row, whatever its owner number.
     bool same(const Admission& other) const {
@@ -298,9 +298,9 @@ struct Admission {
 /**
  * @brief What the network plays: one session of a setup. Written only by the root: the highest `seq` wins.
  *
- * Journal format, little endian: 'R', u64 seq, u32 session, the root's 6-byte id, u64 game, u16 setup, u8 root type, a
- * varint count of admissions, each a 6-byte id, a u8 class index, a u8 setup row and the owner number as a varint, then a varint count of timeline
- * entries, each: u8 type, the time as a varint (the first absolute, the others the difference from the one before), and
+ * Journal format, little endian: 'R', u64 seq, u32 session, the root's 6-byte id, u64 game, u16 setup, u64 setup hash,
+ * u8 root type, a varint count of admissions, each a 6-byte id, a u8 class index, a u8 setup row and the owner number as
+ * a varint, then a varint count of timeline entries, each: u8 type, the time as a varint (the first absolute, the others the difference from the one before), and
  * for a game event a u8 argument count and the arguments. On the air the admissions are left out (`RegisterPacket`).
  */
 struct Register {
@@ -309,6 +309,7 @@ struct Register {
     std::uint64_t root = 0;    ///< The root the session is bound to, the only one that may command it.
     std::uint64_t game = 0;    ///< The game's id in the library.
     std::uint16_t setup = 0;   ///< The setup's number.
+    std::uint64_t setup_hash = 0; ///< The setup's content as the root has it: `object_id` of its bytes.
     RootType root_type = RootType::Partial;
     /// On the root, the devices in the order it admitted them; on another device, its own admissions, from the root's
     /// answers.
@@ -419,6 +420,7 @@ inline std::vector<std::uint8_t> put_register(const Register& state, bool admitt
     put(out, state.root, device_id_bytes);
     put(out, state.game, 8);
     put(out, state.setup, 2);
+    put(out, state.setup_hash, 8);
     out.push_back(static_cast<std::uint8_t>(state.root_type));
 
     if (admitted) {
@@ -445,6 +447,7 @@ inline Register get_register(Reader& in, bool admitted) {
     out.root = in.get(device_id_bytes);
     out.game = in.get(8);
     out.setup = static_cast<std::uint16_t>(in.get(2));
+    out.setup_hash = in.get(8);
     const auto root_type = in.get(1);
 
     if (admitted)
@@ -504,8 +507,9 @@ inline RegisterPacket decode_register_packet(std::span<const std::uint8_t> bytes
  * answers, more rarely after the first minute (docs/sessions.md); or it has no class, and waits until the organizer
  * stores one on it.
  *
- * Wire format, little endian: the tag, u32 session, the 6-byte id, u8 class index, u8 setup row, str8 device type, str8
- * persistent name.
+ * Wire format, little endian: the tag, u32 session, the 6-byte id, u8 class index, u8 setup row, u8 flags (bit 0: the
+ * organizer stored a class on it; bit 1: it started over in this session and was not admitted since), str8 device
+ * type, str8 persistent name.
  */
 struct JoinFrame {
     static constexpr std::uint8_t tag = 0xc3;
@@ -515,6 +519,8 @@ struct JoinFrame {
     DeviceId id = 0;
     std::uint8_t class_index = 0;
     std::uint8_t row = Admission::no_row;
+    bool stored = false; ///< It has a class the organizer stored on it.
+    bool fresh = false;  ///< Its journal started over in this session, after an admission it no longer plays.
     std::string type{};
     std::string name{};
 
@@ -524,6 +530,7 @@ struct JoinFrame {
         detail::put(out, id, device_id_bytes);
         out.push_back(class_index);
         out.push_back(row);
+        out.push_back(static_cast<std::uint8_t>(stored | fresh << 1));
         detail::put_string(out, type, 1);
         detail::put_string(out, name, 1);
         return out;
@@ -539,10 +546,13 @@ struct JoinFrame {
             JoinFrame out{.session = static_cast<std::uint32_t>(in.get(4)), .id = in.get(device_id_bytes)};
             out.class_index = static_cast<std::uint8_t>(in.get(1));
             out.row = static_cast<std::uint8_t>(in.get(1));
+            const auto flags = in.get(1);
+            out.stored = (flags & 1) != 0;
+            out.fresh = (flags & 2) != 0;
             out.type = in.get_string(1);
             out.name = in.get_string(1);
             const auto valid =
-                out.id != 0 && in.remaining() == 0 && valid_device_type(out.type) && valid_device_identifier(out.name);
+                out.id != 0 && flags <= 3 && in.remaining() == 0 && valid_device_type(out.type) && valid_device_identifier(out.name);
             return valid ? std::optional(std::move(out)) : std::nullopt;
         } catch (const std::runtime_error&) {
             return std::nullopt;

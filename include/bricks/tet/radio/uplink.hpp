@@ -53,10 +53,17 @@ class Uplink final : public Airtime::Source {
         virtual void acknowledged(std::uint32_t sequence) = 0;
     };
 
-    /// Starts a session for the device with id `owner`, whose events up to `acked` the root holds.
-    void open(std::uint32_t session, DeviceId owner, Events& events, std::uint32_t acked = 0) {
+    /**
+     * Starts a session for the device with id `owner`, whose events up to `acked` the root holds. `epoch` is its owner
+     * number, which every frame names and every ack must name; 0 if the game type has none. With `waits`, nothing is
+     * sent while the owner number is 0: the root has not admitted the device yet.
+     */
+    void open(std::uint32_t session, DeviceId owner, Events& events, std::uint32_t acked = 0, std::uint32_t epoch = 0,
+              bool waits = false) {
         m_session = session;
         m_owner = owner;
+        m_epoch = epoch;
+        m_waits = waits;
         m_events = &events;
         m_acked = acked;
         m_open = true;
@@ -67,6 +74,15 @@ class Uplink final : public Airtime::Source {
     void close() {
         m_open = false;
         m_events = nullptr;
+    }
+
+    /// The root admitted the device again, as owner `epoch`: frames name it from now on, and only its acks count.
+    void readmitted(std::uint32_t epoch) {
+        if (epoch == m_epoch)
+            return;
+
+        m_epoch = epoch;
+        again();
     }
 
     /// Where to report a frame sent again because the last went unacknowledged.
@@ -131,7 +147,7 @@ class Uplink final : public Airtime::Source {
             return true;
 
         for (const auto& entry : frame->entries()) {
-            if (entry.owner == m_owner)
+            if (entry.owner == m_owner && entry.epoch == m_epoch)
                 acknowledge(entry.sequence);
         }
 
@@ -202,10 +218,16 @@ class Uplink final : public Airtime::Source {
         return m_owner;
     }
 
+    std::uint32_t epoch() const {
+        return m_epoch;
+    }
+
   private:
     bool m_open = false;
     std::uint32_t m_session = 0;
     DeviceId m_owner = 0;
+    std::uint32_t m_epoch = 0;
+    bool m_waits = false; ///< Nothing goes out while `m_epoch` is 0.
     Events* m_events = nullptr;
     std::uint32_t m_acked = 0;
     std::optional<std::uint64_t> m_due_ms;
@@ -255,8 +277,9 @@ class Uplink final : public Airtime::Source {
 
     /// The header of a frame from event `first` on, of no events yet.
     bool header(bayou::detail::PacketWriter& writer, std::uint32_t first) const {
-        return m_owner != 0 && writer.byte(UplinkFrame::tag) && writer.number(m_session) &&
-               writer.value(m_owner, device_id_bytes) && writer.number(first) && writer.byte(0);
+        return m_owner != 0 && (m_epoch != 0 || !m_waits) && writer.byte(UplinkFrame::tag) &&
+               writer.number(m_session) && writer.value(m_owner, device_id_bytes) && writer.number(m_epoch) &&
+               writer.number(first) && writer.byte(0);
     }
 
     /// The frame from event `first` on, as many as fit; nothing if not even the first does.

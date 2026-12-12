@@ -147,14 +147,14 @@ void message_frames() {
     Bytes bytes(tet::frame_bytes);
     bytes.resize(*request.write(bytes));
     require(bytes.size() == request.bytes(), "bytes() is the encoded size");
-    require(bytes.size() == 1 + 1 + 6 + 1 + 1 + (1 + 2) + (1 + 8) + (1 + 1), "each request's type and data bytes");
+    require(bytes.size() == 1 + 1 + 6 + 1 + 1 + 1 + (1 + 2) + (1 + 8) + (1 + 1), "each request's type and data bytes");
     const auto read = partial::RequestFrame::read(bytes);
     require(read && read->owner == 9 && read->first == 5 && read->requests.count() == 3, "a request frame round-trips");
     require(read->requests.type(1) == 2 && std::ranges::equal(read->requests.data(1), second), "request data round-trip");
     refuses_cuts(bytes, [&](auto span) { return partial::RequestFrame::read(span); });
 
     // Header worst cases are the build's fixed bytes: a lone request with no data.
-    partial::RequestFrame lone{.session = 0xffffffffu, .owner = tet::max_device_id, .first = 0xffffffffu};
+    partial::RequestFrame lone{.session = 0xffffffffu, .owner = tet::max_device_id, .epoch = 0xffffffffu, .first = 0xffffffffu};
     require(lone.requests.add(3, {}) && lone.bytes() == partial::request_fixed_bytes, "a lone request's widest header");
 }
 

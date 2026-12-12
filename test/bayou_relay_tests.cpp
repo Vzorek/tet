@@ -231,9 +231,9 @@ void uplink_frames_are_kept_until_acknowledged() {
     std::array<std::uint8_t, bayou::link_datagram_bytes> out{};
     relay.open(root, 1);
 
-    // Session 1, owner 7, events 1 and 2 of one byte each; then event 3.
-    const std::vector<std::uint8_t> two{0xc1, 1, 7, 0, 0, 0, 0, 0, 1, 2, 1, 9, 1, 9};
-    const std::vector<std::uint8_t> third{0xc1, 1, 7, 0, 0, 0, 0, 0, 3, 1, 1, 9};
+    // Session 1, owner 7 under owner number 0, events 1 and 2 of one byte each; then event 3.
+    const std::vector<std::uint8_t> two{0xc1, 1, 7, 0, 0, 0, 0, 0, 0, 1, 2, 1, 9, 1, 9};
+    const std::vector<std::uint8_t> third{0xc1, 1, 7, 0, 0, 0, 0, 0, 0, 3, 1, 1, 9};
     relay.receive(owner_mac, two, 0);
     relay.receive(owner_mac, third, 10);
     require(relay.stored() == 2);
@@ -299,7 +299,7 @@ void owners_left_behind_come_first() {
     relay.open(root, 1);
 
     const auto uplink = [](std::uint8_t mac, std::uint8_t first, std::uint8_t bytes) {
-        std::vector<std::uint8_t> frame{0xc1, 1, mac, 0, 0, 0, 0, 0, first, 10};
+        std::vector<std::uint8_t> frame{0xc1, 1, mac, 0, 0, 0, 0, 0, 0, first, 10};
 
         for (int i = 0; i < 10; ++i) {
             frame.push_back(bytes);

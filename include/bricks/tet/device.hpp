@@ -52,6 +52,9 @@ class BasicDevice {
             m_register = decode_register(in);
             m_restart_paused = in.get(1) != 0;
 
+            if (in.get(1) != 0)
+                m_relinked = in.get_string(1);
+
             if (in.remaining() != 0)
                 throw std::runtime_error("trailing bytes in session control");
 
@@ -89,8 +92,8 @@ class BasicDevice {
      * @param self The root's own admission, if it plays a class of its own.
      * @return The session's number.
      */
-    std::uint32_t begin_session(std::uint64_t game, std::uint16_t setup, RootType root_type, std::uint64_t local_ms,
-                                std::optional<Admission> self = std::nullopt) {
+    std::uint32_t begin_session(std::uint64_t game, std::uint16_t setup, std::uint64_t setup_hash, RootType root_type,
+                                std::uint64_t local_ms, std::optional<Admission> self = std::nullopt) {
         const auto number = m_register.seq + 1;
 
         if (number > UINT32_MAX)
@@ -101,6 +104,7 @@ class BasicDevice {
                       .root = m_writer,
                       .game = game,
                       .setup = setup,
+                      .setup_hash = setup_hash,
                       .root_type = root_type};
 
         if (self) {
@@ -195,16 +199,19 @@ class BasicDevice {
     /**
      * @brief Notes the class and setup row a device joined with, kept with the register and never sent
      * (docs/sessions.md): on the root, any device's, which it numbers; on another device, its own, with the owner number
-     * the root answered. A device already admitted so is not admitted again.
+     * the root answered. A device already admitted so is not admitted again, unless `again`: on the root, a device that
+     * started over gets a new owner number for the same class.
      * @return False if no session is loaded, the admissions fill a journal record, or the journal refused it.
      */
-    bool admit(Admission admission) {
+    bool admit(Admission admission, bool again = false) {
         require_binding();
 
         if (m_register.seq == 0)
             return false;
 
-        if (const auto* known = m_register.admission(admission.id); known && known->same(admission))
+        // Another device keeps a new owner number for the same class too: the root admitted it again since.
+        if (const auto* known = m_register.admission(admission.id);
+            !again && known && known->same(admission) && (commands_session() || known->owner == admission.owner))
             return true;
 
         auto next = m_register;
@@ -223,20 +230,53 @@ class BasicDevice {
 
     /**
      * @brief A device whose class the organizer changed starts it over: a new session of the journal, holding the same
-     * register, so that its records of the old class are released (docs/sessions.md).
+     * register without this device's own admissions, so that its records of the old class are released and it joins
+     * again (docs/sessions.md). `stored` is the class the organizer stored on it now, empty for none; the new session's
+     * start record keeps it, so that a power cut before the firmware stores it too cannot replay one class as another.
      * @return False if the journal refused it; the records stay then.
      */
-    bool begin_again() {
+    bool begin_again(const std::string& stored) {
         if (m_register.seq == 0)
             return false;
 
-        if (!m_journal.start_session(control_record(m_register, m_restart_paused, m_saved_time))) {
+        auto next = m_register;
+
+        if (!m_is_root)
+            next.admitted.clear();
+
+        if (!m_journal.start_session(control_record(next, m_restart_paused, m_saved_time, stored))) {
             refused("session control");
             return false;
         }
 
+        m_register = std::move(next);
+        m_relinked = stored;
         m_event_floor = 0;
         return true;
+    }
+
+    /**
+     * @brief The class the organizer stored on this device changed, but not the class it plays: its journal keeps it,
+     * as `begin_again` does, without starting over.
+     * @return False if the journal refused it.
+     */
+    bool relink(const std::string& stored) {
+        if (m_register.seq == 0 || m_is_root || m_relinked == stored)
+            return true;
+
+        if (!m_journal.store_control(control_record(m_register, m_restart_paused, m_saved_time, stored))) {
+            refused("session control");
+            return false;
+        }
+
+        m_relinked = stored;
+        return true;
+    }
+
+    /// The class the organizer stored on this device when its class last changed in this session, as its journal keeps
+    /// it; none if it did not change in this session.
+    const std::optional<std::string>& relinked() const {
+        return m_relinked;
     }
 
     /**
@@ -265,6 +305,22 @@ class BasicDevice {
             return false;
 
         timeline._entries.push_back(std::move(event));
+        return command(std::move(next), local_ms);
+    }
+
+    /**
+     * @brief The root stored another copy of the session's setup: the register names it from now on, a command that
+     * spreads like a pause, so that devices fetch it (docs/sessions.md).
+     * @return False if the journal refused it; nothing changed.
+     */
+    bool rehash(std::uint64_t setup_hash, std::uint64_t local_ms) {
+        require_binding();
+
+        if (m_register.seq == 0 || m_register.setup_hash == setup_hash)
+            return true;
+
+        auto next = m_register;
+        next.setup_hash = setup_hash;
         return command(std::move(next), local_ms);
     }
 
@@ -352,7 +408,7 @@ class BasicDevice {
 
     static constexpr std::uint64_t s_reference_delay_ms = 2000;
     static constexpr std::uint64_t s_save_period_ms = 10'000;
-    static constexpr std::uint32_t control_format = 0x35435942;
+    static constexpr std::uint32_t control_format = 0x36435942;
     std::function<void(const Register&)> m_authorize_root_session;
     BasicDeviceJournal<Log> m_journal;
     Register m_register;
@@ -370,6 +426,7 @@ class BasicDevice {
     std::uint64_t m_event_floor = 0;
     Trickle m_trickle;
     bool m_restart_paused = false; ///< The register's last pause was a root restart's; stored with it.
+    std::optional<std::string> m_relinked; ///< See `relinked`; stored with the register.
     bool m_full = false;           ///< The journal refused a control or clock record in this session.
     bool m_push_due = false;       ///< A command not pushed yet.
     bool m_register_due = false;   ///< The Trickle timer's turn came and found too few agreeing neighbours.
@@ -751,6 +808,11 @@ class BasicDevice {
      * the journal's session is the register's session.
      */
     std::vector<std::uint8_t> control_record(const Register& state, bool restart_paused, std::uint64_t saved_time) const {
+        return control_record(state, restart_paused, saved_time, same_session(state) ? m_relinked : std::nullopt);
+    }
+
+    std::vector<std::uint8_t> control_record(const Register& state, bool restart_paused, std::uint64_t saved_time,
+                                             const std::optional<std::string>& relinked) const {
         std::vector<std::uint8_t> bytes;
         detail::put(bytes, control_format, 4);
         detail::put(bytes, saved_time, 8);
@@ -758,6 +820,11 @@ class BasicDevice {
         const auto encoded = encode(state);
         bytes.insert(bytes.end(), encoded.begin(), encoded.end());
         detail::put(bytes, restart_paused, 1);
+        detail::put(bytes, relinked.has_value(), 1);
+
+        if (relinked)
+            detail::put_string(bytes, *relinked, 1);
+
         return bytes;
     }
 
@@ -808,7 +875,7 @@ class BasicDevice {
         bool stored = false;
 
         try {
-            stored = switched    ? m_journal.start_session(control_record(next, restart_pause, 0))
+            stored = switched    ? m_journal.start_session(control_record(next, restart_pause, 0, std::nullopt))
                      : increment ? m_journal.store_increment(*increment)
                                  : m_journal.store_control(control_record(next, restart_pause, m_saved_time));
         } catch (...) {
@@ -828,6 +895,7 @@ class BasicDevice {
             m_restarted = false;
 
         if (switched) {
+            m_relinked.reset();
             _error.clear();
             m_full = false;
             m_event_floor = 0;

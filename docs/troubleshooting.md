@@ -39,6 +39,10 @@ The game goes on. The bell of the admin page shows:
 - *The timeline is full*: the root can send no more messages to all. The rest of the game works.
 - *Lost track of a device*: until a new session, the root does not know its state. The device itself plays on.
 
+On a device, `warning` in its [`status`](console.md#status), or `TET WARNING` on its console:
+
+- *setup N differs from the root's*: the root holds another copy of the setup than the device plays. The device plays on with its own. Bring it beside the root: it fetches the root's copy and goes on with it.
+
 ## A device does not start
 
 - It goes on restarting, or its screen stays dark: [install Tet](devices.md#building) again, and [erase everything](console.md).

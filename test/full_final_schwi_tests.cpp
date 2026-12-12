@@ -693,7 +693,9 @@ void carried_copies_keep_the_flood_ttl(const std::vector<std::uint8_t>& package)
     bayou::detail::PacketWriter writer(again);
     require(writer.byte(tet::UplinkFrame::tag) &&
                 writer.number(static_cast<std::uint32_t>(field.node(Root).device().state().session)) &&
-                writer.value(mac(Ann), tet::device_id_bytes) && writer.number(1) && writer.byte(1) &&
+                writer.value(mac(Ann), tet::device_id_bytes) &&
+                writer.number(field.node(Root).device().state().admission(mac(Ann))->owner) && writer.number(1) &&
+                writer.byte(1) &&
                 writer.number(1) && writer.byte('x'),
             "a frame of her first record fits");
     again.resize(writer.size());

@@ -39,8 +39,10 @@ class BasicRecordUplink final : public Airtime::Source,
     }
 
     /// Starts a session for `owner` from `journal`'s current session: the records it holds are made, the synced ones acked.
-    /// `random` spreads the devices' signs of life.
-    void open(std::uint32_t session, DeviceId owner, DeviceJournal& journal, std::uint64_t random) {
+    /// `random` spreads the devices' signs of life. `epoch` is the owner number the root admitted it with; until it has
+    /// one (0), nothing is sent.
+    void open(std::uint32_t session, DeviceId owner, DeviceJournal& journal, std::uint64_t random,
+              std::uint32_t epoch = 0) {
         m_journal = &journal;
         m_buffer.resize(journal.max_record_size() + 1);
 
@@ -84,9 +86,14 @@ class BasicRecordUplink final : public Airtime::Source,
             m_oldest->number = reclaimed + synced + 1;
 
         m_cursor = m_oldest;
-        m_uplink.open(session, owner, *this, reclaimed + synced);
+        m_uplink.open(session, owner, *this, reclaimed + synced, epoch, true);
         m_alive_ms.reset();
         m_random = static_cast<std::uint32_t>(random);
+    }
+
+    /// The root admitted this device, again or for the first time, as owner `epoch`.
+    void readmitted(std::uint32_t epoch) {
+        m_uplink.readmitted(epoch);
     }
 
     void close() {

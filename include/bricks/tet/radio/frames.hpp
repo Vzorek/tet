@@ -31,15 +31,16 @@ inline constexpr std::size_t session_bytes = 5;      ///< A session id, worst ca
 inline constexpr std::size_t sequence_bytes = 5; ///< A sequence or timeline event number, worst case.
 
 /**
- * @brief `0xc1`: a device's unacknowledged events from `first` on, by Flood to the root, named by its 6-byte id.
+ * @brief `0xc1`: a device's unacknowledged events from `first` on, by Flood to the root, named by its 6-byte id and its
+ * owner number, the root's number of its admission (0 where the game type has none to give).
  *
  * Each event is its length as a varint and its bytes, which only the game type reads: a request of a game with a
  * partial root, a Bayou operation. Reading keeps views into the frame's bytes.
  */
 struct UplinkFrame {
     static constexpr std::uint8_t tag = 0xc1;
-    /// Tag, session, device id, first sequence and the event count, worst case.
-    static constexpr std::size_t header_bytes = 1 + session_bytes + device_id_bytes + sequence_bytes + 1;
+    /// Tag, session, device id, owner number, first sequence and the event count, worst case.
+    static constexpr std::size_t header_bytes = 1 + session_bytes + device_id_bytes + sequence_bytes + sequence_bytes + 1;
     /// The most bytes one event has: alone in a frame, after its length's two bytes.
     static constexpr std::size_t max_event_bytes = frame_bytes - header_bytes - 2;
     /// Events of one frame: a frame of more is refused, and a sender stops there. Far above the 8 requests an outbox
@@ -49,6 +50,7 @@ struct UplinkFrame {
 
     std::uint32_t session = 0;
     DeviceId owner = 0;
+    std::uint32_t epoch = 0; ///< The owner number of the admission its events belong to.
     std::uint32_t first = 0; ///< Sequence of the first event; the others follow it.
     std::uint8_t count = 0;
     std::array<std::span<const std::uint8_t>, max_events> events{};
@@ -64,7 +66,8 @@ struct UplinkFrame {
         bayou::detail::PacketReader reader(bytes.subspan(1));
         UplinkFrame out;
 
-        if (!reader.number(out.session) || !reader.value(out.owner, device_id_bytes) || out.owner == 0 || !reader.number(out.first) ||
+        if (!reader.number(out.session) || !reader.value(out.owner, device_id_bytes) || out.owner == 0 || !reader.number(out.epoch) ||
+            !reader.number(out.first) ||
             out.first == 0 || !reader.byte(out.count) || out.count > max_events)
             return std::nullopt;
 
@@ -87,18 +90,19 @@ struct UplinkFrame {
 };
 
 /**
- * @brief `0xc2`: the root's acknowledgements, per device the highest event sequence it holds.
+ * @brief `0xc2`: the root's acknowledgements, per device and owner number the highest event sequence it holds.
  */
 struct AckFrame {
     static constexpr std::uint8_t tag = 0xc2;
     static constexpr std::size_t header_bytes = 1 + session_bytes + 1;
-    static constexpr std::size_t entry_bytes = device_id_bytes + sequence_bytes;
+    static constexpr std::size_t entry_bytes = device_id_bytes + sequence_bytes + sequence_bytes;
     static constexpr std::size_t max_owners = (frame_bytes - header_bytes) / entry_bytes;
     static_assert(header_bytes + max_owners * entry_bytes <= frame_bytes);
 
     struct Acked {
         DeviceId owner = 0;
         std::uint32_t sequence = 0;
+        std::uint32_t epoch = 0; ///< The owner number of the admission, as the uplink frame said.
         bool operator==(const Acked&) const = default;
     };
 
@@ -123,7 +127,8 @@ struct AckFrame {
         bool fits = writer.byte(tag) && writer.number(session) && writer.byte(count);
 
         for (const auto& entry : entries())
-            fits = fits && writer.value(entry.owner, device_id_bytes) && writer.number(entry.sequence);
+            fits = fits && writer.value(entry.owner, device_id_bytes) && writer.number(entry.epoch) &&
+                   writer.number(entry.sequence);
 
         if (!fits)
             return std::nullopt;
@@ -145,7 +150,8 @@ struct AckFrame {
         for (std::size_t i = 0; i < entries; ++i) {
             Acked entry;
 
-            if (!reader.value(entry.owner, device_id_bytes) || !reader.number(entry.sequence) || !out.add(entry))
+            if (!reader.value(entry.owner, device_id_bytes) || !reader.number(entry.epoch) ||
+                !reader.number(entry.sequence) || !out.add(entry))
                 return std::nullopt;
         }
 
