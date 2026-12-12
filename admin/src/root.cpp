@@ -406,7 +406,6 @@ bool plain_word(std::string_view word) {
  * started, and per device type the classes that can be linked to it (docs/admin-internals.md).
  */
 std::string devices(RootConsole& root, std::chrono::milliseconds budget) {
-    constexpr std::size_t max_devices = 512;
     Budgeted console(root, budget);
     // Types and names come from the devices, by radio: a line that they spoil refuses the list and blocks nothing.
     const Refused malformed("the root's list of devices cannot be read");
@@ -418,9 +417,6 @@ std::string devices(RootConsole& root, std::chrono::milliseconds budget) {
             throw malformed;
 
         const auto count = number(words[0], 16);
-        if (count > max_devices)
-            throw Refused("the root lists more than 512 devices");
-
         const auto now = words[0] + words[1] + words[2];
         if (i == 0)
             head = now;
@@ -717,17 +713,17 @@ std::uint64_t say(RootConsole& console, const std::vector<Change>& changes, bool
         return id;
 
     if (notes.devices.size() > tet::Notes::max_devices)
-        throw Refused("the root keeps notes of at most 2000 devices");
+        throw Refused("the root keeps notes of at most 65535 devices");
 
     return store(console, tet::encode(notes));
 }
 
 /**
  * The live view of a full root's run (docs/admin-internals.md): every device with its values (`device`), the descriptions of
- * the classes they play (`fields`), and the encounters after `since` (`encounters`). At most 1 + 128 devices.
+ * the classes they play (`fields`), and the encounters after `since` (`encounters`). As many devices as the root
+ * lists within the budget.
  */
 std::string live(RootConsole& root, std::uint64_t since, std::chrono::milliseconds budget) {
-    constexpr std::size_t max_devices = 129;
     Budgeted console(root, budget);
     std::string devices = "[";
     std::set<std::uint64_t> classes;
@@ -737,8 +733,6 @@ std::string live(RootConsole& root, std::uint64_t since, std::chrono::millisecon
             throw std::runtime_error("Malformed device reply");
 
         const auto count = number(words[0], 16);
-        if (count > max_devices)
-            throw Refused("the live view shows at most 129 devices");
 
         if (i >= count) {
             if (words.size() != 2 || words[1] != "0")
