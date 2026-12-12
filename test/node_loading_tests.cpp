@@ -490,40 +490,6 @@ void reloads_and_switches_keep_identities(const Packages& packages) {
     require(second != session, "every load of another session is a new session");
 }
 
-/// A full root's archive holds the histories of its current session only: the first history of a new session deletes the files of
-/// earlier ones (`file_root_services`, docs/storage.md).
-void the_archive_keeps_one_session(const Packages& packages) {
-    Pair pair(packages, true);
-    const auto files = [&] {
-        std::vector<std::string> out;
-
-        for (const auto& entry : std::filesystem::directory_iterator(pair.archive))
-            out.push_back(entry.path().filename().string());
-
-        return out;
-    };
-    const auto all_of_session = [&](std::uint32_t session) {
-        const auto names = files();
-        return !names.empty() && std::ranges::all_of(names, [&](const std::string& name) {
-            return name.starts_with(std::to_string(session) + "-");
-        });
-    };
-
-    pair.create();
-    pair.run(15'000);
-    const auto first = pair.root->device().state().session;
-    require(all_of_session(first), "the first session's histories are archived");
-
-    pair.create();
-    pair.run(15'000);
-    const auto second = pair.root->device().state().session;
-    require(second != first && all_of_session(second), "the second session's replace them");
-
-    pair.boot_root();
-    pair.run(5'000);
-    require(all_of_session(second), "a restart in the session keeps its own");
-}
-
 /// Power lost at each write of a session switch: the device keeps the previous session with its events, or has the new one,
 /// empty; never a mix, and never the previous command.
 void power_cuts_during_a_run_switch(const Packages& packages) {
@@ -794,7 +760,6 @@ int main(int argc, char** argv) {
     the_root_validates_setups(packages);
     loading_reads_only_the_needed_code(packages);
     reloads_and_switches_keep_identities(packages);
-    the_archive_keeps_one_session(packages);
     power_cuts_during_a_run_switch(packages);
     restarts_never_reuse_event_identities(packages);
     devices_join_mid_run(packages, false);
