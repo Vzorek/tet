@@ -226,9 +226,9 @@ const shelterRest = [
 ];
 player.on("shelterRest", shelterRest).precondition(player.state.neighborhood.campSupplies.atLeast(2));
 
-player.on("publishNotes", player.state.global.fieldNotes.add(1)).precondition(player.state.global.fieldNotes.atLeast(0), player.state.global.fieldNotes.add(1));
+player.on("publishNotes", player.state.global.fieldNotes.add(1));
 player.on("reportMappedRoute", game.state.global.routesMapped.add(1));
-player.on("markShelterReady", player.state.neighborhood.shelterReady.raise()).precondition(player.state.neighborhood.shelterReady.atLeast(0), player.state.neighborhood.shelterReady.raise());
+player.on("markShelterReady", player.state.neighborhood.shelterReady.raise());
 
 const station = deviceClass({
   name: "station",
@@ -332,8 +332,8 @@ const dispatchRations = [
 station.on("dispatchRations", dispatchRations)
   .precondition(station.state.neighborhood.rations.atLeast(8));
 
-station.on("logInspection", station.state.global.inspections.add(1)).precondition(station.state.global.inspections.atLeast(0), station.state.global.inspections.add(1));
-station.on("installBeacon", station.state.neighborhood.beaconInstalled.raise()).precondition(station.state.neighborhood.beaconInstalled.atLeast(0), station.state.neighborhood.beaconInstalled.raise());
+station.on("logInspection", station.state.global.inspections.add(1));
+station.on("installBeacon", station.state.neighborhood.beaconInstalled.raise());
 station.on("fileCertification", game.state.global.sheltersCertified.add(1));
 
 player.on("openEvacuation", game.state.global.evacuationOpen.raise());
