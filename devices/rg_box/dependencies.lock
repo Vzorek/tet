@@ -69,7 +69,7 @@ dependencies:
       type: service
     version: 1.2.1
   events:
-    component_hash: a609247a2ef063586cabef3ca96ffad916f7dfdfdb11e9ae54a65c970b7a7b38
+    component_hash: 424e32a2f32b9b05d9a36d22b38b86f22c31fba30d87e75ddd9a17ec817e6d91
     dependencies:
     - name: idf
       version: '>=5.4.0'
