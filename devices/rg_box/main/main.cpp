@@ -16,6 +16,7 @@
 #include "bricks/tet/root_role.hpp"
 #include "bricks/tet/words.hpp"
 #include "../../common/corrections_console.hpp"
+#include "../../common/gateway_mode.hpp"
 #include "../../common/radio_power.hpp"
 #include "../../common/recovery.hpp"
 
@@ -566,6 +567,11 @@ class Console {
 
             if (!m_hardware.set(reading, value))
                 throw std::runtime_error("unknown reading");
+        } else if (name == "gateway") {
+            // A gateway from the next boot, which is now (devices/common/gateway_mode.hpp).
+            bricks::tet::gateway_mode::store(read_hex(in) != 0);
+            printf("TET OK gateway 0\n");
+            restart();
         } else if (name == "root") {
             // `root 1` from the next restart, `root 1 now` at once, `root 0` from the next restart.
             const bool root = read_hex(in) != 0;
@@ -667,6 +673,13 @@ class Console {
     std::array<bricks::disnet::mesh::Link*, 1> links{&link};
     // Each pass reads every frame heard since the last.
     Mesh mesh(bricks::tet::firmware_mesh(transport.my_address(), static_cast<std::uint16_t>(esp_random())), links);
+
+    if (bricks::tet::gateway_mode::stored())
+        bricks::tet::gateway_mode::run_with_reach(
+            mesh, link,
+            bricks::tet::gateway_mode::Board<Reach>{
+                reach, reach_mutex, device_mac(), device_type, now_ms,
+                [](char* buffer, int size) { return uart_read_bytes(console_uart, buffer, size, 0); }, radio_dbm, restart});
 
     const auto setting = load_root_setting();
 

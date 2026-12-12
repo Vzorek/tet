@@ -85,10 +85,10 @@ Everything else is as in the default mode: values of the game, transactions, inv
 
 ## On a computer
 
-The full root also runs on a computer, with a board at its USB as its radio: `tet studio` or `tet root`, when the organizer picks
-**This computer** ([the root](admin.md#the-root)); the admin service on a laptop (`--full-root`,
+The full root also runs on a computer, with a board at its USB as its radio: `tet studio` or `tet root`, when the organizer uses
+the device at the USB as its gateway ([the root](admin.md#the-root)); the admin service on a laptop (`--full-root`,
 [admin page, inside](admin-internals.md#the-hosts)); or the Android app. The computer runs the same root as an `s3-root` (`ComputerRoot` in
-`computer/computer_root.hpp`, a `Node` built for the computer), and the board, a `semaphore`, a Logic board or a `robodeck` in *gateway
+`computer/computer_root.hpp`, a `Node` built for the computer), and the board, of any type, in *gateway
 mode* (`gateway 1`), runs no game: it keeps its mesh and carries the root's messages over its serial console
 (`include/bricks/tet/radio/gateway.hpp`, `devices/common/gateway_mode.hpp`). To devices on the air nothing differs: the root
 has the board's MAC, and its messages are sent and heard by the board's radio.

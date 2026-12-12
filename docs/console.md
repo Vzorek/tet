@@ -71,7 +71,7 @@ A device that becomes the root begins its root journal anew, unless it is the ro
 
 ### `gateway <0|1>`
 
-`semaphore`, `logic-v2.0`, `logic-v2.1` and `robodeck`. Makes the board the radio of a root on a computer, or an ordinary device again, and restarts
+Every device type. Makes the board the radio of a root on a computer, or an ordinary device again, and restarts
 it ([gateway mode](devices.md#gateway-mode)). The answer is `TET OK gateway 0`, then `TET RESTARTING`.
 
 ### `class [<name>]`

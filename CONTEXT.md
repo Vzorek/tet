@@ -148,7 +148,7 @@ A _resident_ with no _device class_: it only relays.
 
 **Gateway**:
 A board at the USB of a computer that runs the _root_ itself: it carries the root's messages between the computer and
-the air, and plays no _device class_. To other devices it is the root.
+the air, and plays no _device class_. To other devices it is the root. Every device type can be one.
 _Avoid_: bridge, host, relay, dongle
 
 ## Game runtime
