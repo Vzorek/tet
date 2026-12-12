@@ -75,13 +75,13 @@ The class it asks for when it joins a game, from the next restart; none without 
 
 Labels each card read next, one marking higher each time. `label off` ends it. Decimal.
 
-### `in <event>`
+### `in <event> [<buttons>]`
 
 Acts as if the hardware made the event. Result: 1 if the game took it.
 
 - `semaphore`, `s3-root`: `tap`, `light`.
 - `rg_box`: also `primary`, `secondary`, `back`, `tick`.
-- `logic-v2.0`, `logic-v2.1`: their buttons' events, `left_up_pressed` to `right_chord_up_down_left_right_enter` ([devices](devices.md#logic-v20-and-logic-v21)); not `tap` or `light`.
+- `logic-v2.0`, `logic-v2.1`: their buttons' events, `left_up_pressed` to `right_enter_hold_ended`, and `left_chord` and `right_chord` with the mask of their buttons, two or more: `in left_chord 3` is up and down ([devices](devices.md#logic-v20-and-logic-v21)); not `tap` or `light`.
 
 ### `set <reading> <value>`
 

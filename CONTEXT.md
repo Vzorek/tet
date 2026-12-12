@@ -45,7 +45,7 @@ A designer-provided set of functions for one _device class_ on one _device type_
 - a render function, which takes the _device state_ and uses the hardware's inputs
   and outputs to present it to the _players_;
 - an event translation function, which takes events produced by the hardware (an
-  identifier and arguments) and returns the corresponding events of the _game
+  identifier and its parameters) and returns the corresponding events of the _game
   definition_.
 - a poll function, which returns the device's current _physical state_ when an event
   asks for it.

@@ -468,13 +468,15 @@ class Console {
         } else if (name == "share") {
             result = corrections_console::share(m_node, in, now_ms());
         } else if (name == "in") {
-            // A press of the button named, as a bench script makes it. Answers whether it became an event of the game.
+            // A press of the button named, as a bench script makes it, and a chord's mask after its name. Answers
+            // whether it became an event of the game.
             std::string event;
-            in >> event;
+            std::string buttons;
+            in >> event >> buttons;
             const auto before = m_node._events;
 
-            if (!m_hardware.post(event))
-                throw std::runtime_error("unknown event");
+            if (!m_hardware.post(event, std::strtoul(buttons.c_str(), nullptr, 16)))
+                throw std::runtime_error("unknown event, or a mask that is no chord");
 
             result = m_node._events - before;
         } else if (name == "root") {

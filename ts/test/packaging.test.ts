@@ -361,7 +361,7 @@ test("package bytes match the shared golden file", async () => {
   if (process.env.TET_UPDATE_GOLDEN) await writeFile(golden, bytes.toString("hex") + "\n");
   assert.equal(bytes.toString("hex"), (await readFile(golden, "utf8")).trim());
   const decoded = decodeSetup(bytes);
-  assert.deepEqual(decoded.header, { name: "golden", revision: 7, paused: 4, root: 1, abi: 2 });
+  assert.deepEqual(decoded.header, { name: "golden", revision: 7, paused: 4, root: 1, abi: 3 });
   // Keys sort by value; required keys are indexes into that order.
   assert.deepEqual(decoded.keys.map(key => key.name), stableSetupKey("armed") < stableSetupKey("team") ? ["armed", "team"] : ["team", "armed"]);
   assert.deepEqual(decoded.classes.map(item => [item.name, item.flags, item.required.map(index => decoded.keys[index].name)]),

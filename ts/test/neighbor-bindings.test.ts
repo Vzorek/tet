@@ -738,7 +738,7 @@ test("the full-charging example builds under a full root: bindings, encounters, 
     const errors = result.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error)
       .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
     assert.deepEqual(errors, []);
-    // The pack is a Bayou class (ABI 1) that registers what an ABI 2 class does
+    // The pack is a Bayou class (ABI 1) that registers what an ABI 3 class does
     // (docs/full-root.md).
     const pack = await readFile(join(dir, "class-2.js"), "utf8");
     assert.match(pack, /api\.physical\(0, 0, 100\);/);

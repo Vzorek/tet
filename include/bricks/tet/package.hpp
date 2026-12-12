@@ -67,7 +67,7 @@ struct PackageSource {
 struct PackageIndex {
     /// The runtime the classes' logic is built for: the generated exports of `JsGame` (requests, timeline events,
     /// reactions, LVars, shared values). A package of another number is refused.
-    static constexpr std::uint8_t runtime_abi = 2;
+    static constexpr std::uint8_t runtime_abi = 3;
     static constexpr std::size_t max_keys = 64;
     static constexpr std::size_t max_labels = 128; ///< Across all keys.
     static constexpr std::size_t max_environment = 64;

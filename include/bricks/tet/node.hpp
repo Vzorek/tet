@@ -575,10 +575,10 @@ class Node {
     }
 
     /**
-     * @brief A hardware event, by the name the device adapter knows it by; whether it became an event. The hardware's
-     * own events arrive here through the handlers bound at construction.
+     * @brief A hardware event, by the name the device adapter knows it by, with its parameters; whether it became an
+     * event. The hardware's own events arrive here through the handlers bound at construction.
      */
-    bool input(const std::string& hardware_event, std::uint64_t local_ms) {
+    bool input(const std::string& hardware_event, std::uint64_t local_ms, EventParameters parameters = {}) {
         m_now = local_ms;
         load();
 
@@ -587,7 +587,7 @@ class Node {
 
         see_off(local_ms);
         bool applied = false;
-        guard([&] { applied = m_session->input(hardware_event, local_ms); });
+        guard([&] { applied = m_session->input(hardware_event, local_ms, parameters); });
         // An input may change what the renderer reads outside the state, its adapter module's variables.
         m_shown.reset();
 
@@ -1571,7 +1571,14 @@ class Node {
 
     template <typename Event>
     void bind_event() {
-        auto handler = [this](const Event&) { input(std::string(events::event_name<Event>()), m_now); };
+        auto handler = [this](const Event& event) {
+            if constexpr (ParameterizedEvent<Event>) {
+                const auto parameters = event.parameters();
+                input(std::string(events::event_name<Event>()), m_now, EventParameters(parameters));
+            } else {
+                input(std::string(events::event_name<Event>()), m_now);
+            }
+        };
 
         if constexpr (requires { m_hardware.template on<Event>(handler); })
             m_hardware.template on<Event>(handler);

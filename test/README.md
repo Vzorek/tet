@@ -275,7 +275,7 @@ full timeline exactly one datagram, malformed timelines refused), its spread bet
 restart's reserve, then one more pause and resume (`timeline_budget`).
 
 `partial_js_tests` loads the golden partial-root runtime package (`fixtures/package-partial-golden.hex`,
-ABI 2, pinned by `ts/test/partial-package.test.ts`) and runs its classes through `JsGame`'s
+ABI 3, pinned by `ts/test/partial-package.test.ts`) and runs its classes through `JsGame`'s
 partial-root entry points: recorded reads, LVar thresholds and contributions, requests, the
 root's rule and timeline events, a reaction's schedule, refusals and failures; see
 [partial-root runtime exports](../docs/architecture.md).

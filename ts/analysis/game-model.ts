@@ -390,7 +390,7 @@ export interface GameModel {
   package?: PackageMetadata;
   fields: Field[];
   targets: Target[];
-  /** Container fields of its local state, in declaration order after its scalar fields (ABI 2 classes only). */
+  /** Container fields of its local state, in declaration order after its scalar fields (ABI 3 classes only). */
   containers?: Container[];
   /** Physical state its events may read (games with a partial root). */
   physical?: PhysicalField[];

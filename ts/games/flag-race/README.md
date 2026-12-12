@@ -1,7 +1,7 @@
 # Flag race
 
 The example game of [games with a partial root](../../../docs/rules.md), a
-partial-root package (execution ABI 2). Two to eight teams, named by the setup's `teamNames`
+partial-root package (execution ABI 3). Two to eight teams, named by the setup's `teamNames`
 and picked per device by its `team` key. A
 `player` picks up the flag (`carrying`, a neighborhood field its neighbours see); a score
 made next to a carrier adds a point to its team's entry of `teams`, a `keyed` value of the game. Once its

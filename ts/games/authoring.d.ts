@@ -1057,15 +1057,17 @@ export interface AdapterGame<C> {
  * ordinary variables of the device adapter module: they persist for the session on this device
  * and are never replicated or replayed.
  */
-export interface Adapter {
+export interface Adapter<C = unknown, T extends DeviceType | undefined = undefined> {
   /**
    * What each hardware event makes, by its name: `on: { button: () => game.events.fire() }`. A handler returns a game
    * event, or undefined for none; a hardware event not named here is ignored, and the build refuses one that the repo's own
    * device type lacks. `now` is the device's local clock in ms,
-   * a hardware value that differs between devices. For a guest class, the device adapter runs on the host during a
-   * visit and `host` is the host's MAC as a device id.
+   * a hardware value that differs between devices. `parameters` are the hardware event's, by the names its device type
+   * gives them, such as a Logic chord's `buttons`; the build refuses a name the event lacks. With `T`, a device type or
+   * family of `DeviceEvents`, handlers are typed by its events. For a guest class, the device adapter runs on the host
+   * during a visit and `host` is the host's MAC as a device id.
    */
-  readonly on: { readonly [event: string]: (now: number, host?: DeviceId) => AdapterInput | undefined | void };
+  readonly on: AdapterHandlers<C, T>;
   /** Replaced by `on`. */
   readonly input?: never;
   /**
@@ -1084,6 +1086,107 @@ export interface Adapter {
   provisioning?(now: number, reason: RenderReason, guestType?: GuestType, guestId?: DeviceId,
     guestRefused?: GuestRefusal): string;
 }
+/** A hardware event's parameters, by the names its device type gives them; `{}` for an event without any. */
+export interface EventParameters {
+  readonly [name: string]: number;
+}
+/** What a handler returns: a game event, or nothing. */
+export type AdapterResult = AdapterInput | undefined | void;
+/** The handlers of `Adapter.on`: a guest class's get its host, a device class's its hardware event's parameters. */
+export type AdapterHandlers<C, T extends DeviceType | undefined> =
+  [C extends { readonly [classTypingBrand]?: infer B } ? NonNullable<B> : never] extends [{ readonly guest: true }]
+    ? { readonly [event: string]: (now: number, host?: DeviceId) => AdapterResult }
+    : T extends DeviceType ? { readonly [E in keyof DeviceEvents[T]]?: (now: number, parameters: DeviceEvents[T][E]) => AdapterResult }
+    : { readonly [event: string]: (now: number, parameters: EventParameters) => AdapterResult };
+/** A device type or family whose hardware events the build knows. */
+export type DeviceType = keyof DeviceEvents;
+// device events: from deviceEventsDeclaration() in ts/analysis/device-types.ts; do not edit by hand.
+type DeviceEvents0 = {
+  readonly left_up_pressed: {};
+  readonly left_up_released: {};
+  readonly left_up_clicked: {};
+  readonly left_up_double_clicked: {};
+  readonly left_up_hold_started: {};
+  readonly left_up_hold_ended: {};
+  readonly left_down_pressed: {};
+  readonly left_down_released: {};
+  readonly left_down_clicked: {};
+  readonly left_down_double_clicked: {};
+  readonly left_down_hold_started: {};
+  readonly left_down_hold_ended: {};
+  readonly left_left_pressed: {};
+  readonly left_left_released: {};
+  readonly left_left_clicked: {};
+  readonly left_left_double_clicked: {};
+  readonly left_left_hold_started: {};
+  readonly left_left_hold_ended: {};
+  readonly left_right_pressed: {};
+  readonly left_right_released: {};
+  readonly left_right_clicked: {};
+  readonly left_right_double_clicked: {};
+  readonly left_right_hold_started: {};
+  readonly left_right_hold_ended: {};
+  readonly left_enter_pressed: {};
+  readonly left_enter_released: {};
+  readonly left_enter_clicked: {};
+  readonly left_enter_double_clicked: {};
+  readonly left_enter_hold_started: {};
+  readonly left_enter_hold_ended: {};
+  readonly right_up_pressed: {};
+  readonly right_up_released: {};
+  readonly right_up_clicked: {};
+  readonly right_up_double_clicked: {};
+  readonly right_up_hold_started: {};
+  readonly right_up_hold_ended: {};
+  readonly right_down_pressed: {};
+  readonly right_down_released: {};
+  readonly right_down_clicked: {};
+  readonly right_down_double_clicked: {};
+  readonly right_down_hold_started: {};
+  readonly right_down_hold_ended: {};
+  readonly right_left_pressed: {};
+  readonly right_left_released: {};
+  readonly right_left_clicked: {};
+  readonly right_left_double_clicked: {};
+  readonly right_left_hold_started: {};
+  readonly right_left_hold_ended: {};
+  readonly right_right_pressed: {};
+  readonly right_right_released: {};
+  readonly right_right_clicked: {};
+  readonly right_right_double_clicked: {};
+  readonly right_right_hold_started: {};
+  readonly right_right_hold_ended: {};
+  readonly right_enter_pressed: {};
+  readonly right_enter_released: {};
+  readonly right_enter_clicked: {};
+  readonly right_enter_double_clicked: {};
+  readonly right_enter_hold_started: {};
+  readonly right_enter_hold_ended: {};
+  readonly left_chord: { readonly buttons: number; };
+  readonly right_chord: { readonly buttons: number; };
+};
+type DeviceEvents1 = {
+  readonly tap: {};
+  readonly light: {};
+  readonly primary: {};
+  readonly secondary: {};
+  readonly back: {};
+  readonly tick: {};
+};
+type DeviceEvents2 = {
+  readonly tap: {};
+  readonly light: {};
+};
+/** The hardware events of the repo's device types and families, each with its parameters (ts/analysis/device-types.ts). */
+export interface DeviceEvents {
+  readonly "logic": DeviceEvents0;
+  readonly "rg_box": DeviceEvents1;
+  readonly "semaphore": DeviceEvents2;
+  readonly "s3-root": DeviceEvents2;
+  readonly "logic-v2.0": DeviceEvents0;
+  readonly "logic-v2.1": DeviceEvents0;
+}
+// end of device events
 /**
  * Why the renderer runs: what it shows changed (`"changed"`), its period passed with nothing changed (`"periodic"`, once
  * a second), or a visit to this host finished and its guest may leave (`"guestDone"`, once per visit).
@@ -1116,11 +1219,13 @@ export type PhysicalValues<C> = C extends { readonly physical: infer H } ? {
  */
 export declare function definePoll<C>(poll: (now: number, hardware: HardwareReadings) => PhysicalValues<C>): void;
 /**
- * Register this class's device adapter, e.g. `defineAdapter<typeof player>(game => ({ ... }))`.
+ * Register this class's device adapter, e.g. `defineAdapter<typeof player>(game => ({ ... }))`, or
+ * `defineAdapter<typeof player, "logic">(...)` to type its handlers by the events of a device type or family.
  * Import the class with `import type`; device adapters cannot run game declarations.
  * Device adapters are synchronous: async functions, generators, Promise and import() are rejected.
  */
-export declare function defineAdapter<C>(factory: (game: AdapterGame<C>) => Adapter): void;
+export declare function defineAdapter<C, T extends DeviceType | undefined = undefined>(
+  factory: (game: AdapterGame<C>) => Adapter<C, T>): void;
 /**
  * A timeline event's data: named event inputs (`event.u32`, `event.list`). One timeline event must fit the session's timeline,
  * 1,362 bytes for the game's events (docs/sessions.md).

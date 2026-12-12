@@ -51,7 +51,7 @@ u16 devices × { 6 B MAC, u8 which follow (bit 0 class, 1 place, 2 nickname),
 A *package*, at most 64 KB. `runtime-package.ts` writes it, and `package.hpp` reads it.
 
 ```
-'G'  str16 name  u32 revision  u8 corrections and pause  u8 full root  u8 2
+'G'  str16 name  u32 revision  u8 corrections and pause  u8 full root  u8 3
 u32 hash of the setup's values
 u16 values   × { u32 key, str8 name, u8 kind, u32 min, u32 max, u8 labels × { str8, u32 } }
 u8  environment × { u32 code, u8 kind, u32, u32 }

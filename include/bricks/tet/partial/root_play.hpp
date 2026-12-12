@@ -98,7 +98,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     /// @throws std::invalid_argument If the class is not a partial-root runtime class.
     BasicRootPlay(Game& game, DeviceJournal& journal, StateCarrier& carrier, AckBatch& acks)
         : m_game(game), m_journal(journal), m_carrier(carrier), m_acks(acks) {
-        if (game.abi() != 2)
+        if (game.abi() != PackageIndex::runtime_abi)
             throw std::invalid_argument("not a partial-root runtime class");
     }
 
@@ -222,7 +222,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     }
 
     /// An organizer input through the root's device adapter: an event of the root class, also while paused.
-    Result input(const std::string& event, bayou::DeviceTime time) {
+    Result input(const std::string& event, bayou::DeviceTime time, EventParameters parameters = {}) {
         if (m_full)
             return Result::Full;
 
@@ -231,7 +231,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         std::optional<Game::Call> call;
 
         try {
-            call = m_game.input(event, m_state, time, reads, m_values);
+            call = m_game.input(event, m_state, time, reads, m_values, std::nullopt, parameters);
 
             if (call)
                 call = first_arm(*call, reads, time.game);

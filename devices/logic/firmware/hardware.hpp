@@ -12,30 +12,22 @@
 #include "esp_timer.h"
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 namespace bricks::tet::logic {
 
-/// Event `Index` of `event_names`.
-template <std::size_t Index> struct Input {
-    static constexpr std::string_view name = event_names[Index].view();
-};
-
-template <typename> struct InputList;
-
-template <std::size_t... Index> struct InputList<std::index_sequence<Index...>> {
-    using type = bricks::utility::type_list::type<Input<Index>...>;
-};
-
 /**
  * The board's buttons, its two LED strips and its buzzer, and the serial console. Each cross is a bricks
- * `buttons::Group<5>`, whose gestures are the events of `event_names` (inputs.hpp), as is `in <event>` on the console;
+ * `buttons::Group<5>`, whose gestures are the events of `event_names` (inputs.hpp), as is `in <event> [<buttons>]` on
+ * the console, a chord with its mask in hex;
  * `reading(<button>)` is 0 released, 1 pressed and 2 held past half a second. A button held as the board starts makes
  * nothing until it is let go. Each render sets the LEDs of both
  * strips (`decode_screen`), plays its sound once until the sound changes, and is printed as `TET OUTPUT <ms> <output>`
@@ -44,7 +36,7 @@ template <std::size_t... Index> struct InputList<std::index_sequence<Index...>> 
  */
 class LogicHardware {
   public:
-    using Events = InputList<std::make_index_sequence<event_count>>::type;
+    using Events = Inputs;
     using State = std::optional<std::string>;
 
     LogicHardware()
@@ -61,17 +53,26 @@ class LogicHardware {
 
     template <typename Event>
     void on(std::function<void(const Event&)> handler) {
-        m_handlers[event_of(Event::name)] = [handler = std::move(handler)] { handler(Event{}); };
+        m_handlers[event_of(Event::name)] = [handler = std::move(handler)](bricks::buttons::Mask buttons) {
+            if constexpr (ParameterizedEvent<Event>)
+                handler(Event{._buttons = buttons});
+            else
+                handler(Event{});
+        };
     }
 
-    /// Posts the event named `name`; false if the board has none of that name.
-    bool post(std::string_view name) {
+    /**
+     * Posts the event named `name`, a chord with the mask `buttons`; false if the board has none of that name, or
+     * the mask is no chord of a cross.
+     */
+    bool post(std::string_view name, std::uint32_t buttons = 0) {
         const auto index = event_of(name);
 
-        if (index == event_count || !m_handlers[index])
+        if (index == event_count || !m_handlers[index] ||
+            (is_chord(index) && (buttons > Cross::all || std::popcount(buttons) < 2)))
             return false;
 
-        m_handlers[index]();
+        m_handlers[index](static_cast<bricks::buttons::Mask>(buttons));
         return true;
     }
 
@@ -170,7 +171,7 @@ class LogicHardware {
     std::array<Cross, 2> m_crosses;
     std::array<bricks::buttons::Statuses, 2> m_statuses{bricks::buttons::Statuses(cross_size),
                                                        bricks::buttons::Statuses(cross_size)};
-    std::array<std::function<void()>, event_count> m_handlers;
+    std::array<std::function<void(bricks::buttons::Mask)>, event_count> m_handlers;
     std::uint32_t m_version = 0;
     std::string m_shown = "?";
     std::optional<bricks::tet::Error> m_error;
@@ -185,8 +186,12 @@ class LogicHardware {
 
         template <typename Event>
         void send(const Event& event) {
-            if (const auto& handler = _hardware.m_handlers[event_index(event)])
-                handler();
+            if (const auto& handler = _hardware.m_handlers[event_index(event)]) {
+                if constexpr (std::is_same_v<Event, bricks::buttons::ChordClicked>)
+                    handler(event._buttons);
+                else
+                    handler(0);
+            }
         }
     };
 

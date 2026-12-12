@@ -1,6 +1,6 @@
 import type { Message } from "esbuild";
 import ts from "typescript";
-import { deviceEvents } from "./device-types.js";
+import { deviceEvents, type DeviceEventTable } from "./device-types.js";
 import { tableLine, type GameModel } from "./game-model.js";
 import { resolve } from "./virtual-path.js";
 
@@ -203,7 +203,8 @@ export async function bundleAdapters(
     }
     if (program) {
       const files = new Set(bundled.inputs);
-      for (const problem of eventUses(program, files, authoring, tables)) diagnostics.push(problem);
+      const events = tables.guest ? undefined : deviceEvents(entry.deviceType);
+      for (const problem of eventUses(program, files, authoring, tables, events)) diagnostics.push(problem);
     }
     const isolation = pollIsolation(bundled.code);
     for (const problem of isolation.problems) report(`Device adapter ${label}: ${problem}`, entry.node);
@@ -223,7 +224,8 @@ export async function bundleAdapters(
       continue;
     }
     // A guest's events are those that its host's screen names.
-    const probe = await platform.probe(code, options.probeTimeoutMs ?? 1000, tables.guest ? undefined : deviceEvents(entry.deviceType));
+    const events = tables.guest ? undefined : deviceEvents(entry.deviceType);
+    const probe = await platform.probe(code, options.probeTimeoutMs ?? 1000, events && Object.keys(events));
     if (probe) {
       report(`Device adapter ${label}: ${probe}`, entry.node);
       continue;
@@ -326,9 +328,11 @@ export function probeVerdict(calls: readonly string[], events?: readonly string[
 }
 
 // `game.events.<name>` must name this class's event, with its recorded input count, and `game.global.<name>` a value of
-// the game that this class shows.
+// the game that this class shows. A handler's parameters (`EventParameters`) must be those its hardware event has, if
+// the device type's events are known.
 function eventUses(
   program: ts.Program, files: ReadonlySet<string>, authoring: ReadonlySet<string>, tables: AdapterTables,
+  events?: DeviceEventTable,
 ): ts.Diagnostic[] {
   const checker = program.getTypeChecker();
   const result: ts.Diagnostic[] = [];
@@ -355,6 +359,24 @@ function eventUses(
       ? `Class "${tables.className}" does not show value "${name}" of the game: a guest knows none.`
       : `The game has no value "${name}".`, access));
   };
+  // The hardware event whose handler `node` is in: the name of the `on` member that holds the function around it.
+  const handlerOf = (node: ts.Node): string | undefined => {
+    for (let at: ts.Node | undefined = node; at; at = at.parent) {
+      if (!ts.isFunctionLike(at)) continue;
+      const member = ts.isMethodDeclaration(at) ? at : at.parent;
+      if ((ts.isPropertyAssignment(member) || ts.isMethodDeclaration(member)) && !ts.isComputedPropertyName(member.name)) {
+        return member.name.text;
+      }
+    }
+  };
+  const checkParameter = (access: ts.Node, name: string): void => {
+    const event = handlerOf(access);
+    const parameters = event === undefined ? undefined : events?.[event];
+    if (!parameters || name in parameters) return;
+    const has = Object.keys(parameters);
+    result.push(adapterDiagnostic(`Hardware event "${event}" has no parameter "${name}": ` +
+      `${has.length ? `it has ${has.join(", ")}` : "it has none"}.`, access));
+  };
   const visit = (node: ts.Node): void => {
     const [from, name] = ts.isPropertyAccessExpression(node) ? [node.expression, node.name.text]
       : ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) ? [node.expression, node.argumentExpression.text]
@@ -362,6 +384,7 @@ function eventUses(
     if (from && name !== undefined) {
       if (!ts.isBindingElement(node) && isPart(from, "AdapterEvents")) check(node, name);
       if (isPart(from, "AdapterShared")) checkShared(node, name);
+      if (events && isPart(from, "EventParameters")) checkParameter(node, name);
     }
     ts.forEachChild(node, visit);
   };

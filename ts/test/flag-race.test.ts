@@ -8,11 +8,11 @@ import { buildGame } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
 // The example of docs/rules.md (step 9; test/flag_race_schwi_tests.cpp plays it): a partial-root package of
-// execution ABI 2 whose game the root plays, with `generic` device adapters for host tests, `semaphore`
+// execution ABI 3 whose game the root plays, with `generic` device adapters for host tests, `semaphore`
 // device adapters for the bench, and a `logic` one for the player, built for both Logic boards.
 const project = fileURLToPath(new URL("../../games/flag-race/tsconfig.json", import.meta.url));
 
-test("flag-race builds as a partial-root ABI 2 package: a claim request, a root event, and reactions to both timeline events", async () => {
+test("flag-race builds as a partial-root ABI 3 package: a claim request, a root event, and reactions to both timeline events", async () => {
   const dir = await mkdtemp(join(tmpdir(), "tet-flag-race-"));
   try {
     const result = await buildGame(project, dir);
@@ -22,13 +22,13 @@ test("flag-race builds as a partial-root ABI 2 package: a claim request, a root 
       "adapter-player-logic-v2.0.js", "adapter-player-logic-v2.1.js", "adapter-player-semaphore.js", "class-1.js",
       "class-2.js", "package.bin", "setup-1.json"]);
 
-    // Header: 'G', name, revision, the pause byte, partial root, ABI 2.
+    // Header: 'G', name, revision, the pause byte, partial root, ABI 3.
     const bytes = Buffer.from(await readFile(join(dir, "package.bin")));
     const name = "flag-race";
     assert.equal(bytes[0], 0x47);
     assert.equal(bytes.subarray(3, 3 + name.length).toString(), name);
     const header = 1 + 2 + name.length + 4;
-    assert.deepEqual([...bytes.subarray(header, header + 3)], [0, 0, 2]);
+    assert.deepEqual([...bytes.subarray(header, header + 3)], [0, 0, 3]);
 
     // Classes in name order: player 1, game 2; timeline events bonus 1, won 2. The player's claim reads its team's
     // points as a threshold and sends the request; a score records what it heard of the carriers and adds a point.

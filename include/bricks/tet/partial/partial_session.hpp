@@ -66,7 +66,7 @@ inline TimelineEvents::DataBytes timeline_event_bytes(const bayou::SessionGame& 
 }
 
 /**
- * @brief A session of a game with a partial root (package ABI 2): the device's or the root's play, timeline events and the
+ * @brief A session of a game with a partial root (package ABI 3): the device's or the root's play, timeline events and the
  * state carrier.
  *
  * The plan picks components by role, for the class the register lists this device with. A device with a part:
@@ -214,7 +214,7 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
     BasicPartialSession& operator=(const BasicPartialSession&) = delete;
 
     /// Device input only while the session is active; the root's organizer events also while it is paused.
-    bool input(const std::string& hardware_event, std::uint64_t local_ms) override {
+    bool input(const std::string& hardware_event, std::uint64_t local_ms, EventParameters parameters) override {
         check_clock(local_ms);
 
         if (m_local) {
@@ -223,10 +223,10 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
 
             // Ticks whose period has come go first, so the journal holds what happened in order.
             m_local->tick(time(local_ms));
-            return m_local->input(hardware_event, time(local_ms)) == LocalPlay::Result::Applied;
+            return m_local->input(hardware_event, time(local_ms), parameters) == LocalPlay::Result::Applied;
         }
 
-        return m_root && m_root->input(hardware_event, time(local_ms)) == RootPlay::Result::Applied;
+        return m_root && m_root->input(hardware_event, time(local_ms), parameters) == RootPlay::Result::Applied;
     }
 
     std::span<const bayou::RuntimeParam> runtime_params() const override {

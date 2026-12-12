@@ -4,27 +4,40 @@ import type { GameModel } from "./game-model.js";
 /** The interfaces a device hosts guests by, or is a guest by. */
 export const interfaceNames: readonly string[] = ["nfc"];
 
+/** A hardware event parameter's type: an unsigned number of 8, 16 or 32 bits. */
+export type ParameterType = "u8" | "u16" | "u32";
+/** A hardware event's parameters, by name, in the order its firmware posts them; `{}` for an event without any. */
+export type EventParameterTypes = Readonly<Record<string, ParameterType>>;
+/** A device type's hardware events, by name, each with its parameters. */
+export type DeviceEventTable = Readonly<Record<string, EventParameterTypes>>;
+
+/** The largest value of each parameter type. */
+export const parameterMaxima: Readonly<Record<ParameterType, number>> = { u8: 0xff, u16: 0xffff, u32: 0xffff_ffff };
+
 /**
  * The events of both Logic boards, as devices/logic/inputs.hpp names them: each button's gestures, then each cross's
- * chords, every set of two or more of its buttons in the order of their masks (docs/devices.md).
+ * chord, whose parameter `buttons` is the mask of its buttons, bit 0 up, 1 down, 2 left, 3 right, 4 enter
+ * (docs/devices.md).
  */
 const logicCrossButtons = ["up", "down", "left", "right", "enter"];
 const logicGestures = ["pressed", "released", "clicked", "double_clicked", "hold_started", "hold_ended"];
-export const logicEvents: readonly string[] = [
-  ...["left", "right"].flatMap(cross => logicCrossButtons.flatMap(button => logicGestures.map(gesture => `${cross}_${button}_${gesture}`))),
-  ...["left", "right"].flatMap(cross => Array.from({ length: 1 << logicCrossButtons.length }, (_, mask) => mask)
-    .filter(mask => logicCrossButtons.filter((_, bit) => mask & (1 << bit)).length >= 2)
-    .map(mask => `${cross}_chord_${logicCrossButtons.filter((_, bit) => mask & (1 << bit)).join("_")}`)),
-];
+export const logicEvents: DeviceEventTable = Object.fromEntries([
+  ...["left", "right"].flatMap(cross => logicCrossButtons.flatMap(button =>
+    logicGestures.map(gesture => [`${cross}_${button}_${gesture}`, {}]))),
+  ...["left", "right"].map(cross => [`${cross}_chord`, { buttons: "u8" }]),
+]);
+
+/** The events of the console's `in`, on a board without buttons of its own. */
+const consoleEvents: DeviceEventTable = { tap: {}, light: {} };
 
 /**
  * What the repo's device types (devices) host and are guests of, and the hardware events they make, by the names in
- * their firmware. `generic` is any device, so it is checked nowhere.
+ * their firmware, with their parameters. `generic` is any device, so it is checked nowhere.
  */
-const deviceTypes: Readonly<Record<string, { hosts?: readonly string[]; guestOf?: readonly string[]; events?: readonly string[] }>> = {
-  rg_box: { hosts: ["nfc"], events: ["tap", "light", "primary", "secondary", "back", "tick"] },
-  semaphore: { events: ["tap", "light"] },
-  "s3-root": { events: ["tap", "light"] },
+const deviceTypes: Readonly<Record<string, { hosts?: readonly string[]; guestOf?: readonly string[]; events?: DeviceEventTable }>> = {
+  rg_box: { hosts: ["nfc"], events: { ...consoleEvents, primary: {}, secondary: {}, back: {}, tick: {} } },
+  semaphore: { events: consoleEvents },
+  "s3-root": { events: consoleEvents },
   "logic-v2.0": { events: logicEvents },
   "logic-v2.1": { events: logicEvents },
   card: { guestOf: ["nfc"] },
@@ -41,8 +54,30 @@ const deviceFamilies: Readonly<Record<string, readonly string[]>> = {
 /** The device types that an adapter declared for `name` runs on: a family's, or the one type. */
 export const familyMembers = (name: string): readonly string[] => deviceFamilies[name] ?? [name];
 
-/** The hardware events of a device type, if it is one of the repo's. */
-export const deviceEvents = (deviceType: string): readonly string[] | undefined => deviceTypes[deviceType]?.events;
+/** The hardware events of a device type, with their parameters, if it is one of the repo's. */
+export const deviceEvents = (deviceType: string): DeviceEventTable | undefined => deviceTypes[deviceType]?.events;
+
+/**
+ * The declaration of every device type's and family's hardware events, with their parameters, that
+ * ts/games/authoring.d.ts holds between its `device events` markers, for `defineAdapter<C, T>` (docs/screens.md).
+ * test/device-events.test.ts checks that it is current.
+ */
+export function deviceEventsDeclaration(): string {
+  const tables: string[] = [];
+  const entries: string[] = [];
+  for (const name of [...Object.keys(deviceFamilies), ...Object.keys(deviceTypes)]) {
+    const events = familyMembers(name).map(member => deviceTypes[member]?.events);
+    if (!events.every(item => item && JSON.stringify(item) === JSON.stringify(events[0]))) continue;
+    const table = "{\n" + Object.entries(events[0]!).map(([event, parameters]) => `  readonly ${event}: {` +
+      Object.keys(parameters).map(parameter => ` readonly ${parameter}: number;`).join("") +
+      (Object.keys(parameters).length ? " " : "") + "};\n").join("") + "}";
+    if (!tables.includes(table)) tables.push(table);
+    entries.push(`  readonly ${JSON.stringify(name)}: DeviceEvents${tables.indexOf(table)};\n`);
+  }
+  return tables.map((table, index) => `type DeviceEvents${index} = ${table};\n`).join("") +
+    "/** The hardware events of the repo's device types and families, each with its parameters (ts/analysis/device-types.ts). */\n" +
+    `export interface DeviceEvents {\n${entries.join("")}}\n`;
+}
 
 /** What a guest class's devices are: so far always cards. */
 const guestType = "card";

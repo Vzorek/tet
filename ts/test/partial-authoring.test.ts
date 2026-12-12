@@ -300,7 +300,7 @@ const p = deviceClass({ name: "p", state: {
   lit: p.far.sum(p.state.neighborhood.lit), alarms: observe.global(game.state.global.alarms) });
 p.on(seen, p.state.local.mine.add(seen.lit)).precondition(seen.alarms.atLeast(seen.loudest));
 export default definePackage({ root: "partial", classes: [p] });\n`);
-  // It reads, and a partial-root package with it builds for the partial-root runtime (package ABI 2).
+  // It reads, and a partial-root package with it builds for the partial-root runtime (package ABI 3).
   assert.deepEqual(errors(good.found).map(item => item.text), []);
   for (const wrong of ["p.far.sum(p.state.local.mine)", "observe.global(p.state.neighborhood.lit)",
     "p.far.max(game.state.global.alarms)"]) {

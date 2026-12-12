@@ -8,7 +8,7 @@ Start from a copy of `devices/semaphore`, the simplest.
 
 A class that is a `Hardware` (`include/bricks/tet/hardware.hpp`):
 
-- **`Events`**: the list of its event types. Each has a `name`, by which a [device adapter](screens.md) turns it into an event of the game.
+- **`Events`**: the list of its event types. Each has a `name`, by which a [device adapter](screens.md) turns it into an event of the game. One with [parameters](screens.md#parameters) gives them by `parameters()`: an array of `EventParameter`, each a name and a number, in the order the device type declares them.
 - **`on<Event>(handler)`**: Tet asks to hear of an event.
 - **`State`**: what it can show; `std::optional<std::string>` is enough. Empty when the game shows nothing.
 - **`apply(state)`**: shows what the game's `render` gave.
@@ -46,7 +46,7 @@ A full root needs several megabytes of memory and of journal.
 
 ## Making it known
 
-1. `ts/analysis/device-types.ts`: the type's events, and `hosts: ["nfc"]` if it reads cards, so that the build can check games.
+1. `ts/analysis/device-types.ts`: the type's events with their parameters, and `hosts: ["nfc"]` if it reads cards, so that the build can check games. Then `npm run declare:devices` in `ts/` writes the events into `ts/games/authoring.d.ts`.
 2. A screen for it in the games that are to run on it. Only the root can play a class without one.
 3. [Devices](devices.md): a paragraph.
 

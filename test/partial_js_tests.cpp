@@ -1,4 +1,4 @@
-// JsGame in the partial-root runtime (package ABI 2), session on the golden package the TypeScript build pins
+// JsGame in the partial-root runtime (package ABI 3), session on the golden package the TypeScript build pins
 // (ts/test/partial-package.test.ts). See docs/architecture.md, step 4.
 
 #include "bricks/tet/game/js_game.hpp"
@@ -166,12 +166,12 @@ Golden store(bricks::tet::Library& library, std::span<const std::uint8_t> bytes)
     return {.library = library, .id = id, .index = bricks::tet::decode_package_index(library.package_source(id))};
 }
 
-/// The package says ABI 2, and each class's logic declared it; the class layout is the build's.
+/// The package says ABI 3, and each class's logic declared it; the class layout is the build's.
 void layout(const Golden& golden) {
 
     const auto player = golden.load("player");
     const auto referee = golden.load("game");
-    require(player->abi() == 2 && referee->abi() == 2);
+    require(player->abi() == 3 && referee->abi() == 3);
     require(player->field_count() == 6 && player->component_count() == 3);
     require(referee->field_count() == 1 && referee->component_count() == 2);
 
@@ -355,14 +355,14 @@ void referee_rules(const Golden& golden) {
 void package_bytes(bricks::tet::Library& library, std::vector<std::uint8_t> bytes) {
     constexpr std::size_t pause = 1 + 2 + 14 + 4; // 'G', str16 "partial-golden", revision.
     constexpr std::size_t abi = pause + 2;
-    require(bytes[pause] == 0 && bytes[abi] == 2);
+    require(bytes[pause] == 0 && bytes[abi] == 3);
 
     require(!store(library, bytes).load("player")->records_creation());
     auto pausable = bytes;
     pausable[pause] = 1;
     require(throws([&] { bricks::tet::decode_package_index(pausable); }));
 
-    for (const std::uint8_t other : {1, 3}) {
+    for (const std::uint8_t other : {2, 4}) {
         auto unknown = bytes;
         unknown[abi] = other;
         require(throws([&] { bricks::tet::decode_package_index(unknown); }));
@@ -376,7 +376,7 @@ void package_bytes(bricks::tet::Library& library, std::vector<std::uint8_t> byte
 void atomic_events() {
     const std::string logic = R"(
         (function(n) {
-            n.configure(false, 1, 2);
+            n.configure(false, 1, 3);
             n.field([0, 0, 100, 0, 3, 0, 1, 0, 0, 1, 1, 0]);
             n.field([1, 0, 100, 0, 0, 0, 2, 0, 0, 1, 1, 1]);
             n.event(1, false, 0, 255, 0, 255, 0);
@@ -408,7 +408,7 @@ void atomic_events() {
 void widths() {
     const std::string logic = R"(
         (function(n) {
-            n.configure(false, 1, 2);
+            n.configure(false, 1, 3);
             n.field([0, 0, 255, 0, 250, 0, 1, 0, 0, 1, 1, 0]);
             n.field([1, 0, 65535, 0, 65530, 0, 2, 0, 0, 1, 2, 1]);
             n.field([2, 0, 4294967295, 0, 7, 0, 3, 0, 0, 1, 4, 3]);
@@ -466,7 +466,7 @@ void widths() {
 void branched_rules() {
     const std::string logic = R"(
         (function(n) {
-            n.configure(true, 1, 2);
+            n.configure(true, 1, 3);
             n.field([0, 0, 100, 0, 0, 0, 1, 0, 0, 1, 1, 0]);
             n.event(1, true, 0, 255, 0, 255, 0);
             n.rule(2, 1);
@@ -570,7 +570,7 @@ void shared_engine() {
         return R"(
             (function(n) {
                 n.configure(true, )" +
-               std::to_string(step) + R"(, 2);
+               std::to_string(step) + R"(, 3);
                 n.field([0, 0, 100, 0, 0, 0, 1, 0, 0, 1, 1, 0]);
                 n.event(1, true, 0, 255, 0, 255, 0);
                 n.install(function(event, phase) { if (phase !== 0) n.add(0, )" +
@@ -625,7 +625,7 @@ void devices_table_checked() {
     const auto load = [&](const std::string& fields) {
         const std::string code = R"(
             (function(n) {
-                n.configure(true, 1, 2);
+                n.configure(true, 1, 3);
                 n.field([0, 0, 100, 0, 0, 0, 1, 0, 0, 1, 1, 0]);
                 )" + fields + R"(
                 n.event(1, true, 0, 255, 0, 255, 0);
@@ -661,7 +661,7 @@ void devices_table_checked() {
 void clamps() {
     const std::string logic = R"(
         (function(n) {
-            n.configure(false, 1, 2);
+            n.configure(false, 1, 3);
             n.field([0, 10, 200, 0, 50, 0, 1, 0, 0, 1, 1, 0]);
             n.field([1, 5, 1000, 0, 500, 0, 2, 0, 0, 3, 2, 1]);
             for (var e = 1; e <= 4; ++e) n.event(e, false, 0, 255, 0, 255, 0);
@@ -698,7 +698,7 @@ void clamps() {
 void containers() {
     const std::string logic = R"(
         (function(n) {
-            n.configure(false, 1, 2);
+            n.configure(false, 1, 3);
             n.field([0, 0, 100, 0, 0, 0, 1, 0, 0, 1, 1, 0]);
             n.field([3, 4, 0, 14, 0, 1], 0);
             n.field([2, 48, 0, 281474976710654, 0, 3], 1);
@@ -762,7 +762,7 @@ void containers() {
 void adapter_game() {
     const std::string logic = R"(
         (function(n) {
-            n.configure(false, 1, 2);
+            n.configure(false, 1, 3);
             n.field([0, 0, 100, 0, 5, 0, 1, 0, 0, 1, 1, 0]);
             n.field([1, 0, 1, 0, 1, 0, 2, 0, 0, 1, 1, 1]);
             n.field([3, 4, 0, 14, 0, 2], 0);
@@ -869,7 +869,7 @@ void global_device() {
     namespace partial = bricks::tet::partial;
     const std::string logic = R"(
         (function(n) {
-            n.configure(true, 1, 2);
+            n.configure(true, 1, 3);
             n.field([0, 0, 100, 0, 0, 0, 65537, 0, 0, 1, 1, 0]);
             n.field([1, 0, 3, 0, 0, 0, 65538, 0, 0, 3, 1, 1]);
             n.field([2, 0, 255, 0, 0, 0, 65539, 0, 0, 3, 1, 2]);
@@ -928,7 +928,7 @@ void random_draws() {
     namespace partial = bricks::tet::partial;
     const std::string logic = R"(
         (function(n) {
-            n.configure(true, 1, 2);
+            n.configure(true, 1, 3);
             n.field([0, 0, 255, 0, 0, 0, 65537, 0, 0, 1, 1, 0]);
             n.field([1, 0, 255, 0, 0, 0, 65538, 0, 0, 1, 1, 1]);
             n.field([2, 0, 255, 0, 0, 0, 65539, 0, 0, 1, 1, 2]);
@@ -998,7 +998,7 @@ void random_draws() {
  */
 const std::string views_logic = R"(
     (function(n) {
-        n.configure(true, 1, 2);
+        n.configure(true, 1, 3);
         n.field([0, 0, 65535, 0, 0, 0, 65537, 0, 0, 1, 2, 0]);
         n.field([1, 0, 3, 0, 0, 0, 65538, 0, 0, 3, 1, 2]);
         n.field([2, 0, 255, 0, 0, 0, 65539, 0, 0, 3, 1, 3]);
@@ -1384,7 +1384,7 @@ constexpr auto copier_logic = R"(
             api.store(parts, mode, 0);
             return true;
         }
-        api.configure(true, 1, 2);
+        api.configure(true, 1, 3);
         api.field([0, 5, 1000, 0, 10, 0, 65537, 0, 0, 1, 2, 0]);
         api.field([1, 0, 9, 0, 0, 0, 65538, 0, 0, 3, 1, 2]);
         api.field([2, 0, 4294967295, 0, 0, 0, 65539, 0, 0, 1, 6, 3]);
@@ -1526,7 +1526,7 @@ void callback_copies() {
 void callback_lists() {
     Game game(R"(
         (function(n) {
-            n.configure(false, 1, 2);
+            n.configure(false, 1, 3);
             n.field([0, 0, 99, 0, 0, 0, 1, 0, 0, 1, 1, 0]);
             n.field([1, 0, 9, 0, 4, 0, 2, 0, 0, 1, 1, 1]);
             n.field([2, 0, 4294967295, 0, 8, 0, 3, 0, 0, 1, 4, 2]);
@@ -1579,7 +1579,7 @@ void callback_lists() {
 void callback_shared() {
     Game game(R"(
         (function(n) {
-            n.configure(false, 1, 2);
+            n.configure(false, 1, 3);
             n.field([0, 0, 1000, 0, 0, 0, 1, 0, 0, 1, 2, 0]);
             n.field([5, 900, 0, 1000], 3);
             n.field([1, 0, 0, 9], 3);
@@ -1621,7 +1621,7 @@ void callback_shared() {
  */
 const std::string stuck_logic = R"(
     (function(n) {
-        n.configure(false, 1, 2);
+        n.configure(false, 1, 3);
         n.field([0, 0, 4294967295, 0, 1000, 0, 65537, 0, 0, 1, 4, 0]);
         n.field([1, 0, 4294967295, 0, 0, 0, 65538, 0, 0, 1, 4, 4]);
         n.field([2, 0, 4294967295, 0, 2000, 0, 65539, 0, 0, 1, 4, 8]);

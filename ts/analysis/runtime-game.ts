@@ -18,7 +18,7 @@ function placed(layout: Layout, index: number): readonly [number, number] {
   return [entry.width, entry.offset];
 }
 
-/** The C++ `LvarKind` codes of `api.target` in ABI 2. */
+/** The C++ `LvarKind` codes of `api.target` in ABI 3. */
 const lvarKinds = { flag: 0, max: 1, counter: 2 } as const;
 
 /**
@@ -63,7 +63,7 @@ export function targetSlots(target: Target): number {
 }
 
 /**
- * Executable logic of a class (package ABI 2): its events, and as further handler entries the root
+ * Executable logic of a class (package ABI 3): its events, and as further handler entries the root
  * class's request rules or a device class's reactions. It calls `contribute`, `lvar`,
  * `request` and `pushTimelineEvent` from rules, and registers `rule`, `on`, `observe` and `message`; see
  * docs/architecture.md. `requests` are the package's request types, which the root class
@@ -82,7 +82,7 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     '// Generated executable partial-root game (ABI 2). State, LVar components and validation remain native.',
     '(function(api) {',
     '  var n = api;',
-    `  api.configure(${!!game.classInfo}, ${game.classInfo?.code ?? 1}, 2);`,
+    `  api.configure(${!!game.classInfo}, ${game.classInfo?.code ?? 1}, 3);`,
   ];
   const layout = layoutOf(game);
   for (const [index, field] of game.fields.entries()) {

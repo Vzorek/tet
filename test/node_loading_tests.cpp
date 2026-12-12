@@ -281,7 +281,7 @@ void packages_of_another_runtime_abi_are_refused(const Packages& packages) {
     Resident resident(player_mac);
     auto legacy = packages.partial;
     const auto abi = 1 + 2 + packages.partial_name.size() + 4 + 2;
-    require(legacy[abi] == tet::PackageIndex::runtime_abi, "the package is built for runtime ABI 2");
+    require(legacy[abi] == tet::PackageIndex::runtime_abi, "the package is built for runtime ABI 3");
 
     legacy[abi] = 1;
     const auto message = "unsupported package runtime ABI: rebuild this game";

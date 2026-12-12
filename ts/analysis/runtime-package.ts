@@ -166,8 +166,8 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
   const reconciliation = { pausedCorrectionsOnly: 0, liveCorrections: 2 }[game.corrections ?? "pausedCorrectionsOnly"];
   out.integer(reconciliation << 1, 1, "pause");
   out.integer(game.requiredRoot === "full" ? 1 : 0, 1, "root");
-  // The execution ABI, 2: the partial-root runtime's exports, which firmware that runs another refuses (docs/rules.md).
-  out.integer(2, 1, "abi");
+  // The execution ABI, 3: the partial-root runtime's exports, which firmware that runs another refuses (docs/rules.md).
+  out.integer(3, 1, "abi");
 
   const keys = [...game.keys].sort((a, b) => a.key - b.key);
   const table = keyTable(keys);

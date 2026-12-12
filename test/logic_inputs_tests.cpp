@@ -1,14 +1,16 @@
-// A Logic board's events (docs/devices.md): every name is the one in test/fixtures/logic-events.txt, which the
-// TypeScript device types also check; and the crosses' bricks button groups, driven on scripted timelines, make the
-// events a game's adapter names, two crosses never one chord.
+// A Logic board's events (docs/devices.md): every name and parameter is the one in test/fixtures/logic-events.txt,
+// which the TypeScript device types also check; and the crosses' bricks button groups, driven on scripted timelines,
+// make the events a game's adapter names, a chord with the mask of its buttons, two crosses never one chord.
 #include "../devices/logic/inputs.hpp"
 
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <set>
 #include <source_location>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -24,13 +26,21 @@ void require(bool condition, const char* message, std::source_location where = s
     }
 }
 
-/// What the board's hardware tells the node: each event's name.
+/// What the board's hardware tells the node: each event's name, and a chord's mask in hex after it.
 struct Heard {
     std::vector<std::string> _names;
 
     template <typename Event>
     void send(const Event& event) {
-        _names.emplace_back(event_names[event_index(event)].view());
+        std::string name(event_names[event_index(event)].view());
+
+        if constexpr (std::is_same_v<Event, bricks::buttons::ChordClicked>) {
+            char mask[8];
+            std::snprintf(mask, sizeof mask, " %x", static_cast<unsigned>(event._buttons));
+            name += mask;
+        }
+
+        _names.push_back(std::move(name));
     }
 };
 
@@ -87,12 +97,18 @@ void names(const char* fixture) {
 
     Names actual;
 
-    for (const auto& name : event_names)
-        actual.emplace_back(name.view());
+    for (std::size_t index = 0; index < event_count; ++index) {
+        std::string line(event_names[index].view());
 
-    require(actual == expected, "every event's name is the fixture's, in its order");
+        if (is_chord(index))
+            line += " " + std::string(chord_parameter) + ":u8";
+
+        actual.push_back(std::move(line));
+    }
+
+    require(actual == expected, "every event's name and parameter is the fixture's, in its order");
     require(std::set<std::string>(actual.begin(), actual.end()).size() == event_count, "and no two are alike");
-    require(event_count == 112, "60 of buttons, 26 chords of each cross");
+    require(event_count == 62, "60 of buttons, a chord of each cross");
     require(std::set<std::string_view>(buttons.begin(), buttons.end()).size() == buttons.size(),
             "ten buttons, each name once");
 }
@@ -114,11 +130,11 @@ void gestures_of_the_crosses() {
     board.take();
 
     board.press({"left_up", "left_down"}, 100);
-    require(board.take() == Names{"left_chord_up_down"}, "a chord of one cross");
+    require(board.take() == Names{"left_chord 3"}, "a chord of one cross: up is bit 0, down bit 1");
     board.press({"right_left", "right_right", "right_enter"}, 100);
-    require(board.take() == Names{"right_chord_left_right_enter"}, "of three");
+    require(board.take() == Names{"right_chord 1c"}, "of three: left, right and enter are bits 2, 3 and 4");
     board.press({"left_up", "left_down", "left_left", "left_right", "left_enter"}, 100);
-    require(board.take() == Names{"left_chord_up_down_left_right_enter"}, "of all five");
+    require(board.take() == Names{"left_chord 1f"}, "of all five");
     board.press({"left_enter", "right_enter"}, 100);
     require(board.take() == Names{"left_enter_clicked", "right_enter_clicked"}, "two crosses make no chord");
 }
@@ -136,6 +152,17 @@ void held_at_start() {
     require(board.take() == Names{"left_up_clicked"}, "but it counts once pressed again");
 }
 
+/// A chord's parameter, as the node takes it from the event; a gesture has none.
+void parameters() {
+    const Input<chord_event(1)> chord{._buttons = 0b10010};
+    const auto given = chord.parameters();
+    require(given.size() == 1 && given[0]._name == "buttons" && given[0]._value == 0b10010,
+            "a chord gives its mask as its parameter buttons");
+    require(Input<chord_event(1)>::name == "right_chord", "by the cross's chord event");
+    static_assert(bricks::tet::ParameterizedEvent<Input<chord_event(0)>>);
+    static_assert(!bricks::tet::ParameterizedEvent<Input<0>>);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -143,5 +170,7 @@ int main(int argc, char** argv) {
     names(argv[1]);
     gestures_of_the_crosses();
     held_at_start();
-    std::cout << "Logic inputs: names, clicks, holds, chords of each cross and buttons held at start passed\n";
+    parameters();
+    std::cout << "Logic inputs: names, clicks, holds, chords of each cross with their masks and buttons held at start "
+                 "passed\n";
 }

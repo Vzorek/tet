@@ -32,7 +32,7 @@ test("the routing game builds for a full root in the default mode, with truck gu
     assert.ok(bytes.length <= 64 * 1024, `package of ${bytes.length} B`);
     const name = bytes.readUInt16LE(1);
     assert.equal(bytes[1 + 2 + name + 4 + 1], 1, "needs a full root");
-    assert.equal(bytes[1 + 2 + name + 4 + 2], 2, "played in LocalPlay: the default mode");
+    assert.equal(bytes[1 + 2 + name + 4 + 2], 3, "played in LocalPlay: the default mode");
     // A router's letter (from its name), links, duration, capacity, four colours and five amounts; the game-wide duty;
     // a truck's colour (from the card's). The truck capacity is the declared max of a truck's load, not a key.
     assert.equal(bytes.readUInt16LE(1 + 2 + name + 4 + 3 + 4), 14);

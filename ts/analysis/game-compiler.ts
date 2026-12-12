@@ -148,7 +148,7 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
   // of which not even one fits).
   if (classes?.[0]) diagnostics.push(...timelineDiagnostics(classes[0], scopedPackage.root));
   const rootVerification = scopedPackage.root;
-  // Every package is built for the partial-root runtime, as ABI 2: with a full root, its devices play in `LocalPlay`
+  // Every package is built for the partial-root runtime, as ABI 3: with a full root, its devices play in `LocalPlay`
   // with global fields (docs/storage.md). Requests are partial-root only, refused while reading the classes.
   const partial = classes[0]?.package?.kind === "partial";
   const unbuilt = classes.map(fullRootConstruct).find(item => item);

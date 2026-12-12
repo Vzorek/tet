@@ -111,7 +111,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
     BasicLocalPlay(Game& game, DeviceJournal& journal, StateCarrier& carrier, Outbox& outbox)
         : m_game(game), m_journal(journal), m_carrier(carrier), m_outbox(outbox), m_interactions(game, carrier) {
-        if (game.abi() != 2 || game.field_count() + game.component_count() > bayou::device_limits::fields)
+        if (game.abi() != PackageIndex::runtime_abi ||
+            game.field_count() + game.component_count() > bayou::device_limits::fields)
             throw std::invalid_argument("not a partial-root runtime class");
     }
 
@@ -149,12 +150,12 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     }
 
     /// Hardware input through the class's device adapter: of a branched event's arms, the first whose guard holds.
-    Result input(const std::string& event, bayou::DeviceTime time) {
+    Result input(const std::string& event, bayou::DeviceTime time, EventParameters parameters = {}) {
         Live reads(m_interactions, time);
         std::optional<Game::Call> call;
 
         try {
-            call = m_game.input(event, m_state, time, reads, m_values);
+            call = m_game.input(event, m_state, time, reads, m_values, std::nullopt, parameters);
 
             if (call)
                 call = first_arm(*call, m_state, time.game, reads);

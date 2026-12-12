@@ -33,8 +33,9 @@ class Session {
   public:
     virtual ~Session() = default;
 
-    /// A hardware input; whether it became an event. Whether input is taken while paused is the session's to decide.
-    virtual bool input(const std::string& hardware_event, std::uint64_t local_ms) = 0;
+    /// A hardware input with its parameters; whether it became an event. Whether input is taken while paused is the
+    /// session's to decide.
+    virtual bool input(const std::string& hardware_event, std::uint64_t local_ms, EventParameters parameters) = 0;
 
     /// Root: the game's runtime params.
     virtual std::span<const bayou::RuntimeParam> runtime_params() const {
