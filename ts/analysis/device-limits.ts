@@ -27,6 +27,8 @@ export const deviceLimits = {
   captures: 64,
   /** Entries of one `keyed` or `indexed` value of the game. */
   entries: 16,
+  /** Values of the game of one package: the first page of the root's answer holds all of them. */
+  gameValues: 177,
   /**
    * A class's state in bytes: its scalar fields at their widths, its own monotonic components and hidden values
    * (docs/errors.md).

@@ -3,30 +3,193 @@
 #include "bricks/tet/shared/values.hpp"
 
 #include <array>
+#include <compare>
+#include <iterator>
+#include <memory>
+#include <type_traits>
 
 namespace bricks::tet::shared {
+
+/**
+ * @brief A list that grows by blocks of `block` items and never moves them: it needs no second copy of itself to grow, and
+ * each block is large enough that an s3-root puts it in its PSRAM. Indexed like a vector.
+ */
+template <class T, std::size_t block = 4096> class Blocks {
+  public:
+    template <class Item> class Iterator {
+      public:
+        using iterator_concept = std::random_access_iterator_tag;
+        using iterator_category = std::random_access_iterator_tag;
+        using value_type = std::remove_const_t<Item>;
+        using difference_type = std::ptrdiff_t;
+        using pointer = Item*;
+        using reference = Item&;
+
+        Iterator() = default;
+        Iterator(std::conditional_t<std::is_const_v<Item>, const Blocks*, Blocks*> of, std::size_t at)
+            : m_of(of), m_at(at) {}
+
+        reference operator*() const {
+            return (*m_of)[m_at];
+        }
+
+        pointer operator->() const {
+            return &(*m_of)[m_at];
+        }
+
+        reference operator[](difference_type n) const {
+            return (*m_of)[static_cast<std::size_t>(static_cast<difference_type>(m_at) + n)];
+        }
+
+        Iterator& operator++() {
+            ++m_at;
+            return *this;
+        }
+
+        Iterator operator++(int) {
+            auto out = *this;
+            ++m_at;
+            return out;
+        }
+
+        Iterator& operator--() {
+            --m_at;
+            return *this;
+        }
+
+        Iterator operator--(int) {
+            auto out = *this;
+            --m_at;
+            return out;
+        }
+
+        Iterator& operator+=(difference_type n) {
+            m_at = static_cast<std::size_t>(static_cast<difference_type>(m_at) + n);
+            return *this;
+        }
+
+        Iterator& operator-=(difference_type n) {
+            return *this += -n;
+        }
+
+        friend Iterator operator+(Iterator at, difference_type n) {
+            return at += n;
+        }
+
+        friend Iterator operator+(difference_type n, Iterator at) {
+            return at += n;
+        }
+
+        friend Iterator operator-(Iterator at, difference_type n) {
+            return at -= n;
+        }
+
+        friend difference_type operator-(const Iterator& a, const Iterator& b) {
+            return static_cast<difference_type>(a.m_at) - static_cast<difference_type>(b.m_at);
+        }
+
+        friend bool operator==(const Iterator& a, const Iterator& b) {
+            return a.m_at == b.m_at;
+        }
+
+        friend std::strong_ordering operator<=>(const Iterator& a, const Iterator& b) {
+            return a.m_at <=> b.m_at;
+        }
+
+      private:
+        std::conditional_t<std::is_const_v<Item>, const Blocks*, Blocks*> m_of = nullptr;
+        std::size_t m_at = 0;
+    };
+
+    using iterator = Iterator<T>;
+    using const_iterator = Iterator<const T>;
+
+    std::size_t size() const {
+        return m_size;
+    }
+
+    bool empty() const {
+        return m_size == 0;
+    }
+
+    /// Allocates the blocks that `items` take, at once.
+    /// @throws std::bad_alloc If they do not fit in memory.
+    void reserve(std::size_t items) {
+        while (capacity() < items)
+            m_blocks.push_back(std::make_unique<T[]>(block));
+    }
+
+    /// The items its blocks hold.
+    std::size_t capacity() const {
+        return m_blocks.size() * block;
+    }
+
+    /// @throws std::bad_alloc If a new block does not fit in memory.
+    void push_back(const T& item) {
+        if (m_size == m_blocks.size() * block)
+            m_blocks.push_back(std::make_unique<T[]>(block));
+
+        (*this)[m_size++] = item;
+    }
+
+    T& operator[](std::size_t at) {
+        return m_blocks[at / block][at % block];
+    }
+
+    const T& operator[](std::size_t at) const {
+        return m_blocks[at / block][at % block];
+    }
+
+    T& back() {
+        return (*this)[m_size - 1];
+    }
+
+    iterator begin() {
+        return {this, 0};
+    }
+
+    iterator end() {
+        return {this, m_size};
+    }
+
+    const_iterator begin() const {
+        return {this, 0};
+    }
+
+    const_iterator end() const {
+        return {this, m_size};
+    }
+
+  private:
+    std::vector<std::unique_ptr<T[]>> m_blocks;
+    std::size_t m_size = 0;
+};
 
 /**
  * @brief The root's side of shared values: every write of the session in the order it happened, and the values that gives
  * (docs/full-root.md).
  *
  * A write heard late takes its place in the past. The values are saved before the first write of each minute, and only
- * what follows the save before a late write is computed again, until the values come out as they were. The tables that
- * grow with the session are single blocks, which an s3-root puts in its PSRAM; smaller ones would take its internal RAM.
+ * what follows the save before a late write is computed again, until the values come out as they were. The table of
+ * entries grows by blocks (`Blocks`) for the whole session: when memory runs out, `std::bad_alloc` stops the root with
+ * `Error::Memory`.
  */
 class Order {
   public:
-    /// The entries a table holds by default: 390,000 take 6.2 MB, as an s3-root has.
-    static constexpr std::size_t default_capacity = 390'000;
+    /// The entries one device takes in an hour, as a session is expected to have them: a write every 30 seconds, with a
+    /// test each.
+    static constexpr std::size_t entries_per_device_hour = 240;
 
     /**
-     * With the game's values in `slots`, and the values of devices and what is counted of them in `devices`. The table of
-     * entries is reserved at once, `capacity` of them: growing it would need it twice.
+     * With the game's values in `slots`, and the values of devices and what is counted of them in `devices`. The table
+     * of entries reserves `expected` at once, so that a root that has not the memory for its session says so when it
+     * starts; it grows past them.
+     * @throws std::bad_alloc If the `expected` entries do not fit in memory.
      */
-    explicit Order(std::span<const Slot> slots, Devices devices = {}, std::size_t capacity = default_capacity)
-        : m_slots(slots.begin(), slots.end()), m_table(std::move(devices)), m_capacity(capacity) {
+    explicit Order(std::span<const Slot> slots, Devices devices = {}, std::size_t expected = 0)
+        : m_slots(slots.begin(), slots.end()), m_table(std::move(devices)) {
         m_devices.index(organizer);
-        m_entries.reserve(capacity);
+        m_entries.reserve(expected);
 
         for (const auto& slot : m_slots)
             m_values.push_back({.value = slot.initial});
@@ -40,24 +203,13 @@ class Order {
         if (write.parts.empty() || write.number != counted(write.device) + 1)
             return false;
 
-        const auto device = m_devices.index(write.device);
+        const std::optional<DeviceIndex> device = m_devices.index(write.device);
 
         if (!device || !placed(*device, write))
             return false;
 
         m_counted.resize(std::max<std::size_t>(m_counted.size(), *device + 1));
         m_counted[*device] = {write.number, ++m_number};
-
-        // A full table takes no more: the write counts last, and nothing is tested again.
-        if (m_entries.size() + write.parts.size() > m_capacity) {
-            values();
-            m_full = true;
-
-            for (const auto& part : write.parts)
-                apply(m_values, m_own, Entry::of(*device, write, part));
-
-            return true;
-        }
 
         for (const auto& part : write.parts) {
             m_entries.push_back(Entry::of(*device, write, part));
@@ -67,18 +219,14 @@ class Order {
         return true;
     }
 
-    /// Whether the table is full, so that nothing is tested any more.
-    bool full() const {
-        return m_full;
-    }
-
-    /// How many entries the table holds, of `capacity`.
+    /// How many entries the table holds.
     std::size_t entries() const {
         return m_entries.size();
     }
 
-    std::size_t capacity() const {
-        return m_capacity;
+    /// How many entries its blocks hold, used or not.
+    std::size_t reserved() const {
+        return m_entries.capacity();
     }
 
     /// The bytes of the values saved at each minute, which the table does not hold.
@@ -114,15 +262,17 @@ class Order {
      * take the place of what the event wrote.
      */
     void check(const Event& event, const Part& part) {
-        const auto index = m_devices.index(event.device);
+        const std::optional<DeviceIndex> index = m_devices.index(event.device);
 
-        if (!index || m_entries.size() == m_capacity)
+        if (!index)
             return;
 
         // What wrote nothing comes before the device's next write.
         const auto number = event.write ? event.write : static_cast<std::uint16_t>(std::min(event.last + 1, 0xffff));
-        Entry entry{event.when, part.amount, number, *index, event.code, part.slot,
-                    part.operation, event.merges ? event.application : Application::ManualHighSeverity};
+        Entry entry{.when = event.when, .amount = part.amount, .number = number, .device = *index, .event = event.code,
+                    .slot = part.slot};
+        entry.operation = part.operation;
+        entry.application = event.merges ? event.application : Application::ManualHighSeverity;
         entry.merges = event.merges;
         entry.merge = !tests(part.operation);
         entry.alone = !event.write;
@@ -201,9 +351,6 @@ class Order {
     bool decide(DeviceId device, std::uint32_t when, Decision decision) {
         values();
 
-        if (m_full)
-            return false;
-
         const auto index = m_devices.find(device);
         const auto apply = decision == Decision::Apply;
         const auto its = [&](const Entry& entry) {
@@ -268,9 +415,6 @@ class Order {
     void settle(std::uint32_t until) {
         values();
 
-        if (m_full)
-            return;
-
         const auto first = waiting();
         m_settled = std::max(m_settled, until);
         ++m_number;
@@ -321,7 +465,7 @@ class Order {
             if (m_counted[i].at <= since)
                 continue;
 
-            out.counters.push_back({m_devices.id(static_cast<std::uint8_t>(i)), m_counted[i].write});
+            out.counters.push_back({m_devices.id(static_cast<DeviceIndex>(i)), m_counted[i].write});
 
             if (i < m_places.size())
                 m_table.pack(m_places[i], m_own, out.counters.back());
@@ -336,7 +480,7 @@ class Order {
     /// How much the merge of a conflict would change each value, as last worked out.
     struct Fix {
         std::uint32_t when = 0;
-        std::uint8_t device = 0;
+        DeviceIndex device = 0;
         std::uint8_t event = 0;
         std::vector<std::int64_t> changes;
     };
@@ -410,7 +554,7 @@ class Order {
 
     /// Gives device `device` its place among the values of devices, if `write` is its first to set one; false if `write`
     /// sets one that is not of the device's class. The values saved at each minute make room for it.
-    bool placed(std::uint8_t device, const Write& write) {
+    bool placed(DeviceIndex device, const Write& write) {
         for (const auto& part : write.parts) {
             if (part.operation != Operation::Own)
                 continue;
@@ -458,7 +602,7 @@ class Order {
         return m_saved_own.begin() + static_cast<std::ptrdiff_t>(index * m_own.size());
     }
 
-    using Entries = std::vector<Entry>::iterator;
+    using Entries = Blocks<Entry>::iterator;
 
     /// The first entry from session clock `when` on.
     Entries first_at(std::uint32_t when) {
@@ -553,8 +697,6 @@ class Order {
 
     std::vector<Slot> m_slots;
     Devices m_table;
-    std::size_t m_capacity = 0;
-    bool m_full = false;
     std::vector<Value> m_values; ///< By the entries replayed.
     std::vector<Place> m_places;    ///< Of devices' values, by device index.
     std::vector<std::int32_t> m_own; ///< The values of devices by the entries replayed, at their places.
@@ -564,7 +706,7 @@ class Order {
     std::uint32_t m_settled = 0;          ///< Up to then, merges apply by themselves.
     std::array<std::size_t, 3> m_open{};  ///< Conflicts, by `Application`.
     std::vector<Fix> m_fixes;             ///< Of the conflicts last listed.
-    std::vector<Entry> m_entries;         ///< In the order things happened, then those not replayed yet as they came.
+    Blocks<Entry> m_entries;              ///< In the order things happened, then those not replayed yet as they came.
     std::size_t m_replayed = 0;
     std::vector<std::uint32_t> m_minutes; ///< The minutes with a write.
     std::vector<Value> m_saved;           ///< The values before the first write of each of them,

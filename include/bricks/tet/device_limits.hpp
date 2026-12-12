@@ -25,6 +25,9 @@ inline constexpr std::size_t payload_bytes = 96;
 inline constexpr std::size_t captures = 64;
 /// Entries of one `keyed` or `indexed` value of the game.
 inline constexpr std::size_t entries = 16;
+/// Values of the game of one package: the first page of the root's answer holds all of them, eight bytes each
+/// (`shared::AnswerFrame`).
+inline constexpr std::size_t game_values = 177;
 /// A class's state in bytes, its values at their widths (docs/errors.md): its scalar fields, hidden
 /// ones included, then its own LVar components or a game with a full root's timeline number.
 inline constexpr std::size_t state_bytes = 256;

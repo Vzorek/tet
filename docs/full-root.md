@@ -20,7 +20,7 @@ Many devices change a [value of the game](state.md#values-of-the-game), and all 
 2. The write is flooded. Others count it too.
 3. The root puts it in its place, by when it happened, and works out the values (`shared/order.hpp`). It keeps the whole session, and the values at each minute, so that a write that comes hours late goes in its right place.
 4. The root's *answer* gives the values, and how many writes of each device are in them.
-5. Each device takes the answer, and counts on top only the writes it does not contain.
+5. Each device takes the answer, and counts on top only the writes it does not contain. An answer comes in as many frames as its devices need (`shared::AnswerFrame`); a device takes it once it has them all (`shared::Pages`). The values of the game are on the first, so a game has at most 177 of them (`device_limits::game_values`).
 
 A device that misses answers shows the last one and the writes it has heard of. The next answer or a neighbor sets it right.
 
@@ -34,7 +34,7 @@ A class that [`all`](state.md#other-devices) reads has its devices write the num
 
 A device works out a count from the root's answer and the writes it holds on top. The root works it out at the moment a test is at.
 
-The table of writes and tests is reserved when the session starts: 390,000 entries (`shared::Order`), 16 bytes each. One write a device every 30 seconds, with one test each, fills half of it in 8 hours at 100 devices. A full table counts what comes, last, and tests nothing any more; the `warning` of `status` on the [console](console.md) says so.
+The table of writes and tests (`shared::Order`) keeps every entry of the session, 16 bytes each. When the session starts it takes what the session is expected to need: one write a device every 30 seconds, with one test each, for the devices of the setup and the game's `expectedHours` (`Order::entries_per_device_hour`). That is about 3 MB in 8 hours at 100 devices. Past that it grows by blocks of 64 KB, so it never needs a second copy of itself. A root without the memory for it stops with `Memory`: at the start, if the expected size does not fit, else when a block does not.
 
 ## Conflicts
 

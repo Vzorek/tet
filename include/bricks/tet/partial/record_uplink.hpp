@@ -47,6 +47,7 @@ class BasicRecordUplink final : public Airtime::Source,
         const auto unsynced = journal.log().get_unsynced();
         std::uint32_t present = 0, synced = 0, before = 0;
         std::optional<std::uint32_t> uploads;
+        std::optional<std::pair<std::uint32_t, std::uint16_t>> answer; ///< The first page's entry id, and its counter.
         m_oldest.reset();
         m_snapshot.reset();
         m_answer = 0;
@@ -61,8 +62,19 @@ class BasicRecordUplink final : public Airtime::Source,
                 return true;
             }
 
-            if (bytes[0] == LocalRecords::answer_kind)
-                answered(entry.handle.entry_id, LocalRecords::answer(bytes).counted(owner));
+            // An answer's pages are consecutive records: it counts from its first once its last is there.
+            if (bytes[0] == LocalRecords::answer_kind) {
+                const auto page = LocalRecords::answer(bytes);
+
+                if (page.page == 0)
+                    answer = {entry.handle.entry_id, 0};
+
+                if (answer)
+                    answer->second = std::max(answer->second, page.answer.counted(owner));
+
+                if (answer && page.page + 1 == page.pages)
+                    answered(answer->first, answer->second);
+            }
 
             if (!sent(bytes[0]))
                 return true;
@@ -185,7 +197,7 @@ class BasicRecordUplink final : public Airtime::Source,
     std::uint32_t m_random = 0;
     std::optional<Place> m_oldest;         ///< The oldest record not acknowledged.
     std::optional<std::uint32_t> m_snapshot; ///< Entry id of the newest `P`.
-    std::uint32_t m_answer = 0;  ///< Entry id of the newest `A`,
+    std::uint32_t m_answer = 0;  ///< Entry id of the first `A` of the newest answer,
     std::uint16_t m_counted = 0; ///< and how many of this device's writes it says are counted.
     mutable std::optional<Place> m_cursor; ///< The record last read, where the next read starts.
     mutable std::vector<std::uint8_t> m_buffer;

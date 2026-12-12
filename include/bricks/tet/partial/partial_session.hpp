@@ -162,6 +162,11 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
             m_relay->open(control.root, static_cast<std::uint32_t>(control.session));
         }
 
+        // The devices the session expects, the root among them: the setup's rows of devices, or those admitted.
+        m_devices = std::max({static_cast<std::size_t>(std::ranges::count_if(setup.rows, &Setup::Row::device)),
+                              control.admitted.size(), std::size_t{1}}) -
+                    1;
+
         // A session that cannot open (a journal it cannot replay) leaves no pointer to itself behind: its destructor does
         // not session. `open_records` hands the journal one, `attach` the airtime.
         try {
@@ -176,11 +181,7 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
         attach();
 
         if (m_views)
-            m_capacity = archive_warning(
-                std::max({static_cast<std::size_t>(std::ranges::count_if(setup.rows, &Setup::Row::device)),
-                          control.admitted.size(), std::size_t{1}}) -
-                    1,
-                index->expected_hours);
+            m_capacity = archive_warning(m_devices, index->expected_hours);
     }
 
     ~BasicPartialSession() override {
@@ -356,16 +357,13 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
                        : std::string{};
     }
 
-    /// Timeline events the timeline refused; under a full root, a journal too small for the game, a full table of shared
-    /// values and the devices whose records no longer apply.
+    /// Timeline events the timeline refused; under a full root, a journal too small for the game and the devices whose
+    /// records no longer apply.
     std::string warning() const override {
         auto out = m_root && m_root->refused() ? timeline_warning(m_root->refused()) : std::string{};
 
         if (!m_capacity.empty())
             out += (out.empty() ? "" : "; ") + m_capacity;
-
-        if (const auto* order = m_root ? m_root->order() : nullptr; order && order->full())
-            out += (out.empty() ? "" : "; ") + std::string("the table of shared values is full: nothing is tested again");
 
         for (const auto& device :
              m_views ? m_views->devices() : std::span<const std::unique_ptr<RootViews::Device>>{}) {
@@ -648,6 +646,7 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
         0; ///< Local time of the frame being handled: a timeline event applied from it is stamped with it.
     bool m_paused = true;    ///< The session was not active at the last `meet`: not started yet, or paused.
     std::string m_capacity;  ///< Under a full root, why the root's journal may not hold the game.
+    std::size_t m_devices = 0; ///< The devices the session expects, but the root.
 
     /// The device an uplink frame names as its own, 0 if it does not read.
     static DeviceId sender_of(std::span<const std::uint8_t> bytes) {
@@ -757,6 +756,7 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
             if (m_resident.is_root) {
                 m_root = std::make_unique<RootPlay>(*m_game, m_device.journal(), *m_carrier, m_acks);
                 m_root->settle_ms = index.auto_merge_ms;
+                m_root->expected_entries = m_devices * index.expected_hours * shared::Order::entries_per_device_hour;
                 m_root->fits = [this](const TimelineEvent& timeline_event) {
                     return m_device.fits(timeline_event.type, m_root->args(timeline_event));
                 };

@@ -76,7 +76,7 @@ One list of records, only ever added to (`device_journal.hpp`), kept by the comp
 - **`L`**: a timeline event and what it did.
 - **`R`**: a request, or the end of a transaction. **`H`**: a promise to give something in one.
 - **`V`**: what a card did here.
-- **`W`**: a change of a value of the game. **`A`**: the root's last answer.
+- **`W`**: a change of a value of the game. **`A`**: a page of the root's last answer, one record each.
 - **`X`**: a correction.
 - **`P`**: a snapshot of the state, so that a restart need not replay what is older.
 - **`B`**: with `"liveCorrections"`, in place of all these but the first four.

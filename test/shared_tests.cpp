@@ -1280,8 +1280,9 @@ void counts_on_a_device() {
     require(held.hold(own(artefact(1), 2, at(2), 0)) && held.shown(0) == 2, "one less, held");
 
     std::array<std::uint8_t, 1447> bytes{};
-    const auto size = shared::AnswerFrame::write(bytes, 5, shared::AnswerFrame::tag, order.confirm());
-    const auto answer = size ? shared::AnswerFrame::read(std::span(bytes).first(*size), 5) : std::nullopt;
+    const auto size = shared::AnswerFrame::write(bytes, 5, order.confirm());
+    const auto page = size ? shared::AnswerFrame::read(std::span(bytes).first(*size), 5) : std::nullopt;
+    const auto answer = page ? std::optional(page->answer) : std::nullopt;
     require(answer && answer->counters.size() == 4 && answer->counters[3].owns == 2 && answer->counters[3].own == 700,
             "the answer carries each device's values, as wide as they are");
 
@@ -1292,13 +1293,17 @@ void counts_on_a_device() {
     other.confirm(*answer);
     require(other.shown(0) == 3 && other.shown(1) == 700, "a device that heard none of them counts the answer");
 
-    // 100 devices of one byte fit one answer.
+    // 100 devices of one byte fit one page; 200 take two.
     Order crowd({}, artefacts);
 
-    for (std::size_t i = 0; i < 100; ++i)
+    for (std::size_t i = 0; i < 200; ++i) {
         tell(crowd, own(artefact(i), 1, at(1, i), 1));
 
-    require(shared::AnswerFrame::write(bytes, 5, shared::AnswerFrame::tag, crowd.confirm()).has_value(), "one frame");
+        if (i == 99)
+            require(shared::AnswerFrame::split(crowd.confirm()).size() == 1, "one page");
+    }
+
+    require(shared::AnswerFrame::split(crowd.confirm()).size() == 2, "two pages");
 }
 
 /// Writes of values of devices, late and in any order, and tests of a count: the conflicts are those of going through
@@ -1363,18 +1368,35 @@ void counts_in_any_order() {
     }
 }
 
-/// A full table counts what comes, last, and tests nothing any more.
-void a_full_table() {
-    Order order({}, artefacts, 4);
-    require(tell(order, own(artefact(0), 1, at(1), 1)) && tell(order, own(artefact(1), 1, at(2), 1)), "two");
-    order.check({.device = artefact(2), .when = at(3), .code = 1}, {Operation::AtLeast, 0, 3});
-    require(order.conflicts() == 1 && order.entries() == 3 && !order.full(), "one conflict");
-    require(tell(order, own(artefact(2), 1, at(4), 1)) && order.entries() == 4, "the last place");
-    require(tell(order, own(artefact(3), 1, at(1), 1)) && order.full() && order.entries() == 4, "full");
-    require(order.work_out(0) == 4 && order.counted(artefact(3)) == 1, "yet counted");
-    order.check({.device = artefact(4), .when = at(5), .code = 1}, {Operation::AtLeast, 0, 9});
-    require(order.conflicts() == 1, "and nothing more tested");
+/// The table reserves what the session expects and grows by blocks past it, beyond the 390,000 entries it once held,
+/// and a late write and a late test take their places among them all.
+void a_table_grows_by_blocks() {
+    shared::Blocks<int, 4> blocks;
+
+    for (int i = 9; i >= 0; --i)
+        blocks.push_back(i);
+
+    std::ranges::sort(blocks);
+    require(blocks.size() == 10 && blocks[0] == 0 && blocks.back() == 9 && std::ranges::is_sorted(blocks),
+            "sorted across blocks");
+
+    Order order({}, artefacts, 10'000);
+    require(order.reserved() >= 10'000 && order.reserved() < 20'000 && order.entries() == 0, "reserved as expected");
+
+    constexpr std::size_t devices = 10;
+    constexpr std::uint16_t writes = 40'000;
+
+    for (std::uint16_t number = 1; number <= writes; ++number) {
+        for (std::size_t i = 0; i < devices; ++i)
+            require(tell(order, own(artefact(i), number, at(10) + number, number % 2)), "counted");
+    }
+
+    require(order.entries() == devices * writes && order.work_out(0) == 0, "400,000 entries");
+    require(tell(order, own(artefact(devices), 1, at(1), 1)) && order.work_out(0) == 1, "a late write");
+    order.check({.device = artefact(devices + 1), .when = at(2), .code = 1}, {Operation::AtLeast, 0, 2});
+    require(order.conflicts() == 1, "a late test");
 }
+
 /// Measured, not tested: a root's table after 8 hours of 100 devices that each change their value every 30 s and test
 /// a count with it, and how long a write 8 hours late takes.
 void eight_hours() {
@@ -1385,7 +1407,7 @@ void eight_hours() {
     const auto started = std::chrono::steady_clock::now();
     std::size_t writes = 0;
 
-    for (std::uint32_t when = 0; when < hours * 3'600'000 && !order.full(); when += every / devices) {
+    for (std::uint32_t when = 0; when < hours * 3'600'000; when += every / devices) {
         const auto i = writes % devices;
         const auto number = ++numbers[i];
         const auto value = number % 2;
@@ -1404,10 +1426,9 @@ void eight_hours() {
     order.check({.device = artefact(devices), .when = 1, .write = 1, .code = 1}, {Operation::AtMost, 0, 100});
     const auto conflicts = order.conflicts();
     const auto took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - late).count();
-    std::cout << writes << " writes in " << hours << " h: " << order.entries() << " of " << order.capacity()
-              << " entries, " << order.capacity() * sizeof(shared::Entry) / 1024 << " KB reserved, "
-              << order.saved_bytes() / 1024 << " KB of saved minutes"
-              << (order.full() ? ", full" : "") << "; " << spent << " s to count them; a write 8 h late "
+    std::cout << writes << " writes in " << hours << " h: " << order.entries() << " entries, "
+              << order.entries() * sizeof(shared::Entry) / 1024 << " KB, " << order.saved_bytes() / 1024
+              << " KB of saved minutes; " << spent << " s to count them; a write 8 h late "
               << took << " ms, " << conflicts << " conflicts\n";
 }
 } // namespace
@@ -1449,6 +1470,6 @@ int main(int argc, char** argv) {
     counts_sum_max_min();
     counts_on_a_device();
     counts_in_any_order();
-    a_full_table();
+    a_table_grows_by_blocks();
     std::cout << "Shared value tests passed\n";
 }

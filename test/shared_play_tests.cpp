@@ -325,7 +325,9 @@ void counted(const Package& package) {
             return true;
         });
         partial::LocalRecords::Bytes bytes;
-        altar.journal.append(*partial::LocalRecords::encode({.number = 6, .values = {{.value = 700}}, .counters = {{own, 6}}}, bytes));
+        const shared::Confirmation answer{.number = 6, .values = {{.value = 700}}, .counters = {{own, 6}}};
+        const auto starts = partial::LocalRecords::pages(answer);
+        altar.journal.append(partial::LocalRecords::encode(answer, starts, 0, bytes));
     }
 
     Altar altar(package, reclaimed, false);

@@ -2027,14 +2027,24 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             throw std::runtime_error("a write of this device is missing from its journal");
     }
 
-    /// Saves the root's answer as an `A` record, for a reboot; one that finds no room is skipped.
+    /// Saves the root's answer as `A` records, a page each, for a reboot; one that finds no room is skipped.
     void save() {
-        LocalRecords::Bytes bytes;
-        const auto encoded = LocalRecords::encode(m_held->confirmation(), bytes);
-        const auto handle = encoded ? m_journal.append(*encoded) : std::nullopt;
+        const auto answer = m_held->confirmation();
+        const auto starts = LocalRecords::pages(answer);
+        std::optional<std::uint32_t> first;
 
-        if (handle && uploads)
-            uploads->answered(handle->entry_id, m_held->counted(m_owner));
+        for (std::size_t page = 0; page < starts.size(); ++page) {
+            LocalRecords::Bytes bytes;
+            const auto handle = m_journal.append(LocalRecords::encode(answer, starts, page, bytes));
+
+            if (!handle)
+                return;
+
+            first = first.value_or(handle->entry_id);
+        }
+
+        if (uploads)
+            uploads->answered(*first, m_held->counted(m_owner));
     }
 
     /// Holds this device's writes again from its journal, once the root has counted into those that `Held` combined.
@@ -2159,12 +2169,16 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
         if (m_game.shares()) {
             m_held = std::make_unique<shared::Held>(m_game.shared(), m_owner, m_game.devices());
+            shared::Pages pages;
             m_journal.records(
                 [&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
-                    if (bytes[0] == LocalRecords::answer_kind)
-                        m_held->confirm(LocalRecords::answer(bytes));
+                    const auto answer = bytes[0] == LocalRecords::answer_kind ? pages.take(LocalRecords::answer(bytes))
+                                                                               : std::nullopt;
 
-                    return bytes[0] != LocalRecords::answer_kind;
+                    if (answer)
+                        m_held->confirm(*answer);
+
+                    return !answer;
                 },
                 DeviceJournal::Order::NewestFirst);
         }
