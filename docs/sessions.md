@@ -29,7 +29,7 @@ A setup stored under a number that is already used replaces the old one on the r
 
 A new session throws away what was left of the old one.
 
-The root also keeps the devices it admitted (`Register::admitted`) in its journal, each with its owner number. Another device keeps its own admissions there. These do not travel.
+The root also keeps the devices it admitted (`Register::admitted`) in its journal, each with its owner number, one record each: there is no limit to them but the journal. Another device keeps its own admissions there. These do not travel.
 
 ## The timeline
 

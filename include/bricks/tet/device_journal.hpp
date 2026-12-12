@@ -23,7 +23,9 @@ namespace bricks::tet {
  * supersedes every older `S`, `K` and `I`, a `T` (clock) every older `T`, so a superseded one may be overwritten and
  * control never fills the ring. An `I` (increment) is a change of the control state since the record before it: boot
  * applies the `I` records after the newest `S` or `K` in order, so a change is stored without the whole state, and
- * once per lap of the ring the copy-forward writes the whole state again as one `K` (`compact_with`). Game records
+ * once per lap of the ring the copy-forward writes the whole state again as one `K` (`compact_with`). An `M` (admission)
+ * is one device's admission to the session: boot takes every `M` of the session in order, and none is overwritten within
+ * its session, so admissions grow with the devices, never with a record. Game records
  * are any other kind byte; whether they may be overwritten is the game's `Records` policy (games with a partial root: never within a session; games with a full root: Bayou compaction). A record
  * of an earlier session may always be overwritten once this session's `S` is durable. Every append is `push_preserving` with
  * that one rule, so a full journal refuses the record and leaves flash unchanged. See
@@ -36,6 +38,7 @@ class BasicDeviceJournal {
     static constexpr std::uint8_t control_kind = 'K';
     static constexpr std::uint8_t clock_kind = 'T';
     static constexpr std::uint8_t increment_kind = 'I';
+    static constexpr std::uint8_t admission_kind = 'M';
 
     using Entry = typename Log::IterationEntry;
     using Handle = typename Log::EntryHandle;
@@ -90,6 +93,11 @@ class BasicDeviceJournal {
         return std::exchange(m_increments, {});
     }
 
+    /// The payloads of this session's `M` records, oldest first, as boot found them; moved out once.
+    std::vector<std::vector<std::uint8_t>> take_admissions() {
+        return std::exchange(m_admissions, {});
+    }
+
     /// How to write the whole current control state, which the copy-forward stores as a `K` in place of the live `S`
     /// or `K` and the `I` records after it. Needed before `store_increment`.
     void compact_with(std::function<std::vector<std::uint8_t>()> compact) {
@@ -125,6 +133,7 @@ class BasicDeviceJournal {
         m_newest_control.reset();
         m_oldest_increment.reset();
         m_increments.clear();
+        m_admissions.clear();
         m_newest_clock.reset();
         m_clock.reset();
 
@@ -138,6 +147,7 @@ class BasicDeviceJournal {
             m_control.reset();
             scan();
             m_increments.clear(); // The device's state in RAM already holds them.
+            m_admissions.clear();
             return false;
         }
 
@@ -171,6 +181,16 @@ class BasicDeviceJournal {
 
         refresh(*handle);
         return true;
+    }
+
+    /// Stores an admission as an `M`, kept for the whole session. False if the ring has no room.
+    bool store_admission(std::span<const std::uint8_t> admission) {
+        const auto handle = push(admission_kind, admission, false, 0);
+
+        if (handle)
+            refresh(*handle);
+
+        return handle.has_value();
     }
 
     /// Stores the clock; supersedes every older `T`. False if the ring has no room.
@@ -265,6 +285,7 @@ class BasicDeviceJournal {
     std::optional<Handle> m_newest_control;      ///< This session's newest `S` or `K`.
     std::optional<Handle> m_oldest_increment;    ///< This session's oldest `I` after it.
     std::vector<std::vector<std::uint8_t>> m_increments; ///< What boot found of them, until taken.
+    std::vector<std::vector<std::uint8_t>> m_admissions; ///< The session's `M` records boot found, until taken.
     std::function<std::vector<std::uint8_t>()> m_compact;
     std::optional<Handle> m_newest_clock;        ///< This session's newest `T`.
     bool m_refreshing = false;
@@ -278,7 +299,8 @@ class BasicDeviceJournal {
     Kept m_previous{};
 
     static bool control(std::uint8_t kind) {
-        return kind == start_kind || kind == control_kind || kind == clock_kind || kind == increment_kind;
+        return kind == start_kind || kind == control_kind || kind == clock_kind || kind == increment_kind ||
+               kind == admission_kind;
     }
 
     /// Finds this session's newest control and clock records, and the `I` records after that control, oldest first.
@@ -289,6 +311,9 @@ class BasicDeviceJournal {
 
                 if (bytes.empty())
                     return true;
+
+                if (bytes[0] == admission_kind)
+                    self.m_admissions.emplace_back(bytes.begin() + 1, bytes.end());
 
                 // Newest first: an `I` before the newest `S` or `K` is found is after it.
                 if (bytes[0] == increment_kind && !self.m_newest_control) {
@@ -318,6 +343,7 @@ class BasicDeviceJournal {
             this, Log::IterationScope::CurrentSession, Order::NewestFirst);
 
         std::reverse(m_increments.begin(), m_increments.end());
+        std::reverse(m_admissions.begin(), m_admissions.end());
     }
 
     bool push_control(std::uint8_t kind, std::span<const std::uint8_t> control) {
@@ -394,6 +420,9 @@ class BasicDeviceJournal {
 
         if (bytes[0] == clock_kind)
             return self.m_newest_clock && entry.handle.entry_id < self.m_newest_clock->entry_id;
+
+        if (bytes[0] == admission_kind)
+            return false;
 
         return self.m_records && self.m_records->discardable(entry, bytes);
     }

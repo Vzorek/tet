@@ -70,7 +70,8 @@ A class's state is at most 256 bytes in one block (`layout.ts`). A number takes 
 
 One list of records, only ever added to (`device_journal.hpp`), kept by the component Chronicler. After a power cut the device replays it, and is where it was, but for ticks of the last 10 seconds. Each record is one letter and then:
 
-- **`S`**, **`K`**: a session begins; the register again, with the admissions: on the root every device it admitted, on another device its own, each with its owner number. **`I`**: what was added to it. **`T`**: the time.
+- **`S`**, **`K`**: a session begins; the register again. **`I`**: what was added to it. **`T`**: the time.
+- **`M`**: an admission, one record each, kept for the session: on the root every device it admitted, on another device its own, each with its owner number.
 - **`E`**: an event: when, which, and all it read.
 - **`C`**: many ticks at once.
 - **`L`**: a timeline event and what it did.

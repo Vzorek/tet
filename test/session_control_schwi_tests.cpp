@@ -581,6 +581,31 @@ void control_and_clock_survive_restart() {
     std::cout << "control and clock survive a restart: pause dated at " << after.timeline.last_boundary() << "\n";
 }
 
+/// Admissions are records of their own: a root admits far more devices than one record holds, numbers them in order,
+/// and has them all again after a restart.
+void many_admissions_survive_restart() {
+    constexpr std::uint32_t many = 1000;
+    esp_partition_t journal{32 * 4096};
+    std::mt19937_64 random{5};
+    const auto boot = [&] {
+        return std::make_unique<Device>(&journal, 0x100, Router::max_payload_size, true, [&] { return random(); },
+                                        [](const bricks::tet::Register&) {});
+    };
+
+    auto device = boot();
+    device->poll(0);
+    device->begin_session(game, 1, bricks::tet::RootType::Partial, 2'500);
+
+    for (std::uint32_t i = 0; i < many; ++i)
+        require(device->admit({.id = 0x500000 + i, .class_index = 1, .row = 0}), "admitted");
+
+    device.reset();
+    device = boot();
+    const auto& admitted = device->state().admitted;
+    require(admitted.size() == many && admitted.back().id == 0x500000 + many - 1 && admitted.back().owner == many + 1,
+            "every admission is back, with its owner number");
+}
+
 /// A journal that refuses session control or the clock save stops input and says so, without throwing; the next session
 /// starts on it again.
 void full_journal_stops_input() {
@@ -762,6 +787,7 @@ void too_far_ahead() {
 int main() {
     timeline_cap();
     control_and_clock_survive_restart();
+    many_admissions_survive_restart();
     later_clocks();
     passed_on();
     too_far_ahead();

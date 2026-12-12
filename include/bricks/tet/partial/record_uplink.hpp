@@ -35,7 +35,7 @@ class BasicRecordUplink final : public Airtime::Source,
                kind != LocalRecords::write_kind &&
                kind != LocalRecords::answer_kind && kind != DeviceJournal::start_kind &&
                kind != DeviceJournal::control_kind && kind != DeviceJournal::clock_kind &&
-               kind != DeviceJournal::increment_kind;
+               kind != DeviceJournal::increment_kind && kind != DeviceJournal::admission_kind;
     }
 
     /// Starts a session for `owner` from `journal`'s current session: the records it holds are made, the synced ones acked.
