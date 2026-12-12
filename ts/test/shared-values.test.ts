@@ -78,7 +78,7 @@ test("a shared value needs a full root, whose local effects are final", async ()
 
 test("only the game declares one, and only events use it, the root's too", async () => {
   await refused(hp, 'export const b = deviceClass({ name: "b", state: { global: { x: Max({ min: 0, max: 9 }) } } });', /Type 'SharedValueCodec<SharedMaxField>' is not assignable/, "classes: [a, b]");
-  const only = /Only events read and change values of the game yet/;
+  const only = /A reaction to a timeline event neither tests nor changes a value of the game/;
   await refused(hp, 'const t = game.timelineEvent("t", {}); game.on("e", t.send({})); a.on(t, v.hp.add(1));', only);
   await refused(hp, 'const t = game.timelineEvent("t", {}); game.on("e", t.send({})); a.on(t, a.state.local.n.add(1)).precondition(v.hp.atLeast(1));', only);
   const { errors, root } = await build(hp, 'const t = game.timelineEvent("t", {}); game.on("e", [v.hp.add(9), t.send({})]).precondition(v.hp.atMost(0));');
@@ -217,7 +217,7 @@ test("what only grows is ordered by a full root, and merges with a partial one",
   assert.deepEqual([full.errors, partial.errors], [[], []]);
   for (const line of ["api.field([3, 0, 0, 1], 3);", "n.set(0, 1, 4);", "!(n.read(1, 5, 2) < 2)"]) assert.ok(full.a.includes(line), `${line}\n${full.a}`);
   assert.ok(partial.a.includes("contribute"), partial.a);
-  await refused(values, 'a.on("x", a.state.local.n.add(1)).precondition(v.s.atMost(2));', /Only atLeast tests a value of the game with a partial root/, 'root: "partial"');
+  await refused(values, 'a.on("x", a.state.local.n.add(1)).precondition(v.s.atMost(2));', /A game with a partial root cannot have atMost of a value of the game/, 'root: "partial"');
 });
 
 test("an invariant reads one in the game's state", async () => {

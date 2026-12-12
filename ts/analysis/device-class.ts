@@ -84,14 +84,9 @@ const ranges = ["touch", "near", "far"] as const;
 export interface DeviceClassOptions {
   /** Replaces FNV-1a for setup keys; only tests use this, to force collisions. */
   setupKeyHash?: SetupKeyHash;
-  /** The build option `--allow-pause`, which a game with a partial root cannot have. */
-  allowPause?: boolean;
 }
 
-/** Warning: a partial-root package declares a merge action that differs from its event action and so never runs. */
-/** Information: which kind (partial or full) the build derived for a package without `root`, and why. */
-export const derivedRootCode = 1010;
-/** Error: a construct that a game with a partial root cannot have, or a read or write of another class's fields. */
+/** Error: a feature that a game with a partial root cannot have, or a read or write of another class's fields. */
 export const scopeRuleCode = 1011;
 /** Error: an event, request, timeline event or beacon that may not fit one radio frame. */
 export const frameSizeCode = 1013;
@@ -118,12 +113,8 @@ export const wrapCallback = "Give a JS callback, which runs on the devices, in r
 const fullKinds = ["Bounded", "Min", "Latest"];
 const reconciliations: readonly Corrections[] = ["pausedCorrectionsOnly", "liveCorrections"];
 
-/** A construct the derivation weighs, with what to call it in a diagnostic. */
-/**
- * `local`: a construct `LocalPlay` runs, so a game with a full root has it too in the default mode, where its devices
- * play in `LocalPlay` (docs/full-root.md); only `"liveCorrections"` refuses it.
- */
-type Construct = { node: ts.Node; what: string; why?: string; local?: boolean };
+/** A feature that one kind of root or one setting refuses, with what to call it in a diagnostic. */
+type Construct = { node: ts.Node; what: string; why?: string };
 /** Where a diagnostic points: a value of the definition, a call, or a source node. */
 type Where = Expr | Call | ts.Node | undefined;
 
@@ -162,13 +153,12 @@ export function readDeviceClasses(
     return itemsOf(input) ?? [input];
   }
 
-  // Constructs a game with a partial root cannot have (the scope rule), and constructs only a game with a partial root has. Without a declared root
-  // the first decide the package's kind; see docs/rules.md.
+  // Features a game with a partial root cannot have (the scope rule), and features that devices playing in histories,
+  // under "liveCorrections", do not run. A partial root is a full root with features turned off: the game declares its
+  // kind, `"full"` unless it says otherwise, and the build never chooses it (docs/state.md).
   const fullOnly: Construct[] = [];
-  const partialOnly: Construct[] = [];
-  let declaredRoot: "partial" | "full" | undefined;
-  let allowPause: boolean | undefined;
-  let pausedEvents: "discard" | undefined;
+  const notLive: Construct[] = [];
+  let declaredRoot: "partial" | "full" = "full";
   let reconciliation: Corrections | undefined;
   let reconciliationNode: Expr | undefined;
   let adaptersNode: Expr | undefined;
@@ -184,23 +174,15 @@ export function readDeviceClasses(
   if (wrapper) {
     if (wrapper.args.length !== 1) fail(wrapper, "definePackage requires one static object.");
     const options = properties(argOf(wrapper, 0),
-      ["root", "allowPause", "pausedEvents", "corrections", "classes", "adapters", "neighborhood", "deviceTypes",
+      ["root", "corrections", "classes", "adapters", "neighborhood", "deviceTypes",
         "expectedHours", "autoMergeAfter", "invariants"], "package");
     invariantsNode = options.get("invariants");
     neighborhoodNode = options.get("neighborhood");
     deviceTypesNode = options.get("deviceTypes");
     const root = options.get("root");
-    const value = root ? literalOf(root) : "partial";
+    const value = root ? literalOf(root) : "full";
     if (value !== "partial" && value !== "full") fail(root ?? wrapper, "Package root must be partial or full.");
-    if (root) declaredRoot = value;
-    const pausable = options.get("allowPause");
-    const allowed = pausable && literalOf(pausable);
-    if (pausable && typeof allowed !== "boolean") fail(pausable, "Package allowPause must be true or false.");
-    allowPause = allowed as boolean | undefined;
-    const paused = options.get("pausedEvents");
-    const policy = paused && literalOf(paused);
-    if (paused && policy !== "discard") fail(paused, "Package pausedEvents must be discard.");
-    pausedEvents = policy as "discard" | undefined;
+    declaredRoot = value;
     reconciliationNode = options.get("corrections");
     const remote = reconciliationNode && literalOf(reconciliationNode);
     if (reconciliationNode && !reconciliations.includes(remote as Corrections)) {
@@ -221,17 +203,10 @@ export function readDeviceClasses(
       }
     }
     adaptersNode = options.get("adapters");
-    const why = "every game with a partial root may be paused, and pausing drops nothing";
-    if (pausable) fullOnly.push({ node: nodeOf(pausable), what: "allowPause", why });
-    if (paused) fullOnly.push({ node: nodeOf(paused), what: "pausedEvents", why });
-    // Nothing reconciles in a game with a partial root: it has no global state and no history.
     if (reconciliationNode && reconciliation !== "pausedCorrectionsOnly") {
-      fullOnly.push({ node: nodeOf(reconciliationNode), what: `corrections: "${reconciliation}"`,
-        why: "nothing reconciles in a game with a partial root: it has no global state, so only \"never\" applies" });
+      fullOnly.push({ node: nodeOf(reconciliationNode), what: `corrections: "${reconciliation}"`, why: "corrections need a full root" });
     }
-  }
-  if (readOptions.allowPause) {
-    fullOnly.push({ node: exportNode, what: "the build option --allow-pause", why: "every game with a partial root may be paused" });
+    if (mergeNode) fullOnly.push({ node: nodeOf(mergeNode), what: "autoMergeAfter", why: "only a full root applies merges" });
   }
   const declarations = exportedClasses();
   if (!declarations.length) fail(exportNode, "A package requires at least one device class.");
@@ -528,8 +503,8 @@ export function readDeviceClasses(
       timelineEventCalls.push(call);
       return;
     }
-    // Partial-root only: a request takes effect almost at once, as a push, which a Bayou game cannot do in commit order.
-    partialOnly.push({ node: nodeOf(call), what: "a request type" });
+    // A request takes effect almost at once, as a push, which a history cannot do in commit order.
+    notLive.push({ node: nodeOf(call), what: "a request type" });
     requestCalls.push(call);
   }
 
@@ -976,19 +951,18 @@ export function readDeviceClasses(
           if (scope === "global") {
             fullOnly.push({ node: nodeOf(codec), what: `global field "${name}"`, why: "games with a partial root have no global scope" });
           }
-          if (game.fields.length > maxEntries) {
-            fail(codec, `At most ${maxEntries} scalar fields and ${maxEntries} monotonic fields are supported per class.`);
-          }
+            if (game.fields.length > maxEntries) fail(codec, `At most ${maxEntries} fields are supported per class.`);
           continue;
         }
-        const codecKind = factory === "number" ? "number" : factory === "Flag" ? "flag" : "counter";
+        // A device's own Flag and Sum are numbers from 0 to 1 and from 0 up: it alone changes them (docs/state.md).
+        const codecKind = factory === "Flag" ? "flag" : "number";
         if (scope === "global") {
           fullOnly.push({ node: nodeOf(codec), what: `global field "${name}"`, why: "games with a partial root have no global scope" });
         }
         let min = 0;
         let max = codecKind === "flag" ? 1 : maxU32;
         let initial = argOf(codec, 0);
-        if (codecKind === "number" && codec.args.length === 2) {
+        if (factory === "number" && codec.args.length === 2) {
           const limits = properties(argOf(codec, 0), ["min", "max"], "integer codec bounds");
           min = u32(limits.get("min"), "integer codec minimum");
           max = u32(limits.get("max"), "integer codec maximum", min);
@@ -997,18 +971,12 @@ export function readDeviceClasses(
           fail(codec, "Provide one initializer, with optional bounds before a number initializer.");
         }
         // A field that only names a setup number takes its range.
-        const start = codecKind === "number" && codec.args.length === 1 && callIn(initial?.value, "setup.number");
+        const start = factory === "number" && codec.args.length === 1 && callIn(initial?.value, "setup.number");
         if (start) ({ min, max } = setupNumber(start).range ?? { min, max });
-        const init = initializer(initial, codecKind, min, max, name);
-        const metadata = { name, scope, section, initializer: init, ownerClass: classInfo.code, fieldCode: ++fieldCode };
-        if (codecKind === "number") {
-          game.fields.push({ ...metadata, codecKind, min, max, value: init.kind === "literal" ? init.value : min });
-        } else {
-          game.targets.push({ ...metadata, kind: codecKind });
-        }
-        if (game.fields.length > maxEntries || game.targets.length > maxEntries) {
-          fail(codec, `At most ${maxEntries} scalar fields and ${maxEntries} monotonic fields are supported per class.`);
-        }
+        const init = initializer(initial, factory === "number" ? "number" : codecKind === "flag" ? "flag" : "counter", min, max, name);
+        game.fields.push({ name, scope, section, initializer: init, ownerClass: classInfo.code, fieldCode: ++fieldCode,
+          codecKind, min, max, value: init.kind === "literal" ? init.value : min });
+        if (game.fields.length > maxEntries) fail(codec, `At most ${maxEntries} fields are supported per class.`);
       }
     }
     gameField = gameState = false;
@@ -1021,8 +989,7 @@ export function readDeviceClasses(
    * under a partial root, and under "liveCorrections", as LVars, which only grow.
    */
   function declareGameValues(): void {
-    const merges = definition.trace.statements.some(call => call.kind.startsWith("Rule.") && call.args.length > 1);
-    const full = declaredRoot === "full" || declaredRoot === undefined && (merges || fullOnly.length > 0 || gameValues.some(item => fullKinds.includes(item.factory)));
+    const full = declaredRoot === "full";
     gameField = gameState = true;
     for (const { name, codec, factory, game, fieldCode } of gameValues) {
       if (factory === "keyed" || factory === "indexed") {
@@ -1101,7 +1068,7 @@ export function readDeviceClasses(
         }
         continue;
       }
-      partialOnly.push({ node: nodeOf(inner), what: `${factory} "${name}" of the game` });
+      notLive.push({ node: nodeOf(inner), what: `${factory} "${name}" of the game` });
       const ranged = kind === "Max";
       if (inner.args.length > (ranged ? 1 : 0)) fail(inner, `A value of an entry starts empty: ${kind} takes ${ranged ? "only its range" : "nothing"} here.`);
       const range = ranged ? properties(argOf(inner, 0), ["min", "max"], "Max bounds") : undefined;
@@ -1210,7 +1177,6 @@ export function readDeviceClasses(
   const environment = environmentInitializers();
   const metadata: PackageMetadata = {
     keys, environment, shared: sharedValues, ...nestedValues.size ? { nested: [...nestedValues.values()] } : {}, adapters: adapterDeclarations(), neighborhood: neighborhoodDeclaration(), deviceTypes: budgets(), hostInterfaces: declaredInterfaces,
-    ...(allowPause !== undefined ? { allowPause } : {}), ...(pausedEvents ? { pausedEvents } : {}),
     ...(reconciliation ? { corrections: reconciliation } : {}),
     ...(expectedHours !== undefined ? { expectedHours } : {}),
     ...(autoMergeAfter !== undefined ? { autoMergeAfter } : {}),
@@ -1526,8 +1492,7 @@ export function readDeviceClasses(
       return ref && ref.cls === gameClass && ref.section === "params" ? { ...ref, cls: definition } : ref;
     };
     const fieldCodes = new Map(game.fields.map(({ name, section }, index) => [`${section}.${name}`, index + 1]));
-    const targetCodes = new Map(game.targets
-      .map(({ name, scope }, index) => [`${scope === "environment" ? "environment" : "state"}.${name}`, index + 1]));
+    const targetCodes = new Map(game.targets.map(({ name }, index) => [`environment.${name}`, index + 1]));
 
     // The scope rule: a class reads another class's fields only through its neighbors, and the game's `global` state, and changes them
     // only there, in a transaction or by a request. This holds in games with a partial or a full root alike.
@@ -1544,9 +1509,8 @@ export function readDeviceClasses(
       const ref = fieldOf(value);
       if (ref?.cls !== definition) return;
       const code = fieldCodes.get(`${ref.section}.${ref.name}`);
-      if (code !== undefined && game.fields[code - 1].codecKind !== "flag" && game.fields[code - 1].codecKind !== "device") {
-        return code;
-      }
+      const field = code === undefined ? undefined : game.fields[code - 1];
+      if (field && field.codecKind !== "device" && (field.codecKind !== "flag" || field.section === "state")) return code;
     }
 
     /** A device id field of this class. */
@@ -1588,11 +1552,7 @@ export function readDeviceClasses(
     function targetCode(value: unknown): number | undefined {
       const ref = fieldOf(value);
       if (ref?.section !== "state") return;
-      if (ref.cls === gameClass) {
-        const shared = targetCodes.get(`environment.${ref.name}`);
-        if (shared !== undefined) return shared;
-      }
-      if (ref.cls === definition) return targetCodes.get(`state.${ref.name}`);
+      if (ref.cls === gameClass) return targetCodes.get(`environment.${ref.name}`);
     }
 
     /** A shared value of the package, 1-based: of an entry of a `keyed` or `indexed` one, its first entry's. */
@@ -1653,14 +1613,24 @@ export function readDeviceClasses(
     }
 
     /** The shared value a guard or action uses, and the entry the run picks, and whether its rule may. */
-    function usesShared(call: Call, context: Context, captures?: Binding): { code: number; slot?: Operand } {
+    /**
+     * Where a value of the game is tested or changed, under either kind of root (docs/state.md): in an event of a device
+     * class, an event of the game or a request's rule; not in a reaction, a transaction's halves or a guest class.
+     */
+    function gameValueHere(call: Call, context: Context): void {
       if (context === "transaction") {
         fail(call, "A transaction's halves change their own two devices: change a value of the game beside it, as [transaction(...), game.state.global.hp.add(1)], " +
           "and test one in its rule's precondition.");
       }
-      if (!["event", "root"].includes(context) || game.guest) {
-        fail(call, "Only events read and change values of the game yet: not reactions, request rules or guests.");
+      if (context === "reaction") {
+        fail(call, "A reaction to a timeline event neither tests nor changes a value of the game: every device reacts to it. " +
+          "Change the value in the game's rule that sends the timeline event.");
       }
+      if (game.guest) fail(call, "A guest class neither tests nor changes a value of the game: its visit is its host's event, which may.");
+    }
+
+    function usesShared(call: Call, context: Context, captures?: Binding): { code: number; slot?: Operand } {
+      gameValueHere(call, context);
       const { at, slot } = entryOf(ownerOf(call), captures, context);
       return { code: sharedCode(call.owner)! + (at ?? 0), ...slot ? { slot } : {} };
     }
@@ -1735,6 +1705,9 @@ export function readDeviceClasses(
     function updateCode(call: Call): number {
       const code = scalarCode(call.owner);
       if (code === undefined || game.fields[code - 1].section !== "state") {
+        if (fieldOf(call.owner)?.cls === gameClass && definition !== gameClass) {
+          fail(call, "Devices change only the game's global state: its local state is the root's alone.", scopeRuleCode);
+        }
         refuseForeign(call, ownerOf(call), "write");
         fail(call, "Update a number field in this device class's state.");
       }
@@ -1856,21 +1829,16 @@ export function readDeviceClasses(
 
       const ref = fieldOf(argOf(call, 0)?.value);
       const field = ref?.cls === cls && ref.section === "state"
-        ? [...met.fields, ...met.targets].find(item => item.name === ref.name && item.section === "state" && item.ownerClass === met.classInfo!.code)
+        ? met.fields.find(item => item.name === ref.name && item.section === "state" && item.ownerClass === met.classInfo!.code)
         : undefined;
       if (!field || field.scope !== "neighborhood") {
         fail(argOf(call, 0), `${method} reads a neighborhood field of class "${met.classInfo!.name}", which its devices advertise.`);
       }
-      const target = "kind" in field ? field : undefined;
-      const scalar = target ? undefined : field as GameModel["fields"][number];
-      if (scalar?.codecKind === "device") {
+      if (field.codecKind === "device") {
         fail(argOf(call, 0), `${method} reads numbers; "${field.name}" is a device id field, which a neighbor binding reads.`);
       }
-      // A full root keeps a monotonic field in its stable ledger, which a device does not advertise.
-      if (target) partialOnly.push({ node: nodeOf(call), what: `${method} of monotonic field "${field.name}"` });
       // A sum may exceed the field's range; the device saturates it at u32.
-      const bounds = kind === "neighborhoodSum" ? { min: 0, max: maxU32 }
-        : { min: scalar?.min ?? 0, max: (target ? target.kind === "flag" : scalar!.codecKind === "flag") ? 1 : scalar?.max ?? maxU32 };
+      const bounds = kind === "neighborhoodSum" ? { min: 0, max: maxU32 } : { min: field.min ?? 0, max: field.max ?? maxU32 };
       return { ...bounds, observe: { kind, code: field.ownerClass! * 0x1_0000 + field.fieldCode!, ...observe } };
     }
 
@@ -1988,20 +1956,13 @@ export function readDeviceClasses(
         if (encounter === "leave") {
           fail(at, `onLeave sees only the neighbor's id: read "${name}" in onEnter, or record the id.`, leaveReadCode);
         }
-        const field = [...bound.fields, ...bound.targets].find(item =>
-          item.name === name && item.section === "state" && item.scope === "neighborhood");
+        const field = bound.fields.find(item => item.name === name && item.section === "state" && item.scope === "neighborhood");
         if (!field) {
           fail(at, `"${name}" is no neighborhood field of class "${bound.classInfo!.name}": a neighbor advertises only those.`);
         }
-        // A full root keeps a monotonic field in its stable ledger, which a device does not advertise.
-        if ("kind" in field) partialOnly.push({ node: nodeOf(at), what: `a bound neighbor's monotonic field "${name}"` });
-        const flag = "kind" in field ? field.kind === "flag" : field.codecKind === "flag";
-        const counter = "kind" in field && field.kind !== "flag";
-        const low = "kind" in field ? 0 : field.min ?? 0;
-        const high = flag ? 1 : counter ? maxU32 : (field as { max?: number }).max ?? maxU32;
         // A device id field travels and is recorded in its six bytes, as a binding's own id is.
-        const id = !("kind" in field) && field.codecKind === "device";
-        return extra(captures, `state.${name}`, { min: id ? 0 : low, max: id ? maxId : high, ...(id ? { id } : {}),
+        const id = field.codecKind === "device";
+        return extra(captures, `state.${name}`, { min: id ? 0 : field.min ?? 0, max: id ? maxId : field.max ?? maxU32, ...(id ? { id } : {}),
           observe: { kind: "neighborValue", code: field.ownerClass! * 0x1_0000 + field.fieldCode!, of: owner.descriptor.code } });
       };
       return captures;
@@ -2546,10 +2507,12 @@ export function readDeviceClasses(
             ...operand(argOf(guard, 0), captures), ...conditions?.has(guard) ? { condition: true } : {} });
         }
         if (kind.startsWith("SharedValue.")) {
-          if (kind === "SharedValue.atMost") fail(guard, "Only atLeast tests a value of the game with a partial root: it may grow before the device hears so.");
-          if (context === "reaction") fail(guard, "A reaction's guard cannot test a value of the game: a timeline event's replay records no read.");
-          if (context === "transaction") fail(guard, "A transaction's rules read only their own class's fields, its physical state and the transaction's data.");
-          if (context === "event") partialOnly.push({ node: nodeOf(guard), what: "a test of a value of the game", local: true });
+          gameValueHere(guard, context);
+          if (kind === "SharedValue.atMost") {
+            fullOnly.push({ node: nodeOf(guard), what: "atMost of a value of the game",
+              why: "there a value of the game only grows, and a device may not have heard it grow" });
+          }
+          if (context === "event") notLive.push({ node: nodeOf(guard), what: "a test of a value of the game" });
           const { code, slot } = lvarThreshold(guard, captures, context);
           return push({ source: "lvar", code, ...operand(argOf(guard, 0), captures), ...(slot ? { slot } : {}) });
         }
@@ -2580,8 +2543,6 @@ export function readDeviceClasses(
         const guardField = scalarCode(guardOwner.value);
         if (guardField === undefined) {
           refuseForeign(guard, guardOwner, "read");
-          if (targetCode(guardOwner.value) !== undefined)
-            fail(guard, "Tentative event dependencies currently require scalar fields.");
           fail(guard, "Test a numeric scalar field on this device class.");
         }
         return push({ source: kind === "ReadableU32Field.atMost" ? "atMost" : "field", code: guardField,
@@ -2815,8 +2776,9 @@ export function readDeviceClasses(
 
       const kind = call.kind;
       const contribution = (target: Target["kind"], read: () => Omit<Action, "code" | "kind">): Action => {
+        gameValueHere(call, context);
         const code = contributionCode(call, target);
-        if (!onRoot(context)) partialOnly.push({ node: nodeOf(call), what: "a change of a value of the game inside a guarded or reacting action", local: true });
+        if (!onRoot(context)) notLive.push({ node: nodeOf(call), what: "a change of a value of the game inside a guarded or reacting action" });
         return { code, kind: "contribute", ...read(), ...lvarSlot(call, captures, context) };
       };
       switch (kind) {
@@ -2843,12 +2805,12 @@ export function readDeviceClasses(
           }
           return param ? { code, kind: "schedule", value: 0, valueField: field } : { code, kind: "schedule", value: delay };
         }
-        case "FlagField.raise": return contribution("flag", () => ({ value: 1 }));
-        case "CounterField.add": return contribution("counter", () => operand(argOf(call, 0), captures));
+        case "FlagField.raise": return { code: updateCode(call), kind: "set", value: 1 };
+        case "CounterField.add": return { code: updateCode(call), kind: "add", ...operand(argOf(call, 0), captures) };
         case "Request.send": {
           if (onRoot(context)) fail(call, "Devices send requests; the game does not.");
           if (context === "transaction") fail(call, "A transaction's rules send no requests: a settling step cannot wait for room in the outbox.");
-          partialOnly.push({ node: nodeOf(call), what: "sending a request" });
+          notLive.push({ node: nodeOf(call), what: "sending a request" });
           const request = declared(requests, ownerOf(call), "request");
           return { code: request.code, kind: "send", value: 0, args: argumentsOf(argOf(call, 0), request.captures, captures, "request data") };
         }
@@ -2956,15 +2918,15 @@ export function readDeviceClasses(
       return `every(${shown}, ${shorten(text)})`;
     }
 
-    // A stable event: one Flag raise or Sum add of a literal, unguarded; it lowers to a contribution.
+    // A stable event: one raise of a Flag or add of a literal to a Sum of the game, unguarded; it lowers to a contribution.
     function stableContribution(action: Expr): { code: number; value: number } | undefined {
       const calls = flatten(action, call => call, maxElements, () => undefined);
       if (calls.length !== 1 || !calls[0]) return;
       const [call] = calls;
       const kind = call.kind;
       if (kind.startsWith("SharedValue.") && targetCode(call.owner) === undefined || fieldOf(call.owner)?.entry) return;
-      if (kind === "FlagField.raise" || kind === "SharedValue.raise") return { code: contributionCode(call, "flag"), value: 1 };
-      if ((kind === "CounterField.add" || kind === "SharedValue.add") && literalOf(argOf(call, 0)) !== undefined) {
+      if (kind === "SharedValue.raise") return { code: contributionCode(call, "flag"), value: 1 };
+      if (kind === "SharedValue.add" && literalOf(argOf(call, 0)) !== undefined) {
         return { code: contributionCode(call, "counter"), value: u32(argOf(call, 0), "counter contribution", 1) };
       }
     }
@@ -3344,10 +3306,9 @@ export function readDeviceClasses(
     const reads = [...game.fields, ...game.targets]
       .flatMap(field => field.initializer?.kind === "bundle" ? [field.initializer.key] : []);
     game.requiredKeys = [...new Set(reads)].sort((a, b) => a - b);
-    // A guest has no radio: it never sees environment fields, so a guest class carries only its own.
-    game.targets = [...game.guest ? [] : environmentTargets,
-      ...game.targets.filter(target => target.scope !== "environment")];
-    if (game.targets.length > maxEntries) fail(callOf(definition), `At most ${maxEntries} visible monotonic fields are supported.`);
+    // A class's only targets are the game's values that only grow; a guest has no radio and never sees them.
+    game.targets = game.guest ? [] : [...environmentTargets];
+    if (game.targets.length > maxEntries) fail(callOf(definition), `At most ${maxEntries} values of the game that only grow are supported.`);
     return { game, parts: lowerEvents(definition, game) };
   }).map(({ game, parts }) => {
     parts();
@@ -3373,6 +3334,9 @@ export function readDeviceClasses(
   // The package's root byte follows its kind: a game with a partial root is built for the partial-root runtime (ABI 2) and a game with a full root asks
   // for a full root (docs/rules.md step 7).
   if (deviceValues.counts.length) metadata.devices = deviceValues;
+  for (const node of [...invariantsNode ? [nodeOf(invariantsNode)] : [], ...invariantCalls.map(nodeOf)]) {
+    fullOnly.push({ node, what: "invariants", why: "only a full root holds every device's state to check them against" });
+  }
   metadata.kind = classify();
   for (const game of lowered) game.requiredRoot = metadata.kind;
   if (metadata.kind === "full") reconciliationRules();
@@ -3417,11 +3381,10 @@ export function readDeviceClasses(
     }
   }
   if (invariants && uploaded) metadata.invariants = invariants;
-  else if (invariants) {
-    report(nodeOf(invariantsNode ?? invariantCalls[0]), invariantCode, metadata.kind === "partial"
-      ? "A game with a partial root does not check its invariants: only a full root holds every device's state. They are left out of the package."
-      : 'Under corrections: "liveCorrections" the root does not check invariants; they are left out of the package.',
-    ts.DiagnosticCategory.Warning);
+  else if (invariants && metadata.kind === "full") {
+    report(nodeOf(invariantsNode ?? invariantCalls[0]), invariantCode,
+      'Under corrections: "liveCorrections" the root does not check invariants; they are left out of the package.',
+      ts.DiagnosticCategory.Warning);
   }
   return lowered;
 
@@ -3514,42 +3477,24 @@ export function readDeviceClasses(
     diagnostics.push({ file: node.getSourceFile(), start: node.getStart(), length: node.getWidth(), code, source: "GAME", category, messageText });
   }
 
-  // Partial or full: declared, or derived from the first construct a game with a partial root cannot have (in source order).
+  // The declared kind of root. Under a partial root each feature that needs a full one is an error, at the feature; under
+  // "liveCorrections" so is each that histories do not run.
   function classify(): "partial" | "full" {
     const order = (a: Construct, b: Construct) => {
       const fa = a.node.getSourceFile().fileName;
       const fb = b.node.getSourceFile().fileName;
       return fa !== fb ? (fa < fb ? -1 : 1) : a.node.getStart() - b.node.getStart();
     };
-    fullOnly.sort(order);
-    partialOnly.sort(order);
     const error = ts.DiagnosticCategory.Error;
     if (declaredRoot === "partial") {
-      for (const item of fullOnly) {
+      for (const item of fullOnly.sort(order)) {
         report(item.node, scopeRuleCode, `A game with a partial root cannot have ${item.what}: ${item.why}.`, error);
       }
       return "partial";
     }
-    // The default mode plays every device in LocalPlay, which runs the `local` constructs under a full root too.
-    const refused = (item: Construct) => !item.local || reconciliation === "liveCorrections";
-    const where = (item: Construct) => item.local ? 'a game with a partial root or corrections: "pausedCorrectionsOnly"' : "a game with a partial root";
-    if (declaredRoot === "full") {
-      for (const item of partialOnly.filter(refused)) {
-        report(item.node, 1003, `${capitalized(item.what)} needs ${where(item)}; this package declares root: "full"` +
-          `${item.local ? ' and corrections: "liveCorrections"' : ""}.`, error);
-      }
-      return "full";
-    }
-    const first = fullOnly[0];
-    if (!first) {
-      report(exportNode, derivedRootCode, "This package is a game with a partial root: every construct is allowed under a partial root.",
-        ts.DiagnosticCategory.Message);
-      return "partial";
-    }
-    report(first.node, derivedRootCode, `This package is a game with a full root: it has ${first.what}, which a game with a partial root cannot ` +
-      `have (${first.why}).`, ts.DiagnosticCategory.Message);
-    for (const item of partialOnly.filter(refused)) {
-      report(item.node, 1003, `${capitalized(item.what)} needs ${where(item)}, but ${first.what} makes this package full-root.`, error);
+    for (const item of reconciliation === "liveCorrections" ? notLive.sort(order) : []) {
+      report(item.node, reconciliationCode, `${capitalized(item.what)} needs corrections: "pausedCorrectionsOnly"; this package ` +
+        'declares corrections: "liveCorrections", whose histories do not run it.', error);
     }
     return "full";
   }

@@ -32,8 +32,6 @@ player.invariant("ectoplasm at most 3", state => state.ecto <= 3);
 
 export default definePackage({
   root: "full",
-  allowPause: true,
-  pausedEvents: "discard",
   classes: [player],
   adapters: { player: { generic: "./player-generic.ts" } },
   invariants: [

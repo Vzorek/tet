@@ -106,7 +106,7 @@ player.on("look", player.state.local.seen.clear()).precondition(absent(anyone));
   assert.match(source, /return n\.capture\(1, 0\) === 0;/);
 
   // Binding a class makes the binder listen to it, and so the bound class advertise.
-  const plan = neighborhoodPlan(games!, () => true);
+  const plan = neighborhoodPlan(games!);
   assert.deepEqual(plan.classes.map(item => [item.advertise?.values.length, item.listens.map(listen => listen.classIndex)]),
     [[2, []], [undefined, [0]], [undefined, []]]);
 });
@@ -156,7 +156,7 @@ player.on(seen, player.state.local.charge.set(charger.near.max(charger.state.nei
   const [source, full] = [partialGameSource(player(games!), []), runtimeGameSource(player(games!))];
   for (const text of [source, full]) assert.match(text, /api\.observe\(\d+, 1, 0, 65535, 9, 0, 0, 0\);\n  api\.where\(\d+, \d+, 1, 4294967295\);/);
   // Reading a class makes the reader listen to it, and the class advertise; counting it does too.
-  assert.deepEqual(neighborhoodPlan(games!, () => true).classes.map(item => item.listens.map(listen => listen.classIndex)), [[], [0, 1], []]);
+  assert.deepEqual(neighborhoodPlan(games!).classes.map(item => item.listens.map(listen => listen.classIndex)), [[], [0, 1], []]);
 });
 
 test("a class's neighbors are read only where a device's event records them", async () => {
@@ -321,7 +321,7 @@ charger.every(seconds(2), charger.state.neighborhood.level.set(card.near.sum(car
     const charger = games!.find(item => item.classInfo?.name === "charger")!;
     const read = charger.operations.find(item => item.name === "read")!;
     assert.deepEqual(read.captures!.map(item => [item.name, item.observe?.kind, item.min]), [["id", "neighbor", 0], ["state.n", "neighborValue", 2]]);
-    for (const item of neighborhoodPlan(games!, () => true).classes) assert.deepEqual(item, { listens: [] });
+    for (const item of neighborhoodPlan(games!).classes) assert.deepEqual(item, { listens: [] });
   }
 
   // Nothing writes the card outside its visit, and what it does not show is not read.
@@ -350,7 +350,7 @@ player.onEnter(charger.far.where(charger.state.neighborhood.open.atLeast(1)), (s
   assert.deepEqual(advertised, { late: false, level: false, open: true });
   // The beacon carries open alone, one byte of three, and the logic builds level and late as local (scope word 1),
   // so the charger never sends them; the card still reads level from its host's state.
-  const plan = neighborhoodPlan(games!, () => true);
+  const plan = neighborhoodPlan(games!);
   assert.deepEqual(plan.classes[games!.indexOf(charger)].advertise?.values.map(value => value.width), [1]);
   const words = [...partialGameSource(charger, []).matchAll(/api\.field\(\[(\d+),(?:[^,\]]*,){8}(\d+),\d+,\d+\]\)/g)]
     .map(match => Number(match[2]));

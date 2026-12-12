@@ -243,14 +243,17 @@ void timers_follow_game_time(const std::string& packages, const std::filesystem:
         // The door's timer holds from ten seconds of game time on.
         require(!player.input("open", 10'999) && owner_value(player, 3, 0) == 0);
 
-        // Cut off, the player device has not heard of the root's pause and keeps counting. The timers game does not
-        // allow pausing; Device::pause stands in for the pause a root restart makes, which every game has.
+        // Cut off, the player device opens the door; then the root pauses, which it has not heard of. Under
+        // "liveCorrections" the root would skip an event made during the pause (docs/sessions.md); this one was made
+        // before it. The event records its game time, then the session clock at its creation.
         partition = true;
-        root.device().pause(6000);
         require(player.render(12'000) == "t=11000 now=12000 presses=1 since=1001 opened=0 score=0");
         require(player.input("open", 12'000) && owner_value(player, 3, 0) == 1);
+        root.device().pause(13'000);
         recorded_open = player.owner(3)->operation(opened)->payload;
-        require(recorded_open == tet::test::event_payload<bayou::SessionGame::Payload>(1, {{11'000}}));
+        const auto open_payload = tet::test::event_payload<bayou::SessionGame::Payload>(1, {{11'000}});
+        require(std::equal(open_payload.begin(), open_payload.begin() + 6, recorded_open->begin()) &&
+                std::any_of(recorded_open->begin() + 6, recorded_open->begin() + 10, [](std::uint8_t b) { return b; }));
 
         // Reconciliation keeps the result: the root replays the recorded time, not its own timeline.
         partition = false;
@@ -260,16 +263,17 @@ void timers_follow_game_time(const std::string& packages, const std::filesystem:
         require(root.owner(3)->operation(opened)->payload == *recorded_open);
 
         // Having heard of the pause, the player device's game time stands still until the root starts again.
-        require(player.render(now) == "paused t=5000 now=50000 presses=2 since=38000 opened=1 score=0");
+        require(player.render(now) == "paused t=12000 now=50000 presses=2 since=38000 opened=1 score=0");
         root.start(now);
         const auto resumed = now;
-        require(player.render(resumed + 1000) == "t=6000 now=51000 presses=2 since=39000 opened=1 score=0");
+        require(player.render(resumed + 1000) == "t=13000 now=51000 presses=2 since=39000 opened=1 score=0");
 
         // The score timer fires at one minute of recorded game time and not a millisecond earlier.
-        require(!player.input("score", resumed + 54'999));
-        require(player.input("score", resumed + 55'000));
+        require(!player.input("score", resumed + 47'999));
+        require(player.input("score", resumed + 48'000));
         recorded_score = player.owner(3)->operation(scored)->payload;
-        require(recorded_score == tet::test::event_payload<bayou::SessionGame::Payload>(2, {{3, 1}, {60'000}}));
+        const auto score_payload = tet::test::event_payload<bayou::SessionGame::Payload>(2, {{3, 1}, {60'000}});
+        require(std::equal(score_payload.begin(), score_payload.begin() + 7, recorded_score->begin()));
         run(resumed + 100'000);
         require(root.owner(3)->view() == player.owner(3)->view() && owner_value(root, 3, 1) == 3);
         require(root.owner(3)->progress().committed == 2 && player.owner(3)->progress().committed == 2);
@@ -392,7 +396,12 @@ void schedule_through_node(const std::string& packages, const std::filesystem::p
     field.player->poll(33'000);
     require(field.value(rings) == 1 && field.value(ring_due) == 0);
     const auto* rang = field.history().operation({.origin = 1, .sequence = 2});
-    require(rang && rang->payload == tet::test::event_payload<bayou::SessionGame::Payload>(ring, {{32'000}}));
+    // Its code and mark, its recorded game time, then the session clock at its creation, as every event of a history
+    // records it (docs/sessions.md).
+    const auto expected = tet::test::event_payload<bayou::SessionGame::Payload>(ring, {{32'000}});
+    require(rang && std::equal(expected.begin(), expected.begin() + 6, rang->payload.begin()) &&
+            std::any_of(rang->payload.begin() + 6, rang->payload.begin() + 10, [](std::uint8_t b) { return b != 0; }) &&
+            std::all_of(rang->payload.begin() + 10, rang->payload.end(), [](std::uint8_t b) { return b == 0; }));
 
     // A periodic flow: three ticks, 10 s apart, from game time 34,000.
     field.now = 33'000;
@@ -443,37 +452,14 @@ std::string refusal(const std::function<void()>& action) {
 }
 
 /**
- * A game that does not allow pausing: the root refuses to pause its session, which stays running. Its events record no creation time.
- */
-void unpausable_session_refuses_pause(const std::string& packages, const std::filesystem::path& directory) {
-    const auto bytes = tet::test::read_package(packages, "schedule");
-    const auto name = tet::decode_package_index(bytes).name;
-    require(!tet::decode_package_index(bytes).allow_pause);
-    RootField field(bytes, directory / "unpausable");
-    field.run(1000);
-    require(refusal([&] { field.partial.pause(field.now); }) == "game " + name + " does not allow pausing");
-    field.partial.start(field.now);
-    field.run(3000);
-    require(field.player->input("press", field.now));
-    // The code and mark bytes and the recorded game time; no creation time after it.
-    const auto& pressed = field.history().operation({.origin = 1, .sequence = 1})->payload;
-    require(std::all_of(pressed.begin() + 6, pressed.end(), [](std::uint8_t byte) { return byte == 0; }));
-
-    require(refusal([&] { field.partial.pause(field.now); }) == "game " + name + " does not allow pausing");
-    field.run(5000);
-    require(field.partial.device().state().timeline.running() && field.player->device().active());
-}
-
-/**
- * Events a partitioned device made while the root had paused the session of a pausable game, under a full root: the root
+ * Events a partitioned device made while the root had paused the session, under corrections "liveCorrections": the root
  * commits them as skipped, and the device's history agrees. The device's game time goes back when it hears of the
  * pause, and a later event records the lower time. An event the root submits into the device's history records the
  * root's game time.
  */
 void paused_events_under_full_root(const std::string& packages, const std::filesystem::path& directory) {
-    const auto bytes = tet::test::read_package(packages, "schedule-pausable");
+    const auto bytes = tet::test::read_package(packages, "schedule");
     const auto name = tet::decode_package_index(bytes).name;
-    require(tet::decode_package_index(bytes).allow_pause);
     const auto services = [&] {
         return bayou::file_root_services(directory / "pausable",
                                          {.class_arena_bytes = bayou::SessionGame::arena_bytes,
@@ -569,11 +555,10 @@ int main(int argc, char** argv) {
     router_shares_budget_with_traffic();
     const auto bytes = tet::test::read_package(argv[1], "combat");
     const auto package = tet::decode_package_index(bytes);
-    require(!package.allow_pause);
+    require(package.reconciliation == tet::Reconciliation::Always);
     const auto directory = std::filesystem::temp_directory_path() / ("tet-node-" + std::to_string(::getpid()));
     std::filesystem::create_directories(directory);
     schedule_through_node(argv[1], directory);
-    unpausable_session_refuses_pause(argv[1], directory);
     paused_events_under_full_root(argv[1], directory);
 
     {

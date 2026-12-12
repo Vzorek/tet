@@ -36,11 +36,9 @@ NOTE: devices read `global` state of each other only through [`all`](#other-devi
 
 ## Types
 
-- **`number`**, **`Flag`**, **`Sum`**, **`device`**: a number; true, for good, once raised; a number that only grows; the id of a device or none.
+- **`number`**, **`Flag`**, **`Sum`**, **`device`**: a number; a number from 0 to 1, which `raise` sets to 1; a number from 0 up, which `add` raises; the id of a device or none. Rules test a `Flag` and a `Sum` as numbers, and neighbors and invariants read them. A screen reads a `Flag` as true or false.
 - **`ring`**, **`stack`**, **`array`**: lists of numbers or devices. Only in `local`.
 - **Merging types**: data that many devices change at once. Tet joins their changes into one result. For the [values of the game](#values-of-the-game).
-
-NOTE: rules cannot test a device's own `Flag` or `Sum`, and with a full root its neighbors cannot read one. Use a number.
 
 ## Who decides
 
@@ -51,12 +49,12 @@ Devices do not always hear each other, so two may act on different knowledge. Wh
 | Final at once | a device's own state | the device | never, unless the [settings](#settings) say so |
 | Merged | values of the game, with a partial root | nobody: all changes count | only grows |
 | Ordered | values of the game, with a full root | the device, then the root | by the root or the organizer |
-| Asked | the game's `local` state | the root, before it happens | never |
+| Asked | the game's state, by a request | the root, as it arrives | never |
 
 - **Final at once**: the device tests the [condition](#conditions) with what it knows, and acts. With `corrections: "liveCorrections"`, this state is *ordered* too.
 - **Merged**: the order does not matter, so there is nothing to disagree about.
 - **Ordered**: the device acts at once. The root puts all changes in order and tests the conditions again. What fails there is a [conflict](#conflicts).
-- **Asked**: the device sends a [request](rules.md#the-game) and waits. The root takes requests as they arrive. With a partial root.
+- **Asked**: the device sends a [request](rules.md#the-game) and waits. The root takes requests as they arrive, with either kind of root.
 
 Two devices next to each other can also agree on a change of both, in a [transaction](rules.md#transactions).
 
@@ -66,10 +64,13 @@ Use *ordered* where players should see the result at once, *asked* where it must
 
 In `definePackage`:
 
-- **`root: "partial"`**: the root decides only what it is asked. Has requests.
-- **`root: "full"`**: the root follows every device. Has global state of classes, and all values of the game. Without `root`, the build chooses by what the game uses.
+- **`root: "full"`**: the root follows every device. The default.
+- **`root: "partial"`**: the full root with features turned off. The root decides only what it is asked, and does not follow the devices. The build refuses what needs a full root, and names it: `global` state of classes, `Bounded`, `Min`, `Latest`, `atMost` of a value of the game, merges, `autoMergeAfter`, counts of devices, invariants, `corrections: "liveCorrections"`.
+
+A game runs the same under either kind of root as far as a partial root goes. The build never chooses the kind itself.
+
 - **`corrections: "pausedCorrectionsOnly"`**: a device's own state is final at once. The default.
-- **`corrections: "liveCorrections"`**: the root orders that too, and may undo whole events. Each `on` of a device then needs a [merge](#merge), which may change its own state. With a full root; without transactions.
+- **`corrections: "liveCorrections"`**: the root orders that too, and may undo whole events. Each `on` of a device then needs a [merge](#merge), which may change its own state. With a full root; without transactions or requests.
 
 On one rule: the [merge](#merge) and [who applies it](#application).
 
@@ -90,6 +91,8 @@ In the group `global` of `defineGame`. Any device changes them. Test and change 
 
 - **With a full root**: the root keeps them in order. A device that changes one shows the result at once. One that cannot hear the root shows the last result plus the changes it has heard of since. They are numbers, from 0 to 2147483647.
 - **With a partial root**: they only grow, and devices learn of a change as it spreads. So it is with `corrections: "liveCorrections"`.
+
+Where they are tested and changed is the same under either root: see [changing](#changing).
 
 ### Entries
 
@@ -115,15 +118,15 @@ player.on("take", game.state.global.bases.get(2).taken.raise());
 
 NOTE: the names of `setup.names` are the setup's. The setup gives `min` to `max` different names of 1 to 32 bytes, and every `setup.key` value is one of them.
 
-The rest of this page, up to the changes by the organizer, is about a full root.
-
 ### Changing
 
-In the action of `on` an event, an input or a timer; in a device also of `every`, `onEnter` and `onLeave`.
+In the action of `on` an event, an input or a timer; in a device also of `every`, `onEnter` and `onLeave`; on the root also of a request's rule. Under either kind of root.
 
 `n` is a number, a param, a field of the device's own state, or a value the event recorded, such as its input. One event makes at most 4 changes.
 
-Not in a reaction to a timeline event or in a guest class. Not in the two halves of a transaction, but beside it: `[transaction(...), game.state.global.hp.add(1)]`.
+Not in a reaction to a timeline event, since every device reacts: change the value in the game's rule that sends it. Not in a guest class. Not in the two halves of a transaction, but beside it: `[transaction(...), game.state.global.hp.add(1)]`. The same holds for tests.
+
+The rest of this page, up to the changes by the organizer, is about a full root.
 
 ### Testing
 
@@ -131,7 +134,9 @@ Not in a reaction to a timeline event or in a guest class. Not in the two halves
 
 NOTE: there is no `is`, and `match()` takes no value of the game.
 
-NOTE: with a partial root there is only `.atLeast(<n>)`.
+NOTE: with a partial root there is only `.atLeast(<n>)`: there a value only grows, and a device may not have heard it grow.
+
+NOTE: a request's rule tests a value as the root knows it when the request arrives, and is never judged again.
 
 ### Reading
 

@@ -151,16 +151,11 @@ if (TET_BUILD_RUNTIME_TESTS)
             --out-dir ${BAYOU_JS_DIR}/timers
         DEPENDS game_build ${game_build_sources}
         VERBATIM)
-    # The same scheduling game twice: not pausable, as its source declares, and pausable, discarding events made
-    # during an unheard pause.
-    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/schedule/package.bin ${BAYOU_JS_DIR}/schedule-pausable/package.bin
+    # The scheduling game, whose root skips events made during an unheard pause.
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/schedule/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/schedule/tsconfig.json
             --out-dir ${BAYOU_JS_DIR}/schedule
-        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
-            --allow-pause --paused-events discard
-            --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/schedule/tsconfig.json
-            --out-dir ${BAYOU_JS_DIR}/schedule-pausable
         DEPENDS game_build ${game_build_sources}
             ../ts/games/schedule/game.ts ../ts/games/schedule/player-generic.ts
         VERBATIM)
@@ -272,17 +267,14 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/games/flag-race/game-generic.ts ../ts/games/flag-race/player-console.ts
             ../ts/games/flag-race/game-console.ts
         VERBATIM)
-    # A full root whose local effects are final (corrections "pausedCorrectionsOnly"), and the same game pausable.
-    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/lights-score/package.bin ${BAYOU_JS_DIR}/lights-score-paused/package.bin
+    # A full root whose local effects are final (corrections "pausedCorrectionsOnly").
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/lights-score/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/lights-score/tsconfig.json
             --out-dir ${BAYOU_JS_DIR}/lights-score
-        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
-            --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/lights-score-paused/tsconfig.json
-            --out-dir ${BAYOU_JS_DIR}/lights-score-paused
         DEPENDS game_build ${game_build_sources}
             ../ts/games/lights-score/game.ts ../ts/games/lights-score/game-generic.ts
-            ../ts/games/lights-score/player-generic.ts ../ts/games/lights-score-paused/game.ts
+            ../ts/games/lights-score/player-generic.ts
         VERBATIM)
     # Shared values under a full root (docs/full-root.md).
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/raid-boss/package.bin
@@ -351,17 +343,17 @@ if (TET_BUILD_RUNTIME_TESTS)
         VERBATIM)
     add_custom_target(bayou_js_packages DEPENDS ${BAYOU_JS_DIR}/combat/game.js ${BAYOU_JS_DIR}/economy/game.js
         ${BAYOU_JS_DIR}/full-charging/package.bin ${BAYOU_JS_DIR}/full-ticks/package.bin
-        ${BAYOU_JS_DIR}/lights-score/package.bin ${BAYOU_JS_DIR}/lights-score-paused/package.bin
+        ${BAYOU_JS_DIR}/lights-score/package.bin
         ${BAYOU_JS_DIR}/full-invariants/package.bin ${BAYOU_JS_DIR}/raid-boss/package.bin
         ${BAYOU_JS_DIR}/roll-call/package.bin ${BAYOU_JS_DIR}/partial/package.bin ${BAYOU_JS_DIR}/timers/package.bin
-        ${BAYOU_JS_DIR}/schedule/package.bin ${BAYOU_JS_DIR}/schedule-pausable/package.bin
+        ${BAYOU_JS_DIR}/schedule/package.bin
         ${BAYOU_JS_DIR}/routing/package.bin ${BAYOU_JS_DIR}/trucks/package.bin
         ${BAYOU_JS_DIR}/trucks-partial/package.bin ${BAYOU_JS_DIR}/trucks-always/package.bin
         ${BAYOU_JS_DIR}/publications/package.bin ${BAYOU_JS_DIR}/claims/package.bin
         ${BAYOU_JS_DIR}/flag-race/package.bin ${BAYOU_JS_DIR}/partial-publications/package.bin
         ${BAYOU_JS_DIR}/charging/package.bin ${BAYOU_JS_DIR}/partial-packs/package.bin
         ${BAYOU_JS_DIR}/ghostbuster/package.bin
-        ${BAYOU_JS_DIR}/barter/package.bin ${BAYOU_JS_DIR}/widths/package.bin ${BAYOU_JS_DIR}/callbacks/package.bin
+        ${BAYOU_JS_DIR}/barter/package.bin ${BAYOU_JS_DIR}/teammates/package.bin ${BAYOU_JS_DIR}/widths/package.bin ${BAYOU_JS_DIR}/callbacks/package.bin
         ${BAYOU_JS_DIR}/partial-callbacks/package.bin)
     add_executable(bayou_js_tests bayou_js_tests.cpp)
     add_dependencies(bayou_js_tests bayou_js_packages)
@@ -570,7 +562,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     set_tests_properties(full_root_schwi_tests PROPERTIES TIMEOUT 600)
 
     # Local effects are final under a full root: a bust keeps its ectoplasm while the root drops its score at commit;
-    # no root operations, paused or not (lights-score, lights-score-paused); game invariants (full-invariants).
+    # no root operations, paused or not (lights-score); game invariants (full-invariants).
     add_executable(full_final_schwi_tests full_final_schwi_tests.cpp)
     add_dependencies(full_final_schwi_tests bayou_js_packages)
     target_include_directories(full_final_schwi_tests PRIVATE

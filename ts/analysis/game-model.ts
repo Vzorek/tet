@@ -356,9 +356,6 @@ export interface PackageMetadata {
   expectedHours?: number;
   /** How long after its event a merge marked "auto" applies by itself, in ms, from definePackage's `autoMergeAfter`. */
   autoMergeAfter?: number;
-  /** Declared with definePackage; the build options may also set them. */
-  allowPause?: boolean;
-  pausedEvents?: "discard";
   /**
    * Whether the root may reconcile local state (games with a full root; docs/state.md).
    * Absent means `"pausedCorrectionsOnly"`, the only setting of a game with a partial root.

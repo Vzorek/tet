@@ -419,16 +419,10 @@ class Node {
 
     /**
      * @brief Root: pause the session.
-     * @throws std::runtime_error If no session is loaded, this device does not command it, its game does not allow
-     * pausing (`allowPause`, see docs/sessions.md), or the timeline has no
-     * room for it beside a root restart's (docs/sessions.md).
+     * @throws std::runtime_error If no session is loaded, this device does not command it, or the timeline has no
+     * room for it beside a root restart's (docs/sessions.md). Every game may be paused.
      */
     void pause(std::uint64_t local_ms) {
-        const auto& control = m_device.state();
-
-        if (m_is_root && control.seq != 0 && control.root == m_mac)
-            require_pausable(control);
-
         m_device.pause(local_ms);
         push(local_ms);
     }
@@ -1110,15 +1104,6 @@ class Node {
 
         m_shown = Shown{.paused = paused, .guest = guest, .view = {view.begin(), view.end()}, .at = local_ms};
         return done ? RenderReason::GuestDone : changed ? RenderReason::Changed : RenderReason::Periodic;
-    }
-
-    /// Root: refuse a command that would pause a session of a game that does not allow pausing.
-    void require_pausable(const Register& control) const {
-        const auto index = decode_package_index(m_library.package_source(control.game));
-
-        // Every game with a partial root may be paused (docs/sessions.md).
-        if (!index.allow_pause && index.execution != PackageIndex::Execution::Partial)
-            throw std::runtime_error("game " + index.name + " does not allow pausing");
     }
 
     /// Before every command naming a session.

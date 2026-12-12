@@ -149,7 +149,7 @@ const lvarKinds = { flag: 0, max: 1, counter: 2 } as const;
 
 /**
  * Which monotonic fields (targets, by index) this class keeps its own component words for: those it contributes to,
- * and its local Flag and Sum fields, which have one writer and are their own only component. Each takes one
+ * and, in a legacy single-object game, its own Flag and Sum fields, which have one writer. Each takes one
  * state word after the scalar fields, one a slot for the entries of a `keyed` or `indexed` value (docs/radio.md).
  */
 export function ownComponents(game: GameModel): number[] {

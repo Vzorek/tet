@@ -62,8 +62,10 @@ function fullClass(fields: number, events: number, targets = 32): string {
   const counters = Array.from({ length: targets }, (_, index) => `delivery${index}: Sum()`);
   const registrations = Array.from({ length: events }, (_, index) =>
     `owner.on("spend${index}", debit).precondition(owner.state.local.stock0.atLeast(1), debt);`);
+  // Values of the game that only grow are each class's monotonic fields; a device's own Sum is a scalar field.
   return `
-    const owner = deviceClass({ name: "owner", state: { local: { ${[...rows, ...counters].join(", ")} } } });
+    const game = defineGame({ state: { global: { ${counters.join(", ")} } } });
+    const owner = deviceClass({ name: "owner", state: { local: { ${rows.join(", ")} } } });
     const debit = owner.state.local.stock0.subtract(1);
     const debt = owner.state.local.stock0.subtractClamped(1);
     ${registrations.join("\n")}
@@ -99,13 +101,13 @@ test("accepts 24 recorded values, 32 capture names, 64 elements, and 64 updates 
 });
 
 const errors = [
-  { title: "33 scalar fields", source: fullClass(33, 1), expected: /At most 32 scalar fields/ },
+  { title: "33 scalar fields", source: fullClass(33, 1), expected: /At most 32 fields are supported per class/ },
   { title: "9 monotonic fields", source: fullClass(1, 1, 9), expected: /has 9 monotonic fields; a device accepts at most 8/ },
   { title: "33 events", source: fullClass(1, 33), expected: /At most 32 events/ },
   {
     title: "a payload of 98 bytes",
     source: captureScenario("contents: event.list(24, event.u32(0, 4294967295))"),
-    expected: /Event owner\.spend takes 98 B as a payload; a device accepts at most 96 B/,
+    expected: /Event owner\.spend takes 102 B as a payload; a device accepts at most 96 B/,
   },
   {
     title: "33 capture names",

@@ -334,8 +334,8 @@ const reconcileTradeMaps = [
 player.on("tradeMaps", tradeMaps).precondition(player.state.neighborhood.maps.atLeast(2), reconcileTradeMaps);
 
 player.on("recordQuest", game.state.global.questsRecorded.add(1));
-player.on("fileRescue", player.state.global.rescuesFiled.add(1));
-player.on("rallyTeam", player.state.neighborhood.teamRally.raise());
+player.on("fileRescue", player.state.global.rescuesFiled.add(1)).precondition(player.state.global.rescuesFiled.atLeast(0), player.state.global.rescuesFiled.add(1));
+player.on("rallyTeam", player.state.neighborhood.teamRally.raise()).precondition(player.state.neighborhood.teamRally.atLeast(0), player.state.neighborhood.teamRally.raise());
 
 const station = deviceClass({
   name: "station",
@@ -479,8 +479,8 @@ const relayInterference = [
 ];
 station.on("relayInterference", relayInterference).precondition(station.state.global.signal.atLeast(0), relayInterference);
 
-station.on("fileReferral", station.state.global.referrals.add(1));
-station.on("enableRelay", station.state.global.relayActive.raise());
+station.on("fileReferral", station.state.global.referrals.add(1)).precondition(station.state.global.referrals.atLeast(0), station.state.global.referrals.add(1));
+station.on("enableRelay", station.state.global.relayActive.raise()).precondition(station.state.global.relayActive.atLeast(0), station.state.global.relayActive.raise());
 station.on("recordSupplies", game.state.global.suppliesDelivered.add(1));
 
 player.on("openSanctuary", game.state.global.sanctuaryOpened.raise());

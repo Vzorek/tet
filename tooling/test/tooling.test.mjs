@@ -56,6 +56,29 @@ test("disk edits, conflict detection, path confinement and initialization", asyn
   await symlink(join(ws.root, "game.ts"), join(ws.root, "linked.ts"));
   await assert.rejects(ws.read(), /symlinks/);
 });
+test("the new game pauses, and starts a new session after a pause", async (t) => {
+  const ws = await fixture(t),
+    { project } = await ws.read();
+  const scenario = JSON.parse(project.files["scenario.json"]);
+  scenario.actions = [
+    { time: 3000, type: "command", name: "start" },
+    { time: 4500, type: "input", device: 1, name: "discover" },
+    { time: 6000, type: "command", name: "pause" },
+    { time: 7000, type: "input", device: 1, name: "discover" },
+    { time: 8000, type: "command", name: "create" },
+    { time: 11000, type: "command", name: "start" },
+    { time: 14000, type: "input", device: 1, name: "discover" },
+  ];
+  project.files["scenario.json"] = JSON.stringify(scenario);
+  project.files["expectations.json"] = "[]";
+  const run = await runProject(project, { simulate: true });
+  assert.equal(run.ok, true, JSON.stringify(run.failures));
+  assert.deepEqual(
+    run.actions.filter((a) => a.type === "input").map((a) => a.accepted),
+    [true, false, true],
+  );
+  assert.equal(run.frame.devices[1].shown, "Playing · Discoveries: 1");
+});
 test("verified build, deterministic real runtime, invalid source and deadline", async (t) => {
   const ws = await fixture(t),
     { project } = await ws.read();

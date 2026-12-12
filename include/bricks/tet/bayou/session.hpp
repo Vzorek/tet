@@ -53,7 +53,7 @@ struct OwnerSessionConfig {
     SessionReplica::CanForget can_forget = nullptr;
     void* eviction_context = nullptr;
     /**
-     * Authority of a pausable game: whether an event created at session time `created` is skipped, judged at session
+     * Authority of a game: whether an event created at session time `created` is skipped, judged at session
      * time `now`; empty while session control does not yet cover `created`. Unset: nothing is skipped.
      */
     std::function<std::optional<bool>(TimePoint created, TimePoint now)> discard_paused{};

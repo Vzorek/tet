@@ -126,12 +126,9 @@ test("conserved reads a setup value's start, not a state field's", async () => {
   assert.match(bundle!, new RegExp(`start\\(${box}, ${fields[fields.indexOf("cap") + 1]}\\)`));
 });
 
-test("under a partial root invariants build with a warning and are left out", async () => {
-  const { errors, warnings, bundle, bytes } = await build(declared.replace(/state\.score > 0/, "state.ecto > 0"), "partial");
-  assert.equal(errors, "");
-  assert.match(warnings, /GAME1017: A game with a partial root does not check its invariants/);
-  assert.equal(bundle, undefined);
-  assert.equal(bytes!.readUInt32LE(bytes!.length - 4), 0);
+test("a game with a partial root has no invariants: the build names them (GAME1011)", async () => {
+  const { errors } = await build(declared.replace(/state\.score > 0/, "state.ecto > 0"), "partial");
+  assert.match(errors, /GAME1011: A game with a partial root cannot have invariants: only a full root holds every device's state/);
 });
 
 test("malformed invariants are refused", async () => {

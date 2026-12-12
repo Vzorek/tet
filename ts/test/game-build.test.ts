@@ -197,9 +197,6 @@ test("capture validation rejects unbound, dynamic, duplicate and oversized draws
 test("device class rejects forged stable actions and dynamic registrations", async () => {
   await scenario(async build => {
     for (const source of [
-      `const p = deviceClass({ name: "p", state: { local: {health: number(100)} } });
-       p.on("bad", p.state.local.health.subtract(1) as import(${JSON.stringify(authoring)}).StableAction);
-       export default definePackage({ root: "full", corrections: "liveCorrections", classes: [p] });`,
       `const p = deviceClass({ name: "p", state: { global: {flag: Flag()} } });
        p.on("bad", p.state.global.flag.raise()); p.on("bad", p.state.global.flag.raise()); export default definePackage({ root: "full", corrections: "liveCorrections", classes: [p] });`,
     ]) {
@@ -207,8 +204,9 @@ test("device class rejects forged stable actions and dynamic registrations", asy
       assert.equal(output.result.files.length, 0, diagnostics(output.result));
       assert.deepEqual(await readdir(output.generated), []);
     }
-    const stable = await build(`const p = deviceClass({ name: "p", state: { global: {visits: Sum()} } });
-      p.on("visit", p.state.global.visits.add(1)); export default definePackage({ root: "full", corrections: "liveCorrections", classes: [p] });`);
+    const stable = await build(`const game = defineGame({ state: { global: { visits: Sum() } } });
+      const p = deviceClass({ name: "p" });
+      p.on("visit", game.state.global.visits.add(1)); export default definePackage({ root: "full", corrections: "liveCorrections", classes: [p] });`);
     assert.equal(stable.result.files.length, 3, diagnostics(stable.result));
   });
 });

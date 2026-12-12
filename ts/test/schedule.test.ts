@@ -190,79 +190,37 @@ ${footer}`, async (project, dir) => {
   });
 });
 
-test("a pausable package records each event's creation time, refuses stable events and says so in its package byte", async () => {
+test("every game may be paused: a history's events record their creation time, and stable events stay", async () => {
   const game = scheduled([], [{ name: "full", predicate: 0, timed: true, apply: [], reconcile: [],
     captures: [{ name: "inputs", code: 1, min: 0, max: 9, count: 87, payloadWord: 1 }] }]);
-  // The code and mark bytes, 87 u8 inputs and the u32 game time; pausable, the u32 creation time too.
-  assert.deepEqual(deviceLimitProblems(game), []);
-  assert.match(deviceLimitProblems(game, true)[0].message, /full takes 97 B as a payload; a device accepts at most 96 B/);
+  // The code and mark bytes, 87 u8 inputs, the u32 game time and the u32 creation time.
+  assert.match(deviceLimitProblems(game)[0].message, /full takes 97 B as a payload; a device accepts at most 96 B/);
 
-  // The counter is global, so the game has a full root.
   const counted = `import { deviceClass, definePackage, Sum, number } from AUTHORING;
 const player = deviceClass({ name: "player", state: { local: { seen: Sum() }, global: { n: number({ min: 0, max: 9 }, 0) } } });
 player.on("add", player.state.global.n.add(1)).precondition(player.state.global.n.atLeast(0));
-`;
-  const stable = `${counted}player.on("see", player.state.local.seen.add(1));
+player.on("see", player.state.local.seen.add(1));
 `;
   // magic, u16 name length, name, u32 revision, then the pause byte.
   const pauseByte = (bytes: Buffer) => bytes[1 + 2 + bytes.readUInt16LE(1) + 4];
 
-  // Not pausable by default: no pause byte, and stable events are allowed.
-  await scratch(`${stable}export default definePackage({ classes: [player] });\n`, async (project, dir) => {
+  // The pause byte holds only the corrections setting.
+  await scratch(`${counted}export default definePackage({ root: "full", classes: [player] });\n`, async (project, dir) => {
     const result = await buildGame(project, join(dir, "out"));
     assert.deepEqual(errors(result.diagnostics), []);
     assert.equal(pauseByte(await readFile(join(dir, "out", "package.bin"))), 0);
   });
-  await scratch(`${stable}export default definePackage({ allowPause: false, classes: [player] });\n`, async (project, dir) => {
-    const result = await buildGame(project, join(dir, "out"));
+  const output = await mkdtemp(join(tmpdir(), "tet-schedule-pause-"));
+  try {
+    const project = fileURLToPath(new URL("../../games/schedule/tsconfig.json", import.meta.url));
+    const result = await buildGame(project, output);
     assert.deepEqual(errors(result.diagnostics), []);
-  });
+    assert.equal(pauseByte(await readFile(join(output, "package.bin"))), 4, 'corrections: "liveCorrections"');
+  } finally { await rm(output, { recursive: true, force: true }); }
 
-  await scratch(`${counted}export default definePackage({ allowPause: true, pausedEvents: "discard", classes: [player] });\n`,
-    async (project, dir) => {
-      const result = await buildGame(project, join(dir, "out"));
-      assert.deepEqual(errors(result.diagnostics), []);
-      assert.equal(pauseByte(await readFile(join(dir, "out", "package.bin"))), 1);
-      // A pausable game may run merges under a partial root, so the merge-never-runs warning does not apply.
-      assert.equal(result.diagnostics.some(d => d.code === 1006), false);
-      const conflict = await buildGame(project, join(dir, "conflict"), {
-        package: { name: "x", revision: 1, allowPause: false } });
-      assert.match(errors(conflict.diagnostics).join("\n"), /declares allowPause true but the build asks for false/);
-    });
-
-  // Pausable through the build options, as the CLI's --allow-pause --paused-events discard.
-  await scratch(`${counted}export default definePackage({ classes: [player] });\n`, async (project, dir) => {
-    const result = await buildGame(project, join(dir, "out"), {
-      package: { name: "x", revision: 1, allowPause: true, pausedEvents: "discard" } });
-    assert.deepEqual(errors(result.diagnostics), []);
-    assert.equal(pauseByte(await readFile(join(dir, "out", "package.bin"))), 1);
-    const missing = await buildGame(project, join(dir, "missing"), {
-      package: { name: "x", revision: 1, allowPause: true } });
-    assert.match(errors(missing.diagnostics).join("\n"), /A pausable game must declare pausedEvents: "discard"/);
-  });
-
-  // allowPause without the discard policy, and a policy without allowPause, are build errors.
+  // Nothing asks for pausing.
   await scratch(`${counted}export default definePackage({ allowPause: true, classes: [player] });\n`, async (project, dir) => {
     const result = await buildGame(project, join(dir, "out"));
-    assert.match(errors(result.diagnostics).join("\n"), /A pausable game must declare pausedEvents: "discard"/);
-    assert.deepEqual(result.files, []);
+    assert.notDeepEqual(errors(result.diagnostics), []);
   });
-  await scratch(`${counted}export default definePackage({ pausedEvents: "discard", classes: [player] });\n`, async (project, dir) => {
-    const result = await buildGame(project, join(dir, "out"));
-    assert.match(errors(result.diagnostics).join("\n"), /pausedEvents applies only to a pausable game/);
-  });
-
-  // Stable events are refused only when the game is pausable.
-  await scratch(`${stable}export default definePackage({ allowPause: true, pausedEvents: "discard", classes: [player] });\n`,
-    async (project, dir) => {
-      const result = await buildGame(project, join(dir, "out"));
-      assert.match(errors(result.diagnostics).join("\n"), /see: a pausable game cannot have stable events/);
-    });
-
-  // The keep policy is gone.
-  await scratch(`${counted}export default definePackage({ allowPause: true, pausedEvents: "keep", classes: [player] });\n`,
-    async (project, dir) => {
-      const result = await buildGame(project, join(dir, "out"));
-      assert.match([...errors(result.diagnostics)].join("\n"), /pausedEvents must be discard|not assignable/);
-    });
 });

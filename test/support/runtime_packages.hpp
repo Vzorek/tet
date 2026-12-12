@@ -37,7 +37,6 @@ struct PackageSpec {
 
     std::string name;
     std::uint32_t revision = 1;
-    bool allow_pause = false;
     Reconciliation reconciliation = Reconciliation::Always;
     RootType required_root = RootType::Partial;
     PackageIndex::Execution execution = PackageIndex::Execution::BayouJs;
@@ -58,7 +57,7 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
     std::vector<std::uint8_t> out{detail::package_magic};
     detail::put_string(out, spec.name, 2);
     detail::put(out, spec.revision, 4);
-    detail::put(out, static_cast<std::uint8_t>(spec.allow_pause | static_cast<unsigned>(spec.reconciliation) << 1), 1);
+    detail::put(out, static_cast<std::uint8_t>(static_cast<unsigned>(spec.reconciliation) << 1), 1);
     detail::put(out, static_cast<std::uint8_t>(spec.required_root), 1);
     detail::put(out, static_cast<std::uint8_t>(spec.execution), 1);
 
@@ -190,7 +189,6 @@ inline PackageSpec decode_spec(std::span<const std::uint8_t> bytes) {
     };
     PackageSpec out{.name = index.name,
                     .revision = index.revision,
-                    .allow_pause = index.allow_pause,
                     .reconciliation = index.reconciliation,
                     .required_root = index.required_root,
                     .execution = index.execution,

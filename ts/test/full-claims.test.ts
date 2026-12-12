@@ -11,7 +11,7 @@ import { formatDiagnostic } from "../analysis/project.js";
 
 // A game with a full root and a root class (docs/full-root.md;
 // test/full_root_schwi_tests.cpp): the root class runs on the partial-root runtime (ABI 2 logic), the device class in its
-// history (ABI 1), turning each timeline event into an operation of its own history. A game with a full root has no requests.
+// history (ABI 1), turning each timeline event into an operation of its own history. Histories take no requests.
 const games = fileURLToPath(new URL("../../games/", import.meta.url));
 const project = join(games, "full-claims", "tsconfig.json");
 const tsconfig = `{"extends":"../../tsconfig.json","compilerOptions":{"noEmit":true},"include":["game.ts"],"exclude":[]}`;
@@ -24,7 +24,7 @@ test("full-claims builds its root class for the partial-root runtime and its pla
     assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-game-generic.js", "adapter-player-generic.js",
       "class-1.js", "class-2.js", "package.bin"]);
 
-    // Header: 'G', name, revision, not pausable with corrections "liveCorrections" (bits 1–2), full root, ABI 1.
+    // Header: 'G', name, revision, corrections "liveCorrections" (bits 1–2), full root, ABI 1.
     const bytes = Buffer.from(await readFile(join(dir, "package.bin")));
     const name = "full-claims";
     const header = 1 + 2 + name.length + 4;
@@ -50,9 +50,9 @@ test("full-claims builds its root class for the partial-root runtime and its pla
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test("a game with a full root refuses requests: sending one and declaring one are partial-root only (GAME1003)", async () => {
+test("a request builds under either root, but not under liveCorrections, whose histories do not run it (GAME1016)", async () => {
   const dir = await mkdtemp(join(games, ".full-claims-requests-"));
-  const source = (root: "partial" | "full") => `import { definePackage, defineGame, deviceClass, event, sequence, Sum, number } from "../authoring.js";
+  const source = (options: string) => `import { definePackage, defineGame, deviceClass, event, sequence, Sum, number } from "../authoring.js";
 const game = defineGame({ state: { local: { asked: number({ min: 0, max: 9 }, 0) } } });
 const ping = game.timelineEvent("ping", { n: event.u32(0, 9) });
 const ask = game.request("ask", { n: event.u32(0, 9) });
@@ -61,22 +61,24 @@ game.on(ask, sequence(game.state.local.asked.add(1), ping.send({ n: ask.data.n }
 const player = deviceClass({ name: "player", state: { local: { score: number({ min: 0, max: 9 }, 0) } } });
 player.on("press", sequence(player.state.local.score.add(1), ask.send({ n: player.state.local.score })))
   .precondition(player.state.local.score.atMost(8));
-export default definePackage({ root: "${root}", classes: [player] });
+export default definePackage({ ${options}, classes: [player] });
 `;
   try {
     await writeFile(join(dir, "tsconfig.json"), tsconfig);
-    await writeFile(join(dir, "game.ts"), source("full"));
-    const full = await buildGame(join(dir, "tsconfig.json"), join(dir, "out"));
-    const errors = full.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)).join("\n");
-    assert.match(errors, /error GAME1003: Sending a request needs a game with a partial root; this package declares root: "full"/);
-    assert.match(errors, /error GAME1003: A request type needs a game with a partial root; this package declares root: "full"/);
-    assert.deepEqual(full.files, []);
+    await writeFile(join(dir, "game.ts"), source(`root: "full", corrections: "liveCorrections"`));
+    const live = await buildGame(join(dir, "tsconfig.json"), join(dir, "out"));
+    const errors = live.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)).join("\n");
+    assert.match(errors, /error GAME1016: Sending a request needs corrections: "pausedCorrectionsOnly"/);
+    assert.match(errors, /error GAME1016: A request type needs corrections: "pausedCorrectionsOnly"/);
+    assert.deepEqual(live.files, []);
 
-    // The same request in a game with a partial root builds.
-    await writeFile(join(dir, "game.ts"), source("partial"));
-    const partial = await buildGame(join(dir, "tsconfig.json"), join(dir, "out"));
-    assert.deepEqual(partial.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)), []);
-    assert.ok(partial.files.length > 0);
+    // The same request builds with either kind of root.
+    for (const root of ["partial", "full"]) {
+      await writeFile(join(dir, "game.ts"), source(`root: "${root}"`));
+      const built = await buildGame(join(dir, "tsconfig.json"), join(dir, `out-${root}`));
+      assert.deepEqual(built.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)), [], root);
+      assert.ok(built.files.length > 0, root);
+    }
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

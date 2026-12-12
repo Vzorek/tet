@@ -28,5 +28,6 @@ player.on(tick, ticked).precondition(player.state.global.left.atLeast(1), ticked
 const stop = tick.cancel();
 player.on("stop", stop).precondition(player.state.global.left.atLeast(0), stop);
 
-// Its merge actions handle a late reschedule, and its pausable build skips events made during a pause whole.
+// Its merge actions handle a late reschedule, and its root skips whole the events made during a pause their device had
+// not heard of.
 export default definePackage({ corrections: "liveCorrections", classes: [player], adapters: { player: { generic: "./player-generic.ts" } } });

@@ -41,7 +41,7 @@ There are two kinds of `Session`:
 7. With a full root, the event goes to the root, again and again until the root says it has it. It may take hours, if the device is far away; another device may carry it.
 8. The root writes it to its own journal and replays it on its copy of the device. The admin page shows that copy.
 
-With a partial root, only requests go to the root. It writes them down and runs its own rules for them; it has no copies of devices. With `"liveCorrections"` it goes [another way](full-root.md#always).
+A request goes to the root, which runs its own rule for it as it arrives: with a full root inside the event's record, with a partial root on its own. A partial root has no copies of devices. With `"liveCorrections"` it goes [another way](full-root.md#always).
 
 ## Who is who
 

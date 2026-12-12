@@ -34,7 +34,7 @@ event and its payloads through a journal.
 default mode: a bust made on a stale `observe.global` read stays whole on the device and at
 the root, which never judges an event and publishes the player's score; a player's power cut
 before its records went out loses none, and a restarted root rebuilds its views from its
-archive. With `lights-score-paused`, a bust made in a pause the player did not hear is kept, and the
+archive. A bust made in a pause the player did not hear is kept, and the
 organizer's [pause corrections](../docs/full-root.md) are
 delivered while paused, sent until delivered and across a root restart, undelivered at a
 resume, an environment value lowered at a new generation reaches every table by gossip and

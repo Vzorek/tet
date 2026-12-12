@@ -72,7 +72,7 @@ test("a partial-root package with partial-root runtime constructs builds with AB
   if (process.env.TET_UPDATE_GOLDEN) await writeFile(golden, bytes.toString("hex") + "\n");
   assert.equal(bytes.toString("hex"), (await readFile(golden, "utf8")).trim());
 
-  // Header: 'G', name, revision, not pausable, partial root, ABI 2; no device limit follows.
+  // Header: 'G', name, revision, the pause byte, partial root, ABI 2; no device limit follows.
   const name = "partial-golden";
   assert.equal(bytes[0], 0x47);
   const header = 1 + 2 + name.length + 4;
@@ -83,12 +83,13 @@ test("a partial-root package with partial-root runtime constructs builds with AB
   const game = files.get("class-2.js")!.toString("utf8");
   const has = (code: string, ...lines: string[]) => assert.ok(code.includes(lines.join("\n")), lines.join("\n"));
   has(player, "api.configure(true, 1, 2);");
-  // Targets in declaration order: game.best (Max 0..300), game.teams.points (a Sum, slots 0 and 1) and the
-  // player's local Sum picks. The player class contributes to all three, so it keeps a component word for each.
-  // Each carries its width and offset last: the Max by its range (u16), the entries' Sum u32 a slot, after the fields.
-  has(player, "api.target([0,0,300,0,0,0,131074,1,0,4,2,8], 1, 1, true);",
-    "api.target([1,0,4294967295,0,0,0,131075,1,0,4,4,10], 2, 2, true);",
-    "api.target([2,0,4294967295,0,0,0,65541,0,0,1,4,18], 2, 1, true);");
+  // The player's local Sum picks is a u32 field, after its other fields and before celebrate's due time.
+  has(player, "api.field([4,0,4294967295,0,0,0,65541,0,0,1,4,4]);");
+  // Targets in declaration order: game.best (Max 0..300) and game.teams.points (a Sum, slots 0 and 1). The player
+  // class contributes to both, so it keeps a component word for each. Each carries its width and offset last: the Max
+  // by its range (u16), the entries' Sum u32 a slot, after the fields.
+  has(player, "api.target([0,0,300,0,0,0,131074,1,0,4,2,12], 1, 1, true);",
+    "api.target([1,0,4294967295,0,0,0,131075,1,0,4,4,14], 2, 2, true);");
   // The game contributes to points (award) but never to best: no component for best.
   has(game, "api.target([0,0,300,0,0,0,131074,1,0,4,0,0], 1, 1, false);",
     "api.target([1,0,4294967295,0,0,0,131075,1,0,4,4,1], 2, 2, true);");
@@ -107,7 +108,8 @@ test("a partial-root package with partial-root runtime constructs builds with AB
   assert.ok(player.includes("if (phase === 0) return n.lvar(1, n.read(0)) >= 10;\nn.request(1, [n.read(0)]);"));
   assert.ok(player.includes("n.contribute(1, n.read(0), 1);\nn.contribute(0, 0, n.capture(3, 0));"));
   assert.ok(player.includes("return n.capture(1, 0) >= 1 && n.read(3) <= 0;"));
-  assert.ok(player.includes("n.set(4, n.eventTime()); n.add(4, 1000);"));
+  assert.ok(player.includes("n.set(1, 1);\nn.add(4, 1);"));
+  assert.ok(player.includes("n.set(5, n.eventTime()); n.add(5, 1000);"));
   // The game: award is an organizer event, then the rule for claim (request type 1).
   has(game, "api.event(1, true, 0, 255, 0, 255, 0);", "api.captureDefinition(1, 1, 0, 1, 1, 1);",
     "api.rule(2, 1);", "api.captureDefinition(2, 1, 0, 1, 1, 1);");
@@ -128,9 +130,9 @@ test("device adapters supply only their own inputs: the device records reads (ob
   assert.deepEqual(adapterTables(game).events, { watch: [1, 2] });
 });
 
-test("games with a full root still refuse the partial-root runtime's constructs", async () => {
-  const full = await buildGolden(partialGoldenSource.replace("classes: [player] }", 'root: "full", classes: [player] }'));
-  // Its request rule tests a value of the game, which only a partial root's rules do.
-  assert.match(full.report, /needs a game with a partial root; this package declares root: "full"|Only events read and change values of the game yet: not reactions, request rules/);
-  assert.equal(full.files.size, 0);
+test("the golden game builds with a full root too: a partial root is a full root with features turned off", async () => {
+  const full = await buildGolden(partialGoldenSource.replace('root: "partial"', 'root: "full"'));
+  // Its request rule tests a value of the game, as under a partial root.
+  assert.doesNotMatch(full.report, /error (GAME|TS)/);
+  assert.ok(full.files.size > 0);
 });

@@ -41,7 +41,9 @@ It has room for 1407 bytes. When it is full the root refuses more of the game's 
 
 A new session is paused. While paused a device takes no input, no timers or ticks run, and meetings and cards do nothing. The root's own buttons work, and messages go round.
 
-A device that has not heard of the pause plays on, and what it does counts. One that has not heard of the start ignores its buttons.
+Every game can be paused. A device that has not heard of the pause plays on, and what it does counts. One that has not heard of the start ignores its buttons.
+
+With `corrections: "liveCorrections"` the root drops such an event, judged by when the device made it, except one that only raises a `Flag` or adds to a `Sum` of the game: that counts.
 
 ## The clock
 

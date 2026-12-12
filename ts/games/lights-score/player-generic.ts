@@ -6,6 +6,7 @@ defineAdapter<typeof player>(game => ({
   on: {
     bust: () => game.events.bust(),
     reset: () => game.events.reset(),
+    call: () => game.events.call(),
   },
   render(paused) {
     return `${paused ? "paused " : ""}ecto=${game.state.ecto.get()} score=${game.state.score.get()}`;

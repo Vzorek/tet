@@ -81,7 +81,7 @@ One list of records, only ever added to (`device_journal.hpp`), kept by the comp
 - **`P`**: a snapshot of the state, so that a restart need not replay what is older.
 - **`B`**: with `"liveCorrections"`, in place of all these but the first four.
 
-The root's own (`partial/root_records.hpp`): **`Q`** a request it took, **`E`** its own event, **`D`** a record of another device, **`O`** a device that starts a new class over (its `D` records before it are of the old one, and boot leaves them out), **`J`** what the organizer decided about a conflict, and **`W`**, **`X`**, **`P`**.
+The root's own (`partial/root_records.hpp`): **`Q`** a request it took, also from a device's record with a full root, **`E`** its own event, **`D`** a record of another device, **`O`** a device that starts a new class over (its `D` records before it are of the old one, and boot leaves them out), **`J`** what the organizer decided about a conflict, and **`W`**, **`X`**, **`P`**.
 
 With a partial root, a device keeps all records of the session; with a full root, until the root has them. With no room left it stops with `StorageFull`.
 

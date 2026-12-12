@@ -58,15 +58,18 @@ test("class lowering keeps setup codes, param slots and environment contribution
   assert.deepEqual(player.fields.map(f => [f.section, f.name, f.fieldCode, f.scope, f.initializer]), [
     ["params", "health", 1, "local", { kind: "random", min: 1, max: 10 }],
     ["params", "ready", 2, "local", { kind: "bundle", key: 0xd69fe2e8, name: "ready" }],
+    ["state", "count", 3, "global", { kind: "literal", value: 1 }],
     ["state", "health", 4, "local", { kind: "bundle", key: 0xd380a4b3, name: "health" }],
   ]);
+  // A device's own Sum is a number field; only the game's is a value that only grows.
+  assert.equal(player.targets.length, 1);
   assert.deepEqual(player.targets[0], root.targets[0]);
   assert.deepEqual([player.targets[0].ownerClass, player.targets[0].fieldCode, player.targets[0].initializer],
     [2, 2, { kind: "bundle", key: 0x8535c9f8, name: "count", source: "game" }]);
-  assert.deepEqual([player.targets[1].ownerClass, player.targets[1].fieldCode], [1, 3]);
-  assert.deepEqual(player.operations.slice(1).map(op => op.contribution), [{ code: 2, value: 1 }, { code: 1, value: 2 }]);
-  assert.deepEqual(player.predicates.map(p => [p.code, p.valueField]), [[3, 1]]);
-  assert.deepEqual(player.operations[0].apply, [{ code: 3, kind: "set", value: 0, valueField: 1 }]);
+  assert.deepEqual(player.operations.slice(1).map(op => op.contribution), [undefined, { code: 1, value: 2 }]);
+  assert.deepEqual(player.operations[1].apply, [{ code: 3, kind: "add", value: 1 }]);
+  assert.deepEqual(player.predicates.map(p => [p.code, p.valueField]), [[4, 1]]);
+  assert.deepEqual(player.operations[0].apply, [{ code: 4, kind: "set", value: 0, valueField: 1 }]);
 });
 
 test("lowering assigns fixed payload positions to recorded scalar and list inputs", async () => {
@@ -163,14 +166,6 @@ test("frontend rejects unsupported initializers and cross-owner writes with sour
       const player = deviceClass({ name: "player", state: {} });
       player.on("contribute", game.state.local.count.add(1));
       export default definePackage({ root: "full", classes: [player] });`, /Devices change only the game's global state/],
-    [`const player = deviceClass({
-      name: "player",
-      state: { local: { hits: number() }, global: { count: Sum() } }
-    });
-    const hit = player.state.local.hits.add(1);
-    const forgedScalar = player.state.global.count as unknown as ReadableU32Field;
-    player.on("hit", hit).precondition(forgedScalar.atLeast(1), hit);
-    export default definePackage({ root: "full", classes: [player] });`, /Tentative event dependencies currently require scalar fields/],
     [`const player = deviceClass({
       name: "player",
       params: { limit: setup.number() }, state: {}

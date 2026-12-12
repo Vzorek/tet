@@ -70,8 +70,6 @@ box.onLeave(truck, self => guards().when(all(self.state.local.undocked.atMost(99
 export default definePackage({
   root: "full",
   corrections: "liveCorrections",
-  allowPause: true,
-  pausedEvents: "discard",
   classes: [box, truck],
   deviceTypes: { reader: { hosts: ["nfc"] } },
   adapters: {

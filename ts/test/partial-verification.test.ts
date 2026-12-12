@@ -62,7 +62,7 @@ player.on("claim", claim.send({ team: player.params.team }))
   .precondition(game.state.global.teams.get(player.params.team).points.atLeast(10));
 player.on(won, player.state.local.finished.set(1));
 ${extra}
-export default definePackage({ classes: [player] });
+export default definePackage({ root: "partial", classes: [player] });
 `;
 
 test("flag-race: won is proven once by open; open is written once and decreases; stability is against other devices", async () => {
@@ -133,7 +133,7 @@ export const finish = game.request("finish", { team: event.u32(0, 1) });
 game.on(finish, sequence(game.state.local.step.add(1), done.send({})))
   .precondition(all(game.state.local.step.atLeast(finish.data.team), game.state.local.step.atMost(finish.data.team)));
 const player = deviceClass({ name: "player", state: { local: { n: number({ min: 0, max: 1 }, 0) } } });
-export default definePackage({ classes: [player] });
+export default definePackage({ root: "partial", classes: [player] });
 `);
   const result = once(dataTrap, "done");
   assert.equal(result.status, "disproven");
@@ -147,7 +147,7 @@ game.on("check", sequence(game.state.local.bar.add(1), done.send({})))
   .precondition(game.state.global.alarms.atLeast(game.state.local.bar));
 const player = deviceClass({ name: "player", state: { local: { n: number({ min: 0, max: 1 }, 0) } } });
 player.on("alarm", game.state.global.alarms.add(1));
-export default definePackage({ classes: [player] });
+export default definePackage({ root: "partial", classes: [player] });
 `);
   assert.equal(once(growthTrap, "done").status, "disproven");
 });
@@ -166,7 +166,7 @@ p.on("seven", p.state.local.n.set(1)).precondition(loudest.atLeast(7));
 p.on("two", p.state.local.n.set(2)).precondition(loudest.atLeast(2));
 p.on("any", p.state.local.n.set(3)).precondition(many.atLeast(0));
 p.on("capped", p.state.local.n.set(4)).precondition(p.params.cap.atLeast(best));
-export default definePackage({ classes: [p] });
+export default definePackage({ root: "partial", classes: [p] });
 `);
   const result = (name: string) => built.byName.get(`p.${name}`)!;
   assert.equal(result("seven").predicateAlwaysTrue.status, "disproven");
@@ -198,7 +198,7 @@ p.on("tell", report.send({ team: ${team} }));
 const heard = p.input("capped", { best: observe.global(game.state.global.best) });
 p.on(heard, p.state.local.n.set(4)).precondition(p.params.cap.atLeast(heard.best));
 p.on(seen, p.state.local.n.set(5)).precondition(p.params.cap.atLeast(seen.data.team));
-export default definePackage({ classes: [p] });
+export default definePackage({ root: "partial", classes: [p] });
 `;
   const good = await build(game("300", "1"));
   assert.equal(good.byName.get("p.record")!.outputBounds.status, "proven");
@@ -229,11 +229,11 @@ const p = deviceClass({ name: "p", params: { team: setup.key(teamNames) },
   state: { local: { n: number({ min: 0, max: 9 }, 0) } } });
 `;
   for (const [source, message] of [
-    [`game.on("calm", game.state.local.open.set(0)).precondition(game.state.global.alarms.atMost(3));`, /Only atLeast tests a value of the game with a partial root/],
-    [`game.on("calm", game.state.local.open.set(0)).precondition(game.state.global.teams.get("red").points.atMost(3));`, /Only atLeast tests a value of the game with a partial root/],
-    [`p.on(done, p.state.local.n.set(1)).precondition(game.state.global.alarms.atLeast(1));`, /A reaction's guard cannot test a value of the game/],
+    [`game.on("calm", game.state.local.open.set(0)).precondition(game.state.global.alarms.atMost(3));`, /A game with a partial root cannot have atMost of a value of the game/],
+    [`game.on("calm", game.state.local.open.set(0)).precondition(game.state.global.teams.get("red").points.atMost(3));`, /A game with a partial root cannot have atMost of a value of the game/],
+    [`p.on(done, p.state.local.n.set(1)).precondition(game.state.global.alarms.atLeast(1));`, /A reaction to a timeline event neither tests nor changes a value of the game/],
   ] as const) {
-    const built = await build(`${header}${source}\nexport default definePackage({ classes: [p] });\n`);
+    const built = await build(`${header}${source}\nexport default definePackage({ root: "partial", classes: [p] });\n`);
     assert.match(built.errors.map(item => item.text).join("\n"), message, source);
   }
 
@@ -241,7 +241,7 @@ const p = deviceClass({ name: "p", params: { team: setup.key(teamNames) },
   const games = await modelOf(`${header}game.on("end", sequence(game.state.local.open.set(0), done.send({})))
     .precondition(game.state.local.open.atLeast(1));
 p.on(done, p.state.local.n.set(1));
-export default definePackage({ classes: [p] });
+export default definePackage({ root: "partial", classes: [p] });
 `);
   const player = games.find(item => item.classInfo?.name === "p")!;
   player.predicates.push({ name: "sneaky", source: "lvar", code: 1, value: 1 });

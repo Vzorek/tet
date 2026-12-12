@@ -139,7 +139,7 @@ test("the routing game's rg_box adapters render the box screen and make only sta
     assert.deepEqual(running.buttons.primary, { label: "Running", enabled: false });
     assert.deepEqual(Array.from(a.input("primary")), [], "primary makes no event");
     assert.deepEqual(Array.from(a.input("tick")), [], "tick makes no event");
-    a.lvars.set(a.tables.state.completed[0], 3);
+    a.values.set(a.tables.state.completed[0], 3);
     assert.match(JSON.parse(a.render(false)).body, /Completed: 3/);
 
     // A visit's outcome, once it is done: a crash (the visit raised the router's crashes) asks for the error cue, a

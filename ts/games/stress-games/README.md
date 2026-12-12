@@ -13,7 +13,8 @@ excluding the operation code. Each admitted event retains its recorded or drawn
 effects if replay finds its original resource guard false. The fixture clamps
 the debit to available stock in that case, modeling an already delivered action
 whose full resource expenditure can no longer be accounted for. The explicit
-milestone events are unconditional contributions and have their own opcode.
+milestones of the game are unconditional contributions and have their own opcode;
+a device's own milestones are numbers, whose events repeat their change as their merge.
 
 | Project | Mechanics | Principal event and example recorded inputs |
 | --- | --- | --- |

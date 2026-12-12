@@ -32,11 +32,10 @@ test("the build's device limits are the firmware's", async () => {
   }, deviceLimits);
 });
 
-test("a full root's payload takes its code and mark bytes and its values at their widths", () => {
+test("a history's payload takes its code and mark bytes, its values at their widths and its creation time", () => {
   const capture = (max: number, count = 1) => ({ name: "c", code: 1, min: 0, max, count, payloadWord: 1 });
   const mixed = { captures: [capture(100), capture(1000, 2), capture(100_000), capture(2 ** 48 - 1)], timed: true };
-  assert.equal(eventPayloadBytes(mixed), 2 + 1 + 2 * 2 + 4 + 6 + 4);
-  assert.equal(eventPayloadBytes(mixed, true), 2 + 1 + 2 * 2 + 4 + 6 + 4 + 4);
+  assert.equal(eventPayloadBytes(mixed), 2 + 1 + 2 * 2 + 4 + 6 + 4 + 4);
 });
 
 function game(counts: { fields?: number; targets?: number; events?: number; captures?: number; words?: number }): GameModel {
@@ -59,7 +58,7 @@ function game(counts: { fields?: number; targets?: number; events?: number; capt
 test("a class at every device limit fits, one more of each is refused", () => {
   const atLimit = {
     fields: deviceLimits.fields, targets: deviceLimits.targets, events: deviceLimits.events,
-    captures: deviceLimits.captures - 1, words: deviceLimits.payloadBytes - 2,
+    captures: deviceLimits.captures - 1, words: deviceLimits.payloadBytes - 6,
   };
   assert.deepEqual(deviceLimitProblems(game(atLimit)), []);
   const messages = (counts: Parameters<typeof game>[0]) => deviceLimitProblems(game({ ...atLimit, ...counts })).map(p => p.message);
@@ -68,9 +67,9 @@ test("a class at every device limit fits, one more of each is refused", () => {
   assert.deepEqual(messages({ targets: deviceLimits.targets + 1 }), ["Class player has 9 monotonic fields; a device accepts at most 8"]);
   assert.deepEqual(messages({ events: deviceLimits.events + 1 }), ["Class player has 65 events; a device accepts at most 64"]);
   assert.deepEqual(messages({ captures: deviceLimits.captures }), ["Class player has 65 captures in all events; a device accepts at most 64"]);
-  assert.deepEqual(messages({ words: deviceLimits.payloadBytes - 1 }), [
+  assert.deepEqual(messages({ words: deviceLimits.payloadBytes - 5 }), [
     "Event player.e0 takes 97 B as a payload; a device accepts at most 96 B " +
-      "(its code and mark bytes and its recorded values at their widths)",
+      "(its code and mark bytes, its recorded values at their widths and, unless stable, its creation time)",
   ]);
 });
 
@@ -80,10 +79,10 @@ test("a timed event leaves four payload bytes for its recorded game time", () =>
     built.operations[0].timed = true;
     return deviceLimitProblems(built).map(p => p.message);
   };
-  assert.deepEqual(timed(deviceLimits.payloadBytes - 6), []);
-  assert.deepEqual(timed(deviceLimits.payloadBytes - 5), [
+  assert.deepEqual(timed(deviceLimits.payloadBytes - 10), []);
+  assert.deepEqual(timed(deviceLimits.payloadBytes - 9), [
     "Event player.e0 takes 97 B as a payload; a device accepts at most 96 B " +
-      "(its code and mark bytes and its recorded values at their widths)",
+      "(its code and mark bytes, its recorded values at their widths and, unless stable, its creation time)",
   ]);
 });
 
@@ -109,10 +108,10 @@ test("the runtime build reports an event whose payload is too large at the event
       return { result, report: result.diagnostics.map(diagnostic => formatDiagnostic(diagnostic, temp)).join("") };
     };
 
-    // Four bytes a value after the code and mark bytes: 23 values take 94 B, 24 take 98.
-    const fits = await build(23);
+    // Four bytes a value after the code and mark bytes, and four of creation time: 22 values take 94 B, 23 take 98.
+    const fits = await build(22);
     assert.ok(fits.result.files.length > 0, fits.report);
-    const refused = await build(24);
+    const refused = await build(23);
     assert.deepEqual(refused.result.files, []);
     assert.match(refused.report,
       /game\.ts\(\d+,\d+\): error GAME1005: Event player\.set takes 98 B as a payload; a device accepts at most 96 B/);

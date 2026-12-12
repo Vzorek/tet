@@ -177,7 +177,7 @@ Each kind of player has `objectives`, a `speed` in metres a second, and:
 
 A `player` can `press(<button>)`, `hold(<button>)` and `release(<button>)`. It knows its `state`, what its screen has `shown`, the `time`, what it last `saw(<device>)` show, and a `random()` number.
 
-NOTE: give the game `root: "full"`. With a partial root the simulator shows the dots, but not their state.
+NOTE: keep the full root, the default. With `root: "partial"` the simulator shows the dots, but not their state.
 
 ## On real devices
 

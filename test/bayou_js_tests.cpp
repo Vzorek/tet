@@ -755,7 +755,7 @@ void scheduling(const Stored& package) {
     const auto owned = package.load("player");
     const auto root_owned = package.load("player", nullptr);
     auto &game = *owned, &root_game = *root_owned;
-    require(!game.records_creation());
+    require(game.records_creation());
 
     esp_partition_t flash(8 * 4096);
     std::vector<Replica::OperationType> made;
@@ -785,7 +785,8 @@ void scheduling(const Stored& package) {
         require(submit(ring, 31'000) == bayou::Result::Applied);
         require(game.value(player.view(), rings) == 1 && game.value(player.view(), ring_due) == 0 &&
                 !game.due(player.view(), UINT32_MAX));
-        require(made.back().payload == payload(ring, {{31'000}}));
+        // Its recorded game time, then its creation time on the session clock: the third submit.
+        require(made.back().payload == payload(ring, {{31'000}, {now}}) && now == 3);
 
         // Pressing again before the ring moves it.
         require(submit(press, 40'000) == bayou::Result::Applied && submit(press, 50'000) == bayou::Result::Applied);
@@ -828,7 +829,7 @@ void scheduling(const Stored& package) {
 }
 
 /**
- * The pausable build of the same game: every event also records its creation time on the session clock, after the
+ * The same game: every event also records its creation time on the session clock, after the
  * game time; the device adapter supplies neither. The authority asks for a decision per operation; a skipped one keeps
  * its position and identity, leaves the committed state untouched, travels as a commit flag of no extra size, and
  * survives journal recovery. An undecided operation waits, and so does everything after it.
@@ -915,7 +916,7 @@ void discarding(const Stored& package) {
 }
 
 /**
- * What a device of a full-root session pays for its own history (pausable schedule game) while its root commits
+ * What a device of a full-root session pays for its own history (schedule game) while its root commits
  * nothing: each press executes once however many presses wait, and a press refused by a full journal executes nothing
  * and writes nothing. Before, every admission replayed the whole window.
  */
@@ -1466,15 +1467,14 @@ int main(int argc, char** argv) {
     widths::run(argv[1]);
     callbacks::run(argv[1]);
     esp_partition_t cache_a(32 * 4096), cache_b(32 * 4096);
-    std::array<std::uint64_t, 6> ids{};
+    std::array<std::uint64_t, 5> ids{};
     {
         bricks::tet::Library cache(&cache_a, &cache_b);
         ids = {cache.put(bricks::tet::test::read_package(argv[1], "combat")),
                cache.put(bricks::tet::test::read_package(argv[1], "economy")),
                cache.put(bricks::tet::test::read_package(argv[1], "scoped")),
                cache.put(bricks::tet::test::read_package(argv[1], "timers")),
-               cache.put(bricks::tet::test::read_package(argv[1], "schedule")),
-               cache.put(bricks::tet::test::read_package(argv[1], "schedule-pausable"))};
+               cache.put(bricks::tet::test::read_package(argv[1], "schedule"))};
         cache.pin({ids.begin(), ids.end()});
     }
 
@@ -1488,8 +1488,8 @@ int main(int argc, char** argv) {
     root_with_loaded_classes(stored(ids[2]));
     timers(stored(ids[3]));
     scheduling(stored(ids[4]));
-    discarding(stored(ids[5]));
-    budgeted_admission(stored(ids[5]));
+    discarding(stored(ids[4]));
+    budgeted_admission(stored(ids[4]));
     std::cout << "runtime JS combat/recovery and economy/stable ledger passed; arena=" << Game::arena_bytes
               << " native_game=" << sizeof(Game) << " replica=" << sizeof(Replica) << '\n';
 }

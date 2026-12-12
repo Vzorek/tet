@@ -45,7 +45,6 @@ Studio then plays the package on the runtime itself, built as WebAssembly from `
 - **`--name`**, **`--revision`**: of the package; else the folder's name and 1. `game.build.json` is not read.
 - **`--proof-limit <n>`**: how much work Z3 may do; 0 for none.
 - **`--adapter <class>:<device type>=<file>`**: a screen from elsewhere.
-- **`--allow-pause --paused-events discard`**: for games with `"liveCorrections"`.
 
 ## The same bytes
 

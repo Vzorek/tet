@@ -21,7 +21,7 @@ test("partial-bench builds as a partial-root ABI 2 package with console device a
       "adapter-panel-semaphore.js", "adapter-sensor-generic.js", "class-1.js", "class-2.js", "class-3.js",
       "package.bin"]);
 
-    // Header: 'G', name, revision, not pausable, partial root, ABI 2.
+    // Header: 'G', name, revision, the pause byte, partial root, ABI 2.
     const bytes = Buffer.from(await readFile(join(dir, "package.bin")));
     const name = "partial-bench";
     assert.equal(bytes[0], 0x47);

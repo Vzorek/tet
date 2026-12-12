@@ -30,10 +30,9 @@ async function scratch<T>(source: string, body: (project: string, dir: string) =
 }
 
 type Found = { code: number; category: ts.DiagnosticCategory; text: string; at: string };
-async function build(source: string, allowPause?: boolean): Promise<{ found: Found[]; files: readonly string[]; formatted: string }> {
+async function build(source: string): Promise<{ found: Found[]; files: readonly string[]; formatted: string }> {
   return scratch(source, async (project, dir) => {
-    const result = await buildGame(project, join(dir, "out"), {
-      ...(allowPause ? { package: { name: "t", revision: 1, allowPause, pausedEvents: "discard" } } : {}) });
+    const result = await buildGame(project, join(dir, "out"));
     const found = result.diagnostics.map(item => ({
       code: item.code, category: item.category, text: ts.flattenDiagnosticMessageText(item.messageText, "\n"),
       at: item.file && item.start !== undefined ? item.file.text.slice(item.start, item.start + item.length!) : "",
@@ -90,7 +89,7 @@ player.on(won, player.state.local.finished.set(1));
 `;
 
 test("the spec's example reads as a game with a partial root with a root class, a request, a timeline event and a reaction", async () => {
-  const games = await model(`${flagRace}export default definePackage({ classes: [player] });\n`);
+  const games = await model(`${flagRace}export default definePackage({ root: "partial", classes: [player] });\n`);
   const [playerGame, referee] = games;
   assert.equal(referee.package?.kind, "partial");
   assert.deepEqual(referee.package?.timelineEvents?.map(({ name, code, once, data }) =>
@@ -133,7 +132,7 @@ ${player}const seen = player.input("watch", { alarms: observe.global(game.state.
   loudest: player.far.max(player.state.neighborhood.lit) });
 player.on(seen, player.state.local.health.set(seen.amount))
   .precondition(all(seen.loudest.atLeast(1), game.state.global.best.atLeast(200)));
-export default definePackage({ classes: [player] });
+export default definePackage({ root: "partial", classes: [player] });
 `);
   const game = games.find(item => item.classInfo?.name === "player")!;
   const [watch] = game.operations;
@@ -148,41 +147,74 @@ export default definePackage({ classes: [player] });
   assert.equal(watch.captures!.filter(item => item.payloadWord).length, 3);
 });
 
-test("without root the build derives the kind and says which, naming the first full-root construct", async () => {
-  const partial = await build(`${player}player.on("hit", player.state.local.health.subtract(1))
+test("the game declares its root, full unless it says partial; the build never chooses it", async () => {
+  // Without root, a game is full: what a partial root has works the same, requests included.
+  const plain = await build(`${player}player.on("hit", player.state.local.health.subtract(1))
     .precondition(player.state.local.health.atLeast(1));
 export default definePackage({ classes: [player] });\n`);
-  const [info] = partial.found.filter(item => item.code === 1010);
-  assert.equal(info.category, ts.DiagnosticCategory.Message);
-  assert.match(info.text, /game with a partial root/);
-  assert.deepEqual(errors(partial.found), []);
-  assert.match(partial.formatted, /message GAME1010: This package is a game with a partial root/);
+  assert.deepEqual(errors(plain.found), []);
+  assert.equal(plain.found.filter(item => item.code === 1010).length, 0);
 
-  const full = await build(`const other = deviceClass({ name: "other", state: { global: { score: number(0) } } });
-${player}player.on("hit", player.state.local.health.subtract(1))
-  .precondition(player.state.local.health.atLeast(1), player.state.local.health.subtract(1));
-export default definePackage({ corrections: "liveCorrections", classes: [other, player] });\n`);
-  const [derived] = full.found.filter(item => item.code === 1010);
-  assert.match(derived.text, /a game with a full root: it has global field "score"/);
-  assert.equal(derived.at, "number(0)");
-  assert.deepEqual(errors(full.found), []);
+  // A request, a test of a value of the game and a Bounded value in one game with a full root.
+  const both = await build(`const game = defineGame({ state: { local: { open: number({ min: 0, max: 1 }, 1) },
+  global: { points: Sum(), hp: Bounded({ min: 0, max: 9 }, 9) } } });
+const claim = game.request("claim", { n: event.u32(0, 9) });
+game.on(claim, [game.state.local.open.set(0), game.state.global.hp.subtract(1)])
+  .precondition(all(game.state.local.open.atLeast(1), game.state.global.points.atLeast(3)));
+${player}player.on("score", game.state.global.points.add(1));
+player.on("claim", claim.send({ n: 1 })).precondition(game.state.global.points.atLeast(3));
+export default definePackage({ classes: [player] });\n`);
+  assert.deepEqual(errors(both.found), []);
 
-  // Partial-root-only constructs in a game derived to need a full root are errors, naming what made it full.
-  const mixed = await build(`${player}player.on("hit", player.state.local.health.subtract(1))
-    .precondition(player.state.local.health.atLeast(1), player.state.local.health.subtract(1));
-player.on("heal", player.state.local.health.add(1));
-export default definePackage({ corrections: "liveCorrections", classes: [player] });\n`);
-  assert.deepEqual(errors(mixed.found).map(item => [item.at, item.text]), [[
-    'player.on("heal", player.state.local.health.add(1))',
-    'Event "heal" without a merge action needs corrections: "pausedCorrectionsOnly" or a game with a partial root: under corrections: "liveCorrections" the root replays whole events, and a refused one needs a merge action.',
-  ]]);
+  // The same game with a partial root names each feature that needs a full one, and only those.
+  const partial = await build(`const game = defineGame({ state: { local: { open: number({ min: 0, max: 1 }, 1) },
+  global: { points: Sum(), hp: Bounded({ min: 0, max: 9 }, 9) } } });
+const claim = game.request("claim", { n: event.u32(0, 9) });
+game.on(claim, game.state.local.open.set(0)).precondition(all(game.state.local.open.atLeast(1), game.state.global.points.atLeast(3)));
+${player}player.on("score", game.state.global.points.add(1)).precondition(game.state.global.points.atMost(8));
+player.on("claim", claim.send({ n: 1 })).precondition(game.state.global.points.atLeast(3));
+export default definePackage({ root: "partial", classes: [player] });\n`);
+  assert.deepEqual(errors(partial.found).map(item => [item.code, item.at]), [
+    [1011, "Bounded({ min: 0, max: 9 }, 9)"], [1011, "game.state.global.points.atMost(8)"]]);
+  assert.match(partial.formatted, /A game with a partial root cannot have atMost of a value of the game/);
 
-  // Declared roots print no derivation.
+  // Under "liveCorrections" what histories do not run is an error of the setting, at the construct.
+  const live = await build(`const game = defineGame({ state: { global: { points: Sum() } } });
+const claim = game.request("claim", { n: event.u32(0, 9) });
+game.on(claim, game.state.global.points.add(1));
+${player}export default definePackage({ corrections: "liveCorrections", classes: [player] });\n`);
+  assert.deepEqual(errors(live.found).map(item => [item.code, item.at]), [[1016, 'game.request("claim", { n: event.u32(0, 9) })']]);
+});
+
+test("a value of the game is tested and changed in the same places under either root", async () => {
   for (const root of ["partial", "full"]) {
-    const declared = await build(`${player}player.on("hit", player.state.local.health.subtract(1))
-      .precondition(player.state.local.health.atLeast(1), player.state.local.health.subtract(1));
-export default definePackage({ root: "${root}"${root === "full" ? ', corrections: "liveCorrections"' : ""}, classes: [player] });\n`);
-    assert.equal(declared.found.filter(item => item.code === 1010).length, 0, root);
+    const reacting = await build(`const game = defineGame({ state: { global: { points: Sum() } } });
+const won = game.timelineEvent("won", { n: event.u32(0, 9) });
+game.on("win", won.send({ n: 1 }));
+${player}player.on(won, game.state.global.points.add(1));
+export default definePackage({ root: "${root}", classes: [player] });\n`);
+    assert.match(errors(reacting.found).map(item => item.text).join(), /A reaction to a timeline event neither tests nor changes a value of the game/, root);
+    const asked = await build(`const game = defineGame({ state: { global: { points: Sum() } } });
+const claim = game.request("claim", { n: event.u32(0, 9) });
+game.on(claim, game.state.global.points.add(claim.data.n)).precondition(game.state.global.points.atLeast(1));
+${player}player.on("claim", claim.send({ n: 1 }));
+export default definePackage({ root: "${root}", classes: [player] });\n`);
+    assert.deepEqual(errors(asked.found), [], root);
+  }
+});
+
+test("a device's own Flag and Sum are numbers: its rules test them, neighbors and invariants read them, under either root", async () => {
+  for (const root of ["partial", "full"]) {
+    const out = await build(`const scout = deviceClass({ name: "scout", state: {
+  local: { seen: Sum() },
+  neighborhood: { lit: Flag() },
+} });
+scout.on("light", scout.state.neighborhood.lit.raise()).precondition(scout.state.neighborhood.lit.atMost(0));
+scout.on("spot", scout.state.local.seen.add(1)).precondition(scout.state.local.seen.atMost(9));
+scout.onEnter(scout.near.where(scout.state.neighborhood.lit.atLeast(1)), scout.state.local.seen.add(1));
+${root === "full" ? 'scout.invariant("seen at most 99", state => state.seen <= 99 && state.lit <= 1);\n' : ""}export default definePackage({ root: "${root}", classes: [scout] });\n`);
+    assert.deepEqual(errors(out.found).map(item => item.text), [], root);
+    assert.ok(out.files.some(file => file.endsWith("package.bin")), root);
   }
 });
 
@@ -193,8 +225,6 @@ export default definePackage({ root: "partial", classes: [other] });`, "number(0
     ["merge action", `${player}player.on("hit", player.state.local.health.subtract(1))
       .precondition(player.state.local.health.atLeast(1), player.state.local.health.subtractClamped(1));
 export default definePackage({ root: "partial", classes: [player] });`, "player.state.local.health.subtractClamped(1)"],
-    ["allowPause", `${player}export default definePackage({ root: "partial", allowPause: true, pausedEvents: "discard", classes: [player] });`, "true"],
-    ["pausedEvents", `${player}export default definePackage({ root: "partial", allowPause: true, pausedEvents: "discard", classes: [player] });`, '"discard"'],
     ["value", `const game = defineGame({ state: { global: { hp: Bounded({ min: 0, max: 9 }) } } });
 ${player}export default definePackage({ root: "partial", classes: [player] });`, "Bounded({ min: 0, max: 9 })"],
   ];
@@ -204,9 +234,6 @@ ${player}export default definePackage({ root: "partial", classes: [player] });`,
     assert.ok(found.some(item => item.at === at), `${label}: ${out.formatted}`);
     assert.match(out.formatted, /error GAME1011: A game with a partial root cannot have/, label);
   }
-  // The build option counts too.
-  const pausable = await build(`${player}export default definePackage({ root: "partial", classes: [player] });\n`, true);
-  assert.match(errors(pausable.found).map(item => item.text).join("\n"), /cannot have the build option --allow-pause/);
 });
 
 test("reads and writes of another class's fields are refused in any game (GAME1011)", async () => {
@@ -241,7 +268,7 @@ ${player}player.on("alarmed", player.state.local.health.set(1))
   .precondition(game.state.global.alarms.atLeast(3), player.state.local.health.set(1));
 export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });\n`);
   assert.match(errors(threshold.found).map(item => item.text).join("\n"),
-    /A test of a value of the game needs a game with a partial root or corrections: "pausedCorrectionsOnly"; this package declares root: "full" and corrections: "liveCorrections"/);
+    /A test of a value of the game needs corrections: "pausedCorrectionsOnly"; this package declares corrections: "liveCorrections"/);
   // Nor does one under "liveCorrections" read a value.
   const read = await build(`const game = defineGame({ state: { global: { alarms: Sum() } } });
 ${player}const seen = player.input("watch", { alarms: observe.global(game.state.global.alarms) });
@@ -251,8 +278,8 @@ export default definePackage({ root: "full", corrections: "liveCorrections", cla
   // With a partial root a value grows, so only atLeast tests it.
   const upper = await build(`const game = defineGame({ state: { global: { alarms: Sum() } } });
 ${player}player.on("calm", player.state.local.health.set(1)).precondition(game.state.global.alarms.atMost(3));
-export default definePackage({ classes: [player] });\n`);
-  assert.match(errors(upper.found).map(item => item.text).join("\n"), /Only atLeast tests a value of the game with a partial root/);
+export default definePackage({ root: "partial", classes: [player] });\n`);
+  assert.match(errors(upper.found).map(item => item.text).join("\n"), /A game with a partial root cannot have atMost of a value of the game/);
   // An entry on a device is read by a name or a param of the names.
   const slot = await build(`const teamNames = ["red", "blue"] as const;
 const game = defineGame({ state: { global: { teams: keyed({ points: Sum() }, teamNames) } } });
@@ -280,7 +307,7 @@ const p = deviceClass({ name: "p", state: {
   const good = await build(`${header}const seen = p.input("watch", { loudest: p.far.max(p.state.neighborhood.beacon),
   lit: p.far.sum(p.state.neighborhood.lit), alarms: observe.global(game.state.global.alarms) });
 p.on(seen, p.state.local.mine.add(seen.lit)).precondition(seen.alarms.atLeast(seen.loudest));
-export default definePackage({ classes: [p] });\n`);
+export default definePackage({ root: "partial", classes: [p] });\n`);
   // It reads, and a partial-root package with it builds for the partial-root runtime (package ABI 2).
   assert.deepEqual(errors(good.found).map(item => item.text), []);
   for (const wrong of ["p.far.sum(p.state.local.mine)", "observe.global(p.state.neighborhood.lit)",
@@ -288,7 +315,7 @@ export default definePackage({ classes: [p] });\n`);
     const out = await build(`${header}const seen = p.input("watch", { x: ${wrong} });
 p.on(seen, p.state.local.mine.add(1)).precondition(seen.x.atLeast(1));
 export default definePackage({ classes: [p] });\n`);
-    assert.match(errors(out.found).map(item => item.text).join("\n"), /not assignable/, wrong);
+    assert.match(errors(out.found).map(item => item.text).join("\n"), /not assignable|observe.global reads a value of the game/, wrong);
   }
 });
 
@@ -404,7 +431,7 @@ export const done = game.timelineEvent("done", {});
 ${player}player.on("x", done.send({}));`, /Only the game's rules send timeline events/],
     [`const game = defineGame({ state: { local: { open: number(1) }, global: { alarms: Sum() } } });
 export const done = game.timelineEvent("done", {});
-${player}player.on(done, player.state.local.health.set(1)).precondition(game.state.global.alarms.atLeast(1));`, /A reaction's guard cannot test a value of the game/],
+${player}player.on(done, player.state.local.health.set(1)).precondition(game.state.global.alarms.atLeast(1));`, /A reaction to a timeline event neither tests nor changes a value of the game/],
   ];
   for (const [source, message] of refused) {
     const out = await build(`${source}\nexport default definePackage({ classes: [player] });\n`);

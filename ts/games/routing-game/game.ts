@@ -231,8 +231,6 @@ truck.onEnter(sink, (self, router) => guards()
 // The round ends when the root pauses the run.
 export default definePackage({
   root: "full",
-  allowPause: true,
-  pausedEvents: "discard",
   classes: [source, factory, sink, truck],
   adapters: {
     game: { generic: "./game-generic.ts" },

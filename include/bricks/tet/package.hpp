@@ -237,8 +237,6 @@ struct PackageIndex {
 
     std::string name;
     std::uint32_t revision = 0;
-    /// Whether the root may pause a session. A pausable game discards events made during a pause; see docs/architecture.md.
-    bool allow_pause = false;
     /// Whether the full root may reconcile local state; a game with a partial root has only `Never`. See
     /// docs/full-root.md.
     Reconciliation reconciliation = Reconciliation::Never;
@@ -743,11 +741,11 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
 
     const auto pause = in.get(1);
 
-    // b0 pausable, b1–b2 remote reconciliation (0 never, 2 always), which only a game with a full root may relax.
-    if (pause > 5 || (pause >> 1) == 1)
+    // b1–b2 remote reconciliation (0 never, 2 always), which only a game with a full root may relax; b0 is 0. Every game
+    // may be paused.
+    if (pause != 0 && pause != 4)
         throw std::runtime_error("invalid package pause flag");
 
-    out.allow_pause = (pause & 1) != 0;
     out.reconciliation = static_cast<Reconciliation>(pause >> 1);
 
     const auto root = in.get(1);

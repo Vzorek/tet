@@ -29,10 +29,6 @@ export interface BuildOptions {
   package?: {
     name: string;
     revision: number;
-    /** Whether the root may pause a run; also definePackage's `allowPause`. */
-    allowPause?: boolean;
-    /** What becomes of events made during a pause; required with `allowPause`. */
-    pausedEvents?: "discard";
     /** Device adapters in addition to those declared in definePackage (the CLI's --adapter). */
     adapters?: readonly AdapterEntry[];
   };
@@ -112,26 +108,6 @@ function packageDiagnostic(messageText: string): ts.Diagnostic {
 function isError(diagnostic: ts.Diagnostic): boolean { return diagnostic.category === ts.DiagnosticCategory.Error; }
 
 /**
- * Whether the game is pausable, from definePackage and the build options, or why the two are invalid. Pausing is a
- * feature a game asks for; a pausable game must declare what becomes of events made during a pause, and the only
- * policy is to discard them.
- */
-function pausePolicy(declared: { allowPause?: boolean; pausedEvents?: "discard" } | undefined,
-  requested: { allowPause?: boolean; pausedEvents?: "discard" } | undefined): { allowPause: boolean } | string {
-  if (declared?.allowPause !== undefined && requested?.allowPause !== undefined && declared.allowPause !== requested.allowPause) {
-    return `definePackage declares allowPause ${declared.allowPause} but the build asks for ${requested.allowPause}`;
-  }
-  const allowPause = declared?.allowPause ?? requested?.allowPause ?? false;
-  const pausedEvents = declared?.pausedEvents ?? requested?.pausedEvents;
-  if (allowPause && pausedEvents !== "discard") {
-    return 'A pausable game must declare pausedEvents: "discard": under corrections "liveCorrections", events a device made ' +
-      "during a pause it had not heard of are then skipped at commitment.";
-  }
-  if (!allowPause && pausedEvents) return "pausedEvents applies only to a pausable game; declare allowPause: true.";
-  return { allowPause };
-}
-
-/**
  * Compiles a type-checked game program into a runtime package in memory: runs its definition, then builds each class's
  * JS, its adapters and `package.bin` from what the definition built (docs/compiler.md). Uses no Node API, so the
  * filesystem build and Studio share it.
@@ -149,7 +125,7 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
   try {
     definition = await runDefinition(program, authoringFiles, host.build);
     classes = readDeviceClasses(definition, diagnostics,
-      { setupKeyHash: options.setupKeyHash, allowPause: options.package?.allowPause });
+      { setupKeyHash: options.setupKeyHash });
     if (!classes) game = await readGame(definition, options, diagnostics);
   } catch (error) {
     if (!(error instanceof InvalidDefinition)) throw error;
@@ -170,8 +146,8 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
   if (classes?.[0]) diagnostics.push(...timelineDiagnostics(classes[0], scopedPackage.root));
   const rootVerification = scopedPackage.root;
   // Every partial-root package is emitted for the partial-root runtime, as ABI 2 (docs/rules.md step 7). A full package
-  // runs its root class on the partial-root runtime and its device classes' reactions in their histories (step 8); requests are
-  // partial-root only, refused while reading the classes.
+  // runs its root class on the partial-root runtime and, under "liveCorrections", its device classes' reactions in their
+  // histories, which take no requests: `readDeviceClasses` refuses them there.
   const partial = classes?.[0]?.package?.kind === "partial";
   // A game with a full root in the default mode is built for `LocalPlay`: ABI 2 classes with global fields
   // (docs/storage.md). Only "liveCorrections" stays on Bayou histories.
@@ -186,27 +162,12 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
 
   if (diagnostics.some(isError)) return { diagnostics, verification, rootVerification };
   const games = classes ?? [game!];
-  const pause = pausePolicy(games[0].package, options.package);
-  if (typeof pause === "string") {
-    diagnostics.push(packageDiagnostic(pause));
-    return { diagnostics, verification, rootVerification };
-  }
-  const allowPause = pause.allowPause;
-  // A stable contribution is irreversible once made, so a pausable game, which discards, could not take one back.
-  const stable = allowPause ? games.flatMap(g => g.operations.filter(op => op.contribution)) : [];
-  if (stable.length) {
-    diagnostics.push(...stable.map(operation => {
-      const message = `${operation.name}: a pausable game cannot have stable events; their effect cannot be taken back when the event is discarded.`;
-      return operation.sourceNode ? diagnostic(operation.sourceNode, 1005, message) : packageDiagnostic(message);
-    }));
-    return { diagnostics, verification, rootVerification };
-  }
   // Capacity errors share GAME1005 with the package index limits.
   const layouts = games.map(cardLayout);
   const requests = games.flatMap(g => g.requests ?? []);
   // The root class and guest classes run the partial-root runtime in every package: on the root, and on a visit's host.
   const onPartial = (g: Game) => local || isRootClass(g) || !!g.guest;
-  const limits = [...games.flatMap(g => deviceLimitProblems(g, allowPause, onPartial(g) ? { requests } : undefined)),
+  const limits = [...games.flatMap(g => deviceLimitProblems(g, onPartial(g) ? { requests } : undefined)),
     ...layouts.flatMap(layout => layout.problems), ...provisionProblems(games)];
   if (limits.length) {
     diagnostics.push(...limits.map(problem =>
@@ -256,11 +217,11 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
   }
   if (diagnostics.some(isError)) return { diagnostics, verification, rootVerification };
   // Who advertises and who hears, from the reads; each interaction's timing (docs/rules.md).
-  const neighborhood = neighborhoodPlan(games, onPartial);
+  const neighborhood = neighborhoodPlan(games);
   diagnostics.push(...neighborhood.warnings.map(warning => warning.node
     ? diagnostic(warning.node, neighborhoodTimingCode, warning.message, false)
     : { ...packageDiagnostic(warning.message), code: neighborhoodTimingCode, category: ts.DiagnosticCategory.Warning }));
-  const runtimePackage: RuntimePackage = { name: metadata.name, revision: metadata.revision, allowPause,
+  const runtimePackage: RuntimePackage = { name: metadata.name, revision: metadata.revision,
     // A legacy single-object game has no scopes: its shared object is every device's, replayed whole.
     ...(!classes ? { corrections: "liveCorrections" as const }
       : shared?.corrections && shared.corrections !== "pausedCorrectionsOnly"
@@ -380,7 +341,7 @@ export function isRootClass(game: Game): boolean {
 /**
  * The first construct of a full package's class that the runtime does not run, if any. Since step 8 a game with a full root runs
  * timeline events, reactions and `atMost` guards: its root class on the partial-root runtime, its device classes in their
- * histories. Requests are partial-root only, refused with the other partial-root-only constructs by
+ * histories. Requests are refused under `"liveCorrections"`, with the other constructs histories do not run, by
  * `readDeviceClasses`. Its histories still cannot hold Max fields or entries of `keyed` and `indexed` values, recorded reads, LVar thresholds or
  * contributions inside an action, and a root class may not contribute at all: the root would join it into its own
  * LVar reads, but games with a full root publish environment values from histories, so devices would never see it.
@@ -391,7 +352,7 @@ export function isRootClass(game: Game): boolean {
 function fullRootConstruct(game: Game, local: boolean): { node?: ts.Node; message: string } | undefined {
   const name = game.classInfo?.name ?? "game";
   const target = game.targets.find(item => item.kind === "max" || item.slots);
-  if (target) return { message: `${target.kind === "max" ? "Max" : "The entries of"} "${target.name}" of the game need${target.kind === "max" ? "s" : ""} a partial root or corrections "pausedCorrectionsOnly".` };
+  if (target) return { message: `${target.kind === "max" ? "Max" : "The entries of"} "${target.name}" of the game need${target.kind === "max" ? "s" : ""} corrections "pausedCorrectionsOnly".` };
 
   if (isRootClass(game)) {
     const event = game.operations.find(item => item.contribution || item.apply.some(action => action.kind === "contribute"));

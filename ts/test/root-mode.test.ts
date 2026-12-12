@@ -35,26 +35,27 @@ async function build(source: string) {
   } finally { await rm(dir, {recursive: true, force: true}); }
 }
 
-test("scoped packages default to partial and keep an explicit full requirement in the package", async () => {
-  for (const expression of ["player", "[player]", "definePackage({classes:[player]})",
-    'definePackage({root:"partial",classes:[player]})']) {
+test("a package has a full root unless it says partial, however it is exported", async () => {
+  for (const expression of ["player", "[player]", "definePackage({classes:[player]})"]) {
     const out = await build(`player.on("flag", player.state.local.flag.raise()); export default ${expression};`);
-    assert.equal(out.root, "partial", out.diagnostics);
+    assert.equal(out.root, "full", out.diagnostics);
   }
-  const full = await build('export default definePackage({root: "full", corrections: "liveCorrections",classes:[player]});');
-  assert.equal(full.root, "full", full.diagnostics);
+  const partial = await build(`player.on("flag", player.state.local.flag.raise());
+    export default definePackage({root:"partial",classes:[player]});`);
+  assert.equal(partial.root, "partial", partial.diagnostics);
 });
 
-test("a merge action makes a package full: a game with a partial root refuses an input at once, so nothing is merged later", async () => {
-  const guarded = await build(`player.on("hit", player.state.local.health.subtractClamped(1))
-    .precondition(player.state.local.health.atLeast(1));
-    export default definePackage({classes:[player]});`);
-  assert.equal(guarded.root, "partial", guarded.diagnostics);
+test("a merge action never makes a package full: a game with a partial root refuses it, naming it (GAME1011)", async () => {
+  const merged = `player.on("hit", player.state.local.health.subtract(1))
+    .precondition(player.state.local.health.atLeast(1), player.state.local.health.subtractClamped(1));`;
+  const partial = await build(`${merged}
+    export default definePackage({root:"partial", classes:[player]});`);
+  assert.equal(partial.root, undefined);
+  assert.match(partial.diagnostics, /error GAME1011: A game with a partial root cannot have the merge action of event "hit"/);
 
-  const merged = await build(`player.on("hit", player.state.local.health.subtract(1))
-    .precondition(player.state.local.health.atLeast(1), player.state.local.health.subtractClamped(1));
+  const full = await build(`${merged}
     export default definePackage({corrections: "liveCorrections", classes:[player]});`);
-  assert.equal(merged.root, "full", merged.diagnostics);
+  assert.equal(full.root, "full", full.diagnostics);
 });
 
 async function packageRoot(project: string): Promise<"partial" | "full"> {

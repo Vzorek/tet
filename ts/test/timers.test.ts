@@ -133,6 +133,6 @@ const open = player.state.local.door.set(1);
   await scratch(`${header}const inputs = player.input("open", { pins: event.list(23, event.u32(0, 4294967295)) });
 player.on(inputs, open).precondition(elapsed(1), open);\n${footer}`, async (project, dir) => {
     const result = await buildGame(project, join(dir, "out"));
-    assert.match(errors(result.diagnostics).join("\n"), /open takes 98 B as a payload; a device accepts at most 96 B/);
+    assert.match(errors(result.diagnostics).join("\n"), /open takes 102 B as a payload; a device accepts at most 96 B/);
   });
 });

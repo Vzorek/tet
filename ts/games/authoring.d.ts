@@ -34,7 +34,6 @@ export declare function definePartitionedGame<const D extends GameDefinition>(de
 // Device-class authoring. All functions below are build-time descriptions;
 // none load a JavaScript game runtime onto the device.
 declare const actionBrand: unique symbol;
-declare const stableActionBrand: unique symbol;
 declare const randomSpecBrand: unique symbol;
 declare const eventSpecBrand: unique symbol;
 declare const captureBrand: unique symbol;
@@ -50,10 +49,8 @@ declare const requestBrand: unique symbol;
 declare const deviceIdBrand: unique symbol;
 
 export interface Action { readonly [actionBrand]: true }
-export interface StableAction extends Action { readonly [stableActionBrand]: true }
 /** What a `sequence` takes: DSL actions only, never a JS callback. */
 export type ActionTree = Action | readonly ActionTree[];
-export type StableActionTree = StableAction | readonly StableActionTree[];
 declare const runBrand: unique symbol;
 declare const branchBrand: unique symbol;
 /** A JS callback `C`, as a handler or a guard takes it: only `run` makes one. It is no action: no `sequence` takes one. */
@@ -77,7 +74,6 @@ export type Handler<C = LooseCallback> = Run<C> | Branch<C> | ActionTree;
  * step's write, so `sequence(x.add(1), y.set(x))` sets `y` to `x`'s old value. Writes to one field compose in order
  * (`x.add(1), x.add(2)` adds 3), and the event applies whole or not at all.
  */
-export declare function sequence(...children: readonly StableActionTree[]): StableAction;
 export declare function sequence(...children: readonly ActionTree[]): Action;
 
 export interface RandomSpec<T> { readonly [randomSpecBrand]: T }
@@ -515,12 +511,19 @@ export interface ArrayField<T> extends ContainerField<T> {
 }
 /** The device an event runs on. */
 export declare const self: { readonly id: Captured<DeviceId> };
+/**
+ * A device's own Flag: a number from 0 to 1 that `raise` sets to 1. Rules test it as a number, neighbors and invariants read
+ * it; a screen reads true or false.
+ */
 export interface FlagField<S extends FieldScope = FieldScope> extends ReadableField<boolean>, Scoped<S> {
-  raise(): StableAction;
+  raise(): Action;
+  atLeast(value: U32PredicateOperand): Predicate;
+  atMost(value: U32PredicateOperand): Predicate;
+  is(value: U32PredicateOperand): Predicate;
+  isNot(value: U32PredicateOperand): Predicate;
 }
-export interface CounterField<S extends FieldScope = FieldScope> extends ReadableField<number>, Scoped<S> {
-  add(amount: number): StableAction;
-  /** In a game with a partial root, also inside a guarded event: `amount` may be a local field or a capture. */
+/** A device's own Sum: a number from 0 up that `add` raises, stopping at 4294967295; tested and read as a number. */
+export interface CounterField<S extends FieldScope = FieldScope> extends ReadableU32Field, Scoped<S> {
   add(amount: U32Operand): Action;
 }
 /**
@@ -891,17 +894,10 @@ export declare function deviceClass<const S extends StateGroups = Record<never, 
   const P extends CodecMap = Record<never, never>, const N extends string = string, const G extends boolean = false>(
   definition: DeviceClassDefinition<I, S, P> & { readonly name: N; readonly guest?: G }): DeviceClass<S, I, P> & ClassTyping<N, G, I>;
 /**
- * Without `root` the build derives it: partial when every construct is allowed in a game with a partial root, else full (it says which,
- * GAME1010). `"partial"` asserts it, refusing each construct a game with a partial root cannot have (GAME1011); `"full"` asks for a full root.
+ * The kind of root the game runs with; `"full"` when not given. A partial root is a full root with features turned off: under
+ * `"partial"` the build refuses each feature that needs a full root and names it (GAME1011). The build never chooses the kind itself.
  */
 export type RootRequirement = "partial" | "full";
-/**
- * What becomes of events a device created while the run was paused, before it heard of the pause. Only for a pausable
- * game, which must say so: `discard`. Under corrections `"liveCorrections"` the commitment authority skips them, judged
- * by the root's timeline; in the default mode and under a partial root it changes nothing, since a device ignores
- * inputs once it hears of the pause and keeps what it made before (docs/full-root.md).
- */
-export type PausedEvents = "discard";
 /**
  * Whether the root may reconcile local and neighborhood state in a game with a full root
  * (docs/state.md). `"pausedCorrectionsOnly"`, the default: every field has one writer,
@@ -967,12 +963,12 @@ export interface DeviceTypeBudget {
 declare const invariantCheckBrand: unique symbol;
 declare const gameInvariantBrand: unique symbol;
 /**
- * A class's state as an invariant reads it: every number and device id field (0 when none), as a number, and for the
- * game its values. Its setup values (`params`) are read the same way, beside it.
+ * A class's state as an invariant reads it: every number, Flag (0 or 1), Sum and device id field (0 when none), as a
+ * number, and for the game its values. Its setup values (`params`) are read the same way, beside it.
  */
 export type InvariantState<S extends AnyGroups> = InvariantNumbers<AllGroups<S>>;
 type InvariantNumbers<S> = {
-  readonly [K in keyof S as S[K] extends NumberCodec | DeviceCodec | SharedValueCodec<any> ? K : never]: number;
+  readonly [K in keyof S as S[K] extends NumberCodec | FlagCodec | SumCodec | DeviceCodec | SharedValueCodec<any> ? K : never]: number;
 };
 type GameInvariantState<S extends GameStateGroups> = InvariantNumbers<Group<S, "local">> & {
   readonly [K in keyof Group<S, "global">]: number;
@@ -1018,14 +1014,9 @@ export interface GameInvariant { readonly [gameInvariantBrand]: true }
  */
 export declare function invariant(name: string, check: InvariantCheck | ((game: InvariantGame) => boolean)): GameInvariant;
 
-/**
- * `allowPause` (default false): whether the root may pause a session of this game. A pausable game must also declare
- * `pausedEvents: "discard"` and cannot have stable (Flag, Sum) events.
- */
+/** What the game consists of, and its settings (docs/rules.md). Every game may be paused. */
 export declare function definePackage<const C extends readonly unknown[]>(definition: {
   readonly root?: RootRequirement;
-  readonly allowPause?: boolean;
-  readonly pausedEvents?: PausedEvents;
   readonly corrections?: Corrections;
   readonly classes: C;
   readonly adapters?: AdapterPaths;
@@ -1038,7 +1029,7 @@ export declare function definePackage<const C extends readonly unknown[]>(defini
   /** Game-wide invariants, each named once in the package. */
   readonly invariants?: readonly GameInvariant[];
 }): {
-  readonly root?: RootRequirement; readonly allowPause?: boolean; readonly pausedEvents?: PausedEvents;
+  readonly root?: RootRequirement;
   readonly corrections?: Corrections;
   readonly classes: C; readonly adapters?: AdapterPaths; readonly neighborhood?: NeighborhoodOptions;
   readonly deviceTypes?: Readonly<Record<string, DeviceTypeBudget>>; readonly expectedHours?: number;

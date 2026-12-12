@@ -48,9 +48,9 @@ namespace bricks::tet::partial {
  * like any request, it runs no rule, as no class declares that type. See docs/architecture.md
  * and docs/full-root.md.
  *
- * A full root in the default mode plays its own class the same way and has no requests: a device's `0xc1` frame
- * carries its records instead, by upload number (`RecordUplink`). Each next one is journaled as a `D` record, then
- * applied to `views`, then acknowledged; boot replays the session from its start, `D` records through `views` in their
+ * A full root in the default mode plays its own class the same way: a device's `0xc1` frame carries its records
+ * instead of requests, by upload number (`RecordUplink`). Each next one is journaled as a `D` record, then applied to
+ * `views`, then acknowledged; a request's `R` record then runs its rule as above (`asked`); boot replays the session from its start, `D` records through `views` in their
  * place among the root's own, and the root writes no `P` (docs/architecture.md). The
  * organizer's pause corrections (`correct`) are journaled as `X` records and sent by `corrections()` until the
  * device's own `X` record arrives (docs/full-root.md).
@@ -328,7 +328,36 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
 
             admit(archived);
             m_acks.add(frame->owner, number);
+            asked(frame->owner, frame->events[i]);
         }
+    }
+
+    /**
+     * Under a full root, a device's `R` record of a request that the root's class has a rule for, once archived: applied
+     * as a partial root applies one, in the order records arrive, numbered by the device's requests so far. Its `Q`
+     * record follows the `D`, so boot replays it and never runs it again from the `D` (docs/full-root.md).
+     * @throws HardError With `Error::Requests` past the device's 65,535th request: a record's u16 sequence never wraps.
+     */
+    void asked(DeviceId owner, std::span<const std::uint8_t> record) {
+        if (record.empty() || record[0] != LocalRecords::request_kind)
+            return;
+
+        const auto made = LocalRecords::request(record);
+
+        if (made.type == Report::type || request_bytes(made.type) != made.data.size())
+            return;
+
+        const auto sequence = applied(owner) + 1;
+
+        if (sequence > max_request_sequence)
+            throw HardError(Error::Requests, "a device's 65,535 requests are made");
+
+        const Game::Call call{.entry = Game::Entry::Request, .code = made.type, .values = made.data};
+        m_record.kind = RootRecord::request_kind;
+        m_record.owner = owner;
+        m_record.sequence = sequence;
+        m_record.code = made.type;
+        apply(call, context(owner, sequence));
     }
 
     /**
@@ -866,12 +895,12 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         return Result::Applied;
     }
 
-    /// Keeps what the root event in `record` changes of shared values for `share`, and what it tested of them, where
-    /// that write comes.
+    /// Keeps what the root event or request rule in `record` changes of shared values for `share`, and what a root event
+    /// tested of them, where that write comes. A request is decided as it arrives, and never judged again.
     void stage(const RootRecord& record, Recorder& recorder) {
         m_staged = {.event = record.code, .parts = std::move(recorder.shares)};
 
-        if (recorder.tests.empty())
+        if (recorder.tests.empty() || record.kind == RootRecord::request_kind)
             return;
 
         const Game::Call call{.entry = Game::Entry::Event, .code = record.code, .values = record.values};

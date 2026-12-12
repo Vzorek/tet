@@ -53,12 +53,12 @@ export interface DeviceLimitProblem {
 }
 
 /**
- * Every device capacity one runtime class exceeds, as build messages. In a pausable package every event also
- * records its creation time on the session clock, four more payload bytes. A partial-root runtime class (package ABI 2)
+ * Every device capacity one runtime class exceeds, as build messages. Under `"liveCorrections"` every event of a
+ * history also records its creation time on the session clock, four more payload bytes. A partial-root runtime class (package ABI 2)
  * has the limits of `partialLimitProblems` instead of the payload's.
  */
 export function deviceLimitProblems(
-  game: GameModel, pausable = false, partial?: { requests: readonly RootRequest[] },
+  game: GameModel, partial?: { requests: readonly RootRequest[] },
 ): DeviceLimitProblem[] {
   const problems: DeviceLimitProblem[] = [];
   const name = game.classInfo?.name ?? "game";
@@ -88,12 +88,13 @@ export function deviceLimitProblems(
   over(layouts.length, deviceLimits.captures, "data groups in the timeline events it knows");
 
   for (const operation of game.operations) {
-    const bytes = eventPayloadBytes(operation, pausable);
+    const bytes = eventPayloadBytes(operation);
     if (bytes > deviceLimits.payloadBytes) {
       problems.push({
         node: operation.sourceNode,
         message: `Event ${name}.${operation.name} takes ${bytes} B as a payload; a device accepts at most ` +
-          `${deviceLimits.payloadBytes} B (its code and mark bytes and its recorded values at their widths)`,
+          `${deviceLimits.payloadBytes} B (its code and mark bytes, its recorded values at their widths and, unless stable, ` +
+          "its creation time)",
       });
     }
   }
@@ -141,12 +142,13 @@ export function tableBudgets(pkg: RuntimePackage): { problems: string[]; printou
 
 /**
  * Bytes of an event's payload in a game with a full root (docs/storage.md):
- * the code and mark bytes, its recorded captures at their widths, a u32 game time if timed and, in a pausable game, a
- * u32 creation time.
+ * the code and mark bytes, its recorded captures at their widths, a u32 game time if timed and, but for a stable event,
+ * a u32 creation time, by which the root skips an event made during a pause its device had not heard of
+ * (docs/sessions.md).
  */
-export function eventPayloadBytes(operation: { captures?: readonly Capture[]; timed?: boolean }, pausable = false): number {
-  return 2 + valueBytes((operation.captures ?? []).filter(capture => capture.payloadWord)) +
-    (operation.timed ? 4 : 0) + (pausable ? 4 : 0);
+export function eventPayloadBytes(operation: { captures?: readonly Capture[]; timed?: boolean; contribution?: unknown }): number {
+  return 2 + valueBytes((operation.captures ?? []).filter(capture => capture.payloadWord)) + (operation.timed ? 4 : 0) +
+    (operation.contribution ? 0 : 4);
 }
 
 /**

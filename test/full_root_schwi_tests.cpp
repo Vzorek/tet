@@ -375,7 +375,7 @@ void full_timeline(const std::filesystem::path& directory) {
     field.start();
     std::size_t toggles = 0;
 
-    // The game is not pausable, so session control fills it as many root restarts would: a pause and a start each.
+    // Session control fills it as many root restarts would: a pause and a start each.
     for (; field.node(Root).device().fits(1, std::array<std::uint8_t, 1>{0}); ++toggles) {
         field.act(Root, [](tet::test::Node& n, std::uint64_t local) {
             n.device().state().timeline.running() ? n.device().pause(local) : n.device().start(local);

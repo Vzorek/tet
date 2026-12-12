@@ -10,6 +10,8 @@ Each device sends the root the records of its [journal](storage.md#the-journal) 
 
 The root does not judge an event. A device's own state has one writer, the device, so there is nothing to put right.
 
+A record of a [request](rules.md#gamerequestname---) runs the root's rule for it, as a partial root does, once the record is in the journal: the requests of all devices in the order their records arrive, each device's in its own order. The root writes the rule's record (`Q`) after the device's (`D`), and after a restart replays it, never the request again (`RootPlay::asked`). What the rule changes of values of the game is the root's own write. A request is decided as it arrives and never judged again.
+
 A record that does not replay marks the device *broken*: the root stores what it sends but follows it no more. The admin page says it lost track of it.
 
 ## Shared values

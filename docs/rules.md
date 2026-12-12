@@ -52,7 +52,7 @@ NOTE: two setup values with one name are one value, also in different classes.
 
 ### `definePackage({ classes, adapters, ... })`
 
-What the game consists of: `export default definePackage(...)`. Other settings: [`root`, `corrections`](state.md#settings), [`neighborhood`](#distance), `deviceTypes`, `invariants`, `expectedHours` (how long you expect a session to last; 8 if not given), [`autoMergeAfter`](state.md#application).
+What the game consists of: `export default definePackage(...)`. Other settings: [`root`](state.md#settings), `"full"` unless it says `"partial"`, [`corrections`](state.md#settings), [`neighborhood`](#distance), `deviceTypes`, `invariants`, `expectedHours` (how long you expect a session to last; 8 if not given), [`autoMergeAfter`](state.md#application).
 
 ## When
 
@@ -76,7 +76,7 @@ Again and again, at least a second apart. `seconds(5)` and `minutes(2)` are peri
 
 A device of a class [comes near or goes away](#devices-near-each-other).
 
-NOTE: when two devices of one class meet, only the one with the lower id runs the rule. The same goes for an `every` that names its own class.
+NOTE: when two devices of one class meet, only the one with the lower id runs the rule. The same goes for an `every` that names its own class. To change the other one too, start a [transaction](#transactions): its `response` runs on the other device.
 
 ### Timers
 
@@ -119,7 +119,7 @@ If it does not hold, nothing happens. For `on` and `every`; in `onEnter` and `on
 
 - **number**: `atLeast`, `atMost`, `is`, `isNot`.
 - **`device`**: `is`, `isNot`, `present()`, `absent()`.
-- **`Flag`**: the device's own, or a param, has no test. Use a number from 0 to 1.
+- **`Flag`**, **`Sum`** of the device: as numbers; a `Flag` is 0 or 1. A `Flag` param has no test.
 - **lists**: `size()`, `at(<index>)` and `last()` to test, `has(<value>)`.
 - **`all(<test>, ...)`**: all of them hold.
 - **`elapsed(<time>)`**: the game has run this long.
@@ -176,7 +176,7 @@ A device says where it is every `advertiseEvery`, and is gone when silent for `l
 
 ### Transactions
 
-A trade between two devices of different classes: both change or neither.
+A trade between two devices: both change or neither.
 
 ```ts
 export const shop = deviceClass({
@@ -235,7 +235,7 @@ NOTE: a session has room for some hundred of them. Use them for what matters: a 
 
 ### `game.request("name", { ... })`
 
-A question to the root, with a partial root. A device sends it with `.send({ ... })`; the root's `on` decides. There is no answer: the root can send a timeline event.
+A question to the root, with either kind of root. A device sends it with `.send({ ... })`; the root's `on` decides, as requests arrive. There is no answer: the root can send a timeline event.
 
 ```
 const claim = game.request("claim", { team: event.u32(0, 1) });

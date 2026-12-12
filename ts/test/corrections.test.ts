@@ -107,7 +107,7 @@ test("a merge marked auto applies two minutes after its event, or as long as aut
 });
 
 test("duringPause is refused; a partial root takes only pausedCorrectionsOnly", async () => {
-  const paused = await build(`export default definePackage({ root: "full", allowPause: true, pausedEvents: "discard",
+  const paused = await build(`export default definePackage({ root: "full",
     corrections: "duringPause", classes: [player] });`);
   assert.match(paused.errors, /Type '"duringPause"' is not assignable to type 'Corrections/);
   assert.equal(paused.bytes, undefined);

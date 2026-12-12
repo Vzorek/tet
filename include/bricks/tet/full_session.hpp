@@ -615,13 +615,13 @@ class FullSession final : public Session {
     }
 
     /**
-     * How the commitment authority of a pausable game judges an event created at session time `created`: skipped if
-     * the root's timeline says the session was paused then. The root knows its timeline up to its own clock. Empty for
-     * games that cannot be paused and for the other devices, which follow the root's commits.
+     * How the commitment authority judges an event created at session time `created`: skipped if the root's timeline
+     * says the session was paused then; a stable one never is (docs/sessions.md). The root knows its timeline up to its
+     * own clock. Empty for the other devices, which follow the root's commits.
      */
     std::function<std::optional<bool>(bayou::TimePoint, bayou::TimePoint)> discard_paused(
-        const PackageIndex& index) const {
-        if (!index.allow_pause || !m_resident.is_root)
+        const PackageIndex&) const {
+        if (!m_resident.is_root)
             return {};
 
         return [this](bayou::TimePoint created, bayou::TimePoint now) -> std::optional<bool> {
