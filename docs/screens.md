@@ -83,10 +83,10 @@ A text that is too long shows as `Display format error`. So does JSON over 4096 
 
 ### The Logic board
 
-A `logic2` has two LED strips. Draw on them with `devices/logic2/screen.js`, and return `show()`:
+A `logic2` has two LED strips and a buzzer. Draw on the strips and choose the sound with `devices/logic2/screen.js`, and return `show()`:
 
 ```
-import { display, status, show } from "../../../devices/logic2/screen.js";
+import { buzzer, display, status, show } from "../../../devices/logic2/screen.js";
 
 const green = { r: 0, g: 255, b: 0 };
 
@@ -94,6 +94,7 @@ render: paused => {
   display.clear();
   for (let x = 0; x < game.state.power.get() / 10; x++) display.set(x, 9, green);  // a bar that grows
   status.set(0, paused ? { r: 255, g: 0, b: 0 } : { r: 0, g: 0, b: 0 });
+  if (game.state.power.get() === 100) buzzer.play("points", "full"); else buzzer.clear();
   return show();
 }
 ```
@@ -101,11 +102,18 @@ render: paused => {
 - **`display.set(x, y, { r, g, b })`**: an LED of the 10×10, column `x` from the left and row `y` from the top, 0 to 9. Values 0 to 255.
 - **`status.set(i, { r, g, b })`**: one of the 5 LEDs on top, `i` from the left, 0 to 4.
 - **`display.clear()`**, **`status.clear()`**: all dark.
+- **`buzzer.play(cue, id)`**: one of the RG box's cues, `accept`, `beep`, `drop`, `error`, `points`, played once, until the cue or the id changes. The same as the RG box's `sound`, so an adapter of either can be ported to the other.
+- **`buzzer.play([[hz, ms], ...], id)`**: tones of your own, the same way: up to 16, each 50 to 10000 Hz, or 0 for a rest, and up to 5000 ms. Values past these are cut to them.
+- **`buzzer.clear()`**: no sound. The next `play` of the same sound and id plays again.
 - **`show()`**: what `render` returns.
 
-What is drawn stays until it is changed, also between renders.
+What is drawn, and the sound, stay until they are changed, also between renders. An unknown cue, or an empty id, is no sound. The id keeps only printable ASCII without `"` or `\`, at most 64 bytes.
 
-`show()` returns `{"status": ..., "display": ...}`, 6 hex digits (`rrggbb`) for each LED in the strip's wiring order: the 10×10 row by row from the top left, LED `y * 10 + x`. Instead of the digits, `#rrggbb` sets a whole strip. A strip left out is dark. So are both for plain text, or for a text of another length.
+The sound is a part of what `render` returns, not a command, because a render runs whenever something changed and once a second, and the board shows only the last one: a tone queued by one render would be played again by the next, or lost. A sound with an id, as on the RG box, plays exactly once.
+
+`show()` returns `{"status": ..., "display": ..., "sound": ...}`. Each strip is 6 hex digits (`rrggbb`) for each LED in its wiring order: the 10×10 row by row from the top left, LED `y * 10 + x`. Instead of the digits, `#rrggbb` sets a whole strip. A strip left out is dark. `sound` is `{"cue": ..., "id": ...}` or `{"tones": [[hz, ms], ...], "id": ...}`, left out for none. Plain text is dark and silent. Anything else, such as a text of another length, an unknown cue or a tone out of range, is refused whole: both strips dark, no sound.
+
+The board plays each cue as a few short tones between 1 and 4 kHz, where a piezo of its kind is loud; the variant fitted, and so its loudest frequency, is not known (`cue_tones` in `devices/logic2/screen.hpp`). A new sound cuts off the one playing. The board has its own two: three short high chirps when the organizer looks for it, and one long low tone when a hard error stops the game. A cue lasts at most 0.4 s.
 
 ## Readings
 

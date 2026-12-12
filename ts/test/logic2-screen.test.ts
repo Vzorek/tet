@@ -33,3 +33,35 @@ test("logic2's screen helper maps x, y to the 10×10's wiring and keeps what it 
   status.clear();
   assert.deepEqual(read(), { status: "0".repeat(30), display: "0".repeat(600) });
 });
+
+test("logic2's buzzer adds a cue or tones to show(), which stay until changed", async () => {
+  const { buzzer, show } = await import(helper) as {
+    buzzer: { play(sound: unknown, id: unknown): void; clear(): void };
+    show(): string;
+  };
+  const sound = () => (JSON.parse(show()) as { sound?: unknown }).sound;
+
+  assert.equal(sound(), undefined);
+  buzzer.play("points", "won");
+  assert.deepEqual(sound(), { cue: "points", id: "won" });
+  assert.deepEqual(sound(), { cue: "points", id: "won" });
+
+  // Tones are clamped to what the firmware takes: whole Hz 0 or 50 to 10000, ms 0 to 5000, at most 16.
+  buzzer.play([[440, 100], [-3, 50], [20, 10.7], [20000, 9000]], 7);
+  assert.deepEqual(sound(), { tones: [[440, 100], [0, 50], [50, 10], [10000, 5000]], id: "7" });
+  buzzer.play(Array.from({ length: 20 }, () => [1000, 10]), "many");
+  assert.equal((sound() as { tones: unknown[] }).tones.length, 16);
+
+  // The id keeps what the firmware reads: no quotes, backslashes or control characters, 64 bytes.
+  buzzer.play("beep", "a\"b\\c\nd" + "x".repeat(100));
+  assert.deepEqual(sound(), { cue: "beep", id: "abcd" + "x".repeat(60) });
+
+  // An unknown cue or an empty id is no sound; clear takes the sound away.
+  buzzer.play("oops", "1");
+  assert.equal(sound(), undefined);
+  buzzer.play("beep", "");
+  assert.equal(sound(), undefined);
+  buzzer.play("drop", "2");
+  buzzer.clear();
+  assert.equal(sound(), undefined);
+});

@@ -59,6 +59,6 @@ test("flag-race builds as a partial-root ABI 2 package: a claim request, a root 
     assert.match(logic, /left_enter: function/);
     assert.match(logic, /right_enter: function/);
     assert.match(logic, /y \* 10 \+ x/);
-    assert.match(logic, /JSON\.stringify\(\{ status: statusLeds\.join\(""\), display: displayLeds\.join\(""\) \}\)/);
+    assert.match(logic, /\{ status: statusLeds\.join\(""\), display: displayLeds\.join\(""\) \}/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

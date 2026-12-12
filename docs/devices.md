@@ -36,14 +36,16 @@ The box of the routing game: ESP32, a 320×240 touch screen, a card reader, a sp
 
 ### `logic2`
 
-RoboticsBrno's Logic, versions 2.0 and 2.1: an ESP32-S3, ten buttons in two crosses, and two strips of LEDs. Tet uses only the buttons and the strips.
+RoboticsBrno's Logic, versions 2.0 and 2.1: an ESP32-S3, ten buttons in two crosses, two strips of LEDs, and a buzzer. Tet uses the buttons, the strips and the buzzer.
 
 - **Root**: partial.
 - **Events**: `left_up`, `left_down`, `left_left`, `left_right`, `left_enter`, and the same with `right_`: a press of the button.
 - **Readings**: each button by its name, 1 while it is held.
-- **Screen**: [a colour for each LED](screens.md#the-logic-board), or for a whole strip: the 5 LEDs on top, and the 10×10. LEDs are dimmed to an eighth. A hard error turns the top strip red. When the organizer looks for it, both flash white.
+- **Screen**: [a colour for each LED](screens.md#the-logic-board), or for a whole strip: the 5 LEDs on top, and the 10×10. LEDs are dimmed to an eighth. A hard error turns the top strip red and sounds one long low tone. When the organizer looks for it, both flash white and it chirps three times.
+- **Sound**: the RG box's five [cues](screens.md#the-logic-board), as short tones, or tones of the adapter's own.
 - **Console**: at the USB port of the USB-UART bridge.
 - **Pins**: those of version 2.0, in `devices/logic2/main/hardware.hpp`. Version 2.1 is taken to have the same; this is not checked.
+- **Buzzer**: GPIO 21, by RoboticsBrno's Logic_library (`include/platform/2_0.hpp`) and their v2.0 schematic (`hardware/v2.0/elektronika.kicad_sch` in RB3205-Logic). It is a passive piezo, a Murata PKLCS1212E by its footprint, so it sounds at the frequency it is driven at. GPIO 21 drives the gate of an N-MOSFET (Q6, 100 kΩ to ground) that switches the piezo from 5 V; it shares the pin with nothing, and the LED power pin, GPIO 0, does not switch it. Tet drives it as Logic_library does: LEDC timer 0 and channel 0, 10 bits, half duty for a tone (`devices/logic2/main/buzzer.hpp`). Tones are timed by an esp_timer, so no render waits for a sound. It draws little next to the LEDs. Not checked: which frequency variant of the PKLCS1212E is fitted (so where it is loudest), version 2.1, and any of it on a board.
 
 ## Building
 

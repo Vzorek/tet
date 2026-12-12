@@ -1,4 +1,4 @@
-// logic2: RoboticsBrno's Logic v2.0 and v2.1 (docs/devices.md). Its buttons and two LED strips are the board's
+// logic2: RoboticsBrno's Logic v2.0 and v2.1 (docs/devices.md). Its buttons, two LED strips and buzzer are the board's
 // `Hardware` (hardware.hpp); root commands, and button presses for the bench, go over the serial console (UART0), one
 // command per line. Copied from the semaphore's main.cpp; a change to the shared console belongs in both.
 #include "bricks/disnet/esp_now.hpp"
