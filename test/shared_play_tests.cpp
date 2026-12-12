@@ -67,7 +67,7 @@ struct Altar {
         if (fresh)
             require(journal.start_session(Bytes{1}), "a session starts");
 
-        uplink.open(5, own, journal, 0);
+        uplink.open(5, own, journal, 0, 2);
         journal.use(&uplink);
         play.uploads = &uplink;
         play.snapshot_every = snapshot_every;
@@ -118,7 +118,7 @@ void signs_of_life(const Package& package) {
     std::uint64_t first = UINT64_MAX, last = 0;
 
     for (int i = 0; i < 20; ++i) {
-        altar.uplink.open(5, own, altar.journal, random());
+        altar.uplink.open(5, own, altar.journal, random(), 2);
         std::uint64_t now = 0;
 
         while (!altar.uplink.poll(now, output))
@@ -241,7 +241,7 @@ void snapshots(const Package& package) {
             "after a snapshot");
     std::optional<bool> event, write;
     tet::AckFrame frame{.session = 5};
-    frame.add({.owner = own, .sequence = 5});
+    frame.add({.owner = own, .sequence = 5, .epoch = 2});
     Bytes ack(tet::frame_bytes);
     ack.resize(*frame.write(ack));
     require(altar.uplink.receive(ack), "the root has every event");
@@ -381,7 +381,7 @@ void long_run(const Package& package) {
             require(altar.hit(i) == R::Applied, "a hit");
             altar.play.take({.number = i, .values = {{.value = 1000}}, .counters = {{own, i}}}, 1000u * i);
             tet::AckFrame frame{.session = 5};
-            frame.add({.owner = own, .sequence = i});
+            frame.add({.owner = own, .sequence = i, .epoch = 2});
             Bytes ack(tet::frame_bytes);
             ack.resize(*frame.write(ack));
             altar.uplink.receive(ack);
@@ -410,7 +410,7 @@ void quiet_run(const Package& package) {
         for (std::uint32_t i = 1; i <= many; ++i) {
             require(altar.play.correct({.device = own, .number = i, .pause = 1}) == R::Applied, "a record");
             tet::AckFrame frame{.session = 5};
-            frame.add({.owner = own, .sequence = 2 + i});
+            frame.add({.owner = own, .sequence = 2 + i, .epoch = 2});
             Bytes ack(tet::frame_bytes);
             ack.resize(*frame.write(ack));
             altar.uplink.receive(ack);

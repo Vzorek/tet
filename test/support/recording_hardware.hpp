@@ -44,6 +44,7 @@ class RecordingHardware {
     std::optional<Error> _error;       ///< The hard error of the last tick, if it was one.
     std::vector<State> _states;        ///< Every state applied that differed from the one before.
     std::vector<Error> _errors;        ///< Every hard error indicated that differed from the tick before.
+    std::string _warning;              ///< The warning shown beside the game; empty: none.
     std::optional<GuestType> _guest;   ///< The guest a test puts on the reader.
 
     template <typename Event>
@@ -93,6 +94,10 @@ class RecordingHardware {
 
     std::uint32_t physical_version() const {
         return m_version;
+    }
+
+    void warning(std::string_view text) {
+        _warning = text;
     }
 
     void error(Error error) {

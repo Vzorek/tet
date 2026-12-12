@@ -167,7 +167,7 @@ class Field {
             on_resident<Restart>([](bricks::schwi::Context&, Resident& resident) { resident.boot(); }),
             on_resident<Wipe>([](bricks::schwi::Context&, Resident& resident) { resident.wipe(); }),
             on_resident<Load>([](bricks::schwi::Context&, Resident& resident) {
-                resident.command([&](Device& device) { device.begin_session(game, 1, bricks::tet::RootType::Partial, resident.local()); });
+                resident.command([&](Device& device) { device.begin_session(game, 1, 0, bricks::tet::RootType::Partial, resident.local()); });
             }),
             on_resident<Toggle>([](bricks::schwi::Context&, Resident& resident) {
                 resident.command([&](Device& device) {
@@ -506,7 +506,7 @@ void timeline_cap() {
     const std::string full_message = "the timeline is full: too many pauses in one session";
     Root ordinary;
     ordinary.boot();
-    ordinary.device->begin_session(game, 1, bricks::tet::RootType::Partial, ordinary.now);
+    ordinary.device->begin_session(game, 1, 0, bricks::tet::RootType::Partial, ordinary.now);
 
     while (ordinary.refusal().empty())
         ;
@@ -519,7 +519,7 @@ void timeline_cap() {
     // A session the organizer left running at its last start.
     Root restarted;
     restarted.boot();
-    restarted.device->begin_session(game, 1, bricks::tet::RootType::Partial, restarted.now);
+    restarted.device->begin_session(game, 1, 0, bricks::tet::RootType::Partial, restarted.now);
     const auto last_start = most % 2 == 1 ? most : most - 1;
     restarted.operate(last_start);
     require(restarted.device->active(), "running after the organizer's last start");
@@ -559,7 +559,7 @@ void control_and_clock_survive_restart() {
     };
 
     auto device = boot();
-    device->begin_session(game, 1, bricks::tet::RootType::Partial, 2'500);
+    device->begin_session(game, 1, 0, bricks::tet::RootType::Partial, 2'500);
     device->start(2'600);
 
     for (std::uint64_t now = 2'600; now <= 25'000; now += poll_ms)

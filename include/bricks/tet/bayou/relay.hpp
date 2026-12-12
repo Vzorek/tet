@@ -285,7 +285,7 @@ class Relay final : public TrafficClass {
                 return false;
 
             for (const auto& entry : acks->entries())
-                acknowledged(key_of(entry.owner), entry.sequence);
+                acknowledged(key_of(entry.owner), entry.sequence, entry.epoch);
 
             for (const auto& entry : acks->entries()) {
                 const auto owner = key_of(entry.owner);
@@ -457,14 +457,15 @@ class Relay final : public TrafficClass {
         return true;
     }
 
-    /// The root holds `owner`'s events up to `sequence`: stored uplink frames of nothing newer have arrived.
-    void acknowledged(std::uint32_t owner, std::uint32_t sequence) {
+    /// The root holds `owner`'s events up to `sequence` under owner number `epoch`: stored uplink frames of that number
+    /// and of nothing newer have arrived.
+    void acknowledged(std::uint32_t owner, std::uint32_t sequence, std::uint32_t epoch) {
         _acknowledged += m_ring.erase_if([&](const Ring::Entry& entry) {
             if (entry.direction != Carried::Up || entry.owner != owner)
                 return false;
 
             const auto stored = UplinkFrame::read(m_ring.datagram(entry));
-            return stored && stored->first + stored->count <= sequence + 1;
+            return stored && stored->epoch == epoch && stored->first + stored->count <= sequence + 1;
         });
     }
 
@@ -529,7 +530,7 @@ class Relay final : public TrafficClass {
         if (const auto uplink = UplinkFrame::read(bytes)) {
             m_ring.erase_if([&](const Ring::Entry& entry) {
                 const auto stored = UplinkFrame::read(m_ring.datagram(entry));
-                return entry.owner == owner && stored && stored->first >= uplink->first &&
+                return entry.owner == owner && stored && stored->epoch == uplink->epoch && stored->first >= uplink->first &&
                        stored->first + stored->count <= uplink->first + uplink->count;
             });
         }
@@ -557,7 +558,7 @@ class Relay final : public TrafficClass {
     bool earlier(const Ring::Entry& entry, const Ring::Entry& than) const {
         const auto a = UplinkFrame::read(m_ring.datagram(entry));
         const auto b = UplinkFrame::read(m_ring.datagram(than));
-        return a && b && entry.owner == than.owner && a->first < b->first;
+        return a && b && entry.owner == than.owner && a->epoch == b->epoch && a->first < b->first;
     }
 
     bool is_uplink(const Ring::Entry& entry) const {

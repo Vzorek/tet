@@ -547,8 +547,8 @@ void ack_batch() {
     tet::AckBatch acks;
     acks.open(9);
 
-    // 6-byte ids: 11 bytes an entry at worst, against 7 with two-byte owner ids (205).
-    static_assert(tet::AckFrame::max_owners == 130);
+    // A 6-byte id, the owner number and the sequence: 16 bytes an entry at worst.
+    static_assert(tet::AckFrame::max_owners == 90);
 
     for (std::uint32_t owner = 1; owner <= tet::AckFrame::max_owners + 5; ++owner)
         acks.add(owner, owner);
@@ -558,7 +558,7 @@ void ack_batch() {
     bool nearby = true;
     const auto first = tet::AckFrame::read(*sent(acks, 0, &nearby));
     require(!nearby && first && first->count == tet::AckFrame::max_owners && first->acked[0].sequence == 5,
-            "by Flood, 130 devices, the highest sequence each");
+            "by Flood, 90 devices, the highest sequence each");
     const auto second = tet::AckFrame::read(*sent(acks, 0));
     require(second && second->count == 5 && !sent(acks, 0), "the rest, then nothing");
 
@@ -566,6 +566,14 @@ void ack_batch() {
     acks.add(0, 1);
     acks.add(tet::max_device_id + 1, 1);
     require(acks.empty() && !sent(acks, 0), "invalid owners are ignored");
+
+    // A newer admission's ack takes the place of an older one's; an older one's then changes nothing.
+    acks.add(7, 20, 3);
+    acks.add(7, 2, 5);
+    acks.add(7, 30, 3);
+    const auto readmitted = tet::AckFrame::read(*sent(acks, 0));
+    require(readmitted && readmitted->count == 1 && readmitted->acked[0].epoch == 5 && readmitted->acked[0].sequence == 2,
+            "the latest owner number's sequence");
 }
 
 /// Timeline event 1 carries a u8, 2 a u8, a u16 and a u32.
@@ -733,7 +741,7 @@ void timeline_flood() {
     Pair pair;
     auto& root = pair.root;
     root.poll(0);
-    root.begin_session(9, 1, tet::RootType::Partial, 0);
+    root.begin_session(9, 1, 0, tet::RootType::Partial, 0);
     root.start(10);
     const auto& args = won_args;
     std::uint64_t now = 20;
@@ -800,7 +808,7 @@ void timeline_budget() {
     Pair pair;
     auto& root = pair.root;
     root.poll(0);
-    root.begin_session(9, 1, tet::RootType::Partial, 0);
+    root.begin_session(9, 1, 0, tet::RootType::Partial, 0);
     root.start(10);
 
     const Bytes args(200, 0xff); // 207 bytes an event at its widest time difference.
@@ -844,7 +852,7 @@ void timeline_flash() {
         Pair pair;
         auto& root = pair.root;
         root.poll(0);
-        root.begin_session(9, 1, tet::RootType::Partial, 0);
+        root.begin_session(9, 1, 0, tet::RootType::Partial, 0);
         root.start(10);
         std::uint64_t now = 20;
 

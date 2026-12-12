@@ -10,6 +10,8 @@ Each device sends the root the records of its [journal](storage.md#the-journal) 
 
 The root does not judge an event. A device's own state has one writer, the device, so there is nothing to put right.
 
+Each copy is of one admission: the device's class and its *owner number*, the place of its admission plus 2 ([sessions](sessions.md#changing-a-class)). A device whose class changes is admitted again and starts over, and the root makes a new copy. Records name the owner number they were made under (`UplinkFrame::epoch`), and so does each `D` record. The root files a record only in the copy of that number, live and when it boots, so records of an old class never reach the new copy, and the root needs no record of its own to say where a class begins.
+
 A record that does not replay marks the device *broken*: the root stores what it sends but follows it no more. The admin page says it lost track of it.
 
 ## Shared values
@@ -64,7 +66,7 @@ This is the only way to change a device's own state but by the game's rules.
 
 A game with `corrections: "liveCorrections"` works otherwise; it is played by `FullSession` and the code in `bayou/`.
 
-Each device has a history of its events, apart from the others', under its *owner number*: the root has 1. When a device joins, the root admits it and answers with its number, the place of its admission plus 2 (`LinkFrame::What::Joined`); the device plays once it has it, and keeps it across reboots. A device whose class changes is admitted again and gets a new number; the root starts its view over and notes that in its journal (`Restart`), so that after a reboot it replays to the new view only the records of the new class. Published values name each owner's class (`PublicationTraffic`). The root gets all, decides the order in each, and runs each event again. If its condition no longer holds, its `merge` runs in its place, and the device takes back what it had shown.
+Each device has a history of its events, apart from the others', under its *owner number*: the root has 1. When a device joins, the root admits it and answers with its number, the place of its admission plus 2 (`LinkFrame::What::Joined`); the device plays once it has it, and keeps it across reboots. A device whose class changes is admitted again and gets a new number, under which its new history starts. Published values name each owner's class (`PublicationTraffic`). The root gets all, decides the order in each, and runs each event again. If its condition no longer holds, its `merge` runs in its place, and the device takes back what it had shown.
 
 There are no transactions, invariants, views on the admin page, or corrections.
 

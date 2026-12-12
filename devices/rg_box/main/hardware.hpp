@@ -7,6 +7,7 @@
 #include "bricks/tet/hardware.hpp"
 #include <cstdio>
 #include <functional>
+#include <string_view>
 #include <tuple>
 
 namespace bricks::tet::rg_box {
@@ -143,6 +144,12 @@ class BoxHardware {
 
     std::uint32_t physical_version() const {
         return m_version;
+    }
+
+    /// A warning beside the game, such as a setup that is not the root's; empty when it is over.
+    void warning(std::string_view text) {
+        printf("TET WARNING %.*s\n", static_cast<int>(text.size()), text.data());
+        fflush(stdout);
     }
 
     void error(bricks::tet::Error error) {

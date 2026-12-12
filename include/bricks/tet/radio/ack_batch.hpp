@@ -16,7 +16,7 @@ namespace bricks::tet {
  * @brief The root's acknowledgements waiting to go out, one per device: the highest event sequence it holds.
  *
  * The root adds a device only after its event is durable, and again for a duplicate, so a resident whose ack was lost
- * hears it again. Both game types use it (docs/radio.md). Up to 130 devices go in one `0xc2` frame, by Flood, so
+ * hears it again. Both game types use it (docs/radio.md). Up to 90 devices go in one `0xc2` frame, by Flood, so
  * residents two hops away hear it as they heard the request. Pending acks queue in a `std::deque`, whose fixed blocks
  * never move, and each device's place in it is a `PerDevice` lookup, so there is no resident limit and no scan. See
  * docs/radio.md.
@@ -35,8 +35,11 @@ class AckBatch final : public Airtime::Source {
         clear();
     }
 
-    /// Acknowledges device `owner`'s events up to `sequence`; no device (0) or an id past 48 bits is ignored.
-    void add(DeviceId owner, std::uint32_t sequence) {
+    /**
+     * Acknowledges device `owner`'s events up to `sequence`, of its admission with owner number `epoch`; no device (0)
+     * or an id past 48 bits is ignored. A newer admission's ack replaces an older one's.
+     */
+    void add(DeviceId owner, std::uint32_t sequence, std::uint32_t epoch = 0) {
         if (owner == 0 || owner > max_device_id)
             return;
 
@@ -44,11 +47,16 @@ class AckBatch final : public Airtime::Source {
 
         if (place) {
             auto& pending = m_pending[place - 1 - m_sent];
-            pending.sequence = std::max(pending.sequence, sequence);
+
+            if (epoch > pending.epoch)
+                pending = {.owner = owner, .sequence = sequence, .epoch = epoch};
+            else if (epoch == pending.epoch)
+                pending.sequence = std::max(pending.sequence, sequence);
+
             return;
         }
 
-        m_pending.push_back({.owner = owner, .sequence = sequence});
+        m_pending.push_back({.owner = owner, .sequence = sequence, .epoch = epoch});
         place = m_sent + m_pending.size();
     }
 

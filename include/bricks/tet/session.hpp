@@ -19,7 +19,7 @@ struct SessionResident {
     std::string device_type; ///< Device type, which selects the device adapter.
     std::function<std::uint64_t()> random;
     std::optional<Admission> own{}; ///< The class it plays and its setup row; none if it plays none.
-    std::uint32_t owner = 0;        ///< On a device under Bayou histories: its owner number from the root's answer.
+    std::uint32_t owner = 0;        ///< On a device: its owner number from the root's answer, 0 before one.
 };
 
 /**
@@ -81,6 +81,9 @@ class Session {
     virtual std::string warning() const {
         return {};
     }
+
+    /// The root answered this device's join with owner number `owner`, higher than any before in this session.
+    virtual void admitted(std::uint32_t) {}
 };
 
 } // namespace bricks::tet

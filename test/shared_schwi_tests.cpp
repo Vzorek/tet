@@ -956,6 +956,7 @@ void visit(Field& field) {
     out.byte(0xc1);
     out.number(static_cast<std::uint32_t>(field.node(Root).device().state().session));
     out.value(mac(West), 6);
+    out.number(device.owner);
     out.number(admitted + 1);
     out.byte(1);
     out.number(static_cast<std::uint32_t>(record.size()));

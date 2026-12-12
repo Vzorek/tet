@@ -24,10 +24,10 @@ export const partialFrames = {
    */
   reactionFixedBytes: 9,
   /**
-   * A request alone in a `0xc1` uplink frame: tag, session, the device's 6-byte id, first sequence, u8 count, u8 length,
-   * u8 type.
+   * A request alone in a `0xc1` uplink frame: tag, session, the device's 6-byte id, its owner number, first sequence, u8
+   * count, u8 length, u8 type.
    */
-  requestFixedBytes: 20,
+  requestFixedBytes: 25,
   /**
    * A `0xc0` state frame with the class's beacon and no LVar entries: tag, session, the 6-byte id, the sender's class,
    * sequence, digest and the entry count; the beacon runs to the frame's end.
@@ -74,10 +74,10 @@ function capturedBytes(captures: readonly Capture[]): number {
  */
 export const timelineBudget = {
   /**
-   * Entry bytes: the datagram less the register's header (format, counter, session, root, game, setup number, kind of
-   * root), the entry count and the packet's clock (docs/sessions.md).
+   * Entry bytes: the datagram less the register's header (format, counter, session, root, game, setup number, setup
+   * hash, kind of root), the entry count and the packet's clock (docs/sessions.md).
    */
-  capacity: partialFrames.datagramBytes - (1 + 8 + 4 + 6 + 8 + 2 + 1 + 2 + 8),
+  capacity: partialFrames.datagramBytes - (1 + 8 + 4 + 6 + 8 + 2 + 8 + 1 + 2 + 8),
   /** The first start at its widest: the type and an absolute time of up to 2^60. */
   firstStartBytes: 1 + 9,
   /** Kept for a root restart's pause, the start after it and one more restart's pause. */

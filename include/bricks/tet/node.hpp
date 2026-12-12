@@ -226,7 +226,8 @@ class Node {
                              .class_index = static_cast<std::uint8_t>(*index.find_class(played)),
                              .row = stored.device_row(m_mac, m_replicator.identifier()).value_or(Admission::no_row)};
 
-        const auto number = m_device.begin_session(*game, setup, m_root_capability, local_ms, self);
+        const auto number = m_device.begin_session(*game, setup, m_library.content_hash(setup_id(setup)),
+                                                   m_root_capability, local_ms, self);
         follow_register();
         push(local_ms);
         return number;
@@ -630,6 +631,9 @@ class Node {
             return;
         }
 
+        if (!bytes.empty() && bytes[0] == UplinkFrame::tag)
+            answer_stale(bytes, local_ms);
+
         load();
 
         if (m_session)
@@ -639,7 +643,14 @@ class Node {
     /// Does what is due, then sends what the airtime budget allows.
     void poll(std::uint64_t local_ms) {
         m_now = local_ms;
+
+        // The journal keeps the class stored on it, should a power cut have come before the firmware stored it too.
+        if (const auto& relinked = m_device.relinked(); !m_is_root && relinked && *relinked != m_stored)
+            store_class(*relinked);
+
+        rehash(local_ms);
         follow_register();
+        tell_again(local_ms);
         m_replicator.update(local_ms);
         m_device.poll(local_ms);
         load();
@@ -671,6 +682,14 @@ class Node {
      * the game, the error instead. The renderer does not run then: for several hard errors it cannot.
      */
     void tick(std::uint64_t local_ms) {
+        // A hardware that can show a warning beside the game is given each new one, and an empty one when it is over.
+        if constexpr (requires(H& hardware, std::string_view text) { hardware.warning(text); }) {
+            if (auto now = warning(); now != m_warned) {
+                m_warned = std::move(now);
+                m_hardware.warning(m_warned);
+            }
+        }
+
         if (const auto failed = error()) {
             m_hardware.error(*failed);
             m_shown.reset();
@@ -866,10 +885,20 @@ class Node {
 
     /**
      * @brief What the organizer should know while the game goes on, or empty: not a hard error, the session renders and
-     * takes input as before. Today only the root's refused timeline events (docs/sessions.md).
+     * takes input as before. On a device, that its copy of the setup is not the root's; on the root, its own warnings,
+     * such as refused timeline events (docs/sessions.md).
      */
     std::string warning() const {
-        return m_session ? m_session->warning() : std::string{};
+        const auto& control = m_device.state();
+        std::string out;
+
+        if (!m_is_root && m_loaded_setup && control.setup_hash && *m_loaded_setup != control.setup_hash)
+            out = "setup " + std::to_string(control.setup) + " differs from the root's: bring the device to the root";
+
+        if (const auto session = m_session ? m_session->warning() : std::string{}; !session.empty())
+            out += (out.empty() ? "" : "; ") + session;
+
+        return out;
     }
 
     /// Use when offering games on this root. Peers may still cache and play games with a full root.
@@ -987,6 +1016,8 @@ class Node {
                                          .id = m_node.m_mac,
                                          .class_index = class_index,
                                          .row = row,
+                                         .stored = !m_node.stored().empty(),
+                                         .fresh = m_node.fresh(),
                                          .type = m_node.m_device_type,
                                          .name = m_node.m_replicator.identifier()}
                                    .encode();
@@ -1010,6 +1041,7 @@ class Node {
         std::string name;
         std::uint64_t at_ms = 0;
         std::uint64_t waiting_session = 0; ///< The session it last waited in, or 0.
+        bool stored = false;               ///< Its last join said that it has a class stored on it.
     };
 
     /// The card on a device's reader as the root heard.
@@ -1036,7 +1068,10 @@ class Node {
     bool m_joining = false;    ///< This device passed its own checks and tells the root its class.
     bool m_admitted = false;   ///< The root answered its join with its class.
     bool m_changed_class = false; ///< Its class changed since it booted: it joins again whatever it kept.
-    std::uint32_t m_owner = 0; ///< Under a full root, its owner number from the root's answer.
+    std::uint32_t m_owner = 0; ///< Its owner number from the root's answer.
+    std::optional<Admission> m_own; ///< The class and row it plays in the loaded session, once it knows them.
+    std::optional<std::uint64_t> m_loaded_setup; ///< The hash of the setup copy the loaded session read.
+    std::string m_warned; ///< The warning the hardware was last given.
     std::string m_played;      ///< The class it plays in the loaded session, once it has begun to.
     std::string m_problem;
     std::optional<Error> m_error; ///< The hard error that stopped the session `m_loaded_session`.
@@ -1055,7 +1090,7 @@ class Node {
 
     std::optional<Shown> m_shown;
     std::optional<bayou::CardLabel> m_label; ///< Labelling mode: what the next card's persistent page gets.
-    std::optional<std::tuple<std::uint32_t, std::uint64_t, std::uint64_t>> m_followed; ///< Session, root and library version last pinned.
+    std::optional<std::tuple<std::uint32_t, std::uint64_t, std::uint64_t, std::uint64_t>> m_followed; ///< Session, root, setup hash and library version last pinned.
     Library m_library;
     Replicator m_replicator;
     Device m_device;
@@ -1066,6 +1101,8 @@ class Node {
     GuestFrame m_card{}; ///< The card on this device's reader, as visits read it.
     std::map<DeviceId, HeardGuest> m_guests; ///< Root: by host, of admitted devices only.
     std::map<DeviceId, Heard> m_heard;
+    std::uint64_t m_tell_again_at = 0; ///< Root: when `tell_again` looks next.
+    std::map<DeviceId, std::uint64_t> m_answered_at; ///< Root: when `answer_stale` last answered each device.
     mutable std::optional<Current> m_current;
     // Declared last so it is destroyed first: the session borrows the library, the device, its journal and the airtime.
     std::unique_ptr<Session> m_session;
@@ -1221,7 +1258,59 @@ class Node {
                             .class_name = class_name});
     }
 
-    /// Root: answers a device's join: it admitted the device with that class, under a full root as that owner.
+    /// Root: the session's setup was stored anew under its number; the register names the new copy from now on.
+    void rehash(std::uint64_t local_ms) {
+        const auto& control = m_device.state();
+        const auto id = setup_id(control.setup);
+
+        if (!m_is_root || !control.seq || control.root != m_mac || !m_library.contains(id) ||
+            m_library.content_hash(id) == control.setup_hash)
+            return;
+
+        if (m_device.rehash(m_library.content_hash(id), local_ms))
+            push(local_ms);
+    }
+
+    static constexpr std::uint64_t tell_again_ms = 6000;   ///< How often the root tells again what was not heard.
+    static constexpr std::uint64_t heard_lately_ms = 120'000; ///< Only to a device heard since.
+
+    /**
+     * Root: tells again, until it hears that each arrived, the class it stored on a device in its reach that is not
+     * admitted with it, and that a device has none any more which last joined with one stored on it. Only a join says
+     * that a device heard: a device that is told what it has already joins again.
+     */
+    void tell_again(std::uint64_t local_ms) {
+        const auto& control = m_device.state();
+
+        if (!m_is_root || !control.seq || control.root != m_mac || local_ms < m_tell_again_at)
+            return;
+
+        m_tell_again_at = local_ms + tell_again_ms;
+        const auto& [number, version, setup, notes, index] = current();
+        const auto lately = [&](std::optional<std::uint64_t> heard) {
+            return heard && *heard <= local_ms && local_ms - *heard < heard_lately_ms;
+        };
+
+        for (const auto& said : notes.devices) {
+            if (!said.link || said.link->empty() || !lately(std::get<2>(known(said.id))))
+                continue;
+
+            const auto* admission = control.admission(said.id);
+
+            if (!admission || admission->class_index >= index.classes.size() ||
+                index.classes[admission->class_index].name != *said.link)
+                tell(said.id, *said.link);
+        }
+
+        for (const auto& [id, heard] : m_heard) {
+            const auto* said = notes.device(id);
+
+            if (heard.stored && lately(heard.at_ms) && !(said && said->link && !said->link->empty()))
+                tell(id, {});
+        }
+    }
+
+    /// Root: answers a device's join: it admitted the device with that class, as that owner.
     void answer(DeviceId id, std::uint8_t class_index) {
         const auto& control = m_device.state();
         m_link_sender.send({.session = control.session,
@@ -1229,6 +1318,31 @@ class Node {
                             .what = LinkFrame::What::Joined,
                             .class_index = class_index,
                             .owner = control.owner(id)});
+    }
+
+    /**
+     * Root: a device's uplink frame that names an older owner number than its latest admission's comes from a device
+     * that missed the answer to its latest join, or kept an older one: it is answered again, once in a while.
+     */
+    void answer_stale(std::span<const std::uint8_t> bytes, std::uint64_t local_ms) {
+        const auto& control = m_device.state();
+
+        if (!m_is_root || !control.seq || control.root != m_mac)
+            return;
+
+        const auto frame = UplinkFrame::read(bytes);
+        const auto* admission = frame && frame->session == control.session ? control.admission(frame->owner) : nullptr;
+
+        if (!admission || frame->epoch == 0 || frame->epoch >= admission->owner)
+            return;
+
+        auto& at = m_answered_at[frame->owner];
+
+        if (at && local_ms < at + tell_again_ms)
+            return;
+
+        at = local_ms;
+        answer(frame->owner, admission->class_index);
     }
 
     /// A device: the root's word for it.
@@ -1248,34 +1362,87 @@ class Node {
         load();
 
         if (frame.what == LinkFrame::What::Joined) {
-            if (m_joining && frame.class_index == m_joiner.own().class_index && !m_admitted) {
-                m_admitted = true;
-                m_owner = frame.owner;
-                // Kept with the register, so that after a reboot it plays without asking again.
-                auto own = m_joiner.own();
-                own.owner = frame.owner;
-                m_device.admit(own);
-                stop_joining();
-                m_attempted.reset();
+            // Its first answer while it joins; later, only a newer owner number for the same class: the root admitted
+            // it again, and an older answer still on its way says nothing.
+            if (!m_own || frame.class_index != m_own->class_index || (m_admitted ? frame.owner <= m_owner : !m_joining))
+                return;
 
-                if (m_status == Status::Loaded)
-                    m_problem.clear();
+            m_admitted = true;
+            m_owner = frame.owner;
+            // Kept with the register, so that after a reboot it plays without asking again.
+            auto own = *m_own;
+            own.owner = frame.owner;
+            m_device.admit(own);
+            stop_joining();
+            m_attempted.reset();
 
-                load();
-            }
+            if (m_status == Status::Loaded)
+                m_problem.clear();
 
+            if (m_session)
+                m_session->admitted(frame.owner);
+
+            load();
             return;
         }
 
-        // Told again after its class did not fit, it tries again.
-        if (m_stored == frame.class_name && m_error != Error::Setup)
+        // Told again after its class did not fit, it tries again. Told what it has already, it joins again, which
+        // tells the root that it heard.
+        if (stored() == frame.class_name && m_error != Error::Setup) {
+            rejoin();
             return;
+        }
+
+        const auto again = m_played.empty() || m_played != played_with(frame.class_name);
+
+        // The journal first, then the firmware's storage: after a power cut between the two, the journal's word counts.
+        if (again ? !begin_again(frame.class_name) : !m_device.relink(frame.class_name))
+            return fail(Error::StorageFull, m_device._error);
 
         store_class(frame.class_name);
 
-        // A class it plays already it goes on playing.
-        if (m_played.empty() || m_played != frame.class_name)
-            begin_again();
+        if (!again)
+            rejoin();
+    }
+
+    /// The class the organizer stored on this device, or empty: what its journal says, if its class changed in this
+    /// session, else what the firmware keeps.
+    const std::string& stored() const {
+        const auto& relinked = m_device.relinked();
+        return !m_is_root && relinked ? *relinked : m_stored;
+    }
+
+    /// Its journal started over in this session and the root has not admitted it since: it needs a new owner number.
+    bool fresh() const {
+        return !m_is_root && m_device.relinked() && !m_device.state().admission(m_mac);
+    }
+
+    /// The class it would play in the loaded session with `stored` stored on it; empty if it does not know yet.
+    std::string played_with(const std::string& stored) const {
+        const auto& control = m_device.state();
+
+        if (!m_library.contains(setup_id(control.setup)) || !m_library.contains(control.game))
+            return {};
+
+        const auto index = decode_package_index(m_library.package_source(control.game));
+
+        if (!stored.empty() && index.find_class(stored))
+            return stored;
+
+        return played_class(own_row(decode_setup(m_library.read(setup_id(control.setup)))), m_class_name);
+    }
+
+    /// A device that plays: it joins again with its class, and the root answers with the admission it has.
+    void rejoin() {
+        if (m_is_root || !m_own || m_status != Status::Loaded)
+            return;
+
+        m_admitted = false;
+
+        if (!std::exchange(m_joining, true)) {
+            m_joiner.start(*m_own);
+            m_airtime.flood().adapt(true);
+        }
     }
 
     /// The class the organizer stored on this device is its own from now on, also after a reboot; none when taken away.
@@ -1288,9 +1455,10 @@ class Node {
 
     /**
      * Its class is settled anew, also after one it could not join with: what it played of the session so far is
-     * dropped, and its journal starts over, so that it plays its class from the start (docs/sessions.md).
+     * dropped, and its journal starts over, so that it plays its class from the start (docs/sessions.md). `stored` is
+     * the class the organizer stored on it now, which the journal keeps. False if the journal refused it.
      */
-    void begin_again() {
+    bool begin_again(const std::string& stored) {
         const auto had = !m_played.empty();
         m_changed_class = true;
         unload();
@@ -1299,10 +1467,34 @@ class Node {
         m_attempted.reset();
         m_admitted = false;
         m_owner = 0;
+        m_own.reset();
         m_card.class_index = GuestFrame::no_class;
 
-        if (had && !m_device.begin_again())
-            return fail(Error::StorageFull, m_device._error);
+        // Shared values are the game's, whatever the class: its writes and the root's last answer go on with it, so
+        // that it numbers its writes on and still sends those not counted.
+        std::vector<std::vector<std::uint8_t>> carried;
+        std::vector<std::uint8_t> answer;
+
+        if (had)
+            m_device.journal().records([&](const auto&, std::span<const std::uint8_t> bytes, std::size_t) {
+                if (bytes[0] == partial::LocalRecords::write_kind)
+                    carried.emplace_back(bytes.begin(), bytes.end());
+                else if (bytes[0] == partial::LocalRecords::answer_kind)
+                    answer.assign(bytes.begin(), bytes.end());
+
+                return true;
+            });
+
+        if (!answer.empty())
+            carried.insert(carried.begin(), std::move(answer));
+
+        if (had ? !m_device.begin_again(stored) : !m_device.relink(stored))
+            return false;
+
+        for (const auto& record : carried) {
+            if (!m_device.journal().append(record))
+                return false;
+        }
 
         if (m_error == Error::Setup || m_status == Status::Invalid) {
             m_error.reset();
@@ -1311,6 +1503,8 @@ class Node {
 
         if (!m_error)
             settle(Status::Waiting, "");
+
+        return true;
     }
 
     /// The class this device plays in this game: the root plays the game itself; a device the class the organizer
@@ -1321,16 +1515,16 @@ class Node {
         if (m_is_root && game != index.classes.end())
             return game->name;
 
-        if (!m_is_root && !m_stored.empty() && index.find_class(m_stored))
-            return m_stored;
+        if (!m_is_root && !stored().empty() && index.find_class(stored()))
+            return stored();
 
         return played_class(own_row(setup), m_class_name);
     }
 
     /// The class this device plays by this setup, before it has the game: one stored on it, else its row's, else its own.
     std::string own_class(const Setup& setup) const {
-        if (!m_is_root && !m_stored.empty())
-            return m_stored;
+        if (!m_is_root && !stored().empty())
+            return stored();
 
         return played_class(own_row(setup), m_class_name);
     }
@@ -1417,16 +1611,16 @@ class Node {
     /// Fetch and keep everything reachable from the register: its setup and game, which only the root serves.
     void follow_register() {
         const auto& control = m_device.state();
-        const std::tuple state{control.session, control.root, m_library._version};
+        const std::tuple state{control.session, control.root, control.setup_hash, m_library._version};
 
         if (control.seq == 0 || m_followed == state)
             return;
 
         m_followed = state;
-        std::vector<std::uint64_t> ids{setup_id(control.setup), control.game};
-        std::set<std::uint64_t> pinned(ids.begin(), ids.end());
-        m_library.pin(std::move(pinned));
-        m_replicator.require(std::move(ids));
+        m_library.pin({setup_id(control.setup), control.game});
+        // A register that names no hash (0) takes any copy under the number.
+        const auto hash = control.setup_hash ? std::optional(control.setup_hash) : std::nullopt;
+        m_replicator.require({{.id = setup_id(control.setup), .hash = hash}, {.id = control.game}});
     }
 
     /// Label the card on the reader, `NoEvent` once it holds the label; the next card gets the next marking.
@@ -1449,6 +1643,10 @@ class Node {
         if (control.session != m_loaded_session || control.root != m_loaded_root)
             switch_session(control);
 
+        if (m_loaded_setup && *m_loaded_setup != control.setup_hash && control.setup_hash &&
+            m_library.contains(setup_id(control.setup), control.setup_hash) && !m_error)
+            reload();
+
         // Only a missing object, or the root's answer, is worth another attempt.
         const std::pair attempt_key{m_library._version, m_admitted};
 
@@ -1470,6 +1668,29 @@ class Node {
         }
     }
 
+    /**
+     * The register's copy of the setup arrived in place of the one the session loaded: it loads again from its journal,
+     * as after a reboot. A device whose class the new copy changes starts that class over.
+     */
+    void reload() {
+        if (!m_is_root && !m_played.empty() && played_with(stored()) != m_played) {
+            if (!begin_again(stored()))
+                fail(Error::StorageFull, m_device._error);
+
+            return;
+        }
+
+        unload();
+        m_loaded_setup.reset();
+        m_attempted.reset();
+        m_admitted = false;
+        m_owner = 0;
+        m_own.reset();
+        m_played.clear();
+        stop_joining();
+        settle(Status::Waiting, "");
+    }
+
     /// The old session's histories go first; they wrote to the journal's previous session, which a new session released.
     void switch_session(const Register& control) {
         m_card.class_index = GuestFrame::no_class;
@@ -1479,6 +1700,8 @@ class Node {
         m_attempted.reset();
         m_admitted = false;
         m_owner = 0;
+        m_own.reset();
+        m_loaded_setup.reset();
         m_played.clear();
         m_status = Status::Waiting;
         m_problem.clear();
@@ -1564,7 +1787,8 @@ class Node {
             return;
 
         const auto waits = frame.class_index == JoinFrame::no_class ? control.session : 0;
-        m_heard[frame.id] = {.type = frame.type, .name = frame.name, .at_ms = local_ms, .waiting_session = waits};
+        m_heard[frame.id] = {
+            .type = frame.type, .name = frame.name, .at_ms = local_ms, .waiting_session = waits, .stored = frame.stored};
 
         const auto& [number, version, setup, notes, index] = current();
         const auto* said = notes.device(frame.id);
@@ -1577,17 +1801,24 @@ class Node {
             return;
         }
 
+        // A class stored on it that these notes do not hold is of another setup, or was taken away: it goes.
+        if (!link && frame.stored) {
+            tell(frame.id, {});
+            return;
+        }
+
         const auto row = frame.row == Admission::no_row || frame.row < setup.rows.size();
 
         if (frame.class_index >= index.classes.size() || index.classes[frame.class_index].guest ||
             index.classes[frame.class_index].root || !row)
             return;
 
-        // A device admitted with this class and row already missed the answer.
+        // A device admitted with this class and row already missed the answer, unless it started over since: its records
+        // begin again at 1, under a new owner number.
         const Admission admission{.id = frame.id, .class_index = frame.class_index, .row = frame.row};
         const auto* known = control.admission(frame.id);
 
-        if ((known && known->same(admission)) || m_device.admit(admission))
+        if ((known && known->same(admission) && !frame.fresh) || m_device.admit(admission, frame.fresh))
             answer(frame.id, frame.class_index);
     }
 
@@ -1609,6 +1840,7 @@ class Node {
             return;
 
         const auto setup = decode_setup(m_library.read(setup_id(control.setup)));
+        m_loaded_setup = m_library.content_hash(setup_id(control.setup));
 
         if (!m_is_root && own_class(setup).empty()) {
             wait_for_class(control, setup);
@@ -1620,6 +1852,13 @@ class Node {
 
         // Only the index is read here; class code is read range by range as it is loaded.
         const auto index = decode_package_index(m_library.package_source(control.game));
+
+        // A setup of another game under this number is none: the root's copy is on its way.
+        if (setup.game != index.name) {
+            m_loaded_setup.reset();
+            m_problem = "waiting for setup " + std::to_string(control.setup) + " of game " + index.name;
+            return;
+        }
 
         // Partial root distributes packages and session control, without replay or archival.
         if (!supports_root(control.root_type, index.required_root))
@@ -1648,7 +1887,7 @@ class Node {
                 const auto* row = own_row(setup);
 
                 // One that nobody gave it here it only has of another game, or of another time.
-                if (!m_stored.empty() || (row && !row->class_name.empty()))
+                if (!stored().empty() || (row && !row->class_name.empty()))
                     fail(Error::Setup, problem);
                 else
                     wait_for_class(control, setup, problem);
@@ -1657,6 +1896,7 @@ class Node {
             }
 
             own = own_admission(index, setup);
+            m_own = own;
 
             // Admitted so before a reboot, it has its owner number already. Once its class changed, only the root knows
             // which admission is its latest.

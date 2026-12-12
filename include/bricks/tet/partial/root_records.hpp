@@ -268,14 +268,15 @@ struct RootSnapshot {
 };
 
 /**
- * @brief A full root's `D` record: a device's record as it was admitted. Kind, the device's 6-byte id, then the record
- * as sent. See docs/full-root.md.
+ * @brief A full root's `D` record: a device's record as it was admitted. Kind, the device's 6-byte id, the owner number
+ * of the admission it was made under as a varint, then the record as sent. See docs/full-root.md.
  */
 struct DeviceRecord {
     static constexpr std::uint8_t kind = 'D';
-    static constexpr std::size_t header_bytes = 1 + device_id_bytes;
+    static constexpr std::size_t header_bytes = 1 + device_id_bytes + 1; ///< At least: a one-byte owner number.
 
     DeviceId device = 0;
+    std::uint32_t owner = 0; ///< The owner number of the admission it was made under.
     std::span<const std::uint8_t> record{};
 
     static bool is(std::span<const std::uint8_t> bytes) {
@@ -287,6 +288,7 @@ struct DeviceRecord {
         bayou::detail::PacketWriter out(out_bytes);
         out.byte(kind);
         out.value(device, device_id_bytes);
+        out.number(owner);
         out.bytes(record);
         return out.written();
     }
@@ -298,40 +300,11 @@ struct DeviceRecord {
 
         DeviceRecord out;
         bayou::detail::PacketReader in(bytes.subspan(1));
-        in.value(out.device, device_id_bytes);
-        out.record = bytes.subspan(header_bytes);
-        return out;
-    }
-};
 
-/// A full root's `O` record: from here on `device` plays a new class, admitted again, and the root's view of it starts
-/// over; its `D` records before this one were of its old class.
-struct Restart {
-    static constexpr std::uint8_t kind = 'O';
-    static constexpr std::size_t bytes = 1 + device_id_bytes;
+        if (!in.value(out.device, device_id_bytes) || !in.number(out.owner) || !in.ok())
+            throw std::runtime_error("not a device's record");
 
-    DeviceId device = 0;
-
-    static bool is(std::span<const std::uint8_t> in) {
-        return in.size() == bytes && in[0] == kind;
-    }
-
-    /// The bytes, into `out_bytes`; nothing if they do not fit it.
-    std::optional<std::span<const std::uint8_t>> encode(std::span<std::uint8_t> out_bytes) const {
-        bayou::detail::PacketWriter out(out_bytes);
-        out.byte(kind);
-        out.value(device, device_id_bytes);
-        return out.written();
-    }
-
-    /// @throws std::runtime_error If `in` is not an `O` record.
-    static Restart decode(std::span<const std::uint8_t> in) {
-        if (!is(in))
-            throw std::runtime_error("not a restart record");
-
-        Restart out;
-        bayou::detail::PacketReader reader(in.subspan(1));
-        reader.value(out.device, device_id_bytes);
+        out.record = bytes.subspan(bytes.size() - in.remaining());
         return out;
     }
 };

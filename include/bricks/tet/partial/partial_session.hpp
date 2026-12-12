@@ -356,6 +356,14 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
                        : std::string{};
     }
 
+    /// The root admitted this device as `owner`: its records name that number from now on.
+    void admitted(std::uint32_t owner) override {
+        m_resident.owner = owner;
+
+        if (m_local && m_full_root)
+            m_records.readmitted(owner);
+    }
+
     /// Timeline events the timeline refused; under a full root, a journal too small for the game, a full table of shared
     /// values and the devices whose records no longer apply.
     std::string warning() const override {
@@ -640,7 +648,6 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
     /// Records admitted, root events, devices in the views and shared writes counted then.
     std::tuple<std::uint64_t, std::uint32_t, std::size_t, std::uint32_t> m_checked;
     std::size_t m_class_index = 0; ///< This resident's class.
-    bool m_root_open = false;      ///< The root's play replayed its journal: what it learns now, it journals.
     std::size_t m_members = 0;                ///< Admissions joined to the views and publications.
     std::uint32_t m_session = 0;
     std::vector<Airtime::Source*> m_attached;
@@ -769,7 +776,6 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
                     open_views(session, index, code, external);
 
                 m_root->open(session, m_resident.mac, context, external);
-                m_root_open = true;
                 m_device.recovered_time(m_root->session());
             } else {
                 m_local = std::make_unique<LocalPlay>(*m_game, m_device.journal(), *m_carrier, m_outbox);
@@ -888,7 +894,7 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
 
     /// A device's records go to the full root through `m_records`, which also decides what its journal may reclaim.
     void open_records(std::uint32_t session) {
-        m_records.open(session, m_resident.mac, m_device.journal(), m_resident.random());
+        m_records.open(session, m_resident.mac, m_device.journal(), m_resident.random(), m_resident.owner);
         m_device.journal().use(&m_records);
         m_local->uploads = &m_records;
     }
@@ -1002,7 +1008,8 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
     /**
      * A full root's admissions joined to its views and publications, every device but the root and guests, each
      * publishing its committed global values under its owner number: its admission's place plus two. A device
-     * admitted again, with another class, starts over under its new number.
+     * admitted again, with another class, starts over under its new number. At boot the views are of the latest
+     * admissions before the journal replays.
      */
     void join_members() {
         if (!m_full_root || !m_views)
@@ -1026,13 +1033,9 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
                 continue;
             }
 
-            if (const auto* known = m_views->device(admission.id)) {
+            // Its records name the owner number they were made under, so the old view's go nowhere, live or replayed.
+            if (const auto* known = m_views->device(admission.id))
                 m_publications.remove(known->owner);
-
-                // Live, the root journals that the view starts over; at boot its journal says so already.
-                if (m_root_open)
-                    m_root->restarted(admission.id);
-            }
 
             const auto& device = m_views->add(admission.id, owner, admission.class_index, setup_row(admission.id));
             m_publications.add({.owner = owner,

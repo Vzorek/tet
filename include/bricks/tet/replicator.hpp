@@ -24,8 +24,9 @@ namespace bricks::tet {
  * @brief Brings a device the objects it needs from the root in its reach.
  *
  * A device asks for the objects it needs until the root, one hop away, sends all their chunks. Only the root serves
- * objects; devices pass none on. A game is stored only once its hash matches, a setup under the number it was asked
- * for. See docs/sessions.md.
+ * objects; devices pass none on. A game is stored only once its hash matches, a setup under the number it was asked for
+ * and with the hash the register names. A stored setup whose hash is not the one wanted is fetched again. See
+ * docs/sessions.md.
  *
  * Wire formats, little endian:
  * Advertise 'A', u8 version, u64 mac, str8 device_type, u8 root, str8 identifier (empty: none),
@@ -85,11 +86,17 @@ class Replicator final : public Airtime::Source {
 
     const std::string& identifier() const { return m_identifier; }
 
+    /// An object this device needs: its id, and the hash of its bytes if the id does not name its contents.
+    struct Required {
+        std::uint64_t id = 0;
+        std::optional<std::uint64_t> hash{};
+    };
+
     /**
      * @brief Objects this device needs, most important first.
      */
-    void require(std::vector<std::uint64_t> ids) {
-        m_required = std::move(ids);
+    void require(std::vector<Required> objects) {
+        m_required = std::move(objects);
     }
 
     static bool handles(std::uint8_t magic) {
@@ -182,7 +189,7 @@ class Replicator final : public Airtime::Source {
     std::size_t m_limit;
     bool m_is_root;
     std::function<std::uint64_t()> m_random;
-    std::vector<std::uint64_t> m_required;
+    std::vector<Required> m_required;
     std::map<std::uint64_t, Assembly> m_assemblies;
     std::set<std::uint64_t> m_rejected; ///< Intact objects this firmware cannot read.
     std::vector<Pending> m_pending;
@@ -254,8 +261,10 @@ class Replicator final : public Airtime::Source {
     std::vector<std::uint64_t> wanted() const {
         std::vector<std::uint64_t> out;
 
-        for (const auto id : m_required) {
-            if (id != 0 && !m_library.contains(id) && !m_rejected.contains(id))
+        for (const auto& [id, hash] : m_required) {
+            const auto stored = hash ? m_library.contains(id, *hash) : m_library.contains(id);
+
+            if (id != 0 && !stored && !m_rejected.contains(id))
                 out.push_back(id);
         }
 
@@ -408,7 +417,9 @@ class Replicator final : public Airtime::Source {
 
         // Damaged on the way, or not what was asked for, so start over.
         try {
-            if (stored_id(bytes) != id)
+            const auto wanted = std::ranges::find(m_required, id, &Required::id);
+
+            if (stored_id(bytes) != id || (wanted != m_required.end() && wanted->hash && object_id(bytes) != *wanted->hash))
                 return;
         } catch (const std::exception&) {
             return;

@@ -296,13 +296,17 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
 
     /**
      * A device's records from a `0xc1` frame, under a full root: each next one is archived as a `D` record, applied to
-     * its views, then acknowledged; one already admitted is acknowledged again. A gap, a device not yet listed or a
-     * full journal stops the frame.
+     * its views, then acknowledged; one already admitted is acknowledged again. Only a frame of the device's latest
+     * admission counts, by its owner number: one of an earlier class, or of an admission the views do not have yet,
+     * is ignored. A gap, a device not yet listed or a full journal stops the frame.
      */
     void records(std::span<const std::uint8_t> bytes) {
         const auto frame = UplinkFrame::read(bytes);
 
         if (!frame || frame->session != m_session || m_full)
+            return;
+
+        if (const auto* device = views->device(frame->owner); !device || device->owner != frame->epoch)
             return;
 
         for (std::size_t i = 0; i < frame->count; ++i) {
@@ -311,14 +315,14 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
 
             if (result == RootViews::Result::Duplicate) {
                 ++_duplicates;
-                m_acks.add(frame->owner, views->device(frame->owner)->admitted);
+                m_acks.add(frame->owner, views->device(frame->owner)->admitted, frame->epoch);
                 continue;
             }
 
             if (result != RootViews::Result::Next)
                 return;
 
-            const DeviceRecord archived{.device = frame->owner, .record = frame->events[i]};
+            const DeviceRecord archived{.device = frame->owner, .owner = frame->epoch, .record = frame->events[i]};
             const auto record = archived.encode(m_buffer);
 
             if (!record || !m_journal.append(*record)) {
@@ -327,25 +331,8 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
             }
 
             admit(archived);
-            m_acks.add(frame->owner, number);
+            m_acks.add(frame->owner, number, frame->epoch);
         }
-    }
-
-    /**
-     * Under a full root, `device` was admitted again with another class and its view starts over: journaled as an `O`
-     * record, so that boot replays to the new view only its records from here on (docs/full-root.md).
-     * @return False if the journal refused it; the root stops acknowledging then.
-     */
-    bool restarted(DeviceId device) {
-        const Restart restart{.device = device};
-        const auto record = restart.encode(m_buffer);
-
-        if (m_full || !record || !m_journal.append(*record)) {
-            m_full = true;
-            return false;
-        }
-
-        return true;
     }
 
     /**
@@ -964,19 +951,10 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     }
 
     /// Rebuilds the root from its session: newest first to the newest `P`, then forward from it through the class. A
-    /// device's `D` records before its last `O` were of a class it no longer plays, whose view is gone.
+    /// device's `D` records of another owner number than its view's were of a class it no longer plays, whose view is
+    /// gone.
     void recover() {
         std::optional<std::size_t> from;
-        std::map<DeviceId, std::size_t> restarted;
-
-        if (views) {
-            m_journal.records([&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t index) {
-                if (Restart::is(bytes))
-                    restarted[Restart::decode(bytes).device] = index;
-
-                return true;
-            });
-        }
 
         m_journal.records(
             [&](const DeviceJournal::Entry& entry, std::span<const std::uint8_t> bytes, std::size_t index) {
@@ -997,13 +975,10 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
                 if (from && index <= *from)
                     return true;
 
-                if (views && Restart::is(bytes))
-                    return true;
-
                 if (views && DeviceRecord::is(bytes)) {
                     const auto record = DeviceRecord::decode(bytes);
 
-                    if (const auto last = restarted.find(record.device); last == restarted.end() || index > last->second)
+                    if (const auto* device = views->device(record.device); device && device->owner == record.owner)
                         admit(record);
 
                     return true;

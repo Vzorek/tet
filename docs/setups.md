@@ -1,6 +1,6 @@
 # Setups
 
-A *setup* says what a game needs to know before it starts: the game's values, and which devices and cards play what, with what values. Each setup has a number from 1 to 65535; devices know it by that number.
+A *setup* says what a game needs to know before it starts: the game's values, and which devices and cards play what, with what values. Each setup has a number from 1 to 65535; devices know it by that number and by the hash of its contents, so an edited setup reaches them ([sessions](sessions.md#the-register)).
 
 A setup is a TypeScript file beside the game: `setup.ts`, or one file for each in `setups/`, such as `setups/long-day.ts`. The organizer loads it on the [admin page](admin.md#setups), and may change its values there.
 

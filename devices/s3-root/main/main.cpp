@@ -415,6 +415,12 @@ class ConsoleHardware {
         return m_version;
     }
 
+    /// A warning beside the game, such as a setup that is not the root's; empty when it is over.
+    void warning(std::string_view text) {
+        printf("TET WARNING %.*s\n", static_cast<int>(text.size()), text.data());
+        fflush(stdout);
+    }
+
     void error(bricks::tet::Error error) {
         if (m_error == error)
             return;

@@ -247,6 +247,7 @@ Both keep the root setting, class, name and failure log.
 - **`TET LASTFAIL <error> session=<session> uptime=<ms> <reason>`**: at boot: the last failure logged.
 - **`TET OUTPUT <ms> <output>`**: the screen changed; `null` without a game.
 - **`TET ERROR <Name>`**: a hard error stopped the game.
+- **`TET WARNING <text>`**: a new warning, the game goes on ([troubleshooting](troubleshooting.md#a-warning)); empty when it is over.
 - **`TET FAIL <reason>`**: an unexpected error reached the main loop; the game stops with the hard error `Internal` (`Memory` for a failed allocation) until a new session ([recovery](devices.md#recovery)).
 - **`TET NVS <error>: erased`**: at boot, NVS could not be read and was erased: the root setting, class and name are gone.
 - **`TET BLINK`**: the organizer asked it to show itself. Not on `rg_box`.

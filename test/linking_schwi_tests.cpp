@@ -9,7 +9,9 @@
 #include "support/runtime_packages.hpp"
 #include "support/schwi_common.hpp"
 
+#include <cstdlib>
 #include <functional>
+#include <map>
 #include <iostream>
 #include <memory>
 #include <random>
@@ -39,6 +41,10 @@ struct Resident {
     std::chrono::milliseconds now{0};
     bool off = false;  ///< It neither polls nor hears.
     bool deaf = false; ///< It polls but does not hear.
+    bool no_joins = false; ///< It does not hear joins.
+    bool no_poll = false;  ///< It hears but does not poll.
+    bool no_answers = false; ///< It does not hear the root's answers to joins.
+    bool unstored = false; ///< Its flash does not keep a class linked to it: the power goes before.
     std::string class_name; ///< What it declares.
     std::string linked;     ///< The class linked to it, as its flash keeps it.
     int blinks = 0;
@@ -67,14 +73,26 @@ struct Resident {
             mac(index), "generic", class_name, Router::max_payload_size, index == Root, [this] { return random(); },
             tet::RootType::Full);
         node->set_stored_class(linked);
-        node->on_link = [this](const std::string& given) { linked = given; };
+        node->on_link = [this](const std::string& given) {
+            if (!unstored)
+                linked = given;
+        };
         node->on_blink = [this] { ++blinks; };
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
             router->send(packet(bytes), ttl);
         };
         node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { router->send(packet(bytes), 1); };
         router->register_callback(
-            [this](Packet received) { node->receive(mac(received.source.value - 1u), received.payload, local()); });
+            [this](Packet received) {
+                if (no_joins && !received.payload.empty() && received.payload[0] == tet::JoinFrame::tag)
+                    return;
+
+                if (const auto link = tet::LinkFrame::read(received.payload);
+                    no_answers && link && link->what == tet::LinkFrame::What::Joined)
+                    return;
+
+                node->receive(mac(received.source.value - 1u), received.payload, local());
+            });
     }
 
     std::uint64_t local() const {
@@ -154,7 +172,7 @@ struct Field {
         for (const auto end = now + duration; now < end; now += 20ms) {
             for (std::size_t i = 0; i < Count; ++i)
                 sim.at(now + 20ms, nodes[i], Act{.run = [this, i](std::uint64_t local) {
-                    if (!resident(i).off)
+                    if (!resident(i).off && !resident(i).no_poll)
                         node(i).poll(local);
                 }});
 
@@ -396,6 +414,116 @@ bool agrees(Field& field, std::size_t i) {
     return settled();
 }
 
+/// Relinked before the first start, there and back, while another is unlinked and linked again: the root keeps a view
+/// of each, and the records of both reach it.
+void relinked_in_lobby(Field& field) {
+    require(field.becomes(One, "waiting -") && field.becomes(Two, "waiting -"), "devices wait");
+    field.console("link altar " + field.text(One) + " " + field.text(Two));
+    require(field.becomes(One, "joined altar") && field.becomes(Two, "joined altar"), "both linked");
+
+    require(field.console("param hit 60") == "TET OK param hit 60", "a param before the start");
+    field.console("link shrine " + field.text(Two));
+    for (int i = 0; i < 1000 && field.resident(Two).linked != "shrine"; ++i)
+        field.pass(20ms);
+    field.pass(700ms);
+    field.console("link altar " + field.text(Two));
+    field.pass(500ms);
+    field.console("unlink " + field.text(One));
+    require(field.becomes(One, "waiting -"), "unlinked");
+    field.console("link altar " + field.text(One));
+    require(field.becomes(One, "joined altar") && field.becomes(Two, "joined altar"), "both altar again");
+
+    field.start();
+    field.pass(3000ms);
+    require(field.plays(One, "hit") && field.plays(Two, "hit"), "both play");
+    require(agrees(field, One), "the root has a view of the one unlinked and linked again");
+    require(agrees(field, Two), "and of the one relinked there and back");
+}
+
+/// Unlinked in the game and linked to its old class again: it starts that class over, the root admits it anew, and
+/// its records reach the new view.
+void unlinked_and_back(Field& field) {
+    require(field.becomes(One, "waiting -"), "a device waits");
+    field.console("link altar " + field.text(One));
+    require(field.becomes(One, "joined altar"), "linked");
+    field.start();
+    field.pass(3000ms);
+    require(field.plays(One, "hit") && field.plays(One, "hit") && agrees(field, One), "it plays altar");
+    const auto owner = field.node(Root).device().state().admission(mac(One))->owner;
+
+    field.console("unlink " + field.text(One));
+    require(field.becomes(One, "waiting -"), "unlinked");
+    field.console("link altar " + field.text(One));
+    require(field.becomes(One, "joined altar") && field.node(Root).device().state().admission(mac(One))->owner > owner,
+            "admitted again, with a new owner number");
+    require(field.plays(One, "hit") && agrees(field, One), "its new records reach the root");
+}
+
+/// Changed to shrine while the root's answer does not reach it, then back to altar: the root admits it anew each time,
+/// and the device keeps the latest owner number, also after a reboot.
+void there_and_back_unanswered(Field& field) {
+    require(field.becomes(One, "waiting -"), "a device waits");
+    field.console("link altar " + field.text(One));
+    require(field.becomes(One, "joined altar"), "linked");
+    field.start();
+    field.pass(3000ms);
+    require(field.plays(One, "hit") && agrees(field, One), "it plays altar");
+    const auto first = field.node(Root).device().state().admission(mac(One))->owner;
+
+    field.resident(One).no_answers = true;
+    field.console("link shrine " + field.text(One));
+    for (int i = 0; i < 3000; ++i) {
+        const auto* admission = field.node(Root).device().state().admission(mac(One));
+
+        if (admission && admission->class_index == 1)
+            break;
+
+        field.pass(20ms);
+    }
+
+    field.pass(1000ms);
+    field.console("link altar " + field.text(One));
+    field.pass(1000ms);
+    field.resident(One).no_answers = false;
+    require(field.becomes(One, "joined altar") && agrees(field, One), "back to altar");
+    const auto latest = field.node(Root).device().state().admission(mac(One))->owner;
+    require(latest > first + 1, "a new owner number for altar");
+    require(field.node(One).device().state().admission(mac(One))->owner == latest, "which the device keeps");
+
+    field.restart(One);
+    field.pass(3000ms);
+    require(field.node(One).device().state().admission(mac(One))->owner == latest &&
+                field.plays(One, "hit") && agrees(field, One),
+            "after a reboot too");
+}
+
+/// A class changed in the game, and the power goes after the device's journal started over but before its flash kept
+/// the class: at boot the journal's word counts, and it plays the new class with no record of the old one.
+void cut_before_store(Field& field) {
+    require(field.becomes(One, "waiting -"), "a device waits");
+    field.console("link altar " + field.text(One));
+    require(field.becomes(One, "joined altar"), "linked");
+    field.start();
+    field.pass(3000ms);
+    require(field.plays(One, "hit") && field.plays(One, "hit") && agrees(field, One), "it plays altar");
+
+    field.resident(One).unstored = true;
+    field.console("link shrine " + field.text(One));
+    for (int i = 0; i < 1000 && !field.plays(One, "heal"); ++i)
+        field.pass(20ms);
+
+    require(field.resident(One).linked == "altar", "its flash still says altar");
+    field.resident(One).unstored = false;
+    field.resident(One).deaf = true;
+    field.restart(One);
+    field.pass(1000ms);
+    require(field.resident(One).linked == "shrine" && field.plays(One, "heal"),
+            "at boot, out of the root's reach, it keeps the journal's class");
+    field.resident(One).deaf = false;
+    require(field.becomes(One, "joined shrine") && field.plays(One, "heal") && agrees(field, One),
+            "and plays shrine, as the root's view does");
+}
+
 /// A class changed in the game, then the root and the device reboot: the root's view is of the new class alone, with
 /// the device's records since the change, and both play on.
 void changed_then_rebooted(Field& field) {
@@ -430,29 +558,148 @@ void told_later(Field& field) {
     require(field.becomes(One, "joined altar"), "it joins when it is on again");
 }
 
-/// A setup stored under a number used already replaces it on the root; a device that has the old one keeps it.
+/// A setup stored under a number used already replaces it on the root, and the register names the new copy by its
+/// hash: a device with the old copy warns until it is beside the root again, then fetches the new one.
 void numbers(Field& field) {
     auto& root = field.node(Root);
     auto& library = root.library();
     require(field.becomes(Own, "joined altar"), "ready");
+    const auto value = [&](std::size_t i, std::uint16_t number) {
+        return tet::decode_setup(field.node(i).library().read(tet::setup_id(number))).info.front().value;
+    };
 
+    // Own hears the register through Two, but not the root.
+    field.place(Two, 2);
+    field.place(Own, 5);
     auto edited = tet::decode_setup(library.read(tet::setup_id(field.setup)));
     edited.info.front().value = 55;
     library.put(tet::encode(edited));
-    require(tet::decode_setup(library.read(tet::setup_id(field.setup))).info.front().value == 55,
-            "the root keeps the new one under the same number");
+    require(value(Root, field.setup) == 55, "the root keeps the new one under the same number");
+    field.pass(15'000ms);
+    field.act(Own, [](tet::test::Node& n, std::uint64_t local) { n.tick(local); });
+    require(value(Own, field.setup) == 100 && field.node(Own).warning().find("differs") != std::string::npos &&
+                !field.node(Own).hardware()._warning.empty() && !field.node(Own).error(),
+            "away from the root, a device with the old copy warns and plays on");
 
-    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.create_session(field.setup, local); });
-    require(field.becomes(Own, "joined altar"), "a new session of it");
-    require(tet::decode_setup(field.node(Own).library().read(tet::setup_id(field.setup))).info.front().value == 100,
-            "a device that had the old one keeps it: the organizer must use a new number");
+    field.place(Own, 0);
+    for (int i = 0; i < 120 && value(Own, field.setup) != 55; ++i)
+        field.pass(1000ms);
+
+    field.act(Own, [](tet::test::Node& n, std::uint64_t local) { n.tick(local); });
+    require(value(Own, field.setup) == 55 && field.node(Own).warning().empty() &&
+                field.node(Own).hardware()._warning.empty(),
+            "beside the root it fetches the new copy, and the warning is over");
+    require(field.becomes(Own, "joined altar") && field.plays(Own, "hit") == false, "and it plays again, paused");
 
     edited.number = 2;
     library.put(tet::encode(edited));
     field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.create_session(2, local); });
     require(field.becomes(Own, "joined altar") && root.current_setup() == 2, "a new number");
-    require(tet::decode_setup(field.node(Own).library().read(tet::setup_id(2))).info.front().value == 55,
-            "reaches every device near the root");
+    require(value(Own, 2) == 55, "reaches every device near the root");
+}
+
+/// A device that holds a setup of another game under the number the register names takes the root's.
+void another_game(Field& field) {
+    auto yesterday = tet::decode_setup(field.node(Root).library().read(tet::setup_id(field.setup)));
+    yesterday.game = "yesterday";
+    yesterday.info.front().value = 7;
+    field.node(Late).library().put(tet::encode(yesterday));
+    field.place(Late, 0);
+    require(field.becomes(Late, "waiting -"), "it waits for a class");
+    require(tet::decode_setup(field.node(Late).library().read(tet::setup_id(field.setup))).info.front().value == 100,
+            "with the root's setup");
+}
+
+/// A class changed in the game while the root does not hear the device's joins: its records of the new class wait
+/// for the new admission, and none reaches the root's view of the old class.
+void relinked_unheard(Field& field) {
+    require(field.becomes(One, "waiting -"), "a device waits");
+    field.console("link altar " + field.text(One));
+    require(field.becomes(One, "joined altar"), "linked");
+    field.start();
+    field.pass(3000ms);
+    require(agrees(field, One), "it plays altar");
+
+    field.resident(Root).no_joins = true;
+    field.console("link shrine " + field.text(One));
+
+    for (int i = 0; i < 1000 && field.resident(One).linked != "shrine"; ++i)
+        field.pass(20ms);
+
+    field.pass(200ms);
+    require(field.plays(One, "heal"), "it plays shrine at once");
+    field.pass(60'000ms);
+    const auto* old = field.node(Root).partial()->views()->device(mac(One));
+    require(old->class_index == 0 && old->admitted == 0, "its new records do not reach the old view");
+
+    field.resident(Root).no_joins = false;
+    require(field.becomes(One, "joined shrine") && agrees(field, One), "once admitted again, they reach the new one");
+}
+
+/// The root admits a relinked device again, then loses its power before its next poll: its journal holds the old
+/// class's records, which its view of the new class does not take.
+void cut_after_readmission(Field& field) {
+    require(field.becomes(One, "waiting -"), "a device waits");
+    field.console("link altar " + field.text(One));
+    require(field.becomes(One, "joined altar"), "linked");
+    field.start();
+    field.pass(3000ms);
+    require(field.plays(One, "hit") && field.plays(One, "hit") && agrees(field, One), "it plays altar");
+
+    field.resident(Root).no_joins = true;
+    field.console("link shrine " + field.text(One));
+
+    for (int i = 0; i < 1000 && field.resident(One).linked != "shrine"; ++i)
+        field.pass(20ms);
+
+    field.resident(Root).no_poll = true;
+    field.resident(Root).no_joins = false;
+
+    for (int i = 0; i < 3000; ++i) {
+        const auto* admission = field.node(Root).device().state().admission(mac(One));
+
+        if (admission && admission->class_index == 1)
+            break;
+
+        field.pass(20ms);
+    }
+
+    field.restart(Root);
+    field.resident(Root).no_poll = false;
+    field.pass(5000ms);
+    field.start();
+    require(field.plays(One, "heal") && agrees(field, One), "the root's view is of shrine alone");
+}
+
+/// A class linked in one setup does not outlive it: in a session of another setup, whose notes say nothing of the
+/// device and whose row gives it altar, the root takes the link back and the device plays its row.
+void link_of_another_setup(Field& field) {
+    require(field.becomes(Own, "joined altar"), "it joins by itself");
+    field.console("link shrine " + field.text(Own));
+    require(field.becomes(Own, "joined shrine"), "then as linked");
+
+    auto& library = field.node(Root).library();
+    auto fresh = tet::decode_setup(library.read(tet::setup_id(field.setup)));
+    fresh.number = 3;
+    tet::Setup::Row row;
+    row.match = tet::Setup::Row::mac_match;
+    row.id = mac(Own);
+    row.class_name = "altar";
+    fresh.rows.push_back(row);
+    library.put(tet::encode(fresh));
+    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.create_session(3, local); });
+    require(field.becomes(Own, "joined altar") && field.resident(Own).linked.empty(), "its row counts");
+}
+
+/// Unlinked while it joins with the class, then told nothing more: the root tells again until it hears.
+void unlinked_while_joining(Field& field) {
+    require(field.becomes(One, "waiting -"), "a device waits");
+    field.console("link shrine " + field.text(One));
+    field.pass(500ms);
+    field.console("unlink " + field.text(One));
+    require(field.becomes(One, "waiting -") && field.resident(One).linked.empty(), "the unlink counts");
+    field.pass(30'000ms);
+    require(field.listed(One) == "waiting -" && field.resident(One).linked.empty(), "for good");
 }
 
 /// Unlinked, a device declares again what it declared by itself; a new session does not remember what it was told.
@@ -494,8 +741,18 @@ void told_wrongly(Field& field) {
     told(One, Two, session);
     told(One, Root, session + 1);
     require(field.listed(One) == "waiting -", "from another device, and of another session");
-    told(One, Root, session);
+    field.act(One, [&](tet::test::Node& n, std::uint64_t local) {
+        n.receive(mac(Root),
+                  tet::LinkFrame{.session = session, .id = mac(One), .what = tet::LinkFrame::What::Link, .class_name = "shrine"}
+                      .encode(),
+                  local);
+    });
     require(field.resident(One).linked == "shrine", "unlike this");
+    for (int i = 0; i < 60 && !field.resident(One).linked.empty(); ++i)
+        field.pass(1000ms);
+
+    require(field.resident(One).linked.empty() && field.becomes(One, "waiting -"),
+            "a class the root's notes do not hold the root takes away");
 }
 
 /// What devices say is the organizer's text: nothing but words of a sane length; a class must suit the device's type.
@@ -736,7 +993,18 @@ int main(int argc, char** argv) {
         played(field);
     }
 
-    for (const auto test : {changed_then_rebooted, told_later, numbers, declared_again, told_wrongly, said_by_radio, told_again,
+    if (const char* only = std::getenv("TET_ONLY")) {
+        const std::map<std::string, void (*)(Field&)> named{
+            {"lobby", relinked_in_lobby}, {"another", another_game}, {"unheard", relinked_unheard},
+            {"cut", cut_after_readmission}, {"setup", link_of_another_setup}, {"unlinked", unlinked_while_joining},
+            {"numbers", numbers}, {"back", unlinked_and_back}, {"store", cut_before_store}, {"there", there_and_back_unanswered}, {"wrongly", told_wrongly}, {"declared", declared_again}};
+        Field field(package);
+        named.at(only)(field);
+        return 0;
+    }
+
+    for (const auto test : {relinked_in_lobby, unlinked_and_back, cut_before_store, there_and_back_unanswered, another_game, relinked_unheard, cut_after_readmission,
+                            link_of_another_setup, unlinked_while_joining, changed_then_rebooted, told_later, numbers, declared_again, told_wrongly, said_by_radio, told_again,
                             cut_before_it_hears, told_while_joining, params_relinked, params_changed}) {
         Field field(package);
         test(field);

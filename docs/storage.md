@@ -78,7 +78,7 @@ A class's state is at most 256 bytes in one block (`layout.ts`). A number takes 
 
 One list of records, only ever added to (`device_journal.hpp`), kept by the component Chronicler. After a power cut the device replays it, and is where it was, but for ticks of the last 10 seconds. Each record is one letter and then:
 
-- **`S`**, **`K`**: a session begins; the register again, with the admissions: on the root every device it admitted, on another device its own, each with its owner number. **`I`**: what was added to it. **`T`**: the time.
+- **`S`**, **`K`**: a session begins; the register again, with the admissions: on the root every device it admitted, on another device its own, each with its owner number, and the class the root linked it to. **`I`**: what was added to it. **`T`**: the time.
 - **`E`**: an event: when, which, and all it read.
 - **`C`**: many ticks at once.
 - **`L`**: a timeline event and what it did.
@@ -89,7 +89,7 @@ One list of records, only ever added to (`device_journal.hpp`), kept by the comp
 - **`P`**: a snapshot of the state, so that a restart need not replay what is older.
 - **`B`**: with `"liveCorrections"`, in place of all these but the first four.
 
-The root's own (`partial/root_records.hpp`): **`Q`** a request it took, **`E`** its own event, **`D`** a record of another device, **`O`** a device that starts a new class over (its `D` records before it are of the old one, and boot leaves them out), **`J`** what the organizer decided about a conflict, and **`W`**, **`X`**, **`P`**.
+The root's own (`partial/root_records.hpp`): **`Q`** a request it took, **`E`** its own event, **`D`** a record of another device with its owner number (boot gives it only to the view of that number), **`J`** what the organizer decided about a conflict, and **`W`**, **`X`**, **`P`**.
 
 With a partial root, a device keeps all records of the session; with a full root, until the root has them. With no room left it stops with `StorageFull`.
 

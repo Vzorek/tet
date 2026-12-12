@@ -19,7 +19,7 @@ namespace bricks::tet::partial {
 /// Worst-case fixed bytes of the build's one-frame check (`partialFrames` in ts/analysis/partial-frames.ts).
 inline constexpr std::size_t event_fixed_bytes = 6; ///< Journal record `E`: u8 kind, u32 session clock, u8 event code.
 inline constexpr std::size_t reaction_fixed_bytes = 9;  ///< Journal record `L`: its fixed values.
-inline constexpr std::size_t request_fixed_bytes = 20;  ///< A request alone in a `0xc1` frame.
+inline constexpr std::size_t request_fixed_bytes = 25;  ///< A request alone in a `0xc1` frame.
 inline constexpr std::size_t beacon_fixed_bytes = 23;   ///< A `0xc0` frame with no beacon and no LVar entries.
 inline constexpr std::size_t offer_fixed_bytes = 30;    ///< A `0xc5` frame without its data.
 
@@ -217,11 +217,12 @@ struct RequestFrame {
 
     std::uint32_t session = 0;
     DeviceId owner = 0;
+    std::uint32_t epoch = 0;
     std::uint32_t first = 0; ///< Sequence of the first request; the others follow it.
     Messages requests{};
 
     std::size_t bytes() const {
-        std::size_t out = 1 + varint_bytes(session) + device_id_bytes + varint_bytes(first) + 1;
+        std::size_t out = 1 + varint_bytes(session) + device_id_bytes + varint_bytes(epoch) + varint_bytes(first) + 1;
 
         for (std::size_t i = 0; i < requests.count(); ++i) {
             const auto event = 1 + requests.data(i).size();
@@ -240,6 +241,7 @@ struct RequestFrame {
         writer.byte(tag);
         writer.number(session);
         writer.value(owner, device_id_bytes);
+        writer.number(epoch);
         writer.number(first);
         writer.byte(static_cast<std::uint8_t>(requests.count()));
 
@@ -267,6 +269,7 @@ struct RequestFrame {
 
         out.session = frame->session;
         out.owner = frame->owner;
+        out.epoch = frame->epoch;
         out.first = frame->first;
 
         for (const auto event : frame->entries()) {
