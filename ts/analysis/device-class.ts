@@ -11,7 +11,7 @@ import {
   type Corrections, type RuleArm, type RootTimelineEvent, type SetupKey, type SetupSource, type SharedValue, type DeviceValues, type NamesList, type Nested, sharedKinds, sharedOperations, type Target,
 } from "./game-model.js";
 import { deviceLimits } from "./device-limits.js";
-import { interfaceNames } from "./device-types.js";
+import { familyMembers, interfaceNames } from "./device-types.js";
 import { unreachableArmCode, unreachableArms } from "./unreachable-arms.js";
 import { frameProblems, partialFrames } from "./partial-frames.js";
 import { maxId } from "./layout.js";
@@ -1434,7 +1434,9 @@ export function readDeviceClasses(
         // Paths are relative to the file that spells them, like an import.
         const node = nodeOf(pathNode);
         const base = dirname(node.getSourceFile().fileName);
-        result.push({ className, deviceType, path: resolve(base, path), node });
+        // A family (device-types.ts) stands for each of its device types.
+        for (const member of familyMembers(deviceType))
+          result.push({ className, deviceType: member, path: resolve(base, path), node });
       }
     }
     return result;

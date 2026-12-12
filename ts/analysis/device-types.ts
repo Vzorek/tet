@@ -4,6 +4,10 @@ import type { GameModel } from "./game-model.js";
 /** The interfaces a device hosts guests by, or is a guest by. */
 export const interfaceNames: readonly string[] = ["nfc"];
 
+/** The buttons of both Logic boards (devices/logic). */
+const logicEvents = ["left_up", "left_down", "left_left", "left_right", "left_enter",
+  "right_up", "right_down", "right_left", "right_right", "right_enter"];
+
 /**
  * What the repo's device types (devices) host and are guests of, and the hardware events they make, by the names in
  * their firmware. `generic` is any device, so it is checked nowhere.
@@ -12,10 +16,21 @@ const deviceTypes: Readonly<Record<string, { hosts?: readonly string[]; guestOf?
   rg_box: { hosts: ["nfc"], events: ["tap", "light", "primary", "secondary", "back", "tick"] },
   semaphore: { events: ["tap", "light"] },
   "s3-root": { events: ["tap", "light"] },
-  logic2: { events: ["left_up", "left_down", "left_left", "left_right", "left_enter",
-    "right_up", "right_down", "right_left", "right_right", "right_enter"] },
+  "logic-v2.0": { events: logicEvents },
+  "logic-v2.1": { events: logicEvents },
   card: { guestOf: ["nfc"] },
 };
+
+/**
+ * Names that a game's adapters may use for several device types at once: one file for each, built once per type. The
+ * Logic boards differ in their pins only, so `logic` serves both (docs/screens.md).
+ */
+const deviceFamilies: Readonly<Record<string, readonly string[]>> = {
+  logic: ["logic-v2.0", "logic-v2.1"],
+};
+
+/** The device types that an adapter declared for `name` runs on: a family's, or the one type. */
+export const familyMembers = (name: string): readonly string[] => deviceFamilies[name] ?? [name];
 
 /** The hardware events of a device type, if it is one of the repo's. */
 export const deviceEvents = (deviceType: string): readonly string[] | undefined => deviceTypes[deviceType]?.events;

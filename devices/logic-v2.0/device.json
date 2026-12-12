@@ -1,0 +1,6 @@
+{
+  "name": { "en": "Logic v2.0", "cs": "Logic v2.0" },
+  "description": { "en": "RoboticsBrno's Logic v2.0 (ESP32-S3): ten buttons, two LED strips and a buzzer; console over UART", "cs": "Logic v2.0 od RoboticsBrno (ESP32-S3): deset tlačítek, dva LED pásky a bzučák; konzole přes UART" },
+  "chip": "esp32s3",
+  "photos": []
+}

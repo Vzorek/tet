@@ -46,5 +46,5 @@ game.every(seconds(1), run(({ local }) => {
 export default definePackage({
   root: "partial",
   classes: [],
-  adapters: { game: { generic: "./game-generic.ts", logic2: "./game-logic2.ts" } },
+  adapters: { game: { generic: "./game-generic.ts", logic: "./game-logic.ts" } },
 });

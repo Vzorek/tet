@@ -2,8 +2,8 @@ import { defineAdapter } from "../authoring.js";
 import type { game } from "./game.js";
 import { cells, picture } from "./picture.js";
 
-// The Logic board (devices/logic2), the root: either cross's arrows turn the snake, either middle button starts a round
-// once none is on. The 10×10 shows the snake and the food, the top strip the score; all drawn from the game's state.
+// The Logic board of either version (`logic` in game.ts; devices/logic), the root: either cross's arrows turn the snake,
+// either middle button starts a round once none is on. The 10×10 shows the snake and the food, the top strip the score; all drawn from the game's state.
 defineAdapter<typeof game>(game => {
   const start = () => game.events.start();
 

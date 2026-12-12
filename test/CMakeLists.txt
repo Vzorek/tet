@@ -243,8 +243,8 @@ if (TET_BUILD_RUNTIME_TESTS)
         DEPENDS game_build ${game_build_sources}
             ../ts/games/flag-race/game.ts ../ts/games/flag-race/player-generic.ts
             ../ts/games/flag-race/game-generic.ts ../ts/games/flag-race/player-console.ts
-            ../ts/games/flag-race/game-console.ts ../ts/games/flag-race/player-logic2.ts
-            ../devices/logic2/screen.js ../devices/logic2/screen.d.ts
+            ../ts/games/flag-race/game-console.ts ../ts/games/flag-race/player-logic.ts
+            ../devices/logic/screen.js ../devices/logic/screen.d.ts
         VERBATIM)
     # A full root whose local effects are final (corrections "pausedCorrectionsOnly"), and one under corrections
     # "liveCorrections".
@@ -709,9 +709,9 @@ add_test(NAME rg_box_audio_tests COMMAND ${Python3_EXECUTABLE}
 add_executable(rg_box_shell_tests rg_box_shell_tests.cpp)
 add_test(NAME rg_box_shell_tests COMMAND rg_box_shell_tests)
 
-# What a logic2 render shows on the board's two LED strips (docs/devices.md).
-add_executable(logic2_screen_tests logic2_screen_tests.cpp)
-add_test(NAME logic2_screen_tests COMMAND logic2_screen_tests)
+# What a Logic board's render shows on its two LED strips and plays on its buzzer (docs/screens.md).
+add_executable(logic_screen_tests logic_screen_tests.cpp)
+add_test(NAME logic_screen_tests COMMAND logic_screen_tests)
 
 if(TET_BUILD_RUNTIME_TESTS)
     add_executable(device_identifier_tests device_identifier_tests.cpp)

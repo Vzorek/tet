@@ -1,7 +1,7 @@
 # Snake
 
-Classic snake on one RoboticsBrno [Logic board](../../../docs/devices.md#logic2). The board is the root and the only
-device in the game.
+Classic snake on one RoboticsBrno [Logic board](../../../docs/devices.md#logic-v20-and-logic-v21), v2.0 or v2.1. The board
+is the root and the only device in the game.
 
 ## Rules
 
@@ -68,7 +68,7 @@ build's checker can't verify it (`GAME1019`), and treats both events as changing
 hand a draw to its callback (below), so each food after the first takes the next number of a small generator from
 `draw`, which is local state (`snake.ts`, `advance`). A replay computes the same foods; there is one real draw a round.
 
-**What the screens do.** `game-logic2.ts` reads `body`, `food`, `playing`, `rounds` and `score` and draws them
+**What the screens do.** `game-logic.ts`, the adapter of the family `logic` (both boards), reads `body`, `food`, `playing`, `rounds` and `score` and draws them
 (`picture.ts`); its buttons only make the events. `render` runs when the state changes and once a second, as on every
 device, which is enough for one step a second. The generic adapter (`game-generic.ts`) shows the 10×10 as text (`@`
 head, `o` body, `*` food, `x` the snake once over) and a line with the state: `playing score 1 best 0 body 44,54,55,56
@@ -104,11 +104,11 @@ Each item is what a designer would need, found while building this game.
    (`device-class.ts` skips `run` when it looks for the rule's draws, and a tick's callback types have no `inputs`), and
    a tick takes no input. So only `start` draws, and the step's foods come from a generator in local state. Smallest
    addition: let a rule's `run()` read the rule's `random.capture` as `inputs`, as an input's draws are.
-4. **`tet` projects can't import `devices/logic2/screen.js`.** A project only reads its own `.ts` and `.json` files, and
+4. **`tet` projects can't import `devices/logic/screen.js`.** A project only reads its own `.ts` and `.json` files, and
    the `tet` package doesn't ship the helper. `picture.ts` keeps its colours as the strip's `rrggbb` text and joins them
    itself.
 5. **Studio can't preview a Logic board.** It shows a device's `render` as text. A scenario device can set
-   `"deviceType": "logic2"`, and then the simulator runs the real logic2 adapter in mQuickJS. But Studio shows the JSON,
+   `"deviceType": "logic-v2.0"`, and then the simulator runs the real Logic adapter in mQuickJS. But Studio shows the JSON,
    not the LEDs.
 6. **Setup values exclude runtime params.** setups.md says a setup's `values` are "the values of `defineGame`'s
    `params`", but `tet build` refuses runtime ones (`GAME1024`). So a setup can't pick the start length. The docs or the
@@ -116,8 +116,9 @@ Each item is what a designer would need, found while building this game.
 
 ## Playing it on a Logic board
 
-1. **Flash the board.** A plain build is for play ([devices](../../../docs/devices.md)): `idf.py -C devices/logic2
-   build`, then `idf.py -C devices/logic2 -p <port> flash`. Or take the firmware from the flasher.
+1. **Flash the board.** The folder of its version, here v2.0 (v2.1: `devices/logic-v2.1`), at the full radio power of
+   a plain build: `idf.py -C devices/logic-v2.0 -B <build dir> build`, then
+   `idf.py -C devices/logic-v2.0 -B <build dir> -p <port> flash`. Or from the [flasher](../../../docs/flasher.md).
 2. **Make it the root.** On its serial console (the USB port of the USB-UART bridge, 115200 baud), send `root 1`, then
    `restart`. It answers `TET READY <mac> root=1`.
 3. **Install the game and its setup.** Run `tet build ts/games/snake`, then `tet deploy ts/games/snake --port <port>`.
@@ -132,10 +133,10 @@ Each item is what a designer would need, found while building this game.
   itself, a new round with a reverse refused, a pause that holds the snake, and a crash into the right wall. The steps
   come on the game's whole seconds. `expectations.json` checks which presses the rules took and the final screen,
   `over score 0 best 2 body 47,48,49 food 40`. The same
-  scenario with `"deviceType": "logic2"` and the logic2 button names takes the same presses and ends with the same
+  scenario with `"deviceType": "logic-v2.0"` and the Logic button names takes the same presses and ends with the same
   snake on the LEDs.
 - `ts/test/snake.test.ts` builds the game; runs `step` and `place` on a ring that behaves as Tet's (moving, eating and
   growing, entering the tail's cell, a crash into itself and into a wall, food only on free cells, a full board); plays
   the scenario and checks `body`, `food` and `score` at nine moments; and draws the LEDs from given states with the
-  built logic2 adapter (play sign, snake, head, food, score strip, the snake once over, blue while paused).
-- Not run on a board this time; the logic2 firmware builds.
+  built Logic adapter (play sign, snake, head, food, score strip, the snake once over, blue while paused).
+- Played on a Logic v2.0 board; the firmware of both versions builds.

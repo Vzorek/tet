@@ -1,6 +1,8 @@
 #pragma once
 
 #include "../screen.hpp"
+#include "buzzer.hpp"
+#include "pins.hpp"
 #include "strip.hpp"
 
 #include "bricks/tet/hardware.hpp"
@@ -16,7 +18,7 @@
 #include <string_view>
 #include <utility>
 
-namespace bricks::tet::logic2 {
+namespace bricks::tet::logic {
 
 /// A press of button `Index` of `buttons`.
 template <std::size_t Index> struct Press {
@@ -29,29 +31,19 @@ template <std::size_t... Index> struct PressList<std::index_sequence<Index...>> 
     using type = bricks::utility::type_list::type<Press<Index>...>;
 };
 
-/// Logic v2.0 (RoboticsBrno's RB3205-Logic hardware/v2.0, and Logic_library's include/platform/2_0.hpp); v2.1 is
-/// taken to be the same.
-struct Pins {
-    /// In the order of `buttons`. To ground when pressed, with no resistor of their own.
-    static constexpr std::array<gpio_num_t, 10> buttons{GPIO_NUM_47, GPIO_NUM_7,  GPIO_NUM_1,  GPIO_NUM_6, GPIO_NUM_5,
-                                                        GPIO_NUM_8,  GPIO_NUM_14, GPIO_NUM_10, GPIO_NUM_4, GPIO_NUM_9};
-    static constexpr gpio_num_t display = GPIO_NUM_45; ///< 100 WS2812B, the 10×10: LED y * 10 + x (Display.cpp).
-    static constexpr gpio_num_t status = GPIO_NUM_46;  ///< 5 WS2812C, above the 10×10.
-    static constexpr gpio_num_t led_power = GPIO_NUM_0; ///< High: both strips have power.
-};
-
 /**
- * The board's buttons and its two LED strips, and the serial console. A press is the event of its button's name, as is
- * `in <name>` on the console; `reading(<name>)` is 1 while it is held. Each render sets the LEDs of both strips
- * (`decode_screen`) and is printed as `TET OUTPUT <ms> <output>` when it changes. A hard error turns the status strip red
- * and the 10×10 dark, and prints `TET ERROR <Name>`. `blink` flashes both strips white for 5 s.
+ * The board's buttons, its two LED strips and its buzzer, and the serial console. A press is the event of its button's
+ * name, as is `in <name>` on the console; `reading(<name>)` is 1 while it is held. Each render sets the LEDs of both
+ * strips (`decode_screen`), plays its sound once until the sound changes, and is printed as `TET OUTPUT <ms> <output>`
+ * when it changes. A hard error turns the status strip red and the 10×10 dark, sounds `hard_error_tones`, and prints
+ * `TET ERROR <Name>`. `blink` flashes both strips white for 5 s and sounds `locate_tones`.
  */
 class LogicHardware {
   public:
     using Events = PressList<std::make_index_sequence<buttons.size()>>::type;
     using State = std::optional<std::string>;
 
-    LogicHardware() : m_display(Pins::display, 100, true), m_status(Pins::status, 5, false) {
+    LogicHardware() : m_display(Pins::display, 100, true), m_status(Pins::status, 5, false), m_buzzer(Pins::buzzer) {
         gpio_config_t inputs{};
 
         for (const auto pin : Pins::buttons)
@@ -111,6 +103,12 @@ class LogicHardware {
         m_error.reset();
         m_shown = output;
         m_screen = decode_screen(state ? std::optional<std::string_view>(*state) : std::nullopt).value_or(Screen{});
+
+        // As the rg_box: a sound plays once, until its cue, tones or id change; a render without one rearms it.
+        if (m_screen._sound != m_last_sound && !m_screen._sound.empty())
+            m_buzzer.play(sound_tones(m_screen._sound));
+
+        m_last_sound = m_screen._sound;
         printf("TET OUTPUT %llu %s\n", static_cast<unsigned long long>(esp_timer_get_time() / 1000), output.c_str());
         fflush(stdout);
     }
@@ -128,12 +126,15 @@ class LogicHardware {
         m_error = error;
         m_screen = Screen{};
         m_screen._status.fill(Colour{._red = 255});
+        m_buzzer.play(hard_error_tones);
+        m_last_sound = {};
         printf("TET ERROR %s\n", std::string(bricks::tet::name(error)).c_str());
         fflush(stdout);
     }
 
     void blink(std::uint64_t now_ms) {
         m_blink_until_ms = now_ms + s_blink_ms;
+        m_buzzer.play(locate_tones);
     }
 
     /// The board has no card reader.
@@ -158,6 +159,8 @@ class LogicHardware {
 
     Strip m_display;
     Strip m_status;
+    Buzzer m_buzzer;
+    Sound m_last_sound;
     std::array<std::function<void()>, buttons.size()> m_handlers;
     std::array<bool, buttons.size()> m_held{};
     std::uint32_t m_version = 0;
@@ -179,7 +182,9 @@ class LogicHardware {
 
     void show(std::uint64_t now_ms) {
         constexpr Colour white{._red = 255, ._green = 255, ._blue = 255};
-        auto screen = m_screen;
+        Screen screen; // The strips only: copying the sound every pass would allocate.
+        screen._status = m_screen._status;
+        screen._display = m_screen._display;
 
         if (now_ms < m_blink_until_ms) {
             const bool lit = now_ms / s_phase_ms % 2 == 0;
@@ -197,4 +202,4 @@ class LogicHardware {
     }
 };
 
-} // namespace bricks::tet::logic2
+} // namespace bricks::tet::logic
