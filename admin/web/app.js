@@ -1057,7 +1057,7 @@ function showPackage() {
   $('package').hidden = !p;
   if (!p) return;
   $('package-name').textContent = t('nameRevision', { name: p.name, n: p.revision });
-  $('package-detail').textContent = [t('packageIs', { ...p, pausable: t(p.pausable ? 'pausable' : 'notPausable') }), ...p.classes.map(c => `${c.guest ? t('cardClass', c) : c.name}: ${c.adapters.join(', ') || t('noAdapters')}`)].join('\n');
+  $('package-detail').textContent = [t('packageIs', p), ...p.classes.map(c => `${c.guest ? t('cardClass', c) : c.name}: ${c.adapters.join(', ') || t('noAdapters')}`)].join('\n');
 }
 $('package-file').onclick = () => { $('package-file').value = ''; };
 $('install-package').onclick = installPackage;

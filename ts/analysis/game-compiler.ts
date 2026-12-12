@@ -29,10 +29,6 @@ export interface BuildOptions {
   package?: {
     name: string;
     revision: number;
-    /** Whether the root may pause a run; also definePackage's `allowPause`. */
-    allowPause?: boolean;
-    /** What becomes of events made during a pause; required with `allowPause`. */
-    pausedEvents?: "discard";
     /** Device adapters in addition to those declared in definePackage (the CLI's --adapter). */
     adapters?: readonly AdapterEntry[];
   };
@@ -112,25 +108,6 @@ function packageDiagnostic(messageText: string): ts.Diagnostic {
 function isError(diagnostic: ts.Diagnostic): boolean { return diagnostic.category === ts.DiagnosticCategory.Error; }
 
 /**
- * Whether the game is pausable, from definePackage and the build options, or why the two are invalid. Pausing is a
- * feature a game asks for; a pausable game must declare what becomes of events made during a pause, and the only
- * policy is to discard them.
- */
-function pausePolicy(declared: { allowPause?: boolean; pausedEvents?: "discard" } | undefined,
-  requested: { allowPause?: boolean; pausedEvents?: "discard" } | undefined): { allowPause: boolean } | string {
-  if (declared?.allowPause !== undefined && requested?.allowPause !== undefined && declared.allowPause !== requested.allowPause) {
-    return `definePackage declares allowPause ${declared.allowPause} but the build asks for ${requested.allowPause}`;
-  }
-  const allowPause = declared?.allowPause ?? requested?.allowPause ?? false;
-  const pausedEvents = declared?.pausedEvents ?? requested?.pausedEvents;
-  if (allowPause && pausedEvents !== "discard") {
-    return 'A pausable game must declare pausedEvents: "discard".';
-  }
-  if (!allowPause && pausedEvents) return "pausedEvents applies only to a pausable game; declare allowPause: true.";
-  return { allowPause };
-}
-
-/**
  * Compiles a type-checked game program into a runtime package in memory: runs its definition, then builds each class's
  * JS, its adapters and `package.bin` from what the definition built (docs/compiler.md). Uses no Node API, so the
  * filesystem build and Studio share it.
@@ -147,7 +124,7 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
   try {
     definition = await runDefinition(program, authoringFiles, host.build);
     classes = readDeviceClasses(definition, diagnostics,
-      { setupKeyHash: options.setupKeyHash, allowPause: options.package?.allowPause });
+      { setupKeyHash: options.setupKeyHash });
     if (!classes) {
       const at = definition.roots[0]?.file;
       if (!at) throw new Error("The project has no TypeScript game source.");
@@ -183,21 +160,6 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
 
   if (diagnostics.some(isError)) return { diagnostics, verification, rootVerification };
   const games = classes;
-  const pause = pausePolicy(games[0].package, options.package);
-  if (typeof pause === "string") {
-    diagnostics.push(packageDiagnostic(pause));
-    return { diagnostics, verification, rootVerification };
-  }
-  const allowPause = pause.allowPause;
-  // A stable contribution is irreversible once made, so a pausable game, which discards, could not take one back.
-  const stable = allowPause ? games.flatMap(g => g.operations.filter(op => op.contribution)) : [];
-  if (stable.length) {
-    diagnostics.push(...stable.map(operation => {
-      const message = `${operation.name}: a pausable game cannot have stable events; their effect cannot be taken back when the event is discarded.`;
-      return operation.sourceNode ? diagnostic(operation.sourceNode, 1005, message) : packageDiagnostic(message);
-    }));
-    return { diagnostics, verification, rootVerification };
-  }
   // Capacity errors share GAME1005 with the package index limits.
   const layouts = games.map(cardLayout);
   const requests = games.flatMap(g => g.requests ?? []);
@@ -254,7 +216,7 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
   diagnostics.push(...neighborhood.warnings.map(warning => warning.node
     ? diagnostic(warning.node, neighborhoodTimingCode, warning.message, false)
     : { ...packageDiagnostic(warning.message), code: neighborhoodTimingCode, category: ts.DiagnosticCategory.Warning }));
-  const runtimePackage: RuntimePackage = { name: metadata.name, revision: metadata.revision, allowPause,
+  const runtimePackage: RuntimePackage = { name: metadata.name, revision: metadata.revision,
     ...(shared?.corrections && shared.corrections !== "pausedCorrectionsOnly" ? { corrections: shared.corrections } : {}),
     requiredRoot: requiredRoot(games),
     ...(shared?.expectedHours !== undefined ? { expectedHours: shared.expectedHours } : {}),

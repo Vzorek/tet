@@ -48,8 +48,6 @@ export function capacityProblems(game: RuntimePackage): string[] {
 export interface RuntimePackage {
   name: string;
   revision: number;
-  /** Whether the root may pause a run; a pausable game discards events made during a pause. */
-  allowPause?: boolean;
   /** Whether the full root may reconcile local state; absent means "pausedCorrectionsOnly" (docs/rules.md). */
   corrections?: "pausedCorrectionsOnly" | "liveCorrections";
   requiredRoot: "partial" | "full";
@@ -164,10 +162,9 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
   const out = new Writer();
   out.integer(71, 1, "magic");
   out.string(game.name, 2, "name"); out.integer(game.revision, 4, "revision");
-  // b0 0: the root refuses to pause. 1: pausable.
-  // b1–b2: corrections, 0 "pausedCorrectionsOnly", 2 "liveCorrections".
+  // b1–b2: corrections, 0 "pausedCorrectionsOnly", 2 "liveCorrections"; b0 is 0. Every game may be paused.
   const reconciliation = { pausedCorrectionsOnly: 0, liveCorrections: 2 }[game.corrections ?? "pausedCorrectionsOnly"];
-  out.integer((game.allowPause ? 1 : 0) | reconciliation << 1, 1, "pause");
+  out.integer(reconciliation << 1, 1, "pause");
   out.integer(game.requiredRoot === "full" ? 1 : 0, 1, "root");
   // The execution ABI, 2: the partial-root runtime's exports, which firmware that runs another refuses (docs/rules.md).
   out.integer(2, 1, "abi");

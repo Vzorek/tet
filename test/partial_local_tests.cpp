@@ -272,7 +272,7 @@ void local_records() {
 
 /// The golden package's player and the codes it uses.
 constexpr std::uint32_t team_key = 0xdd0e9ae0, best = 131074, points = 131075;
-enum Word : std::size_t { Team, Carrying, Cheer, Finished, CelebrateDue, Best, PointsRed, PointsBlue, Picks };
+enum Word : std::size_t { Team, Carrying, Cheer, Finished, Picks, CelebrateDue, Best, PointsRed, PointsBlue };
 
 const std::array slots{
     partial::LvarTable::Slot{.code = best, .key = 0, .kind = bayou::LvarKind::Max, .max = 300},
@@ -337,7 +337,7 @@ void local_play(const std::function<std::unique_ptr<bayou::SessionGame>()>& load
         auto& play = *resident.play;
         require(play.value(Team) == 1 && play.sequence() == 1, "a fresh start from the setup");
 
-        // pick: carrying is a neighborhood field, picks a local GCounter, both words of the state.
+        // pick: carrying is a neighborhood field, picks a local Sum, a number field; both words of the state.
         require(play.input("pick", {.now = 10, .game = 10}) == R::Applied, "pick");
         require(play.value(Carrying) == 1 && play.value(Picks) == 1 && play.sequence() == 2, "picked");
 

@@ -47,5 +47,5 @@ player.on("claim", claim.send({ team: player.params.team }))
 const celebrate = player.timer("celebrate");
 player.on(won, sequence(player.state.local.finished.set(1), celebrate.start(1000)));
 player.on(celebrate, player.state.local.cheer.set(1));
-export default definePackage({ classes: [player] });
+export default definePackage({ root: "partial", classes: [player] });
 `;

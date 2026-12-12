@@ -127,16 +127,11 @@ if (TET_BUILD_RUNTIME_TESTS)
             --out-dir ${BAYOU_JS_DIR}/timers
         DEPENDS game_build ${game_build_sources}
         VERBATIM)
-    # The same scheduling game twice: not pausable, as its source declares, and pausable, discarding events made
-    # during an unheard pause.
-    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/schedule/package.bin ${BAYOU_JS_DIR}/schedule-pausable/package.bin
+    # The scheduling game, whose root skips events made during an unheard pause.
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/schedule/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/schedule/tsconfig.json
             --out-dir ${BAYOU_JS_DIR}/schedule
-        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
-            --allow-pause --paused-events discard
-            --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/schedule/tsconfig.json
-            --out-dir ${BAYOU_JS_DIR}/schedule-pausable
         DEPENDS game_build ${game_build_sources}
             ../ts/games/schedule/game.ts ../ts/games/schedule/player-generic.ts
         VERBATIM)
@@ -232,6 +227,13 @@ if (TET_BUILD_RUNTIME_TESTS)
         DEPENDS game_build ${game_build_sources}
             ../ts/games/barter/game.ts ../ts/games/barter/stall-generic.ts ../ts/games/barter/trader-generic.ts
         VERBATIM)
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/teammates/package.bin
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
+            --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/teammates/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/teammates
+        DEPENDS game_build ${game_build_sources}
+            ../ts/games/teammates/game.ts ../ts/games/teammates/player-generic.ts
+        VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/flag-race/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/flag-race/tsconfig.json
@@ -241,23 +243,18 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/games/flag-race/game-generic.ts ../ts/games/flag-race/player-console.ts
             ../ts/games/flag-race/game-console.ts
         VERBATIM)
-    # A full root whose local effects are final (corrections "pausedCorrectionsOnly"), the same game pausable, and one
-    # under corrections "liveCorrections".
-    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/lights-score/package.bin ${BAYOU_JS_DIR}/lights-score-paused/package.bin
-            ${BAYOU_JS_DIR}/lights-score-live/package.bin
+    # A full root whose local effects are final (corrections "pausedCorrectionsOnly"), and one under corrections
+    # "liveCorrections".
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/lights-score/package.bin ${BAYOU_JS_DIR}/lights-score-live/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/lights-score/tsconfig.json
             --out-dir ${BAYOU_JS_DIR}/lights-score
-        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
-            --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/lights-score-paused/tsconfig.json
-            --out-dir ${BAYOU_JS_DIR}/lights-score-paused
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
             --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/lights-score-live/tsconfig.json
             --out-dir ${BAYOU_JS_DIR}/lights-score-live
         DEPENDS game_build ${game_build_sources}
             ../ts/games/lights-score/game.ts ../ts/games/lights-score/game-generic.ts
-            ../ts/games/lights-score/player-generic.ts ../ts/games/lights-score-paused/game.ts
-            ../ts/games/lights-score-live/game.ts
+            ../ts/games/lights-score/player-generic.ts ../ts/games/lights-score-live/game.ts
         VERBATIM)
     # Shared values under a full root (docs/full-root.md).
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/raid-boss/package.bin
@@ -326,17 +323,17 @@ if (TET_BUILD_RUNTIME_TESTS)
         VERBATIM)
     add_custom_target(bayou_js_packages DEPENDS
         ${BAYOU_JS_DIR}/full-charging/package.bin ${BAYOU_JS_DIR}/full-ticks/package.bin
-        ${BAYOU_JS_DIR}/lights-score/package.bin ${BAYOU_JS_DIR}/lights-score-paused/package.bin
-        ${BAYOU_JS_DIR}/lights-score-live/package.bin ${BAYOU_JS_DIR}/full-invariants/package.bin ${BAYOU_JS_DIR}/raid-boss/package.bin
+        ${BAYOU_JS_DIR}/lights-score/package.bin ${BAYOU_JS_DIR}/lights-score-live/package.bin
+        ${BAYOU_JS_DIR}/full-invariants/package.bin ${BAYOU_JS_DIR}/raid-boss/package.bin
         ${BAYOU_JS_DIR}/roll-call/package.bin ${BAYOU_JS_DIR}/partial/package.bin ${BAYOU_JS_DIR}/timers/package.bin
-        ${BAYOU_JS_DIR}/schedule/package.bin ${BAYOU_JS_DIR}/schedule-pausable/package.bin
+        ${BAYOU_JS_DIR}/schedule/package.bin
         ${BAYOU_JS_DIR}/routing/package.bin ${BAYOU_JS_DIR}/trucks/package.bin
         ${BAYOU_JS_DIR}/trucks-partial/package.bin ${BAYOU_JS_DIR}/trucks-always/package.bin
         ${BAYOU_JS_DIR}/publications/package.bin ${BAYOU_JS_DIR}/claims/package.bin
         ${BAYOU_JS_DIR}/flag-race/package.bin ${BAYOU_JS_DIR}/partial-publications/package.bin
         ${BAYOU_JS_DIR}/charging/package.bin ${BAYOU_JS_DIR}/partial-packs/package.bin
         ${BAYOU_JS_DIR}/ghostbuster/package.bin
-        ${BAYOU_JS_DIR}/barter/package.bin ${BAYOU_JS_DIR}/widths/package.bin ${BAYOU_JS_DIR}/callbacks/package.bin
+        ${BAYOU_JS_DIR}/barter/package.bin ${BAYOU_JS_DIR}/teammates/package.bin ${BAYOU_JS_DIR}/widths/package.bin ${BAYOU_JS_DIR}/callbacks/package.bin
         ${BAYOU_JS_DIR}/partial-callbacks/package.bin)
 
     # The partial-root runtime's JsGame (package ABI 2) on the golden package shared with the TypeScript build.
@@ -386,7 +383,8 @@ if (TET_BUILD_RUNTIME_TESTS)
 
     # Transactions between neighbors (sale, loss; trap, doubling) on the partial-packs example: every scenario of the
     # protocol by conservation counts, restarts, torn records, the escrow ring and responder table, and a property test;
-    # reservations against the holders' own rules on the barter test game (swap, doubling; sell, loss).
+    # reservations against the holders' own rules on the barter test game (swap, doubling; sell, loss); two devices of
+    # one class trading on the teammates test game.
     add_executable(partial_transaction_tests partial_transaction_tests.cpp)
     add_dependencies(partial_transaction_tests bayou_js_packages)
     target_link_libraries(partial_transaction_tests PRIVATE tet_runtime)
@@ -394,7 +392,7 @@ if (TET_BUILD_RUNTIME_TESTS)
         target_compile_options(partial_transaction_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
     add_test(NAME partial_transaction_tests COMMAND partial_transaction_tests ${BAYOU_JS_DIR}/partial-packs/package.bin
-        ${BAYOU_JS_DIR}/barter/package.bin)
+        ${BAYOU_JS_DIR}/barter/package.bin ${BAYOU_JS_DIR}/teammates/package.bin)
 
     # The root's side of games with a partial root (its records, RootPlay on the device journal, AckBatch, the timeline's events).
     add_executable(partial_root_tests partial_root_tests.cpp)
@@ -522,7 +520,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     set_tests_properties(full_root_schwi_tests PROPERTIES TIMEOUT 600)
 
     # Local effects are final under a full root: a bust keeps its ectoplasm while the root drops its score at commit;
-    # no root operations, paused or not (lights-score, lights-score-paused); game invariants (full-invariants).
+    # no root operations, paused or not (lights-score); game invariants (full-invariants).
     add_executable(full_final_schwi_tests full_final_schwi_tests.cpp)
     add_dependencies(full_final_schwi_tests bayou_js_packages)
     target_include_directories(full_final_schwi_tests PRIVATE

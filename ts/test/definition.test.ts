@@ -210,7 +210,7 @@ export const p = deviceClass({ name: "p", state: { local: { a: number({ min: 0, 
 p.on("e", p.state.local.a.add(1));
 ${declaration}
 p.invariant("small", check);
-export default definePackage({ root: "partial", classes: [p] });
+export default definePackage({ classes: [p] });
 `;
   const error = await refused(invariant(`let check = (s: { a: number }) => s.a <= 5;\ncheck = s => s.a <= 1000;`));
   assert.match(error.message, /must be written where the invariant is declared, or as a const/);

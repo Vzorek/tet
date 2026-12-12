@@ -49,7 +49,7 @@ Builds the game, plays the `actions` of `scenario.json`, and checks `expectation
 ]
 ```
 
-The time is in ms; `pause`, and `move` with `x` and `y`, work too. It says which actions were accepted, what changed on the screens, and how the devices are at the end. All that happened, with the radio messages, is in `.tet/trace.json`.
+The time is in ms; `pause`, `create`, which makes a new session after a pause, and `move` with `x` and `y`, work too. It says which actions were accepted, what changed on the screens, and how the devices are at the end. All that happened, with the radio messages, is in `.tet/trace.json`.
 
 ### `tet docs [<page>]`
 

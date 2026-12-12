@@ -48,9 +48,9 @@ namespace bricks::tet::partial {
  * like any request, it runs no rule, as no class declares that type. See docs/architecture.md
  * and docs/full-root.md.
  *
- * A full root in the default mode plays its own class the same way and has no requests: a device's `0xc1` frame
- * carries its records instead, by upload number (`RecordUplink`). Each next one is journaled as a `D` record, then
- * applied to `views`, then acknowledged; boot replays the session from its start, `D` records through `views` in their
+ * A full root in the default mode plays its own class the same way: a device's `0xc1` frame carries its records
+ * instead of requests, by upload number (`RecordUplink`). Each next one is journaled as a `D` record, then applied to
+ * `views`, then acknowledged; a request's `R` record then runs its rule as above (`asked`); boot replays the session from its start, `D` records through `views` in their
  * place among the root's own, and the root writes no `P` (docs/architecture.md). The
  * organizer's corrections (`correct`) are journaled as `X` records and sent by `corrections()` until the
  * device's own `X` record arrives (docs/full-root.md).
@@ -119,6 +119,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         m_record.reads.reserve(LvarTable::max_slots);
         m_floors.fill(0);
         m_scheduled.reset();
+        m_next_ticks.assign(m_game.ticks().size(), 0);
         m_timeline_events = 0;
         m_events = 0;
         m_full = false;
@@ -275,12 +276,16 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         return event_record(m_game.change(param, value, m_values));
     }
 
-    /// The root class's scheduled event due at this game time whose turn it is (`ScheduledEvents`), if any.
+    /**
+     * The root class's ticks whose period came by this game time (`ticks`), then its scheduled event due now whose
+     * turn it is (`ScheduledEvents`), if any.
+     */
     Result due(bayou::DeviceTime time) {
         if (m_full)
             return Result::Full;
 
         m_session_time = std::max(m_session_time, time.session);
+        ticks(time.game);
         const auto due = m_scheduled.next(m_game, m_state, time.game, m_changes);
         if (!due)
             return Result::Ignored;
@@ -294,6 +299,48 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         const auto result = call ? event_record(*call) : Result::Refused;
         m_scheduled.tried(*due, result == Result::Applied, time.game, m_changes);
         return result;
+    }
+
+    /**
+     * The root class's ticks whose period came by `game_time`, as a device makes its own (docs/rules.md): each at its
+     * period's exact game time, once if the root missed several periods, and after a boot or a new session first at the
+     * period after the game time then. A firing that applies is journaled as a root event, one record each; one whose
+     * guard fails is not, and is tried again at the next period.
+     */
+    void ticks(std::uint32_t game_time) {
+        const auto ticks = m_game.ticks();
+        m_next_ticks.resize(ticks.size());
+
+        for (std::size_t i = 0; i < ticks.size() && !m_full; ++i) {
+            const auto period = std::uint64_t{ticks[i].period};
+            const auto at = game_time / period * period;
+
+            // At the first, and when game time went back.
+            if (m_next_ticks[i] == 0 || m_next_ticks[i] > at + period)
+                m_next_ticks[i] = at + period;
+
+            if (m_next_ticks[i] > game_time)
+                continue;
+
+            m_next_ticks[i] = at + period;
+            const auto when = static_cast<std::uint32_t>(at);
+            Live reads(*this);
+            std::optional<Game::Call> call;
+
+            try {
+                call = m_game.tick(ticks[i].code, m_state, when, reads, m_values);
+
+                if (call)
+                    call = first_arm(*call, reads, when);
+            } catch (const HardError&) {
+                throw;
+            } catch (const std::runtime_error&) {
+                continue;
+            }
+
+            if (call)
+                event_record(*call);
+        }
     }
 
     /**
@@ -334,10 +381,38 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
 
             admit(archived);
             m_acks.add(frame->owner, number, frame->epoch);
+            asked(frame->owner, frame->events[i]);
         }
     }
 
     /**
+     * Under a full root, a device's `R` record of a request that the root's class has a rule for, once archived: applied
+     * as a partial root applies one, in the order records arrive, numbered by the device's requests so far. Its `Q`
+     * record follows the `D`, so boot replays it and never runs it again from the `D` (docs/full-root.md).
+     * @throws HardError With `Error::Requests` past the device's 65,535th request: a record's u16 sequence never wraps.
+     */
+    void asked(DeviceId owner, std::span<const std::uint8_t> record) {
+        if (record.empty() || record[0] != LocalRecords::request_kind)
+            return;
+
+        const auto made = LocalRecords::request(record);
+
+        if (made.type == Report::type || request_bytes(made.type) != made.data.size())
+            return;
+
+        const auto sequence = applied(owner) + 1;
+
+        if (sequence > max_request_sequence)
+            throw HardError(Error::Requests, "a device's 65,535 requests are made");
+
+        const Game::Call call{.entry = Game::Entry::Request, .code = made.type, .values = made.data};
+        m_record.kind = RootRecord::request_kind;
+        m_record.owner = owner;
+        m_record.sequence = sequence;
+        m_record.code = made.type;
+        apply(call, context(owner, sequence));
+    }
+
     /**
      * The organizer's correction of device or card `device`: `writes` set its values, absolute, in the session's phase
      * `phase` (`Timeline::phase`). A field of its class, or its own component of a local or neighborhood LVar, goes
@@ -772,6 +847,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     std::uint32_t m_refused = 0; ///< Timeline events the timeline refused.
     std::uint32_t m_changes = 0; ///< Records since boot that set the state, for `m_scheduled`.
     bayou::ScheduledEvents m_scheduled;
+    std::vector<std::uint64_t> m_next_ticks; ///< By root tick: its next period's game time, 0 until known.
     bool m_full = false;
     bool m_oversized = false;
     std::size_t m_since = 0;    ///< `Q` and `E` records since the newest snapshot.
@@ -901,12 +977,12 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         return Result::Applied;
     }
 
-    /// Keeps what the root event in `record` changes of shared values for `share`, and what it tested of them, where
-    /// that write comes.
+    /// Keeps what the root event or request rule in `record` changes of shared values for `share`, and what a root event
+    /// tested of them, where that write comes. A request is decided as it arrives, and never judged again.
     void stage(const RootRecord& record, Recorder& recorder) {
         m_staged = {.event = record.code, .parts = std::move(recorder.shares)};
 
-        if (recorder.tests.empty())
+        if (recorder.tests.empty() || record.kind == RootRecord::request_kind)
             return;
 
         const Game::Call call{.entry = Game::Entry::Event, .code = record.code, .values = record.values};

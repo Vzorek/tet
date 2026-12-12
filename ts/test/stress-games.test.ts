@@ -62,7 +62,8 @@ function fullClass(fields: number, events: number, targets = 32): string {
   const registrations = Array.from({ length: events }, (_, index) =>
     `owner.on("spend${index}", debit).precondition(owner.state.local.stock0.atLeast(1));`);
   return `
-    const owner = deviceClass({ name: "owner", state: { local: { ${[...rows, ...counters].join(", ")} } } });
+    const game = defineGame({ state: { global: { ${counters.join(", ")} } } });
+    const owner = deviceClass({ name: "owner", state: { local: { ${rows.join(", ")} } } });
     const debit = owner.state.local.stock0.subtract(1);
     ${registrations.join("\n")}
     export default definePackage({ root: "full", classes: [owner] });
@@ -96,7 +97,7 @@ test("accepts 24 recorded values, 32 capture names, 64 elements, and 64 updates 
 });
 
 const errors = [
-  { title: "33 scalar fields", source: fullClass(33, 1), expected: /At most 32 scalar fields/ },
+  { title: "33 scalar fields", source: fullClass(33, 1), expected: /At most 32 fields are supported per class/ },
   { title: "9 monotonic fields", source: fullClass(1, 1, 9), expected: /has 9 monotonic fields; a device accepts at most 8/ },
   { title: "33 events", source: fullClass(1, 33), expected: /At most 32 events/ },
   {

@@ -55,7 +55,7 @@ export function invariantBundle(
     const value = part === "state" && owner?.name === reader.root ? reader.shared.find(item => item.name === name) : undefined;
     if (owner && value) return { owner, found: value, section: part!, initial: value.value };
     const found = owner?.fields.find(item => (item.section ?? "state") === part && item.name === name);
-    if (!owner || !found || (found.codecKind !== "number" && found.codecKind !== "device")) {
+    if (!owner || !found || !readable(found)) {
       fail(input, "An invariant reads number and device id fields of a class's state or setup values, as `cls.state.field` or `cls.params.field`.", invariantCode);
     }
     return { owner, found, section: part!, initial: undefined };
@@ -128,7 +128,7 @@ export function invariantBundle(
 
   // An invariant reads one state per device, setup values beside state fields, by name: a name in both is ambiguous.
   for (const { definition, name, fields } of reader.classes) {
-    const read = fields.filter(item => item.codecKind === "number" || item.codecKind === "device");
+    const read = fields.filter(readable);
     const clash = read.find(item => (item.section ?? "state") !== "state" &&
       (read.some(other => other.name === item.name && (other.section ?? "state") === "state") ||
         (name === reader.root && reader.shared.some(other => other.name === item.name))));
@@ -140,7 +140,7 @@ export function invariantBundle(
 
   const classes = reader.classes.map(({ name, fields }) => ({
     name, fields: fields.flatMap((item, index) =>
-      item.codecKind === "number" || item.codecKind === "device" ? [item.name, index] : []),
+      readable(item) ? [item.name, index] : []),
   }));
   const code = `(function () {\nvar invariants = [\n${lowered.map(item =>
     `  { of: ${item.of === undefined ? "undefined" : JSON.stringify(item.of)}, check: ${item.check} }`).join(",\n")}\n];\n` +
@@ -251,4 +251,9 @@ function lower(reader: InvariantReader, input: Expr): string {
     target: ts.ScriptTarget.ES5, module: ts.ModuleKind.None, removeComments: true,
   } }).outputText;
   return `(function () {\n${output}return check;\n})()`;
+}
+
+/** What an invariant reads of a class: numbers, device ids, and its own Flags, numbers from 0 to 1 (docs/state.md). */
+function readable(field: { codecKind?: string; section?: string }): boolean {
+  return field.codecKind === "number" || field.codecKind === "device" || (field.codecKind === "flag" && (field.section ?? "state") === "state");
 }

@@ -12,6 +12,8 @@ The root does not judge an event. A device's own state has one writer, the devic
 
 Each copy is of one admission: the device's class and its *owner number*, the place of its admission plus 2 ([sessions](sessions.md#changing-a-class)). A device whose class changes is admitted again and starts over, and the root makes a new copy. Records name the owner number they were made under (`UplinkFrame::epoch`), and so does each `D` record. The root files a record only in the copy of that number, live and when it boots, so records of an old class never reach the new copy, and the root needs no record of its own to say where a class begins.
 
+A record of a [request](rules.md#gamerequestname---) runs the root's rule for it, as a partial root does, once the record is in the journal: the requests of all devices in the order their records arrive, each device's in its own order. The root writes the rule's record (`Q`) after the device's (`D`), and after a restart replays it, never the request again (`RootPlay::asked`). What the rule changes of values of the game is the root's own write. A request is decided as it arrives and never judged again.
+
 A record that does not replay marks the device *broken*: the root stores what it sends but follows it no more. The admin page says it lost track of it.
 
 ## Shared values

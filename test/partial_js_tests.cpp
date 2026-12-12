@@ -72,9 +72,9 @@ Bytes copy(std::span<const std::uint8_t> span) {
 constexpr std::uint32_t team_key = 0xdd0e9ae0;
 constexpr std::uint32_t carrying = 65538, best = 131074, points = 131075, picks = 65541;
 
-// Player state words: param team, then carrying, cheer, finished, celebrate's due time (name order), then its own LVar
-// components: best, points at slots 0 and 1, picks.
-enum PlayerWord : std::size_t { Team, Carrying, Cheer, Finished, CelebrateDue, Best, PointsRed, PointsBlue, Picks };
+// Player state words: param team, then carrying, cheer, finished, picks (name order), celebrate's due time, then its own
+// LVar components: best, points at slots 0 and 1. A device's own Sum, picks, is a number field.
+enum PlayerWord : std::size_t { Team, Carrying, Cheer, Finished, Picks, CelebrateDue, Best, PointsRed, PointsBlue };
 // Referee state words: open, then its component of points at slots 0 and 1 (it never contributes to best).
 enum RefereeWord : std::size_t { Open, RefereeRed, RefereeBlue };
 
@@ -168,12 +168,11 @@ Golden store(bricks::tet::Library& library, std::span<const std::uint8_t> bytes)
 
 /// The package says ABI 2, and each class's logic declared it; the class layout is the build's.
 void layout(const Golden& golden) {
-    require(!golden.index.allow_pause);
 
     const auto player = golden.load("player");
     const auto referee = golden.load("game");
     require(player->abi() == 2 && referee->abi() == 2);
-    require(player->field_count() == 5 && player->component_count() == 4);
+    require(player->field_count() == 6 && player->component_count() == 3);
     require(referee->field_count() == 1 && referee->component_count() == 2);
 
     const auto component = [](const Game& game, std::size_t index) { return game.component(index); };
@@ -181,9 +180,8 @@ void layout(const Golden& golden) {
     require(component(*player, 1).code == points && component(*player, 1).slot == 0 &&
             component(*player, 2).code == points && component(*player, 2).slot == 1 &&
             component(*player, 2).kind == bayou::LvarKind::Counter);
-    require(component(*player, 3).code == picks && component(*player, 3).kind == bayou::LvarKind::Counter);
     require(component(*referee, 0).code == points && component(*referee, 1).slot == 1);
-    require(throws([&] { player->component(4); }));
+    require(player->field(Picks).code == picks && throws([&] { player->component(3); }));
 
     // Only the player reacts, and only to won; only the referee has a rule, for claim.
     require(player->reacts(won) && !player->reacts(bonus) && !referee->reacts(won));
@@ -254,7 +252,7 @@ void player_events(const Golden& golden) {
                 Outcome::Failed &&
             full == kept);
 
-    // A local GCounter is the class's own component; a neighborhood field is set like a local one.
+    // A device's own Sum is a field it adds to; a neighborhood field is set like a local one.
     made = game.input("pick", state, {.now = 40, .game = 40}, heard, out);
     require(made && made->code == pick && made->values.empty());
     require(game.execute(state, *made, {}, heard, emitted) == Outcome::Applied);
@@ -352,18 +350,17 @@ void referee_rules(const Golden& golden) {
     require(emitted.timeline_events == std::vector{Emitted::Message{bonus, {0}}});
 }
 
-/// A pausable package's class records nothing more; a package of another runtime ABI is refused.
+/// A class records no creation times, and the pause byte has no pausable bit; a package of another runtime ABI is
+/// refused.
 void package_bytes(bricks::tet::Library& library, std::vector<std::uint8_t> bytes) {
     constexpr std::size_t pause = 1 + 2 + 14 + 4; // 'G', str16 "partial-golden", revision.
     constexpr std::size_t abi = pause + 2;
     require(bytes[pause] == 0 && bytes[abi] == 2);
 
+    require(!store(library, bytes).load("player")->records_creation());
     auto pausable = bytes;
     pausable[pause] = 1;
-    const auto paused = store(library, pausable);
-    require(paused.index.allow_pause);
-    const auto player = paused.load("player");
-    require(!player->records_creation());
+    require(throws([&] { bricks::tet::decode_package_index(pausable); }));
 
     for (const std::uint8_t other : {1, 3}) {
         auto unknown = bytes;

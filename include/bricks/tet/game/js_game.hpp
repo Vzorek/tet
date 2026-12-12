@@ -847,7 +847,7 @@ class JsGame final {
     }
 
     /**
-     * Write what the creating device records: its game time into a timed event, and, in a pausable game, which
+     * Write what the creating device records: its game time into a timed event, and, in a Bayou history, whose root
      * discards events made while paused, the session clock into every event. See docs/sessions.md.
      */
     Payload record(Payload payload, std::uint32_t game_time, TimePoint session_time) const {
@@ -860,14 +860,14 @@ class JsGame final {
     }
 
     /**
-     * Every event of a Bayou history records the session clock at its creation, so an authority can tell whether the
-     * session was paused then, in its payload after its inputs and its game time. Called once after loading, for pausable
-     * games under `"liveCorrections"`.
+     * Every event of a Bayou history but a stable one records the session clock at its creation, so an authority can
+     * tell whether the session was paused then, in its payload after its inputs and its game time. Called once after
+     * loading, for every class of a game under `"liveCorrections"`.
      * @throws std::runtime_error If an event leaves no room for it in its payload.
      */
     void record_creation() {
         for (std::size_t i = 0; i < m_event_count; ++i) {
-            if (m_events[i].entry == Entry::Event && 2 + values_bytes(m_events[i]) + 4 > device_limits::payload_bytes)
+            if (creates_when_recording(m_events[i]) && 2 + values_bytes(m_events[i]) + 4 > device_limits::payload_bytes)
                 throw std::runtime_error("an event leaves no payload room for its creation time");
         }
 
@@ -888,12 +888,6 @@ class JsGame final {
         const auto at = creation_offset(payload);
         return at ? std::optional(static_cast<TimePoint>(load_value(payload, {.offset = *at, .width = 4})))
                   : std::nullopt;
-    }
-
-    /// Whether any event makes a stable (irreversible) contribution.
-    bool has_stable_events() const {
-        return std::any_of(m_events.begin(), m_events.begin() + m_event_count,
-                           [](const Event& event) { return event.stable.authorization != Authorization::None; });
     }
 
     /**
@@ -1723,7 +1717,7 @@ class JsGame final {
     const Sensors* m_sensors = nullptr;       ///< Set only while the poll function runs.
     bool m_mutable = false;
     bool m_valid = false;
-    bool m_creation = false; ///< Every event records its session clock creation time (pausable games).
+    bool m_creation = false; ///< Every event records its session clock creation time (Bayou histories).
     std::uint64_t m_logic_calls = 0;
 
     /// The JS string of `text`, a name with static storage, made the first time it is needed.
@@ -2958,10 +2952,15 @@ class JsGame final {
                            [](std::uint8_t byte) { return byte == 0; });
     }
 
-    /// Whether `event` records its creation time: every event of a pausable game but a reaction, which applies a
-    /// timeline event and is not local input, so a pause never skips it.
+    /// Whether `event` records its creation time: every event of a Bayou history but a reaction, which applies a
+    /// timeline event and is not local input, and a stable one, whose effect counts however late (docs/sessions.md);
+    /// a pause never skips either.
     bool creates(const Event& event) const {
-        return m_creation && event.entry == Entry::Event;
+        return m_creation && creates_when_recording(event);
+    }
+
+    static bool creates_when_recording(const Event& event) {
+        return event.entry == Entry::Event && event.stable.authorization == Authorization::None;
     }
 
     /// Where a valid timed event's game time lies in its payload.

@@ -637,7 +637,7 @@ std::string Engine::inspect_package(const std::vector<std::uint8_t>& package) {
     std::ostringstream out;
     out << "{\"name\":" << quote(index.name) << ",\"revision\":" << index.revision
         << ",\"root\":" << quote(index.required_root == RootType::Full ? "full" : "partial")
-        << ",\"allowPause\":" << (index.allow_pause ? "true" : "false") << ",\"classes\":[";
+        << ",\"classes\":[";
     for (std::size_t i = 0; i < index.classes.size(); ++i) {
         if (i)
             out << ',';

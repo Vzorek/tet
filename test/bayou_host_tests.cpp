@@ -99,8 +99,8 @@ struct Flash {
 /// Where the truck's fields are in its state bytes on a card, in name order: u8s but for the u32s delivered,
 /// inspections, the rest's due time and visits' own component.
 struct Truck {
-    static constexpr std::uint16_t cargo = 0, delivered = 1, inspections = 5, last = 9, shifts = 11, wares = 12,
-                                   watched = 13, rest_due = 14, visits = 18;
+    static constexpr std::uint16_t cargo = 0, delivered = 1, inspections = 5, last = 9, shifts = 11, visits = 12,
+                                   wares = 16, watched = 17, rest_due = 18;
 };
 
 std::uint32_t at(const bayou::SessionGame::State& state, std::uint16_t offset, std::uint8_t width = 4) {
@@ -1286,7 +1286,7 @@ void guest_buys_under_a_partial_root(Field& field) {
     const auto before = wares();
     const auto endings = std::ranges::count(kinds(field), tet::partial::LocalRecords::request_kind);
     const auto visit = field.visit(field.a(), card, "buy");
-    require(visit.outcome == Outcome::Committed && visit.slot.state[9] == 1 && wares() == before - 1);
+    require(visit.outcome == Outcome::Committed && visit.slot.state[13] == 1 && wares() == before - 1); // The truck's wares.
     require(std::ranges::count(kinds(field), tet::partial::LocalRecords::request_kind) == endings + 1 &&
             std::ranges::count(outbox.requests(), std::uint8_t{0}, &tet::partial::Outbox::Request::type) == 0);
 }
@@ -1296,7 +1296,7 @@ void guest_buys_under_a_partial_root(Field& field) {
 void visits_in_halves(Field& field) {
     FakeCard card(1600), empty(1601);
     const auto cargo = [](const auto& visit) { return +visit.slot.state[0]; };
-    const auto bought = [](const auto& visit) { return +visit.slot.state[9]; };
+    const auto bought = [](const auto& visit) { return +visit.slot.state[13]; };
     field.settle();
     require(field.visit(field.a(), empty, "load").journaled && field.visit(field.a(), card, "load").journaled);
     const auto wares = box(field.a(), 1);
@@ -1333,10 +1333,10 @@ void refused_purchase(Field& field) {
     for (int i = 0; i < 5 && box(field.a(), 1) > 0; ++i)
         require(field.visit(field.a(), card, "buy").journaled);
 
-    const auto bought = field.visit(field.a(), card, "visit").slot.state[9];
+    const auto bought = field.visit(field.a(), card, "visit").slot.state[13];
     require(box(field.a(), 1) == 0);
     const auto visit = field.visit(field.a(), card, "buy");
-    require(visit.journaled && !visit.event_refused && visit.slot.state[9] == bought && box(field.a(), 1) == 0);
+    require(visit.journaled && !visit.event_refused && visit.slot.state[13] == bought && box(field.a(), 1) == 0);
     // The box's ending stays on it: its newest `R` record.
     std::optional<Report> report;
     tet::DeviceJournal(&field._a_flash.journal).records([&](const auto&, std::span<const std::uint8_t> bytes, auto) {
@@ -1353,7 +1353,7 @@ void refused_purchase(Field& field) {
     FakeCard laden(1701);
     require(field.visit(field.a(), laden, "load").journaled);
     const auto haggled = field.visit(field.a(), laden, "haggle");
-    require(haggled.slot.state[0] == 2 && haggled.slot.state[5] == inspections + 1 && haggled.slot.state[9] == 0);
+    require(haggled.slot.state[0] == 2 && haggled.slot.state[5] == inspections + 1 && haggled.slot.state[13] == 0);
 }
 
 /**

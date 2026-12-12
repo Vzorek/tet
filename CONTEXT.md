@@ -157,7 +157,8 @@ Short for _game definition_.
 
 **Device class**:
 A role in a _game_, such as `truck` or `box`, with its own _device state_ and events.
-The game's own rules are a class too, `game`, which the _root_ plays.
+The game's own rules are a class too, `game`, which the _root_ plays: with inputs, timers,
+ticks and a screen, but no neighbors. A game may have no other class.
 _Avoid_: class (alone), role
 
 **Callback**:
@@ -232,8 +233,8 @@ its arguments. A full _timeline_ refuses it and the _game_ goes on.
 _Avoid_: notification, notice
 
 **Timeline event request**:
-A _device_ asking a _partial root_ for a _timeline event_. The root decides by the rules
-of the _game_ whether it happens. "Request" for short.
+A _device_ asking the _root_ for a _timeline event_, under either kind of root. The root
+decides by the rules of the _game_ whether it happens, as requests arrive. "Request" for short.
 _Avoid_: notification request
 
 **Root**:
@@ -242,8 +243,9 @@ _game_ must agree on. It plays the _device class_ `game`. _Partial root_ and
 _full root_ are its two kinds.
 
 **Partial root**:
-A _root_ that answers _timeline event requests_; devices otherwise act alone. It
-keeps only its own _device state_ and the _values of the game_, and no view of other devices.
+A _full root_ with features turned off: it answers _timeline event requests_; devices
+otherwise act alone. It keeps only its own _device state_ and the _values of the game_, and
+no view of other devices. The _game_ declares it; nothing switches the kind of root by itself.
 Say "a game with a partial root".
 _Avoid_: mini root, mini game
 
@@ -251,8 +253,8 @@ _Avoid_: mini root, mini game
 A _root_ that archives and orders every _device_'s history, keeps an _actual view_ of
 each device's state and publishes their global fields from it. Each device is the only
 writer of its own state, unless the game has _live corrections_. It also checks the _game invariants_ and sends the
-_organizer_'s _corrections_. A game with a full root has no _timeline event requests_
-([full root](docs/full-root.md)).
+_organizer_'s _corrections_, and answers _timeline event requests_
+([full root](docs/full-root.md)). The default kind.
 Say "a game with a full root".
 _Avoid_: full game
 

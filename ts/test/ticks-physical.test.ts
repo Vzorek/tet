@@ -133,7 +133,10 @@ card.onEnter(charger, () => []);`).replace("classes: [charger, pack]", "classes:
 export const ping = game.timelineEvent("ping", { n: event.u32(0, 1) });
 game.every(seconds(1), game.state.local.n.add(1)).precondition(game.state.local.n.atMost(8));`)
     .replace("classes: [charger, pack]", "classes: [charger, pack], root: \"partial\""));
-  assert.match(root.errors.join("\n"), /Property 'every' does not exist/);
+  // The game's ticks run on the root.
+  assert.deepEqual(root.errors, []);
+  assert.deepEqual(root.games!.find(item => item.classInfo?.root)!.operations.map(item => item.tick),
+    [{ period: 1000, maxMerge: 10_000 }]);
 });
 
 test("a reaction records the physical values it reads after the timeline event's data", async () => {

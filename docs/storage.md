@@ -85,7 +85,7 @@ One list of records, only ever added to (`device_journal.hpp`), kept by the comp
 - **`X`**: a correction: values the organizer set, or with `"liveCorrections"` a merge the root sent, to run on the device's own state.
 - **`P`**: a snapshot of the state, so that a restart need not replay what is older.
 
-The root's own (`partial/root_records.hpp`): **`Q`** a request it took, **`E`** its own event, **`D`** a record of another device with its owner number (boot gives it only to the view of that number), **`J`** what the organizer decided about a conflict, and **`W`**, **`X`**, **`P`**.
+The root's own (`partial/root_records.hpp`): **`Q`** a request it took, also from a device's record with a full root, **`E`** its own event, an organizer's input, a timer or one firing of the game's `every`, **`D`** a record of another device with its owner number (boot gives it only to the view of that number), **`J`** what the organizer decided about a conflict, and **`W`**, **`X`**, **`P`**.
 
 With a partial root, a device keeps all records of the session; with a full root, until the root has them. With no room left it stops with `StorageFull`.
 

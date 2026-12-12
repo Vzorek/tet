@@ -75,12 +75,18 @@ enum TraderWord : std::size_t { Coins, Earned, Gems, Gold, Goods, Leaking, Refus
 constexpr std::uint8_t mix = 3, sell = 5, swap = 6, tip = 7, vend = 8, ward = 9; // Coded in the order the rules are read, by name.
 constexpr std::uint32_t stall_open_code = 0x10006;
 
+/// The teammates test game's codes: its one class, its state words in name order, and its one transaction.
+constexpr std::size_t Teammate = 0;
+enum TeammateWord : std::size_t { Given, TeamGold, Got, TeamOpen };
+constexpr std::uint8_t give = 1;
+
 using Loader = std::function<std::unique_ptr<bayou::SessionGame>(std::size_t)>;
 
 /// Who plays which class, by owner id, which is also the device's MAC.
 struct Directory final {
     std::map<bricks::tet::DeviceId, std::size_t> classes;
     bool barter = false; ///< The barter test game, not partial-packs.
+    bool same = false;   ///< The teammates test game: players trade with each other.
     std::vector<std::vector<partial::Neighborhood::Field>> fields; ///< By class index: what its beacon carries.
 
 
@@ -102,7 +108,9 @@ struct Directory final {
         std::size_t count = 0;
 
         for (const auto& [owner, other] : classes) {
-            if (barter)
+            if (same)
+                ++count;
+            else if (barter)
                 count += type == Trader ? other == Stall : other == Trader;
             else
                 count += type == Pack ? other == Charger || other == Ghost : other == Pack;
@@ -116,7 +124,9 @@ struct Directory final {
         std::size_t count = 0;
 
         for (const auto& [owner, other] : classes) {
-            if (barter)
+            if (same)
+                ++count;
+            else if (barter)
                 count += type == Stall && other == Trader;
             else
                 count += (type == Charger && other == Pack) || (type == Pack && other == Ghost);
@@ -180,7 +190,9 @@ struct Device {
                                          .fields = directory.fields,
                                          .thresholds = {.touch = -34, .near = -42}};
 
-        if (directory.barter)
+        if (directory.same)
+            plan.leave_ms = {4000};
+        else if (directory.barter)
             plan.leave_ms = type == Trader ? std::vector<std::uint32_t>{4000, 0}
                                            : std::vector<std::uint32_t>{0, 4000};
         else if (type == Pack)
@@ -292,10 +304,14 @@ struct World {
     long doubled_a = 0, doubled_b = 0;    ///< Units of the loss legs that reboots may have doubled (`forget`).
     long held_settled = 0;                ///< Reboots of a giving responder whose initiator had settled (`forget`).
 
-    explicit World(const Loader& load, bool barter = false) : load(load) {
+    explicit World(const Loader& load, bool barter = false, bool same = false) : load(load) {
         directory.barter = barter;
+        directory.same = same;
+        const auto types = same     ? std::vector<std::size_t>{Teammate}
+                           : barter ? std::vector<std::size_t>{Stall, Trader}
+                                    : std::vector<std::size_t>{Charger, Ghost, Pack};
 
-        for (const auto type : barter ? std::vector<std::size_t>{Stall, Trader} : std::vector<std::size_t>{Charger, Ghost, Pack})
+        for (const auto type : types)
             directory.learn(type, *load(type));
     }
 
@@ -2153,8 +2169,50 @@ void held_back(const Loader& load) {
 
 } // namespace
 
+/**
+ * Two devices of one class trade (teammates test game): the one that starts the trade runs the request, the other the
+ * response, as the offer says, whatever their ids. Each half names its own device's fields; the gold moves from the one
+ * that started it. Both may start one at once, and each settles.
+ */
+void same_class(const Loader& load) {
+    World world(load, false, true);
+    auto& ann = world.add(Teammate, 20, 0);
+    auto& ben = world.add(Teammate, 10, 1);
+    world.start();
+    world.run(2000);
+
+    require(world.press(ann, "give") == Play::Result::Applied && ann.out(TeamGold) == 5 &&
+                ann.escrows(give, Role::Initiator) == 1,
+            "Ann, the higher id, starts a trade with her teammate: her 5 gold are reserved");
+    require(world.until([&] { return ann.escrows(give, Role::Initiator) == 0 && ben.escrows(give, Role::Responder) == 0 &&
+                                     ben[TeamGold] == 15; }),
+            "the trade settles");
+    require(ann[TeamGold] == 5 && ann[Given] == 1 && ann[Got] == 0, "Ann ran the request and gave");
+    require(ben[Given] == 0 && ben[Got] == 1, "Ben ran the response");
+
+    require(world.press(ben, "give") == Play::Result::Applied, "Ben gives back");
+    require(world.until([&] { return ann[TeamGold] == 10 && ben.escrows(give, Role::Responder) == 0 &&
+                                     ben.escrows(give, Role::Initiator) == 0; }),
+            "and it settles the other way");
+    require(ben[TeamGold] == 10 && ben[Given] == 1 && ann[Got] == 1, "each side ran its own half");
+
+    require(world.press(ann, "give") == Play::Result::Applied && world.press(ben, "give") == Play::Result::Applied,
+            "both start a trade at once");
+    require(world.until([&] {
+        return ann.play->transactions().escrows().empty() && ben.play->transactions().escrows().empty();
+    }), "both trades end");
+    require(ann[TeamGold] == 10 && ben[TeamGold] == 10 && ann[Given] == 2 && ann[Got] == 2 && ben[Given] == 2 &&
+                ben[Got] == 2,
+            "both settle, and the gold is where it started");
+    require(world.reported(give, Role::Initiator, Ending::Settled) == 4 &&
+                world.reported(give, Role::Responder, Ending::Settled) == 4,
+            "every part reports it settled");
+    std::cout << "two devices of one class trade, either one starting\n";
+}
+
 int main(int argc, char** argv) {
-    require(argc >= 3, "usage: partial_transaction_tests <partial-packs/package.bin> <barter/package.bin> [seeds]");
+    require(argc >= 4, "usage: partial_transaction_tests <partial-packs/package.bin> <barter/package.bin> "
+                       "<teammates/package.bin> [seeds]");
 
     esp_partition_t cache_a(32 * 4096), cache_b(32 * 4096);
     tet::Library library(&cache_a, &cache_b);
@@ -2164,8 +2222,10 @@ int main(int argc, char** argv) {
     };
     const auto id = put(argv[1]);
     const auto barter_id = put(argv[2]);
+    const auto teammates_id = put(argv[3]);
     const auto index = tet::decode_package_index(library.package_source(id));
     const auto barter_index = tet::decode_package_index(library.package_source(barter_id));
+    const auto teammates_index = tet::decode_package_index(library.package_source(teammates_id));
     const Loader load = [&](std::size_t class_index) {
         return bayou::load_class<bayou::SessionGame>(index, library.package_code(id), class_index,
                                                      index.adapter_range(class_index, "generic"),
@@ -2174,6 +2234,12 @@ int main(int argc, char** argv) {
     const Loader barter = [&](std::size_t class_index) {
         return bayou::load_class<bayou::SessionGame>(barter_index, library.package_code(barter_id), class_index,
                                                      barter_index.adapter_range(class_index, "generic"),
+                                                     bayou::SessionGame::arena_bytes);
+    };
+
+    const Loader teammates = [&](std::size_t class_index) {
+        return bayou::load_class<bayou::SessionGame>(teammates_index, library.package_code(teammates_id), class_index,
+                                                     teammates_index.adapter_range(class_index, "generic"),
                                                      bayou::SessionGame::arena_bytes);
     };
 
@@ -2215,7 +2281,9 @@ int main(int argc, char** argv) {
     crash_table(barter);
     held_back(barter);
 
-    const auto seeds = argc > 3 ? static_cast<unsigned>(std::atoi(argv[3])) : 20;
+    same_class(teammates);
+
+    const auto seeds = argc > 4 ? static_cast<unsigned>(std::atoi(argv[4])) : 20;
     const auto started = std::chrono::steady_clock::now();
     property(load, barter, seeds);
     std::cout << "property took "

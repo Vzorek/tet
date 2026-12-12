@@ -28,5 +28,4 @@ player.on(tick, ticked).precondition(player.state.global.left.atLeast(1));
 const stop = tick.cancel();
 player.on("stop", stop).precondition(player.state.global.left.atLeast(0));
 
-// Its pausable build is schedule-pausable (all-games.test.ts).
 export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player], adapters: { player: { generic: "./player-generic.ts" } } });

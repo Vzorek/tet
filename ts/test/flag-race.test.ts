@@ -22,7 +22,7 @@ test("flag-race builds as a partial-root ABI 2 package: a claim request, a root 
       "adapter-player-semaphore.js", "class-1.js",
       "class-2.js", "package.bin", "setup-1.json"]);
 
-    // Header: 'G', name, revision, not pausable, partial root, ABI 2.
+    // Header: 'G', name, revision, the pause byte, partial root, ABI 2.
     const bytes = Buffer.from(await readFile(join(dir, "package.bin")));
     const name = "flag-race";
     assert.equal(bytes[0], 0x47);

@@ -51,7 +51,7 @@ std::string package_json(const tet::PackageIndex& index, std::span<const std::ui
     std::string out = "{\"id\":" + quote(hex(tet::object_id(bytes))) + ",\"name\":" + quote(index.name) +
                       ",\"revision\":" + std::to_string(index.revision) + ",\"size\":" + std::to_string(bytes.size()) +
                       ",\"root\":" + quote(index.required_root == tet::RootType::Full ? "full" : "partial") +
-                      ",\"pausable\":" + (index.allow_pause ? "true" : "false") + ",\"classes\":[";
+                      ",\"classes\":[";
     for (std::size_t i = 0; i < index.classes.size(); ++i) {
         if (i)
             out += ',';

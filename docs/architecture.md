@@ -38,7 +38,7 @@ Every game is played by a `PartialSession`, with either kind of root. It has two
 
 With a full root and `"liveCorrections"`, the root may also send a device a merge or a correction to run on its own state, at any time ([live corrections](full-root.md#live-corrections)).
 
-With a partial root, only requests go to the root. It writes them down and runs its own rules for them; it has no copies of devices.
+A request goes to the root, which runs its own rule for it as it arrives: with a full root inside the event's record, with a partial root on its own. A partial root has no copies of devices.
 
 ## Who is who
 

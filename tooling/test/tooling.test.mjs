@@ -56,6 +56,61 @@ test("disk edits, conflict detection, path confinement and initialization", asyn
   await symlink(join(ws.root, "game.ts"), join(ws.root, "linked.ts"));
   await assert.rejects(ws.read(), /symlinks/);
 });
+test("the new game pauses, and starts a new session after a pause", async (t) => {
+  const ws = await fixture(t),
+    { project } = await ws.read();
+  const scenario = JSON.parse(project.files["scenario.json"]);
+  scenario.actions = [
+    { time: 3000, type: "command", name: "start" },
+    { time: 4500, type: "input", device: 1, name: "discover" },
+    { time: 6000, type: "command", name: "pause" },
+    { time: 7000, type: "input", device: 1, name: "discover" },
+    { time: 8000, type: "command", name: "create" },
+    { time: 11000, type: "command", name: "start" },
+    { time: 14000, type: "input", device: 1, name: "discover" },
+  ];
+  project.files["scenario.json"] = JSON.stringify(scenario);
+  project.files["expectations.json"] = "[]";
+  const run = await runProject(project, { simulate: true });
+  assert.equal(run.ok, true, JSON.stringify(run.failures));
+  assert.deepEqual(
+    run.actions.filter((a) => a.type === "input").map((a) => a.accepted),
+    [true, false, true],
+  );
+  assert.equal(run.frame.devices[1].shown, "Playing · Discoveries: 1");
+});
+test("a game of the root alone ticks and shows its screen on the root", async (t) => {
+  const ws = await fixture(t),
+    { project } = await ws.read();
+  for (const name of ["player-generic.ts", "players.ts"]) delete project.files[name];
+  project.files["game.ts"] = `import { defineGame, definePackage, number, seconds } from "./authoring.js";
+
+export const game = defineGame({ state: { local: { ticks: number({ min: 0, max: 100000 }, 0) } } });
+game.every(seconds(1), game.state.local.ticks.add(1));
+
+export default definePackage({ classes: [], adapters: { game: { generic: "./game-generic.ts" } } });
+`;
+  project.files["game-generic.ts"] = `import { defineAdapter } from "./authoring.js";
+import type { game } from "./game.js";
+
+defineAdapter<typeof game>(game => ({ on: {}, render: paused => (paused ? "Paused" : "Ticks: " + game.state.ticks.get()) }));
+`;
+  project.files["setup.ts"] = `import { defineSetup } from "./authoring.js";
+import * as rules from "./game.js";
+
+export default defineSetup(rules, { number: 1, name: "Alone", devices: [] });
+`;
+  const scenario = JSON.parse(project.files["scenario.json"]);
+  scenario.duration = 10000;
+  scenario.devices = scenario.devices.filter((device) => device.className === "game");
+  scenario.actions = [{ time: 3000, type: "command", name: "start" }];
+  project.files["scenario.json"] = JSON.stringify(scenario);
+  project.files["expectations.json"] = "[]";
+  const run = await runProject(project, { simulate: true });
+  assert.equal(run.ok, true, JSON.stringify(run.failures ?? run.diagnostics));
+  // Seven seconds of game time: a firing at each whole second, from the first after the start.
+  assert.equal(run.frame.devices[0].shown, "Ticks: 7");
+});
 test("verified build, deterministic real runtime, invalid source and deadline", async (t) => {
   const ws = await fixture(t),
     { project } = await ws.read();

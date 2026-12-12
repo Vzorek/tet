@@ -52,7 +52,7 @@ NOTE: two setup values with one name are one value, also in different classes.
 
 ### `definePackage({ classes, adapters, ... })`
 
-What the game consists of: `export default definePackage(...)`. Other settings: [`root`, `corrections`](state.md#settings), [`neighborhood`](#distance), `deviceTypes`, `invariants`, `expectedHours` (how long you expect a session to last; 8 if not given), [`autoMergeAfter`](state.md#application).
+What the game consists of: `export default definePackage(...)`. Other settings: [`root`](state.md#settings), `"full"` unless it says `"partial"`, [`corrections`](state.md#settings), [`neighborhood`](#distance), `deviceTypes`, `invariants`, `expectedHours` (how long you expect a session to last; 8 if not given), [`autoMergeAfter`](state.md#application).
 
 ## When
 
@@ -70,13 +70,13 @@ player.on(pay, player.state.local.gold.subtract(pay.amount)).precondition(player
 
 ### `<class>.every(<period>, <action>)`
 
-Again and again, at least a second apart. `seconds(5)` and `minutes(2)` are periods. Nothing happens while the game is paused.
+Again and again, at least a second apart. `seconds(5)` and `minutes(2)` are periods. Nothing happens while the game is paused. The game's `every` runs on the root.
 
 ### `<class>.onEnter(<reach>, <action>)`, `<class>.onLeave(<reach>, <action>)`
 
 A device of a class [comes near or goes away](#devices-near-each-other).
 
-NOTE: when two devices of one class meet, only the one with the lower id runs the rule. The same goes for an `every` that names its own class.
+NOTE: when two devices of one class meet, only the one with the lower id runs the rule. The same goes for an `every` that names its own class. To change the other one too, start a [transaction](#transactions): its `response` runs on the other device.
 
 ### Timers
 
@@ -119,7 +119,7 @@ If it does not hold, nothing happens. For `on` and `every`; in `onEnter` and `on
 
 - **number**: `atLeast`, `atMost`, `is`, `isNot`.
 - **`device`**: `is`, `isNot`, `present()`, `absent()`.
-- **`Flag`**: the device's own, or a param, has no test. Use a number from 0 to 1.
+- **`Flag`**, **`Sum`** of the device: as numbers; a `Flag` is 0 or 1. A `Flag` param has no test.
 - **lists**: `size()`, `at(<index>)` and `last()` to test, `has(<value>)`.
 - **`all(<test>, ...)`**: all of them hold.
 - **`elapsed(<time>)`**: the game has run this long.
@@ -176,7 +176,7 @@ A device says where it is every `advertiseEvery`, and is gone when silent for `l
 
 ### Transactions
 
-A trade between two devices of different classes: both change or neither.
+A trade between two devices: both change or neither.
 
 ```ts
 export const shop = deviceClass({
@@ -198,18 +198,28 @@ player.on("buy", transaction({ onPart: "loss" })
 
 A half changes only numbers; a `move` only those in `local` state. A change past a field's limit refuses the trade.
 
+Two devices of one class trade too: the one whose rule starts it runs `request`, the other `response`. Each half names its own device's fields, so `player.state.local.gold` in `response` is the other's gold. A `move` goes from this device's field to the other's.
+
+```ts
+player.onEnter(player.near, transaction({ onPart: "loss" })
+  .request(player.state.local.gold.atLeast(5), player.state.local.gold.subtract(5))
+  .response(player.state.local.gold.add(5)));
+```
+
 NOTE: a trade that is still open with a neighbor cannot be started again. A fifth open trade that a device starts gives up its oldest. A device that answers with all four taken leaves the offer unanswered, and the other sends it again. The end of a trade stays on the device; with a partial root, trading needs no root.
 
 ## The game
 
 ### `defineGame({ params, state })`
 
-What the whole game has. `export const game = defineGame({ ... })`, at most one.
+What the whole game has. `export const game = defineGame({ ... })`, at most one. The game is the class the root plays.
 
 - **`params`**: [params](#params) that all classes read.
 - **`state`**: `global`, the [values of the game](state.md#values-of-the-game), and `local`, which only the root sees and changes.
 
-The root runs the rules of the game, with `on` and timers. They have no merge. It is nobody's neighbor, and has no `every`. Its [device adapters](screens.md) are those of `game`: the buttons and the screen of the organizer.
+The root runs the rules of the game, as a device runs those of its class: `on` with inputs and timers, and `every`. They have no merge. The root never moves: it is nobody's neighbor, and the game has no `neighborhood` state, no `onEnter` or `onLeave`, and no transactions. It sends timeline events, and does not react to them. Its [device adapters](screens.md) are those of `game`: the buttons and the screen of the root's device.
+
+A game needs no other class. `definePackage({ classes: [] })` with a game is a game the root plays alone.
 
 ### `game.timelineEvent("name", { ... })`
 
@@ -227,7 +237,7 @@ NOTE: a session has room for some hundred of them. Use them for what matters: a 
 
 ### `game.request("name", { ... })`
 
-A question to the root, with a partial root. A device sends it with `.send({ ... })`; the root's `on` decides. There is no answer: the root can send a timeline event.
+A question to the root, with either kind of root. A device sends it with `.send({ ... })`; the root's `on` decides, as requests arrive. There is no answer: the root can send a timeline event.
 
 ```
 const claim = game.request("claim", { team: event.u32(0, 1) });

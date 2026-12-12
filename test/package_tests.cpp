@@ -89,7 +89,6 @@ constexpr std::string_view golden_hex = R"(
 PackageSpec golden_spec() {
     return {.name = "golden",
             .revision = 7,
-            .allow_pause = false,
             .reconciliation = Reconciliation::Always,
             .required_root = RootType::Full,
             .setup_schema_hash = 0x11223344,
@@ -125,7 +124,7 @@ void golden_package() {
 
     const auto index = decode_package_index(bytes);
     require(index.name == "golden" && index.revision == 7 && index.required_root == RootType::Full &&
-                !index.allow_pause && index.setup_schema_hash == 0x11223344,
+                index.setup_schema_hash == 0x11223344,
             "header");
     require(index.keys == golden_spec().keys && index.environment == golden_spec().environment, "keys and environment");
     require(index.classes.size() == 2 && index.classes[1].root && !index.classes[0].root &&
@@ -156,23 +155,17 @@ void malformed_packages() {
     longer.push_back(0);
     require(refusal([&] { decode_package_index(longer); }) == "trailing bytes in Tet package", "trailing bytes");
 
-    // The pause byte follows the name and revision: b0 pausable, b1–b2 corrections (0 "pausedCorrectionsOnly", 2
-    // "liveCorrections"); other values are invalid.
-    auto pausable = bytes;
-    pausable[1 + 2 + 6 + 4] = 5;
-    require(decode_package_index(pausable).allow_pause, "a pausable package");
-    pausable[1 + 2 + 6 + 4] = 1;
-    require(decode_package_index(pausable).allow_pause &&
-                decode_package_index(pausable).reconciliation == Reconciliation::Never,
-            "paused corrections only");
-    pausable[1 + 2 + 6 + 4] = 3;
-    require(refusal([&] { decode_package_index(pausable); }) == "invalid package pause flag", "no third setting");
-    pausable[1 + 2 + 6 + 4] = 4;
-    require(!decode_package_index(pausable).allow_pause &&
-                decode_package_index(pausable).reconciliation == Reconciliation::Always,
-            "live corrections");
-    pausable[1 + 2 + 6 + 4] = 6;
-    require(refusal([&] { decode_package_index(pausable); }) == "invalid package pause flag", "pause byte");
+    // The pause byte follows the name and revision: b1–b2 corrections (0 "pausedCorrectionsOnly", 2
+    // "liveCorrections"), b0 0; other values are invalid. Every game may be paused.
+    auto pause = bytes;
+    pause[1 + 2 + 6 + 4] = 0;
+    require(decode_package_index(pause).reconciliation == Reconciliation::Never, "paused corrections only");
+    for (const std::uint8_t invalid : {1, 3, 5, 6}) {
+        pause[1 + 2 + 6 + 4] = invalid;
+        require(refusal([&] { decode_package_index(pause); }) == "invalid package pause flag", "pause byte");
+    }
+    pause[1 + 2 + 6 + 4] = 4;
+    require(decode_package_index(pause).reconciliation == Reconciliation::Always, "live corrections");
 
     const auto rejects = [&](const std::function<void(PackageSpec&)>& change, const std::string& message) {
         auto spec = golden_spec();
@@ -320,7 +313,7 @@ void shared_golden_package(const std::string& path) {
 
     const auto index = decode_package_index(bytes);
     constexpr std::uint32_t armed = 0xaba6ad38, team = 0xdd0e9ae0; // fnv1a32("tet.setup:" + name) | 0x80000000
-    require(index.name == "golden" && index.revision == 7 && index.allow_pause && index.required_root == RootType::Full,
+    require(index.name == "golden" && index.revision == 7 && index.required_root == RootType::Full,
             "header");
     require(index.keys.size() == 2 && index.keys[0].key == armed && index.keys[0].name == "armed" &&
                 index.keys[0].kind == PackageIndex::KeyKind::Flag && index.keys[1].key == team &&

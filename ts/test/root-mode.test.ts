@@ -14,7 +14,8 @@ function rootByte(bytes: Buffer): "partial" | "full" {
 }
 
 const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
-async function build(source: string) {
+/** Builds `source` after the class `player`, or alone without `player`. */
+async function build(source: string, player = true) {
   const dir = await mkdtemp(join(tmpdir(), "tet-root-mode-"));
   try {
     await writeFile(join(dir, "package.json"), '{"type":"module"}');
@@ -23,10 +24,10 @@ async function build(source: string) {
       strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true,
     }, include: ["game.ts"] }));
     await writeFile(join(dir, "game.ts"), `
-      import { definePackage, deviceClass, Flag, number } from ${JSON.stringify(authoring)};
-      const player = deviceClass({ name: "player", state: { local: {
+      import { defineGame, definePackage, deviceClass, Flag, number, seconds } from ${JSON.stringify(authoring)};
+      ${player ? `const player = deviceClass({ name: "player", state: { local: {
         health: number(100), flag: Flag(),
-      } } });
+      } } });` : ""}
       ${source}
     `);
     const result = await buildGame(project, join(dir, "out"));
@@ -35,26 +36,27 @@ async function build(source: string) {
   } finally { await rm(dir, {recursive: true, force: true}); }
 }
 
-test("scoped packages default to partial and keep an explicit full requirement in the package", async () => {
-  for (const expression of ["player", "[player]", "definePackage({classes:[player]})",
-    'definePackage({root:"partial",classes:[player]})']) {
+test("a package has a full root unless it says partial, however it is exported", async () => {
+  for (const expression of ["player", "[player]", "definePackage({classes:[player]})"]) {
     const out = await build(`player.on("flag", player.state.local.flag.raise()); export default ${expression};`);
-    assert.equal(out.root, "partial", out.diagnostics);
+    assert.equal(out.root, "full", out.diagnostics);
   }
-  const full = await build('export default definePackage({root: "full", corrections: "liveCorrections",classes:[player]});');
-  assert.equal(full.root, "full", full.diagnostics);
+  const partial = await build(`player.on("flag", player.state.local.flag.raise());
+    export default definePackage({root:"partial",classes:[player]});`);
+  assert.equal(partial.root, "partial", partial.diagnostics);
 });
 
-test("a guarded event leaves a package partial; a merge of a test of its own fields would never run", async () => {
-  const guarded = await build(`player.on("hit", player.state.local.health.subtractClamped(1))
-    .precondition(player.state.local.health.atLeast(1));
-    export default definePackage({classes:[player]});`);
-  assert.equal(guarded.root, "partial", guarded.diagnostics);
+test("a merge action never makes a package full: a game with a partial root refuses it, naming it (GAME1011)", async () => {
+  const merged = `player.on("hit", player.state.local.health.subtract(1))
+    .precondition(player.state.local.health.atLeast(1), player.state.local.health.subtractClamped(1));`;
+  const partial = await build(`${merged}
+    export default definePackage({root:"partial", classes:[player]});`);
+  assert.equal(partial.root, undefined);
+  assert.match(partial.diagnostics, /error GAME1011: A game with a partial root cannot have the merge action of event "hit"/);
 
-  const merged = await build(`player.on("hit", player.state.local.health.subtract(1))
-    .precondition(player.state.local.health.atLeast(1), player.state.local.health.subtractClamped(1));
-    export default definePackage({classes:[player]});`);
-  assert.match(merged.diagnostics, /would never run/);
+  const full = await build(`${merged}
+    export default definePackage({corrections: "liveCorrections", classes:[player]});`);
+  assert.equal(full.root, "full", full.diagnostics);
 });
 
 async function packageRoot(project: string): Promise<"partial" | "full"> {
@@ -99,4 +101,20 @@ test("malformed package roots and class lists fail without emitting code", async
     assert.deepEqual(out.result.files, []);
     assert.match(out.diagnostics, /error/);
   }
+});
+
+test("a game alone is a package: the root plays it, its ticks included, under either kind of root", async () => {
+  const game = `const game = defineGame({ state: { local: { ticks: number({ min: 0, max: 1000 }, 0) } } });
+    game.every(seconds(1), game.state.local.ticks.add(1)).precondition(game.state.local.ticks.atMost(999));`;
+  for (const root of ["full", "partial"]) {
+    const out = await build(`${game} export default definePackage({ root: "${root}", classes: [] });`, false);
+    assert.doesNotMatch(out.diagnostics, /error/, out.diagnostics);
+    assert.equal(out.root, root);
+    assert.ok(out.result.files.some(file => file.endsWith("class-1.js")));
+  }
+  // The root never moves: the game has no neighborhood state, and so no device near it.
+  const near = await build(`const game = defineGame({ state: { neighborhood: { x: number(1) } } });
+    export default definePackage({ classes: [player] });`);
+  assert.match(near.diagnostics, /'neighborhood' does not exist in type 'GameStateGroups'/);
+  assert.deepEqual(near.result.files, []);
 });

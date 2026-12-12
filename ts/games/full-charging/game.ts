@@ -95,7 +95,7 @@ pack.on(storm, pack.state.local.shielded.set(1))
   .precondition(all(pack.physical.battery.atLeast(20), pack.state.local.shielded.atMost(0)));
 pack.invariant("each departure follows an arrival", state => state.undocked <= state.docked);
 
-export default definePackage({ classes: [charger, pack], root: "full", allowPause: true, pausedEvents: "discard",
+export default definePackage({ classes: [charger, pack], root: "full",
   neighborhood: {
     advertiseEvery: seconds(1), leaveAfter: seconds(4),
     distance: { generic: { touch: -34, near: -42 } }, // up to 1 m and 3 m in full_neighbor_schwi_tests' field

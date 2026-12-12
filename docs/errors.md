@@ -9,13 +9,12 @@ The build checks a game before it can run. What it says has a number, `GAME1005`
   - an `if` or `&&` on a field: use `guards()` or `all()`.
 - **`GAME1004`**: a [device adapter](screens.md) does not build: an unknown event, something a device cannot run, or a missing `defineAdapter`.
 - **`GAME1005`**: too big for a device, or something that cards cannot have. See [limits](#limits). As a warning: the build did not try whether the game fits in a device's memory.
-- **`GAME1010`**: tells which root the game has and why.
-- **`GAME1011`**: this needs a full root, but the game says `root: "partial"`. Or a rule touches the state of another class: read it through [`near`](rules.md#devices-near-each-other), change it in a [transaction](rules.md#transactions).
+- **`GAME1011`**: this needs a full root, but the game says `root: "partial"`. The message names what needs it. Or a rule touches the state of another class: read it through [`near`](rules.md#devices-near-each-other), change it in a [transaction](rules.md#transactions).
 - **`GAME1012`**: a timeline event is declared `once`, but may be sent twice. Let its rule remember that it was sent, and test that.
 - **`GAME1013`**: too long for one radio message. Give the numbers smaller ranges, or send fewer.
 - **`GAME1014`**: devices would seem to leave when one message is lost. Make `leaveAfter` at least three times `advertiseEvery`. Or `pairs` names two classes that have nothing to do with each other.
 - **`GAME1015`**: how many timeline events fit in a session. As a warning: the root may send more. Then the rest are refused, and the game goes on.
-- **`GAME1017`**: an invariant is wrong. As a warning: nothing checks the invariants, as the game has a partial root.
+- **`GAME1017`**: an invariant is wrong. A game with a partial root has none (`GAME1011`).
 - **`GAME1018`**: `onLeave` reads or trades with the device that left. It is gone: only its `id` is known. Do it in `onEnter`.
 - **`GAME1019`**: your [JavaScript](screens.md#javascript-in-rules) uses something it cannot, or is not wrapped in `run()`. As a warning: the build does not check what it does.
 - **`GAME1020`**: a `when` that never happens, as those before it always do first. Change their order.

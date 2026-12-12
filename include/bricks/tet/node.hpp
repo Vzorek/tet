@@ -422,7 +422,7 @@ class Node {
     /**
      * @brief Root: pause the session.
      * @throws std::runtime_error If no session is loaded, this device does not command it, or the timeline has no
-     * room for it beside a root restart's (docs/sessions.md).
+     * room for it beside a root restart's (docs/sessions.md). Every game may be paused.
      */
     void pause(std::uint64_t local_ms) {
         m_device.pause(local_ms);

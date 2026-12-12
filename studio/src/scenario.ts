@@ -57,7 +57,7 @@ function optional(
 export function validateAction(a: any, count: number): void {
   if (!object(a)) throw new Error("Action must be an object");
   if (a.type === "command") {
-    if (!["start", "pause"].includes(a.name))
+    if (!["create", "start", "pause"].includes(a.name))
       throw new Error("Unknown game command");
   } else if (a.type === "input" || a.type === "move") {
     number(a.device, 0, count - 1, "Action device", true);

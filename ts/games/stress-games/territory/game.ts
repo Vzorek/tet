@@ -203,9 +203,9 @@ const raidLoss = [
 ];
 player.on("raidLoss", raidLoss).precondition(player.state.neighborhood.claimStrength.atLeast(0));
 
-player.on("fileSurvey", player.state.global.surveysFiled.add(1));
+player.on("fileSurvey", player.state.global.surveysFiled.add(1)).precondition(player.state.global.surveysFiled.atLeast(0), player.state.global.surveysFiled.add(1));
 player.on("reportDistrict", game.state.global.districtsSurveyed.add(1));
-player.on("establishBase", player.state.neighborhood.baseEstablished.raise());
+player.on("establishBase", player.state.neighborhood.baseEstablished.raise()).precondition(player.state.neighborhood.baseEstablished.atLeast(0), player.state.neighborhood.baseEstablished.raise());
 
 const station = deviceClass({
   name: "station",
@@ -322,9 +322,9 @@ const lineBreakdown = [
 ];
 station.on("lineBreakdown", lineBreakdown).precondition(station.state.local.wear.atLeast(20));
 
-station.on("recordProduction", station.state.global.productionRuns.add(1));
+station.on("recordProduction", station.state.global.productionRuns.add(1)).precondition(station.state.global.productionRuns.atLeast(0), station.state.global.productionRuns.add(1));
 station.on("reportShipment", game.state.global.shipmentsDelivered.add(1));
-station.on("readyRailDepot", station.state.global.railDepotReady.raise());
+station.on("readyRailDepot", station.state.global.railDepotReady.raise()).precondition(station.state.global.railDepotReady.atLeast(0), station.state.global.railDepotReady.raise());
 
 player.on("commissionRail", game.state.global.railLinkOpen.raise());
 

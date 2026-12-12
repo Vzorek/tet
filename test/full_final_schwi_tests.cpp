@@ -6,12 +6,13 @@
 // the lights off, and the root keeps the bust whole, as the player does. Also: a bust made in a pause the player did
 // not hear is kept, the root rebuilds its views after a restart, and a device's records made before a power cut go out
 // after it. While running the root writes no device's state under corrections "pausedCorrectionsOnly"; while paused the
-// organizer may correct one (lights-score-paused): delivered while paused, not applied by a device that did not hear
+// organizer may correct one: delivered while paused, not applied by a device that did not hear
 // the pause, sent until delivered, kept across a root restart, undelivered at resume. Under "liveCorrections"
 // (lights-score-live) the organizer corrects at any time, and a late event's merge runs on its device. The root checks the
 // game's invariants (full-invariants): raised and cleared as play goes on, again after a restart, and warned of before
 // a correction is issued. A device out of the root's reach sends its records and hears their acks through another that
-// walks between them, playing or only relaying (docs/radio.md).
+// walks between them, playing or only relaying (docs/radio.md). A player's call is a request, which the root decides
+// as the record arrives.
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 #include "support/schwi_common.hpp"
@@ -305,10 +306,44 @@ void final_effects(const std::vector<std::uint8_t>& package) {
 }
 
 /**
- * In the pausable game a bust made during a pause the player did not hear is kept: the root never skips an event. The
+ * A request under a full root (docs/full-root.md): the device records it with its event and sends it with its records;
+ * the root runs the request's rule when it archives the record, against its own state at that time, and journals what
+ * the rule did. A restarted root replays that and does not run the rule again.
+ */
+void requests(const std::vector<std::uint8_t>& package) {
+    Field field(package);
+    field.open();
+    const auto calls = [&] { return field.run(Root).root()->value(0); };
+
+    require(field.input(Ann, "call"), "Ann calls");
+    require(field.settle([&] { return field.agreed(Ann) && calls() == 1; }), "the root counts the call");
+
+    // Out of reach, the calls wait in Ann's records; the root decides each as it arrives, in her order.
+    field.away(Ann);
+    field.pass(2000ms);
+    for (int i = 0; i < 3; ++i)
+        require(field.input(Ann, "call"), "Ann calls out of reach");
+    field.pass(2000ms);
+    require(calls() == 1, "the root has not heard them");
+    require(field.input(Ben, "call"), "Ben calls");
+    require(field.settle([&] { return field.agreed(Ben) && calls() == 2; }), "Ben's call counts");
+
+    field.near(Ann);
+    require(field.settle([&] { return field.agreed(Ann); }), "the root holds Ann's records");
+    field.pass(2000ms);
+    require(calls() == 3, "the rule refuses the calls past three, at the root");
+
+    field.restart(Root);
+    field.pass(3000ms);
+    require(calls() == 3, "the restarted root replays what the rules did and runs none again");
+    std::cout << "requests under a full root: " << calls() << " calls counted\n";
+}
+
+/**
+ * A bust made during a pause the player did not hear is kept: the root never skips an event. The
  * root writes no device's state, paused or not, unless the organizer corrects it (`corrections`).
  */
-void pausable(const std::vector<std::uint8_t>& package) {
+void unheard_pause(const std::vector<std::uint8_t>& package) {
     Field field(package);
     field.open();
     require(field.settle([&] { return lights(field, Ann) == 1; }), "Ann heard the lights");
@@ -326,7 +361,7 @@ void pausable(const std::vector<std::uint8_t>& package) {
     require(field.root(Ann, Ecto) == 2 && field.root(Ann, Score) == 2, "made in the pause, it is kept whole");
     require(field.value(Ann, Ecto) == 2, "the player's state stays its own");
 
-    std::cout << "a pausable game: a bust in an unheard pause is kept; the root writes no device's state\n";
+    std::cout << "a bust in an unheard pause is kept; the root writes no device's state\n";
 }
 
 using Status = tet::partial::Corrections::Status;
@@ -886,8 +921,9 @@ void nothing_carried_in_reach(const std::vector<std::uint8_t>& package) {
 int main(int argc, char** argv) {
     require(argc == 2, "usage: full_final_schwi_tests <bayou-js-dir>");
     final_effects(read_package(argv[1], "lights-score"));
-    pausable(read_package(argv[1], "lights-score-paused"));
-    corrections(read_package(argv[1], "lights-score-paused"));
+    unheard_pause(read_package(argv[1], "lights-score"));
+    requests(read_package(argv[1], "lights-score"));
+    corrections(read_package(argv[1], "lights-score"));
     live_corrections(read_package(argv[1], "lights-score-live"));
     provisioning(read_package(argv[1], "lights-score"));
     expected_hours(read_package(argv[1], "lights-score"));

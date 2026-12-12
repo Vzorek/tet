@@ -1,7 +1,6 @@
 // Device-class authoring. All functions below are build-time descriptions;
 // none load a JavaScript game runtime onto the device.
 declare const actionBrand: unique symbol;
-declare const stableActionBrand: unique symbol;
 declare const randomSpecBrand: unique symbol;
 declare const eventSpecBrand: unique symbol;
 declare const captureBrand: unique symbol;
@@ -17,10 +16,8 @@ declare const requestBrand: unique symbol;
 declare const deviceIdBrand: unique symbol;
 
 export interface Action { readonly [actionBrand]: true }
-export interface StableAction extends Action { readonly [stableActionBrand]: true }
 /** What a `sequence` takes: DSL actions only, never a JS callback. */
 export type ActionTree = Action | readonly ActionTree[];
-export type StableActionTree = StableAction | readonly StableActionTree[];
 declare const runBrand: unique symbol;
 declare const branchBrand: unique symbol;
 /** A JS callback `C`, as a handler or a guard takes it: only `run` makes one. It is no action: no `sequence` takes one. */
@@ -44,7 +41,6 @@ export type Handler<C = LooseCallback> = Run<C> | Branch<C> | ActionTree;
  * step's write, so `sequence(x.add(1), y.set(x))` sets `y` to `x`'s old value. Writes to one field compose in order
  * (`x.add(1), x.add(2)` adds 3), and the event applies whole or not at all.
  */
-export declare function sequence(...children: readonly StableActionTree[]): StableAction;
 export declare function sequence(...children: readonly ActionTree[]): Action;
 
 export interface RandomSpec<T> { readonly [randomSpecBrand]: T }
@@ -480,12 +476,19 @@ export interface ArrayField<T> extends ContainerField<T> {
 }
 /** The device an event runs on. */
 export declare const self: { readonly id: Captured<DeviceId> };
+/**
+ * A device's own Flag: a number from 0 to 1 that `raise` sets to 1. Rules test it as a number, neighbors and invariants read
+ * it; a screen reads true or false.
+ */
 export interface FlagField<S extends FieldScope = FieldScope> extends ReadableField<boolean>, Scoped<S> {
-  raise(): StableAction;
+  raise(): Action;
+  atLeast(value: U32PredicateOperand): Predicate;
+  atMost(value: U32PredicateOperand): Predicate;
+  is(value: U32PredicateOperand): Predicate;
+  isNot(value: U32PredicateOperand): Predicate;
 }
-export interface CounterField<S extends FieldScope = FieldScope> extends ReadableField<number>, Scoped<S> {
-  add(amount: number): StableAction;
-  /** In a game with a partial root, also inside a guarded event: `amount` may be a local field or a capture. */
+/** A device's own Sum: a number from 0 up that `add` raises, stopping at 4294967295; tested and read as a number. */
+export interface CounterField<S extends FieldScope = FieldScope> extends ReadableU32Field, Scoped<S> {
   add(amount: U32Operand): Action;
 }
 /**
@@ -856,16 +859,10 @@ export declare function deviceClass<const S extends StateGroups = Record<never, 
   const P extends CodecMap = Record<never, never>, const N extends string = string, const G extends boolean = false>(
   definition: DeviceClassDefinition<I, S, P> & { readonly name: N; readonly guest?: G }): DeviceClass<S, I, P> & ClassTyping<N, G, I>;
 /**
- * Without `root` the build derives it: partial when every construct is allowed in a game with a partial root, else full (it says which,
- * GAME1010). `"partial"` asserts it, refusing each construct a game with a partial root cannot have (GAME1011); `"full"` asks for a full root.
+ * The kind of root the game runs with; `"full"` when not given. A partial root is a full root with features turned off: under
+ * `"partial"` the build refuses each feature that needs a full root and names it (GAME1011). The build never chooses the kind itself.
  */
 export type RootRequirement = "partial" | "full";
-/**
- * What becomes of events a device created while the run was paused, before it heard of the pause. Only for a pausable
- * game, which must say so: `discard`. It changes nothing, since a device ignores inputs once it hears of the pause and
- * keeps what it made before (docs/full-root.md).
- */
-export type PausedEvents = "discard";
 /**
  * Who may change a device's own state in a game with a full root (docs/state.md). `"pausedCorrectionsOnly"`, the
  * default: every field has one writer, its own device, and an event applies once, on the device. Only its tests of values
@@ -929,12 +926,12 @@ export interface DeviceTypeBudget {
 declare const invariantCheckBrand: unique symbol;
 declare const gameInvariantBrand: unique symbol;
 /**
- * A class's state as an invariant reads it: every number and device id field (0 when none), as a number, and for the
- * game its values. Its setup values (`params`) are read the same way, beside it.
+ * A class's state as an invariant reads it: every number, Flag (0 or 1), Sum and device id field (0 when none), as a
+ * number, and for the game its values. Its setup values (`params`) are read the same way, beside it.
  */
 export type InvariantState<S extends AnyGroups> = InvariantNumbers<AllGroups<S>>;
 type InvariantNumbers<S> = {
-  readonly [K in keyof S as S[K] extends NumberCodec | DeviceCodec | SharedValueCodec<any> ? K : never]: number;
+  readonly [K in keyof S as S[K] extends NumberCodec | FlagCodec | SumCodec | DeviceCodec | SharedValueCodec<any> ? K : never]: number;
 };
 type GameInvariantState<S extends GameStateGroups> = InvariantNumbers<Group<S, "local">> & {
   readonly [K in keyof Group<S, "global">]: number;
@@ -980,14 +977,9 @@ export interface GameInvariant { readonly [gameInvariantBrand]: true }
  */
 export declare function invariant(name: string, check: InvariantCheck | ((game: InvariantGame) => boolean)): GameInvariant;
 
-/**
- * `allowPause` (default false): whether the root may pause a session of this game. A pausable game must also declare
- * `pausedEvents: "discard"` and cannot have stable (Flag, Sum) events.
- */
+/** What the game consists of, and its settings (docs/rules.md). Every game may be paused. */
 export declare function definePackage<const C extends readonly unknown[]>(definition: {
   readonly root?: RootRequirement;
-  readonly allowPause?: boolean;
-  readonly pausedEvents?: PausedEvents;
   readonly corrections?: Corrections;
   readonly classes: C;
   readonly adapters?: AdapterPaths;
@@ -1000,7 +992,7 @@ export declare function definePackage<const C extends readonly unknown[]>(defini
   /** Game-wide invariants, each named once in the package. */
   readonly invariants?: readonly GameInvariant[];
 }): {
-  readonly root?: RootRequirement; readonly allowPause?: boolean; readonly pausedEvents?: PausedEvents;
+  readonly root?: RootRequirement;
   readonly corrections?: Corrections;
   readonly classes: C; readonly adapters?: AdapterPaths; readonly neighborhood?: NeighborhoodOptions;
   readonly deviceTypes?: Readonly<Record<string, DeviceTypeBudget>>; readonly expectedHours?: number;
@@ -1240,6 +1232,18 @@ interface Rules<S extends AnyGroups, I extends ParamMap, P extends CodecMap> {
    */
   input<const M extends EventCaptureMap>(name: string, values: M): Captures<M>;
   /**
+   * A periodic event the runtime makes at the exact game times `period`, 2·`period`, … of the session, with no drift
+   * `period` is a build-time constant of at least one second. A firing
+   * whose precondition is false is not journaled and is tried again at the next period. It may bind a neighbor (`charger.near`), the
+   * nearest at each firing. Nothing
+   * fires while the run is paused, when game time stands still; periods that pass while the device is off are not
+   * made up: it fires next at the first period after it boots. A tick that binds a class owns the pair, as `onEnter`
+   * does. An action that branches with `guards` or `match` fires its first arm that holds, each arm an event of its
+   * own; a firing where none holds is not journaled. The game's ticks run on the root, against its state, and bind no
+   * neighbor.
+   */
+  every(period: number, action: Handler<Callback<S, I, RuleReads<P>>>, options?: TickOptions): Rule<S, I, RuleReads<P>>;
+  /**
    * Declare a timer of this class, whose `on` says what happens when its time comes
    * (docs/rules.md): `const ring = player.timer("ring"); player.on(ring, action);`.
    */
@@ -1275,17 +1279,6 @@ export interface DeviceClass<S extends StateGroups, I extends ParamMap = Record<
   readonly far: Reach<DeviceClass<S, I, P>>;
   /** Every device of this class, with a full root: `artefact.all.where(test).count()` (docs/state.md). */
   readonly all: Everyone<DeviceClass<S, I, P>>;
-  /**
-   * A periodic event the runtime makes at the exact game times `period`, 2·`period`, … of the session, with no drift
-   * `period` is a build-time constant of at least one second. A firing
-   * whose precondition is false is not journaled and is tried again at the next period. It may bind a neighbor (`charger.near`), the
-   * nearest at each firing. Nothing
-   * fires while the run is paused, when game time stands still; periods that pass while the device is off are not
-   * made up: it fires next at the first period after it boots. A tick that binds a class owns the pair, as `onEnter`
-   * does. An action that branches with `guards` or `match` fires its first arm that holds, each arm an event of its
-   * own; a firing where none holds is not journaled.
-   */
-  every(period: number, action: Handler<Callback<S, I, RuleReads<P>>>, options?: TickOptions): Rule<S, I, RuleReads<P>>;
   /**
    * `cls.onEnter(other, (self, other) => action)`: an event the runtime makes when a neighbor of class `other` enters
    * this device's neighborhood: is first heard, or heard again after leaving, and is within the binding's range with

@@ -63,23 +63,23 @@ async function read(source: string): Promise<{ games?: GameModel[]; errors: stri
 
 const named = (games: GameModel[], name: string) => games.find(item => item.classInfo?.name === name)!;
 
-test("a field's width follows its range; fields pack in declaration order, then own components", async () => {
+test("a field's width follows its range; fields pack in name order, a device's own Flag among them", async () => {
   const { games, errors } = await read(game(`
 player.onEnter(dock.touch, (self, at) => [self.state.local.station.set(at.id), self.state.local.raised.raise()]);`));
   assert.deepEqual(errors, []);
   const layout = layoutOf(named(games!, "player"));
   assert.deepEqual(layout.entries.map(({ name, width, offset }) => [name, width, offset]), [
-    ["coins", 4, 0], ["free", 4, 4], ["level", 1, 8], ["station", 6, 9], ["steps", 2, 15], ["raised", 1, 17],
+    ["coins", 4, 0], ["free", 4, 4], ["level", 1, 8], ["raised", 1, 9], ["station", 6, 10], ["steps", 2, 16],
   ]);
   assert.equal(layout.bytes, 18);
   assert.equal(formatLayout("player", layout).split("\n")[0], "class player: 18 of 256 B");
 
-  // The package carries each field's width and offset last, and a component's; a monotonic field outside the state
-  // has width 0.
+  // The package carries each field's width and offset last.
   const source = partialGameSource(named(games!, "player"), []);
-  assert.match(source, /api\.field\(\[3,0,4294967295,0,0,0,\d+,0,0,1,6,9\]\);/, "station: an id, 6 B at 9");
+  assert.match(source, /api\.field\(\[4,0,4294967295,0,0,0,\d+,0,0,1,6,10\]\);/, "station: an id, 6 B at 10");
   assert.match(source, /api\.field\(\[2,0,255,0,0,0,\d+,0,0,1,1,8\]\);/, "level: a u8 at 8");
-  assert.match(source, /api\.target\(\[0,0,1,0,0,0,\d+,0,0,1,1,17\]/, "raised: a component of 1 B at 17");
+  assert.match(source, /api\.field\(\[3,0,1,0,0,0,\d+,0,0,1,1,9\]\);/, "raised: a field of 1 B at 9");
+  assert.doesNotMatch(source, /api\.target/, "a device's own Flag is no target");
 });
 
 test("a device id field: set from a binding, self, a counterpart or an input; compared only for equality", async () => {
@@ -101,11 +101,11 @@ player.on("buy", transaction({ onPart: "loss" }).move(player.state.local.coins, 
   assert.deepEqual(built.errors, []);
   const player = named(built.games!, "player");
   const source = partialGameSource(player, []);
-  assert.match(source, /return n\.read\(3\) !== n\.capture\(1, 0\);/, "isNot: a recorded id");
-  assert.match(source, /return n\.read\(3\) === 0;/, "absent");
-  assert.match(source, /return n\.read\(3\) !== 0 && n\.read\(3\) === n\.self\(\);/, "present and is self");
-  assert.match(source, /n\.set\(3, 0\);/, "clear");
-  assert.match(source, /n\.set\(3, n\.counterpart\(\)\);/, "the initiator keeps the id of a neighbor that did not agree");
+  assert.match(source, /return n\.read\(4\) !== n\.capture\(1, 0\);/, "isNot: a recorded id");
+  assert.match(source, /return n\.read\(4\) === 0;/, "absent");
+  assert.match(source, /return n\.read\(4\) !== 0 && n\.read\(4\) === n\.self\(\);/, "present and is self");
+  assert.match(source, /n\.set\(4, 0\);/, "clear");
+  assert.match(source, /n\.set\(4, n\.counterpart\(\)\);/, "the initiator keeps the id of a neighbor that did not agree");
   const dockSource = partialGameSource(named(built.games!, "dock"), []);
   assert.match(dockSource, /n\.set\(\d, n\.counterpart\(\)\);/, "the responder keeps its counterpart's id");
   assert.equal(player.operations.find(item => item.name === "claim")!.captures![0]!.id, true, "event.device() is an id");
@@ -122,7 +122,7 @@ player.onEnter(dock.touch, (self, at) => guards().when(all(self.state.local.stat
   const source = partialGameSource(player, []);
   assert.match(source, /api\.observe\(1, 2, 0, 281474976710655, 5, 65538, 0, 1\);/,
     "the read declares 2⁴⁸ − 1, marking a device id");
-  assert.match(source, /n\.set\(3, n\.capture\(2, 0\)\);/, "the field takes the whole id");
+  assert.match(source, /n\.set\(4, n\.capture\(2, 0\)\);/, "the field takes the whole id");
   // Aggregates take numbers.
   const errors = (await read(game(`
 player.on("loud", player.state.local.level.set(1)).precondition(dock.near.max(dock.state.neighborhood.owner as never).atLeast(1));`))).errors.join("\n");

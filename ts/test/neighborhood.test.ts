@@ -15,7 +15,7 @@ const adapter = `(function(n) { n.adapter(function() { return []; }); n.renderer
 
 /** The partial golden game with its `definePackage` call replaced by `definition`. */
 function game(definition: string): string {
-  return partialGoldenSource.replace("export default definePackage({ classes: [player] });", definition);
+  return partialGoldenSource.replace("export default definePackage({ root: \"partial\", classes: [player] });", definition);
 }
 
 async function build(source: string) {

@@ -19,7 +19,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const authoring = join(here, "../../games/authoring.d.ts");
 const packs = join(here, "../../games/partial-packs");
 
-/** A charger (index 0), a ghost (1) and a pack (2), with the game (3), around `body`. */
+/** A charger (index 0), a ghost (1) and a pack (2), with the game (3), around `body`; a partial root unless `options` says. */
 function game(body: string, options = ""): string {
   return `import { absent, definePackage, defineGame, deviceClass, physical, event, all, sequence, setup, seconds, minutes, transaction, guards, run, literal, Flag, Sum, indexed, device, number, ring } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
 export const game = defineGame({ state: {
@@ -36,7 +36,7 @@ export const charger = deviceClass({
       stock: number({ min: 0, max: 1000 }, 1000),
       till: number({ min: 0, max: 1000 }, 0),
       last: number({ min: 0, max: 255 }, 0),
-      flag: Flag(),
+      zflag: Flag(),
     },
     neighborhood: { open: number({ min: 0, max: 1 }, 1) },
   },
@@ -59,7 +59,7 @@ export const pack = deviceClass({
 });
 const shop = charger.near;
 ${body}
-export default definePackage({ classes: [charger, ghost, pack]${options} });
+export default definePackage({ classes: [charger, ghost, pack]${options.includes("root:") ? "" : ', root: "partial"'}${options} });
 `;
 }
 
@@ -102,6 +102,24 @@ const part = (games: GameModel[], name: string): Omit<TransactionRole, "sourceNo
   const { sourceNode: _, ...rest } = named(games, name).transactions![0];
   return rest;
 };
+
+test("two devices of one class trade: the class has both parts, and each half names its own device's fields", async () => {
+  const { games, errors } = await read(game(`pack.onEnter(pack.near, transaction({ onPart: "loss" })
+  .move(pack.state.local.points, pack.state.local.charge, 5)
+  .request(pack.state.local.fails.atMost(9), pack.state.local.receipt.set(1))
+  .response(pack.state.local.fails.atMost(9), pack.state.local.receipt.add(pack.state.local.fails)));`));
+  assert.deepEqual(errors, []);
+  const parts = named(games!, "pack").transactions!.map(({ sourceNode: _, ...rest }) => rest);
+  // Fields in name order: beam 0, charge 1, fails 2, log, points 3, receipt 4, seen.
+  assert.deepEqual(parts.map(item => [item.role, item.code, item.counterpart, item.legs]), [
+    ["initiator", 1, 2, [{ field: 3, amount: 5, gives: true }]],
+    ["responder", 1, 2, [{ field: 1, amount: 5, gives: false }]],
+  ]);
+  // The response reads and writes the responder's own fields: no word of the initiator's carries them.
+  assert.deepEqual(parts[1].data, []);
+  const respond = parts[1].respond!;
+  assert.deepEqual(respond.apply, [{ code: 5, kind: "add", value: 0, valueField: 3 }]);
+});
 
 test("a transaction lowers to each side's part: role, mode, give-up time, counterpart, own legs, data and rules", async () => {
   const { games, errors } = await read(game(buy(`
@@ -271,12 +289,14 @@ ghost.on("scare", transaction({ onPart: "doubling" }).move(ghost.state.local.sou
     [["ghost.scare", 1, "initiator", 2]]);
 });
 
-test("each entry of a value of the game that a half adds to is one of the values it changes", async () => {
-  const keyed = async (slots: number) => (await read(game(buy(`
-    .request([${Array.from({ length: slots }, (_, slot) => `game.state.global.teams.get(${slot}).n.add(1)`).join(", ")}])`))
-    .replace("total: Sum()", 'total: Sum(), teams: indexed({ n: Sum() }, { count: 10 }),'))).errors;
-  assert.deepEqual(await keyed(6), []);
-  assert.deepEqual(await keyed(7), ["A transaction's half changes at most 8 values; this one changes 9."]);
+test("a half changes no value of the game under either root, but the event beside it may", async () => {
+  for (const root of [`, root: "partial"`, `, root: "full"`]) {
+    const inside = await read(game(buy(".request(game.state.global.total.add(1))"), root));
+    assert.match(inside.errors.join("\n"), /A transaction's halves change their own two devices: change a value of the game beside it/, root);
+    const beside = await read(game(`pack.on("buy", [transaction({ onPart: "loss" })
+  .move(pack.state.local.points, charger.state.local.till, 10), game.state.global.total.add(1)]).precondition(shop);`, root));
+    assert.deepEqual(beside.errors, [], root);
+  }
 });
 
 test("the build refuses transactions outside the rules", async () => {
@@ -291,7 +311,7 @@ test("the build refuses transactions outside the rules", async () => {
     [on(move, "shop", `onPart: "loss", giveUpAfter: 500`), /giveUpAfter must be from 1000 through 3600000 ms/],
     [on(move, "shop", `onPart: "loss", giveUpAfter: minutes(61)`), /giveUpAfter must be from 1000/],
     [on(".move(pack.state.neighborhood.beam, charger.state.local.till, 1)"), /U32Field<"neighborhood">' is not assignable to parameter of type 'U32Field<"local">'/],
-    [on(".move(pack.state.local.points, charger.state.local.flag, 1)"), /FlagField<"local">' is not assignable/],
+    [on(".move(pack.state.local.points, charger.state.local.zflag, 1)"), /FlagField<"local">' is not assignable/],
     [on(".move(pack.state.local.points, pack.state.local.charge, 1)"), /from one side's field to the other side's/],
     [on(".move(ghost.state.local.soul, charger.state.local.till, 1)"), /moves between state fields of pack and charger/],
     [on(".move(pack.state.local.points, charger.state.local.till, 101)"), /amount must be a literal integer from 1 through 100/],
@@ -302,7 +322,7 @@ test("the build refuses transactions outside the rules", async () => {
     // What a half holds back is amounts; a half of which nothing is held back may change anything.
     [on(".request(pack.state.local.seen.set(shop.id))"), /A request's changes are held back until the other side answers, as amounts/],
     [on(".request(pack.state.local.log.append(1))"), /A request's changes are held back/],
-    [on(".move(charger.state.local.stock, pack.state.local.charge, 1).response(charger.state.local.flag.raise())"), /A response's changes are held back/],
+    [on(".move(charger.state.local.stock, pack.state.local.charge, 1).response(charger.state.local.zflag.raise())"), /A response's changes are held back/],
     [on(".response([]).response([])" + move), /A transaction has one response/],
     [on(".request(guards().when(pack.state.local.points.atLeast(1), pack.state.local.points.subtract(1)))"), /A request does not branch/],
     [on(".response(charger.state.local.stock.subtract(1)).request(" + `transaction({ onPart: "loss" })${move})`), /A transaction starts no other/],
@@ -313,11 +333,10 @@ test("the build refuses transactions outside the rules", async () => {
       /starts at most one transaction/],
     [`pack.on(game.timelineEvent("n", {}), transaction({ onPart: "loss" })${move});`, /Only a device's events start a transaction/],
     [on(move + `.error(transaction({ onPart: "loss" })${move})`), /A transaction starts no other/],
-    [`pack.on("meet", transaction({ onPart: "loss" }).request(pack.state.local.points.subtract(1))).precondition(pack.near);`, /two different classes/],
     // The rules: own fields, physical state (the response only) and data; no requests, timers or LVar thresholds.
     [on(".response(ghost.state.local.soul.atLeast(1), [])"), /not this class's/],
     [on(".response(pack.state.local.points.add(1))"), /not this class's/],
-    [on(".response(game.state.global.total.atLeast(1), [])"), /their own class's fields/],
+    [on(".response(game.state.global.total.atLeast(1), [])"), /A transaction's halves change their own two devices/],
     [on(".response(note.send({ n: 1 }))"), /send no requests/],
     [on(move + ".error(pack.state.local.fails.set(pack.physical.trigger))"), /read no physical state/],
     [on(".response(all(charger.state.local.till.atMost(pack.state.local.points), charger.state.local.till.atMost(pack.state.local.charge), charger.state.local.till.atMost(pack.state.neighborhood.beam), charger.state.local.till.atMost(pack.state.local.receipt), charger.state.local.till.atMost(pack.state.local.fails)), [])"),
@@ -337,10 +356,8 @@ test("a guest trades with its host; a game with a full root in the default mode 
 card.onEnter(charger, () => transaction({ onPart: "loss" }).move(card.state.local.n, charger.state.local.till, 1));`)
     .replace("classes: [charger, ghost, pack]", "classes: [card, charger, ghost, pack]"));
   assert.deepEqual(errors, []);
-  // Only the sale's requests to the root are refused under a full root.
-  const full = await refused(buy(), `, root: "full"`);
-  assert.match(full, /1003 A request type needs a game with a partial root/);
-  assert.doesNotMatch(full, /Transaction "pack.buy"/);
+  // The same sale, and the game's request, under a full root.
+  assert.deepEqual((await read(game(buy(), `, root: "full"`))).errors, []);
 });
 
 test("an amount may be a field's; moveUpTo moves as much as fits, only within a visit", async () => {

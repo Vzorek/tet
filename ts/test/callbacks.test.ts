@@ -307,7 +307,7 @@ function run(game: GameModel, rootClass = false) {
   };
 }
 
-test("a callback's writes keep each field's kind: numbers clamp, a Flag only raises, a Sum takes the difference", async () => {
+test("a callback's writes keep each field's kind: numbers clamp, a Flag only raises, a device's Sum is a number", async () => {
   const { games, errors } = await compile(project(`
 const play = player.input("play", { points: event.u32(0, 100) });
 player.on(play, run(({ local, inputs }) => {
@@ -330,12 +330,14 @@ player.on("both", run(({ local }) => {
 
   assert.ok(player.event("play", { [points]: 30 }));
   assert.equal(player.field("gold"), 40);
-  assert.deepEqual(player.contributions, [["badge", 1], ["score", 31]]);
+  assert.equal(player.field("badge"), 1);
+  assert.equal(player.field("score"), 31);
+  assert.deepEqual(player.contributions, []);
   assert.deepEqual(player.containers[0], [30]);
   // A number clamps to its declared maximum; a raised Flag is raised once.
   assert.ok(player.event("play", { [points]: 30 }));
   assert.equal(player.field("gold"), 50);
-  assert.deepEqual(player.contributions.slice(2), [["score", 31]]);
+  assert.equal(player.field("score"), 62);
   // A callback guard reads; its action writes.
   assert.ok(player.event("spend"));
   assert.equal(player.field("gold"), 30);
@@ -414,7 +416,7 @@ player.on("failed", run(({ local }) => { local.gold = 1; throw new Error("stop")
   assert.equal(player.field("gold"), 21);
 });
 
-test("a callback guard writes nothing, and every LVar a callback writes is the class's own", async () => {
+test("a callback guard writes nothing, and a device's Sum is its own number", async () => {
   const { games, errors } = await compile(project(`
 player.on("sneak", player.state.local.badge.raise())
   .precondition(all(run(({ local }: any) => { local.gold = 1; return true; })));
@@ -425,9 +427,9 @@ player.on("second", run(({ local }) => { local.score += 2; }));`));
   const player = run(games![0]);
   assert.throws(() => player.event("sneak"), /gold cannot be written here by a callback/);
   assert.throws(() => player.event("sneakList"), /a container cannot be written here by a callback/);
-  // The Sum after the Flag in the class's targets.
   assert.ok(player.event("second"));
-  assert.deepEqual(player.contributions, [["score", 2]]);
+  assert.equal(player.field("score"), 2);
+  assert.deepEqual(player.contributions, []);
 });
 
 test("the build's check refuses writes to globals and through constructors, and leaves a game's own add() alone", async () => {
@@ -753,11 +755,10 @@ test("a callback is no action: neither a sequence nor an array takes one", async
     assert.match((await refusedAction(action, {}, `const step: any = ${callback};`)).join(), /it cannot be in a sequence/, action);
   }
   assert.deepEqual(await refusedAction(callback), []);
-  // A handler takes a callback, a stable action or an action; the callback is neither of the others.
-  assert.match((await refusedAction(callback, {}, `import type { Action, Handler, StableAction } from ${authoringImport};
+  // A handler takes a callback or an action; the callback is no action.
+  assert.match((await refusedAction(callback, {}, `import type { Action, Handler } from ${authoringImport};
 const handlers: Handler[] = [${gold}, player.state.local.badge.raise(), ${callback}];
-const action: Action = player.state.local.badge.raise();
-const stable: StableAction[] = [player.state.local.badge.raise(), ${callback}];`)).join(), /^game\.ts:\d+: Type 'Run<LooseCallback>' is missing .* from type 'StableAction'/);
+const actions: Action[] = [player.state.local.badge.raise(), ${callback}];`)).join(), /^game\.ts:\d+: Property '\[actionBrand\]' is missing in type 'Run<LooseCallback>' but required in type 'Action'/);
 });
 
 test("run() marks a JS callback: anywhere else a function is refused, or is the build's", async () => {

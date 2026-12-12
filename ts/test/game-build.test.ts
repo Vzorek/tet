@@ -99,8 +99,9 @@ test("device class rejects duplicate event registrations", async () => {
       assert.equal(output.result.files.length, 0, diagnostics(output.result));
       assert.deepEqual(await readdir(output.generated), []);
     }
-    const stable = await build(`const p = deviceClass({ name: "p", state: { global: {visits: Sum()} } });
-      p.on("visit", p.state.global.visits.add(1)); export default definePackage({ root: "full", classes: [p] });`);
+    const stable = await build(`const game = defineGame({ state: { global: { visits: Sum() } } });
+      const p = deviceClass({ name: "p" });
+      p.on("visit", game.state.global.visits.add(1)); export default definePackage({ root: "full", classes: [p] });`);
     assert.equal(stable.result.files.length, 3, diagnostics(stable.result));
   });
 });

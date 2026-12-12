@@ -1,7 +1,6 @@
 import type ts from "typescript";
 import { defaultAdvertiseEvery, defaultLeaveAfter } from "./device-class.js";
-import { fieldWidth, targetWidth } from "./layout.js";
-import { ownComponents } from "./runtime-game.js";
+import { fieldWidth } from "./layout.js";
 import type { DistanceThreshold, GameModel, NeighborhoodDeclaration } from "./game-model.js";
 
 /** Warning: a pair's leave time is under three of its neighbor class's advertisement periods, or names no interaction. */
@@ -41,23 +40,12 @@ function heardClasses(game: GameModel): Set<number> {
   return heard;
 }
 
-/**
- * The values a class advertises: its neighborhood-scope scalar fields that a resident reads over the radio
- * (`Field.advertised`) and its neighborhood LVars' own components, which start at 0.
- */
+/** The values a class advertises: its neighborhood fields that a resident reads over the radio (`Field.advertised`). */
 export function advertisedValues(game: GameModel): AdvertisedValue[] {
-  const values = game.fields.flatMap((field, index) => field.scope !== "neighborhood" || field.advertised === false ? [] : [{
+  return game.fields.flatMap((field, index) => field.scope !== "neighborhood" || field.advertised === false ? [] : [{
     code: (field.ownerClass ?? 0) * 65536 + (field.fieldCode ?? index + 1), width: fieldWidth(field),
     min: field.min ?? 0,
   }]);
-  ownComponents(game).forEach(target => {
-    const item = game.targets[target];
-    if (item.scope === "neighborhood") {
-      values.push({ code: (item.ownerClass ?? 0) * 65536 + (item.fieldCode ?? target + 1),
-        width: targetWidth(item), min: 0 });
-    }
-  });
-  return values;
 }
 
 /**
