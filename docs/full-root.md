@@ -8,7 +8,7 @@ Most of it is in `include/bricks/tet/partial/` (`RootPlay`, `RootViews`) and `sh
 
 Each device sends the root the records of its [journal](storage.md#the-journal) that say what it did. The root writes each to its own journal (`D`), acknowledges it, and replays it on its copy of that device (`partial/device_view.hpp`). The copy is what the admin page shows, and from it the root publishes the device's `global` values.
 
-The root does not judge an event. A device's own state has one writer, the device, so there is nothing to put right.
+The root does not judge an event. A device's own state has one writer, the device, so there is nothing to put right. A [correction](#corrections) the root sends is run by the device too, and comes back as its record.
 
 A record that does not replay marks the device *broken*: the root stores what it sends but follows it no more. The admin page says it lost track of it.
 
@@ -40,7 +40,7 @@ The table of writes and tests is reserved when the session starts: 390,000 entri
 
 An event may have tests of these values, or of counts of devices, and its `merge`. When a late write changes what they were, the root tests each event again, at its place in the order.
 
-If one no longer holds, that is a [conflict](state.md#conflicts). Depending on the `application`, the root puts the merge in its place, or asks. A merge changes values of the game only; the device's own state stays as it was.
+If one no longer holds, that is a [conflict](state.md#conflicts). Depending on the `application`, the root puts the merge in its place, or asks. A merge changes values of the game only; the device's own state stays as it was, unless the game has [live corrections](#live-corrections).
 
 The admin page shows them; so does `conflicts` on the [console](console.md). What the organizer decides is a record too, so a root that loses its power keeps it.
 
@@ -52,19 +52,28 @@ At most once a second the root checks the game's [invariants](rules.md#invariant
 
 While the game is paused, after its first start, `correct` on the console sets values of a device. The root floods the correction each second until the device's record of it (`X`) comes back. What has not arrived when the game goes on is dropped.
 
-This is the only way to change a device's own state but by the game's rules.
+This is the only way to change a device's own state but by the game's rules. With [live corrections](#live-corrections) the organizer corrects at any time, and a merge may change it too.
 
 ## Publishing
 
 `global` values go from the root from neighbor to neighbor, and again to those who missed them (`radio/publication_traffic.hpp`). A device sees the latest it heard.
 
-## Always
+## Live corrections
 
-A game with `corrections: "liveCorrections"` works otherwise; it is played by `FullSession` and the code in `bayou/`.
+A game with `corrections: "liveCorrections"` is played by the same root and devices. Only who may change a device's own state differs:
 
-Each device has a history of its events, apart from the others', under its *owner number*: the root has 1. When a device joins, the root admits it and answers with its number, the place of its admission plus 2 (`LinkFrame::What::Joined`); the device plays once it has it, and keeps it across reboots. A device whose class changes is admitted again and gets a new number; the root starts its view over and notes that in its journal (`Restart`), so that after a reboot it replays to the new view only the records of the new class. Published values name each owner's class (`PublicationTraffic`). The root gets all, decides the order in each, and runs each event again. If its condition no longer holds, its `merge` runs in its place, and the device takes back what it had shown.
+- **A merge may change the device's own state.** When it takes the place of an event, by itself or by the organizer, the root sends it to the event's device as a correction (`RootPlay::take_back`): the same `X`, flooded until the device's record of it comes back. It names the event and holds the values the event recorded. The device runs the merge on its own state as it is then, and writes it down as its `X` record; the root runs it there on its copy (`Replay::run_merge`). The merge's changes of values of the game are the root's, in the order, as in the default mode.
+- **The organizer corrects a device at any time**, not only while paused (`PartialSession::correct`). A correction is pending until it arrives, also across pauses.
 
-There are no transactions, invariants, views on the admin page, or corrections.
+A correction arrives when it arrives: what the device did in between counts before it.
+
+Each merge goes to its device once, the first time it applies. A merge that comes undone later, as a late write makes its test hold again, takes back its changes of values of the game, but not what it changed on the device.
+
+The root keeps in RAM what each event with a merge recorded, until its merge is sent; for an event whose merge never applies, for the whole session.
+
+Tests of the device's own state count as the device saw them, as in the default mode: the root's copy follows the device's own records, corrections included, so it would test them the same.
+
+Everything else is as in the default mode: values of the game, transactions, invariants, counts of devices, pauses and the admin page. A device away from the root plays on and keeps its records in its journal, as any device does.
 
 ## See
 

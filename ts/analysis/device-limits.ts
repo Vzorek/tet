@@ -18,11 +18,6 @@ export const deviceLimits = {
   fields: 64,
   targets: 8,
   events: 64,
-  /**
-   * A game with a full root: bytes of one event payload in RAM, in the journal and on the radio, its code and mark bytes
-   * and its recorded values at their widths (docs/errors.md).
-   */
-  payloadBytes: 96,
   /** Capture definitions over all events of one class (`device_limits::captures`). */
   captures: 64,
   /** Entries of one `keyed` or `indexed` value of the game. */
@@ -53,51 +48,23 @@ export interface DeviceLimitProblem {
 }
 
 /**
- * Every device capacity one runtime class exceeds, as build messages. In a pausable package every event also
- * records its creation time on the session clock, four more payload bytes. A partial-root runtime class (package ABI 2)
- * has the limits of `partialLimitProblems` instead of the payload's.
+ * Every device capacity one runtime class exceeds, as build messages: its state, and the limits of
+ * `partialLimitProblems`. `requests` are the package's request types.
  */
-export function deviceLimitProblems(
-  game: GameModel, pausable = false, partial?: { requests: readonly RootRequest[] },
-): DeviceLimitProblem[] {
+export function deviceLimitProblems(game: GameModel, requests: readonly RootRequest[] = []): DeviceLimitProblem[] {
   const problems: DeviceLimitProblem[] = [];
   const name = game.classInfo?.name ?? "game";
   const over = (count: number, limit: number, what: string) => {
     if (count > limit) problems.push({ message: `Class ${name} has ${count} ${what}; a device accepts at most ${limit}` });
   };
-  // In a game with a full root, a device class that knows timeline events keeps one hidden u16, the timeline event number its history
-  // holds (docs/full-root.md).
-  const layouts = partial ? [] : messageLayouts(game, []);
-  over(game.fields.length, deviceLimits.fields - (layouts.length ? 1 : 0),
-    layouts.length ? "scalar fields (one more holds the timeline event number)" : "scalar fields");
+  over(game.fields.length, deviceLimits.fields, "scalar fields");
   over(game.targets.length, deviceLimits.targets, "monotonic fields");
   over(game.containers?.length ?? 0, deviceLimits.fields, "containers");
-  const layout = layoutOf(game, !!partial);
+  const layout = layoutOf(game);
   if (layout.bytes > deviceLimits.stateBytes) {
     problems.push({ message: `Class ${name}'s state takes ${layout.bytes} B; a device holds at most ${deviceLimits.stateBytes} B` });
   }
-  if (partial) return [...problems, ...partialLimitProblems(game, partial.requests)];
-
-  // In a game with a full root, reactions are events of the class, each recording the timeline event number before the timeline event's data.
-  const timelineEvents = game.package?.timelineEvents ?? [];
-  const reactions = game.reactions ?? [];
-  over(game.operations.length + reactions.length, deviceLimits.events, reactions.length ? "events and reactions" : "events");
-  over(game.operations.reduce((sum, operation) => sum + (operation.captures?.length ?? 0), 0) +
-    reactions.reduce((sum, reaction) => sum + 1 + timelineEvents.find(item => item.code === reaction.timelineEvent)!.data.length, 0),
-  deviceLimits.captures, reactions.length ? "captures in all events and reactions" : "captures in all events");
-  over(layouts.length, deviceLimits.captures, "data groups in the timeline events it knows");
-
-  for (const operation of game.operations) {
-    const bytes = eventPayloadBytes(operation, pausable);
-    if (bytes > deviceLimits.payloadBytes) {
-      problems.push({
-        node: operation.sourceNode,
-        message: `Event ${name}.${operation.name} takes ${bytes} B as a payload; a device accepts at most ` +
-          `${deviceLimits.payloadBytes} B (its code and mark bytes and its recorded values at their widths)`,
-      });
-    }
-  }
-  return problems;
+  return [...problems, ...partialLimitProblems(game, requests)];
 }
 
 /**
@@ -137,16 +104,6 @@ export function tableBudgets(pkg: RuntimePackage): { problems: string[]; printou
     }
   }
   return { problems, printout: lines.join("\n") };
-}
-
-/**
- * Bytes of an event's payload in a game with a full root (docs/storage.md):
- * the code and mark bytes, its recorded captures at their widths, a u32 game time if timed and, in a pausable game, a
- * u32 creation time.
- */
-export function eventPayloadBytes(operation: { captures?: readonly Capture[]; timed?: boolean }, pausable = false): number {
-  return 2 + valueBytes((operation.captures ?? []).filter(capture => capture.payloadWord)) +
-    (operation.timed ? 4 : 0) + (pausable ? 4 : 0);
 }
 
 /**

@@ -1,7 +1,6 @@
 import type ts from "typescript";
 import type { Capture, GameModel, RootTimelineEvent } from "./game-model.js";
 import { fieldWidth, targetWidth, valueWidth } from "./layout.js";
-import { deviceLimits } from "./device-limits.js";
 
 /**
  * The one-frame size check: an event, request, reaction or beacon must fit one radio frame, without
@@ -102,15 +101,15 @@ export function timelineEventBytes(note: RootTimelineEvent): number {
 export interface FrameProblem {
   node?: ts.Node;
   message: string;
-  /** 1005 for the 8-word slot of a game with a full root; otherwise the frame-size code, 1013. */
+  /** The frame-size code, 1013, unless another. */
   code?: number;
 }
 
 /**
- * Every construct of a package of `kind` that may not fit its frame. With `uploaded` (a game with a full root in the
- * default mode, built for `LocalPlay`) every journal record also travels to the root as one uplink event, so it must fit one.
+ * Every construct of a package of `kind` that may not fit its frame. In a game with a full root every journal record
+ * also travels to the root as one uplink event, so it must fit one.
  */
-export function frameProblems(games: readonly GameModel[], kind: "partial" | "full", uploaded = false): FrameProblem[] {
+export function frameProblems(games: readonly GameModel[], kind: "partial" | "full"): FrameProblem[] {
   const problems: FrameProblem[] = [];
   const { datagramBytes, uplinkEventBytes } = partialFrames;
   const check = (node: ts.Node | undefined, what: string, fixed: number, variable: number, of: string,
@@ -119,7 +118,7 @@ export function frameProblems(games: readonly GameModel[], kind: "partial" | "fu
     problems.push({ node, message: `${what} may take ${fixed + variable} bytes (${fixed} fixed + ${variable} for ${of}); ` +
       (limit === datagramBytes ? `one radio frame holds ${datagramBytes}.` : `one uplink event holds ${limit}.`) });
   };
-  const record: number = uploaded ? uplinkEventBytes : datagramBytes;
+  const record: number = kind === "full" ? uplinkEventBytes : datagramBytes;
   const timelineEvents = games[0]?.package?.timelineEvents ?? [];
   for (const note of timelineEvents) {
     // One must fit the timeline's room for game events (`timelineDiagnostics` checks how many do).
@@ -129,26 +128,8 @@ export function frameProblems(games: readonly GameModel[], kind: "partial" | "fu
         `(${timelineBudget.eventFixedBytes} fixed + ${timed - timelineBudget.eventFixedBytes} for its data); the timeline holds ` +
         `${timelineShare} for game events.` });
     }
-    if (kind === "partial" || uploaded) {
-      check(note.sourceNode, `Timeline event "${note.name}" in a device's journal (L record)`, partialFrames.reactionFixedBytes,
-        capturedBytes(note.data), "its data", record);
-    }
-  }
-  if (kind === "full" && !uploaded) {
-    for (const game of games) {
-      for (const reaction of game.reactions ?? []) {
-        const note = timelineEvents.find(item => item.code === reaction.timelineEvent)!;
-        // Its code and mark bytes, the u16 timeline event number, the data and, if it schedules, its game time.
-        const data = valueBytes(note.data);
-        const bytes = 4 + data + (reaction.timed ? partialFrames.gameTimeBytes : 0);
-        if (bytes > deviceLimits.payloadBytes) {
-          problems.push({ node: reaction.sourceNode, code: 1005, message: `The reaction of ${game.classInfo?.name} to ` +
-            `"${note.name}" takes ${bytes} B as a payload (${data} B of data${reaction.timed ? " and its game time" : ""}); ` +
-            `a device accepts at most ${deviceLimits.payloadBytes} B.` });
-        }
-      }
-    }
-    return problems;
+    check(note.sourceNode, `Timeline event "${note.name}" in a device's journal (L record)`, partialFrames.reactionFixedBytes,
+      capturedBytes(note.data), "its data", record);
   }
   for (const game of games) {
     const name = game.classInfo?.name ?? "game";

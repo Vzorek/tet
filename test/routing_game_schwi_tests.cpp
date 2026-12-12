@@ -7,7 +7,7 @@
 // router, the twelve out of the root's reach too, shows the win. A truck's visit is its card's onEnter, one transaction
 // with the router. A truck that hops over a missing link crashes for good, and a process cannot finish before its
 // duration.
-#include "bricks/tet/bayou/root_services.hpp"
+#include "bricks/tet/node.hpp"
 #include "bricks/tet/partial/replay.hpp"
 #include "support/fake_card.hpp"
 #include "support/recording_hardware.hpp"
@@ -50,7 +50,6 @@ constexpr std::size_t router(char letter) {
 }
 
 std::vector<std::uint8_t> package;
-std::filesystem::path archive;
 
 constexpr std::uint64_t mac(std::size_t index) {
     return 0x02'00'00'00'00'00ULL + index;
@@ -132,16 +131,10 @@ struct Resident {
         : index(i), skew(1000 + 333'333 * i), random(i),
           transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
         router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
-        tet::test::Node::RootServices services;
-
-        if (index == Root)
-            services = bayou::file_root_services(archive, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
-                                                           .total_arena_bytes = bayou::SessionGame::arena_bytes});
-
         node = std::make_unique<tet::test::Node>(
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
             mac(index), "generic", index == Root ? "game" : "", Router::max_payload_size, index == Root,
-            [this] { return random(); }, tet::RootType::Full, std::move(services));
+            [this] { return random(); }, tet::RootType::Full);
         if (index != Root)
             node->set_identifier(std::string(1, static_cast<char>('A' + index - 1)));
 
@@ -745,10 +738,6 @@ void duration() {
 
 int main(int argc, char** argv) {
     require(argc == 2, "usage: routing_game_schwi_tests <bayou-js-dir>");
-    char pattern[] = "/tmp/tet-routing-XXXXXX";
-    const char* directory = mkdtemp(pattern);
-    require(directory != nullptr, "a temporary archive directory");
-    archive = directory;
     package = read_package(argv[1], "routing");
     arena("truck");
     for (const auto* name : {"source", "factory", "sink"}) {
@@ -758,6 +747,5 @@ int main(int argc, char** argv) {
     duration();
     same_colour_in_and_out();
     play();
-    std::filesystem::remove_all(archive);
     std::cout << "the routing game over Schwi passed\n";
 }

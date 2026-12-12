@@ -1,8 +1,8 @@
 #include "../devices/rg_box/card_workflow.hpp"
 #include "bricks/tet/console_linking.hpp"
-#include "bricks/tet/bayou/root_services.hpp"
 #include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/guests/host.hpp"
+#include "bricks/tet/node.hpp"
 #include "bricks/tet/partial/local_records.hpp"
 #include "bricks/tet/partial/root_views.hpp"
 #include "support/fake_card.hpp"
@@ -182,20 +182,12 @@ class Field {
     std::uint64_t _nonce = 7; ///< Every session differs, so that each gets a session of its own.
     bool _b_deaf = false;     ///< Host B hears nothing from the root.
 
-    Field(const std::string& packages, const std::string& game, tet::RootType root_type,
-          const std::filesystem::path& archive = {})
+    Field(const std::string& packages, const std::string& game, tet::RootType root_type)
         : _bytes(tet::test::read_package(packages, game)), _index(tet::decode_package_index(_bytes)),
           _root_type(root_type) {
-        tet::test::Node::RootServices services;
-
-        // Under "liveCorrections" the root plays the office and replays the boxes' histories, kept in `archive`.
-        if (!archive.empty())
-            services = bayou::file_root_services(archive, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
-                                                           .total_arena_bytes = 2 * bayou::SessionGame::arena_bytes});
-
         _root = std::make_unique<tet::test::Node>(_root_flash.storage(), root_mac, "laptop", "office",
                                                   tet::bayou::link_datagram_bytes, true, [this] { return ++_nonce; },
-                                                  root_type, std::move(services));
+                                                  root_type);
         tet::test::wire(*_root, [this](const auto& packet) {
             _a->receive(root_mac, packet, _now);
 
@@ -268,7 +260,7 @@ class Field {
         return host.visit(card, input, _now);
     }
 
-    /// A full root's view of a card, or null before a host's `V` record of it arrived.
+    /// A full root's view of a device: a host, or a card, null before a host's `V` record of it arrived.
     const tet::partial::RootViews::Device* view(std::uint64_t card) const {
         return _root->partial()->views()->device(card);
     }
@@ -1380,11 +1372,11 @@ void cut_between_host_records(Field& field) {
     require(cut_short);
 }
 
-/// Where the box's fields are in its state under "liveCorrections", in name order: u8s docked and seen, then u32s, then its
-/// containers, a ring and a stack of four 5-bit numbers.
+/// The box's values under "liveCorrections", in name order: docked, seen, served and undocked, then its containers, a
+/// ring and a stack of four 5-bit numbers, at their bytes in the state.
 struct AlwaysBox {
-    static constexpr std::uint16_t docked = 0, seen = 1, served = 2, undocked = 6;
-    static constexpr std::uint8_t docks = 10, leaves = 13, timeline = 16;
+    static constexpr std::size_t docked = 0, seen = 1, served = 2, undocked = 3;
+    static constexpr std::uint8_t docks = 10, leaves = 13;
 };
 
 /// Where the truck's fields are on a card under "liveCorrections", in name order.
@@ -1392,17 +1384,20 @@ struct AlwaysTruck {
     static constexpr std::uint16_t cargo = 0, delivered = 1, watched = 13;
 };
 
-/// Host `mac`'s own history's view under "liveCorrections", or, with `root`, the root's view of it.
+/// Host `mac`'s own state under "liveCorrections", or, with `root`, the root's actual view of it.
 const bayou::SessionGame::State& view(Field& field, std::uint64_t mac, bool root = false) {
     if (!root)
-        return (mac == a_mac ? field.a() : field.b()).full()->own()->view();
+        return (mac == a_mac ? field.a() : field.b()).partial()->local()->state();
 
-    return field.root().full()->owner(field.root().device().state().owner(mac))->view();
+    const auto* device = field.view(mac);
+    require(device != nullptr && device->broken.empty());
+    return device->view->actual();
 }
 
-/// Field `offset` of host `mac`'s state under "liveCorrections", as `view` reads it.
-std::uint32_t box(Field& field, std::uint64_t mac, std::uint16_t offset, bool root = false) {
-    return at(view(field, mac, root), offset, offset < AlwaysBox::served ? 1 : 4);
+/// Value `index` of host `mac`'s state under "liveCorrections", as `view` reads it.
+std::uint64_t box(Field& field, std::uint64_t mac, std::size_t index, bool root = false) {
+    const auto& host = mac == a_mac ? field.a() : field.b();
+    return host.partial()->game()->value(view(field, mac, root), index);
 }
 
 /// The elements of the box's container at `offset` in host `mac`'s state under "liveCorrections", as `view` reads it.
@@ -1417,13 +1412,11 @@ std::vector<std::uint64_t> list(Field& field, std::uint64_t mac, std::uint8_t of
 }
 
 /**
- * Under "liveCorrections" the card moves
- * A, B, A, A with its state; each box's `onEnter` and `onLeave` are events of its own history, which the root commits:
- * its view of the box matches the box's. The truck's `inspect` reads the box's `seen` as its `onEnter` left it. A dock
- * the box refuses, past two, is not made, as a refused event of its history, and the visit still commits. The root
- * keeps no view of the card. The box's ring and stack
- * note the cargo of each truck that docked and the box's count as each left, are committed at the root with the rest of
- * its state, and a reboot replays them.
+ * Under "liveCorrections" the card moves A, B, A, A with its state; each box plays its `onEnter` and `onLeave` on its
+ * own state, as in the default mode, and sends its records to the root, whose view of the box matches the box's. The
+ * truck's `inspect` reads the box's `seen` as its `onEnter` left it. A dock the box refuses, past two, is not made, and
+ * the visit still commits. The box's ring and stack note the cargo of each truck that docked and the box's count as
+ * each left, reach the root's view with the rest of its state, and a reboot replays them.
  */
 void guests_under_always(Field& field) {
     FakeCard card(2000);
@@ -1455,7 +1448,6 @@ void guests_under_always(Field& field) {
     require(list(field, a_mac, AlwaysBox::docks, true) == std::vector<std::uint64_t>{0, 4});
     require(list(field, a_mac, AlwaysBox::leaves, true) == std::vector<std::uint64_t>{0, 1, 2});
     require(list(field, b_mac, AlwaysBox::docks, true) == std::vector<std::uint64_t>{2});
-    require(field.root().partial() == nullptr);
     require(!field.root().device().state().admission(card.id()));
 
     // A plain tap whose dock A refuses writes nothing; its end renders `guestDone` at the next tick.
@@ -1468,11 +1460,11 @@ void guests_under_always(Field& field) {
     reader._guest.reset();
     field.run(field._now + 100);
 
-    // A shift's number goes into each box's history after its containers. A's own history, replayed at boot, gives
-    // the state it had, containers and timeline number included.
+    // A shift reaches each box as a timeline event. A replays its journal at boot to the state it had, containers
+    // included.
     require(field.root().input("shift", field._now));
     field.settle();
-    require(view(field, a_mac) == view(field, a_mac, true) && at(view(field, a_mac), AlwaysBox::timeline, 2) == 1);
+    require(view(field, a_mac) == view(field, a_mac, true) && field.a().partial()->timeline().applied() == 1);
     require(list(field, a_mac, AlwaysBox::docks) == std::vector<std::uint64_t>{0, 4});
     const auto live = view(field, a_mac);
     field.reboot_a();
@@ -1480,8 +1472,8 @@ void guests_under_always(Field& field) {
 }
 
 /**
- * B misses the root's pause and runs a visit: the card keeps what its truck did, and the root discards B's `onEnter`
- * and `onLeave`, made while paused, so B's view of itself falls back to the root's, its ring's append undone.
+ * B misses the root's pause and runs a visit: the card keeps what its truck did, and B, unpaused to itself, plays its
+ * `onEnter` and `onLeave`. Nothing is discarded: once B hears the root again, the root's view of B holds the dock.
  */
 void unheard_pause_under_always(Field& field) {
     FakeCard card(2001);
@@ -1499,10 +1491,7 @@ void unheard_pause_under_always(Field& field) {
     field.root().start(field._now);
     field._b_deaf = false;
     field.settle();
-    require(box(field, b_mac, AlwaysBox::docked, true) == docked && box(field, b_mac, AlwaysBox::docked) == docked);
-    // The discarded dock's append is undone with it.
-    require(list(field, b_mac, AlwaysBox::docks) == std::vector<std::uint64_t>{2} &&
-            list(field, b_mac, AlwaysBox::docks, true) == std::vector<std::uint64_t>{2});
+    require(view(field, b_mac) == view(field, b_mac, true) && box(field, b_mac, AlwaysBox::docked, true) == docked + 1);
     require(field.visit(field.a(), card, "load").slot.state[AlwaysTruck::cargo] == 4);
     field.run(field._now + 100);
 }
@@ -1640,23 +1629,16 @@ int main(int argc, char** argv) {
         host_node_memory(field, "trucks");
     }
     {
-        char pattern[] = "/tmp/tet-host-always-XXXXXX";
-        const char* archive = mkdtemp(pattern);
-        require(archive != nullptr);
-        Field field(packages, "trucks-always", tet::RootType::Full, archive);
+        Field field(packages, "trucks-always", tet::RootType::Full);
         guests_under_always(field);
         unheard_pause_under_always(field);
-        held_truck(field, [&](auto& host) {
-            return at(host.full()->own()->view(), AlwaysBox::served);
-        });
+        held_truck(field, [](auto& host) { return box(host, AlwaysBox::served); });
         field.settle();
         const auto state = view(field, a_mac);
         require(view(field, a_mac, true) == state);
         field.reboot_a();
         require(view(field, a_mac) == state);
         host_node_memory(field, "trucks-always");
-        field._root.reset();
-        std::filesystem::remove_all(archive);
     }
 
     Field field(packages, "trucks-partial", tet::RootType::Partial);

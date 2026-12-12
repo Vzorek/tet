@@ -45,7 +45,7 @@ test("scoped packages default to partial and keep an explicit full requirement i
   assert.equal(full.root, "full", full.diagnostics);
 });
 
-test("a merge action makes a package full: a game with a partial root refuses an input at once, so nothing is merged later", async () => {
+test("a guarded event leaves a package partial; a merge of a test of its own fields would never run", async () => {
   const guarded = await build(`player.on("hit", player.state.local.health.subtractClamped(1))
     .precondition(player.state.local.health.atLeast(1));
     export default definePackage({classes:[player]});`);
@@ -53,8 +53,8 @@ test("a merge action makes a package full: a game with a partial root refuses an
 
   const merged = await build(`player.on("hit", player.state.local.health.subtract(1))
     .precondition(player.state.local.health.atLeast(1), player.state.local.health.subtractClamped(1));
-    export default definePackage({corrections: "liveCorrections", classes:[player]});`);
-  assert.equal(merged.root, "full", merged.diagnostics);
+    export default definePackage({classes:[player]});`);
+  assert.match(merged.diagnostics, /would never run/);
 });
 
 async function packageRoot(project: string): Promise<"partial" | "full"> {
@@ -66,7 +66,7 @@ async function packageRoot(project: string): Promise<"partial" | "full"> {
   } finally { await rm(dir, {recursive: true, force: true}); }
 }
 
-test("runtime packages need the root of their kind; legacy games always need a full root", async () => {
+test("runtime packages need the root of their kind", async () => {
   const examples: Record<string, "partial" | "full"> = {
     "partial-counter": "partial",
     "partial-bench": "partial",
@@ -75,7 +75,6 @@ test("runtime packages need the root of their kind; legacy games always need a f
     publications: "full", // global fields; games/partial-publications is its partial-root port
     "owner-combat": "full",
     "scoped-setup": "full",
-    "partitioned-combat": "full", // legacy definePartitionedGame with scalar actions
     "stress-games/survival": "full",
     "stress-games/territory": "full",
     "stress-games/quest": "full",
@@ -86,15 +85,11 @@ test("runtime packages need the root of their kind; legacy games always need a f
   }
 });
 
-test("requiredRoot follows the kind of device classes and is full for legacy games", () => {
-  const operation = { name: "hit", predicate: 1, apply: [{ code: 1, kind: "subtract" as const, value: 1 }], reconcile: [] };
+test("requiredRoot is full when any class needs a full root", () => {
   const classGame = (declared: "partial" | "full") => ({ requiredRoot: declared, classInfo: { name: "p", code: 1, root: false },
-    fields: [], targets: [], predicates: [], operations: [operation] });
-  const legacy = (operations: typeof operation[]) => ({ fields: [], targets: [], predicates: [], operations });
+    fields: [], targets: [], predicates: [], operations: [] });
   assert.equal(requiredRoot([classGame("partial")]), "partial");
   assert.equal(requiredRoot([classGame("partial"), classGame("full")]), "full");
-  assert.equal(requiredRoot([legacy([operation])]), "full");
-  assert.equal(requiredRoot([legacy([])]), "full");
 });
 
 test("malformed package roots and class lists fail without emitting code", async () => {

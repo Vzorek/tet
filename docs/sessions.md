@@ -81,7 +81,6 @@ The organizer may store a class on a device at any time, also while the game run
 4. The root admits it (`Device::admit`) and answers (`LinkFrame::What::Joined`) with its class and, under a full root, its *owner number*: the place of its admission plus 2. A device that the root admits again, with another class, gets a new number.
 5. The device keeps the answer with its register (`Register::admitted`). After a reboot it plays at once with the same class, without asking again. After a class change it asks again.
 
-In a game under Bayou histories (`corrections: "liveCorrections"`), a device plays only once it has its owner number.
 
 Why a device does not play is under `problem` in its [`status`](console.md#status):
 

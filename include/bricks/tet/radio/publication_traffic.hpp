@@ -147,8 +147,8 @@ class PublicationTraffic final : public TrafficClass {
     };
 
     /**
-     * What a source publishes: one history's values under Bayou (`FullSession`), or in the default mode of a full root the
-     * root's committed values of one device (`partial::RootViews`) or of its own play.
+     * What a source publishes: under a full root, the root's committed values of one device (`partial::RootViews`) or
+     * of its own play.
      */
     class Values {
       public:
@@ -273,7 +273,8 @@ class PublicationTraffic final : public TrafficClass {
         return Value{.value = *value, .revision = stored->revision, .time = stored->time};
     }
 
-    /// A class's global fields as publications carry them.
+    /// A class's global fields as publications carry them: its global scalars, then the own component of each global
+    /// LVar of its own, such as a Sum.
     template <class Game> static std::vector<Field> globals(const Game& game) {
         std::vector<Field> out;
 
@@ -283,6 +284,20 @@ class PublicationTraffic final : public TrafficClass {
                                .kind = Kind::Global,
                                .index = static_cast<std::uint8_t>(i),
                                .place = game.placement(i)});
+        }
+
+        for (std::size_t c = 0; c < game.component_count(); ++c) {
+            const auto component = game.component(c);
+            const auto index = game.field_count() + c;
+
+            for (std::size_t t = 0; t < game.target_count(); ++t) {
+                if (component.slot == 0 && game.target(t).code == component.code &&
+                    game.target(t).scope == FieldScope::Global)
+                    out.push_back({.code = component.code,
+                                   .kind = Kind::Global,
+                                   .index = static_cast<std::uint8_t>(index),
+                                   .place = game.placement(index)});
+            }
         }
 
         return out;

@@ -57,7 +57,6 @@ Only the root gives out games and setups, to devices that hear it straight (`rep
 | `0xc8` writes | session, then each change of a value of the game or of a device's own values that `all` reads | flooded once, then to neighbors who lack it |
 | `0xc9` answer | session, its number, the values of the game, and which changes of each device are in them, with the device's values that `all` reads | flooded by the root, then to neighbors |
 | `0xca` digest | session, the last answer it has, the last change of each device | to neighbors |
-| `0xb4`, `0xb9`, `0xba` | histories of games with `"liveCorrections"`; the last two carried for others | flooded |
 
 ## Getting to the root
 

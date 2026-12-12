@@ -130,126 +130,78 @@ const mineOre = [
   player.state.local.ore.add(player.params.miningYield),
   player.state.local.vehicleWear.add(3),
 ];
-const reconcileMineOre = [
-  player.state.local.diesel.subtractClamped(4),
-  player.state.local.ore.add(player.params.miningYield),
-  player.state.local.vehicleWear.add(3),
-];
-player.on("mineOre", mineOre).precondition(player.state.local.diesel.atLeast(4), reconcileMineOre);
+player.on("mineOre", mineOre).precondition(player.state.local.diesel.atLeast(4));
 
 const quarryStone = [
   player.state.local.diesel.subtract(3),
   player.state.local.stone.add(8),
   player.state.local.vehicleWear.add(2),
 ];
-const reconcileQuarryStone = [
-  player.state.local.diesel.subtractClamped(3),
-  player.state.local.stone.add(8),
-  player.state.local.vehicleWear.add(2),
-];
-player.on("quarryStone", quarryStone).precondition(player.state.local.diesel.atLeast(3), reconcileQuarryStone);
+player.on("quarryStone", quarryStone).precondition(player.state.local.diesel.atLeast(3));
 
 const buyDiesel = [
   player.state.global.contractCredits.subtract(5),
   player.state.local.diesel.add(15),
 ];
-const reconcileBuyDiesel = [
-  player.state.global.contractCredits.subtractClamped(5),
-  player.state.local.diesel.add(15),
-];
-player.on("buyDiesel", buyDiesel).precondition(player.state.global.contractCredits.atLeast(5), reconcileBuyDiesel);
+player.on("buyDiesel", buyDiesel).precondition(player.state.global.contractCredits.atLeast(5));
 
 const haulOre = [
   player.state.local.ore.subtract(6),
   player.state.global.haulUnits.add(6),
   player.state.global.contractCredits.add(8),
 ];
-const reconcileHaulOre = [
-  player.state.local.ore.subtractClamped(6),
-  player.state.global.haulUnits.add(6),
-  player.state.global.contractCredits.add(8),
-];
-player.on("haulOre", haulOre).precondition(player.state.local.ore.atLeast(6), reconcileHaulOre);
+player.on("haulOre", haulOre).precondition(player.state.local.ore.atLeast(6));
 
 const reinforceDepot = [
   player.state.local.stone.subtract(8),
   player.state.neighborhood.claimStrength.add(12),
   player.state.global.depotsServiced.add(1),
 ];
-const reconcileReinforceDepot = [
-  player.state.local.stone.subtractClamped(8),
-  player.state.neighborhood.claimStrength.add(12),
-  player.state.global.depotsServiced.add(1),
-];
-player.on("reinforceDepot", reinforceDepot).precondition(player.state.local.stone.atLeast(8), reconcileReinforceDepot);
+player.on("reinforceDepot", reinforceDepot).precondition(player.state.local.stone.atLeast(8));
 
 const repairVehicle = [
   player.state.local.repairKits.subtract(1),
   player.state.local.vehicleWear.subtractClamped(30),
 ];
-const reconcileRepairVehicle = [
-  player.state.local.repairKits.subtractClamped(1),
-  player.state.local.vehicleWear.subtractClamped(30),
-];
-player.on("repairVehicle", repairVehicle).precondition(player.state.local.repairKits.atLeast(1), reconcileRepairVehicle);
+player.on("repairVehicle", repairVehicle).precondition(player.state.local.repairKits.atLeast(1));
 
 const orderParts = [
   player.state.global.contractCredits.subtract(8),
   player.state.local.machineParts.add(4),
 ];
-const reconcileOrderParts = [
-  player.state.global.contractCredits.subtractClamped(8),
-  player.state.local.machineParts.add(4),
-];
-player.on("orderParts", orderParts).precondition(player.state.global.contractCredits.atLeast(8), reconcileOrderParts);
+player.on("orderParts", orderParts).precondition(player.state.global.contractCredits.atLeast(8));
 
 const assembleRepairKit = [
   player.state.local.machineParts.subtract(2),
   player.state.local.repairKits.add(1),
 ];
-const reconcileAssembleRepairKit = [
-  player.state.local.machineParts.subtractClamped(2),
-  player.state.local.repairKits.add(1),
-];
 player.on("assembleRepairKit", assembleRepairKit)
-  .precondition(player.state.local.machineParts.atLeast(2), reconcileAssembleRepairKit);
+  .precondition(player.state.local.machineParts.atLeast(2));
 
 const deploySurveyMarkers = [
   player.state.local.surveySupplies.subtract(2),
   player.state.neighborhood.surveyMarkers.add(3),
 ];
-const reconcileDeploySurveyMarkers = [
-  player.state.local.surveySupplies.subtractClamped(2),
-  player.state.neighborhood.surveyMarkers.add(3),
-];
 player.on("deploySurveyMarkers", deploySurveyMarkers)
-  .precondition(player.state.local.surveySupplies.atLeast(2), reconcileDeploySurveyMarkers);
+  .precondition(player.state.local.surveySupplies.atLeast(2));
 
 const registerClaim = [
   player.state.neighborhood.surveyMarkers.subtract(3),
   player.state.neighborhood.claimStrength.add(15),
 ];
-const reconcileRegisterClaim = [
-  player.state.neighborhood.surveyMarkers.subtractClamped(3),
-  player.state.neighborhood.claimStrength.add(15),
-];
-player.on("registerClaim", registerClaim).precondition(player.state.neighborhood.surveyMarkers.atLeast(3), reconcileRegisterClaim);
+player.on("registerClaim", registerClaim).precondition(player.state.neighborhood.surveyMarkers.atLeast(3));
 
 const patrolClaim = [
   player.state.local.diesel.subtract(2),
   player.state.neighborhood.patrolHours.add(2),
 ];
-const reconcilePatrolClaim = [
-  player.state.local.diesel.subtractClamped(2),
-  player.state.neighborhood.patrolHours.add(2),
-];
-player.on("patrolClaim", patrolClaim).precondition(player.state.local.diesel.atLeast(2), reconcilePatrolClaim);
+player.on("patrolClaim", patrolClaim).precondition(player.state.local.diesel.atLeast(2));
 
 const raidLoss = [
   player.state.neighborhood.claimStrength.subtractClamped(20),
   player.state.local.surveySupplies.subtractClamped(2),
 ];
-player.on("raidLoss", raidLoss).precondition(player.state.neighborhood.claimStrength.atLeast(0), raidLoss);
+player.on("raidLoss", raidLoss).precondition(player.state.neighborhood.claimStrength.atLeast(0));
 
 player.on("fileSurvey", player.state.global.surveysFiled.add(1));
 player.on("reportDistrict", game.state.global.districtsSurveyed.add(1));
@@ -296,103 +248,79 @@ const fabricatedComponents = [
   station.state.global.components.add(recipe.bonus),
 ];
 station.on(recipe, [station.state.local.ore.subtract(recipe.recipeOre), fabricatedComponents])
-  .precondition(station.state.local.ore.atLeast(recipe.recipeOre), [station.state.local.ore.subtractClamped(recipe.recipeOre), fabricatedComponents]);
+  .precondition(station.state.local.ore.atLeast(recipe.recipeOre));
 
 const seizeOre = [
   station.state.local.ore.set(0),
 ];
-station.on("seizeOre", seizeOre).precondition(station.state.local.ore.atLeast(0), seizeOre);
+station.on("seizeOre", seizeOre).precondition(station.state.local.ore.atLeast(0));
 
 const receiveOre = [
   station.state.local.ore.add(10),
 ];
-station.on("receiveOre", receiveOre).precondition(station.state.local.ore.atLeast(0), receiveOre);
+station.on("receiveOre", receiveOre).precondition(station.state.local.ore.atLeast(0));
 
 const receiveCoolant = [
   station.state.local.coolant.add(8),
 ];
-station.on("receiveCoolant", receiveCoolant).precondition(station.state.local.coolant.atLeast(0), receiveCoolant);
+station.on("receiveCoolant", receiveCoolant).precondition(station.state.local.coolant.atLeast(0));
 
 const coolMachinery = [
   station.state.local.coolant.subtract(3),
   station.state.local.wear.subtractClamped(12),
 ];
-const reconcileCoolMachinery = [
-  station.state.local.coolant.subtractClamped(3),
-  station.state.local.wear.subtractClamped(12),
-];
-station.on("coolMachinery", coolMachinery).precondition(station.state.local.coolant.atLeast(3), reconcileCoolMachinery);
+station.on("coolMachinery", coolMachinery).precondition(station.state.local.coolant.atLeast(3));
 
 const restoreEnergy = [
   station.state.local.energy.add(20),
 ];
-station.on("restoreEnergy", restoreEnergy).precondition(station.state.local.energy.atLeast(0), restoreEnergy);
+station.on("restoreEnergy", restoreEnergy).precondition(station.state.local.energy.atLeast(0));
 
 const machineParts = [
   station.state.local.energy.subtract(10),
   station.state.local.scrap.subtractClamped(3),
   station.state.local.spareParts.add(station.params.salvageYield),
 ];
-const reconcileMachineParts = [
-  station.state.local.energy.subtractClamped(10),
-  station.state.local.scrap.subtractClamped(3),
-  station.state.local.spareParts.add(station.params.salvageYield),
-];
-station.on("machineParts", machineParts).precondition(station.state.local.energy.atLeast(10), reconcileMachineParts);
+station.on("machineParts", machineParts).precondition(station.state.local.energy.atLeast(10));
 
 const repairLine = [
   station.state.local.spareParts.subtract(4),
   station.state.neighborhood.assemblyLines.add(1),
   station.state.local.wear.subtractClamped(8),
 ];
-const reconcileRepairLine = [
-  station.state.local.spareParts.subtractClamped(4),
-  station.state.neighborhood.assemblyLines.add(1),
-  station.state.local.wear.subtractClamped(8),
-];
-station.on("repairLine", repairLine).precondition(station.state.local.spareParts.atLeast(4), reconcileRepairLine);
+station.on("repairLine", repairLine).precondition(station.state.local.spareParts.atLeast(4));
 
 const assembleMachine = [
   station.state.global.components.subtract(8),
   station.state.global.finishedMachines.add(1),
   station.state.local.wear.add(2),
 ];
-const reconcileAssembleMachine = [
-  station.state.global.components.subtractClamped(8),
-  station.state.global.finishedMachines.add(1),
-  station.state.local.wear.add(2),
-];
 station.on("assembleMachine", assembleMachine)
-  .precondition(station.state.global.components.atLeast(8), reconcileAssembleMachine);
+  .precondition(station.state.global.components.atLeast(8));
 
 const exportMachine = [
   station.state.global.finishedMachines.subtract(1),
   station.state.neighborhood.dockSlots.subtractClamped(1),
   station.state.global.exportedMachines.add(1),
 ];
-const reconcileExportMachine = [
-  station.state.global.finishedMachines.subtractClamped(1),
-  station.state.neighborhood.dockSlots.subtractClamped(1),
-  station.state.global.exportedMachines.add(1),
-];
 station.on("exportMachine", exportMachine)
-  .precondition(station.state.global.finishedMachines.atLeast(1), reconcileExportMachine);
+  .precondition(station.state.global.finishedMachines.atLeast(1));
 
 const clearDocks = [
   station.state.neighborhood.dockSlots.add(5),
 ];
-station.on("clearDocks", clearDocks).precondition(station.state.neighborhood.dockSlots.atLeast(0), clearDocks);
+station.on("clearDocks", clearDocks).precondition(station.state.neighborhood.dockSlots.atLeast(0));
 
 const acceptContract = [
   station.state.global.supplyContracts.add(1),
 ];
-station.on("acceptContract", acceptContract).precondition(station.state.neighborhood.assemblyLines.atLeast(2), acceptContract);
+station.on("acceptContract", acceptContract).precondition(station.state.neighborhood.assemblyLines.atLeast(2));
 
 const lineBreakdown = [
   station.state.neighborhood.assemblyLines.subtractClamped(1),
   station.state.local.scrap.add(6),
 ];
-station.on("lineBreakdown", lineBreakdown).precondition(station.state.local.wear.atLeast(20), lineBreakdown);
+station.on("lineBreakdown", lineBreakdown).precondition(station.state.local.wear.atLeast(20));
 
 station.on("recordProduction", station.state.global.productionRuns.add(1));
 station.on("reportShipment", game.state.global.shipmentsDelivered.add(1));

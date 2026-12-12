@@ -4,7 +4,6 @@
 // bench console); the shared console is to move into devices/common, until then a change to one belongs in both.
 #include "bricks/disnet/esp_now.hpp"
 #include "bricks/disnet/flood.hpp"
-#include "bricks/tet/bayou/root_services.hpp"
 #include "bricks/tet/console_library.hpp"
 #include "bricks/tet/console_linking.hpp"
 #include "bricks/tet/console_params.hpp"
@@ -20,7 +19,6 @@
 #include "driver/uart_vfs.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
-#include "esp_littlefs.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
 #include "esp_psram.h"
@@ -40,7 +38,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
-#include <filesystem>
 #include <functional>
 #include <initializer_list>
 #include <map>
@@ -188,49 +185,6 @@ bricks::tet::NodeStorage storage(bool is_root) {
             .second_library = find_partition("tet_lib_b")};
 }
 
-/// Where `tet_archive` is mounted: a full root's owner-history archive, one `RootArchiveFile` per history, for games
-/// under corrections "liveCorrections" (docs/devices.md). A second store beside the journal.
-constexpr const char* archive_path = "/archive";
-
-/// Code arenas a full root may load for the classes it replays: eight, in PSRAM.
-constexpr bricks::tet::bayou::LoadedGameLimits archive_memory{
-    .class_arena_bytes = bricks::tet::bayou::SessionGame::arena_bytes,
-    .total_arena_bytes = 8 * bricks::tet::bayou::SessionGame::arena_bytes};
-
-/// Mounts `tet_archive` with LittleFS, formatting it when it holds none (an erased or wiped partition).
-void mount_archive() {
-    esp_vfs_littlefs_conf_t conf{};
-    conf.base_path = archive_path;
-    conf.partition_label = "tet_archive";
-    conf.format_if_mount_failed = true;
-
-    if (const auto result = esp_vfs_littlefs_register(&conf); result != ESP_OK)
-        throw std::runtime_error(std::string("mount tet_archive: ") + esp_err_to_name(result));
-}
-
-struct ArchiveUse {
-    std::size_t _files = 0;
-    std::size_t _bytes = 0;
-    /// As LittleFS counts them, in whole 4 KiB blocks.
-    std::size_t _used = 0;
-    std::size_t _total = 0;
-};
-
-/// The archive's files and their bytes, and the partition's used and total bytes.
-ArchiveUse archive_use() {
-    ArchiveUse use;
-    esp_littlefs_info("tet_archive", &use._total, &use._used);
-
-    std::error_code error;
-
-    for (const auto& entry : std::filesystem::directory_iterator(archive_path, error)) {
-        ++use._files;
-        use._bytes += entry.file_size(error);
-    }
-
-    return use;
-}
-
 /// Found once at boot, so recording a failure later allocates nothing. Never erased by the firmware.
 bricks::tet::FailureLog& failures() {
     static bricks::tet::FailureLog log(find_partition("tet_failures"));
@@ -255,9 +209,7 @@ void print_failure(const char* tag, const bricks::tet::FailureLog::Failure& fail
     }
 }
 
-/// Erases the partitions named; `tet_root_journal`, which a partition table may leave out, only where it is. Of
-/// `tet_archive` only LittleFS's superblock pair (its first two 4 KiB blocks), so the next boot formats it: erasing all
-/// of it takes longer than the bench waits for a restart.
+/// Erases the partitions named; `tet_root_journal`, which a partition table may leave out, only where it is.
 void erase_partitions(std::initializer_list<const char*> labels) {
     for (const auto* label : labels) {
         const std::string_view name(label);
@@ -266,8 +218,7 @@ void erase_partitions(std::initializer_list<const char*> labels) {
                                     : find_partition(label);
 
         if (partition)
-            ESP_ERROR_CHECK(
-                esp_partition_erase_range(partition, 0, name == "tet_archive" ? 2 * 4096 : partition->size));
+            ESP_ERROR_CHECK(esp_partition_erase_range(partition, 0, partition->size));
     }
 }
 
@@ -494,7 +445,6 @@ void print_status(Node& node, bool is_root) {
     const auto& state = device.state();
 
     const auto [records, journal_bytes] = journal_use(node);
-    const auto archive = archive_use();
 
     printf("TET STATUS mac=%012llx root=%d seq=%llu session=%08lx setup=%04x game=%016llx timeline=%u/%uB running=%d "
            "clock=%d time=%llu items=%u received=%u overflowed=%u error=%s ttl=%u sent=",
@@ -510,7 +460,7 @@ void print_status(Node& node, bool is_root) {
         printf("%02x:%u,", kind, count);
 
     printf(" heap=%u minheap=%u block=%u internal=%u mininternal=%u psram=%u/%u journal=%u/%uB stack=%u loop_us=%lld "
-           "archive=%u/%uB archived=%u/%uB uptime=%llu reset=%d problem=\"%s\" warning=\"%s\" "
+           "uptime=%llu reset=%d problem=\"%s\" warning=\"%s\" "
            "node_us=%lld tick_us=%lld command_us=%lld output=%s\n",
            static_cast<unsigned>(esp_get_free_heap_size()), static_cast<unsigned>(esp_get_minimum_free_heap_size()),
            static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)),
@@ -520,8 +470,7 @@ void print_status(Node& node, bool is_root) {
            static_cast<unsigned>(heap_caps_get_total_size(MALLOC_CAP_SPIRAM)), static_cast<unsigned>(records),
            static_cast<unsigned>(journal_bytes),
            static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)), stats.longest_loop_us,
-           static_cast<unsigned>(archive._used), static_cast<unsigned>(archive._total),
-           static_cast<unsigned>(archive._files), static_cast<unsigned>(archive._bytes), now_ms(),
+           now_ms(),
            static_cast<int>(esp_reset_reason()), node.problem().c_str(), node.warning().c_str(),
            stats.longest_node_us, stats.longest_tick_us, stats.command_us,
            node.render(now_ms()).value_or("null").c_str());
@@ -694,8 +643,6 @@ class Console {
 
             if (!m_hardware.set(reading, value))
                 throw std::runtime_error("unknown reading");
-        } else if (name == "checkpoint") {
-            result = m_node.checkpoint();
         } else if (name == "root") {
             store_is_root(read_hex(in) != 0);
         } else if (name == "class") {
@@ -734,7 +681,7 @@ class Console {
         } else if (name == "loss") {
             reach.loss_percent = static_cast<unsigned>(read_hex(in));
         } else if (name == "wipe") {
-            erase_partitions({"tet_journal", "tet_root_journal", "tet_lib_a", "tet_lib_b", "tet_archive"});
+            erase_partitions({"tet_journal", "tet_root_journal", "tet_lib_a", "tet_lib_b"});
             restart();
         } else if (name == "wipelib") {
             erase_partitions({"tet_lib_a", "tet_lib_b"});
@@ -781,8 +728,7 @@ class Console {
     // A root's kind follows the device's power: chosen as root, an S3 is a full root.
     const auto owned =
         std::make_unique<Node>(*console_hardware, storage(is_root), device_mac(), device_type, load_text("class"),
-                               Router::max_payload_size, is_root, random_u64, bricks::tet::RootType::Full,
-                               bricks::tet::bayou::file_root_services(archive_path, archive_memory));
+                               Router::max_payload_size, is_root, random_u64, bricks::tet::RootType::Full);
     auto& node = *owned;
 
     const auto send = [&](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) {
@@ -860,7 +806,7 @@ void recovery_command(const std::string& name) {
             Node::clear_legacy_session_control(storage(load_is_root()), load_is_root());
             restart();
         } else if (name == "wipe") {
-            erase_partitions({"tet_journal", "tet_root_journal", "tet_lib_a", "tet_lib_b", "tet_archive"});
+            erase_partitions({"tet_journal", "tet_root_journal", "tet_lib_a", "tet_lib_b"});
             restart();
         } else if (name == "restart") {
             restart();
@@ -916,10 +862,6 @@ extern "C" void app_main() {
 
         if (const auto last = failures().newest())
             print_failure("TET LASTFAIL", *last);
-
-        const auto mounting = esp_timer_get_time();
-        mount_archive();
-        printf("TET ARCHIVE mounted in %lld ms\n", (esp_timer_get_time() - mounting) / 1000);
 
         run();
     } catch (const std::exception& error) {

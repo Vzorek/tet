@@ -1,6 +1,8 @@
 #pragma once
 
-#include "bricks/tet/bayou/history_router.hpp"
+#include "bricks/tet/codec.hpp"
+#include "bricks/tet/radio/frames.hpp"
+#include "bricks/tet/radio/traffic_class.hpp"
 
 #include <algorithm>
 #include <array>
@@ -12,8 +14,11 @@
 
 namespace bricks::tet::bayou {
 
+/// Which way a relay carries a frame: toward the root, or from it.
+enum class Carried : std::uint8_t { Up, Down };
+
 /**
- * @brief Fixed RAM ring of history datagrams a relaying resident carries, oldest first.
+ * @brief Fixed RAM ring of frames a relaying resident carries, oldest first.
  *
  * Entries are variable-sized and packed in one byte array of `Bytes`; storing a new entry drops those worth least until
  * it fits. Identical datagrams travelling the same way are stored once. Nothing is written to flash. See
@@ -21,12 +26,10 @@ namespace bricks::tet::bayou {
  */
 template <std::size_t Bytes> class RelayRing {
   public:
-    using Carried = HistoryRouter::Carried;
-
     /// What is known of one stored datagram.
     struct Entry {
         Carried direction;
-        std::uint32_t owner;  ///< Owner id from the datagram's address.
+        std::uint32_t owner;  ///< The key of the resident it is for or from (`Relay::key_of`).
         std::uint32_t hash;   ///< FNV-1a of the datagram, for deduplication.
         std::uint32_t stored; ///< Local time it was stored, modulo 2^32.
         std::uint32_t due;    ///< Local time it may next be sent, modulo 2^32.
@@ -209,20 +212,17 @@ template <std::size_t Bytes> class RelayRing {
 };
 
 /**
- * @brief Carries other owners' history datagrams and uplink frames between residents that do not hear each other at the same time.
+ * @brief Carries other residents' uplink frames and the root's ack frames between residents that do not hear each other
+ * at the same time.
  *
- * Open on every resident of a full-root session except the root: a traffic class of a `FullSession`'s `HistoryRouter`, or
- * part of a `PartialSession`. It stores an
- * owner's datagram or uplink frame it overhears while the root is out of its reach, and the root's datagram or ack
- * frame to an owner it carried for while that owner is out of reach, in a `RelayRing`; it sends each on when the
- * destination is in reach again, a history datagram wrapped as a carried frame, an uplink or ack frame unchanged, as
- * it names its owners itself. An uplink frame is kept, and sent again every few seconds, until an ack frame heard
- * covers it. See docs/radio.md.
+ * Open on every resident of a full-root session except the root, as part of its `PartialSession`. It stores a
+ * resident's uplink frame it overhears while the root is out of its reach, and the root's ack frame to a resident it
+ * carried for while that one is out of reach, in a `RelayRing`; it sends each on, unchanged, when the destination is in
+ * reach again. An uplink frame is kept, and sent again every few seconds, until an ack frame heard covers it. See
+ * docs/radio.md.
  */
 class Relay final : public TrafficClass {
   public:
-    using Carried = HistoryRouter::Carried;
-
     static constexpr std::size_t ring_bytes = 4096;
     static constexpr std::size_t max_clients = 16;
 
@@ -230,7 +230,7 @@ class Relay final : public TrafficClass {
         std::uint64_t reach_ms = 5000;      ///< A resident heard this recently is in reach.
         std::uint64_t max_age_ms = 600'000; ///< A stored datagram older than this is dropped.
         std::uint64_t client_ms = 600'000;  ///< Root datagrams are kept for an owner carried for this recently.
-        std::uint8_t sends = 2;             ///< Times a history datagram or ack frame is sent on before it is dropped.
+        std::uint8_t sends = 2;             ///< Times an ack frame is sent on before it is dropped.
         std::uint64_t retry_ms = 4000;      ///< Time between two sends of an uplink frame, short enough for a brief visit.
         std::uint64_t resend_ms = 1000;     ///< Time between the sends of anything else.
         std::uint64_t put_off_ms = 2000;    ///< An uplink frame waits this long after another resident sent it.
@@ -241,9 +241,8 @@ class Relay final : public TrafficClass {
 
     /**
      * Starts relaying for session `session`, whose root is `root`; uplink and ack frames of other sessions are ignored.
-     * These name residents by MAC, which the ring keeps under a key of its own (`key_of`), apart from the histories'
-     * owner numbers; an uplink frame is stored only from the resident it names: copies other residents send on are not
-     * stored again.
+     * These name residents by MAC, which the ring keeps under a key of its own (`key_of`); an uplink frame is stored
+     * only from the resident it names: copies other residents send on are not stored again.
      */
     void open(std::uint64_t root, std::uint32_t session) {
         close();
@@ -259,8 +258,7 @@ class Relay final : public TrafficClass {
         m_ring.clear();
     }
 
-    /// Stores an overheard history datagram, uplink or ack frame of another resident while its destination is out of
-    /// reach.
+    /// Stores an overheard uplink or ack frame of another resident while its destination is out of reach.
     bool receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t now) override {
         if (!m_open)
             return false;
@@ -299,16 +297,6 @@ class Relay final : public TrafficClass {
             return false;
         }
 
-        const auto frame = LinkEnvelope<>::decode(bytes);
-
-        if (!frame || bytes.size() + HistoryRouter::carried_header_bytes > link_datagram_bytes)
-            return false;
-
-        if (sender == m_root)
-            down(frame->address.owner, bytes, now);
-        else
-            up(frame->address.owner, sender, bytes, now);
-
         return false;
     }
 
@@ -327,7 +315,7 @@ class Relay final : public TrafficClass {
         }
     }
 
-    /// Sends on the oldest stored datagram that is due and whose destination is in reach, preferring those sent least
+    /// Sends on the oldest stored frame that is due and whose destination is in reach, preferring those sent least
     /// often.
     std::optional<std::size_t> poll(std::uint64_t now, std::span<std::uint8_t> output) override {
         if (!m_open)
@@ -349,18 +337,13 @@ class Relay final : public TrafficClass {
         if (!chosen)
             return std::nullopt;
 
-        // History datagrams go wrapped, which tells the receiver who they are from; uplink and ack frames name it.
         const auto datagram = m_ring.datagram(*chosen);
-        const auto header = is_history(datagram) ? HistoryRouter::carried_header_bytes : 0;
-        const auto size = header + chosen->bytes;
+        const auto size = datagram.size();
 
         if (output.size() < size)
             return std::nullopt;
 
-        if (header)
-            output[0] = static_cast<std::uint8_t>(chosen->direction);
-
-        std::copy(datagram.begin(), datagram.end(), output.begin() + header);
+        std::copy(datagram.begin(), datagram.end(), output.begin());
         chosen->delayed = false;
         spent(*chosen, now);
         ++(chosen->direction == Carried::Up ? _sent_up : _sent_down);
@@ -435,7 +418,7 @@ class Relay final : public TrafficClass {
         return client && in_reach(client->heard, now);
     }
 
-    /// An owner's datagram or uplink frame toward the root, stored while the root is out of reach.
+    /// A resident's uplink frame toward the root, stored while the root is out of reach.
     void up(std::uint32_t owner, std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t now) {
         heard(sender, now);
 
@@ -446,7 +429,7 @@ class Relay final : public TrafficClass {
         store(Carried::Up, owner, bytes, now);
     }
 
-    /// The root's datagram or ack frame for an owner this relay carried for, while the owner is out of reach.
+    /// The root's ack frame for a resident this relay carried for, while that one is out of reach.
     bool down(std::uint32_t owner, std::span<const std::uint8_t> bytes, std::uint64_t now) {
         const auto* client = find(owner);
 
@@ -517,15 +500,8 @@ class Relay final : public TrafficClass {
         ++_delayed;
     }
 
-    /// A newer acknowledgment from the same resident supersedes an older one, and a newer uplink frame of an owner
-    /// every stored one whose events it holds. Anything else is kept.
+    /// A newer uplink frame of a resident supersedes every stored one whose events it holds. Anything else is kept.
     void store(Carried direction, std::uint32_t owner, std::span<const std::uint8_t> bytes, std::uint64_t now) {
-        if (is_progress(bytes)) {
-            m_ring.erase_if([&](const Ring::Entry& entry) {
-                return entry.direction == direction && entry.owner == owner && is_progress(m_ring.datagram(entry));
-            });
-        }
-
         if (const auto uplink = UplinkFrame::read(bytes)) {
             m_ring.erase_if([&](const Ring::Entry& entry) {
                 const auto stored = UplinkFrame::read(m_ring.datagram(entry));
@@ -541,14 +517,7 @@ class Relay final : public TrafficClass {
             ++(direction == Carried::Up ? _stored_up : _stored_down);
     }
 
-    /// The inner Bayou record of a history datagram is an acknowledgment (`Progress`, tag 0xb0).
-    static bool is_progress(std::span<const std::uint8_t> datagram) {
-        return is_history(datagram) && datagram.size() > LinkEnvelope<>::header_bytes &&
-               datagram[LinkEnvelope<>::header_bytes] == 0xb0;
-    }
-
-    /// The ring's key for the uplink and ack frames of the resident `mac`: its low 31 bits with the top bit set, which no
-    /// history's owner number has.
+    /// The ring's key for the uplink and ack frames of the resident `mac`: its low 31 bits with the top bit set.
     static std::uint32_t key_of(DeviceId mac) {
         return 0x8000'0000u | static_cast<std::uint32_t>(mac & 0x7fff'ffffu);
     }
@@ -562,10 +531,6 @@ class Relay final : public TrafficClass {
 
     bool is_uplink(const Ring::Entry& entry) const {
         return m_ring.datagram(entry)[0] == UplinkFrame::tag;
-    }
-
-    static bool is_history(std::span<const std::uint8_t> datagram) {
-        return LinkEnvelope<>::decode(datagram).has_value();
     }
 
 

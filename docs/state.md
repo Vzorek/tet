@@ -53,7 +53,7 @@ Devices do not always hear each other, so two may act on different knowledge. Wh
 | Ordered | values of the game, with a full root | the device, then the root | by the root or the organizer |
 | Asked | the game's `local` state | the root, before it happens | never |
 
-- **Final at once**: the device tests the [condition](#conditions) with what it knows, and acts. With `corrections: "liveCorrections"`, this state is *ordered* too.
+- **Final at once**: the device tests the [condition](#conditions) with what it knows, and acts. With `corrections: "liveCorrections"`, a merge or the organizer may change it later.
 - **Merged**: the order does not matter, so there is nothing to disagree about.
 - **Ordered**: the device acts at once. The root puts all changes in order and tests the conditions again. What fails there is a [conflict](#conflicts).
 - **Asked**: the device sends a [request](rules.md#the-game) and waits. The root takes requests as they arrive. With a partial root.
@@ -69,7 +69,7 @@ In `definePackage`:
 - **`root: "partial"`**: the root decides only what it is asked. Has requests.
 - **`root: "full"`**: the root follows every device. Has global state of classes, and all values of the game. Without `root`, the build chooses by what the game uses.
 - **`corrections: "pausedCorrectionsOnly"`**: a device's own state is final at once. The default.
-- **`corrections: "liveCorrections"`**: the root orders that too, and may undo whole events. Each `on` of a device then needs a [merge](#merge), which may change its own state. With a full root; without transactions.
+- **`corrections: "liveCorrections"`**: a [merge](#merge) may change the device's own state too, and the organizer may correct a device at any time. With a full root. Otherwise as the default; see [live corrections](full-root.md#live-corrections).
 
 On one rule: the [merge](#merge) and [who applies it](#application).
 
@@ -89,7 +89,7 @@ In the group `global` of `defineGame`. Any device changes them. Test and change 
 | `indexed(<fields>, { count })` | the fields `count` times | see [entries](#entries) | any |
 
 - **With a full root**: the root keeps them in order. A device that changes one shows the result at once. One that cannot hear the root shows the last result plus the changes it has heard of since. They are numbers, from 0 to 2147483647.
-- **With a partial root**: they only grow, and devices learn of a change as it spreads. So it is with `corrections: "liveCorrections"`.
+- **With a partial root**: they only grow, and devices learn of a change as it spreads.
 
 ### Entries
 
@@ -188,7 +188,7 @@ The portals unlock once every artefact is charged.
 
 They read the numbers in the class's `global` state: at most 4 bytes of them, 1 for a number up to 255, 2 up to 65535, else 4. Each device of the class writes them, as it joins and when they change, like a change of a [value of the game](#values-of-the-game).
 
-With a full root and `corrections: "pausedCorrectionsOnly"`. Not in a postcondition, a reaction, a request's or transaction's rule, or a guest class.
+With a full root. Not in a postcondition, a reaction, a request's or transaction's rule, or a guest class.
 
 NOTE: a device changes nobody's values but its own. At most one change a device every 30 seconds, of values of the game and its own together, keeps the radio below 75 % at 100 devices.
 
@@ -234,7 +234,7 @@ altar.on("heal", game.state.global.hp.add(100)).precondition(game.state.global.h
 
 A heal only for a badly hurt boss. If it turns out that it was not, the heal is taken back.
 
-- The event and its merge change only values of the game: no own state, no JS callback, no timer. With `corrections: "liveCorrections"`, the merge may change the device's own state too.
+- The event and its merge change only values of the game: no own state, no JS callback, no timer. With `corrections: "liveCorrections"`, both may change the device's own state too: the merge on the device, when it applies.
 - The merge has no `guards()` or `match()`, and at most 4 changes. Its amounts are numbers, params or inputs.
 - A rule has one merge. The condition without it then tests no value of the game.
 - Not for `every`.

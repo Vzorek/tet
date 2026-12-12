@@ -23,12 +23,7 @@ Every device runs the same code and holds its own state. It waits for another on
 - **a `Session`**: the game that is being played.
 - **the journal**: what must outlive a power cut. See [storage](storage.md).
 
-There are two kinds of `Session`:
-
-- **`PartialSession`**: all games but those below. A device's own state is final.
-- **`FullSession`**: games with `corrections: "liveCorrections"`, where the root orders all events and may undo some. See [full root](full-root.md#always).
-
-`PartialSession` has two halves: `LocalPlay` plays the device's class, and on the root `RootPlay` plays the root's. Rules run as JavaScript, in mQuickJS (`game/js_game.hpp`); numbers, checks of ranges, storage and radio are C++.
+Every game is played by a `PartialSession`, with either kind of root. It has two halves: `LocalPlay` plays the device's class, and on the root `RootPlay` plays the root's. Rules run as JavaScript, in mQuickJS (`game/js_game.hpp`); numbers, checks of ranges, storage and radio are C++.
 
 ## One event, from a button to the root
 
@@ -41,7 +36,9 @@ There are two kinds of `Session`:
 7. With a full root, the event goes to the root, again and again until the root says it has it. It may take hours, if the device is far away; another device may carry it.
 8. The root writes it to its own journal and replays it on its copy of the device. The admin page shows that copy.
 
-With a partial root, only requests go to the root. It writes them down and runs its own rules for them; it has no copies of devices. With `"liveCorrections"` it goes [another way](full-root.md#always).
+With a full root and `"liveCorrections"`, the root may also send a device a merge or a correction to run on its own state, at any time ([live corrections](full-root.md#live-corrections)).
+
+With a partial root, only requests go to the root. It writes them down and runs its own rules for them; it has no copies of devices.
 
 ## Who is who
 

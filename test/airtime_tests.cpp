@@ -1,7 +1,7 @@
 // Airtime: one token bucket for every frame a resident sends, asked in fixed priority, with a guaranteed share for the
 // object transfer.
 #include "bricks/tet/airtime.hpp"
-#include "bricks/tet/bayou/owner_link.hpp"
+#include "bricks/tet/codec.hpp"
 
 #include <algorithm>
 #include <cstdint>

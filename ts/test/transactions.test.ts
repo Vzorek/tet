@@ -387,7 +387,7 @@ test("the offer and the responder's ending must fit one frame", () => {
 test("a responder does not hear its initiators: it resends an accept without knowing whether one is near", async () => {
   const { games, errors } = await read(game(buy()));
   assert.deepEqual(errors, []);
-  const plan = neighborhoodPlan(games!, () => true);
+  const plan = neighborhoodPlan(games!);
   // Classes: charger 0, ghost 1, pack 2, the game 3. The pack binds chargers, so chargers advertise; nobody hears packs.
   assert.deepEqual(plan.classes[0].listens, []);
   assert.deepEqual(plan.classes[2].listens.map(item => item.classIndex), [0]);

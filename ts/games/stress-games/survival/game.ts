@@ -143,128 +143,88 @@ const explorationFinds = [
   player.state.neighborhood.sectorsSurveyed.add(1),
 ];
 player.on(exploration, [player.state.local.fuel.subtract(exploration.fuelCost), explorationFinds])
-  .precondition(player.state.local.fuel.atLeast(exploration.fuelCost), [player.state.local.fuel.subtractClamped(exploration.fuelCost), explorationFinds]);
+  .precondition(player.state.local.fuel.atLeast(exploration.fuelCost));
 
 const drainFuel = [
   player.state.local.fuel.subtractClamped(100),
 ];
-player.on("drainFuel", drainFuel).precondition(player.state.local.fuel.atLeast(0), drainFuel);
+player.on("drainFuel", drainFuel).precondition(player.state.local.fuel.atLeast(0));
 
 const refuel = [
   player.state.local.fuel.add(10),
 ];
-player.on("refuel", refuel).precondition(player.state.local.fuel.atLeast(0), refuel);
+player.on("refuel", refuel).precondition(player.state.local.fuel.atLeast(0));
 
 const eatRation = [
   player.state.local.food.subtract(2),
   player.state.local.health.add(6),
 ];
-const reconcileEatRation = [
-  player.state.local.food.subtractClamped(2),
-  player.state.local.health.add(6),
-];
-player.on("eatRation", eatRation).precondition(player.state.local.food.atLeast(2), reconcileEatRation);
+player.on("eatRation", eatRation).precondition(player.state.local.food.atLeast(2));
 
 const drinkWater = [
   player.state.local.water.subtract(3),
   player.state.local.hydration.add(15),
 ];
-const reconcileDrinkWater = [
-  player.state.local.water.subtractClamped(3),
-  player.state.local.hydration.add(15),
-];
-player.on("drinkWater", drinkWater).precondition(player.state.local.water.atLeast(3), reconcileDrinkWater);
+player.on("drinkWater", drinkWater).precondition(player.state.local.water.atLeast(3));
 
 const fillBottle = [
   player.state.local.water.add(8),
 ];
-player.on("fillBottle", fillBottle).precondition(player.state.local.water.atLeast(0), fillBottle);
+player.on("fillBottle", fillBottle).precondition(player.state.local.water.atLeast(0));
 
 const heatExposure = [
   player.state.local.health.subtractClamped(12),
   player.state.local.hydration.subtractClamped(18),
 ];
-player.on("heatExposure", heatExposure).precondition(player.state.local.health.atLeast(0), heatExposure);
+player.on("heatExposure", heatExposure).precondition(player.state.local.health.atLeast(0));
 
 const treatWound = [
   player.state.local.medicine.subtract(1),
   player.state.local.health.add(20),
 ];
-const reconcileTreatWound = [
-  player.state.local.medicine.subtractClamped(1),
-  player.state.local.health.add(20),
-];
-player.on("treatWound", treatWound).precondition(player.state.local.medicine.atLeast(1), reconcileTreatWound);
+player.on("treatWound", treatWound).precondition(player.state.local.medicine.atLeast(1));
 
 const assembleTool = [
   player.state.local.scrap.subtract(5),
   player.state.local.tools.add(1),
 ];
-const reconcileAssembleTool = [
-  player.state.local.scrap.subtractClamped(5),
-  player.state.local.tools.add(1),
-];
-player.on("assembleTool", assembleTool).precondition(player.state.local.scrap.atLeast(5), reconcileAssembleTool);
+player.on("assembleTool", assembleTool).precondition(player.state.local.scrap.atLeast(5));
 
 const salvageParts = [
   player.state.local.tools.subtract(1),
   player.state.local.parts.add(player.params.carrySkill),
 ];
-const reconcileSalvageParts = [
-  player.state.local.tools.subtractClamped(1),
-  player.state.local.parts.add(player.params.carrySkill),
-];
-player.on("salvageParts", salvageParts).precondition(player.state.local.tools.atLeast(1), reconcileSalvageParts);
+player.on("salvageParts", salvageParts).precondition(player.state.local.tools.atLeast(1));
 
 const repairRadio = [
   player.state.local.parts.subtract(3),
   player.state.neighborhood.radioCharge.add(20),
 ];
-const reconcileRepairRadio = [
-  player.state.local.parts.subtractClamped(3),
-  player.state.neighborhood.radioCharge.add(20),
-];
-player.on("repairRadio", repairRadio).precondition(player.state.local.parts.atLeast(3), reconcileRepairRadio);
+player.on("repairRadio", repairRadio).precondition(player.state.local.parts.atLeast(3));
 
 const transmitRescue = [
   player.state.neighborhood.radioCharge.subtract(8),
   player.state.global.rescues.add(1),
 ];
-const reconcileTransmitRescue = [
-  player.state.neighborhood.radioCharge.subtractClamped(8),
-  player.state.global.rescues.add(1),
-];
-player.on("transmitRescue", transmitRescue).precondition(player.state.neighborhood.radioCharge.atLeast(8), reconcileTransmitRescue);
+player.on("transmitRescue", transmitRescue).precondition(player.state.neighborhood.radioCharge.atLeast(8));
 
 const cacheFood = [
   player.state.local.food.subtract(4),
   player.state.neighborhood.campSupplies.add(4),
 ];
-const reconcileCacheFood = [
-  player.state.local.food.subtractClamped(4),
-  player.state.neighborhood.campSupplies.add(4),
-];
-player.on("cacheFood", cacheFood).precondition(player.state.local.food.atLeast(4), reconcileCacheFood);
+player.on("cacheFood", cacheFood).precondition(player.state.local.food.atLeast(4));
 
 const tradeOre = [
   player.state.local.ore.subtract(6),
   player.state.local.medicine.add(2),
 ];
-const reconcileTradeOre = [
-  player.state.local.ore.subtractClamped(6),
-  player.state.local.medicine.add(2),
-];
-player.on("tradeOre", tradeOre).precondition(player.state.local.ore.atLeast(6), reconcileTradeOre);
+player.on("tradeOre", tradeOre).precondition(player.state.local.ore.atLeast(6));
 
 const shelterRest = [
   player.state.neighborhood.campSupplies.subtract(2),
   player.state.local.health.add(12),
 ];
-const reconcileShelterRest = [
-  player.state.neighborhood.campSupplies.subtractClamped(2),
-  player.state.local.health.add(12),
-];
-player.on("shelterRest", shelterRest).precondition(player.state.neighborhood.campSupplies.atLeast(2), reconcileShelterRest);
+player.on("shelterRest", shelterRest).precondition(player.state.neighborhood.campSupplies.atLeast(2));
 
 player.on("publishNotes", player.state.global.fieldNotes.add(1));
 player.on("reportMappedRoute", game.state.global.routesMapped.add(1));
@@ -303,107 +263,74 @@ const station = deviceClass({
 const collectRain = [
   station.state.local.rawWater.add(14),
 ];
-station.on("collectRain", collectRain).precondition(station.state.local.rawWater.atLeast(0), collectRain);
+station.on("collectRain", collectRain).precondition(station.state.local.rawWater.atLeast(0));
 
 const purifyWater = [
   station.state.local.filters.subtract(1),
   station.state.local.rawWater.subtractClamped(8),
   station.state.neighborhood.cleanWater.add(station.params.filterEfficiency),
 ];
-const reconcilePurifyWater = [
-  station.state.local.filters.subtractClamped(1),
-  station.state.local.rawWater.subtractClamped(8),
-  station.state.neighborhood.cleanWater.add(station.params.filterEfficiency),
-];
-station.on("purifyWater", purifyWater).precondition(station.state.local.filters.atLeast(1), reconcilePurifyWater);
+station.on("purifyWater", purifyWater).precondition(station.state.local.filters.atLeast(1));
 
 const deliverWater = [
   station.state.neighborhood.cleanWater.subtract(8),
   station.state.global.supplyCrates.add(1),
 ];
-const reconcileDeliverWater = [
-  station.state.neighborhood.cleanWater.subtractClamped(8),
-  station.state.global.supplyCrates.add(1),
-];
-station.on("deliverWater", deliverWater).precondition(station.state.neighborhood.cleanWater.atLeast(8), reconcileDeliverWater);
+station.on("deliverWater", deliverWater).precondition(station.state.neighborhood.cleanWater.atLeast(8));
 
 const installFilters = [
   station.state.local.scrap.subtract(10),
   station.state.local.filters.add(4),
 ];
-const reconcileInstallFilters = [
-  station.state.local.scrap.subtractClamped(10),
-  station.state.local.filters.add(4),
-];
-station.on("installFilters", installFilters).precondition(station.state.local.scrap.atLeast(10), reconcileInstallFilters);
+station.on("installFilters", installFilters).precondition(station.state.local.scrap.atLeast(10));
 
 const chargeStorage = [
   station.state.local.power.add(20),
 ];
-station.on("chargeStorage", chargeStorage).precondition(station.state.local.power.atLeast(0), chargeStorage);
+station.on("chargeStorage", chargeStorage).precondition(station.state.local.power.atLeast(0));
 
 const refrigerateMedicine = [
   station.state.local.power.subtract(5),
   station.state.neighborhood.medicalStock.add(4),
 ];
-const reconcileRefrigerateMedicine = [
-  station.state.local.power.subtractClamped(5),
-  station.state.neighborhood.medicalStock.add(4),
-];
 station.on("refrigerateMedicine", refrigerateMedicine)
-  .precondition(station.state.local.power.atLeast(5), reconcileRefrigerateMedicine);
+  .precondition(station.state.local.power.atLeast(5));
 
 const treatPatient = [
   station.state.neighborhood.medicalStock.subtract(2),
   station.state.global.patientsTreated.add(1),
 ];
-const reconcileTreatPatient = [
-  station.state.neighborhood.medicalStock.subtractClamped(2),
-  station.state.global.patientsTreated.add(1),
-];
-station.on("treatPatient", treatPatient).precondition(station.state.neighborhood.medicalStock.atLeast(2), reconcileTreatPatient);
+station.on("treatPatient", treatPatient).precondition(station.state.neighborhood.medicalStock.atLeast(2));
 
 const makeBeds = [
   station.state.local.parts.subtract(3),
   station.state.neighborhood.bedSpaces.add(2),
 ];
-const reconcileMakeBeds = [
-  station.state.local.parts.subtractClamped(3),
-  station.state.neighborhood.bedSpaces.add(2),
-];
-station.on("makeBeds", makeBeds).precondition(station.state.local.parts.atLeast(3), reconcileMakeBeds);
+station.on("makeBeds", makeBeds).precondition(station.state.local.parts.atLeast(3));
 
 const stormDamage = [
   station.state.global.integrity.subtractClamped(18),
   station.state.neighborhood.bedSpaces.subtractClamped(2),
 ];
-station.on("stormDamage", stormDamage).precondition(station.state.global.integrity.atLeast(0), stormDamage);
+station.on("stormDamage", stormDamage).precondition(station.state.global.integrity.atLeast(0));
 
 const patchRoof = [
   station.state.local.scrap.subtract(6),
   station.state.global.integrity.add(20),
 ];
-const reconcilePatchRoof = [
-  station.state.local.scrap.subtractClamped(6),
-  station.state.global.integrity.add(20),
-];
-station.on("patchRoof", patchRoof).precondition(station.state.local.scrap.atLeast(6), reconcilePatchRoof);
+station.on("patchRoof", patchRoof).precondition(station.state.local.scrap.atLeast(6));
 
 const acceptFoodCrate = [
   station.state.neighborhood.rations.add(12),
 ];
-station.on("acceptFoodCrate", acceptFoodCrate).precondition(station.state.neighborhood.rations.atLeast(0), acceptFoodCrate);
+station.on("acceptFoodCrate", acceptFoodCrate).precondition(station.state.neighborhood.rations.atLeast(0));
 
 const dispatchRations = [
   station.state.neighborhood.rations.subtract(8),
   station.state.global.supplyCrates.add(1),
 ];
-const reconcileDispatchRations = [
-  station.state.neighborhood.rations.subtractClamped(8),
-  station.state.global.supplyCrates.add(1),
-];
 station.on("dispatchRations", dispatchRations)
-  .precondition(station.state.neighborhood.rations.atLeast(8), reconcileDispatchRations);
+  .precondition(station.state.neighborhood.rations.atLeast(8));
 
 station.on("logInspection", station.state.global.inspections.add(1));
 station.on("installBeacon", station.state.neighborhood.beaconInstalled.raise());

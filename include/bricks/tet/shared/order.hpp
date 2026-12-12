@@ -3,6 +3,7 @@
 #include "bricks/tet/shared/values.hpp"
 
 #include <array>
+#include <utility>
 
 namespace bricks::tet::shared {
 
@@ -237,9 +238,12 @@ class Order {
         const auto first = static_cast<std::ptrdiff_t>(first_at(when) - m_entries.begin());
         const std::vector was(m_entries.begin() + first, std::ranges::upper_bound(m_entries, when, {}, &Entry::when));
         const auto number = m_number;
+        m_previewing = true;
 
-        if (!decide(device, when, Decision::Apply))
+        if (!decide(device, when, Decision::Apply)) {
+            m_previewing = false;
             return {};
+        }
 
         auto out = m_values;
 
@@ -252,7 +256,22 @@ class Order {
 
         m_number = number;
         compute(when / minute_ms, when / minute_ms);
+        m_previewing = false;
         return out;
+    }
+
+    /// An event whose merge took its place.
+    struct Merged {
+        DeviceId device = 0;
+        std::uint32_t when = 0;
+        std::uint8_t event = 0;
+    };
+
+    /// The events whose merge took their place since the last call, each once: under `corrections: "liveCorrections"`
+    /// the root has their devices run it too (docs/full-root.md).
+    std::vector<Merged> taken() {
+        values();
+        return std::exchange(m_taken, {});
     }
 
     /// Whether events up to session clock `until` wait for their merge to apply by itself.
@@ -511,6 +530,11 @@ class Order {
             at->open = at == failed && !at->dismissed && !merged;
             at->merged = merged && at == (failed != changes ? failed : first);
             open += at->open;
+
+            if (at->merged && !at->taken && !m_previewing) {
+                at->taken = true;
+                m_taken.push_back({m_devices.id(at->device), at->when, at->event});
+            }
         }
 
         for (auto at = changes; at != end; ++at) {
@@ -569,6 +593,8 @@ class Order {
     std::vector<std::uint32_t> m_minutes; ///< The minutes with a write.
     std::vector<Value> m_saved;           ///< The values before the first write of each of them,
     std::vector<std::int32_t> m_saved_own; ///< and those of devices.
+    std::vector<Merged> m_taken; ///< See `taken`.
+    bool m_previewing = false;   ///< `preview` takes nothing.
 };
 
 } // namespace bricks::tet::shared

@@ -173,7 +173,6 @@ void labels() {
     tet::test::PackageSpec spec{.name = "charging", .revision = 3};
     spec.required_root = tet::RootType::Full;
     spec.reconciliation = tet::Reconciliation::Never;
-    spec.execution = tet::PackageIndex::Execution::Partial;
     spec.classes = {{.name = "game", .root = true, .owner_scoped = true, .logic = "x"},
                     {.name = "pack", .owner_scoped = true, .logic = "y"}};
     const auto package = tet::test::encode_package(spec);

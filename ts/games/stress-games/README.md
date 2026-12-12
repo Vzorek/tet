@@ -9,20 +9,17 @@ setup-seeded skill or production yield.
 
 The principal mutable operations take recorded input and deterministic random
 draws in the same event. Examples below list the words in payload order,
-excluding the operation code. Each admitted event retains its recorded or drawn
-effects if replay finds its original resource guard false. The fixture clamps
-the debit to available stock in that case, modeling an already delivered action
-whose full resource expenditure can no longer be accounted for. The explicit
-milestone events are unconditional contributions and have their own opcode.
+excluding the operation code. Each event's guard tests only its own device's
+state, so it is final on the device. The explicit milestone events are
+unconditional changes of values of the game and have their own opcode.
 
 | Project | Mechanics | Principal event and example recorded inputs |
 | --- | --- | --- |
-| `survival` | Fuel, health and water consumption, scavenging and crafting, team caches, station purification and treatment, and root storm and relief state. | `player.explore` takes fuel cost and two supply counts (`3, 2, 1`). Three seeded loot draws add ore, food and scrap. An earlier `player.drainFuel` forces replay to clamp the debit while retaining the loot, camp supplies and survey count. |
-| `territory` | Mining, hauling, claims and patrols, factory components and machine exports, and root market, infrastructure and rail milestones. | `station.fabricate` takes ore cost and two component counts (`4, 2, 3`). A random bonus adds one to three components. An earlier `station.seizeOre` forces a clamped debit while retaining all production. |
-| `quest` | Route surveys, equipment repairs, shared rations, energy and relief logistics, and station task assignment. | `player.completeQuest` takes energy cost, 21 manifest counts, reputation and reward. The example uses `4`, 21 counts of `1`, then `2, 5`. Three bonus draws augment the reward. All 24 input words affect admission or state. The turn-in records both total delivered cargo and the item-category counts. An earlier `player.blackout` leaves those credits intact while forcing a clamped debit. |
+| `survival` | Fuel, health and water consumption, scavenging and crafting, team caches, station purification and treatment, and root storm and relief state. | `player.explore` takes fuel cost and two supply counts (`3, 2, 1`). Three seeded loot draws add ore, food and scrap. |
+| `territory` | Mining, hauling, claims and patrols, factory components and machine exports, and root market, infrastructure and rail milestones. | `station.fabricate` takes ore cost and two component counts (`4, 2, 3`). A random bonus adds one to three components. |
+| `quest` | Route surveys, equipment repairs, shared rations, energy and relief logistics, and station task assignment. | `player.completeQuest` takes energy cost, 21 manifest counts, reputation and reward. The example uses `4`, 21 counts of `1`, then `2, 5`. Three bonus draws augment the reward. All 24 input words affect admission or state. The turn-in records both total delivered cargo and the item-category counts. |
 
-All three projects build into runtime packages (`stress-games.test.ts`), which
-asserts that the mutable guard emits `GAME1001` or `GAME1003` as a warning. Its
+All three projects build into runtime packages (`stress-games.test.ts`). Its
 boundary tests check that out-of-range definitions emit errors without output, and
 cover 32 events and scalar fields and 8 monotonic fields per class, a 96-byte
 payload and 64 combined capture elements or flattened updates.
@@ -40,8 +37,7 @@ a cross-owner predicate (the compiler rejects the following rule):
 player.on("exploreDuringAlert", explorationFinds).precondition(game.state.local.stormLevel.atLeast(25), explorationFinds);
 ```
 
-Which revision of the root weather belongs in the player's local admission and
-replay decision? The fixture models storm effects with a root warning and
+Which revision of the root weather belongs in the player's decision? The fixture models storm effects with a root warning and
 separate named player/station hazard events. An external scenario may deliver
 those inputs together.
 
@@ -54,9 +50,7 @@ rejects the JavaScript logical expression:
 station.state.local.ore.atLeast(recipe.recipeOre) && station.state.local.energy.atLeast(10)
 ```
 
-Should secondary resources gate admission independently, and should
-reconciliation prioritize preserving exported items or preserving the full set
-of debits? The factory spends ore for fabrication. Energy powers a separate
+Should secondary resources gate admission independently? The factory spends ore for fabrication. Energy powers a separate
 maintenance event. The quest's 21-slot list is a recorded delivery manifest.
 Checking all slots against inventory balances or validating a shared turn-in
 across a player and a station would require additional dependency and
@@ -75,15 +69,9 @@ milestones are explicit inputs. If those decisions should depend on completion
 counts, decide whether the evidence is the currently visible count or a
 stability proof for the contributing operations.
 
-Numeric addition honors declared bounds and fails transactionally on overflow.
-The resource debits in the replay examples clamp at zero. The accumulators used
-for the principal replay workloads use wider bounds to exercise many events.
+Numeric addition honors declared bounds and clamps to them. The accumulators
+used for the principal workloads use wider bounds to exercise many events.
 
-## Remote reconciliation
-
-The three games keep `corrections: "liveCorrections"`, with a merge action on each
-guarded event, as their replay workloads were written for it.
-Their C++ benchmarks and Schwi stress test (`bayou_benchmark_*`,
-`bayou_stress_schwi_tests`) ran them on the C++ tables of the deleted reference
-backend and went with it. See [remote
-reconciliation](../../../docs/state.md).
+The three games declare `corrections: "liveCorrections"`, which changes nothing
+here: none of their events has a merge ([live
+corrections](../../../docs/full-root.md#live-corrections)).

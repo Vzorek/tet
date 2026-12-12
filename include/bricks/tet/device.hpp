@@ -20,7 +20,7 @@ namespace bricks::tet {
 
 /**
  * Durable session control and clock, kept in the device's one journal, which also holds the session's game records. Gameplay
- * and owner histories are owned by Node.
+ * is owned by Node.
  *
  * A command is pushed once over the network; neighbours then pass the register on under a Trickle
  * timer (RFC 6206), which goes quiet while they agree. A command is a start, a pause, a new session, or a timeline event the
@@ -352,7 +352,7 @@ class BasicDevice {
 
     static constexpr std::uint64_t s_reference_delay_ms = 2000;
     static constexpr std::uint64_t s_save_period_ms = 10'000;
-    static constexpr std::uint32_t control_format = 0x35435942;
+    static constexpr std::uint32_t control_format = 0x36435942;
     std::function<void(const Register&)> m_authorize_root_session;
     BasicDeviceJournal<Log> m_journal;
     Register m_register;

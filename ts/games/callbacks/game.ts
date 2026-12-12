@@ -23,26 +23,24 @@ const buy: CallbackOf<typeof player, typeof order> = ({ local, inputs }) => {
   local.items += inputs.count;
   local.spent += paid;
 };
-// Under corrections "liveCorrections" every event declares a merge action; each here is its action again.
 player.on(order, run(buy))
-  .precondition(run(({ local, inputs }) => local.gold >= cost(inputs.item, inputs.count)), run(buy));
+  .precondition(run(({ local, inputs }) => local.gold >= cost(inputs.item, inputs.count)));
 
 // A callback that reads its own writes, in a loop.
 const bonus: CallbackOf<typeof player> = ({ local }) => {
   local.items -= 1;
   for (let round = 0; round < BONUS_ROUNDS; ++round) local.gold += 50;
 };
-player.on("bonus", run(bonus)).precondition(player.state.local.items.atLeast(1), run(bonus));
+player.on("bonus", run(bonus)).precondition(player.state.local.items.atLeast(1));
 
 // A callback that throws stops the game with the hard error Logic, on every device alike.
 const broken: CallbackOf<typeof player> = ({ local }) => {
   if (local.gold >= 0) throw new Error("broken on purpose");
 };
-player.on("broken", run(broken)).precondition(player.state.local.gold.atLeast(0), run(broken));
+player.on("broken", run(broken)).precondition(player.state.local.gold.atLeast(0));
 
 export default definePackage({
   root: "full",
-  // bayou_js_tests runs its payloads on a Bayou history, as the widths example does.
   corrections: "liveCorrections",
   classes: [player],
 });

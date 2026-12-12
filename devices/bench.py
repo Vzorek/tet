@@ -180,8 +180,8 @@ class Bench:
         self.log(f'{board.name}> {text}')
         board.write(text)
         ready = lambda: any(line.startswith('TET READY') for line in board.lines[start:])
-        # A wipe erases the whole journal, 7 MiB on an s3-root.
-        if not self.wait(until=ready, limit=120 if text == 'wipe' else 30):
+        # A wipe erases the whole journal, 11 MiB on an s3-root.
+        if not self.wait(until=ready, limit=180 if text == 'wipe' else 30):
             # The greeting may be lost while USB comes back.
             board.open()
             if self.status(board)['uptime'] > 35000:

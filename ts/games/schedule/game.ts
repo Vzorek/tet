@@ -15,18 +15,18 @@ export const player = deviceClass({
 // A press rings the alarm 30 seconds later; another press before then moves the alarm.
 const ring = player.timer("ring");
 const press = [player.state.global.presses.add(1), ring.start(seconds(30))];
-player.on("press", press).precondition(player.state.global.presses.atLeast(0), press);
-player.on(ring, player.state.global.rings.add(1)).precondition(player.state.global.rings.atLeast(0), player.state.global.rings.add(1));
+player.on("press", press).precondition(player.state.global.presses.atLeast(0));
+player.on(ring, player.state.global.rings.add(1)).precondition(player.state.global.rings.atLeast(0));
 
 // A periodic flow: tick starts itself again every 10 seconds while ticks are left, three after each start.
 // Once none are left its guard fails, so the device submits nothing more; the pending time stays until a stop.
 const tick = player.timer("tick");
 const start = [player.state.global.left.set(3), tick.start(seconds(10))];
-player.on("start", start).precondition(player.state.global.left.atLeast(0), start);
+player.on("start", start).precondition(player.state.global.left.atLeast(0));
 const ticked = [player.state.global.left.subtract(1), player.state.global.ticks.add(1), tick.start(seconds(10))];
-player.on(tick, ticked).precondition(player.state.global.left.atLeast(1), ticked);
+player.on(tick, ticked).precondition(player.state.global.left.atLeast(1));
 const stop = tick.cancel();
-player.on("stop", stop).precondition(player.state.global.left.atLeast(0), stop);
+player.on("stop", stop).precondition(player.state.global.left.atLeast(0));
 
-// Its merge actions handle a late reschedule, and its pausable build skips events made during a pause whole.
-export default definePackage({ corrections: "liveCorrections", classes: [player], adapters: { player: { generic: "./player-generic.ts" } } });
+// Its pausable build is schedule-pausable (all-games.test.ts).
+export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player], adapters: { player: { generic: "./player-generic.ts" } } });

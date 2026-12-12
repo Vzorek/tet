@@ -1,14 +1,13 @@
 import { definePackage, deviceClass, event, seconds, guards, all, absent, number, ring, stack, defineGame } from "../authoring.js";
 
-// The card trucks under corrections "liveCorrections" (docs/cards.md): the box's onEnter and
-// onLeave are its own Bayou events, which the root replays and may refuse; the truck's events are final on the card,
-// never corrected. No trades: a transaction needs "pausedCorrectionsOnly". The run may be paused.
+// The card trucks under corrections "liveCorrections" (docs/cards.md), without trades: the box's events, and its onEnter
+// and onLeave, are its own; the truck's events are final on the card, never corrected. The run may be paused.
 export const game = defineGame({ state: { local: { shifts: number({ min: 0, max: 255 }, 0) } } });
 export const shift = game.timelineEvent("shift", { n: event.u32(0, 255) });
 game.on("shift", [game.state.local.shifts.add(1), shift.send({ n: game.state.local.shifts })])
   .precondition(game.state.local.shifts.atMost(254));
 
-// A box docks two trucks at most; a dock it refuses does nothing, as a refused encounter does under "liveCorrections".
+// A box docks two trucks at most; a dock it refuses does nothing.
 export const box = deviceClass({
   name: "box",
   state: {
@@ -24,7 +23,7 @@ export const box = deviceClass({
     },
   },
 });
-box.on("serve", box.state.local.served.add(1)).precondition(box.state.local.served.atLeast(0), box.state.local.served.add(1));
+box.on("serve", box.state.local.served.add(1)).precondition(box.state.local.served.atLeast(0));
 
 export const truck = deviceClass({
   name: "truck", guest: true,
@@ -45,9 +44,9 @@ box.provisions(truck);
 
 // The truck on its reader is a neighbor: the box weighs it, when laden, and counts it.
 const laden = truck.touch.where(truck.state.neighborhood.cargo.atLeast(1));
-box.on("weigh", box.state.local.served.set(laden.state.cargo)).precondition(laden, box.state.local.served.set(laden.state.cargo));
-box.on("count", box.state.local.served.set(truck.near.count())).precondition(box.state.local.served.atLeast(0), box.state.local.served.add(0));
-box.on("empty", box.state.local.served.set(100)).precondition(absent(truck.far), box.state.local.served.set(100));
+box.on("weigh", box.state.local.served.set(laden.state.cargo)).precondition(laden);
+box.on("count", box.state.local.served.set(truck.near.count())).precondition(box.state.local.served.atLeast(0));
+box.on("empty", box.state.local.served.set(100)).precondition(absent(truck.far));
 
 const load = truck.input("load", { amount: event.u32(1, 5), box: event.device() });
 truck.on(load, truck.state.neighborhood.cargo.add(load.amount)).precondition(truck.state.neighborhood.cargo.atLeast(0));

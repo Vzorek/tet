@@ -19,7 +19,6 @@ struct SessionResident {
     std::string device_type; ///< Device type, which selects the device adapter.
     std::function<std::uint64_t()> random;
     std::optional<Admission> own{}; ///< The class it plays and its setup row; none if it plays none.
-    std::uint32_t owner = 0;        ///< On a device under Bayou histories: its owner number from the root's answer.
 };
 
 /**

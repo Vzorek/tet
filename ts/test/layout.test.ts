@@ -10,7 +10,7 @@ import { formatLayout, layoutOf } from "../analysis/layout.js";
 import { buildGame, runGameDefinition } from "../analysis/game-build.js";
 import type { GameModel } from "../analysis/game-model.js";
 import { formatDiagnostic } from "../analysis/project.js";
-import { partialGameSource, runtimeGameSource } from "../analysis/runtime-game.js";
+import { partialGameSource } from "../analysis/runtime-game.js";
 
 // docs/storage.md: widths from ranges, device id fields, offsets and the 256 B budget.
 
@@ -67,7 +67,7 @@ test("a field's width follows its range; fields pack in declaration order, then 
   const { games, errors } = await read(game(`
 player.onEnter(dock.touch, (self, at) => [self.state.local.station.set(at.id), self.state.local.raised.raise()]);`));
   assert.deepEqual(errors, []);
-  const layout = layoutOf(named(games!, "player"), true);
+  const layout = layoutOf(named(games!, "player"));
   assert.deepEqual(layout.entries.map(({ name, width, offset }) => [name, width, offset]), [
     ["coins", 4, 0], ["free", 4, 4], ["level", 1, 8], ["station", 6, 9], ["steps", 2, 15], ["raised", 1, 17],
   ]);
@@ -80,8 +80,6 @@ player.onEnter(dock.touch, (self, at) => [self.state.local.station.set(at.id), s
   assert.match(source, /api\.field\(\[3,0,4294967295,0,0,0,\d+,0,0,1,6,9\]\);/, "station: an id, 6 B at 9");
   assert.match(source, /api\.field\(\[2,0,255,0,0,0,\d+,0,0,1,1,8\]\);/, "level: a u8 at 8");
   assert.match(source, /api\.target\(\[0,0,1,0,0,0,\d+,0,0,1,1,17\]/, "raised: a component of 1 B at 17");
-  const dockSource = runtimeGameSource(named(games!, "dock"));
-  assert.match(dockSource, /api\.target\(\[0,0,1,0,0,0,\d+,0,0,2,0,0\]/, "a full root keeps a Flag in its ledger");
 });
 
 test("a device id field: set from a binding, self, a counterpart or an input; compared only for equality", async () => {

@@ -1,18 +1,18 @@
-// Relaying through Node over the Schwi radio: an owner out of the root's reach commits through a walking resident
-// that relays for it, a relaying resident keeps its own history's share of the budget, and several walking residents
-// relay under loss.
-#include "bricks/tet/bayou/root_services.hpp"
+// Relaying through Node over the Schwi radio, on the timers game (a full root, the default mode, no shared values): a
+// player device out of the root's reach gets its records to the root, and the root's acks back, through a walking
+// resident outside the game that keeps them in its `bayou::Relay` ring; a relaying player device sends its own records
+// beside the ones it carries, which take at most about every other frame; several walking residents relay for two
+// player devices under 20 % loss, each ring within its bytes.
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 #include "support/schwi_common.hpp"
 
-#include <filesystem>
+#include <algorithm>
 #include <functional>
 #include <iostream>
 #include <memory>
 #include <random>
 #include <string>
-#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -20,10 +20,11 @@ namespace {
 namespace tet = bricks::tet;
 namespace bayou = tet::bayou;
 using namespace tet::test;
-using Carried = bayou::HistoryRouter::Carried;
 
-std::vector<std::uint8_t> full_package;
-std::filesystem::path archive_root;
+std::vector<std::uint8_t> package;
+
+/// The player class's state words, its fields in name order.
+enum : std::size_t { Opened, Score };
 
 constexpr std::uint64_t mac(std::size_t index) {
     return 0x02'00'00'00'00'00ULL + index + 1;
@@ -36,8 +37,6 @@ struct Act {
 /// One resident: Node over real Flood and Schwi, with receiver-side loss. Counts what it sends by frame tag.
 struct Resident {
     std::size_t index;
-    bool full;
-    std::filesystem::path archive;
     std::chrono::milliseconds now{0};
     esp_partition_t journal{16 * 4096}, first{32 * 4096}, second{32 * 4096};
     std::mt19937_64 random;
@@ -47,21 +46,15 @@ struct Resident {
     double loss = 0;
     std::vector<std::uint8_t> sent; ///< First byte of every frame sent, in order.
 
-    Resident(std::size_t i, bool full_root, std::filesystem::path directory, std::string class_name)
-        : index(i), full(full_root), archive(std::move(directory)), random(i),
+    Resident(std::size_t i, std::string class_name)
+        : index(i), random(i),
           transport(SchwiAddress{.value = static_cast<std::uint8_t>(i + 1)}) {
         router = std::make_unique<Router>(transport, Router::Config{.ttl = tet::fixed_flood_ttl});
-        tet::test::Node::RootServices services;
-
-        if (index == 0 && full)
-            services = bayou::file_root_services(archive, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
-                                                           .total_arena_bytes = 2 * bayou::SessionGame::arena_bytes});
-
         node = std::make_unique<tet::test::Node>(
             tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
             mac(index), "generic", std::move(class_name), Router::max_payload_size, index == 0,
             [this] { return random(); },
-            full ? tet::RootType::Full : tet::RootType::Partial, std::move(services));
+            tet::RootType::Full);
         node->send = [this](const std::vector<std::uint8_t>& bytes, std::uint8_t ttl) { transmit(bytes, ttl); };
         node->send_nearby = [this](const std::vector<std::uint8_t>& bytes) { transmit(bytes, 1); };
         router->register_callback(
@@ -89,22 +82,18 @@ struct State {
     std::unique_ptr<Resident> resident;
 };
 
-/// Resident 0 is the root. Residents hear each other within 6 m.
+/// Resident 0 is the root, outside the game. Residents hear each other within 6 m.
 class Field {
   public:
     std::chrono::milliseconds now{0};
 
-    /// `players` lists the residents with a part (the root may be one of them); the others are unassigned. The package
-    /// is combat with a full root, else partial-counter, unless given.
-    Field(std::size_t count, bool full, const std::vector<std::size_t>& players,
-          const std::vector<std::uint8_t>* game = nullptr)
-        : m_directory(archive_root / std::to_string(m_next_field++)) {
+    /// `players` lists the residents that play the class `player`; the others are outside the game.
+    Field(std::size_t count, const std::vector<std::size_t>& players) {
         const auto type = m_sim.add_device_class(
-            [this, full, players, index = std::size_t{0}]() mutable {
+            [players, index = std::size_t{0}]() mutable {
                 const auto plays = std::ranges::find(players, index) != players.end();
                 const auto i = index++;
-                return State{.resident = std::make_unique<Resident>(i, full, m_directory,
-                                                                    plays ? (full ? "game" : "player") : "")};
+                return State{.resident = std::make_unique<Resident>(i, plays ? "player" : "")};
             },
             schwi::on<Act>([](schwi::Context& ctx, State& state, const Act& act) {
                 bind(ctx, *state.resident);
@@ -123,7 +112,6 @@ class Field {
             place(i, 0.5 * static_cast<double>(i));
         }
 
-        const auto& package = game ? *game : full_package;
         tet::Setup setup{.number = 1, .name = "relay", .game = tet::decode_package_index(package).name};
 
         for (std::size_t i = 0; i < count; ++i) {
@@ -133,24 +121,12 @@ class Field {
         }
     }
 
-    ~Field() {
-        m_nodes.clear();
-        std::filesystem::remove_all(m_directory);
-    }
-
-    Field(const Field&) = delete;
-    Field& operator=(const Field&) = delete;
-
     Resident& resident(std::size_t i) {
         return *m_sim.state(m_nodes[i]).resident;
     }
 
     tet::test::Node& node(std::size_t i) {
         return *resident(i).node;
-    }
-
-    std::uint32_t owner(std::size_t i) {
-        return tet::test::owner_of(node(0).device().state(), mac(i));
     }
 
     void place(std::size_t i, double x) {
@@ -172,8 +148,9 @@ class Field {
         }
     }
 
-    /// The root creates and starts the session while every resident stands close.
-    void load() {
+    /// The root creates and starts the session while every resident stands close; once a minute of the game has passed,
+    /// which `score` needs, each of `players` opens.
+    void load(const std::vector<std::size_t>& players) {
         act(0, [this](tet::test::Node& n, std::uint64_t local) { n.create_session(m_setup, local); });
         pass(8000ms);
 
@@ -183,29 +160,57 @@ class Field {
                     "every resident loads the session");
 
         act(0, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
-        pass(1000ms);
-    }
+        pass(61'000ms);
 
-    void play(std::size_t i, unsigned events) {
-        for (unsigned e = 0; e < events; ++e) {
-            act(i, [&](tet::test::Node& n, std::uint64_t local) {
-                require(n.submit(owner(i), {1}, local) == bayou::Result::Applied, "an event is accepted");
-            });
-            pass(300ms);
+        for (const auto i : players)
+            press(i, "open");
+
+        for (auto waited = 0ms; !std::ranges::all_of(players, [&](std::size_t i) { return agreed(i); });
+             waited += 1000ms) {
+            require(waited < 60'000ms, "the root holds every opening");
+            pass(1000ms);
         }
     }
 
-    /// Operations of `player` the root has, and how many of its history the root and the player know committed.
-    std::uint32_t at_root(std::size_t player) {
-        return node(0).owner(owner(player))->progress().received[1];
+    void press(std::size_t i, const std::string& input) {
+        act(i, [&](tet::test::Node& n, std::uint64_t local) { require(n.input(input, local), "an input is an event"); });
+        pass(300ms);
     }
 
-    std::uint32_t committed_at_root(std::size_t player) {
-        return node(0).owner(owner(player))->progress().committed;
+    /// Player device `i` scores `times` times, 3 points each.
+    void play(std::size_t i, unsigned times) {
+        for (unsigned e = 0; e < times; ++e)
+            press(i, "score");
     }
 
-    std::uint32_t committed_at_owner(std::size_t player) {
-        return node(player).owner(owner(player))->progress().committed;
+    const tet::test::Node::PartialSession& run(std::size_t i) {
+        const auto* session = node(i).partial();
+        require(session != nullptr, "a session is loaded");
+        return *session;
+    }
+
+    /// The root's view of player device `i`.
+    const tet::partial::RootViews::Device& views(std::size_t i) {
+        const auto* device = run(0).views()->device(mac(i));
+        require(device != nullptr, "the root keeps views of every player device");
+        return *device;
+    }
+
+    /// Points of player device `i` at the root.
+    std::uint64_t at_root(std::size_t i) {
+        return run(i).game()->value(views(i).view->actual(), Score);
+    }
+
+    /// The root holds every record of player device `i`, it knows so, and the root's view is its state.
+    bool agreed(std::size_t i) {
+        const auto& records = run(i).records();
+        return records.acked() == records.made() && views(i).admitted == records.made() &&
+               views(i).view->actual() == run(i).local()->state();
+    }
+
+    /// The root holds every record of player device `i`, whether or not its ack got back.
+    bool held(std::size_t i) {
+        return views(i).admitted == run(i).records().made();
     }
 
     void set_loss(double loss) {
@@ -214,8 +219,6 @@ class Field {
     }
 
   private:
-    static inline unsigned m_next_field = 0;
-    std::filesystem::path m_directory;
     schwi::Simulation m_sim{{.radio = {.rssi_from_distance = [](double distance) { return -30.0 - distance; },
                                        .reachability_threshold = -36.0,
                                        .delivery_delay = 2ms}}};
@@ -229,41 +232,44 @@ class Field {
     }
 };
 
-constexpr double near_root = 3.0, far = 300.0;
+constexpr double near_root = 3.0, between = 150.0, far = 300.0;
 
 /**
- * The owner plays far from the root; a resident without a part walks between them. Its history reaches the root only
- * through the walker's ring, the root commits it, and the commitments travel back the same way.
+ * The player device plays far from the root; a resident outside the game walks between them. Its records reach the
+ * root only through the walker's ring, and the root's acks travel back the same way.
  */
-void owner_commits_through_a_walking_resident() {
+void records_travel_through_a_walking_resident() {
     enum : std::size_t { Root, Owner, Walker, Count };
-    Field field(Count, true, {Root, Owner});
-    field.load();
+    Field field(Count, {Owner});
+    field.load({Owner});
 
     field.place(Owner, far);
     field.place(Walker, far + 3);
     field.pass(6000ms);
     field.play(Owner, 6);
     field.pass(20'000ms);
-    require(field.at_root(Owner) == 0, "the root never hears the owner directly");
-    require(field.node(Walker).relay().stored() > 0, "the walker stores the owner's history");
-    std::cout << "walking resident: " << field.node(Walker).relay().stored() << " datagrams in "
+    require(field.at_root(Owner) == 0, "the root never hears the player device directly");
+    require(field.node(Walker).relay().stored() > 0, "the walker stores its records");
+    std::cout << "walking resident: " << field.node(Walker).relay().stored() << " frames in "
               << field.node(Walker).relay().used_bytes() << " ring bytes after six events\n";
 
     unsigned trips = 0;
 
-    while (trips < 8 && (field.committed_at_root(Owner) < 6 || field.committed_at_owner(Owner) < 6)) {
+    // Each way the walker passes a place out of everyone's reach, so the player device is out of its reach when the
+    // root's ack comes.
+    while (trips < 8 && !field.agreed(Owner)) {
         ++trips;
+        field.place(Walker, between);
+        field.pass(6000ms);
         field.place(Walker, near_root);
         field.pass(40'000ms);
+        field.place(Walker, between);
+        field.pass(6000ms);
         field.place(Walker, far + 3);
         field.pass(20'000ms);
     }
 
-    require(field.at_root(Owner) == 6 && field.committed_at_root(Owner) == 6, "the root commits every event");
-    require(field.committed_at_owner(Owner) == 6, "the owner learns every commitment");
-    require(field.node(Root).owner(field.owner(Owner))->view() == field.node(Owner).owner(field.owner(Owner))->view(),
-            "root and owner agree");
+    require(field.agreed(Owner) && field.at_root(Owner) == 18, "the root holds every event and the player knows it");
 
     const auto& relay = field.node(Walker).relay();
     std::cout << "walking resident: " << trips << " trips; stored " << relay._stored_up << " up, " << relay._stored_down
@@ -271,22 +277,20 @@ void owner_commits_through_a_walking_resident() {
 }
 
 /**
- * A relaying resident that plays itself sends its own events first while it carries another owner's: its uplink is a
- * source of higher priority than the router, whose history frames and traffic classes take turns. Its own events
- * commit.
+ * A relaying player device that plays itself sends its own records while it carries another's: its own uplink is an
+ * airtime source of its own, and what it carries goes at most once a second. Its own records reach the root.
  */
-void relaying_resident_keeps_its_own_history_first() {
+void relaying_player_keeps_its_own_records_going() {
     enum : std::size_t { Root, Owner, Carrier, Count };
-    Field field(Count, true, {Root, Owner, Carrier});
-    field.load();
+    Field field(Count, {Owner, Carrier});
+    field.load({Owner, Carrier});
 
     field.place(Owner, far);
     field.place(Carrier, far + 3);
     field.pass(6000ms);
     field.play(Owner, 20);
     field.pass(30'000ms);
-    // The owner's 20 events fit two uplink frames; its history's seals and progress come with them.
-    require(field.node(Carrier).relay().stored() >= 2, "the carrier holds a backlog");
+    require(field.node(Carrier).relay().stored() > 0, "the carrier holds a backlog");
 
     // Back at the root with a backlog of carried frames, the carrier plays as well.
     field.place(Carrier, near_root);
@@ -296,30 +300,27 @@ void relaying_resident_keeps_its_own_history_first() {
     field.play(Carrier, 10);
     field.pass(20'000ms);
 
-    // Carried frames are the carrier's count; the rest of its uplink and history frames are its own.
+    // Carried frames are the relay's count; the rest of its event frames are its own.
     const auto carried = field.node(Carrier).relay()._sent_up - carried_before;
-    std::size_t routed = 0;
-
-    for (std::size_t i = before; i < sent.size(); ++i)
-        routed += sent[i] == 0xb4 || sent[i] == 0xc1 || sent[i] == static_cast<std::uint8_t>(Carried::Up);
-
-    const auto own = routed - carried;
-    require(own + 1 >= carried && carried > 0, "relayed traffic takes at most every other packet");
-    require(field.at_root(Owner) > 0, "the carrier carries the owner's history meanwhile");
-    field.pass(40'000ms);
-    require(field.at_root(Carrier) == 10 && field.committed_at_root(Carrier) == 10,
-            "the carrier's own history commits");
-    std::cout << "own history first: " << own << " own and " << carried << " carried frames in 23 s near the root\n";
+    const auto events = static_cast<std::size_t>(
+        std::count(sent.begin() + static_cast<std::ptrdiff_t>(before), sent.end(), tet::UplinkFrame::tag));
+    const auto own = events - carried;
+    std::cout << "own records first: " << own << " own and " << carried << " carried event frames in 23 s near the root\n";
+    require(carried > 0 && own > 0, "both its own and the carried records go out");
+    require(own + 1 >= carried, "carried frames take at most about every other one");
+    require(field.held(Owner) && field.at_root(Owner) == 60, "the carrier delivered the other's records meanwhile");
+    field.pass(20'000ms);
+    require(field.agreed(Carrier) && field.at_root(Carrier) == 30, "the carrier's own records reach the root");
 }
 
 /**
- * Two owners far away, three residents walking together and relaying, 20 % loss: every event of both owners commits,
- * and each ring stays within its bytes.
+ * Two player devices far away, three residents walking together and relaying, 20 % loss: every record of both reaches
+ * the root, both learn it, and each ring stays within its bytes.
  */
 void several_walking_residents_under_loss() {
     enum : std::size_t { Root, First, Second, Walker1, Walker2, Walker3, Count };
-    Field field(Count, true, {Root, First, Second});
-    field.load();
+    Field field(Count, {First, Second});
+    field.load({First, Second});
     field.set_loss(0.2);
 
     const auto walk = [&](double x) {
@@ -340,21 +341,22 @@ void several_walking_residents_under_loss() {
 
     field.pass(20'000ms);
     unsigned trips = 0;
-
-    const auto done = [&] {
-        return field.committed_at_root(First) == 5 && field.committed_at_root(Second) == 5 &&
-               field.committed_at_owner(First) == 5 && field.committed_at_owner(Second) == 5;
-    };
+    const auto done = [&] { return field.agreed(First) && field.agreed(Second); };
 
     while (trips < 10 && !done()) {
         ++trips;
+        walk(between);
+        field.pass(6000ms);
         walk(near_root);
         field.pass(40'000ms);
+        walk(between);
+        field.pass(6000ms);
         walk(far + 1);
         field.pass(20'000ms);
     }
 
-    require(done(), "every event of both owners commits, and both owners learn it");
+    require(done() && field.at_root(First) == 15 && field.at_root(Second) == 15,
+            "every record of both reaches the root, and both learn it");
     std::size_t carried = 0;
 
     for (const auto walker : {Walker1, Walker2, Walker3}) {
@@ -370,13 +372,11 @@ void several_walking_residents_under_loss() {
 
 int main(int argc, char** argv) {
     require(argc == 2, "usage: node_relay_schwi_tests <runtime package directory>");
-    full_package = tet::test::read_package(argv[1], "combat");
-    require(!full_package.empty(), "the package is built");
-    archive_root = std::filesystem::temp_directory_path() / ("tet-node-relay-" + std::to_string(::getpid()));
+    package = tet::test::read_package(argv[1], "timers");
+    require(!package.empty(), "the package is built");
 
-    owner_commits_through_a_walking_resident();
-    relaying_resident_keeps_its_own_history_first();
+    records_travel_through_a_walking_resident();
+    relaying_player_keeps_its_own_records_going();
     several_walking_residents_under_loss();
-    std::filesystem::remove_all(archive_root);
     std::cout << "Node relay tests passed\n";
 }

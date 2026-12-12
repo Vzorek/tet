@@ -4004,24 +4004,8 @@ std::unique_ptr<Game> load_class(const PackageIndex& index, const PackageCode& c
     if (game->class_id() != class_index + 1 || game->owner_scoped() != index.classes[class_index].owner_scoped)
         throw std::runtime_error("class code does not match package catalog");
 
-    // In a game with a full root under "liveCorrections" the root class runs the partial-root runtime on the root
-    // (`partial::RootPlay`), and a guest class on its host (`Host`): only they may.
-    const auto& entry = index.classes[class_index];
-    const auto partial_class = index.execution == PackageIndex::Execution::BayouJs && (entry.root || entry.guest) &&
-                               game->abi() == static_cast<std::uint32_t>(PackageIndex::Execution::Partial);
-
-    if (game->abi() != static_cast<std::uint32_t>(index.execution) && !partial_class)
-        throw std::runtime_error("class logic does not match the package's execution ABI");
-
-    // A pausable Bayou history's events record when they were made, so the authority can skip those made while paused.
-    // The partial-root runtime refuses input while paused and keeps every event it made.
-    if (index.allow_pause && !partial_class) {
-        if (game->has_stable_events())
-            throw std::runtime_error("a pausable game cannot have stable events: their effect cannot be taken back");
-
-        if (game->abi() == static_cast<std::uint32_t>(PackageIndex::Execution::BayouJs))
-            game->record_creation();
-    }
+    if (game->abi() != PackageIndex::runtime_abi)
+        throw std::runtime_error("class logic does not match the package's runtime ABI");
 
     return game;
 }

@@ -200,138 +200,92 @@ const satisfyTurnIn = [
   player.state.global.batteryDelivered.add(turnIn.inventory.at(20)),
 ];
 player.on(turnIn, [player.state.local.energy.subtract(turnIn.energyCost), satisfyTurnIn])
-  .precondition(player.state.local.energy.atLeast(turnIn.energyCost), [player.state.local.energy.subtractClamped(turnIn.energyCost), satisfyTurnIn]);
+  .precondition(player.state.local.energy.atLeast(turnIn.energyCost));
 
 const blackout = [
   player.state.local.energy.subtractClamped(100),
 ];
-player.on("blackout", blackout).precondition(player.state.local.energy.atLeast(0), blackout);
+player.on("blackout", blackout).precondition(player.state.local.energy.atLeast(0));
 
 const recharge = [
   player.state.local.energy.add(player.params.baseCharge),
 ];
-player.on("recharge", recharge).precondition(player.state.local.energy.atLeast(0), recharge);
+player.on("recharge", recharge).precondition(player.state.local.energy.atLeast(0));
 
 const useCell = [
   player.state.local.cells.subtract(1),
   player.state.local.energy.add(25),
 ];
-const reconcileUseCell = [
-  player.state.local.cells.subtractClamped(1),
-  player.state.local.energy.add(25),
-];
-player.on("useCell", useCell).precondition(player.state.local.cells.atLeast(1), reconcileUseCell);
+player.on("useCell", useCell).precondition(player.state.local.cells.atLeast(1));
 
 const surveyRoute = [
   player.state.local.energy.subtract(6),
   player.state.neighborhood.maps.add(1),
   player.state.neighborhood.trailNotes.add(2),
 ];
-const reconcileSurveyRoute = [
-  player.state.local.energy.subtractClamped(6),
-  player.state.neighborhood.maps.add(1),
-  player.state.neighborhood.trailNotes.add(2),
-];
-player.on("surveyRoute", surveyRoute).precondition(player.state.local.energy.atLeast(6), reconcileSurveyRoute);
+player.on("surveyRoute", surveyRoute).precondition(player.state.local.energy.atLeast(6));
 
 const collectSalvage = [
   player.state.local.energy.subtract(3),
   player.state.local.salvage.add(6),
 ];
-const reconcileCollectSalvage = [
-  player.state.local.energy.subtractClamped(3),
-  player.state.local.salvage.add(6),
-];
-player.on("collectSalvage", collectSalvage).precondition(player.state.local.energy.atLeast(3), reconcileCollectSalvage);
+player.on("collectSalvage", collectSalvage).precondition(player.state.local.energy.atLeast(3));
 
 const craftTool = [
   player.state.local.salvage.subtract(5),
   player.state.local.tools.add(1),
 ];
-const reconcileCraftTool = [
-  player.state.local.salvage.subtractClamped(5),
-  player.state.local.tools.add(1),
-];
-player.on("craftTool", craftTool).precondition(player.state.local.salvage.atLeast(5), reconcileCraftTool);
+player.on("craftTool", craftTool).precondition(player.state.local.salvage.atLeast(5));
 
 const repairRelay = [
   player.state.local.tools.subtract(1),
   player.state.neighborhood.relayCharge.add(20),
 ];
-const reconcileRepairRelay = [
-  player.state.local.tools.subtractClamped(1),
-  player.state.neighborhood.relayCharge.add(20),
-];
-player.on("repairRelay", repairRelay).precondition(player.state.local.tools.atLeast(1), reconcileRepairRelay);
+player.on("repairRelay", repairRelay).precondition(player.state.local.tools.atLeast(1));
 
 const sendDistressCall = [
   player.state.neighborhood.relayCharge.subtract(8),
   player.state.global.distressCalls.add(1),
 ];
-const reconcileSendDistressCall = [
-  player.state.neighborhood.relayCharge.subtractClamped(8),
-  player.state.global.distressCalls.add(1),
-];
 player.on("sendDistressCall", sendDistressCall)
-  .precondition(player.state.neighborhood.relayCharge.atLeast(8), reconcileSendDistressCall);
+  .precondition(player.state.neighborhood.relayCharge.atLeast(8));
 
 const shareRations = [
   player.state.local.rations.subtract(2),
   player.state.neighborhood.sharedRations.add(2),
 ];
-const reconcileShareRations = [
-  player.state.local.rations.subtractClamped(2),
-  player.state.neighborhood.sharedRations.add(2),
-];
-player.on("shareRations", shareRations).precondition(player.state.local.rations.atLeast(2), reconcileShareRations);
+player.on("shareRations", shareRations).precondition(player.state.local.rations.atLeast(2));
 
 const buyRations = [
   player.state.local.reward.subtract(4),
   player.state.local.rations.add(4),
 ];
-const reconcileBuyRations = [
-  player.state.local.reward.subtractClamped(4),
-  player.state.local.rations.add(4),
-];
-player.on("buyRations", buyRations).precondition(player.state.local.reward.atLeast(4), reconcileBuyRations);
+player.on("buyRations", buyRations).precondition(player.state.local.reward.atLeast(4));
 
 const treatInjury = [
   player.state.local.kits.subtract(1),
   player.state.local.health.add(20),
   player.state.local.recoveryMinutes.add(player.params.recoverySkill),
 ];
-const reconcileTreatInjury = [
-  player.state.local.kits.subtractClamped(1),
-  player.state.local.health.add(20),
-  player.state.local.recoveryMinutes.add(player.params.recoverySkill),
-];
-player.on("treatInjury", treatInjury).precondition(player.state.local.kits.atLeast(1), reconcileTreatInjury);
+player.on("treatInjury", treatInjury).precondition(player.state.local.kits.atLeast(1));
 
 const restAndHydrate = [
   player.state.local.water.subtract(2),
   player.state.local.energy.add(12),
 ];
-const reconcileRestAndHydrate = [
-  player.state.local.water.subtractClamped(2),
-  player.state.local.energy.add(12),
-];
-player.on("restAndHydrate", restAndHydrate).precondition(player.state.local.water.atLeast(2), reconcileRestAndHydrate);
+player.on("restAndHydrate", restAndHydrate).precondition(player.state.local.water.atLeast(2));
 
 const roughCrossing = [
   player.state.local.health.subtractClamped(12),
   player.state.local.water.subtractClamped(3),
 ];
-player.on("roughCrossing", roughCrossing).precondition(player.state.local.health.atLeast(0), roughCrossing);
+player.on("roughCrossing", roughCrossing).precondition(player.state.local.health.atLeast(0));
 
 const tradeMaps = [
   player.state.neighborhood.maps.subtract(2),
   player.state.local.reward.add(8),
 ];
-const reconcileTradeMaps = [
-  player.state.neighborhood.maps.subtractClamped(2),
-  player.state.local.reward.add(8),
-];
-player.on("tradeMaps", tradeMaps).precondition(player.state.neighborhood.maps.atLeast(2), reconcileTradeMaps);
+player.on("tradeMaps", tradeMaps).precondition(player.state.neighborhood.maps.atLeast(2));
 
 player.on("recordQuest", game.state.global.questsRecorded.add(1));
 player.on("fileRescue", player.state.global.rescuesFiled.add(1));
@@ -371,113 +325,76 @@ const station = deviceClass({
 const receiveFuel = [
   station.state.local.generatorFuel.add(12),
 ];
-station.on("receiveFuel", receiveFuel).precondition(station.state.local.generatorFuel.atLeast(0), receiveFuel);
+station.on("receiveFuel", receiveFuel).precondition(station.state.local.generatorFuel.atLeast(0));
 
 const runGenerator = [
   station.state.local.generatorFuel.subtract(4),
   station.state.neighborhood.storedEnergy.add(station.params.generatorYield),
 ];
-const reconcileRunGenerator = [
-  station.state.local.generatorFuel.subtractClamped(4),
-  station.state.neighborhood.storedEnergy.add(station.params.generatorYield),
-];
-station.on("runGenerator", runGenerator).precondition(station.state.local.generatorFuel.atLeast(4), reconcileRunGenerator);
+station.on("runGenerator", runGenerator).precondition(station.state.local.generatorFuel.atLeast(4));
 
 const distributeCell = [
   station.state.neighborhood.storedEnergy.subtract(10),
   station.state.global.fulfilledOrders.add(1),
 ];
-const reconcileDistributeCell = [
-  station.state.neighborhood.storedEnergy.subtractClamped(10),
-  station.state.global.fulfilledOrders.add(1),
-];
 station.on("distributeCell", distributeCell)
-  .precondition(station.state.neighborhood.storedEnergy.atLeast(10), reconcileDistributeCell);
+  .precondition(station.state.neighborhood.storedEnergy.atLeast(10));
 
 const takeInPatient = [
   station.state.neighborhood.patients.add(1),
   station.state.neighborhood.crew.subtractClamped(1),
 ];
-station.on("takeInPatient", takeInPatient).precondition(station.state.neighborhood.patients.atLeast(0), takeInPatient);
+station.on("takeInPatient", takeInPatient).precondition(station.state.neighborhood.patients.atLeast(0));
 
 const dischargePatient = [
   station.state.neighborhood.patients.subtract(1),
   station.state.neighborhood.crew.add(1),
 ];
-const reconcileDischargePatient = [
-  station.state.neighborhood.patients.subtractClamped(1),
-  station.state.neighborhood.crew.add(1),
-];
 station.on("dischargePatient", dischargePatient)
-  .precondition(station.state.neighborhood.patients.atLeast(1), reconcileDischargePatient);
+  .precondition(station.state.neighborhood.patients.atLeast(1));
 
 const useMedicalKit = [
   station.state.neighborhood.kits.subtract(1),
   station.state.global.fulfilledOrders.add(1),
 ];
-const reconcileUseMedicalKit = [
-  station.state.neighborhood.kits.subtractClamped(1),
-  station.state.global.fulfilledOrders.add(1),
-];
-station.on("useMedicalKit", useMedicalKit).precondition(station.state.neighborhood.kits.atLeast(1), reconcileUseMedicalKit);
+station.on("useMedicalKit", useMedicalKit).precondition(station.state.neighborhood.kits.atLeast(1));
 
 const packRations = [
   station.state.neighborhood.food.subtract(4),
   station.state.neighborhood.water.subtractClamped(4),
   station.state.global.fulfilledOrders.add(1),
 ];
-const reconcilePackRations = [
-  station.state.neighborhood.food.subtractClamped(4),
-  station.state.neighborhood.water.subtractClamped(4),
-  station.state.global.fulfilledOrders.add(1),
-];
-station.on("packRations", packRations).precondition(station.state.neighborhood.food.atLeast(4), reconcilePackRations);
+station.on("packRations", packRations).precondition(station.state.neighborhood.food.atLeast(4));
 
 const assembleTools = [
   station.state.local.salvage.subtract(5),
   station.state.local.toolKits.add(1),
 ];
-const reconcileAssembleTools = [
-  station.state.local.salvage.subtractClamped(5),
-  station.state.local.toolKits.add(1),
-];
-station.on("assembleTools", assembleTools).precondition(station.state.local.salvage.atLeast(5), reconcileAssembleTools);
+station.on("assembleTools", assembleTools).precondition(station.state.local.salvage.atLeast(5));
 
 const rebuildRelay = [
   station.state.local.toolKits.subtract(1),
   station.state.global.signal.add(15),
 ];
-const reconcileRebuildRelay = [
-  station.state.local.toolKits.subtractClamped(1),
-  station.state.global.signal.add(15),
-];
-station.on("rebuildRelay", rebuildRelay).precondition(station.state.local.toolKits.atLeast(1), reconcileRebuildRelay);
+station.on("rebuildRelay", rebuildRelay).precondition(station.state.local.toolKits.atLeast(1));
 
 const registerTask = [
   station.state.neighborhood.storedMaps.subtract(2),
   station.state.neighborhood.questSlots.add(1),
 ];
-const reconcileRegisterTask = [
-  station.state.neighborhood.storedMaps.subtractClamped(2),
-  station.state.neighborhood.questSlots.add(1),
-];
-station.on("registerTask", registerTask).precondition(station.state.neighborhood.storedMaps.atLeast(2), reconcileRegisterTask);
+station.on("registerTask", registerTask).precondition(station.state.neighborhood.storedMaps.atLeast(2));
 
 const assignTask = [
   station.state.neighborhood.questSlots.subtract(1),
   station.state.global.fulfilledOrders.add(1),
 ];
-const reconcileAssignTask = [
-  station.state.neighborhood.questSlots.subtractClamped(1),
-  station.state.global.fulfilledOrders.add(1),
-];
-station.on("assignTask", assignTask).precondition(station.state.neighborhood.questSlots.atLeast(1), reconcileAssignTask);
+station.on("assignTask", assignTask).precondition(station.state.neighborhood.questSlots.atLeast(1));
 
 const relayInterference = [
   station.state.global.signal.subtractClamped(15),
   station.state.neighborhood.storedEnergy.subtractClamped(5),
 ];
-station.on("relayInterference", relayInterference).precondition(station.state.global.signal.atLeast(0), relayInterference);
+station.on("relayInterference", relayInterference).precondition(station.state.global.signal.atLeast(0));
 
 station.on("fileReferral", station.state.global.referrals.add(1));
 station.on("enableRelay", station.state.global.relayActive.raise());

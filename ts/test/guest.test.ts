@@ -17,7 +17,6 @@ export const guestGoldenPackage: RuntimePackage = {
   name: "trucks",
   revision: 3,
   requiredRoot: "full",
-  abi: 2,
   keys: [],
   environment: [],
   classes: [

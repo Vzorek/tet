@@ -9,10 +9,9 @@ A device keeps two things: a *library* of games and setups, and a *journal* of t
 - **`tet_journal`**: the journal.
 - **`tet_lib_a`**, **`tet_lib_b`**: the library. Two, so that one can be rewritten while the other holds.
 - **`tet_failures`**: the [hard errors](troubleshooting.md#a-device-shows-an-error), up to 128. A device whose log is full does not start.
-- **`tet_archive`**: on an `s3-root`, for games with `corrections: "liveCorrections"`.
 - **`nvs`**: the class it declares, the class the organizer stored on it, its name, and whether it is the root.
 
-A journal has 576 KB on a `semaphore` and an `rg_box`, 7 MB on an `s3-root`; the library 2 × 256 KB or 2 × 1 MB.
+A journal has 576 KB on a `semaphore` and an `rg_box`, 11 MB on an `s3-root`; the library 2 × 256 KB or 2 × 1 MB.
 
 ## The library
 
@@ -47,7 +46,7 @@ u16 devices × { 6 B MAC, u8 which follow (bit 0 class, 1 place, 2 nickname),
 A *package*, at most 64 KB. `runtime-package.ts` writes it, and `package.hpp` reads it.
 
 ```
-'G'  str16 name  u32 revision  u8 reconciliation and pause  u8 full root  u8 2, or 1 for "liveCorrections"
+'G'  str16 name  u32 revision  u8 corrections and pause  u8 full root  u8 2
 u32 hash of the setup's values
 u16 values   × { u32 key, str8 name, u8 kind, u32 min, u32 max, u8 labels × { str8, u32 } }
 u8  environment × { u32 code, u8 kind, u32, u32 }
@@ -77,9 +76,8 @@ One list of records, only ever added to (`device_journal.hpp`), kept by the comp
 - **`R`**: a request, or the end of a transaction. **`H`**: a promise to give something in one.
 - **`V`**: what a card did here.
 - **`W`**: a change of a value of the game. **`A`**: the root's last answer.
-- **`X`**: a correction.
+- **`X`**: a correction: values the organizer set, or with `"liveCorrections"` a merge the root sent, to run on the device's own state.
 - **`P`**: a snapshot of the state, so that a restart need not replay what is older.
-- **`B`**: with `"liveCorrections"`, in place of all these but the first four.
 
 The root's own (`partial/root_records.hpp`): **`Q`** a request it took, **`E`** its own event, **`D`** a record of another device, **`O`** a device that starts a new class over (its `D` records before it are of the old one, and boot leaves them out), **`J`** what the organizer decided about a conflict, and **`W`**, **`X`**, **`P`**.
 

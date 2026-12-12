@@ -179,12 +179,7 @@ test("the build requires the actual framework game factory", async () => {
 import * as authoring from ${JSON.stringify(authoring)};
 declare function opaqueFactory(): typeof authoring;
 const counterfeit = opaqueFactory();
-export default counterfeit.definePartitionedGame({
-  fields: {},
-  targets: { unlocked: "flag" },
-  predicates: {},
-  operations: { unlock: { contribution: { target: "unlocked", value: 1 }, requiresStable: true } },
-});
+export default counterfeit.definePackage({ classes: [] });
 `, buildGame);
   assert.match(diagnostics(result), /error GAME1003/);
   assert.deepEqual(result.files, []);

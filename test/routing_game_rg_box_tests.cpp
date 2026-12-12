@@ -4,7 +4,6 @@
 // through the firmware's card workflow (devices/rg_box/card_workflow.hpp) with the screen's default plan, one `tap`
 // visit. Its screen says what a visit did: a delivery, a crash or a refusal. Router C, the sink, is `generic`; the
 // root plays the organizer and replays both routers' records. Every node hears every other.
-#include "bricks/tet/bayou/root_services.hpp"
 #include "bricks/tet/node.hpp"
 #include "support/fake_card.hpp"
 #include "support/recording_hardware.hpp"
@@ -87,14 +86,9 @@ int main(int argc, char** argv) {
                                           value("in3", 0), value("in3Amount", 0)}},
                               {.match = Row::colour_match, .colour = blue, .class_name = "truck"}}};
 
-    char pattern[] = "/tmp/tet-routing-rg-box-XXXXXX";
-    require(::mkdtemp(pattern) != nullptr, "a temporary archive directory");
-    const std::filesystem::path directory = pattern;
-    auto services = bayou::file_root_services(directory, {.class_arena_bytes = bayou::SessionGame::arena_bytes,
-                                                          .total_arena_bytes = bayou::SessionGame::arena_bytes});
     Flash root_flash, box_flash, c_flash;
     tet::test::Node root(root_flash.storage(), root_mac, "generic", "game", bayou::link_datagram_bytes, true,
-                         [] { return 7; }, tet::RootType::Full, std::move(services));
+                         [] { return 7; }, tet::RootType::Full);
     tet::test::Node box(box_flash.storage(), box_mac, "rg_box", "", bayou::link_datagram_bytes, false,
                         [] { return 1; });
     tet::test::Node c(c_flash.storage(), c_mac, "generic", "", bayou::link_datagram_bytes, false, [] { return 2; });
@@ -238,6 +232,5 @@ int main(int argc, char** argv) {
     for (const auto& [node, mac] : nodes)
         require(node->error() == std::nullopt, "nobody failed");
 
-    std::filesystem::remove_all(directory);
     std::cout << "the routing game's rg_box routers passed\n";
 }

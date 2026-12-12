@@ -127,15 +127,15 @@ void full_root(const std::vector<std::uint8_t>& package) {
     engine.command("start");
     engine.advance_to(4000);
     for (unsigned device = 1; device < 4; ++device)
-        require(engine.dispatch(device, "claim"), "full-root claim is an owner-history event");
+        require(engine.dispatch(device, "claim"), "a full-root claim is an event");
 
     engine.advance_to(20000);
-    require(engine.dispatch(0, "call"), "full-root organizer reads committed contributions");
+    require(engine.dispatch(0, "call"), "the full root's organizer reads the claims");
     engine.advance_to(40000);
     contains(engine.read_frame(), "\"shown\":\"rounds=1\"");
     // The call pushes the rounds before it (atomic events), so the first round carries 0.
     contains(engine.read_frame(), "\"shown\":\"heard=1 last=0\"");
-    std::cout << "Real full-root archived histories and notification reactions passed\n";
+    std::cout << "A game with a full root and its timeline event reactions passed\n";
 }
 
 void control_root(const std::vector<std::uint8_t>& package) {

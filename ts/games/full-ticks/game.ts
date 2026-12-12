@@ -1,10 +1,8 @@
 import { definePackage, deviceClass, physical, all, seconds, device, number, Flag, defineGame } from "../authoring.js";
 
-// Ticks under corrections "liveCorrections" (docs/state.md): each firing
-// is its own operation, and one the root refuses at commit does nothing. While its trigger is held a pack fires a shot a
-// second for five charges; the base's organizer may empty a pack's charge from the root. A pack also docks at a charger
-// that comes near and undocks when it goes, noting each one's device id: the encounter events of a
-// game that runs as a `FullSession`, whose neighbor ids must come through whole.
+// Ticks in a game with a full root under corrections "liveCorrections" (docs/state.md). While its trigger is held a pack
+// fires a shot a second for five charges; a pack's own event may empty its charge. A pack also docks at a charger that
+// comes near and undocks when it goes, noting each one's device id, which must come through whole.
 export const game = defineGame({ state: { local: { round: number({ min: 0, max: 1 }, 0) } } });
 
 export const charger = deviceClass({
@@ -23,7 +21,7 @@ export const pack = deviceClass({
   } },
 });
 
-pack.on("empty", pack.state.local.charge.set(0)).precondition(pack.state.local.charge.atLeast(1), pack.state.local.charge.set(0));
+pack.on("empty", pack.state.local.charge.set(0)).precondition(pack.state.local.charge.atLeast(1));
 pack.every(seconds(1), [pack.state.local.charge.subtract(5), pack.state.local.shots.add(1)])
   .precondition(all(pack.physical.trigger.atLeast(1), pack.state.local.charge.atLeast(5)));
 

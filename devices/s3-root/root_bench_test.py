@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
 """An s3-root alone, chosen as root, so a full root: boot, memory, a game with a full root in the default mode
-(full-charging), its journal across a restart and a crash, and a game under
-`corrections: "liveCorrections"` (timers) whose history is archived in `tet_archive`, across
-a restart and a crash. Destroys what is on the board. See devices/README.md.
+(full-charging), its journal across a restart and a crash. Destroys what is on the board. See devices/README.md.
 
     benchd lease soc=esp32s3 psram=octal --ttl 20m \\
-        -- python root_bench_test.py <s3-root build dir> <full-charging package dir> <timers package dir> \\
-           <output dir> [--no-flash]
+        -- python root_bench_test.py <s3-root build dir> <full-charging package dir> <output dir> [--no-flash]
 
 The package dirs are the output of `game-build-cli.js --project games/<game>/tsconfig.json`.
 """
@@ -20,14 +17,13 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from bench import Bench, leased_boards, make_log, setup  # noqa: E402
 
-build, charging_dir, timers_dir, out_dir = sys.argv[1:5]
+build, charging_dir, out_dir = sys.argv[1:4]
 flash = '--no-flash' not in sys.argv
 out = pathlib.Path(out_dir)
 out.mkdir(parents=True, exist_ok=True)
 log = make_log(out / 'transcript.txt')
 results, measured = [], {}
 charging = (pathlib.Path(charging_dir) / 'package.bin').read_bytes()
-timers = (pathlib.Path(timers_dir) / 'package.bin').read_bytes()
 
 
 def check(name, condition, detail=''):
@@ -66,13 +62,12 @@ def memory(name):
     s = status(root)
     measure(f'memory {name}', {k: s[k] for k in ('heap', 'minheap', 'block', 'internal', 'mininternal', 'psram')})
     measure(f'journal {name} (records/bytes)', s['journal'])
-    measure(f'archive {name} (used/total, files/bytes)', (s['archive'], s['archived']))
     return s
 
 
 def erase_tet():
-    """Erases what an earlier run left without flashing: the firmware never erases its failure log (the last run's
-    refused "liveCorrections" game is in it), only a PC does, and the journal would load that game again at boot."""
+    """Erases what an earlier run left without flashing: the firmware never erases its failure log, only a PC does,
+    and the journal would load the last game again at boot."""
     rows = list(csv.reader(line for line in open(pathlib.Path(__file__).parent / 'partitions.csv')
                            if not line.startswith('#')))
     for row in rows:
@@ -85,17 +80,10 @@ def erase_tet():
         assert result.returncode == 0, result.stdout[-2000:]
 
 
-def archive_files(archived):
-    """`archived=<files>/<bytes>B` as (files, bytes): a replay may append to an archive file, never shorten one."""
-    count, size = archived.rstrip('B').split('/')
-    return int(count), int(size)
-
-
 def restart_and_replay(text, game='full-charging'):
     """Restart the root mid-run: it replays its journal and shows the same state, paused."""
     before = shown()
     records = status(root)['journal']
-    files = status(root)['archived']
     began = time.monotonic()
     root.output = None
     bench.restart(root, text)
@@ -107,11 +95,7 @@ def restart_and_replay(text, game='full-charging'):
     check(f'the state survives a {text} ({game})', shown() == dict(before, paused=True), (before, shown()))
     journal = status(root)['journal']
     check(f'the journal survives a {text} ({game})', journal == records, (records, journal))
-    archived = status(root)['archived']
-    check(f'the archive survives a {text} ({game})', archive_files(archived) >= archive_files(files), (files, archived))
     check(f'no LASTFAIL after a {text} ({game})', not any(line.startswith('TET LASTFAIL') for line in boot_lines(began)))
-    mounted = [line for line in boot_lines(began) if line.startswith('TET ARCHIVE')]
-    measure(f'archive mount after a {text} ({game})', mounted)
 
 
 def run():
@@ -136,8 +120,6 @@ def run():
     check('boots without a failure', not any(line.startswith(('TET LASTFAIL', 'TET FAILURES FULL', 'TET FAIL boot'))
                                              for line in lines), lines)
     check('an empty failure log', command(root, 'failures') == 0)
-    check('the archive is mounted', any(line.startswith('TET ARCHIVE mounted') for line in lines), lines)
-    measure('archive mount at boot', [line for line in lines if line.startswith('TET ARCHIVE')])
     # Hear only itself: other bench boards may be playing their own games in radio range.
     root.mac = int(status(root)['mac'], 16)
     if flash:
@@ -189,36 +171,6 @@ def run():
           wait(until=lambda: shows(storms=storms + 2), limit=10), root.output)
     memory('after replays')
 
-    # 4. A game under corrections "liveCorrections": the root's own owner history is archived on LittleFS (tet_archive)
-    began = time.monotonic()
-    bench.restart(root, 'wipe')
-    measure('archive mount after a wipe (formats it)', [line for line in boot_lines(began)
-                                                        if line.startswith('TET ARCHIVE')])
-    command(root, 'class game')
-    bench.restart(root)
-    began = time.monotonic()
-    bench.put(root, timers)
-    third = bench.put(root, setup('bench', 1, 'timers', []))
-    session = command(root, f'create {third & 0xffff:x}')
-    check('an "liveCorrections" game loads', wait(until=lambda: shows(paused=True, opened=0), limit=30), root.output)
-    measure('seconds from storing timers to the root showing its part', round(time.monotonic() - began, 2))
-    s = memory('after loading an "liveCorrections" game')
-    check('the "liveCorrections" session is loaded', s['session'] == f'{session:08x}' and s['error'] == 'none', s)
-    command(root, 'start')
-    check('the "liveCorrections" game starts', wait(until=lambda: shows(paused=False), limit=10), root.output)
-    wait(11)  # The door opens once the run has been running ten seconds.
-    began = time.monotonic()
-    command(root, 'in tap')
-    check('the door opens', wait(until=lambda: shows(opened=1), limit=10), root.output)
-    measure('seconds from a tap to the root showing it', round(time.monotonic() - began, 2))
-    s = memory('after an "liveCorrections" event')
-    check('the root\'s history is a file in the archive', s['archived'] != '0/0B', s['archived'])
-    restart_and_replay('restart', 'timers')
-    restart_and_replay('crash', 'timers')
-    command(root, 'start')
-    check('the "liveCorrections" game plays on', wait(until=lambda: shows(paused=False, opened=1), limit=10) and
-          status(root)['error'] == 'none', root.output)
-    memory('after "liveCorrections" replays')
     log(f'game {game:x}')
 
 

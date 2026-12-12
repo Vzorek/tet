@@ -23,7 +23,7 @@ async function scenario(body: string, inspect: (result: Awaited<ReturnType<typeo
         fuel: number({ min: 0, max: 100 }, 10),
       } } });
       ${body}
-      export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });
+      export default definePackage({ root: "full", classes: [player] });
     `);
     await inspect(await buildGame(config, join(dir, "generated")));
   } finally { await rm(dir, { recursive: true, force: true }); }
@@ -35,8 +35,7 @@ test("nested scalar conjunction retains every guard in the class's JS", async ()
     const guards = [player.state.local.fuel.atLeast(2)] as const;
     const dependency = all(player.state.local.ore.atLeast(capture.cost), all(...guards));
     const spend = sequence(player.state.local.ore.subtract(capture.cost), player.state.local.fuel.subtract(2));
-    const merge = sequence(player.state.local.ore.subtractClamped(capture.cost), player.state.local.fuel.subtractClamped(2));
-    player.on(capture, spend).precondition(dependency, merge);
+    player.on(capture, spend).precondition(dependency);
   `, async result => {
     assert.equal(result.files.length, 3, JSON.stringify(result.diagnostics.map(d => d.messageText)));
     // Fields in name order: fuel 0, ore 1.
@@ -51,7 +50,7 @@ for (const [label, dependency] of [
   ["unsupported logical control flow", "player.state.local.ore.atLeast(1) && player.state.local.fuel.atLeast(1)"],
   ["unbounded expansion", `all(${Array.from({ length: 33 }, () => "player.state.local.ore.atLeast(1)").join(",")})`],
 ] as const) test(`rejects ${label} predicate composition without emitting a partial guard`, async () => {
-  await scenario(`player.on("craft", player.state.local.ore.set(0)).precondition(${dependency}, player.state.local.ore.set(0));`, async result => {
+  await scenario(`player.on("craft", player.state.local.ore.set(0)).precondition(${dependency});`, async result => {
     assert.equal(result.files.length, 0);
     assert.ok(result.diagnostics.some(d => d.category === ts.DiagnosticCategory.Error));
   });

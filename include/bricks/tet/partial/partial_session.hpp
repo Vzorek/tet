@@ -93,8 +93,9 @@ inline TimelineEvents::DataBytes timeline_event_bytes(const bayou::SessionGame& 
  * (`bayou::PublicationTraffic`) carry the root's committed global values of each device, keyed by its place in the
  * register plus two. Every device relays others' records to the root and its acks back (`bayou::Relay`, docs/radio.md). While the session is
  * paused the organizer may correct a device (`correct`): the root sends the correction (`0xc7`) until the device's `X`
- * record arrives, and a device applies one only while it knows the session is paused at the pause the correction names
- * (docs/full-root.md). The root checks the package's game invariants over every
+ * record arrives, and a device applies one only while it knows the session is paused at the pause the correction names.
+ * Under `corrections: "liveCorrections"` the organizer corrects at any time, a merge that applies goes to its event's
+ * device as a correction too (`RootPlay::take_back`), and a device applies these at once (docs/full-root.md). The root checks the package's game invariants over every
  * device's actual state at most once a second after a change, warning of one two checks in a row find, and over a
  * correction's result before it is issued (`preview`): warnings, never refusals
  * (docs/full-root.md).
@@ -120,7 +121,8 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
     static constexpr std::uint64_t invariants_every_ms = 1000;
 
     /**
-     * @param index The game, or null on a device that plays no part.
+     * @param index The game, or null on a device that plays no part. In a session of a full root such a device only
+     * relays (`relay`).
      * @param sensors The device's hardware, which the poll function reads; it outlives the session.
      * @throws HardError With `Error::Journal` if the session's records no longer replay; other exceptions if the class
      * cannot be loaded.
@@ -131,12 +133,22 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
         : m_resident(std::move(resident)), m_device(device), m_airtime(airtime), m_sensors(sensors) {
         const auto& own = m_resident.own;
 
-        if (!index || !own)
+        if (!index || !own) {
+            // It relays for those out of the root's reach, as any device under a full root does.
+            if (!m_resident.is_root && (index ? index->required_root : control.root_type) == RootType::Full) {
+                m_relay = std::make_unique<bayou::Relay>();
+                m_relay->open(control.root, static_cast<std::uint32_t>(control.session));
+                m_airtime.attach(m_passing, Airtime::Priority::Session);
+                m_attached.push_back(&m_passing);
+            }
+
             return;
+        }
 
         const auto code = library.package_code(control.game);
         const auto plan = carrier_plan(*index, own->class_index, m_resident.device_type);
         m_full_root = index->required_root == RootType::Full;
+        m_live = m_full_root && index->reconciliation == Reconciliation::Always;
         m_setup = setup;
         m_keys = index->keys;
 
@@ -199,6 +211,8 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
 
     /// Device input only while the session is active; the root's organizer events also while it is paused.
     bool input(const std::string& hardware_event, std::uint64_t local_ms) override {
+        check_clock(local_ms);
+
         if (m_local) {
             if (!m_device.active())
                 return false;
@@ -224,6 +238,9 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
                  std::optional<std::int8_t> rssi) override {
         m_now = local_ms;
         heard(sender, local_ms);
+
+        if (m_relay && !m_game && !bytes.empty())
+            m_relay->receive(sender, bytes, local_ms);
 
         if (!m_game || bytes.empty())
             return;
@@ -294,6 +311,7 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
         if (!m_game)
             return;
 
+        check_clock(local_ms);
         push_timeline(local_ms);
         join_members();
         check_invariants(local_ms);
@@ -307,8 +325,10 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
         if (m_local)
             m_local->expire(time(local_ms));
 
-        if (m_root)
+        if (m_root) {
             m_root->settle(time(local_ms).session);
+            m_root->take_back();
+        }
 
         if (!m_device.active())
             return;
@@ -426,9 +446,11 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
     }
 
     /**
-     * Root, under a full root: the organizer's pause correction of device `device`, `writes` its absolute values
-     * (`RootPlay::correct`). Returns its number.
-     * @throws std::invalid_argument If this is not a full root, the session is not paused, or `RootPlay::correct` refuses.
+     * Root, under a full root: the organizer's correction of device `device`, `writes` its absolute values
+     * (`RootPlay::correct`): while the session is paused, or under `corrections: "liveCorrections"` at any time. Returns
+     * its number.
+     * @throws std::invalid_argument If this is not a full root, the session is not paused when it must be, or
+     * `RootPlay::correct` refuses.
      * @throws std::runtime_error If the journal is full.
      */
     std::uint32_t correct(DeviceId device, std::span<const Correction::Write> writes) {
@@ -436,6 +458,9 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
 
         if (!m_root || !m_views)
             throw std::invalid_argument("only a full root corrects a device");
+
+        if (m_live)
+            return m_root->correct(device, writes, Correction::live);
 
         if (m_device.active() || timeline.boundaries() < 2)
             throw std::invalid_argument("a device is corrected only while the session is paused");
@@ -619,7 +644,8 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
     std::unique_ptr<LocalPlay> m_local;
     std::unique_ptr<RootPlay> m_root;
     Exchange m_exchange{m_local};
-    bool m_full_root = false; ///< A game with a full root in the default mode.
+    bool m_full_root = false; ///< A game with a full root.
+    bool m_live = false;      ///< Under `corrections: "liveCorrections"`.
     Setup m_setup;
     std::vector<PackageIndex::Key> m_keys; ///< The package's setup keys, for `setup_row`.
     std::unique_ptr<bayou::Host> m_host; ///< The guest classes this device hosts, reading `m_setup`'s card rows.
@@ -659,6 +685,12 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
     void push_timeline(std::uint64_t local_ms) {
         if (m_root)
             partial::push_timeline(m_device, *m_root, local_ms);
+    }
+
+    /// A running session whose clock passed u32 stops with the hard error `Clock` (docs/troubleshooting.md).
+    void check_clock(std::uint64_t local_ms) {
+        if (m_device.active())
+            static_cast<void>(m_device.time(local_ms));
     }
 
     bayou::DeviceTime time(std::uint64_t local_ms) const {
@@ -724,8 +756,8 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
             m_local->answer(sender, answer, time(local_ms));
     }
 
-    /// A device under a full root: its correction in this session, applied only while it knows the session is paused at the
-    /// correction's pause.
+    /// A device under a full root: its correction in this session, applied at once if it is live, else only while it
+    /// knows the session is paused at the correction's pause.
     void corrected(std::span<const std::uint8_t> bytes) {
         const auto frame = m_local && m_full_root ? CorrectionFrame::read(bytes) : std::nullopt;
 
@@ -733,8 +765,11 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
             return;
 
         for (const auto& correction : frame->corrections) {
-            if (correction.device == m_resident.mac && !m_device.active() &&
-                m_device.state().timeline.boundaries() == correction.pause)
+            const auto now = correction.pause == Correction::live
+                                 ? m_live
+                                 : !m_device.active() && m_device.state().timeline.boundaries() == correction.pause;
+
+            if (correction.device == m_resident.mac && now)
                 m_local->correct(correction);
         }
     }
@@ -757,6 +792,7 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
             if (m_resident.is_root) {
                 m_root = std::make_unique<RootPlay>(*m_game, m_device.journal(), *m_carrier, m_acks);
                 m_root->settle_ms = index.auto_merge_ms;
+                m_root->live = m_live;
                 m_root->fits = [this](const TimelineEvent& timeline_event) {
                     return m_device.fits(timeline_event.type, m_root->args(timeline_event));
                 };

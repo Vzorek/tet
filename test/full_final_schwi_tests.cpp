@@ -7,7 +7,8 @@
 // not hear is kept, the root rebuilds its views after a restart, and a device's records made before a power cut go out
 // after it. While running the root writes no device's state under corrections "pausedCorrectionsOnly"; while paused the
 // organizer may correct one (lights-score-paused): delivered while paused, not applied by a device that did not hear
-// the pause, sent until delivered, kept across a root restart, undelivered at resume. The root checks the
+// the pause, sent until delivered, kept across a root restart, undelivered at resume. Under "liveCorrections"
+// (lights-score-live) the organizer corrects at any time, and a late event's merge runs on its device. The root checks the
 // game's invariants (full-invariants): raised and cleared as play goes on, again after a restart, and warned of before
 // a correction is issued. A device out of the root's reach sends its records and hears their acks through another that
 // walks between them, playing or only relaying (docs/radio.md).
@@ -430,6 +431,99 @@ void corrections(const std::vector<std::uint8_t>& package) {
     std::cout << "pause corrections: delivered while paused, sent until delivered, undelivered at resume\n";
 }
 
+/// lights-score-live's player state words, its fields in name order.
+enum : std::size_t { LiveCarrying, LiveEcto, LiveReady, LiveScore, LiveSteps };
+
+/**
+ * Live corrections (docs/full-root.md#live-corrections): the same root and devices, but the organizer corrects at any
+ * time, and a merge that takes the place of an event goes to its device, which runs it on its own state.
+ */
+void live_corrections(const std::vector<std::uint8_t>& package) {
+    Field field(package);
+    field.open();
+    require(field.settle([&] { return lights(field, Ann) == 1; }), "Ann heard the lights");
+    require(field.input(Ann, "bust") && field.value(Ann, LiveEcto) == 1 && field.value(Ann, LiveScore) == 1,
+            "a bust, in the state words of the live game");
+
+    // The organizer corrects Ann while the game runs; her device applies it at once, and the root's view as she did.
+    // Records give way to values of the game, waiting up to a minute to fill a frame.
+    const auto running = correct(field, Ann, {write(field, LiveEcto, 5)});
+    require(running != 0, "a running game is corrected");
+    require(field.settle([&] { return status(field, running) == Status::Delivered && field.agreed(Ann); }),
+            "delivered while running");
+    require(field.value(Ann, LiveEcto) == 5 && field.root(Ann, LiveEcto) == 5 && field.value(Ann, LiveScore) == 1,
+            "applied on her device and in the root's view");
+
+    // Values of the game and counts of devices work as in the default mode: a step adds to taps, a Sum, and a second
+    // player ready, who did not hear of the first, is a conflict.
+    const auto ordered = [&](std::uint8_t slot) { return field.run(Root).root()->order()->values()[slot].value; };
+    require(field.input(Ann, "step") && field.settle([&] { return ordered(2) == 1 && field.agreed(Ann); }),
+            "the root orders the step's taps");
+    field.away(Ben);
+    field.pass(2000ms);
+    require(field.input(Ann, "ready") && field.settle([&] { return field.agreed(Ann); }), "Ann is ready");
+    require(field.input(Ben, "ready"), "Ben, who did not hear her, is ready too");
+    field.near(Ben);
+    require(field.settle([&] { return field.agreed(Ben) && field.run(Root).root()->order()->conflicts() == 1; }),
+            "the root lists his ready as a conflict");
+
+    // Ann and Ben, out of reach of each other and of the root, both grab the orb; Ann first.
+    field.place(Ann, 1000.0);
+    field.place(Ben, -1000.0);
+    field.pass(2000ms);
+    require(field.input(Ann, "grab") && field.value(Ann, LiveCarrying) == 1, "Ann grabs the orb");
+    field.pass(1000ms);
+    require(field.input(Ben, "grab") && field.value(Ben, LiveCarrying) == 1, "Ben, who did not hear her, too");
+
+    // The root orders Ann's grab first: Ben's is late, and its merge puts the orb down on his device.
+    field.near(Ann);
+    require(field.settle([&] { return field.agreed(Ann); }), "the root holds Ann's grab");
+    field.near(Ben);
+    require(field.settle([&] { return field.value(Ben, LiveCarrying) == 0 && field.agreed(Ben); }),
+            "the merge of Ben's late grab, run on his device");
+    require(field.root(Ben, LiveCarrying) == 0 && field.value(Ann, LiveCarrying) == 1 && field.agreed(Ann),
+            "the root's view runs it as he did; Ann keeps the orb");
+
+    // A correction is pending until it arrives, across a pause and a resume.
+    field.away(Ben);
+    field.pass(2000ms);
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.pause(local); });
+    field.pass(1000ms);
+    const auto paused = correct(field, Ben, {write(field, LiveEcto, 3)});
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
+    field.pass(2000ms);
+    require(status(field, paused) == Status::Pending, "pending after the resume");
+    field.near(Ben);
+    require(field.settle([&] { return status(field, paused) == Status::Delivered && field.agreed(Ben); }),
+            "delivered once Ben is back");
+    require(field.value(Ben, LiveEcto) == 3 && field.value(Ben, LiveCarrying) == 0, "applied on his device");
+
+    // A device away from the root plays on: hundreds of events, all kept and sent when it is back.
+    field.away(Ann);
+    field.pass(2000ms);
+
+    for (int i = 0; i < 300; ++i)
+        require(field.input(Ann, i % 2 == 0 ? "bust" : "reset"), "Ann plays on away from the root");
+
+    require(field.value(Ann, LiveScore) == 151, "every bust counts on her device");
+    field.near(Ann);
+    require(field.settle([&] { return field.agreed(Ann); }, 120'000ms), "the root holds all of them");
+    require(field.root(Ann, LiveScore) == 151, "and counts them");
+
+    // A restarted root replays its journal, the merges included, to the same views.
+    const auto ann = field.views(Ann).view->actual();
+    const auto ben = field.views(Ben).view->actual();
+    field.restart(Root);
+    field.pass(3000ms);
+    require(field.views(Ann).view->actual() == ann && field.views(Ben).view->actual() == ben,
+            "the restarted root replays its journal to the same views");
+    field.pass(10'000ms);
+    require(field.value(Ben, LiveCarrying) == 0 && field.agreed(Ben) && field.agreed(Ann),
+            "no merge is sent twice after the restart");
+    std::cout << "live corrections: corrected while running, a Sum and a count of devices ordered, a late grab put "
+                 "down by its merge on the device, pending across a pause, 300 events away from the root\n";
+}
+
 /**
  * A full root warns when its journal (256 KiB here) cannot hold its members' records for the game's expected hours; it
  * checks when a session loads, so a restart after the players joined counts them.
@@ -740,6 +834,7 @@ int main(int argc, char** argv) {
     final_effects(read_package(argv[1], "lights-score"));
     pausable(read_package(argv[1], "lights-score-paused"));
     corrections(read_package(argv[1], "lights-score-paused"));
+    live_corrections(read_package(argv[1], "lights-score-live"));
     expected_hours(read_package(argv[1], "lights-score"));
     invariants(read_package(argv[1], "full-invariants"));
     relaying(read_package(argv[1], "lights-score"), true);
@@ -747,6 +842,7 @@ int main(int argc, char** argv) {
     carried_in_vain(read_package(argv[1], "lights-score"));
     brief_visit(read_package(argv[1], "lights-score"));
     carried_copies_keep_the_flood_ttl(read_package(argv[1], "lights-score"));
+    carried_copies_keep_the_flood_ttl(read_package(argv[1], "lights-score-live"));
     nothing_carried_in_reach(read_package(argv[1], "lights-score"));
     invariants_at_scale(read_package(argv[1], "full-invariants"));
     std::cout << "Final local effects under a full root passed\n";

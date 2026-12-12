@@ -99,7 +99,7 @@ const twoClasses = `
   });
   const inputs = player.input("score", { amount: event.u32(1, 5) });
   player.on(inputs, player.state.local.points.add(inputs.amount))
-    .precondition(player.state.local.points.atLeast(0), player.state.local.points.add(inputs.amount));
+    .precondition(player.state.local.points.atLeast(0));
   player.on("find", game.state.global.found.add(1));
 `;
 
@@ -114,10 +114,10 @@ test("setup keys are stable hashes, unchanged by reordering and added declaratio
       params: { season: setup.number(), alpha: setup.number() },
     });
     const scout = deviceClass({ name: "scout", state: { local: { range: number(setup.number()) } } });
-    export default definePackage({ root: "full", corrections: "liveCorrections", classes: [scout, player] });
+    export default definePackage({ root: "partial", classes: [scout, player] });
   `;
   const packages: ReturnType<typeof decodeSetup>[] = [];
-  for (const source of [twoClasses + `export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });`, reordered]) {
+  for (const source of [twoClasses + `export default definePackage({ root: "partial", classes: [player] });`, reordered]) {
     await project({ "game.ts": source }, async build => {
       const { result, output, report } = await build();
       assert.ok(result.files.length, report);
@@ -130,10 +130,8 @@ test("setup keys are stable hashes, unchanged by reordering and added declaratio
     assert.equal(keyOf(packages[1], name), stableSetupKey(name));
     assert.ok(stableSetupKey(name) >= 0x8000_0000);
   }
-  // Publications' layout: both environment counters' components, a u32 each, under the
-  // environment's own codes.
-  assert.deepEqual(packages[0].published.map(value => value.width), [4, 4]);
-  assert.ok(packages[0].environment.every(item => packages[0].published.some(value => value.code === item.code)));
+  // A game with a partial root publishes nothing: its state carrier carries the environment.
+  assert.deepEqual(packages[0].published, []);
   // Keys are sorted by value, so adding a key never renumbers another.
   assert.deepEqual(packages[0].keys.map(key => key.key), [...packages[0].keys.map(key => key.key)].sort((a, b) => a - b));
   const team = packages[0].keys.find(key => key.name === "team")!;
@@ -159,7 +157,7 @@ test("setup keys are stable hashes, unchanged by reordering and added declaratio
 });
 
 test("colliding setup keys are rejected with a request to rename", async () => {
-  await project({ "game.ts": twoClasses + `export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });` }, async build => {
+  await project({ "game.ts": twoClasses + `export default definePackage({ root: "partial", classes: [player] });` }, async build => {
     const { result, report } = await build({ setupKeyHash: () => 7 });
     assert.deepEqual(result.files, []);
     assert.match(report, /error GAME1003: Setup keys "found" and "season" both hash to 0x80000007; rename one of them/);
@@ -200,7 +198,7 @@ test("a key's range is the intersection of its fields; kind conflicts and empty 
 });
 
 const adapterGame = twoClasses + `export default definePackage({
-  root: "full", corrections: "liveCorrections", classes: [player],
+  root: "partial", classes: [player],
   adapters: { player: { "esp32-badge": "./adapters/badge.ts", generic: "./adapters/host.js" } },
 });`;
 const badge = `
@@ -364,7 +362,7 @@ test("package bytes match the shared golden file", async () => {
   if (process.env.TET_UPDATE_GOLDEN) await writeFile(golden, bytes.toString("hex") + "\n");
   assert.equal(bytes.toString("hex"), (await readFile(golden, "utf8")).trim());
   const decoded = decodeSetup(bytes);
-  assert.deepEqual(decoded.header, { name: "golden", revision: 7, paused: 5, root: 1, abi: 1 });
+  assert.deepEqual(decoded.header, { name: "golden", revision: 7, paused: 5, root: 1, abi: 2 });
   // Keys sort by value; required keys are indexes into that order.
   assert.deepEqual(decoded.keys.map(key => key.name), stableSetupKey("armed") < stableSetupKey("team") ? ["armed", "team"] : ["team", "armed"]);
   assert.deepEqual(decoded.classes.map(item => [item.name, item.flags, item.required.map(index => decoded.keys[index].name)]),

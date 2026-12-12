@@ -8,7 +8,7 @@ import { runInNewContext } from "node:vm";
 import { adapterGame } from "../analysis/adapter-core.js";
 import ts from "typescript";
 import { buildGame } from "../analysis/game-build.js";
-import { runtimeGameSource } from "../analysis/runtime-game.js";
+import { partialGameSource } from "../analysis/runtime-game.js";
 import { verifyScopedGame } from "../analysis/scoped-verification.js";
 import type { GameModel, Operation } from "../analysis/game-model.js";
 
@@ -32,36 +32,21 @@ function timed(predicates: GameModel["predicates"], operation: Operation): GameM
     targets: [], predicates, operations: [operation] };
 }
 
-test("a timer on the recorded game time is stable; a tautological timer is elided", async () => {
+test("a timer on the recorded game time is monotonic; a tautological timer is elided", async () => {
   const open: Operation = { name: "open", predicate: 1, timed: true, apply: [{ code: 1, kind: "set", value: 1 }], reconcile: [] };
   const [result] = await verifyScopedGame(timed([{ name: "late", source: "time", code: 0, value: 10_000 }], open));
-  // The recorded time is fixed per event, so no concurrent event can change the guard.
   assert.equal(result.predicateMonotonicity.status, "proven");
-  assert.equal(result.preconditionStability.status, "proven");
-  assert.equal(result.commutativity.status, "proven");
   assert.equal(result.predicateAlwaysTrue.status, "disproven");
 
   const [always] = await verifyScopedGame(timed([{ name: "now", source: "time", code: 0, value: 0 }], open));
   assert.equal(always.predicateTrueForAllU32Inputs.status, "proven");
-
-  // A timer conjoined with a mutable field guard is only as stable as that guard.
-  const spend: Operation = { name: "spend", predicate: 1, predicates: [1, 2], timed: true,
-    apply: [{ code: 2, kind: "subtract", value: 2 }], reconcile: [] };
-  const [mixed] = await verifyScopedGame(timed([{ name: "late", source: "time", code: 0, value: 10_000 },
-    { name: "fuel", source: "field", code: 2, value: 2 }], spend));
-  assert.equal(mixed.preconditionStability.status, "disproven");
-
-  // A timer on an event that records no time is not modeled: unknown, never proven.
-  const [unsupported] = await verifyScopedGame(timed([{ name: "late", source: "time", code: 0, value: 1 }], { ...open, timed: false }));
-  assert.equal(unsupported.preconditionStability.status, "unknown");
-  assert.equal(unsupported.predicateAlwaysTrue.status, "unknown");
 });
 
 test("generated logic records the time after the inputs and compares only the recorded word", () => {
   const game: GameModel = { ...timed([{ name: "late", source: "time", code: 0, value: 10_000 }],
     { name: "open", predicate: 1, timed: true, apply: [{ code: 1, kind: "set", value: 1 }], reconcile: [],
       captures: [{ name: "pin", code: 1, min: 0, max: 9, count: 1, payloadWord: 1 }] }) };
-  const code = runtimeGameSource(game);
+  const code = partialGameSource(game, []);
   assert.match(code, /api\.captureDefinition\(1, 1, 0, 9, 1, 1\);\n {2}api\.recordTime\(1\);/);
   let handler: (event: number, phase: number) => boolean = () => false;
   let recorded = 0;
@@ -77,7 +62,7 @@ test("generated logic records the time after the inputs and compares only the re
   assert.equal(handler(1, 0), true);
 
   // Games without timers keep their former bytes.
-  const untimed = runtimeGameSource({ ...game, predicates: [], operations: [{ ...game.operations[0], predicate: 0, timed: undefined }] });
+  const untimed = partialGameSource({ ...game, predicates: [], operations: [{ ...game.operations[0], predicate: 0, timed: undefined }] }, []);
   assert.doesNotMatch(untimed, /eventTime|recordTime/);
 });
 
@@ -110,29 +95,24 @@ test("the timers example builds with timers, and its device adapter gets the dev
   }
 });
 
-test("timer durations are build-time constants and take a u32 of the payload", async () => {
+test("timer durations are build-time constants", async () => {
   const header = `import { deviceClass, event, elapsed, seconds, minutes, all, definePackage, number } from AUTHORING;
 const player = deviceClass({ name: "player", state: { local: { door: number({ min: 0, max: 1 }, 0) } } });
 const open = player.state.local.door.set(1);
 `;
   const footer = `export default definePackage({ root: "full", corrections: "liveCorrections", classes: [player] });\n`;
-  await scratch(`${header}player.on("open", open).precondition(all(elapsed(minutes(2)), elapsed(seconds(3))), open);\n${footer}`,
+  await scratch(`${header}player.on("open", open).precondition(all(elapsed(minutes(2)), elapsed(seconds(3))));\n${footer}`,
     async (project, dir) => {
       const runtime = await buildGame(project, join(dir, "runtime"));
       assert.deepEqual(errors(runtime.diagnostics), []);
       assert.match(await readFile(join(dir, "runtime", "class-1.js"), "utf8"), /n\.eventTime\(\) >= 120000 && n\.eventTime\(\) >= 3000/);
     });
-  await scratch(`${header}player.on("open", open).precondition(elapsed(1.5), open);\n${footer}`, async (project, dir) => {
+  await scratch(`${header}player.on("open", open).precondition(elapsed(1.5));\n${footer}`, async (project, dir) => {
     const result = await buildGame(project, join(dir, "out"));
     assert.match(errors(result.diagnostics).join("\n"), /timer duration in milliseconds must be a literal integer/);
   });
-  await scratch(`${header}player.on("open", open).precondition(elapsed(minutes(71583)), open);\n${footer}`, async (project, dir) => {
+  await scratch(`${header}player.on("open", open).precondition(elapsed(minutes(71583)));\n${footer}`, async (project, dir) => {
     const result = await buildGame(project, join(dir, "out"));
     assert.match(errors(result.diagnostics).join("\n"), /timer duration in minutes must be a literal integer from 0 through 71582/);
-  });
-  await scratch(`${header}const inputs = player.input("open", { pins: event.list(23, event.u32(0, 4294967295)) });
-player.on(inputs, open).precondition(elapsed(1), open);\n${footer}`, async (project, dir) => {
-    const result = await buildGame(project, join(dir, "out"));
-    assert.match(errors(result.diagnostics).join("\n"), /open takes 98 B as a payload; a device accepts at most 96 B/);
   });
 });
