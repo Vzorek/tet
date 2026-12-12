@@ -132,7 +132,7 @@ export class SimulatedGame {
     };
     const observed = () => {
       const { observed } = root({ op: "status" });
-      return Object.fromEntries(["mac", "session", "seq", "running"].map(key => [key, observed[key]]));
+      return Object.fromEntries(["mac", "session", "running"].map(key => [key, observed[key]]));
     };
     let { state } = workspace({ op: "list" });
 
