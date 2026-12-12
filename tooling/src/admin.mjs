@@ -218,13 +218,24 @@ async function computerRoot(SerialPort, path, directory) {
   };
 }
 
+/// The `serialport` package, loaded the first time a USB device is listed or opened: without its native part, which
+/// not every computer has, the page is still served, and only USB says what is missing.
+export const serialLoader = (load) => async () => {
+  try {
+    return await load();
+  } catch (e) {
+    throw Error("USB devices need the native part of the serialport package, which does not load here: " + (e.message ?? e));
+  }
+};
+export const loadSerialPort = serialLoader(() => import("serialport"));
+
 /// Which device is the root, chosen by the organizer and kept in `<project>/.tet/admin/root.json`: `{ kind: "board",
 /// port }` or `{ kind: "computer", port }`, the port being the gateway's. One request to the root at a time.
 export class RootHost {
-  constructor(folder, { SerialPort, list = () => SerialPort.list() }) {
+  /// `serial` gives `{ SerialPort, list }`, as the `serialport` package does, once asked; by default that package.
+  constructor(folder, serial = loadSerialPort) {
     this.folder = folder;
-    this.SerialPort = SerialPort;
-    this.list = list;
+    this.serial = serial;
     this.pick = null;
     this.root = null;
     this.last = Promise.resolve();
@@ -266,7 +277,8 @@ export class RootHost {
   devices() {
     return this.#queue(async () => {
       const observed = await this.#observed().catch(() => null);
-      const ports = (await this.list()).filter((port) => port.vendorId);
+      const { SerialPort, list = () => SerialPort.list() } = await this.serial();
+      const ports = (await list()).filter((port) => port.vendorId);
       const devices = (
         await Promise.all(
           ports.map(async ({ path }) => {
@@ -281,7 +293,7 @@ export class RootHost {
                 capability: computer ? "partial" : observed.capability,
               };
             }
-            const fields = await probe(this.SerialPort, path);
+            const fields = await probe(SerialPort, path);
             return (
               fields && {
                 port: path,
@@ -306,14 +318,15 @@ export class RootHost {
       const observed = await this.#observed().catch(() => null);
       if (observed?.loaded)
         return adminRefusal(409, "The root changes only before a game is made ready");
+      const { SerialPort } = await this.serial();
       await this.root?.close();
       this.root = null;
       // A gateway is an ordinary device again before it can be a board's root: it restarts as one.
-      if (pick.kind === "board" && (await probe(this.SerialPort, pick.port))?.gateway === "1") {
-        await ask(this.SerialPort, pick.port, "gateway 0", (line) => (line.startsWith("TET READY ") ? line : null), 8000);
+      if (pick.kind === "board" && (await probe(SerialPort, pick.port))?.gateway === "1") {
+        await ask(SerialPort, pick.port, "gateway 0", (line) => (line.startsWith("TET READY ") ? line : null), 8000);
         // Its port may go and come back as it restarts.
         for (const end = Date.now() + 8000; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 300))) {
-          const fields = await probe(this.SerialPort, pick.port, 1000);
+          const fields = await probe(SerialPort, pick.port, 1000);
           if (fields && fields.gateway !== "1") break;
         }
       }
@@ -325,13 +338,14 @@ export class RootHost {
   }
 
   async #use(pick) {
+    const { SerialPort } = await this.serial();
     await this.root?.close();
     this.root = null;
     this.pick = null;
     this.root =
       pick.kind === "computer"
-        ? await computerRoot(this.SerialPort, pick.port, join(this.folder, "full-root"))
-        : await boardRoot(this.SerialPort, pick.port);
+        ? await computerRoot(SerialPort, pick.port, join(this.folder, "full-root"))
+        : await boardRoot(SerialPort, pick.port);
     this.pick = { kind: pick.kind, port: pick.port };
   }
 

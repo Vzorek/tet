@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { Workspace, initProject } from "../src/workspace.mjs";
 import { serve } from "../src/server.mjs";
 import { Board, serial } from "./boards.mjs";
+import { serialLoader } from "../src/admin.mjs";
 
 async function studio(t, boards, options = {}) {
   const base = await mkdtemp(join(tmpdir(), "tet-admin-"));
@@ -157,4 +158,19 @@ test("tet root serves the admin page and the root without Studio", async (t) => 
   assert.equal((await fetch(host.admin)).status, 200);
   assert.equal((await post("/api/host", { op: "choose", kind: "board", port: "/simulated/a" })).status, 200);
   assert.equal((await post("/api/root", { op: "status" })).body.observed.root, true);
+});
+
+test("without the native serial port, the pages are served and only USB says what is missing", async (t) => {
+  const missing = serialLoader(async () => {
+    throw Error("No native build for this platform");
+  });
+  const { host, post } = await studio(t, {}, { serial: missing });
+  assert.equal((await fetch(host.origin)).status, 200);
+  assert.equal((await fetch(host.admin)).status, 200);
+  assert.equal((await post("/api/workspace", { op: "list" })).status, 200);
+  for (const fields of [{ op: "devices" }, { op: "choose", kind: "board", port: "/simulated/a" }]) {
+    const refused = await post("/api/host", fields);
+    assert.equal(refused.status, 409);
+    assert.match(refused.body.error, /native part of the serialport package.*No native build/);
+  }
 });

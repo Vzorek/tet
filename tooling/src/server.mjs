@@ -19,13 +19,13 @@ const mime = {
   ".ttf": "font/ttf",
 };
 /// Studio at `/`, and the admin page at `/admin/` with its workspace and the root (docs/admin-internals.md#tet-studio-and-tet-root). `serial` gives the
-/// serial ports, `{ SerialPort, list }`, as the `serialport` package does. Without `studio`, only the admin page and
+/// serial ports, `{ SerialPort, list }` as the `serialport` package does, or a function that loads them; by default that package, loaded once USB is used. Without `studio`, only the admin page and
 /// the root, at `address`.
 export async function serve(workspace, { port = 0, serial, studio = true, address = "127.0.0.1" } = {}) {
   const token = randomBytes(24).toString("hex");
   const folder = join(workspace.root, ".tet", "admin");
   const store = new AdminStore(folder);
-  const root = new RootHost(folder, serial ?? (await import("serialport")));
+  const root = new RootHost(folder, typeof serial === "function" ? serial : serial && (async () => serial));
   await root.start();
   let origin,
     operation = false;
