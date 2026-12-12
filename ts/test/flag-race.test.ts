@@ -58,8 +58,8 @@ test("flag-race builds as a partial-root ABI 2 package: a claim request, a root 
     // The family `logic` names one file for both boards: the same adapter for each.
     const logic = await readFile(join(dir, "adapter-player-logic-v2.0.js"), "utf8");
     assert.equal(await readFile(join(dir, "adapter-player-logic-v2.1.js"), "utf8"), logic);
-    assert.match(logic, /left_enter: function/);
-    assert.match(logic, /right_enter: function/);
+    assert.match(logic, /left_enter_pressed: function/);
+    assert.match(logic, /right_enter_pressed: function/);
     assert.match(logic, /y \* 10 \+ x/);
     assert.match(logic, /\{ status: statusLeds\.join\(""\), display: displayLeds\.join\(""\) \}/);
   } finally { await rm(dir, { recursive: true, force: true }); }

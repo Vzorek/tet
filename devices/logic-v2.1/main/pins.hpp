@@ -13,7 +13,7 @@ namespace bricks::tet::logic {
  */
 struct Pins {
     static constexpr const char* device_type = "logic-v2.1";
-    /// In the order of `buttons`: SW12, SW8, SW7, SW3, SW2, then SW11, SW9, SW4, SW5, SW10. To ground when pressed,
+    /// In the order of `buttons` (inputs.hpp): SW12, SW8, SW7, SW3, SW2, then SW11, SW9, SW4, SW5, SW10. To ground when pressed,
     /// as on v2.0.
     static constexpr std::array<gpio_num_t, 10> buttons{GPIO_NUM_9,  GPIO_NUM_39, GPIO_NUM_15, GPIO_NUM_18, GPIO_NUM_17,
                                                         GPIO_NUM_40, GPIO_NUM_48, GPIO_NUM_47, GPIO_NUM_16, GPIO_NUM_41};

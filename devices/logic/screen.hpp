@@ -11,11 +11,6 @@
 
 namespace bricks::tet::logic {
 
-/// The board's buttons, by the names its device adapters know: the left cross, then the right one.
-inline constexpr std::array<std::string_view, 10> buttons{"left_up",  "left_down",  "left_left",  "left_right",
-                                                          "left_enter", "right_up", "right_down", "right_left",
-                                                          "right_right", "right_enter"};
-
 struct Colour {
     std::uint8_t _red = 0;
     std::uint8_t _green = 0;

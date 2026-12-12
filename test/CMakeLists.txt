@@ -712,6 +712,15 @@ add_test(NAME rg_box_shell_tests COMMAND rg_box_shell_tests)
 add_executable(logic_screen_tests logic_screen_tests.cpp)
 add_test(NAME logic_screen_tests COMMAND logic_screen_tests)
 
+# A Logic board's event names, and its crosses' gestures through bricks buttons (docs/devices.md).
+add_executable(logic_inputs_tests logic_inputs_tests.cpp)
+target_include_directories(logic_inputs_tests PRIVATE ${bricks_SOURCE_DIR}/buttons/include ${bricks_SOURCE_DIR}/events/include
+    ${bricks_SOURCE_DIR}/utility/include)
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(logic_inputs_tests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+add_test(NAME logic_inputs_tests COMMAND logic_inputs_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/logic-events.txt)
+
 if(TET_BUILD_RUNTIME_TESTS)
     add_executable(device_identifier_tests device_identifier_tests.cpp)
     target_link_libraries(device_identifier_tests PRIVATE tet_runtime)

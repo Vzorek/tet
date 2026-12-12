@@ -50,11 +50,11 @@ flag-race/class-1.js c4916bebaf2a00a3b33e5e19c21da0f7675e989348bd120e05130d52a20
 flag-race/class-2.js 0d07e5146acf69b7046cb5d8c064521b64e349669f676593d9805bcc6acfa77b
 flag-race/adapter-player-generic.js 45bb90dc4b9a66249a7fba5dfb6f9ed6382f6aadea51dfae55b61521d6bba3ec
 flag-race/adapter-player-semaphore.js 090581465f3e641827044d15970be1cdd638c1df74ad21fc2575311c121ae604
-flag-race/adapter-player-logic-v2.0.js 092a53fe31b1cc4828e9e3cada63d5fee9c3b0b0080d130462600a8704eb24b2
-flag-race/adapter-player-logic-v2.1.js 092a53fe31b1cc4828e9e3cada63d5fee9c3b0b0080d130462600a8704eb24b2
+flag-race/adapter-player-logic-v2.0.js 444bae79c81c27f88ba12a29d2e3b622df37ab0a5bcd12a886cab9414e7b62e1
+flag-race/adapter-player-logic-v2.1.js 444bae79c81c27f88ba12a29d2e3b622df37ab0a5bcd12a886cab9414e7b62e1
 flag-race/adapter-game-generic.js ee4aa56886af480783b750986079993bcf472ee337fa28333fcf02309beb0ed8
 flag-race/adapter-game-semaphore.js 1dc007125ae4585af1b4a5760c4ad41c49991c8194d85ebdb620b13b91c9ce81
-flag-race/package.bin 08645d79ca6d9ce5e8f106d67b1da4be470f2b0c1326ddbfb6bc8cbc57a4d690
+flag-race/package.bin f4b095bda81eca813f074aee491a595bed9ec6f0604449bcff5aaf6f03e5d2a0
 flag-race/setup-1.json 0881352e89c3c8ff595a5cbf19a58b6a5b60ff3f2164bd0b1ce08d81176cb9c7
 full-bench warning GAME1019 ts/games/full-bench/game.ts:49:22 Class panel's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 full-bench/class-1.js 805ab0666f5c94fec69e6cba7cdb0489ab3d4dda52746de9d5a903c90c682877
@@ -202,9 +202,9 @@ scoped-setup/package.bin 866d0d3845db661d13ebe0a686c0117e3db7bed28d87dbfdaa0648a
 snake warning GAME1019 ts/games/snake/game.ts:41:28 Class game's JS callbacks (2) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 snake/class-1.js bb6cb3d199d948d3b674cb5abbcde992a98e066710107ebb9c3705103eb90650
 snake/adapter-game-generic.js 3d90cce38e4dd0659aa34220b81a4587e8aa80f485c24711119a103c257291f0
-snake/adapter-game-logic-v2.0.js 6459920f1737f8b6c8978313639a93760bd4cd0d0eabf936bc44efa8f8aa378c
-snake/adapter-game-logic-v2.1.js 6459920f1737f8b6c8978313639a93760bd4cd0d0eabf936bc44efa8f8aa378c
-snake/package.bin b64caf7b47149c7cb10a115dd602a31c795bccc434a005503a8c5658ebd575c8
+snake/adapter-game-logic-v2.0.js 988a8aad7cf30eb708dfe0e448179d5011ea0efdbeb9c2f2ae215681e8b35d0c
+snake/adapter-game-logic-v2.1.js 988a8aad7cf30eb708dfe0e448179d5011ea0efdbeb9c2f2ae215681e8b35d0c
+snake/package.bin 074891e4d4b29c1ae3668c203c3e03fa38fb7bb62e5a4e9d82b0a98ba4f64e46
 snake/setup-1.json faa777204ce068c5891a5b9246d1f4f96f3bba433db877d42ac822e5d9d537e9
 stress-games/quest/class-1.js 59d859645e8b171b3e5ca4a6e7aac495fb6653b51fd76c6a1e2d888469b0f413
 stress-games/quest/class-2.js e0721536f3f3198ec20e82415fc4e2f6f295d429e0ede4962539b8e73f06ea17

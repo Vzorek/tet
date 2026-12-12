@@ -81,7 +81,7 @@ Acts as if the hardware made the event. Result: 1 if the game took it.
 
 - `semaphore`, `s3-root`: `tap`, `light`.
 - `rg_box`: also `primary`, `secondary`, `back`, `tick`.
-- `logic-v2.0`, `logic-v2.1`: their buttons, `left_up` to `right_enter`; not `tap` or `light`.
+- `logic-v2.0`, `logic-v2.1`: their buttons' events, `left_up_pressed` to `right_chord_up_down_left_right_enter` ([devices](devices.md#logic-v20-and-logic-v21)); not `tap` or `light`.
 
 ### `set <reading> <value>`
 

@@ -28,7 +28,7 @@ A tap makes the player's event `jump`. The game then decides whether it may happ
 
 - **`rg_box`**: `primary`, `secondary` and `back`, its buttons on the screen; `tick`, once a second.
 - **`semaphore`**, **`s3-root`**: `tap` and `light`, for now only from the [console](console.md).
-- **`logic-v2.0`**, **`logic-v2.1`**: `left_up`, `left_down`, `left_left`, `left_right`, `left_enter`, and the same with `right_`.
+- **`logic-v2.0`**, **`logic-v2.1`**: for each button, `left_up` to `left_enter` and `right_up` to `right_enter`, `<button>_pressed`, `_released`, `_clicked`, `_double_clicked`, `_hold_started` and `_hold_ended`; and chords of one cross, as `left_chord_up_down` ([devices](devices.md#logic-v20-and-logic-v21)).
 - **`generic`**: any name. Each becomes a button in the simulator.
 
 ### `game.events.<event>([<value>, ...])`
@@ -147,7 +147,7 @@ definePoll<typeof pack>((now, hardware) => ({ trigger: hardware.read("button") >
 
 - **`rg_box`**: `card` is 1 while a card lies on the reader, `audio` while it plays.
 - **`semaphore`**, **`s3-root`**: `button` and `battery`, set from the console.
-- **`logic-v2.0`**, **`logic-v2.1`**: each button by its event's name, 1 while it is held.
+- **`logic-v2.0`**, **`logic-v2.1`**: each button by its name, `left_up` to `right_enter`: 0 released, 1 pressed, 2 held past half a second. A button held since the board started reads 0 until it is let go and pressed again.
 - **`generic`**: any name. Each becomes a button in the simulator, 1 while held.
 
 ## JavaScript in rules

@@ -1,10 +1,12 @@
 #pragma once
 
+#include "../inputs.hpp"
 #include "../screen.hpp"
 #include "buzzer.hpp"
 #include "pins.hpp"
 #include "strip.hpp"
 
+#include "bricks/buttons/idf.hpp"
 #include "bricks/tet/hardware.hpp"
 #include "driver/gpio.h"
 #include "esp_timer.h"
@@ -20,39 +22,36 @@
 
 namespace bricks::tet::logic {
 
-/// A press of button `Index` of `buttons`.
-template <std::size_t Index> struct Press {
-    static constexpr std::string_view name = buttons[Index];
+/// Event `Index` of `event_names`.
+template <std::size_t Index> struct Input {
+    static constexpr std::string_view name = event_names[Index].view();
 };
 
-template <typename> struct PressList;
+template <typename> struct InputList;
 
-template <std::size_t... Index> struct PressList<std::index_sequence<Index...>> {
-    using type = bricks::utility::type_list::type<Press<Index>...>;
+template <std::size_t... Index> struct InputList<std::index_sequence<Index...>> {
+    using type = bricks::utility::type_list::type<Input<Index>...>;
 };
 
 /**
- * The board's buttons, its two LED strips and its buzzer, and the serial console. A press is the event of its button's
- * name, as is `in <name>` on the console; `reading(<name>)` is 1 while it is held. Each render sets the LEDs of both
+ * The board's buttons, its two LED strips and its buzzer, and the serial console. Each cross is a bricks
+ * `buttons::Group<5>`, whose gestures are the events of `event_names` (inputs.hpp), as is `in <event>` on the console;
+ * `reading(<button>)` is 0 released, 1 pressed and 2 held past half a second. A button held as the board starts makes
+ * nothing until it is let go. Each render sets the LEDs of both
  * strips (`decode_screen`), plays its sound once until the sound changes, and is printed as `TET OUTPUT <ms> <output>`
  * when it changes. A hard error turns the status strip red and the 10×10 dark, sounds `hard_error_tones`, and prints
  * `TET ERROR <Name>`. `blink` flashes both strips white for 5 s and sounds `locate_tones`.
  */
 class LogicHardware {
   public:
-    using Events = PressList<std::make_index_sequence<buttons.size()>>::type;
+    using Events = InputList<std::make_index_sequence<event_count>>::type;
     using State = std::optional<std::string>;
 
-    LogicHardware() : m_display(Pins::display, 100, true), m_status(Pins::status, 5, false), m_buzzer(Pins::buzzer) {
-        gpio_config_t inputs{};
-
-        for (const auto pin : Pins::buttons)
-            inputs.pin_bit_mask |= 1ULL << pin;
-
-        inputs.mode = GPIO_MODE_INPUT;
-        inputs.pull_up_en = GPIO_PULLUP_ENABLE;
-        ESP_ERROR_CHECK(gpio_config(&inputs));
-
+    LogicHardware()
+        : m_display(Pins::display, 100, true), m_status(Pins::status, 5, false), m_buzzer(Pins::buzzer),
+          m_pins{bricks::buttons::GpioGroup<cross_size>(cross_pins(0)),
+                 bricks::buttons::GpioGroup<cross_size>(cross_pins(1))},
+          m_crosses{Cross(m_pins[0].held(), now_ms(), 0), Cross(m_pins[1].held(), now_ms(), 1)} {
         gpio_config_t power{};
         power.pin_bit_mask = 1ULL << Pins::led_power;
         power.mode = GPIO_MODE_OUTPUT;
@@ -62,33 +61,32 @@ class LogicHardware {
 
     template <typename Event>
     void on(std::function<void(const Event&)> handler) {
-        m_handlers[index_of(Event::name)] = [handler = std::move(handler)] { handler(Event{}); };
+        m_handlers[event_of(Event::name)] = [handler = std::move(handler)] { handler(Event{}); };
     }
 
-    /// Posts the press of the button named `name`; false if the board has none of that name.
+    /// Posts the event named `name`; false if the board has none of that name.
     bool post(std::string_view name) {
-        const auto index = index_of(name);
+        const auto index = event_of(name);
 
-        if (index == buttons.size() || !m_handlers[index])
+        if (index == event_count || !m_handlers[index])
             return false;
 
         m_handlers[index]();
         return true;
     }
 
-    /// Every pass of the main loop, some 20 ms apart, which is enough to ignore a button's bounce.
+    /// Every pass of the main loop, some 20 ms apart: the crosses' gestures since the last, then the strips.
     void poll(std::uint64_t now_ms) {
-        for (std::size_t i = 0; i < buttons.size(); ++i) {
-            const bool held = gpio_get_level(Pins::buttons[i]) == 0;
+        Sender sender{*this};
 
-            if (held == m_held[i])
-                continue;
+        for (std::size_t cross = 0; cross < crosses.size(); ++cross) {
+            m_crosses[cross].tick(now_ms, m_pins[cross].held(), sender);
+            const auto statuses = m_crosses[cross].status();
 
-            m_held[i] = held;
-            ++m_version;
-
-            if (held && m_handlers[i])
-                m_handlers[i]();
+            if (statuses != m_statuses[cross]) {
+                m_statuses[cross] = statuses;
+                ++m_version;
+            }
         }
 
         show(now_ms);
@@ -143,8 +141,15 @@ class LogicHardware {
     }
 
     std::optional<std::int32_t> reading(std::string_view name) const {
-        const auto index = index_of(name);
-        return index == buttons.size() ? std::nullopt : std::optional<std::int32_t>(m_held[index]);
+        std::size_t index = 0;
+
+        while (index < buttons.size() && buttons[index] != name)
+            ++index;
+
+        if (index == buttons.size())
+            return std::nullopt;
+
+        return static_cast<std::int32_t>(m_statuses[index / cross_size][index % cross_size]);
     }
 
     std::uint32_t physical_version() const {
@@ -161,8 +166,11 @@ class LogicHardware {
     Strip m_status;
     Buzzer m_buzzer;
     Sound m_last_sound;
-    std::array<std::function<void()>, buttons.size()> m_handlers;
-    std::array<bool, buttons.size()> m_held{};
+    std::array<bricks::buttons::GpioGroup<cross_size>, 2> m_pins;
+    std::array<Cross, 2> m_crosses;
+    std::array<bricks::buttons::Statuses, 2> m_statuses{bricks::buttons::Statuses(cross_size),
+                                                       bricks::buttons::Statuses(cross_size)};
+    std::array<std::function<void()>, event_count> m_handlers;
     std::uint32_t m_version = 0;
     std::string m_shown = "?";
     std::optional<bricks::tet::Error> m_error;
@@ -171,10 +179,34 @@ class LogicHardware {
     std::uint64_t m_sent_ms = 0;
     std::uint64_t m_blink_until_ms = 0;
 
-    static constexpr std::size_t index_of(std::string_view name) {
+    /// A receiver of the crosses' events, each its event of the game.
+    struct Sender {
+        LogicHardware& _hardware;
+
+        template <typename Event>
+        void send(const Event& event) {
+            if (const auto& handler = _hardware.m_handlers[event_index(event)])
+                handler();
+        }
+    };
+
+    static std::uint64_t now_ms() {
+        return static_cast<std::uint64_t>(esp_timer_get_time() / 1000);
+    }
+
+    static std::array<gpio_num_t, cross_size> cross_pins(std::size_t cross) {
+        std::array<gpio_num_t, cross_size> pins{};
+
+        for (std::size_t i = 0; i < cross_size; ++i)
+            pins[i] = Pins::buttons[cross * cross_size + i];
+
+        return pins;
+    }
+
+    static constexpr std::size_t event_of(std::string_view name) {
         std::size_t i = 0;
 
-        while (i < buttons.size() && buttons[i] != name)
+        while (i < event_count && event_names[i].view() != name)
             ++i;
 
         return i;

@@ -4,9 +4,18 @@ import type { GameModel } from "./game-model.js";
 /** The interfaces a device hosts guests by, or is a guest by. */
 export const interfaceNames: readonly string[] = ["nfc"];
 
-/** The buttons of both Logic boards (devices/logic). */
-const logicEvents = ["left_up", "left_down", "left_left", "left_right", "left_enter",
-  "right_up", "right_down", "right_left", "right_right", "right_enter"];
+/**
+ * The events of both Logic boards, as devices/logic/inputs.hpp names them: each button's gestures, then each cross's
+ * chords, every set of two or more of its buttons in the order of their masks (docs/devices.md).
+ */
+const logicCrossButtons = ["up", "down", "left", "right", "enter"];
+const logicGestures = ["pressed", "released", "clicked", "double_clicked", "hold_started", "hold_ended"];
+export const logicEvents: readonly string[] = [
+  ...["left", "right"].flatMap(cross => logicCrossButtons.flatMap(button => logicGestures.map(gesture => `${cross}_${button}_${gesture}`))),
+  ...["left", "right"].flatMap(cross => Array.from({ length: 1 << logicCrossButtons.length }, (_, mask) => mask)
+    .filter(mask => logicCrossButtons.filter((_, bit) => mask & (1 << bit)).length >= 2)
+    .map(mask => `${cross}_chord_${logicCrossButtons.filter((_, bit) => mask & (1 << bit)).join("_")}`)),
+];
 
 /**
  * What the repo's device types (devices) host and are guests of, and the hardware events they make, by the names in
