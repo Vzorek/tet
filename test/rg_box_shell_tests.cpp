@@ -36,6 +36,17 @@ int main() {
     require(status_center(native, game) == "Unassigned");
     native.blink = true;
     require(status_center(native, game) == "<<<<  >>>>"); // The organizer looks for it.
+    native.blink = false;
+    native.confirming = true;
+    require(status_center(native, game) == "ROOT"); // It has just become the root.
+    native.confirming = false;
+    require(status_colour(native) == 0 && status_identity(native, game) == "aabbcc");
+    native.root = true;
+    require(status_colour(native) == 0xc05000 && status_identity(native, game) == "ROOT aabbcc");
+    game.label = "Truck";
+    require(status_identity(native, game) == "ROOT Truck"); // A game's label cannot hide that it is the root.
+    native.blink = true;
+    require(status_colour(native) == 0x0060ff);
     require(mm_ss(0) == "00:00");
     require(mm_ss(UINT32_MAX) == "71582788:15");
 

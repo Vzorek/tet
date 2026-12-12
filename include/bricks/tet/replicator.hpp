@@ -41,6 +41,8 @@ class Replicator final : public Airtime::Source {
     static constexpr std::uint8_t advertise_magic = 'A';
     static constexpr std::uint8_t want_magic = 'W';
     static constexpr std::uint8_t chunk_magic = 'K';
+    /// Every device advertises itself this often, with up to a quarter more at random.
+    static constexpr std::uint64_t advertise_period_ms = 2000;
 
     /**
      * @brief A device heard from.
@@ -84,6 +86,12 @@ class Replicator final : public Airtime::Source {
     }
 
     const std::string& identifier() const { return m_identifier; }
+
+    /// Whether a root advertised itself at or after `since_ms`.
+    bool heard_root(std::uint64_t since_ms) const {
+        return std::any_of(_peers.begin(), _peers.end(),
+                           [&](const auto& peer) { return peer.second.is_root && peer.second.heard_ms >= since_ms; });
+    }
 
     /// An object this device needs: its id, and the hash of its bytes if the id does not name its contents.
     struct Required {
@@ -143,7 +151,7 @@ class Replicator final : public Airtime::Source {
      */
     std::optional<Airtime::Frame> poll(std::uint64_t now, std::span<std::uint8_t> output) override {
         if (now >= m_next_advertise_ms) {
-            m_next_advertise_ms = now + s_advertise_period_ms + jitter(s_advertise_period_ms / 4);
+            m_next_advertise_ms = now + advertise_period_ms + jitter(advertise_period_ms / 4);
             return write(advertise(), output);
         }
 
@@ -173,7 +181,6 @@ class Replicator final : public Airtime::Source {
 
     static constexpr std::uint8_t s_version = 2;
     static constexpr std::size_t s_chunk_header = 1 + 1 + 8 + 4 + 2;
-    static constexpr std::uint64_t s_advertise_period_ms = 2000;
     static constexpr std::uint64_t s_want_period_ms = 300;
     static constexpr std::uint64_t s_max_want_period_ms = 3000;
     static constexpr std::uint64_t s_full_retry_ms = 10'000;

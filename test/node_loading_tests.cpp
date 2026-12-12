@@ -5,6 +5,8 @@
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
 
+#include "bricks/tet/root_role.hpp"
+
 #include <algorithm>
 #include <cstdlib>
 #include <functional>
@@ -712,6 +714,152 @@ void members_play_without_the_root(const Packages& packages, bool full) {
     }
 }
 
+/// A device made the root keeps its own journal as it was and begins one of its own, empty: it holds no session, and
+/// numbers its first one above the last command it knew of as a device, and above any other root's it hears.
+void a_device_made_the_root_numbers_above_what_it_knew(const Packages& packages, bool full) {
+    Pair pair(packages, full);
+    const auto old = pair.create();
+    pair.run(15'000);
+    pair.root->start(pair.now);
+    pair.run(full ? 11'000 : 1000);
+    require(pair.play(pair.now), "the device plays");
+    pair.run(1000);
+    const auto known = pair.player->device().state().seq;
+    const auto journal = pair.player_flash.journal.bytes;
+    require(known != 0 && pair.player->device().state().session == old, "the device follows the root's session");
+
+    pair.player.reset();
+    esp_partition_t root_journal{16 * 4096};
+    {
+        Node root(
+            Node::Storage{.journal = &root_journal,
+             .first_library = &pair.player_flash.first,
+             .second_library = &pair.player_flash.second,
+             .device_journal = &pair.player_flash.journal},
+            player_mac, "generic", "player", tet::bayou::link_datagram_bytes, true, [] { return 3; },
+            full ? tet::RootType::Full : tet::RootType::Partial);
+        require(root.is_root() && root.status() == Status::Idle && root.device().state().seq == 0,
+                "the new root holds no session");
+        require(root.device().floor() == known, "it knows the last command it heard as a device");
+        require(root.library().contains(pair.root->device().state().game), "it keeps its library");
+
+        // The old root goes on commanding: the new one plays none of its sessions, and numbers above them.
+        pair.root->pause(pair.now);
+        pair.root->start(pair.now);
+        root.receive(root_mac, tet::encode(tet::RegisterPacket{.state = pair.root->device().state(), .time = 1}),
+                     1000);
+        require(root.device().state().seq == 0, "it does not take another root's session");
+        require(root.device().floor() == pair.root->device().state().seq, "it numbers above it");
+
+        root.library().put(tet::encode(lineup(pair.game_name, 9, {})));
+        const auto session = root.create_session(9, 2000);
+        require(root.device().state().root == player_mac && root.device().state().seq > pair.root->device().state().seq &&
+                    session > old,
+                "its first session is above every command it knew of");
+    }
+
+    require(pair.player_flash.journal.bytes == journal, "the device's own journal is left as it was");
+}
+
+/// A root that becomes an ordinary device leaves its journal unused; once the root again, without its journal being
+/// cleared, it commands the same session. Cleared, it holds none.
+void a_root_that_falls_back_keeps_its_journal(const Packages& packages, bool full) {
+    Pair pair(packages, full);
+    const auto session = pair.create();
+    pair.run(15'000);
+    pair.root->start(pair.now);
+    pair.run(1000);
+    require(pair.player->heard_root(pair.now - 3000) && !pair.root->heard_root(0),
+            "a device hears the root advertise itself, and the root hears no other root");
+    pair.root.reset();
+    const auto journal = pair.root_flash.journal.bytes;
+
+    esp_partition_t device_journal{16 * 4096};
+    const auto storage = [&](bool root) {
+        return Node::Storage{.journal = root ? &pair.root_flash.journal : &device_journal,
+                             .first_library = &pair.root_flash.first,
+                             .second_library = &pair.root_flash.second,
+                             .device_journal = root ? std::optional<bricks::chronicler::PartitionHandle>(&device_journal)
+                                                    : std::nullopt};
+    };
+    {
+        Node device(storage(false), root_mac, "generic", "player", tet::bayou::link_datagram_bytes, false,
+                    [] { return 3; });
+        device.poll(0);
+        require(!device.is_root() && device.status() == Status::Idle, "the former root plays no session of its own");
+    }
+
+    require(pair.root_flash.journal.bytes == journal, "its root journal stays as it was");
+    {
+        Node root(storage(true), root_mac, "generic", "", tet::bayou::link_datagram_bytes, true, [] { return 3; },
+                  full ? tet::RootType::Full : tet::RootType::Partial);
+        root.poll(pair.now);
+        require(root.device().state().session == session && root.device().state().root == root_mac,
+                "the root again, it commands its session");
+        root.pause(pair.now + 100);
+        require(!root.device().state().timeline.running(), "and can pause it");
+    }
+
+    Node::clear_root_journal(&pair.root_flash.journal);
+    Node root(Node::Storage{.journal = &pair.root_flash.journal, .first_library = &pair.root_flash.first, .second_library = &pair.root_flash.second,
+               .device_journal = &device_journal},
+              root_mac, "generic", "", tet::bayou::link_datagram_bytes, true, [] { return 3; });
+    require(root.device().state().seq == 0 && root.status() == Status::Idle, "with its journal cleared, it has none");
+}
+
+void listening_and_holding_decide_the_root() {
+    using Verdict = tet::RootListen::Verdict;
+    const tet::RootListen listen(1000);
+    require(tet::root_listen_ms > 2 * tet::Replicator::advertise_period_ms * 5 / 4 - 1, "two advertisements at most");
+    require(listen.poll(1000 + tet::root_listen_ms - 1, false) == Verdict::Listening, "it listens a while");
+    require(listen.poll(1000 + tet::root_listen_ms, false) == Verdict::Root, "and is the root if it heard none");
+    require(listen.poll(1500, true) == Verdict::Device, "another root makes it an ordinary device");
+
+    tet::RootHold hold;
+    require(!hold.poll(1000, true) && !hold.poll(3000, false), "a short press does nothing");
+    require(!hold.poll(3100, true) && !hold.poll(6099, true) && hold.poll(6100, true), "three seconds held make it");
+    require(!hold.poll(9200, true), "once");
+
+    tet::RootHold late;
+    require(!late.poll(9900, false) && !late.poll(10'000, true) && !late.poll(20'000, true),
+            "a hold that begins after the first ten seconds is the game's");
+
+    tet::RootHold early;
+    require(!early.poll(0, true) && early.poll(3000, true), "a hold from power-on counts");
+
+    using Change = tet::RootRole::Change;
+    tet::RootRole device(tet::RootSetting::Device, 0);
+    require(!device.is_root() && !device.listening_since(), "an ordinary device listens for nothing");
+    require(device.poll(100, 100, true, false, false) == Change::None, "nor does another root change it");
+    require(device.poll(200, 200, false, false, true) == Change::Root && device.is_root(), "the console makes it the root");
+    require(device.poll(300, 300, false, false, true) == Change::None, "once");
+
+    tet::RootRole made(tet::RootSetting::Made, 0);
+    require(made.is_root() && !made.listening_since(), "made the root by `root 1`, it is the root without listening");
+
+    tet::RootRole former(tet::RootSetting::Root, 500);
+    require(!former.is_root() && former.listening_since() == 500u, "a former root listens first, as a device");
+    require(former.poll(500 + tet::root_listen_ms - 1, 0, false, false, false) == Change::None, "for a while");
+    require(former.poll(500 + tet::root_listen_ms, 0, false, false, false) == Change::Root && former.is_root(),
+            "and is the root again if it heard none");
+
+    tet::RootRole fallen(tet::RootSetting::Root, 500);
+    require(fallen.poll(2000, 1500, true, false, false) == Change::Device && !fallen.is_root() &&
+                !fallen.listening_since(),
+            "another root makes it an ordinary device");
+    require(fallen.poll(9000, 8000, false, false, false) == Change::None, "for good");
+
+    tet::RootRole held(tet::RootSetting::Root, 0);
+    require(held.poll(0, 0, false, true, false) == Change::None, "the buttons are held");
+    require(held.poll(3000, 3000, false, true, false) == Change::Root && held.confirmed(),
+            "held through listening, they make it the root at once");
+
+    tet::RootRole root(tet::RootSetting::Made, 0);
+    root.poll(0, 0, false, true, false);
+    require(root.poll(3000, 3000, false, true, false) == Change::None && root.confirmed(),
+            "on the root, the buttons only show that it is");
+}
+
 void legacy_control_storage_is_cleared_explicitly(const Packages& packages) {
     Flash flash;
     {
@@ -790,5 +938,10 @@ int main(int argc, char** argv) {
     members_play_without_the_root(packages, false);
     members_play_without_the_root(packages, true);
     legacy_control_storage_is_cleared_explicitly(packages);
+    a_device_made_the_root_numbers_above_what_it_knew(packages, false);
+    a_device_made_the_root_numbers_above_what_it_knew(packages, true);
+    a_root_that_falls_back_keeps_its_journal(packages, false);
+    a_root_that_falls_back_keeps_its_journal(packages, true);
+    listening_and_holding_decide_the_root();
     std::cout << "Node loading, retry, validation and restart tests passed\n";
 }

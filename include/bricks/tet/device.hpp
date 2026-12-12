@@ -94,18 +94,20 @@ class BasicDevice {
     }
 
     /**
-     * @brief Root: a new session, paused, in place of the loaded one. Its number is one past the root's last command.
+     * @brief Root: a new session, paused, in place of the loaded one. Its number is one past the root's last command,
+     * or past `floor()` if that is higher.
      * @param self The root's own admission, if it plays a class of its own.
      * @return The session's number.
      */
     std::uint32_t begin_session(std::uint64_t game, std::uint16_t setup, std::uint64_t setup_hash, RootType root_type,
                                 std::uint64_t local_ms, std::optional<Admission> self = std::nullopt) {
-        const auto number = m_register.seq + 1;
+        const auto last = std::max(m_register.seq, m_floor);
+        const auto number = last + 1;
 
         if (number > UINT32_MAX)
             throw std::runtime_error("the root has no session numbers left");
 
-        Register next{.seq = m_register.seq,
+        Register next{.seq = last,
                       .session = static_cast<std::uint32_t>(number),
                       .root = m_writer,
                       .game = game,
@@ -124,6 +126,16 @@ class BasicDevice {
         m_resumed = false;
         m_clock = {._offset = -static_cast<std::int64_t>(local_ms), ._synchronized = true};
         return static_cast<std::uint32_t>(number);
+    }
+
+    /// Root: the highest command of another root that this device knows of, from its time as a device or heard since.
+    /// Its next session is numbered above it, so that devices that know that command follow the new one.
+    std::uint64_t floor() const {
+        return m_floor;
+    }
+
+    void raise_floor(std::uint64_t seq) {
+        m_floor = std::max(m_floor, seq);
     }
 
     void start(std::uint64_t now) {
@@ -503,6 +515,7 @@ class BasicDevice {
     std::optional<std::uint64_t> m_last_alive;
     std::uint64_t m_now = 0;
     std::uint64_t m_saved_time = 0;
+    std::uint64_t m_floor = 0; ///< See `floor()`.
     std::uint64_t m_next_save_ms = 0;
     std::uint64_t m_event_floor = 0;
     std::function<std::uint64_t()> m_random;
@@ -878,6 +891,14 @@ class BasicDevice {
         }
 
         auto& received = packet.state;
+
+        // A root plays no other root's session: two roots in reach are the organizer's to settle. It numbers its next
+        // session above it.
+        if (m_is_root && received.root != m_writer) {
+            raise_floor(received.seq);
+            return Receive::Rejected;
+        }
+
         const bool same = same_session(received);
         const bool is_new = received.seq > m_register.seq;
 
@@ -921,6 +942,16 @@ class BasicDevice {
 
         if (!summary)
             return Receive::Rejected;
+
+        // Of another root's session, a root only learns how far its commands went; it answers one behind its own.
+        if (m_is_root && summary->root != 0 && summary->root != m_writer) {
+            raise_floor(summary->seq);
+
+            if (summary->seq < m_register.seq)
+                judge(summary->seq, summary->session, summary->root, summary->time, summary->latest, local_ms);
+
+            return Receive::Duplicate;
+        }
 
         if (same_session(summary->session, summary->root)) {
             hear_clock(summary->seq, summary->time, summary->latest, local_ms, false);

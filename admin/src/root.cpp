@@ -104,6 +104,7 @@ struct Status {
     std::string provisioning = "0"; ///< "1" while the organizer prepares the game, a kind of pause.
     std::string problem, warning; ///< In the root's words (`Node::problem`, `Node::warning`), or empty.
     bool started = false;         ///< Whether the session was ever started, as the root says (`started=`).
+    bool root = true;             ///< False for an ordinary device, which `make-root` turns into the root.
 
     /// With `loaded` and `started`, which every client tests instead of comparing the session with zeros of its own.
     std::string json() const {
@@ -111,20 +112,21 @@ struct Status {
                ",\"game\":" + quote(game) + ",\"seq\":" + quote(seq) + ",\"running\":" + quote(running) +
                ",\"provisioning\":" + quote(provisioning) + ",\"error\":" + quote(error) + ",\"problem\":" + quote(problem) +
                ",\"warning\":" + quote(warning) + ",\"loaded\":" + (loaded() ? "true" : "false") +
-               ",\"started\":" + (started ? "true" : "false") + "}";
+               ",\"started\":" + (started ? "true" : "false") + ",\"root\":" + (root ? "true" : "false") + "}";
     }
 
     /// Whether `other` is the same state, whatever each warns of.
     bool same(const Status& other) const {
         const auto state = [](const Status& s) {
-            return std::tie(s.mac, s.session, s.setup, s.game, s.seq, s.running, s.provisioning, s.error, s.started);
+            return std::tie(s.mac, s.session, s.setup, s.game, s.seq, s.running, s.provisioning, s.error, s.started,
+                            s.root);
         };
         return state(*this) == state(other);
     }
 
-    /// Whether the root has a session at all.
+    /// Whether the root has a session at all; an ordinary device has none of its own.
     bool loaded() const {
-        return session != no_session;
+        return root && session != no_session;
     }
 };
 
@@ -163,8 +165,8 @@ Status status(RootConsole& console) {
             fields.emplace(field.substr(0, eq), field.substr(eq + 1));
     }
 
-    if (fields["root"] != "1")
-        throw std::runtime_error("Connected station is not a TET root");
+    if (fields["root"] != "1" && fields["root"] != "0")
+        throw std::runtime_error("Connected station is not a TET device");
 
     Status s{hex(number(fields.at("mac"), 16), 12),
              hex(number(fields.at("session"), 16), 8),
@@ -176,7 +178,8 @@ Status status(RootConsole& console) {
              fields.count("provisioning") ? fields.at("provisioning") : "0",
              status_text(line, "problem"),
              status_text(line, "warning"),
-             fields.at("started") == "1"};
+             fields.at("started") == "1",
+             fields.at("root") == "1"};
     if (s.mac.size() != 12 || s.mac == "000000000000" || s.session.size() != 8 || s.setup.size() != 4 ||
         (s.running != "0" && s.running != "1") || (fields.at("started") != "0" && fields.at("started") != "1") ||
         (s.provisioning != "0" && s.provisioning != "1"))
@@ -939,7 +942,7 @@ RootResult RootProxy::execute(std::string_view form) {
             static const std::map<std::string_view, std::size_t> commands = {
                 {"start", 0}, {"pause", 0}, {"upload", 1}, {"create", 1}, {"install-package", 1},
                 {"unlink", 1}, {"blink", 1}, {"place", 1}, {"nickname", 1}, {"link", 2}, {"param", 2},
-                {"conflict", 3}, {"share", 4}, {"provision", 1}, {"correct", 2}};
+                {"conflict", 3}, {"share", 4}, {"provision", 1}, {"correct", 2}, {"make-root", 0}};
             const auto found = commands.find(op);
             if (found == commands.end())
                 throw std::invalid_argument("Unknown root command");
@@ -1092,6 +1095,10 @@ RootResult RootProxy::execute(std::string_view form) {
             observed = status(*console_);
         }
 
+        // An ordinary device answers only its status, and becomes the root when the organizer agrees (`make-root`).
+        if (!observed.root && op != "status" && op != "make-root")
+            return fail(409, "Connected station is not a TET root");
+
         if ((op == "session" || op == "live" || op == "labels" || op == "devices" || op == "params" ||
              op == "shared") &&
             !observed.loaded())
@@ -1136,6 +1143,19 @@ RootResult RootProxy::execute(std::string_view form) {
             return fail(409, "Root changed since observation. Refresh status before deciding again.");
 
         std::string object, warnings;
+        if (op == "make-root") {
+            // In place: the device starts its node again as the root, and answers once it is (docs/console.md).
+            if (!observed.root)
+                command(*console_, "root 1 now");
+
+            acknowledged = true;
+            auto after = status(*console_);
+            if (after.mac != observed.mac || !after.root)
+                throw std::runtime_error("The device did not become the root");
+
+            return {200, "{\"acknowledged\":true,\"object\":\"\",\"observed\":" + after.json() + "}"};
+        }
+
         if (op == "install-package" && observed.running == "1")
             return fail(409, "Pause the current session before installing a game package");
 

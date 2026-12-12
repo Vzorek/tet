@@ -1,9 +1,10 @@
-# ESP32-S3 N16R8, 16 MiB flash. tet_journal, the rest of the flash, holds a full root's archive of every device's
-# records (docs/devices.md).
+# ESP32-S3 N16R8, 16 MiB flash. tet_root_journal, the rest of the flash, holds a full root's archive of every
+# device's records (docs/storage.md); tet_journal is the device's own.
 nvs,data,nvs,0x9000,0x6000
 phy_init,data,phy,0xf000,0x1000
 factory,app,factory,0x10000,0x300000
 tet_lib_a,data,0x42,0x310000,0x100000
 tet_lib_b,data,0x42,0x410000,0x100000
 tet_failures,data,0x43,0x510000,0x2000
-tet_journal,data,0x40,0x520000,0xAE0000
+tet_journal,data,0x40,0x520000,0x100000
+tet_root_journal,data,0x40,0x620000,0x9E0000

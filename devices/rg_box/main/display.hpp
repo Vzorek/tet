@@ -101,6 +101,16 @@ class Display {
     void settings_error(const std::string& error) { m_ui.settings_error(error); }
 
     void service() { lv_timer_handler(); }
+
+    /// Whether a finger is on the screen now, read from the touch controller beside LVGL's own reads.
+    bool touched() {
+        if (esp_lcd_touch_read_data(m_touch) != ESP_OK)
+            return false;
+
+        std::uint16_t x{}, y{};
+        std::uint8_t count{};
+        return esp_lcd_touch_get_coordinates(m_touch, &x, &y, nullptr, &count, 1) && count;
+    }
     std::optional<std::string_view> next() { return m_ui.next(); }
 
   private:

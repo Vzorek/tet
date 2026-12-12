@@ -90,12 +90,37 @@ Every device recovers the same way (`devices/common/recovery.hpp`):
   watchdog restarts the device (`CONFIG_ESP_TASK_WDT_PANIC`), and the journal replays at boot. `wipe` leaves the watchdog
   before it erases, since erasing a large journal takes longer.
 - **NVS that cannot be read** (no free page, or a newer format) is erased and set up again at boot, as ESP-IDF's examples do; the
-  device says `TET NVS <error>: erased` and has to be given its root setting and class again.
+  device says `TET NVS <error>: erased` and has to be made the root and given its class again.
 - **A full failure log** overwrites its oldest records and counts them ([storage](storage.md#partitions)).
 
 ## One of them is the root
 
-A game needs a *root*: the device at the organizer's computer. Any device can be one, but only an `s3-root` can run a game with a [full root](state.md#settings). On its [console](console.md), send `root 1` and then restart it. `root 0` makes it an ordinary device again.
+A game needs a *root*: the device at the organizer's computer. Any device can be one, but only an `s3-root` can run a game with a [full root](state.md#settings). There are three ways to make one:
+
+- **Connect it to the [admin page](admin.md).** The page asks, and makes it the root at once, without a restart.
+- **Hold its buttons** for 3 seconds, beginning within 10 seconds of switching it on. Later presses are the game's only.
+- **On its [console](console.md)**: `root 1 now`; or `root 1`, which counts from the next restart.
+
+| Type | Buttons that make it the root | How it shows that it is the root |
+| --- | --- | --- |
+| `semaphore` | BOOT, the button at GPIO 9, pressed after switching on: held while switching on, it starts the chip's loader instead | all lamps glow dim blue |
+| `s3-root` | BOOT, at GPIO 0, pressed after switching on, as on the `semaphore` | its LED glows dim blue |
+| `logic2` | both middle buttons, `left_enter` and `right_enter`, also held while switching on | the top strip is blue in place of the game's |
+| `rg_box` | a finger anywhere on the screen | the bar on top is orange and its name begins with ROOT |
+
+The indication stays as long as the device is the root, and no game can hide it; only a hard error and the organizer's blink go over it. As a device becomes the root, it flashes: blue on the lamps, LED and strips, ROOT in the bar of an `rg_box`. Held on a device that is the root already, the buttons only flash.
+
+`semaphore` and `s3-root` read the button in the firmware (`root_button` in their `main.cpp`); the `semaphore`'s pin is that of an ESP32-C3 board's BOOT button, which is taken, not checked, to be the same on every semaphore.
+
+### Falling back
+
+The buttons and the page only make a root. A device that was the root when it was switched off listens first as it boots: for 5 seconds, two of a root's advertisements (`root_listen_ms`, `RootListen` in `root_role.hpp`), it plays as an ordinary device. If another root advertised itself meanwhile, it stays an ordinary device, also after the next restart; if none did, it is the root again and goes on with its game. `root 1` and its restart skip the listening once. Nothing settles two roots that meet later: each shows that it is the root, and the organizer makes one of them an ordinary device by hand (`root 0` and a restart).
+
+### What it keeps
+
+A root has a journal of its own, the `tet_root_journal` partition, apart from the device's `tet_journal` ([storage](storage.md#partitions)). An ordinary device leaves the root's journal as it was, unused; a device that becomes the root begins it anew, unless it was the root at boot and only listening, and leaves its own journal as it was. The library, the class, the name and the failure log stay.
+
+A new root holds no session. It numbers its first session above the last command it knew of as an ordinary device, and above every command of another root that it hears, so that devices that followed the other root follow it (`Device::floor`). It plays no session of another root.
 
 ## Trying on boards
 

@@ -6,7 +6,9 @@ A device keeps two things: a *library* of games and setups, and a *journal* of t
 
 ## Partitions
 
-- **`tet_journal`**: the journal.
+- **`tet_journal`**: the device's journal.
+- **`tet_root_journal`**: the root's journal, used only while the device is the root, and begun anew as it becomes the root
+  ([what it keeps](devices.md#what-it-keeps)). As a root it also reads the last command in `tet_journal` (`NodeStorage::device_journal`).
 - **`tet_lib_a`**, **`tet_lib_b`**: the library. Two, so that one can be rewritten while the other holds.
 - **`tet_failures`**: the [hard errors](troubleshooting.md#a-device-shows-an-error), 128 records of 64 bytes (`FailureLog`,
   `failure_log.hpp`), each numbered one above the last. One is written when a hard error stops a session, at most once per
@@ -14,9 +16,11 @@ A device keeps two things: a *library* of games and setups, and a *journal* of t
   takes its place: the device keeps booting, and `status` counts the records dropped (`dropped=`, the oldest number left less
   one). This was chosen over refusing to boot: a log that stops a device in the field costs more than the diagnosis it
   keeps. `wipe` does not erase it; erasing the partition from a computer starts the count again.
-- **`nvs`**: the class it declares, the class the organizer stored on it, its name, and whether it is the root.
+- **`nvs`**: the class it declares, the class the organizer stored on it, its name, and whether it is the root (`root`: 0 no,
+  1 yes, 2 made the root by `root 1` for the next boot; `RootSetting`).
 
-A journal has 576 KB on a `semaphore`, a `logic2` and an `rg_box`, 11 MB on an `s3-root`; the library 2 × 256 KB or 2 × 1 MB.
+The device's journal has 576 KB on a `semaphore`, a `logic2` and an `rg_box`, 1 MB on an `s3-root`; the root's journal 832 KB on a
+`semaphore` and a `logic2`, 576 KB on an `rg_box`, 9.9 MB on an `s3-root`; the library 2 × 256 KB or 2 × 1 MB.
 
 ## The library
 

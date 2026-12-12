@@ -2,9 +2,11 @@
 
 The *admin page* is where the organizer prepares a game, starts it and watches it. It needs the [root](devices.md#one-of-them-is-the-root), connected by USB.
 
+Any device will do: connected, a device that is not the root yet becomes it. The page asks first, every time, beside the plug; **Make it the root** makes it one at once, without a restart. One that is the root already connects without a question. Declined, the page leaves it alone until the plug is pressed again. A device made the root stops playing as an ordinary device, and a game it once ran as the root is gone ([what it keeps](devices.md#what-it-keeps)).
+
 ## Open it
 
-- **In a browser**: the page that needs no service, in Chrome, Edge or a new Firefox. Once opened, it works without internet. Press the plug and choose the root.
+- **In a browser**: the page that needs no service, in Chrome, Edge or a new Firefox. Once opened, it works without internet. Press the plug and choose the device.
 - **On a laptop**: the admin service, at `http://127.0.0.1:8787/`. It connects by itself.
 - **On a phone**: the Tet Organizer app for Android. Press **USB root**.
 

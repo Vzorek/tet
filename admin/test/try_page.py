@@ -29,6 +29,7 @@ admin = pathlib.Path(__file__).resolve().parents[1]
 scenarios = {
     'ready': 'a game ready to play; once it is on the root, devices join one by one, meet, move and are switched off (W1, W2, W4, W5, W10, W14-W16)',
     'empty': 'nothing prepared and nothing on the root (W1, W3)',
+    'device': 'an ordinary device at the USB instead of the root: the page asks before it makes it the root',
     'no-root': 'a game ready to play, but the service has no root; Replug in the controls plugs one in (W6)',
     'unplug': 'the root is unplugged while the setup is being sent (W6)',
     'lost-create': 'the root creates the session but is unplugged before it answers (W6)',
@@ -282,6 +283,7 @@ with tempfile.TemporaryDirectory(dir=cache) as directory:
     if name == 'old-game': install(6)
     elif name not in ('empty', 'no-game'): install(7)
     populate(6 if name in ('device-error', 'session-error', 'other-session') else 0)
+    if name == 'device': root.root = 0
     if name == 'linking': wait(0x31, 0x32, 0x33, 0x35, 0x36)
     if name in ('linking', 'running'):
         cards = [dict(id=0x0a0b0c0d0e0f + i, colour=c, marking=m, **{'class': k}) for i, (c, m, k) in enumerate([(2, 17, 'parcel'), (None, None, None)])]
@@ -293,7 +295,7 @@ with tempfile.TemporaryDirectory(dir=cache) as directory:
     if life: life.start()
     try:
         start_service(name != 'no-root')
-        if name != 'empty': seed()
+        if name not in ('empty', 'device'): seed()
         if running:
             run_it(link=name != 'other-session')
             time.sleep(1)  # Its devices have joined before anyone looks.

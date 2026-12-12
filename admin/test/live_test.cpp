@@ -169,6 +169,45 @@ void warnings() {
     }
 }
 
+/// A device that is not the root answers its status, refuses the rest, and becomes the root at `make-root`, bound to what
+/// the page saw of it.
+void make_root() {
+    struct Device : ScriptedRoot {
+        bool root = false;
+
+        std::string exchange(std::string_view command) override {
+            asked.emplace_back(command);
+            if (command == "root 1 now") {
+                root = true;
+                return "TET OK root 0";
+            }
+
+            return "TET STATUS mac=020000000009 root=" + std::string(root ? "1" : "0") +
+                   " seq=4 session=00000002 setup=0001 game=00000000000000aa running=1 started=1 error=none";
+        }
+    } device;
+
+    RootProxy proxy(device);
+    const auto seen = proxy.execute("op=status");
+    assert(seen.status == 200 && seen.body.find("\"root\":false") != std::string::npos &&
+           seen.body.find("\"loaded\":false") != std::string::npos);
+    assert(proxy.execute("op=catalog").status == 409);
+    assert(proxy.execute("op=pause&mac=020000000009&session=00000002&running=1").status == 409);
+    assert(!device.root);
+
+    // What the page saw must still hold.
+    assert(proxy.execute("op=make-root&mac=020000000001&session=00000002&running=1").status == 409 && !device.root);
+
+    const auto made = proxy.execute("op=make-root&mac=020000000009&session=00000002&running=1");
+    assert(made.status == 200 && made.body.find("\"root\":true") != std::string::npos && device.root);
+    assert(std::count(device.asked.begin(), device.asked.end(), "root 1 now") == 1);
+
+    // Already the root, nothing is sent.
+    assert(proxy.execute("op=make-root&mac=020000000009&session=00000002&running=1").status == 200);
+    assert(std::count(device.asked.begin(), device.asked.end(), "root 1 now") == 1);
+    assert(proxy.execute("op=status").body.find("\"loaded\":true") != std::string::npos);
+}
+
 void labels() {
     tet::test::PackageSpec spec{.name = "charging", .revision = 3};
     spec.required_root = tet::RootType::Full;
@@ -196,5 +235,6 @@ int main() {
     live();
     warnings();
     labels();
+    make_root();
     std::cout << "Live view and labels passed\n";
 }
