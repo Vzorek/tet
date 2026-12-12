@@ -1,6 +1,7 @@
 // One image for every board: a device plays the class the organizer stored on it (`linked`), else its setup row's, else
 // the one it declares (`class`, both kept in NVS). Inputs, outputs and root commands go over the serial console, one command per line: the
 // console is the board's `Hardware` (docs/porting.md), the first one, for the bench.
+#include "bricks/buttons/idf.hpp"
 #include "bricks/disnet/esp_now.hpp"
 #include "bricks/disnet/mesh.hpp"
 #include "bricks/disnet/radio_link.hpp"
@@ -295,25 +296,72 @@ struct Light {
     static constexpr std::string_view name = "light";
 };
 
+/// A gesture of SW1 (`Button` 0) or SW2 (1) as the game's event, `sw1_clicked` for a click of SW1 (bricks buttons).
+template <std::size_t Button, typename Gesture>
+struct SwitchEvent {
+  private:
+    static constexpr auto text = [] {
+        std::array<char, 4 + Gesture::name.size()> out{'s', 'w', static_cast<char>('1' + Button), '_'};
+        std::copy(Gesture::name.begin(), Gesture::name.end(), out.begin() + 4);
+        return out;
+    }();
+
+  public:
+    static constexpr std::string_view name{text.data(), text.size()};
+};
+
+template <std::size_t Button>
+using SwitchEvents = bricks::utility::type_list::type<
+    SwitchEvent<Button, bricks::buttons::Pressed>, SwitchEvent<Button, bricks::buttons::Released>,
+    SwitchEvent<Button, bricks::buttons::Clicked>, SwitchEvent<Button, bricks::buttons::DoubleClicked>,
+    SwitchEvent<Button, bricks::buttons::HoldStarted>, SwitchEvent<Button, bricks::buttons::HoldEnded>>;
+
 /**
- * The serial console as the board's hardware. `in <event>` posts a named event; each render tick's result is printed
- * as `TET OUTPUT <ms> <output>` when it changes, and a hard error as `TET ERROR <Name>` when it starts or changes,
- * instead of the output. Its physical readings are placeholders a bench script sets with `set <reading> <value>`: a
- * `button` (0 or 1, from 0) and a `battery` percentage (from 100), until a board reads a real button and battery.
+ * The serial console and the two buttons as the board's hardware. The buttons' gestures are events (`sw1_clicked`,
+ * `both_clicked`, ...) and their statuses readings (`sw1`, `sw2`: 0 released, 1 pressed, 2 held past half a second); `in
+ * <event>` posts any event by its name. Each render tick's result is printed as `TET OUTPUT <ms> <output>` when it
+ * changes, and a hard error as `TET ERROR <Name>` when it starts or changes, instead of the output. A `battery`
+ * percentage (from 100) is a placeholder a bench script sets with `set battery <value>`, until a board reads its battery.
  */
 class ConsoleHardware {
   public:
-    using Events = bricks::utility::type_list::type<Tap, Light>;
+    using Events = bricks::utility::type_list::concat_t<bricks::utility::type_list::type<Tap, Light>, SwitchEvents<0>,
+                                                      SwitchEvents<1>,
+                                                      bricks::utility::type_list::type<bricks::buttons::BothClicked>>;
     using State = std::optional<std::string>;
 
     template <typename Event>
     void on(std::function<void(const Event&)> handler) {
-        std::get<std::function<void(const Event&)>>(m_handlers) = std::move(handler);
+        m_handlers[Event::name] = [handler = std::move(handler)] { handler(Event{}); };
     }
 
-    /// Posts the event named `name`; false if the console has none of that name.
+    /// Posts the event named `name`; false if the hardware has none of that name.
     bool post(std::string_view name) {
-        return post<Tap>(name) || post<Light>(name);
+        const auto found = m_handlers.find(name);
+
+        if (found == m_handlers.end() || !found->second)
+            return false;
+
+        found->second();
+        return true;
+    }
+
+    /// A gesture of the buttons, as the event of its button.
+    template <typename Gesture>
+    void gesture(const Gesture& gesture) {
+        if constexpr (std::is_same_v<Gesture, bricks::buttons::BothClicked>)
+            post(Gesture::name);
+        else
+            post(gesture._button == 0 ? SwitchEvent<0, Gesture>::name : SwitchEvent<1, Gesture>::name);
+    }
+
+    /// The buttons' statuses, for their readings.
+    void buttons(bricks::buttons::Statuses statuses) {
+        if (statuses == m_buttons)
+            return;
+
+        m_buttons = statuses;
+        ++m_version;
     }
 
     void apply(const State& state) {
@@ -335,19 +383,17 @@ class ConsoleHardware {
 
     /// Sets placeholder reading `name`, and says so (`update`); false if the console has none of that name.
     bool set(std::string_view name, std::int32_t value) {
-        auto* reading = name == "button" ? &m_button : name == "battery" ? &m_battery : nullptr;
-
-        if (!reading)
+        if (name != "battery")
             return false;
 
-        *reading = value;
+        m_battery = value;
         ++m_version;
         return true;
     }
 
     std::optional<std::int32_t> reading(std::string_view name) const {
-        if (name == "button")
-            return m_button;
+        if (name == "sw1" || name == "sw2")
+            return static_cast<std::int32_t>(m_buttons[name == "sw1" ? 0 : 1]);
 
         return name == "battery" ? std::optional(m_battery) : std::nullopt;
     }
@@ -372,23 +418,12 @@ class ConsoleHardware {
     }
 
   private:
-    std::tuple<std::function<void(const Tap&)>, std::function<void(const Light&)>> m_handlers;
+    std::map<std::string_view, std::function<void()>, std::less<>> m_handlers; ///< By the event's name.
     std::string m_shown = "?";
     std::optional<bricks::tet::Error> m_error;
-    std::int32_t m_button = 0;
+    bricks::buttons::Statuses m_buttons{};
     std::int32_t m_battery = 100;
-    std::uint32_t m_version = 0; ///< Raised by every `set`, as a board's `update()` would be.
-
-    template <typename Event>
-    bool post(std::string_view name) {
-        const auto& handler = std::get<std::function<void(const Event&)>>(m_handlers);
-
-        if (name != Event::name || !handler)
-            return false;
-
-        handler(Event{});
-        return true;
-    }
+    std::uint32_t m_version = 0; ///< Raised by every `set` and change of the buttons, as a board's `update()` would be.
 };
 
 using Node = bricks::tet::Node<ConsoleHardware>;
@@ -402,25 +437,62 @@ void make_root() {
     store_root_setting(bricks::tet::RootSetting::Root);
 }
 
-/// The board's two buttons, SW1 and SW2, to ground when pressed (the board's own firmware, SemiSemafor's pinout.hpp). Not
-/// the game's yet: only both held make the device the root. Neither is a strapping pin of the ESP32-C3 (2, 8 and 9), so
-/// holding them at reset changes nothing of its boot.
-constexpr std::array<gpio_num_t, 2> root_buttons{GPIO_NUM_1, GPIO_NUM_0};
+/**
+ * The board's two buttons, SW1 at GPIO 1 and SW2 at GPIO 0, to ground when pressed (the board's own firmware, SemiSemafor's
+ * pinout.hpp). Neither is a strapping pin of the ESP32-C3 (2, 8 and 9), so holding them at reset changes nothing of its
+ * boot. Their gestures come from a bricks `buttons::Pair` through a bricks event loop without a task of its own, which
+ * `poll` runs on the main loop, so that they reach the node on the task that owns it.
+ */
+class Switches {
+  public:
+    explicit Switches(ConsoleHardware& hardware)
+        : m_pair(m_pins.held(), now_ms()),
+          m_loop(Loop::create_basic(loop_args())),
+          m_sender(m_loop, 0),
+          m_hardware(hardware) {
+        listen(static_cast<bricks::buttons::Events*>(nullptr));
+    }
 
-void init_root_buttons() {
-    gpio_config_t input{};
+    /// Every pass of the main loop.
+    void poll(std::uint64_t now) {
+        m_pair.tick(now, m_pins.held(), m_sender);
+        m_loop.run(0);
+        m_hardware.buttons(m_pair.status());
+    }
 
-    for (const auto pin : root_buttons)
-        input.pin_bit_mask |= 1ULL << pin;
+    /// Both held, debounced, also since switching on: they make the device the root.
+    bool both_held() const {
+        const auto held = m_pair.held();
+        return held[0] && held[1];
+    }
 
-    input.mode = GPIO_MODE_INPUT;
-    input.pull_up_en = GPIO_PULLUP_ENABLE;
-    ESP_ERROR_CHECK(gpio_config(&input));
-}
+  private:
+    using Loop = bricks::events::EventLoopManaged<bricks::buttons::EventBase>;
 
-bool root_buttons_held() {
-    return std::all_of(root_buttons.begin(), root_buttons.end(), [](gpio_num_t pin) { return gpio_get_level(pin) == 0; });
-}
+    /// No task of its own: `poll` runs it. Room for more than a pass's events.
+    static esp_event_loop_args_t loop_args() {
+        esp_event_loop_args_t args{};
+        args.queue_size = 16;
+        args.task_name = nullptr;
+        return args;
+    }
+
+    bricks::buttons::GpioPair m_pins{GPIO_NUM_1, GPIO_NUM_0};
+    bricks::buttons::Pair m_pair;
+    Loop m_loop;
+    bricks::buttons::LoopSender<Loop> m_sender;
+    ConsoleHardware& m_hardware;
+
+    template <typename... Gestures>
+    void listen(bricks::utility::type_list::type<Gestures...>*) {
+        (m_loop.on<Gestures>([this](const Gestures& gesture) {
+            // A press in the first seconds may be the start of the root's buttons: it is not the game's.
+            if (gesture._start >= bricks::tet::RootHold::window_ms)
+                m_hardware.gesture(gesture);
+        }),
+         ...);
+    }
+};
 
 void restart() {
     printf("TET RESTARTING\n");
@@ -656,7 +728,7 @@ class Console {
 
             result = m_node->_events - before;
         } else if (name == "set") {
-            // A placeholder physical reading: `set button 1`.
+            // A placeholder physical reading: `set battery 40`.
             std::string reading;
             std::int32_t value = 0;
             in >> reading >> value;
@@ -753,7 +825,6 @@ class Console {
     // Each pass reads every frame heard since the last.
     Mesh mesh(bricks::tet::firmware_mesh(transport.my_address(), static_cast<std::uint16_t>(esp_random())), links);
 
-    init_root_buttons();
     const auto setting = load_root_setting();
 
     if (setting == bricks::tet::RootSetting::Made)
@@ -764,6 +835,7 @@ class Console {
     const auto console_hardware = std::make_unique<ConsoleHardware>();
     Leds leds(leds_pin);
     Console console(*console_hardware);
+    Switches switches(*console_hardware);
     PartialWatch watch;
     bool booted = false;
 
@@ -832,8 +904,9 @@ class Console {
                 stats.longest_tick_us = std::max(stats.longest_tick_us, esp_timer_get_time() - ticking);
                 watch.poll(node);
 
+                switches.poll(now_ms());
                 const auto since = role.listening_since();
-                const auto change = role.poll(now_ms(), now_ms(), since && node.heard_root(*since), root_buttons_held(),
+                const auto change = role.poll(now_ms(), now_ms(), since && node.heard_root(*since), switches.both_held(),
                                               console.becoming_root());
 
                 if (role.confirmed())

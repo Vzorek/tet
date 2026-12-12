@@ -8,11 +8,11 @@ Each type has a folder of its name in `devices/`.
 
 ### `semaphore`
 
-An ESP32-C3 board with lamps, which flash when the organizer looks for it, and two buttons: SW1 at GPIO 1 and SW2 at GPIO 0, to ground when pressed (the pins of the board's own firmware, SemiSemafor). Both held make it the [root](#one-of-them-is-the-root); the game does not hear them yet.
+An ESP32-C3 board with lamps, which flash when the organizer looks for it, and two buttons: SW1 at GPIO 1 and SW2 at GPIO 0, to ground when pressed (the pins of the board's own firmware, SemiSemafor). Both held as it starts make it the [root](#one-of-them-is-the-root).
 
 - **Root**: partial.
-- **Events**: `tap` and `light`, which come from the [console](console.md).
-- **Readings**: `button` and `battery`, set from the console.
+- **Events**: for each button, by `sw1_` or `sw2_` and its gesture: `pressed`, `released`, `clicked`, `double_clicked`, `hold_started` and `hold_ended`; `both_clicked`, a click of both at once; `tap` and `light`, which come from the [console](console.md).
+- **Readings**: `sw1` and `sw2`, 0 released, 1 pressed, 2 held past half a second; `battery`, set from the console.
 - **Screen**: prints what it would show.
 - **Console**: over USB.
 
@@ -110,7 +110,15 @@ A game needs a *root*: the device at the organizer's computer. Any device can be
 
 The indication stays as long as the device is the root, and no game can hide it; only a hard error and the organizer's blink go over it. As a device becomes the root, it flashes: blue on the lamps, LED and strips, ROOT in the bar of an `rg_box`. Held on a device that is the root already, the buttons only flash.
 
-`semaphore` and `s3-root` read their buttons in the firmware (`root_buttons` and `root_button` in their `main.cpp`).
+`semaphore` reads its buttons in the firmware as `Switches`, and `s3-root` as `root_button`, in their `main.cpp`.
+
+### The semaphore's buttons
+
+The gestures come from the bricks `buttons` component (its `docs/gestures.md`), a port of the button library of the tet-jaculus firmware. It debounces each button for 20 ms. A press held past 500 ms is a hold; a release not followed by a second press within 200 ms is a click; a second press makes a double click instead. A click waits 300 ms for the other button's, to become `both_clicked` in place of the two, so a click reaches the game about 300 ms after its release. Its events pass through a bricks event loop that the main loop runs, so the game takes them on the main loop's task.
+
+A button held while switching on is no press until it is let go. A gesture that begins within the first 10 seconds, when both buttons may be making the device the root, is not the game's; the root's buttons see the buttons' debounced levels, holds from switching on included.
+
+Unfinished: `bricks.commit` still names a bricks commit without the `buttons` component, so the semaphore builds only with `BRICKS_DIR` set to a bricks checkout that has it ([development](development.md)), and its `main/idf_component.yml` does not list it yet. Moving the pin adds it there.
 
 ### Falling back
 

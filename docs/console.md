@@ -83,13 +83,14 @@ Labels each card read next, one marking higher each time. `label off` ends it. D
 
 Acts as if the hardware made the event. Result: 1 if the game took it.
 
-- `semaphore`, `s3-root`: `tap`, `light`.
+- `semaphore`: `tap`, `light`, and its buttons' events, such as `sw1_clicked` and `both_clicked`.
+- `s3-root`: `tap`, `light`.
 - `rg_box`: also `primary`, `secondary`, `back`, `tick`.
 - `logic2`: its buttons, `left_up` to `right_enter`; not `tap` or `light`.
 
 ### `set <reading> <value>`
 
-Sets a reading that the game can ask for: `button` (0 at first) or `battery` (100). The value is decimal. Not on `rg_box` or `logic2`.
+Sets a reading that the game can ask for: `battery` (100 at first), and on `s3-root` also `button` (0). The value is decimal. Not on `rg_box` or `logic2`.
 
 ### `restart`
 

@@ -27,7 +27,8 @@ A tap makes the player's event `jump`. The game then decides whether it may happ
 `on` has a function for each button, by its name. It returns an event of the game, or nothing. It gets the device's clock in ms, and for a [card](cards.md) its host's id.
 
 - **`rg_box`**: `primary`, `secondary` and `back`, its buttons on the screen; `tick`, once a second.
-- **`semaphore`**, **`s3-root`**: `tap` and `light`, for now only from the [console](console.md).
+- **`semaphore`**: for each of its buttons SW1 and SW2, `sw1_` or `sw2_` and `pressed`, `released`, `clicked`, `double_clicked`, `hold_started` or `hold_ended`; `both_clicked`, a click of both at once ([how it tells them](devices.md#the-semaphores-buttons)); and `tap` and `light`, only from the [console](console.md).
+- **`s3-root`**: `tap` and `light`, only from the [console](console.md).
 - **`logic2`**: `left_up`, `left_down`, `left_left`, `left_right`, `left_enter`, and the same with `right_`.
 - **`generic`**: any name. Each becomes a button in the simulator.
 
@@ -130,7 +131,8 @@ definePoll<typeof pack>((now, hardware) => ({ trigger: hardware.read("button") >
 `definePoll` stands beside `defineAdapter`. It sees the device only, not the game.
 
 - **`rg_box`**: `card` is 1 while a card lies on the reader, `audio` while it plays.
-- **`semaphore`**, **`s3-root`**: `button` and `battery`, set from the console.
+- **`semaphore`**: `sw1` and `sw2`, 0 released, 1 pressed, 2 held past half a second; `battery`, set from the console.
+- **`s3-root`**: `button` and `battery`, set from the console.
 - **`logic2`**: each button by its event's name, 1 while it is held.
 - **`generic`**: any name. Each becomes a button in the simulator, 1 while held.
 

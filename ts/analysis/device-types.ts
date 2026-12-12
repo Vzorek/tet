@@ -10,7 +10,9 @@ export const interfaceNames: readonly string[] = ["nfc"];
  */
 const deviceTypes: Readonly<Record<string, { hosts?: readonly string[]; guestOf?: readonly string[]; events?: readonly string[] }>> = {
   rg_box: { hosts: ["nfc"], events: ["tap", "light", "primary", "secondary", "back", "tick"] },
-  semaphore: { events: ["tap", "light"] },
+  // Its buttons' gestures, by the bricks buttons component's names, and the console's two.
+  semaphore: { events: ["tap", "light", ...["sw1", "sw2"].flatMap(button => ["pressed", "released", "clicked", "double_clicked",
+    "hold_started", "hold_ended"].map(gesture => `${button}_${gesture}`)), "both_clicked"] },
   "s3-root": { events: ["tap", "light"] },
   logic2: { events: ["left_up", "left_down", "left_left", "left_right", "left_enter",
     "right_up", "right_down", "right_left", "right_right", "right_enter"] },
