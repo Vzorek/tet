@@ -904,8 +904,8 @@ class Node {
 
     /**
      * @brief What the organizer should know while the game goes on, or empty: not a hard error, the session renders and
-     * takes input as before. On a device, that its copy of the setup is not the root's; on the root, its own warnings,
-     * such as refused timeline events (docs/sessions.md).
+     * takes input as before. On a device, that its copy of the setup is not the root's, or that the root's session is of
+     * another format version; on the root, its own warnings, such as refused timeline events (docs/sessions.md).
      */
     std::string warning() const {
         const auto& control = m_device.state();
@@ -916,6 +916,9 @@ class Node {
 
         if (const auto session = m_session ? m_session->warning() : std::string{}; !session.empty())
             out += (out.empty() ? "" : "; ") + session;
+
+        if (const auto& foreign = m_device.foreign(); !foreign.empty())
+            out += (out.empty() ? "" : "; ") + foreign;
 
         return out;
     }

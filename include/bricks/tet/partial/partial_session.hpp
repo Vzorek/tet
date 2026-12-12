@@ -66,7 +66,7 @@ inline TimelineEvents::DataBytes timeline_event_bytes(const bayou::SessionGame& 
 }
 
 /**
- * @brief A session of a game with a partial root (package ABI 3): the device's or the root's play, timeline events and the
+ * @brief A session of a game with a partial root (of the format version, `format.hpp`): the device's or the root's play, timeline events and the
  * state carrier.
  *
  * The plan picks components by role, for the class the register lists this device with. A device with a part:

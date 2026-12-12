@@ -8,6 +8,8 @@ const source = (await readFile(new URL('../src/deployment.ts', import.meta.url),
 const {rootOver} = await import(link);
 const js = ts.transpileModule(source, {compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022}}).outputText;
 const {DeploymentController, ProxyTransport} = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'));
+// The format version the root says, this Tet's (docs/storage.md#format-version).
+const format = (await readFile(new URL('../../include/bricks/tet/format.hpp', import.meta.url), 'utf8')).match(/format_version = (\d+);/)[1];
 const observed = {mac:'aabbccddeeff',session:'00000000',setup:'0000',game:'0000000000000000',seq:'0',running:'0',error:'none',loaded:false,started:false};
 function port(reply) {
   let input; let written=''; const commands=[];
@@ -35,7 +37,7 @@ test('real shared RootProxy Wasm verifies chunks, staging, object hash and prese
   for(const scenario of ['success','leftover','wrong-hash','missing-object']) {
     let staged=scenario==='leftover'?5:0;
     const p=port(command=>{
-      if(command==='status')return 'log coexistence\nTET STATUS root=1 mac=aabbccddeeff session=0 setup=0 game=0 seq=0 running=0 started=0 error=none\r\n';
+      if(command==='status')return `log coexistence\nTET STATUS root=1 format=${format} mac=aabbccddeeff session=0 setup=0 game=0 seq=0 running=0 started=0 error=none\r\n`;
       if(command.startsWith('sync'))return `TET ERROR ${command}: unknown command\n`; // The new connection's first.
       if(command==='drop')return 'TET ERROR drop: unknown command\n'; // An older root, which keeps what was left over.
       if(command.startsWith('data ')){staged+=(command.length-5)/2;return `TET OK data ${staged.toString(16)}\n`;}

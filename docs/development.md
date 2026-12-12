@@ -94,7 +94,7 @@ Draws each `docs/diagrams/*.puml` to the SVG beside it, which the pages show. Co
 
 ## Changing a format
 
-Nothing reads old formats: after a change, rebuild the games, and erase the devices. Change also the marker by which devices refuse the old one: `control_format` in `device.hpp` for the journal, `s_version` in `replicator.hpp` for giving out games. Byte-for-byte examples of packages are in `test/fixtures`.
+Nothing reads old formats: after a change, rebuild the games, and erase the devices. Bump the [format version](storage.md#format-version) in the same change, `format_version` in `include/bricks/tet/format.hpp` and `formatVersion` in `ts/analysis/format.ts`: by it devices refuse games, setups, notes, registers and journals of another version, and fetch no objects from a device of one. Byte-for-byte examples of packages are in `test/fixtures`.
 
 The number of the firmware is in `devices/VERSION`.
 

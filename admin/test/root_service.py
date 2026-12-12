@@ -432,6 +432,21 @@ with service() as (root, request, port):
     assert request({'op':'install-package', **observation(request), 'artifact':package})[0] == 409
     assert all(c == 'status' for c in root.commands[before:])
     root.running = 0
+    # A root of another format version, or of older firmware that says none, would refuse the game: the page says why
+    # and sends nothing. So does a game of another format version than the page's.
+    for said, why in ((root.format + 1, f'this game needs Tet format {root.format}; the root has format {root.format + 1}: rebuild the game'),
+                      (root.format - 1, f'the root has format {root.format - 1}: reflash the root'),
+                      (None, 'the root has an older Tet without a format: reflash the root')):
+        actual, root.format = root.format, said
+        before = len(root.commands)
+        code, body = request({'op':'install-package', **observation(request), 'artifact':package})
+        assert code == 409 and why in body['error'], (code, body)
+        assert all(c == 'status' for c in root.commands[before:])
+        root.format = actual
+    for version in (root.format - 1, root.format + 1):
+        other = package[:2] + version.to_bytes(2, 'little').hex() + package[6:]
+        code, body = request({'op':'inspect-package', 'artifact':other})
+        assert code == 400 and f'this game needs Tet format {version}; this page has format {root.format}' in body['error'], body
     # Enlarge a structurally valid fixture's first logic range to the 64 KiB library limit.
     # Its stub code is not executed by inspection or this transport simulator.
     data = bytes.fromhex(package)

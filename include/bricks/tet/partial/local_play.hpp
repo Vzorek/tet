@@ -111,7 +111,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
     BasicLocalPlay(Game& game, DeviceJournal& journal, StateCarrier& carrier, Outbox& outbox)
         : m_game(game), m_journal(journal), m_carrier(carrier), m_outbox(outbox), m_interactions(game, carrier) {
-        if (game.abi() != PackageIndex::runtime_abi ||
+        if (game.abi() != format_version ||
             game.field_count() + game.component_count() > bayou::device_limits::fields)
             throw std::invalid_argument("not a partial-root runtime class");
     }

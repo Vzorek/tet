@@ -39,7 +39,7 @@ struct PackageSpec {
     std::uint32_t revision = 1;
     Reconciliation reconciliation = Reconciliation::Never;
     RootType required_root = RootType::Partial;
-    std::uint8_t abi = PackageIndex::runtime_abi; ///< Another number is refused.
+    std::uint16_t format = format_version; ///< Another number is refused.
     std::uint32_t setup_schema_hash = 0;
     std::vector<PackageIndex::Key> keys{};
     std::vector<PackageIndex::Environment> environment{};
@@ -55,11 +55,11 @@ struct PackageSpec {
 /// Package bytes, as documented in package.hpp. An independent test encoder: the TypeScript build is the real one.
 inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
     std::vector<std::uint8_t> out{detail::package_magic};
+    detail::put(out, spec.format, 2);
     detail::put_string(out, spec.name, 2);
     detail::put(out, spec.revision, 4);
     detail::put(out, static_cast<std::uint8_t>(static_cast<unsigned>(spec.reconciliation) << 1), 1);
     detail::put(out, static_cast<std::uint8_t>(spec.required_root), 1);
-    detail::put(out, spec.abi, 1);
 
     detail::put(out, spec.setup_schema_hash, 4);
     detail::put_count(out, spec.keys.size());

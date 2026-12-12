@@ -3,6 +3,7 @@
 #include "bricks/tet/device_identifier.hpp"
 #include "bricks/tet/codec.hpp"
 #include "bricks/tet/device_id.hpp"
+#include "bricks/tet/format.hpp"
 #include "bricks/tet/root_type.hpp"
 #include "bricks/tet/wire.hpp"
 
@@ -11,6 +12,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <string_view>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -56,8 +58,9 @@ inline std::uint64_t get_varint(Reader& in, unsigned max_bits) {
 
 } // namespace detail
 
-/// Bytes of a register packet before its entry count: the magic, seq, session, root, game, setup and root type.
-inline constexpr std::size_t register_header_bytes = 1 + 8 + 4 + device_id_bytes + 8 + 2 + 8 + 1;
+/// Bytes of a register packet before its entry count: the magic, format version, seq, session, root, game, setup and
+/// root type.
+inline constexpr std::size_t register_header_bytes = 1 + 2 + 8 + 4 + device_id_bytes + 8 + 2 + 8 + 1;
 
 /**
  * @brief One entry of a session's timeline: a start, a pause, the begin or end of provisioning, or an event the game's
@@ -123,7 +126,7 @@ struct TimelineEntry {
  */
 struct Timeline {
     /// Bytes the register packet leaves in one datagram for its entries: 1,447 less its header, the entry count and
-    /// the packet's clock (40).
+    /// the packet's clock (50), 1,397.
     static constexpr std::size_t capacity = bayou::max_datagram_bytes - (register_header_bytes + 2 + 8);
     /// Bytes of a start or pause after another entry, at its widest: the type and a difference of up to a u32.
     static constexpr std::size_t boundary_bytes = 1 + 5;
@@ -416,6 +419,9 @@ struct RegisterPacket {
 namespace detail {
 
 constexpr std::uint8_t register_magic = 'R';
+/// What a device says of a register of another format version (`FormatMismatch`), and what to do when it is older.
+constexpr std::string_view register_name = "the root's session";
+constexpr std::string_view register_remedy = "reflash the root with the Tet of this device";
 
 /**
  * Timeline entries as the register encodes them, without their count: each a u8 type, its time as a varint (the
@@ -457,6 +463,7 @@ inline void get_entries(Reader& in, std::uint64_t count, std::vector<TimelineEnt
 
 inline std::vector<std::uint8_t> put_register(const Register& state) {
     std::vector<std::uint8_t> out{register_magic};
+    put(out, format_version, 2);
     put(out, state.seq, 8);
     put(out, state.session, 4);
     put(out, state.root, device_id_bytes);
@@ -474,6 +481,7 @@ inline Register get_register(Reader& in) {
     if (in.get(1) != register_magic)
         throw std::runtime_error("unknown register format");
 
+    require_format(register_name, in.get(2), register_remedy);
     Register out;
     out.seq = in.get(8);
     out.session = static_cast<std::uint32_t>(in.get(4));

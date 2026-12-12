@@ -16,7 +16,7 @@ The bar on top has the buttons for playing, the panel on the right those for pre
 
 Press **Prepare**, the wrench.
 
-1. **Install the game**: the file icon, then the file that Studio exported, then the arrow beside its name. Once for each root, while no game runs.
+1. **Install the game**: the file icon, then the file that Studio exported, then the arrow beside its name. Once for each root, while no game runs. Its details show the [format version](storage.md#format-version) it was built for; a root of another refuses it, and the page says whether to reflash the root or rebuild the game.
 2. **Make it ready**: press the game. It loads on the root, paused.
 3. **Switch the devices on**, near the root. They join by themselves.
 4. **Give each a class**: in the list on the left, such as player or charger. Tick several to give all of them one. The lamp makes a device blink.

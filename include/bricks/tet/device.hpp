@@ -46,7 +46,8 @@ class BasicDevice {
         const auto format = stored_format(m_journal.log());
 
         if (format && *format != control_format)
-            throw std::runtime_error("unsupported session-control journal; clear legacy storage explicitly");
+            throw std::runtime_error("the journal is of another Tet format than this device's (" +
+                                     std::to_string(format_version) + "): erase it with wipe");
 
         if (const auto& control = m_journal.control()) {
             detail::Reader in{.bytes = *control, .offset = 4};
@@ -227,6 +228,11 @@ class BasicDevice {
     /// `Airtime::Priority::Register`.
     Airtime::Source& neighbours() {
         return m_neighbours;
+    }
+
+    /// Why the last register heard was refused, if it was of another format version: what to reflash. Empty otherwise.
+    std::string foreign() const {
+        return m_foreign ? FormatMismatch::describe(detail::register_name, *m_foreign, detail::register_remedy) : std::string{};
     }
 
     const Register& state() const {
@@ -488,7 +494,8 @@ class BasicDevice {
     static constexpr std::uint64_t s_filter_ms = 30'000;
     /// How fast a clock moves toward its best sample, in ms a second (`slew`).
     static constexpr std::uint64_t s_slew_ms_per_s = 100;
-    static constexpr std::uint32_t control_format = 0x37435942;
+    /// The marker of a control record: "TC" and the format version (`format_version`).
+    static constexpr std::uint32_t control_format = 0x54430000u | format_version;
     std::function<void(const Register&)> m_authorize_root_session;
     BasicDeviceJournal<Log> m_journal;
     Register m_register;
@@ -515,6 +522,7 @@ class BasicDevice {
     std::optional<std::uint64_t> m_held_ms; ///< Since when it keeps a clock of its own that ran further than the root's.
     std::uint64_t m_spoke_ms = 0;  ///< When this device last told its neighbours of its register.
     std::optional<std::uint64_t> m_news_ms; ///< When a register came with a command not known yet.
+    std::optional<std::uint16_t> m_foreign; ///< The format version of the last register heard, if not this firmware's.
     bool m_whole_turn = false;     ///< This turn sends the whole register, not a summary.
     std::optional<std::uint64_t> m_full_at; ///< When to send the whole register to a neighbour that is behind.
     std::uint64_t m_ahead_seq = 0;          ///< The newest counter a neighbour's summary had.
@@ -873,10 +881,14 @@ class BasicDevice {
 
         try {
             packet = decode_register_packet(bytes);
+        } catch (const FormatMismatch& mismatch) {
+            m_foreign = mismatch.found();
+            return Receive::Rejected;
         } catch (const std::exception&) {
             return Receive::Rejected;
         }
 
+        m_foreign.reset();
         auto& received = packet.state;
         const bool same = same_session(received);
         const bool is_new = received.seq > m_register.seq;

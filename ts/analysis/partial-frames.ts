@@ -73,10 +73,10 @@ function capturedBytes(captures: readonly Capture[]): number {
  */
 export const timelineBudget = {
   /**
-   * Entry bytes: the datagram less the register's header (format, counter, session, root, game, setup number, setup
-   * hash, kind of root), the entry count and the packet's clock (docs/sessions.md).
+   * Entry bytes: the datagram less the register's header (magic, format version, counter, session, root, game, setup
+   * number, setup hash, kind of root), the entry count and the packet's clock (docs/sessions.md).
    */
-  capacity: partialFrames.datagramBytes - (1 + 8 + 4 + 6 + 8 + 2 + 8 + 1 + 2 + 8),
+  capacity: partialFrames.datagramBytes - (1 + 2 + 8 + 4 + 6 + 8 + 2 + 8 + 1 + 2 + 8),
   /** The first start at its widest: the type and an absolute time of up to 2^60. */
   firstStartBytes: 1 + 9,
   /** Kept for a root restart's pause, the start after it and one more restart's pause. */

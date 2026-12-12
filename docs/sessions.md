@@ -39,7 +39,7 @@ The root also keeps the devices it admitted (`Register::admitted`) in its journa
 
 The list of all starts and pauses, of the begins and ends of [provisioning](#provisioning), and of the game's timeline events, in order, with their times (`Timeline`, `TimelineEntry`). It is sent whole, so a device that was away learns all it missed.
 
-It has room for 1399 bytes. When it is full the root refuses more of the game's events, and the game goes on; some room is kept for the organizer's pauses. Provisioning begins only if there is room for its end and a start after it.
+It has room for 1397 bytes. When it is full the root refuses more of the game's events, and the game goes on; some room is kept for the organizer's pauses. Provisioning begins only if there is room for its end and a start after it.
 
 Each start, pause, begin and end of provisioning begins a new *phase* (`Timeline::phase`). A correction belongs to the phase it was made in.
 

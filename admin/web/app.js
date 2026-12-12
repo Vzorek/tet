@@ -1062,6 +1062,10 @@ function showPackage() {
 $('package-file').onclick = () => { $('package-file').value = ''; };
 $('install-package').onclick = installPackage;
 async function installPackage() {
+  // A root of another format version would refuse the game: say so before sending it (docs/storage.md#format-version).
+  if (selectedPackage && observedRoot && observedRoot.format !== String(selectedPackage.format)) {
+    notice(t('formatMismatch', { game: selectedPackage.format, root: observedRoot.format || t('noFormat') }), true); return;
+  }
   if (!selectedPackage || observedRoot?.running !== '0' || !await ask($('install-package').offsetParent ? $('install-package') : $('tool-ready'), t('installQ', { name: selectedPackage.name, n: selectedPackage.revision }), t('install'), t('installNote'))) return;
   rootGames = null;
   const result = await rootCommand('install-package', {artifact:selectedPackage.artifact});

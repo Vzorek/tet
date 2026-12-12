@@ -1228,7 +1228,7 @@ export declare function defineAdapter<C, T extends DeviceType | undefined = unde
   factory: (game: AdapterGame<C>) => Adapter<C, T>): void;
 /**
  * A timeline event's data: named event inputs (`event.u32`, `event.list`). One timeline event must fit the session's timeline,
- * 1,362 bytes for the game's events (docs/sessions.md).
+ * 1,357 bytes for the game's events (docs/sessions.md).
  */
 export type TimelineEventDataMap = Readonly<Record<string, EventSpec<unknown>>>;
 /** What a timeline event or request is sent with: one argument per name of its data. */

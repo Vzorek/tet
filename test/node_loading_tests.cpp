@@ -275,26 +275,61 @@ void missing_objects_are_retried(const Packages& packages) {
             "the part is played once the last object arrives");
 }
 
-/// A game built for another runtime ABI than 2 is never stored: the library refuses it, so a device of a session of it
-/// waits for the game, without an error.
-void packages_of_another_runtime_abi_are_refused(const Packages& packages) {
+/// A game built for another format version than this firmware's is never stored: the library refuses it with what to
+/// do, older or newer, so a device of a session of it waits for the game, without an error. Its own version is stored.
+void packages_of_another_format_are_refused(const Packages& packages) {
     Resident resident(player_mac);
-    auto legacy = packages.partial;
-    const auto abi = 1 + 2 + packages.partial_name.size() + 4 + 2;
-    require(legacy[abi] == tet::PackageIndex::runtime_abi, "the package is built for runtime ABI 3");
+    const auto at = 1; // The version follows the package's magic.
+    require(packages.partial[at] == (tet::format_version & 0xff) && packages.partial[at + 1] == tet::format_version >> 8,
+            "the package is built for this firmware's format version");
 
-    legacy[abi] = 1;
-    const auto message = "unsupported package runtime ABI: rebuild this game";
-    require(refusal([&] { tet::decode_package_index(legacy); }) == message, "an ABI 1 index is refused");
-    require(refusal([&] { resident.put(legacy); }) == message, "and so is storing the game");
+    const auto version = [&](std::uint16_t number) {
+        auto out = packages.partial;
+        out[at] = static_cast<std::uint8_t>(number);
+        out[at + 1] = static_cast<std::uint8_t>(number >> 8);
+        return out;
+    };
+    const auto current = std::to_string(tet::format_version);
+    const auto older = version(tet::format_version - 1);
+    const auto newer = version(tet::format_version + 1);
+    const auto said = "this game needs Tet format " + std::to_string(tet::format_version - 1) +
+                      "; this device has format " + current + ": rebuild it with this Tet";
+    const auto told = "this game needs Tet format " + std::to_string(tet::format_version + 1) +
+                      "; this device has format " + current + ": reflash this device with a newer Tet";
+    require(refusal([&] { tet::decode_package_index(older); }) == said, "an older game is refused: rebuild it");
+    require(refusal([&] { resident.put(older); }) == said, "and so is storing it");
+    require(refusal([&] { tet::decode_package_index(newer); }) == told, "a newer game is refused: reflash");
+    require(refusal([&] { resident.put(newer); }) == told, "and so is storing it");
 
-    const auto game = tet::object_id(legacy);
-    require(!resident.node->library().contains(game), "it is not in the library");
+    for (const auto& refused : {older, newer})
+        require(!resident.node->library().contains(tet::object_id(refused)), "neither is in the library");
+
+    const auto game = tet::object_id(newer);
     resident.put(tet::encode(lineup(packages.partial_name, 1, {})));
     resident.follow(1, 1, game);
     require(resident.node->status() == Status::Waiting && resident.node->problem().starts_with("waiting for game ") &&
                 !resident.node->error(),
             "a device of a session of it waits for the game");
+
+    Resident other(player_mac);
+    other.put(version(tet::format_version));
+    require(other.node->library().contains(tet::object_id(packages.partial)), "the game of this version is stored");
+
+    // A root of another firmware: its register is not taken, the device keeps its session and warns what to reflash.
+    const auto session = other.node->device().state().session;
+    auto foreign = command(2, 2, tet::object_id(packages.partial));
+    foreign[1] = static_cast<std::uint8_t>(tet::format_version + 1);
+    foreign[2] = static_cast<std::uint8_t>((tet::format_version + 1) >> 8);
+    other.node->receive(root_mac, foreign, 0);
+    require(other.node->device().state().session == session &&
+                other.node->warning() == "the root's session needs Tet format " +
+                                             std::to_string(tet::format_version + 1) + "; this device has format " +
+                                             current + ": reflash this device with a newer Tet",
+            "a register of another version is not taken, and the device says why");
+
+    other.node->receive(root_mac, command(2, 2, tet::object_id(packages.partial)), 0);
+    require(other.node->device().state().session == 2 && other.node->warning().empty(),
+            "one of this version is, and the warning ends");
 }
 
 void deterministic_failures_wait_for_another_run(const Packages& packages) {
@@ -732,7 +767,8 @@ void legacy_control_storage_is_cleared_explicitly(const Packages& packages) {
     const auto boot = [&] {
         Node(flash.storage(), player_mac, "generic", "player", tet::bayou::link_datagram_bytes, false, [] { return 1; });
     };
-    require(refusal(boot) == "unsupported session-control journal; clear legacy storage explicitly",
+    require(refusal(boot) == "the journal is of another Tet format than this device's (" +
+                                 std::to_string(tet::format_version) + "): erase it with wipe",
             "legacy storage is refused, not wiped");
 
     std::uint64_t game = 0;
@@ -777,7 +813,7 @@ int main(int argc, char** argv) {
     unassigned_devices_need_no_game(packages);
     invalid_assignments_do_not_run(packages);
     missing_objects_are_retried(packages);
-    packages_of_another_runtime_abi_are_refused(packages);
+    packages_of_another_format_are_refused(packages);
     deterministic_failures_wait_for_another_run(packages);
     the_root_validates_setups(packages);
     loading_reads_only_the_needed_code(packages);

@@ -502,7 +502,7 @@ class JsGame final {
         return m_event_count;
     }
 
-    /// The execution ABI the logic declared: 1 runs on Bayou replicas, 3 (`PackageIndex::runtime_abi`) in the
+    /// The execution ABI the logic declared: 1 runs on Bayou replicas, the format version (`format_version`) in the
     /// partial-root runtime.
     std::uint32_t abi() const {
         return m_abi;
@@ -1497,7 +1497,7 @@ class JsGame final {
     static constexpr std::uint16_t no_component = 0xffff;
     static constexpr std::size_t no_entry = static_cast<std::size_t>(-1);
     static constexpr std::uint32_t bayou_abi = 1;
-    static constexpr std::uint32_t partial_abi = PackageIndex::runtime_abi;
+    static constexpr std::uint32_t partial_abi = format_version;
 
     /// An entry of the handler: a class event, or (partial-root runtime) a request rule or a reaction, after the
     /// events.
@@ -1889,7 +1889,8 @@ class JsGame final {
 
     void install(jac::Module& module) {
         jac::FunctionFactory ff(m_seat.machine().context());
-        // Logic for the partial-root runtime passes ABI 3 third; Bayou logic passes nothing, which reads as ABI 1.
+        // Logic for the partial-root runtime passes the format version third; Bayou logic passes nothing, which reads as
+        // ABI 1.
         module.addExport("configure", ff.newFunction([this](bool owner, double code, jac::Value abi) {
             registration(Phase::Logic);
             if (m_configured)
@@ -1900,8 +1901,8 @@ class JsGame final {
                 throw std::runtime_error("invalid class code");
 
             m_abi = abi.isUndefined() ? bayou_abi : word(abi.to<double>());
-            if (m_abi != bayou_abi && m_abi != partial_abi)
-                throw std::runtime_error("unsupported logic ABI");
+            if (m_abi != bayou_abi)
+                require_format("this game's logic", m_abi);
 
             m_configured = true;
             m_owner_scoped = owner;
@@ -4083,8 +4084,8 @@ std::unique_ptr<Game> load_class(const PackageIndex& index, const PackageCode& c
     if (game->class_id() != class_index + 1 || game->owner_scoped() != index.classes[class_index].owner_scoped)
         throw std::runtime_error("class code does not match package catalog");
 
-    if (game->abi() != PackageIndex::runtime_abi)
-        throw std::runtime_error("class logic does not match the package's runtime ABI");
+    if (game->abi() != format_version)
+        throw std::runtime_error("class logic is not of the package's format version");
 
     return game;
 }

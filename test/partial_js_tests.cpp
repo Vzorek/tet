@@ -1,4 +1,4 @@
-// JsGame in the partial-root runtime (package ABI 3), session on the golden package the TypeScript build pins
+// JsGame in the partial-root runtime (of the format version), session on the golden package the TypeScript build pins
 // (ts/test/partial-package.test.ts). See docs/architecture.md, step 4.
 
 #include "bricks/tet/game/js_game.hpp"
@@ -24,7 +24,19 @@
 
 namespace bayou = bricks::tet::bayou;
 using bricks::tet::PackageIndex;
+
+/// `logic` with `@FORMAT@` read as the build writes it in `configure`: this firmware's format version.
+std::string versioned(std::string logic) {
+    const std::string token = "@FORMAT@", version = std::to_string(bricks::tet::format_version);
+
+    for (auto at = logic.find(token); at != std::string::npos; at = logic.find(token, at + version.size()))
+        logic.replace(at, token.size(), version);
+
+    return logic;
+}
+
 using Game = bayou::SessionGame;
+
 using Entry = Game::Entry;
 using Outcome = Game::Outcome;
 using Bytes = std::vector<std::uint8_t>;
@@ -166,12 +178,12 @@ Golden store(bricks::tet::Library& library, std::span<const std::uint8_t> bytes)
     return {.library = library, .id = id, .index = bricks::tet::decode_package_index(library.package_source(id))};
 }
 
-/// The package says ABI 3, and each class's logic declared it; the class layout is the build's.
+/// The package says the format version, and each class's logic declared it; the class layout is the build's.
 void layout(const Golden& golden) {
 
     const auto player = golden.load("player");
     const auto referee = golden.load("game");
-    require(player->abi() == 3 && referee->abi() == 3);
+    require(player->abi() == bricks::tet::format_version && referee->abi() == bricks::tet::format_version);
     require(player->field_count() == 6 && player->component_count() == 3);
     require(referee->field_count() == 1 && referee->component_count() == 2);
 
@@ -350,21 +362,21 @@ void referee_rules(const Golden& golden) {
     require(emitted.timeline_events == std::vector{Emitted::Message{bonus, {0}}});
 }
 
-/// A class records no creation times, and the pause byte has no pausable bit; a package of another runtime ABI is
+/// A class records no creation times, and the pause byte has no pausable bit; a package of another format version is
 /// refused.
 void package_bytes(bricks::tet::Library& library, std::vector<std::uint8_t> bytes) {
-    constexpr std::size_t pause = 1 + 2 + 14 + 4; // 'G', str16 "partial-golden", revision.
-    constexpr std::size_t abi = pause + 2;
-    require(bytes[pause] == 0 && bytes[abi] == 3);
+    constexpr std::size_t version = 1;                // After 'G'.
+    constexpr std::size_t pause = 1 + 2 + 2 + 14 + 4; // 'G', the version, str16 "partial-golden", revision.
+    require(bytes[pause] == 0 && (bytes[version] | bytes[version + 1] << 8) == bricks::tet::format_version);
 
     require(!store(library, bytes).load("player")->records_creation());
     auto pausable = bytes;
     pausable[pause] = 1;
     require(throws([&] { bricks::tet::decode_package_index(pausable); }));
 
-    for (const std::uint8_t other : {2, 4}) {
+    for (const int other : {bricks::tet::format_version - 1, bricks::tet::format_version + 1}) {
         auto unknown = bytes;
-        unknown[abi] = other;
+        unknown[version] = static_cast<std::uint8_t>(other);
         require(throws([&] { bricks::tet::decode_package_index(unknown); }));
     }
 }
@@ -376,7 +388,7 @@ void package_bytes(bricks::tet::Library& library, std::vector<std::uint8_t> byte
 void atomic_events() {
     const std::string logic = R"(
         (function(n) {
-            n.configure(false, 1, 3);
+            n.configure(false, 1, @FORMAT@);
             n.field([0, 0, 100, 0, 3, 0, 1, 0, 0, 1, 1, 0]);
             n.field([1, 0, 100, 0, 0, 0, 2, 0, 0, 1, 1, 1]);
             n.event(1, false, 0, 255, 0, 255, 0);
@@ -387,7 +399,7 @@ void atomic_events() {
             });
         })(__mjaculusModules["tet-bayou"]);
     )";
-    Game game(logic, std::nullopt);
+    Game game(versioned(logic), std::nullopt);
     auto state = game.initial();
     Heard heard;
     Emitted emitted;
@@ -408,7 +420,7 @@ void atomic_events() {
 void widths() {
     const std::string logic = R"(
         (function(n) {
-            n.configure(false, 1, 3);
+            n.configure(false, 1, @FORMAT@);
             n.field([0, 0, 255, 0, 250, 0, 1, 0, 0, 1, 1, 0]);
             n.field([1, 0, 65535, 0, 65530, 0, 2, 0, 0, 1, 2, 1]);
             n.field([2, 0, 4294967295, 0, 7, 0, 3, 0, 0, 1, 4, 3]);
@@ -427,7 +439,7 @@ void widths() {
             });
         })(__mjaculusModules["tet-bayou"]);
     )";
-    Game game(logic, std::nullopt);
+    Game game(versioned(logic), std::nullopt);
     auto state = game.initial();
     Heard heard;
     Emitted emitted;
@@ -466,7 +478,7 @@ void widths() {
 void branched_rules() {
     const std::string logic = R"(
         (function(n) {
-            n.configure(true, 1, 3);
+            n.configure(true, 1, @FORMAT@);
             n.field([0, 0, 100, 0, 0, 0, 1, 0, 0, 1, 1, 0]);
             n.event(1, true, 0, 255, 0, 255, 0);
             n.rule(2, 1);
@@ -486,7 +498,7 @@ void branched_rules() {
             });
         })(__mjaculusModules["tet-bayou"]);
     )";
-    Game game(logic, std::nullopt);
+    Game game(versioned(logic), std::nullopt);
     auto state = game.initial();
     Heard heard;
     Emitted emitted;
@@ -510,7 +522,7 @@ void branched_rules() {
     // A guard of an arm that throws stops the game, as the rule's own does.
     auto throwing = logic;
     throwing.replace(throwing.find("n.read(0) === 1"), 15, "boom()");
-    Game thrower(throwing, std::nullopt);
+    Game thrower(versioned(throwing), std::nullopt);
     state = thrower.initial();
     std::optional<bricks::tet::Error> error;
 
@@ -525,7 +537,7 @@ void branched_rules() {
 
     auto broken = logic;
     broken.replace(broken.find("n.arm(2, 4, 2)"), 14, "n.arm(1, 4, 2)"); // An event's arms are events.
-    require(throws([&] { Game(broken, std::nullopt); }));
+    require(throws([&] { Game(versioned(broken), std::nullopt); }));
 }
 
 /**
@@ -550,7 +562,7 @@ void arms_past_a_container() {
             });
         })(__mjaculusModules["tet-bayou"]);
     )";
-    Game game(logic, std::nullopt);
+    Game game(versioned(logic), std::nullopt);
     auto state = game.initial();
     const auto app = game.application();
 
@@ -570,7 +582,7 @@ void shared_engine() {
         return R"(
             (function(n) {
                 n.configure(true, )" +
-               std::to_string(step) + R"(, 3);
+               std::to_string(step) + R"(, @FORMAT@);
                 n.field([0, 0, 100, 0, 0, 0, 1, 0, 0, 1, 1, 0]);
                 n.event(1, true, 0, 255, 0, 255, 0);
                 n.install(function(event, phase) { if (phase !== 0) n.add(0, )" +
@@ -590,7 +602,7 @@ void shared_engine() {
     };
     const auto engine = std::make_shared<bayou::JsEngine>(Game::arena_bytes);
     const auto load = [&](const std::string& code, const std::string& name) {
-        return std::make_unique<Game>([=] { return code; }, [=] { return adapter(name); }, engine);
+        return std::make_unique<Game>([=] { return versioned(code); }, [=] { return adapter(name); }, engine);
     };
     auto guest = load(logic(1), "guest");
     auto host = load(logic(10), "host");
@@ -625,7 +637,7 @@ void devices_table_checked() {
     const auto load = [&](const std::string& fields) {
         const std::string code = R"(
             (function(n) {
-                n.configure(true, 1, 3);
+                n.configure(true, 1, @FORMAT@);
                 n.field([0, 0, 100, 0, 0, 0, 1, 0, 0, 1, 1, 0]);
                 )" + fields + R"(
                 n.event(1, true, 0, 255, 0, 255, 0);
@@ -635,7 +647,7 @@ void devices_table_checked() {
         const std::string adapter = R"(
             (function(n) { n.adapter(function() { return []; }); })(__mjaculusModules["tet-bayou"]);
         )";
-        return std::make_unique<Game>([=] { return code; }, [=] { return adapter; }, engine);
+        return std::make_unique<Game>([=] { return versioned(code); }, [=] { return adapter; }, engine);
     };
 
     require(!throws([&] { load("n.field([1, 0, 0, 1], 4); n.field([1, 1, 0, 255], 4); n.field([0, 1, 0, 1, 0, 1, 1], 5);"); }));
@@ -661,7 +673,7 @@ void devices_table_checked() {
 void clamps() {
     const std::string logic = R"(
         (function(n) {
-            n.configure(false, 1, 3);
+            n.configure(false, 1, @FORMAT@);
             n.field([0, 10, 200, 0, 50, 0, 1, 0, 0, 1, 1, 0]);
             n.field([1, 5, 1000, 0, 500, 0, 2, 0, 0, 3, 2, 1]);
             for (var e = 1; e <= 4; ++e) n.event(e, false, 0, 255, 0, 255, 0);
@@ -675,7 +687,7 @@ void clamps() {
             });
         })(__mjaculusModules["tet-bayou"]);
     )";
-    Game game(logic, std::nullopt);
+    Game game(versioned(logic), std::nullopt);
     auto state = game.initial();
     Heard heard;
     Emitted emitted;
@@ -698,7 +710,7 @@ void clamps() {
 void containers() {
     const std::string logic = R"(
         (function(n) {
-            n.configure(false, 1, 3);
+            n.configure(false, 1, @FORMAT@);
             n.field([0, 0, 100, 0, 0, 0, 1, 0, 0, 1, 1, 0]);
             n.field([3, 4, 0, 14, 0, 1], 0);
             n.field([2, 48, 0, 281474976710654, 0, 3], 1);
@@ -722,7 +734,7 @@ void containers() {
             n.renderer(function() { return n.read(0, 0, 0) + " " + n.read(0, 1, 2) + " " + n.read(1, 2, 0) + " " + n.read(2, 3, 60); });
         })(__mjaculusModules["tet-bayou"]);
     )";
-    Game game(logic, adapter);
+    Game game(versioned(logic), adapter);
     auto state = game.initial();
     Heard heard;
     Emitted emitted;
@@ -762,7 +774,7 @@ void containers() {
 void adapter_game() {
     const std::string logic = R"(
         (function(n) {
-            n.configure(false, 1, 3);
+            n.configure(false, 1, @FORMAT@);
             n.field([0, 0, 100, 0, 5, 0, 1, 0, 0, 1, 1, 0]);
             n.field([1, 0, 1, 0, 1, 0, 2, 0, 0, 1, 1, 1]);
             n.field([3, 4, 0, 14, 0, 2], 0);
@@ -821,7 +833,7 @@ void adapter_game() {
         return false;
     };
 
-    Game game(logic, adapter);
+    Game game(versioned(logic), adapter);
     auto state = game.initial();
     require(game.render(state, false, {.game = 70}) == "none 5 true 5 0   false 70 undefined undefined");
 
@@ -869,7 +881,7 @@ void global_device() {
     namespace partial = bricks::tet::partial;
     const std::string logic = R"(
         (function(n) {
-            n.configure(true, 1, 3);
+            n.configure(true, 1, @FORMAT@);
             n.field([0, 0, 100, 0, 0, 0, 65537, 0, 0, 1, 1, 0]);
             n.field([1, 0, 3, 0, 0, 0, 65538, 0, 0, 3, 1, 1]);
             n.field([2, 0, 255, 0, 0, 0, 65539, 0, 0, 3, 1, 2]);
@@ -890,7 +902,7 @@ void global_device() {
     )";
     enum Word : std::size_t { Ecto, Score, Late };
 
-    Game game(logic, adapter);
+    Game game(versioned(logic), adapter);
     esp_partition_t flash(16 * 4096);
     bricks::tet::DeviceJournal journal(&flash);
     require(journal.start_session(Bytes{1}));
@@ -928,7 +940,7 @@ void random_draws() {
     namespace partial = bricks::tet::partial;
     const std::string logic = R"(
         (function(n) {
-            n.configure(true, 1, 3);
+            n.configure(true, 1, @FORMAT@);
             n.field([0, 0, 255, 0, 0, 0, 65537, 0, 0, 1, 1, 0]);
             n.field([1, 0, 255, 0, 0, 0, 65538, 0, 0, 1, 1, 1]);
             n.field([2, 0, 255, 0, 0, 0, 65539, 0, 0, 1, 1, 2]);
@@ -960,7 +972,7 @@ void random_draws() {
         return bayou::detail::bounded_capture(bayou::detail::capture_word(context, 1, code, element), min, max);
     };
 
-    Game game(logic, adapter);
+    Game game(versioned(logic), adapter);
     esp_partition_t flash(16 * 4096);
     bricks::tet::DeviceJournal journal(&flash);
     require(journal.start_session(Bytes{1}));
@@ -998,7 +1010,7 @@ void random_draws() {
  */
 const std::string views_logic = R"(
     (function(n) {
-        n.configure(true, 1, 3);
+        n.configure(true, 1, @FORMAT@);
         n.field([0, 0, 65535, 0, 0, 0, 65537, 0, 0, 1, 2, 0]);
         n.field([1, 0, 3, 0, 0, 0, 65538, 0, 0, 3, 1, 2]);
         n.field([2, 0, 255, 0, 0, 0, 65539, 0, 0, 3, 1, 3]);
@@ -1069,7 +1081,7 @@ void views() {
     enum Word : std::size_t { Ecto, Score };
     const std::array shown{lights(false), lights(true)};
 
-    Game game(views_logic, views_adapter);
+    Game game(versioned(views_logic), views_adapter);
     const Alone alone;
     const auto at = [](std::uint64_t now) {
         return bayou::DeviceTime{.now = now, .game = static_cast<std::uint32_t>(now)};
@@ -1147,7 +1159,7 @@ void root_views() {
     using Result = partial::RootViews::Result;
 
     const Alone alone;
-    const auto load = [](std::size_t) { return std::make_unique<Game>(views_logic, views_adapter); };
+    const auto load = [](std::size_t) { return std::make_unique<Game>(versioned(views_logic), views_adapter); };
     const auto at = [](std::uint64_t second) {
         const auto ms = static_cast<std::uint32_t>(second * 1000);
         return bayou::DeviceTime{.now = ms, .game = ms};
@@ -1384,7 +1396,7 @@ constexpr auto copier_logic = R"(
             api.store(parts, mode, 0);
             return true;
         }
-        api.configure(true, 1, 3);
+        api.configure(true, 1, @FORMAT@);
         api.field([0, 5, 1000, 0, 10, 0, 65537, 0, 0, 1, 2, 0]);
         api.field([1, 0, 9, 0, 0, 0, 65538, 0, 0, 3, 1, 2]);
         api.field([2, 0, 4294967295, 0, 0, 0, 65539, 0, 0, 1, 6, 3]);
@@ -1461,7 +1473,7 @@ constexpr auto copier_logic = R"(
 /// `load` and `store` (docs/screens.md): what a callback reads, how each kind of
 /// field is written back, and the writes each mode refuses.
 void callback_copies() {
-    Game game(copier_logic, std::nullopt);
+    Game game(versioned(copier_logic), std::nullopt);
     auto state = game.initial();
     Heard heard;
     Emitted emitted;
@@ -1524,9 +1536,9 @@ void callback_copies() {
 
 /// A callback's list container, whose object is made anew for each call, and an api call that fails.
 void callback_lists() {
-    Game game(R"(
+    Game game(versioned(R"(
         (function(n) {
-            n.configure(false, 1, 3);
+            n.configure(false, 1, @FORMAT@);
             n.field([0, 0, 99, 0, 0, 0, 1, 0, 0, 1, 1, 0]);
             n.field([1, 0, 9, 0, 4, 0, 2, 0, 0, 1, 1, 1]);
             n.field([2, 0, 4294967295, 0, 8, 0, 3, 0, 0, 1, 4, 2]);
@@ -1556,7 +1568,7 @@ void callback_lists() {
             }, "m\tlocal\tgold\t0\tlog\t4\nm\tparams\tlog\t8\ne\tschedule\tring\t2\t0\n" +
                "c\tlocal,params\t-\nc\tlocal\t-\nc\tlocal\t-\nc\tlocal\t-\nc\tlocal\t0");
         })(__mjaculusModules["tet-bayou"]);
-    )", std::nullopt);
+    )"), std::nullopt);
     auto state = game.initial();
     Heard heard;
     Emitted emitted;
@@ -1577,9 +1589,9 @@ void callback_lists() {
 
 /// A callback changes shared values through its api, and reads the one its event recorded.
 void callback_shared() {
-    Game game(R"(
+    Game game(versioned(R"(
         (function(n) {
-            n.configure(false, 1, 3);
+            n.configure(false, 1, @FORMAT@);
             n.field([0, 0, 1000, 0, 0, 0, 1, 0, 0, 1, 2, 0]);
             n.field([5, 900, 0, 1000], 3);
             n.field([1, 0, 0, 9], 3);
@@ -1597,7 +1609,7 @@ void callback_shared() {
             }, "m\tlocal\tgold\t0\ne\tadd\thp\t0\t0\tsubtract\thp\t0\t0\tmax\ttop\t1\t0\n" +
                "c\tlocal,inputs\t0\tinputs.hp\t1\t1\t0");
         })(__mjaculusModules["tet-bayou"]);
-    )", std::nullopt);
+    )"), std::nullopt);
     using bricks::tet::shared::Operation;
     auto state = game.initial();
     Heard heard;
@@ -1621,7 +1633,7 @@ void callback_shared() {
  */
 const std::string stuck_logic = R"(
     (function(n) {
-        n.configure(false, 1, 3);
+        n.configure(false, 1, @FORMAT@);
         n.field([0, 0, 4294967295, 0, 1000, 0, 65537, 0, 0, 1, 4, 0]);
         n.field([1, 0, 4294967295, 0, 0, 0, 65538, 0, 0, 1, 4, 4]);
         n.field([2, 0, 4294967295, 0, 2000, 0, 65539, 0, 0, 1, 4, 8]);
@@ -1724,7 +1736,7 @@ void stuck_events(Game& game, Play& play, bricks::tet::DeviceJournal& journal,
 void stuck_schedules() {
     namespace partial = bricks::tet::partial;
     const Alone alone;
-    Game game(stuck_logic, stuck_adapter);
+    Game game(versioned(stuck_logic), stuck_adapter);
 
     // On a device, a failed poll lets the later event pass too.
     using Result = partial::LocalPlay::Result;

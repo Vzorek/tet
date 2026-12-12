@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bricks/tet/device_limits.hpp"
+#include "bricks/tet/format.hpp"
 #include "bricks/tet/root_type.hpp"
 #include "bricks/tet/wire.hpp"
 
@@ -37,8 +38,8 @@ struct PackageSource {
  * @brief Everything in a package except its code, which stays in storage as ranges.
  *
  * Wire format, little endian; strN is a uN length followed by that many bytes:
- * 'G', str16 name, u32 revision, u8 pause and corrections (b0 pausable, b1-b2 0 "pausedCorrectionsOnly" or 2
- * "liveCorrections"), u8 root requirement, u8 runtime ABI (2),
+ * 'G', u16 format version (`format_version`), str16 name, u32 revision, u8 pause and corrections (b0 pausable, b1-b2
+ * 0 "pausedCorrectionsOnly" or 2 "liveCorrections"), u8 root requirement,
  * u32 setup schema hash,
  * u16 keys x {u32 key, str8 name, u8 kind (b0 flag, b1-b2 source), u32 min, u32 max, u8 labels x {str8 label,
  * u32 value}},
@@ -65,9 +66,6 @@ struct PackageSource {
  * docs/storage.md.
  */
 struct PackageIndex {
-    /// The runtime the classes' logic is built for: the generated exports of `JsGame` (requests, timeline events,
-    /// reactions, LVars, shared values). A package of another number is refused.
-    static constexpr std::uint8_t runtime_abi = 3;
     static constexpr std::size_t max_keys = 64;
     static constexpr std::size_t max_labels = 128; ///< Across all keys.
     static constexpr std::size_t max_environment = 64;
@@ -721,6 +719,14 @@ inline void read_published(RangedReader& in, PackageIndex& out) {
 
 } // namespace detail
 
+/// The format version a package says, read before anything else of it; nothing if the bytes are no package.
+inline std::optional<std::uint16_t> package_format(std::span<const std::uint8_t> bytes) {
+    if (bytes.size() < 3 || bytes[0] != detail::package_magic)
+        return std::nullopt;
+
+    return static_cast<std::uint16_t>(bytes[1] | bytes[2] << 8);
+}
+
 /**
  * @brief Decode a package's index, passing over its code.
  * @param reads If given, receives the number of source reads: the cost of decoding the index.
@@ -732,6 +738,7 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
     if (in.get(1) != detail::package_magic)
         throw std::runtime_error("unsupported Tet package");
 
+    require_format("this game", in.get(2));
     PackageIndex out;
     out.name = in.get_string(2);
     out.revision = static_cast<std::uint32_t>(in.get(4));
@@ -750,9 +757,6 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
         throw std::runtime_error("invalid package root requirement");
 
     out.required_root = static_cast<RootType>(root);
-
-    if (in.get(1) != PackageIndex::runtime_abi)
-        throw std::runtime_error("unsupported package runtime ABI: rebuild this game");
 
     if (out.reconciliation == Reconciliation::Always && out.required_root != RootType::Full)
         throw std::runtime_error("live corrections need a full root");

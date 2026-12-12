@@ -41,8 +41,8 @@ async function build(source: string) {
   }
 }
 
-// magic, u16 name length, name, u32 revision, then the pause byte.
-const pauseByte = (bytes: Buffer) => bytes[1 + 2 + bytes.readUInt16LE(1) + 4];
+// magic, u16 format version, u16 name length, name, u32 revision, then the pause byte.
+const pauseByte = (bytes: Buffer) => bytes[1 + 2 + 2 + bytes.readUInt16LE(3) + 4];
 
 const bust = `player.on("bust", sequence(player.state.local.ecto.add(1), player.state.global.score.add(1)))
   .precondition(player.state.local.ecto.atMost(99), MERGE);`;

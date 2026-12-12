@@ -536,10 +536,10 @@ class Library {
             if (item.kind != ObjectKind::Game)
                 continue;
 
-            const auto head = read(item.id, 0, 3);
-            // A two-byte length always fits size_t.
-            const auto length = static_cast<std::size_t>(detail::Reader{.bytes = head, .offset = 1}.get(2));
-            const auto rest = read(item.id, 3, length + 4);
+            // 'G', the format version, then the name's length; a two-byte length always fits size_t.
+            const auto head = read(item.id, 0, 5);
+            const auto length = static_cast<std::size_t>(detail::Reader{.bytes = head, .offset = 3}.get(2));
+            const auto rest = read(item.id, 5, length + 4);
             detail::Reader in{.bytes = rest, .offset = length};
             const std::pair candidate{static_cast<std::uint32_t>(in.get(4)), item.id};
             const auto same = name.size() == length && std::equal(name.begin(), name.end(), rest.begin());

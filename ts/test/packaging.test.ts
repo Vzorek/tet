@@ -10,6 +10,7 @@ import { probeAdapter } from "../analysis/adapter-bundle.js";
 import { es5Violations } from "../analysis/adapter-core.js";
 import { buildGame, type BuildResult } from "../analysis/game-build.js";
 import type { BuildOptions } from "../analysis/game-compiler.js";
+import { formatVersion } from "../analysis/format.js";
 import { formatDiagnostic } from "../analysis/project.js";
 import { capacityProblems, encodeRuntimePackage, maxPackageSize, packageLimits, type RuntimePackage } from "../analysis/runtime-package.js";
 import { fnv1a32, stableSetupKey } from "../analysis/setup-keys.js";
@@ -52,7 +53,7 @@ function decodeSetup(bytes: Uint8Array) {
   const u = (width: 1 | 2 | 4) => { const value = view.readUIntLE(at, width); at += width; return value; };
   const str = (width: 1 | 2 | 4) => { const length = u(width); const text = view.toString("utf8", at, at + length); at += length; return text; };
   assert.equal(u(1), 71);
-  const header = { name: str(2), revision: u(4), paused: u(1), root: u(1), abi: u(1) };
+  const header = { format: u(2), name: str(2), revision: u(4), paused: u(1), root: u(1) };
   const hash = u(4);
   const tableStart = at;
   const keys = Array.from({ length: u(2) }, () => ({
@@ -361,7 +362,7 @@ test("package bytes match the shared golden file", async () => {
   if (process.env.TET_UPDATE_GOLDEN) await writeFile(golden, bytes.toString("hex") + "\n");
   assert.equal(bytes.toString("hex"), (await readFile(golden, "utf8")).trim());
   const decoded = decodeSetup(bytes);
-  assert.deepEqual(decoded.header, { name: "golden", revision: 7, paused: 4, root: 1, abi: 3 });
+  assert.deepEqual(decoded.header, { format: formatVersion, name: "golden", revision: 7, paused: 4, root: 1 });
   // Keys sort by value; required keys are indexes into that order.
   assert.deepEqual(decoded.keys.map(key => key.name), stableSetupKey("armed") < stableSetupKey("team") ? ["armed", "team"] : ["team", "armed"]);
   assert.deepEqual(decoded.classes.map(item => [item.name, item.flags, item.required.map(index => decoded.keys[index].name)]),

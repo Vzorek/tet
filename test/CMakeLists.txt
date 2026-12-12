@@ -347,7 +347,7 @@ if (TET_BUILD_RUNTIME_TESTS)
         ${BAYOU_JS_DIR}/barter/package.bin ${BAYOU_JS_DIR}/teammates/package.bin ${BAYOU_JS_DIR}/widths/package.bin ${BAYOU_JS_DIR}/callbacks/package.bin
         ${BAYOU_JS_DIR}/partial-callbacks/package.bin)
 
-    # The partial-root runtime's JsGame (package ABI 3) on the golden package shared with the TypeScript build.
+    # The partial-root runtime's JsGame (of the format version) on the golden package shared with the TypeScript build.
     add_executable(partial_js_tests partial_js_tests.cpp)
     add_dependencies(partial_js_tests bayou_js_packages)
     target_link_libraries(partial_js_tests PRIVATE tet_runtime)

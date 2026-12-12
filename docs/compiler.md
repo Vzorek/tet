@@ -21,7 +21,7 @@ It is in `ts/analysis/`; `compileGame` in `game-compiler.ts` does all after the 
 3. **Read.** `device-class.ts` reads the notes and makes a `GameModel` (`game-model.ts`) of each class: its fields, and its events with their conditions and actions. Most refusals come from here. It also decides whether the game needs a full root.
 4. **Prove.** The solver Z3 tries to prove things of each event (`scoped-verification.ts`): that a test is always true, that an event is sent at most once.
 5. **Measure.** Limits of devices (`device-limits.ts`), of one radio message (`partial-frames.ts`), of the timeline (`timeline-budget.ts`), of a card (`card-layout.ts`), and each class is loaded into a device's JavaScript engine: in Studio, and by the command above when Studio's simulator is built, but not by `tet`.
-6. **Write.** Rules become JavaScript for mQuickJS (`runtime-game.ts`), screens are bundled (`adapter-core.ts`), and all goes into a [package](storage.md#game) (`runtime-package.ts`).
+6. **Write.** Rules become JavaScript for mQuickJS (`runtime-game.ts`), screens are bundled (`adapter-core.ts`), and all goes into a [package](storage.md#game) (`runtime-package.ts`), which starts with the [format version](storage.md#format-version) of this Tet (`format.ts`).
 7. **Setups.** Each `defineSetup` of the project's [setup files](setups.md), which run with the game in step 2, is checked against the package's setup values and classes, and becomes `setup-<number>.json` (`setup-file.ts`).
 
 NOTE: building a game runs its code on your computer.
@@ -49,6 +49,10 @@ Studio then plays the package on the runtime itself, built as WebAssembly from `
 ## The same bytes
 
 A game gives the same package on every computer. `test/fixtures/game-build-hashes.txt` has the hash of each example; a change of the compiler that changes them must change the file.
+
+A change of the package's format, or of the JavaScript's interface with the runtime, bumps the format version, in
+`ts/analysis/format.ts` and `include/bricks/tet/format.hpp` together, so that no device runs a game it cannot read
+([format version](storage.md#format-version)).
 
 ## See
 

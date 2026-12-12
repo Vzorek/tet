@@ -26,6 +26,7 @@ NOTE: `TET ERROR <Name>` without a colon is no answer: a hard error stopped the 
 Prints one line, `TET STATUS <field>=<value> ...`, and no `TET OK`. Numbers are decimal unless marked.
 
 - **`mac`**, **`root`**: the device's id; 1 if it is the root.
+- **`format`**: the [format version](storage.md#format-version) of its firmware: the games, setups and sessions it reads.
 - **`seq`**: the number of the root's last command that it knows, 0 before the first.
 - **`session`**, **`setup`**, **`game`**: the session's number, its setup's number and its game's id, hexadecimal; 0 for nothing.
 - **`running`**: 0 while paused.
@@ -160,7 +161,7 @@ Result: 1 if the object is in the library.
 
 ### `drop`, `data <bytes>`, `put`
 
-Upload an object of up to 64 KiB: `drop` clears the buffer, each `data` adds hexadecimal digits to it, `put` stores it. Result of `data`: bytes in the buffer; of `put`: the object's id.
+Upload an object of up to 64 KiB: `drop` clears the buffer, each `data` adds hexadecimal digits to it, `put` stores it. Result of `data`: bytes in the buffer; of `put`: the object's id. One of another [format version](storage.md#format-version) is refused and not stored: `TET ERROR put: this game needs Tet format 5; this device has format 4: reflash this device with a newer Tet`.
 
 ## Looking at a game
 

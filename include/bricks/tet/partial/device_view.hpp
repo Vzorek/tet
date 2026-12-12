@@ -42,7 +42,7 @@ class DeviceView {
     /// setup row (which the root does not resolve for cards) gave its first values.
     DeviceView(Game& game, std::uint32_t session, DeviceId owner, const State& start)
         : m_replay(game, session, owner, m_ignored, m_values), m_played{.state = start} {
-        if (game.abi() != PackageIndex::runtime_abi)
+        if (game.abi() != format_version)
             throw std::invalid_argument("not a partial-root runtime class");
     }
 

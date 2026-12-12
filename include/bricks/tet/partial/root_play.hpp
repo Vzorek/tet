@@ -98,7 +98,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     /// @throws std::invalid_argument If the class is not a partial-root runtime class.
     BasicRootPlay(Game& game, DeviceJournal& journal, StateCarrier& carrier, AckBatch& acks)
         : m_game(game), m_journal(journal), m_carrier(carrier), m_acks(acks) {
-        if (game.abi() != PackageIndex::runtime_abi)
+        if (game.abi() != format_version)
             throw std::invalid_argument("not a partial-root runtime class");
     }
 
