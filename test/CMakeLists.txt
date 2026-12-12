@@ -244,7 +244,8 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/games/flag-race/game.ts ../ts/games/flag-race/player-generic.ts
             ../ts/games/flag-race/game-generic.ts ../ts/games/flag-race/player-console.ts
             ../ts/games/flag-race/game-console.ts ../ts/games/flag-race/player-logic.ts
-            ../devices/logic/screen.js ../devices/logic/screen.d.ts
+            ../devices/logic/screen.js ../devices/logic/screen.d.ts ../ts/games/flag-race/player-robodeck.ts
+            ../devices/robodeck/screen.js ../devices/robodeck/screen.d.ts
         VERBATIM)
     # A full root whose local effects are final (corrections "pausedCorrectionsOnly"), and one under corrections
     # "liveCorrections".
@@ -712,6 +713,10 @@ add_test(NAME rg_box_shell_tests COMMAND rg_box_shell_tests)
 # What a Logic board's render shows on its two LED strips and plays on its buzzer (docs/screens.md).
 add_executable(logic_screen_tests logic_screen_tests.cpp)
 add_test(NAME logic_screen_tests COMMAND logic_screen_tests)
+
+# What a robodeck render shows on the deck's 64×64 panel (docs/devices.md).
+add_executable(robodeck_screen_tests robodeck_screen_tests.cpp)
+add_test(NAME robodeck_screen_tests COMMAND robodeck_screen_tests)
 
 if(TET_BUILD_RUNTIME_TESTS)
     add_executable(device_identifier_tests device_identifier_tests.cpp)

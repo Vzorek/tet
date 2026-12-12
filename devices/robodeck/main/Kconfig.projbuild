@@ -1,0 +1,17 @@
+menu "RoboDeck"
+
+config TET_ROBODECK_DPAD
+    bool "A D-pad module on PMOD 2"
+    default y
+    help
+        RoboticsBrno's DPad PMOD module on PMOD 2: up, down, left and right on its pins 1 to 4 (GPIO 2, 10, 42, 40),
+        in the pin order of RoboCamp 2026's lesson 4.5. Turn off when PMOD 2 holds another module: its pins would make
+        presses.
+
+config TET_ROBODECK_FLIP
+    bool "The panel is mounted turned by 180 degrees"
+    default n
+    help
+        As createSaturn(true) in Jaculus-libraries' saturn package.
+
+endmenu

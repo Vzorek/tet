@@ -14,6 +14,7 @@ device folders' bench scripts. What each device is:
 | `rg_box` | [`rg_box/`](rg_box/) | Original routing-system ESP32 box: 320×240 display, touch buttons, MFRC522 reader, DAC speaker and UART console; a partial root or resident ([interaction layer](../docs/devices.md)) |
 | `logic-v2.0` | [`logic-v2.0/`](logic-v2.0/) | RoboticsBrno's Logic v2.0 (ESP32-S3): its ten buttons, two LED strips and buzzer, console over UART0; a partial root or a resident |
 | `logic-v2.1` | [`logic-v2.1/`](logic-v2.1/) | RoboticsBrno's Logic v2.1: the same with the buttons on other pins. Both build the one firmware in [`logic/`](logic/) with their own `main/pins.hpp` |
+| `robodeck` | [`robodeck/`](robodeck/) | RoboticsBrno's RoboDeck (ESP32-S3 Saturn board, 64×64 LED panel behind an RP2350): BOOT and a D-pad module, the panel, console over UART0; a partial root or a resident. Hardware and sources: [`robodeck/HARDWARE.md`](robodeck/HARDWARE.md) |
 | `s3-root` | [`s3-root/`](s3-root/) | ESP32-S3 N16R8 (16 MiB flash, 8 MiB PSRAM): the same console over UART0, a full root when chosen as root, else a resident |
 
 `idf.py build` makes images for games, at full radio power (20 dBm); these are what

@@ -55,6 +55,20 @@ The pins come from RoboticsBrno's Logic_library and their KiCad files in RB3205-
   - **v2.0**: the board in RoboticsBrno's photos (date code 230227) has a round 12 mm through-hole part with two leads 7.62 mm apart and a `+` mark, the footprint `my_library:PIEZO`. No BOM of that time names it. The changelog of v2.0 calls it a piezo that plays tones, and Logic_library drives it with tones of any frequency, so it is taken to be passive; its type and resonance are not known. The cues are the same as on v2.1 and may be quieter on it.
   - Tet drives both as Logic_library does: LEDC timer 0 and channel 0, 10 bits, half duty for a tone (`devices/logic/firmware/buzzer.hpp`). Tones are timed by an esp_timer, so no render waits for a sound. It draws little next to the LEDs. The buzzer has not run on a board.
 
+### `robodeck`
+
+RoboticsBrno's RoboDeck, from RoboCamp 2026: a Saturn board (ESP32-S3) and a 64×64 RGB LED panel, driven by an RP2350 board that the Saturn sends frames to. What it is, with sources: [`devices/robodeck/HARDWARE.md`](../devices/robodeck/HARDWARE.md). Never run on a deck yet.
+
+- **Root**: partial.
+- **Events**: `boot`, the Saturn's BOOT button; `up`, `down`, `left`, `right`, a D-pad module on PMOD 2 (GPIO 2, 10, 42, 40, in that order).
+- **Readings**: each button by its name, 1 while it is held.
+- **Screen**: [a picture of up to 16 colours](screens.md#the-robodeck) on the 64×64 panel, dimmed to half. A hard error darkens it but for a red frame. When the organizer looks for it, a white frame flashes over the picture, and the Saturn's RGB LED.
+- **Console**: at the micro-USB port (its USB-UART bridge), not the USB-C.
+- **Options** (`idf.py menuconfig`, "RoboDeck"): without the D-pad, for a PMOD 2 that holds another module; a panel mounted turned by 180°.
+- **Unverified**: the frame format and pins are those of RoboticsBrno's KiCad files and the Jaculus library their camp used; the D-pad's directions are their lesson's; the panel's current at the chosen brightness is not measured.
+- **Not used**: the piezo, joystick and RFID modules, whose pins depend on how they are plugged in.
+- **Choices still open**: the picture as a palette and runs, not text or a font, so that a render stays short and drawing stays in the game's JavaScript as on the Logic boards; half brightness, as the panel runs from USB; the console on UART0 as on the Logic boards, so that it survives a program that breaks the chip's own USB; frames sent to the RP2350 as the Jaculus library sends them, the one way known to have worked at the camp.
+
 ## Building
 
 Needs ESP-IDF 6.1.
@@ -65,7 +79,7 @@ idf.py -C devices/semaphore -B ~/.cache/semaphore build
 idf.py -C devices/semaphore -B ~/.cache/semaphore -p /dev/ttyACM0 flash
 ```
 
-`devices/logic-v2.0` and `devices/logic-v2.1` are built and flashed the same way.
+`devices/logic-v2.0`, `devices/logic-v2.1` and `devices/robodeck` are built and flashed the same way.
 
 Or, without ESP-IDF, from the [flasher](flasher.md) page: it has the firmware of every push, at full radio power.
 

@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { deviceEvents } from "../analysis/device-types.js";
+
+// devices/robodeck/screen.js, the drawing helper of robodeck device adapters (docs/screens.md): what it draws stays,
+// and show() writes a palette of at most 16 colours and the pixels, row by row from the top left, as runs of one letter.
+const helper = new URL("../../../devices/robodeck/screen.js", import.meta.url).href;
+
+type Display = {
+  set(x: number, y: number, c: object): void;
+  rect(x: number, y: number, w: number, h: number, c: object): void;
+  clear(): void;
+};
+
+/** Each pixel's palette letter, from show()'s runs. */
+const expand = (pixels: string) => pixels.replace(/(\d*)([a-p])/g, (_, count: string, mark: string) =>
+  mark.repeat(count ? Number(count) : 1));
+
+test("robodeck's screen helper keeps a palette and writes the pixels as runs, row by row", async () => {
+  const { display, show } = await import(helper) as { display: Display; show(): string };
+  const read = () => JSON.parse(show()) as { palette: string; pixels: string };
+
+  assert.deepEqual(read(), { palette: "000000", pixels: "4096a" });
+
+  display.set(2, 4, { r: 18, g: 171, b: 12 });
+  display.set(63, 0, { r: 300, g: -5, b: 1.9 });
+  display.set(64, 0, { r: 255, g: 255, b: 255 });
+  display.set(0, -1, { r: 255, g: 255, b: 255 });
+  display.rect(-2, 62, 4, 9, { r: 0, g: 0, b: 255 });
+  const drawn = read();
+  assert.equal(drawn.palette, "00000012ab0cff00010000ff");
+  const pixels = expand(drawn.pixels);
+  assert.equal(pixels.length, 4096);
+  assert.equal(pixels[4 * 64 + 2], "b");
+  assert.equal(pixels[63], "c");
+  assert.equal(pixels.slice(62 * 64, 62 * 64 + 3), "dda");
+  assert.equal(pixels.slice(63 * 64, 63 * 64 + 3), "dda");
+  assert.equal(pixels.replace(/[bcd]/g, "").length, 4096 - 6);
+  assert.equal(drawn.pixels, "63ac194ab3709a2d62a2d62a");
+
+  // Stays across renders until cleared.
+  assert.deepEqual(read(), drawn);
+  display.clear();
+  assert.deepEqual(read(), { palette: "000000", pixels: "4096a" });
+
+  // At most 16 colours: past them, the nearest is drawn.
+  for (let i = 1; i < 16; i++) display.set(i, 0, { r: 16 * i, g: 0, b: 0 });
+  display.set(20, 0, { r: 17, g: 1, b: 0 });
+  const full = read();
+  assert.equal(full.palette.length, 16 * 6);
+  assert.equal(expand(full.pixels)[20], "b");
+  display.clear();
+});
+
+test("robodeck's hardware events are the deck's buttons", () => {
+  assert.deepEqual(deviceEvents("robodeck"), ["boot", "up", "down", "left", "right"]);
+});

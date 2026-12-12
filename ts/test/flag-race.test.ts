@@ -9,7 +9,8 @@ import { formatDiagnostic } from "../analysis/project.js";
 
 // The example of docs/rules.md (step 9; test/flag_race_schwi_tests.cpp plays it): a partial-root package of
 // execution ABI 2 whose game the root plays, with `generic` device adapters for host tests, `semaphore`
-// device adapters for the bench, and a `logic` one for the player, built for both Logic boards.
+// device adapters for the bench, a `logic` one for the player, built for both Logic boards,
+// and a `robodeck` one.
 const project = fileURLToPath(new URL("../../games/flag-race/tsconfig.json", import.meta.url));
 
 test("flag-race builds as a partial-root ABI 2 package: a claim request, a root event, and reactions to both timeline events", async () => {
@@ -19,7 +20,7 @@ test("flag-race builds as a partial-root ABI 2 package: a claim request, a root 
     // Compare messages, never the diagnostics themselves.
     assert.deepEqual(result.diagnostics.filter(item => item.category === 1).map(item => formatDiagnostic(item)), []);
     assert.deepEqual(result.files.map(file => basename(file)).sort(), ["adapter-game-generic.js", "adapter-game-semaphore.js", "adapter-player-generic.js",
-      "adapter-player-logic-v2.0.js", "adapter-player-logic-v2.1.js", "adapter-player-semaphore.js", "class-1.js",
+      "adapter-player-logic-v2.0.js", "adapter-player-logic-v2.1.js", "adapter-player-robodeck.js", "adapter-player-semaphore.js", "class-1.js",
       "class-2.js", "package.bin", "setup-1.json"]);
 
     // Header: 'G', name, revision, the pause byte, partial root, ABI 2.
@@ -62,5 +63,11 @@ test("flag-race builds as a partial-root ABI 2 package: a claim request, a root 
     assert.match(logic, /right_enter: function/);
     assert.match(logic, /y \* 10 \+ x/);
     assert.match(logic, /\{ status: statusLeds\.join\(""\), display: displayLeds\.join\(""\) \}/);
+
+    // The RoboDeck's BOOT and the D-pad's up, and its panel as a palette and runs of pixels.
+    const deck = await readFile(join(dir, "adapter-player-robodeck.js"), "utf8");
+    assert.match(deck, /boot: function/);
+    assert.match(deck, /up: function/);
+    assert.match(deck, /\{ palette: palette\.join\(""\), pixels: pixels \}/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
