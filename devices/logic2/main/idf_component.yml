@@ -1,0 +1,19 @@
+dependencies:
+  idf: ">=6.1"
+  # bricks, at the commit in bricks.commit (scripts/bricks.py pin)
+  chronicler:
+    git: https://github.com/haberturdeur/bricks.git
+    path: chronicler
+    version: 4ad171313e5f7b5673ce748a902c24676f699ce0
+  disnet:
+    git: https://github.com/haberturdeur/bricks.git
+    path: disnet
+    version: 4ad171313e5f7b5673ce748a902c24676f699ce0
+  events:
+    git: https://github.com/haberturdeur/bricks.git
+    path: events
+    version: 4ad171313e5f7b5673ce748a902c24676f699ce0
+  mjaculus:
+    git: https://github.com/haberturdeur/bricks.git
+    path: mjaculus
+    version: 4ad171313e5f7b5673ce748a902c24676f699ce0
