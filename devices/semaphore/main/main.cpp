@@ -19,7 +19,6 @@
 #include "../../common/radio_power.hpp"
 #include "../../common/recovery.hpp"
 
-#include "driver/gpio.h"
 #include "driver/usb_serial_jtag.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
@@ -402,21 +401,6 @@ void make_root() {
     store_root_setting(bricks::tet::RootSetting::Root);
 }
 
-/// The BOOT button (GPIO 9 on an ESP32-C3 board) held, which makes the device the root at boot.
-constexpr gpio_num_t root_button = GPIO_NUM_9;
-
-void init_root_button() {
-    gpio_config_t input{};
-    input.pin_bit_mask = 1ULL << root_button;
-    input.mode = GPIO_MODE_INPUT;
-    input.pull_up_en = GPIO_PULLUP_ENABLE;
-    ESP_ERROR_CHECK(gpio_config(&input));
-}
-
-bool root_button_held() {
-    return gpio_get_level(root_button) == 0;
-}
-
 void restart() {
     printf("TET RESTARTING\n");
     fflush(stdout);
@@ -748,7 +732,6 @@ class Console {
     // Each pass reads every frame heard since the last.
     Mesh mesh(bricks::tet::firmware_mesh(transport.my_address(), static_cast<std::uint16_t>(esp_random())), links);
 
-    init_root_button();
     const auto setting = load_root_setting();
 
     if (setting == bricks::tet::RootSetting::Made)
@@ -828,7 +811,7 @@ class Console {
                 watch.poll(node);
 
                 const auto since = role.listening_since();
-                const auto change = role.poll(now_ms(), now_ms(), since && node.heard_root(*since), root_button_held(),
+                const auto change = role.poll(now_ms(), now_ms(), since && node.heard_root(*since), false,
                                               console.becoming_root());
 
                 if (role.confirmed())
