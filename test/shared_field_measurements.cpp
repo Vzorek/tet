@@ -266,7 +266,7 @@ struct Field {
     }
 
     const tet::shared::Order* order() {
-        const auto* run = resident(root).off ? nullptr : node(root).partial();
+        const auto* session = resident(root).off ? nullptr : node(root).partial();
         return session && session->root() ? session->root()->order() : nullptr;
     }
 
@@ -442,7 +442,7 @@ struct Field {
         const auto from = now;
         const auto ready = [&] {
             for (std::size_t i = 1; i < count; ++i) {
-                if (!held(i) || !node(root).device().state().member(mac(i)))
+                if (!held(i) || !node(root).device().state().admission(mac(i)))
                     return false;
             }
 
