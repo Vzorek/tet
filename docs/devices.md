@@ -65,8 +65,8 @@ The pins come from RoboticsBrno's Logic_library and their KiCad files in RB3205-
 RoboticsBrno's RoboDeck, from RoboCamp 2026: a Saturn board (ESP32-S3) and a 64×64 RGB LED panel, driven by an RP2350 board that the Saturn sends frames to. What it is, with sources: [`devices/robodeck/HARDWARE.md`](../devices/robodeck/HARDWARE.md). Never run on a deck yet.
 
 - **Root**: partial; also a gateway ([gateway mode](#gateway-mode)).
-- **Events**: `boot`, the Saturn's BOOT button; `up`, `down`, `left`, `right`, a D-pad module on PMOD 2 (GPIO 2, 10, 42, 40, in that order).
-- **Readings**: each button by its name, 1 while it is held.
+- **Events**: `boot`, a press of the Saturn's BOOT button. A D-pad module on PMOD 2 (GPIO 2, 10, 42, 40, in that order) is read as a Logic board's cross without its enter, through the bricks buttons component (`DPad` in `devices/robodeck/inputs.hpp`): each of its buttons, `up`, `down`, `left` and `right`, makes `<button>_pressed`, `_released`, `_clicked`, `_double_clicked`, `_hold_started` and `_hold_ended`, as `up_pressed`. Clicks of two or more of them together make one `chord` in place of their clicks, with the [parameter](screens.md#parameters) `buttons`: a bit for each button pressed, 1 up, 2 down, 4 left, 8 right, as on a Logic board. A D-pad button held as the deck starts makes nothing until it is let go and pressed again.
+- **Readings**: `boot`, 1 while it is held; each D-pad button by its name: 0 released, 1 pressed, 2 held past half a second.
 - **Screen**: [a picture of up to 16 colours](screens.md#the-robodeck) on the 64×64 panel, dimmed to half. A hard error darkens it but for a red frame. When the organizer looks for it, a white frame flashes over the picture, and the Saturn's RGB LED.
 - **Console**: at the micro-USB port (its USB-UART bridge), not the USB-C.
 - **Options** (`idf.py menuconfig`, "RoboDeck"): without the D-pad, for a PMOD 2 that holds another module; a panel mounted turned by 180°.

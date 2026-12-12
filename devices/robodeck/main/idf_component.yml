@@ -1,6 +1,10 @@
 dependencies:
   idf: ">=6.1"
   # bricks, at the commit in bricks.commit (scripts/bricks.py pin)
+  buttons:
+    git: https://github.com/haberturdeur/bricks.git
+    path: buttons
+    version: 51d6c763948129d4bb51a6a934ccfe9adeab062b
   chronicler:
     git: https://github.com/haberturdeur/bricks.git
     path: chronicler

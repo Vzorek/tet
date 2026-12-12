@@ -67,10 +67,5 @@ int main() {
           std::string(R"({"pal\"ette":"ff0000"})"), std::string("{")})
         require(!decode_screen(text, out));
 
-    // Five buttons, each name once.
-    for (std::size_t i = 0; i < buttons.size(); ++i)
-        for (std::size_t j = i + 1; j < buttons.size(); ++j)
-            require(buttons[i] != buttons[j]);
-
     std::cout << "robodeck screen tests passed\n";
 }

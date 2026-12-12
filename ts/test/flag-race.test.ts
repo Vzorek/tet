@@ -69,7 +69,7 @@ test("flag-race builds as a partial-root package of the format version: a claim 
     // The RoboDeck's BOOT and the D-pad's up, and its panel as a palette and runs of pixels.
     const deck = await readFile(join(dir, "adapter-player-robodeck.js"), "utf8");
     assert.match(deck, /boot: function/);
-    assert.match(deck, /up: function/);
+    assert.match(deck, /up_pressed: function/);
     assert.match(deck, /\{ palette: palette\.join\(""\), pixels: pixels \}/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

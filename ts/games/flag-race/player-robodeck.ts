@@ -2,7 +2,8 @@ import { defineAdapter } from "../authoring.js";
 import { display, show } from "../../../devices/robodeck/screen.js";
 import type { player } from "./game.js";
 
-// A RoboDeck (devices/robodeck): BOOT picks up the flag and, once carrying it, claims the win; the D-pad's up scores.
+// A RoboDeck (devices/robodeck): BOOT picks up the flag and, once carrying it, claims the win; a press of the D-pad's
+// up scores.
 // A bar along the top of the panel shows the team; below it a flag in the team's colour while carrying it, then the
 // whole panel in the winner's colour.
 const colours = [{ r: 255, g: 0, b: 0 }, { r: 0, g: 0, b: 255 }];
@@ -11,7 +12,7 @@ const white = { r: 255, g: 255, b: 255 };
 defineAdapter<typeof player>(game => ({
   on: {
     boot: () => game.state.carrying.get() ? game.events.claim() : game.events.pick(),
-    up: () => game.events.score(),
+    up_pressed: () => game.events.score(),
   },
   render(paused) {
     const team = colours[game.params.team.get()];

@@ -1,15 +1,18 @@
 #pragma once
 
 #include "../../common/blink_leds.hpp"
+#include "../inputs.hpp"
 #include "../screen.hpp"
 #include "panel.hpp"
 
+#include "bricks/buttons/idf.hpp"
 #include "bricks/tet/hardware.hpp"
 #include "driver/gpio.h"
 #include "esp_timer.h"
 #include "sdkconfig.h"
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -17,42 +20,30 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 
 namespace bricks::tet::robodeck {
 
-/// A press of button `Index` of `buttons`.
-template <std::size_t Index> struct Press {
-    static constexpr std::string_view name = buttons[Index];
-};
-
-template <typename> struct PressList;
-
-template <std::size_t... Index> struct PressList<std::index_sequence<Index...>> {
-    using type = bricks::utility::type_list::type<Press<Index>...>;
-};
-
 /// Saturn v1.1.0 (RoboticsBrno/Saturn: saturn.kicad_pcb; HARDWARE.md).
 struct Pins {
-    /// In the order of `buttons`; each to ground when pressed. BOOT has a 10k pull-up on the board, the D-pad module a
-    /// 10k pull-up each (RB00-pmod-gadgets pmod/DPad). The D-pad sits in PMOD 2, as on the tested deck: its pins 1 to 4 are
+    /// Each button to ground when pressed. BOOT has a 10k pull-up on the board, the D-pad module a 10k pull-up each
+    /// (RB00-pmod-gadgets pmod/DPad).
+    static constexpr gpio_num_t boot = GPIO_NUM_0;
+    /// In the order of `dpad_buttons` (inputs.hpp). The D-pad sits in PMOD 2, as on the tested deck: its pins 1 to 4 are
     /// GPIO 2, 10, 42, 40, none of them a strapping pin. Which of its switches is which direction is the pin order of
     /// RoboCamp 2026's lesson 4.5, unchecked on a module.
-    static constexpr std::array<gpio_num_t, 5> buttons{GPIO_NUM_0, GPIO_NUM_2, GPIO_NUM_10, GPIO_NUM_42, GPIO_NUM_40};
+    static constexpr std::array<gpio_num_t, dpad_size> dpad{GPIO_NUM_2, GPIO_NUM_10, GPIO_NUM_42, GPIO_NUM_40};
     /// The board's own WS2812B (SaturnPins.ILED).
     static constexpr gpio_num_t led = GPIO_NUM_48;
 };
 
-/// The buttons polled: BOOT, and the D-pad's unless it is configured away (Kconfig.projbuild).
-#ifdef CONFIG_TET_ROBODECK_DPAD
-inline constexpr std::size_t polled_buttons = 5;
-#else
-inline constexpr std::size_t polled_buttons = 1;
-#endif
-
 /**
- * The deck's buttons, its 64×64 panel and its RGB LED, and the serial console. A press is the event of its button's
- * name, as is `in <name>` on the console; `reading(<name>)` is 1 while it is held. Each render sets the panel's pixels
+ * The deck's buttons, its 64×64 panel and its RGB LED, and the serial console. A press of BOOT is `boot`, and
+ * `reading("boot")` 1 while it is held. The D-pad, unless configured away (Kconfig.projbuild), is a bricks
+ * `buttons::Group<4>`, whose gestures and chord are the events of `event_names` (inputs.hpp), and `reading(<button>)` 0
+ * released, 1 pressed and 2 held past half a second; a button held as the deck starts makes nothing until it is let go.
+ * `in <event> [<buttons>]` on the console posts any event, the chord with its mask in hex. Each render sets the panel's pixels
  * (`decode_screen`) and is printed as `TET OUTPUT <ms> <output>` when it changes. A hard error darkens the panel but for
  * a red frame, and prints `TET ERROR <Name>`. `blink` flashes a white frame on the panel, and the RGB LED, for 5 s. On
  * the root, the panel's top row is blue over the game's picture and the RGB LED glows dim blue; `confirm` flashes a blue
@@ -60,50 +51,60 @@ inline constexpr std::size_t polled_buttons = 1;
  */
 class RoboDeckHardware {
   public:
-    using Events = PressList<std::make_index_sequence<buttons.size()>>::type;
+    using Events = Inputs;
     using State = std::optional<std::string>;
 
-    RoboDeckHardware() : m_panel(flipped), m_led(Pins::led) {
-        gpio_config_t inputs{};
-
-        for (std::size_t i = 0; i < polled_buttons; ++i)
-            inputs.pin_bit_mask |= 1ULL << Pins::buttons[i];
-
-        inputs.mode = GPIO_MODE_INPUT;
-        // For a PMOD 2 without the D-pad: its pins then read released.
-        inputs.pull_up_en = GPIO_PULLUP_ENABLE;
-        ESP_ERROR_CHECK(gpio_config(&inputs));
+    RoboDeckHardware() : m_panel(flipped), m_led(Pins::led), m_dpad(dpad_held(), now_ms()) {
+        gpio_config_t boot{};
+        boot.pin_bit_mask = 1ULL << Pins::boot;
+        boot.mode = GPIO_MODE_INPUT;
+        boot.pull_up_en = GPIO_PULLUP_ENABLE;
+        ESP_ERROR_CHECK(gpio_config(&boot));
     }
 
     template <typename Event>
     void on(std::function<void(const Event&)> handler) {
-        m_handlers[index_of(Event::name)] = [handler = std::move(handler)] { handler(Event{}); };
+        m_handlers[event_of(Event::name)] = [handler = std::move(handler)](bricks::buttons::Mask buttons) {
+            if constexpr (ParameterizedEvent<Event>)
+                handler(Event{._buttons = buttons});
+            else
+                handler(Event{});
+        };
     }
 
-    /// Posts the press of the button named `name`; false if the deck has none of that name.
-    bool post(std::string_view name) {
-        const auto index = index_of(name);
+    /// Posts the event named `name`, the chord with the mask `buttons`; false if the deck has none of that name, or the
+    /// mask is no chord of the D-pad.
+    bool post(std::string_view name, std::uint32_t buttons = 0) {
+        const auto index = event_of(name);
 
-        if (index == buttons.size() || !m_handlers[index])
+        if (index == event_count || !m_handlers[index] ||
+            (index == chord_event && (buttons > DPad::all || std::popcount(buttons) < 2)))
             return false;
 
-        m_handlers[index]();
+        m_handlers[index](static_cast<bricks::buttons::Mask>(buttons));
         return true;
     }
 
-    /// Every pass of the main loop, some 20 ms apart, which is enough to ignore a button's bounce.
+    /// Every pass of the main loop, some 20 ms apart, which is enough to ignore BOOT's bounce: BOOT, then the D-pad's
+    /// gestures since the last.
     void poll(std::uint64_t now_ms) {
-        for (std::size_t i = 0; i < polled_buttons; ++i) {
-            const bool held = gpio_get_level(Pins::buttons[i]) == 0;
+        const bool boot = gpio_get_level(Pins::boot) == 0;
 
-            if (held == m_held[i])
-                continue;
-
-            m_held[i] = held;
+        if (boot != m_boot) {
+            m_boot = boot;
             ++m_version;
 
-            if (held && m_handlers[i])
-                m_handlers[i]();
+            if (boot && m_handlers[boot_event])
+                m_handlers[boot_event](0);
+        }
+
+        Sender sender{*this};
+        m_dpad.tick(now_ms, dpad_held(), sender);
+        const auto statuses = m_dpad.status();
+
+        if (statuses != m_statuses) {
+            m_statuses = statuses;
+            ++m_version;
         }
 
         m_led.poll(now_ms);
@@ -166,8 +167,14 @@ class RoboDeckHardware {
     }
 
     std::optional<std::int32_t> reading(std::string_view name) const {
-        const auto index = index_of(name);
-        return index == buttons.size() ? std::nullopt : std::optional<std::int32_t>(m_held[index]);
+        if (name == buttons[0])
+            return m_boot;
+
+        for (std::size_t i = 0; i < dpad_size; ++i)
+            if (dpad_buttons[i] == name)
+                return static_cast<std::int32_t>(m_statuses[i]);
+
+        return std::nullopt;
     }
 
     std::uint32_t physical_version() const {
@@ -191,8 +198,14 @@ class RoboDeckHardware {
 
     Panel m_panel;
     bricks::tet::BlinkLeds<1> m_led;
-    std::array<std::function<void()>, buttons.size()> m_handlers;
-    std::array<bool, buttons.size()> m_held{};
+#ifdef CONFIG_TET_ROBODECK_DPAD
+    bricks::buttons::GpioGroup<dpad_size> m_dpad_pins{Pins::dpad};
+#endif
+    DPad m_dpad;
+    bricks::buttons::Statuses m_statuses{bricks::buttons::Statuses(dpad_size)};
+    bool m_boot = false;
+    /// By the event's index; the chord's is given its mask.
+    std::array<std::function<void(bricks::buttons::Mask)>, event_count> m_handlers;
     std::uint32_t m_version = 0;
     std::string m_shown = "?";
     std::optional<bricks::tet::Error> m_error;
@@ -205,10 +218,38 @@ class RoboDeckHardware {
     std::uint64_t m_confirm_until_ms = 0;
     bool m_root = false;
 
-    static constexpr std::size_t index_of(std::string_view name) {
+    /// A receiver of the D-pad's events, each its event of the game.
+    struct Sender {
+        RoboDeckHardware& _hardware;
+
+        template <typename Event>
+        void send(const Event& event) {
+            if (const auto& handler = _hardware.m_handlers[event_index(event)]) {
+                if constexpr (std::is_same_v<Event, bricks::buttons::ChordClicked>)
+                    handler(event._buttons);
+                else
+                    handler(0);
+            }
+        }
+    };
+
+    static std::uint64_t now_ms() {
+        return static_cast<std::uint64_t>(esp_timer_get_time() / 1000);
+    }
+
+    /// Whether each D-pad button is held now; none without the D-pad.
+    std::array<bool, dpad_size> dpad_held() const {
+#ifdef CONFIG_TET_ROBODECK_DPAD
+        return m_dpad_pins.held();
+#else
+        return {};
+#endif
+    }
+
+    static constexpr std::size_t event_of(std::string_view name) {
         std::size_t i = 0;
 
-        while (i < buttons.size() && buttons[i] != name)
+        while (i < event_count && event_names[i].view() != name)
             ++i;
 
         return i;

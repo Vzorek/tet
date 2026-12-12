@@ -66,10 +66,10 @@ flag-race/adapter-player-generic.js 45bb90dc4b9a66249a7fba5dfb6f9ed6382f6aadea51
 flag-race/adapter-player-semaphore.js 090581465f3e641827044d15970be1cdd638c1df74ad21fc2575311c121ae604
 flag-race/adapter-player-logic-v2.0.js 444bae79c81c27f88ba12a29d2e3b622df37ab0a5bcd12a886cab9414e7b62e1
 flag-race/adapter-player-logic-v2.1.js 444bae79c81c27f88ba12a29d2e3b622df37ab0a5bcd12a886cab9414e7b62e1
-flag-race/adapter-player-robodeck.js 7bb84ef9fd94d3fadce1b40c15605463390ef2ead1b76fb8b0492147d5642b20
+flag-race/adapter-player-robodeck.js 217cdc2c81d949e26d08bb3498c59730c99ba09aa246e381476439e9f1972392
 flag-race/adapter-game-generic.js ee4aa56886af480783b750986079993bcf472ee337fa28333fcf02309beb0ed8
 flag-race/adapter-game-semaphore.js 1dc007125ae4585af1b4a5760c4ad41c49991c8194d85ebdb620b13b91c9ce81
-flag-race/package.bin 78498aeca32cccdcc0bfeded846fa43371e0db4dcf8a71d1c09f0e7dba30cec6
+flag-race/package.bin cbe2461a1b0a7c5ac795d472d7eaa80add4e4bacd076763102022670c4b7ae21
 flag-race/setup-1.json 0881352e89c3c8ff595a5cbf19a58b6a5b60ff3f2164bd0b1ce08d81176cb9c7
 full-bench warning GAME1019 ts/games/full-bench/game.ts:49:22 Class panel's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 full-bench/class-1.js 46afdc5341c59afb2c28f5f7c68f2e46237f7339a028e6114a21a00389e88347

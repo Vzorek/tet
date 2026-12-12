@@ -28,6 +28,17 @@ export const logicEvents: DeviceEventTable = Object.fromEntries([
   ...["left", "right"].map(cross => [`${cross}_chord`, { buttons: "u8" }]),
 ]);
 
+/**
+ * The events of a RoboDeck, as devices/robodeck/inputs.hpp names them: `boot`, a press of BOOT; each D-pad button's
+ * gestures; then the D-pad's chord, whose parameter `buttons` is the mask of its buttons, bit 0 up, 1 down, 2 left,
+ * 3 right, as on a Logic board's cross (docs/devices.md).
+ */
+export const robodeckEvents: DeviceEventTable = Object.fromEntries([
+  ["boot", {}],
+  ...logicCrossButtons.slice(0, 4).flatMap(button => buttonGestures.map(gesture => [`${button}_${gesture}`, {}])),
+  ["chord", { buttons: "u8" }],
+]);
+
 /** The events of the console's `in`, on a board without buttons of its own. */
 const consoleEvents: DeviceEventTable = { tap: {}, light: {} };
 
@@ -56,7 +67,7 @@ const deviceTypes: Readonly<Record<string, { hosts?: readonly string[]; guestOf?
   "s3-root": { events: consoleEvents, root: ["partial", "full", "full-via-computer"] },
   "logic-v2.0": { events: logicEvents, root: ["partial", "full-via-computer"] },
   "logic-v2.1": { events: logicEvents, root: ["partial", "full-via-computer"] },
-  robodeck: { events: { boot: {}, up: {}, down: {}, left: {}, right: {} }, root: ["partial", "full-via-computer"] },
+  robodeck: { events: robodeckEvents, root: ["partial", "full-via-computer"] },
   card: { guestOf: ["nfc"] },
 };
 

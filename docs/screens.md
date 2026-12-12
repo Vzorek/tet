@@ -30,7 +30,7 @@ A tap makes the player's event `jump`. The game then decides whether it may happ
 - **`semaphore`**: for each of its buttons SW1 and SW2, `sw1_` or `sw2_` and `pressed`, `released`, `clicked`, `double_clicked`, `hold_started` or `hold_ended`; `chord`, a click of both at once, with the parameter `buttons`, always 3 ([how it tells them](devices.md#the-semaphores-buttons)); and `tap` and `light`, only from the [console](console.md).
 - **`s3-root`**: `tap` and `light`, only from the [console](console.md).
 - **`logic-v2.0`**, **`logic-v2.1`**: for each button, `left_up` to `left_enter` and `right_up` to `right_enter`, `<button>_pressed`, `_released`, `_clicked`, `_double_clicked`, `_hold_started` and `_hold_ended`; and `left_chord` and `right_chord`, a chord of one cross, with the parameter `buttons` ([devices](devices.md#logic-v20-and-logic-v21)).
-- **`robodeck`**: `boot`, and `up`, `down`, `left`, `right` of a D-pad module.
+- **`robodeck`**: `boot`, a press of BOOT; for each button of its D-pad, `up` to `right`, `<button>_pressed`, `_released`, `_clicked`, `_double_clicked`, `_hold_started` and `_hold_ended`; and `chord`, a chord of the D-pad, with the parameter `buttons` ([devices](devices.md#robodeck)).
 - **`generic`**: any name. Each becomes a button in the simulator.
 
 ### Parameters
@@ -195,7 +195,7 @@ definePoll<typeof pack>((now, hardware) => ({ trigger: hardware.read("button") >
 - **`semaphore`**: `sw1` and `sw2`, 0 released, 1 pressed, 2 held past half a second; `battery`, set from the console.
 - **`s3-root`**: `button` and `battery`, set from the console.
 - **`logic-v2.0`**, **`logic-v2.1`**: each button by its name, `left_up` to `right_enter`: 0 released, 1 pressed, 2 held past half a second. A button held since the board started reads 0 until it is let go and pressed again.
-- **`robodeck`**: each button by its event's name, 1 while it is held.
+- **`robodeck`**: `boot`, 1 while it is held; each D-pad button by its name, `up` to `right`: 0 released, 1 pressed, 2 held past half a second. A button held since the deck started reads 0 until it is let go and pressed again.
 - **`generic`**: any name. Each becomes a button in the simulator, 1 while held.
 
 ## JavaScript in rules

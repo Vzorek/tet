@@ -18,7 +18,7 @@ and `light` blue. Console output is JSON. A player also has a `logic` adapter, f
 press of the left cross's middle button (`left_enter_pressed`) picks up and claims, of the
 right one's (`right_enter_pressed`) scores; the top strip
 shows the team, the 10×10 a flag while carrying, then the winner's colour. And a `robodeck`
-adapter: BOOT picks up and claims, the D-pad's up scores; a bar on top of the 64×64 panel shows
+adapter: BOOT picks up and claims, a press of the D-pad's up (`up_pressed`) scores; a bar on top of the 64×64 panel shows
 the team, below it a flag while carrying, then the whole panel the winner's colour.
 
 `test/flag-race.test.ts` checks the build; `flag_race_schwi_tests` plays it over Schwi

@@ -1,0 +1,26 @@
+boot
+up_pressed
+up_released
+up_clicked
+up_double_clicked
+up_hold_started
+up_hold_ended
+down_pressed
+down_released
+down_clicked
+down_double_clicked
+down_hold_started
+down_hold_ended
+left_pressed
+left_released
+left_clicked
+left_double_clicked
+left_hold_started
+left_hold_ended
+right_pressed
+right_released
+right_clicked
+right_double_clicked
+right_hold_started
+right_hold_ended
+chord buttons:u8

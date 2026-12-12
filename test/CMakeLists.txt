@@ -784,6 +784,15 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 add_test(NAME logic_inputs_tests COMMAND logic_inputs_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/logic-events.txt)
 
+# A RoboDeck's event names, and its D-pad's gestures through bricks buttons (docs/devices.md).
+add_executable(robodeck_inputs_tests robodeck_inputs_tests.cpp)
+target_include_directories(robodeck_inputs_tests PRIVATE ../include ${bricks_SOURCE_DIR}/buttons/include ${bricks_SOURCE_DIR}/events/include
+    ${bricks_SOURCE_DIR}/utility/include)
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(robodeck_inputs_tests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+add_test(NAME robodeck_inputs_tests COMMAND robodeck_inputs_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/robodeck-events.txt)
+
 if(TET_BUILD_RUNTIME_TESTS)
     add_executable(device_identifier_tests device_identifier_tests.cpp)
     target_link_libraries(device_identifier_tests PRIVATE tet_runtime)

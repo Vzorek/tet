@@ -1196,10 +1196,31 @@ type DeviceEvents3 = {
 };
 type DeviceEvents4 = {
   readonly boot: {};
-  readonly up: {};
-  readonly down: {};
-  readonly left: {};
-  readonly right: {};
+  readonly up_pressed: {};
+  readonly up_released: {};
+  readonly up_clicked: {};
+  readonly up_double_clicked: {};
+  readonly up_hold_started: {};
+  readonly up_hold_ended: {};
+  readonly down_pressed: {};
+  readonly down_released: {};
+  readonly down_clicked: {};
+  readonly down_double_clicked: {};
+  readonly down_hold_started: {};
+  readonly down_hold_ended: {};
+  readonly left_pressed: {};
+  readonly left_released: {};
+  readonly left_clicked: {};
+  readonly left_double_clicked: {};
+  readonly left_hold_started: {};
+  readonly left_hold_ended: {};
+  readonly right_pressed: {};
+  readonly right_released: {};
+  readonly right_clicked: {};
+  readonly right_double_clicked: {};
+  readonly right_hold_started: {};
+  readonly right_hold_ended: {};
+  readonly chord: { readonly buttons: number; };
 };
 /** The hardware events of the repo's device types and families, each with its parameters (ts/analysis/device-types.ts). */
 export interface DeviceEvents {

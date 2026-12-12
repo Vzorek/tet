@@ -8,9 +8,6 @@
 
 namespace bricks::tet::robodeck {
 
-/// The deck's buttons, by the names its device adapters know: the Saturn's BOOT button, then the D-pad module's.
-inline constexpr std::array<std::string_view, 5> buttons{"boot", "up", "down", "left", "right"};
-
 struct Colour {
     std::uint8_t _red = 0;
     std::uint8_t _green = 0;

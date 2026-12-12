@@ -91,8 +91,9 @@ The base deck has only BOOT and EN. RoboticsBrno's PMOD modules (RB00-pmod-gadge
 - **DPad**: four switches to ground, each with a 10k pull-up to the PMOD's supply and 1 µF across it, on the PMOD's
   pins 1 to 4. RoboCamp-2026 lesson 4.5 uses it on PMOD 1 as up, down, left, right on pins 1 to 4; which switch on the
   module is which direction was not checked. On the deck it was tested with, it sits in PMOD 2, so the firmware reads up, down,
-  left, right on GPIO 2, 10, 42, 40 (`Pins::buttons` in `main/hardware.hpp`). None is a strapping pin of the S3 (0, 3,
-  45, 46), and nothing else in the firmware uses them.
+  left, right on GPIO 2, 10, 42, 40 (`Pins::dpad` in `main/hardware.hpp`), as a bricks `buttons::GpioGroup<4>` whose
+  `Group<4>` makes each button's gestures and the D-pad's chord, as a Logic board's cross does. None is a strapping pin of
+  the S3 (0, 3, 45, 46), and nothing else in the firmware uses them.
 - **Joystick**: two axes on pins 1 and 2 (ADC), its button on pin 4.
 - **Piezo**: a passive piezo through 330 Ω. Its schematic has the signal on its connector's pin 3 and ground on pin 2;
   the lesson's example uses `SaturnPins.Pmod1.Pin1`. Which Saturn pin it reaches is therefore unknown.

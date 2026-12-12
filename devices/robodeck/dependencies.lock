@@ -1,4 +1,24 @@
 dependencies:
+  buttons:
+    component_hash: 4196e0d7291f887b13fb439a383260bf2119ca02dfd42c65f53d9459e3bb7f2d
+    dependencies:
+    - name: idf
+      version: '>=5.4.0'
+    - git: https://github.com/haberturdeur/bricks.git
+      name: events
+      path: events
+      require: public
+      version: 51d6c763948129d4bb51a6a934ccfe9adeab062b
+    - git: https://github.com/haberturdeur/bricks.git
+      name: utility
+      path: utility
+      require: public
+      version: 51d6c763948129d4bb51a6a934ccfe9adeab062b
+    source:
+      git: https://github.com/haberturdeur/bricks.git
+      path: buttons
+      type: git
+    version: 51d6c763948129d4bb51a6a934ccfe9adeab062b
   chronicler:
     component_hash: e93791d67e46bb320846d00a737ab729189639d81f7acb8f5852727cdf2e1e8d
     dependencies:
@@ -79,11 +99,12 @@ dependencies:
       type: git
     version: 51d6c763948129d4bb51a6a934ccfe9adeab062b
 direct_dependencies:
+- buttons
 - chronicler
 - disnet
 - events
 - idf
 - mjaculus
-manifest_hash: 9235be353bb2485ab32160954041d679295d84e277bebcff8623d3e41c152e7f
+manifest_hash: 180a24431103353e96f9064b81dc1c355cb9c6af994edad0bcc7445e328736ca
 target: esp32s3
 version: 3.0.0

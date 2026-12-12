@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import { deviceEvents } from "../analysis/device-types.js";
@@ -53,6 +54,21 @@ test("robodeck's screen helper keeps a palette and writes the pixels as runs, ro
   display.clear();
 });
 
-test("robodeck's hardware events are the deck's buttons", () => {
-  assert.deepEqual(deviceEvents("robodeck"), { boot: {}, up: {}, down: {}, left: {}, right: {} });
+// test/fixtures/robodeck-events.txt, which test/robodeck_inputs_tests.cpp compares with devices/robodeck/inputs.hpp. A
+// line is an event's name, then each of its parameters as `<name>:<type>`.
+const fixture = new URL("../../../test/fixtures/robodeck-events.txt", import.meta.url);
+
+test("robodeck's events are the firmware's: boot, each D-pad button's gestures and the D-pad's chord with its buttons", async () => {
+  const expected = (await readFile(fixture, "utf8")).trimEnd().split("\n");
+  const events = deviceEvents("robodeck")!;
+  const lines = Object.entries(events).map(([name, parameters]) =>
+    [name, ...Object.entries(parameters).map(([parameter, type]) => `${parameter}:${type}`)].join(" "));
+  assert.deepEqual(lines, expected);
+  assert.equal(lines.length, 26);
+  assert.deepEqual(events.boot, {});
+  assert.deepEqual(events.up_pressed, {});
+  assert.deepEqual(events.right_hold_ended, {});
+  assert.deepEqual(events.chord, { buttons: "u8" });
+  assert.ok(!("up" in events), "a D-pad button's name is its reading, not an event");
+  assert.ok(!("enter_clicked" in events), "the D-pad has no enter");
 });
