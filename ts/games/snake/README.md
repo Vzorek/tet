@@ -120,8 +120,8 @@ From [Studio](../../../docs/tutorial.md#examples), with the board on USB:
 
 1. **Put Tet on the board.** On the [flasher](../../../docs/flasher.md), choose Logic v2.0 or v2.1 and flash it. In the
    flasher's log, which is a serial console, send `root 1`, then `restart`; it answers `TET READY <mac> root=1`.
-2. **Open Snake**: 🐍 under Studio's files.
-3. **Press Build game, then Export package.** It downloads `snake.tet` and its setup, `snake-setup-1.json`.
+2. **Open Snake**: **File → Open example → Snake**.
+3. **Press Build, then File → Export package.** It downloads `snake.tet` and its setup, `snake-setup-1.json`.
 4. **Install it.** On the [admin page](../../../docs/admin.md#prepare) in the browser, press the plug and choose the board.
    Under **Prepare**, the file icon, then `snake.tet`, then the arrow beside its name.
 5. **Make it ready**: press Snake. Its setup has no values, so it needs no setup file; **Load a setup file**, under
@@ -147,5 +147,5 @@ Without Studio, `tet build ts/games/snake` writes the same two files, `.tet/game
   built Logic adapter (play sign, snake, head, food, score strip, the snake once over, blue while paused).
 - Studio's `npm --prefix studio test` (`studio/test/examples.test.mjs`) builds the Snake example as Studio does and as
   `tet build ts/games/snake` does, and checks that the package and the setup are the same. `npm --prefix studio run
-  test:examples` opens it from its button in Studio, builds it, and checks the two exported files against them.
+  test:examples` opens it in Studio from File → Open example, builds it, and checks the two exported files against them.
 - Played on a Logic v2.0 board; the firmware of both versions builds.

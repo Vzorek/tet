@@ -1,6 +1,7 @@
 // The example plays with one click, in the admin's own page: its dots walk, time can be sped up, stopped and stepped,
 // and a player can be taken over. STUDIO_URL is Studio; SHOTS, if set, a folder for screenshots.
 import assert from "node:assert/strict";
+import { command } from "./menu.mjs";
 import { readFile } from "node:fs/promises";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH });
@@ -98,7 +99,7 @@ try {
   // Mistakes are said in words, with their line, and are gone when mended.
   const exported = async () => {
     const download = page.waitForEvent("download");
-    await page.locator("#export-project").click();
+    await command(page, "File", "Export project file");
     return JSON.parse(await readFile(await (await download).path(), "utf8"));
   };
   const project = await exported();

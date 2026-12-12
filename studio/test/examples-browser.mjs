@@ -1,6 +1,8 @@
-// The Snake example, from Studio's examples to what the admin page takes: its button opens ts/games/snake, Build game
-// builds it, and Export package downloads snake.tet, the bytes of `tet build ts/games/snake`, and its setup.
+// The Snake example, from Studio's examples to what the admin page takes: File → Open example → Snake opens
+// ts/games/snake, Build builds it, and File → Export package downloads snake.tet, the bytes of
+// `tet build ts/games/snake`, and its setup.
 import assert from "node:assert/strict";
+import { command } from "./menu.mjs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { studioModules, tetBuild } from "./game-builds.mjs";
@@ -23,12 +25,13 @@ page.on("pageerror", (e) => errors.push(e.message));
 try {
   await page.goto(process.env.STUDIO_URL || "http://127.0.0.1:5187");
   await page.locator("#files [role=treeitem]").first().waitFor();
-  const buttons = page.locator("#examples button");
   assert.deepEqual(
-    await buttons.evaluateAll((all) => all.map((b) => b.getAttribute("aria-label"))),
-    ["GhostBuster", "Snake", "Discovery trail"],
+    await page
+      .locator("#open-example + ul [data-example]")
+      .evaluateAll((all) => all.map((b) => b.querySelector(".studio-menu-label").textContent)),
+    ["👻 GhostBuster", "🐍 Snake", "🧭 Discovery trail"],
   );
-  await page.getByRole("button", { name: "Snake", exact: true }).click();
+  await command(page, "File", "Open example", "Snake");
   await page.waitForFunction(
     () => document.querySelector("#project-name").textContent === "Snake",
   );
@@ -44,7 +47,7 @@ try {
   );
   const downloads = [];
   page.on("download", (d) => downloads.push(d));
-  await page.locator("#export-package").click();
+  await command(page, "File", "Export package");
   for (let tries = 0; downloads.length < 2 && tries < 100; tries++)
     await page.waitForTimeout(100);
   const files = Object.fromEntries(
@@ -58,7 +61,7 @@ try {
   assert.deepEqual(JSON.parse(files["snake-setup-1.json"].toString()), setup);
   assert.deepEqual(errors, []);
   console.log(
-    "Examples: Snake opens from its button, and exports the package of tet build and its setup",
+    "Examples: Snake opens from File → Open example, and exports the package of tet build and its setup",
   );
 } catch (e) {
   console.error(await page.locator("#diagnostics").innerText().catch(() => ""));

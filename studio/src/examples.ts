@@ -5,9 +5,9 @@ import { exampleProject, folderProject, type Project } from "./project";
 export interface Example {
   id: string;
   name: string;
-  /** What its button shows beside the name. */
+  /** What its item in File → Open example shows before the name. */
   icon: string;
-  /** What pointing at its button says. */
+  /** What pointing at its item says. */
   title: string;
   project(): Project;
 }

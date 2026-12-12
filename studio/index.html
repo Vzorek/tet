@@ -9,26 +9,23 @@
   </head>
   <body>
     <header>
-      <a class="brand" href="./">TET <strong>Studio</strong></a
-      ><span id="project-name"></span
-      ><button id="show-projects">Projects</button
-      ><button id="play" title="Plays the game with simulated players">▶ Run</button
-      ><button id="build">Build game</button
-      ><button id="export-package" title="Downloads the game file and its setups, for the admin page" disabled>Export package</button>
+      <a class="brand" href="./">TET <strong>Studio</strong></a>
+      <nav id="menu" aria-label="Menu"></nav>
+      <span id="project-name"></span>
+      <div class="toolbar" role="toolbar" aria-label="Build">
+        <button id="build" title="Build (Ctrl+B)" aria-label="Build" aria-keyshortcuts="Control+B">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13.5l6-6M7 3.5l2-2 5.5 5.5-2 2zM8.6 5.1l2.3 2.3" /></svg>
+        </button>
+        <button id="play" title="Build and run on simulated devices (F5)" aria-label="Build and run (simulated devices)" aria-keyshortcuts="F5">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path class="fill" d="M4.5 2.5v11l9-5.5z" /></svg>
+        </button>
+      </div>
     </header>
-    <main>
+    <main id="main">
       <aside>
         <div id="files" aria-label="Project Explorer"></div>
-        <div class="project-actions">
-          <button id="export-project">Export project</button
-          ><label class="button"
-            >Import project<input
-              id="import-project"
-              type="file"
-              accept=".json,application/json"
-              hidden /></label
-          >
-          <div id="examples" role="group" aria-label="Examples"></div>
+        <div class="storage">
+          <input id="import-project" type="file" accept=".json,application/json" hidden />
           <p id="storage-status" role="status"></p>
         </div>
       </aside>
@@ -40,7 +37,7 @@
         <section class="diagnostics">
           <h2>Build &amp; verification</h2>
           <pre id="diagnostics" role="status">
-Press Run to play the game.</pre
+Press ▶ Build and run (F5) to play the game.</pre
           >
           <div id="build-problems" aria-label="Build problems"></div>
         </section>

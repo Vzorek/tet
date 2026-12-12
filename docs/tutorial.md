@@ -11,11 +11,11 @@ tet init campfire
 tet studio campfire
 ```
 
-Studio opens in the browser. In a Studio that is already running somewhere, press **Projects** and create one instead.
+Studio opens in the browser. In a Studio that is already running somewhere, choose **File → New project…** instead.
 
 ## Look around
 
-A new project holds a small game, "Discovery trail". Press **▶ Run**: after some seconds it plays. The dots are devices, the round ones carried by simulated players. Press one: its box shows what its screen shows. Press **1×** to make time go faster, and **Code**, the pen, to go back.
+A new project holds a small game, "Discovery trail". Press **▶** at the top right, *Build and run (simulated devices)* (F5): after some seconds it plays. The dots are devices, the round ones carried by simulated players. Press one: its box shows what its screen shows. Press **1×** to make time go faster, and **Code**, the pen, to go back.
 
 On the left are the files:
 
@@ -96,7 +96,7 @@ defineAdapter<typeof fire>(game => ({
 }));
 ```
 
-Press **Build game**. Under the code stands what is wrong, if something is; press it to go there.
+Press **Build**, the hammer beside ▶ (Ctrl+B). Under the code stands what is wrong, if something is; press it to go there.
 
 ## Who plays
 
@@ -148,7 +148,7 @@ A woodcutter walks to a forest, chops, and walks to the fire.
 
 ## Play
 
-Press **▶ Run**, then **1×** until it says 10×. Press the fire's dot: it goes out, after about a minute. One piece of wood is not worth enough.
+Press **▶**, then **1×** until it says 10×. Press the fire's dot: it goes out, after about a minute. One piece of wood is not worth enough.
 
 Help them:
 
@@ -183,11 +183,21 @@ NOTE: keep the full root, the default. With `root: "partial"` the simulator show
 
 1. If the devices do not have Tet yet, [put it on them](devices.md#building).
 2. Give each class a file for your type of device, next to `generic`: [screens](screens.md).
-3. Press **Build game**, then **Export package**. It downloads the game, `<name>.tet`, and each of its [setups](setups.md), `<name>-setup-<number>.json`: the files `tet build` writes. [Run the game](admin.md) from the admin page.
+3. Press **Build**, then choose **File → Export package**. It downloads the game, `<name>.tet`, and each of its [setups](setups.md), `<name>-setup-<number>.json`: the files `tet build` writes. [Run the game](admin.md) from the admin page.
 
 ## Examples
 
-The buttons under the files open the games that Studio carries, each as a project beside yours: 👻 GhostBuster (`ts/games/ghostbuster`, with ten simulated players), 🐍 [Snake](../ts/games/snake/README.md) (`ts/games/snake`, for one [Logic board](devices.md#logic-v20-and-logic-v21)) and 🧭 Discovery trail, the game of a new project. Pointing at one says what it is. They are the files of those folders as Studio was built with them (`studio/src/examples.ts`). An example that was opened before opens as it was left.
+**File → Open example** opens the games that Studio carries, each as a project beside yours: 👻 GhostBuster (`ts/games/ghostbuster`, with ten simulated players), 🐍 [Snake](../ts/games/snake/README.md) (`ts/games/snake`, for one [Logic board](devices.md#logic-v20-and-logic-v21)) and 🧭 Discovery trail, the game of a new project. Pointing at one says what it is. They are the files of those folders as Studio was built with them (`studio/src/examples.ts`). An example that was opened before opens as it was left.
+
+## Studio
+
+Studio has a menu bar at the top, as other editors have; in a narrow window it folds into **☰**. F10, or Alt and the first letter of a menu, opens it from the keyboard; the arrows move, Enter chooses, Escape goes back. The menu bar is `studio/src/menu.ts`, its menus are at the end of `studio/src/main.ts`.
+
+- **File**: *New project…*; *Open project…*, the projects on this browser, to open, duplicate or archive; *Open project file…*, a file that *Export project file* wrote, as a project of its own; *Open recent*; *Open example*; *Save* (Ctrl+S), though Studio saves by itself too; *Save as…*, a copy under another name; *Export package*; *Export project file*; *Close editor*. Started with `tet studio`, Studio has one folder: File has *Save*, *Reload from disk* and the exports.
+- **Edit**: the editor's *Undo*, *Redo*, *Find* and *Replace*, with its keys.
+- **Build**: *Build* (Ctrl+B) and *Build and run (simulated devices)* (F5), as the hammer and ▶ at the top right. Studio runs a game on simulated devices only; for real ones, see [On real devices](#on-real-devices).
+- **View**: shows or hides the files, *Build & verification*, and the panels on the right.
+- **Help**: these pages.
 
 ## See
 

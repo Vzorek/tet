@@ -16,6 +16,7 @@ import { Simulator } from "../../.bricks/schwi/web/src/core";
 import { mountVisualizer } from "../../.bricks/schwi/web/src/visualizer";
 import { WorkerClient } from "./rpc";
 import { examples } from "./examples";
+import { mountMenuBar, type MenuEntry } from "./menu";
 import { validateProject, type Project } from "./project";
 import { scenarioMistakes } from "./scenario";
 import { IsolatedWorker } from "../simulator/isolated.js";
@@ -54,6 +55,7 @@ const savedMessage = disk ? "Saved to disk." : "Saved on this browser.";
 let projectId: string | undefined,
   switching = false;
 let deployment: ReturnType<typeof mountDeployment> | undefined;
+let menu: ReturnType<typeof mountMenuBar> | undefined;
 let scenarioEditor: ReturnType<typeof mountScenarioEditor> | undefined;
 let writes: Promise<void> = Promise.resolve();
 function persist(id: string, value: Project) {
@@ -114,14 +116,12 @@ function sources() {
 function controls() {
   deployment?.update();
   for (const id of ["build", "play"]) button(id).disabled = busy || switching;
-  button("show-projects").disabled = !!disk || busy || switching;
-  for (const item of el("examples").querySelectorAll("button"))
-    item.disabled = !!disk || busy || switching;
-  el<HTMLInputElement>("import-project").disabled = !!disk || busy || switching;
   button("run").disabled = busy || !packageBytes || sources() !== builtSources;
-  button("export-package").disabled =
-    !packageBytes || sources() !== builtSources;
+  menu?.refresh();
 }
+/** Nothing runs: a project may be opened, built or saved. */
+const idle = () => !busy && !switching;
+const built = () => !!packageBytes && sources() === builtSources;
 function save() {
   const revision = ++saveRevision;
   if (storageBlocked || !projectId) {
@@ -389,7 +389,6 @@ async function build() {
     controls();
   }
 }
-button("build").onclick = () => void build();
 /** Plays the project with its simulated players, building it first if it changed. */
 async function play() {
   if (busy || switching) return;
@@ -509,7 +508,7 @@ button("trace").onclick = () =>
     .exportTrace()
     .then((t) => download("simulation.trace.json", JSON.stringify(t, null, 2)))
     .catch((e) => status(e.message, true));
-button("export-package").onclick = async () => {
+async function exportPackage() {
   try {
     project = await workbench.flush();
     if (!packageBytes || sources() !== builtSources)
@@ -528,15 +527,15 @@ button("export-package").onclick = async () => {
   } catch (e) {
     status(String(e), true);
   }
-};
-button("export-project").onclick = async () => {
+}
+async function exportProject() {
   try {
     project = await workbench.flush();
     download("bricks-project.json", JSON.stringify(project, null, 2));
   } catch (e) {
     status(String(e), true);
   }
-};
+}
 el<HTMLInputElement>("import-project").onchange = async (e) => {
   try {
     const file = (e.target as HTMLInputElement).files?.[0];
@@ -581,16 +580,41 @@ async function openExample(made: () => Project) {
     status(String(e), true);
   }
 }
-for (const example of examples) {
-  const item = document.createElement("button");
-  item.dataset.example = example.id;
-  item.textContent = example.icon;
-  item.title = example.title;
-  item.setAttribute("aria-label", example.name);
-  item.onclick = () => void openExample(example.project);
-  el("examples").append(item);
+/** File → Save: what autosave would write in a moment, now. */
+async function saveNow() {
+  try {
+    await flushAndSave();
+  } catch (e) {
+    status(String(e), true);
+  }
 }
-controls();
+/** File → Save as…: a copy of the project under another name, which stays open. */
+async function saveAs() {
+  try {
+    const name = prompt("Save the project as", project.name + " copy")?.trim();
+    if (!name) return;
+    await flushAndSave();
+    await activateProject(await library.create({ ...project, name }));
+  } catch (e) {
+    status(String(e), true);
+  }
+}
+async function openRecent(): Promise<MenuEntry[]> {
+  if (disk) return [];
+  return (await library.list())
+    .filter((p) => p.id !== projectId)
+    .slice(0, 10)
+    .map((p) => ({
+      label: p.name,
+      data: { project: p.id },
+      enabled: idle,
+      run: () =>
+        void (async () => {
+          await flushAndSave();
+          await activateProject(await library.read(p.id));
+        })().catch((e) => status(String(e), true)),
+    }));
+}
 async function flushAndSave() {
   clearTimeout(saveTimer);
   await scenarioEditor?.flush();
@@ -643,7 +667,8 @@ async function activateProject(record: StoredProject) {
     el<HTMLSelectElement>("input-device").replaceChildren();
     await workbench.setDiagnostics([]);
     el("build-problems").replaceChildren();
-    el("diagnostics").textContent = "Press Run to play the game.";
+    el("diagnostics").textContent =
+      "Press ▶ Build and run (F5) to play the game.";
     el("project-name").textContent = project.name;
     el("dirty").textContent = "Source changed";
     scenarioEditor?.setClasses([]);
@@ -672,7 +697,7 @@ async function activateProject(record: StoredProject) {
   }
   save();
 }
-mountProjectLibrary(library, {
+const projectsDialog = mountProjectLibrary(library, {
   currentId: () => projectId,
   flush: flushAndSave,
   activate: activateProject,
@@ -714,31 +739,29 @@ deployment = mountDeployment(el("deployment"), {
 });
 
 // Poll only while idle. Never overwrite dirty editor buffers with external edits.
+/** File → Reload from disk, in a local workspace. */
+async function reloadFromDisk() {
+  if (busy || switching) return;
+  if (
+    saveRevision !== savedRevision &&
+    !confirm(
+      "Discard unsaved browser edits and reload disk files? Export first to keep them.",
+    )
+  )
+    return;
+  try {
+    clearTimeout(saveTimer);
+    // A rejected stale save must not poison the explicit recovery operation.
+    writes = writes.catch(() => {});
+    await writes;
+    await activateProject((await library.current())!);
+  } catch (e) {
+    storageBlocked = true;
+    status(String(e), true);
+  }
+}
 if (disk) {
   document.title = "TET Studio · local workspace";
-  const reload = document.createElement("button");
-  reload.textContent = "Reload from disk";
-  reload.onclick = async () => {
-    if (busy || switching) return;
-    if (
-      saveRevision !== savedRevision &&
-      !confirm(
-        "Discard unsaved browser edits and reload disk files? Export first to keep them.",
-      )
-    )
-      return;
-    try {
-      clearTimeout(saveTimer);
-      // A rejected stale save must not poison the explicit recovery operation.
-      writes = writes.catch(() => {});
-      await writes;
-      await activateProject((await library.current())!);
-    } catch (e) {
-      storageBlocked = true;
-      status(String(e), true);
-    }
-  };
-  el("storage-status").after(reload);
   let checking = false;
   setInterval(async () => {
     if (checking || busy || switching) return;
@@ -746,7 +769,7 @@ if (disk) {
     try {
       if (await disk.changed()) {
         el("storage-status").textContent =
-          "Files changed on disk. Reload to see external edits.";
+          "Files changed on disk. File → Reload from disk shows them.";
       }
     } catch (e) {
       el("storage-status").textContent = String(e);
@@ -755,3 +778,197 @@ if (disk) {
     }
   }, 2000);
 }
+
+/** View's panels: shown, and in sight once shown. */
+function panel(id: string): MenuEntry {
+  const details = el<HTMLDetailsElement>(id);
+  return {
+    label: details.querySelector("summary")!.textContent!,
+    id: "view-" + id,
+    checked: () => details.open,
+    run: () => {
+      details.open = !details.open;
+      if (details.open) details.scrollIntoView({ block: "nearest" });
+      menu?.refresh();
+    },
+  };
+}
+const docs = (page: string) =>
+  "https://github.com/Vzorek/tet/blob/main/docs/" + page;
+const editing = () => workbench.hasEditor();
+/** Edit's commands are the editor's own, on the open file, with its own keys. */
+const editorCommand = (label: string, shortcut: string, action: string) => ({
+  label,
+  id: label.toLowerCase(),
+  shortcut,
+  editorKeys: true,
+  enabled: editing,
+  run: () => void workbench.editorAction(action),
+});
+const browserLibrary = () => !disk;
+menu = mountMenuBar(el("menu"), [
+  {
+    label: "File",
+    items: [
+      {
+        label: "New project…",
+        id: "new-project",
+        visible: browserLibrary,
+        enabled: idle,
+        run: () => projectsDialog.show(true),
+      },
+      {
+        label: "Open project…",
+        id: "open-project",
+        shortcut: "Ctrl+O",
+        title: "The projects on this browser: open, duplicate, archive",
+        visible: browserLibrary,
+        enabled: idle,
+        run: () => projectsDialog.show(),
+      },
+      {
+        label: "Open project file…",
+        id: "open-project-file",
+        title: "A project file that Export project file wrote, as a project of its own",
+        visible: browserLibrary,
+        enabled: idle,
+        run: () => el("import-project").click(),
+      },
+      {
+        label: "Open recent",
+        id: "open-recent",
+        visible: browserLibrary,
+        enabled: idle,
+        submenu: openRecent,
+      },
+      {
+        label: "Open example",
+        id: "open-example",
+        visible: browserLibrary,
+        enabled: idle,
+        submenu: examples.map((example) => ({
+          label: example.name,
+          icon: example.icon,
+          title: example.title,
+          data: { example: example.id },
+          enabled: idle,
+          run: () => void openExample(example.project),
+        })),
+      },
+      "separator",
+      {
+        label: "Save",
+        id: "save",
+        shortcut: "Ctrl+S",
+        enabled: () => idle() && !storageBlocked && !!projectId,
+        run: () => void saveNow(),
+      },
+      {
+        label: "Save as…",
+        id: "save-as",
+        shortcut: "Ctrl+Shift+S",
+        visible: browserLibrary,
+        enabled: () => idle() && !storageBlocked,
+        run: () => void saveAs(),
+      },
+      {
+        label: "Reload from disk",
+        id: "reload-disk",
+        visible: () => !!disk,
+        enabled: idle,
+        run: () => void reloadFromDisk(),
+      },
+      "separator",
+      {
+        label: "Export package",
+        id: "export-package",
+        title: "Downloads the built game and its setups, for the admin page",
+        enabled: built,
+        run: () => void exportPackage(),
+      },
+      {
+        label: "Export project file",
+        id: "export-project",
+        title: "Downloads the project's files as one file",
+        run: () => void exportProject(),
+      },
+      "separator",
+      {
+        label: "Close editor",
+        id: "close-editor",
+        enabled: editing,
+        run: () => void workbench.closeEditor(),
+      },
+    ],
+  },
+  {
+    label: "Edit",
+    items: [
+      editorCommand("Undo", "Ctrl+Z", "undo"),
+      editorCommand("Redo", "Ctrl+Y", "redo"),
+      "separator",
+      editorCommand("Find", "Ctrl+F", "actions.find"),
+      editorCommand("Replace", "Ctrl+H", "editor.action.startFindReplaceAction"),
+    ],
+  },
+  {
+    label: "Build",
+    items: [
+      {
+        label: "Build",
+        id: "build-game",
+        shortcut: "Ctrl+B",
+        title: "Builds and verifies the game",
+        enabled: idle,
+        run: () => void build(),
+      },
+      {
+        label: "Build and run (simulated devices)",
+        id: "build-and-run",
+        shortcut: "F5",
+        title: "Plays the game on simulated devices, with simulated players, building it first if it changed",
+        enabled: idle,
+        run: () => void play(),
+      },
+    ],
+  },
+  {
+    label: "View",
+    items: [
+      {
+        label: "Explorer",
+        id: "view-files",
+        checked: () => !el("main").classList.contains("files-hidden"),
+        run: () => el("main").classList.toggle("files-hidden"),
+      },
+      {
+        label: "Build & verification",
+        id: "view-diagnostics",
+        checked: () => !el("main").classList.contains("diagnostics-hidden"),
+        run: () => el("main").classList.toggle("diagnostics-hidden"),
+      },
+      "separator",
+      panel("scenario-panel"),
+      panel("trace-panel"),
+      panel("deployment-panel"),
+    ],
+  },
+  {
+    label: "Help",
+    items: [
+      { label: "Your first game", href: docs("tutorial.md") },
+      { label: "Rules", href: docs("rules.md") },
+      { label: "State", href: docs("state.md") },
+      { label: "Screens and buttons", href: docs("screens.md") },
+      { label: "Setups", href: docs("setups.md") },
+      { label: "Build messages", href: docs("errors.md") },
+      "separator",
+      { label: "Running a game", href: docs("admin.md") },
+      { label: "All documentation", href: docs("README.md") },
+    ],
+  },
+]);
+for (const id of ["scenario-panel", "trace-panel", "deployment-panel"])
+  el(id).addEventListener("toggle", () => menu?.refresh());
+button("build").onclick = () => void build();
+controls();
