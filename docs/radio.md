@@ -30,7 +30,7 @@ A message goes to the neighbors, to everyone (*flooded*), or toward the root, wh
 
 | Message | Contains | Sent |
 | --- | --- | --- |
-| `'A'` offer | version, id, device type, whether it is a root, name, the objects it serves (only a root has any) | to neighbors, every 2 s |
+| `'A'` offer | version, id, device type, whether it is a root, name | to neighbors, every 2 s |
 | `'W'` want | what it wants, which pieces are missing | to the root, as a neighbor |
 | `'K'` piece | of what, its size, the number, the bytes | by the root, to neighbors, when asked |
 | `'R'` register | see [sessions](sessions.md#the-register) | flooded by the root, then to neighbors |
