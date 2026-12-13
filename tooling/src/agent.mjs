@@ -1,143 +1,31 @@
-// Agents in the app (docs/tet.md#agents-in-the-app): `tet studio` passes what an agent asks to the page of the app it shows, which
-// answers from the simulation that runs there; and the MCP server finds `tet studio` of its project and asks it, or its root.
-import { readFile, rm, writeFile, mkdir } from "node:fs/promises";
-import { join } from "node:path";
+// Agents in the app (docs/tet.md#agents-in-the-app): the MCP server's simulator tools act on an agent session, a `tet studio
+// --session` of the project with a simulated game of its own, which it starts on first use; its real tools ask the root of the
+// person's `tet studio` or `tet root`.
+import { spawn } from "node:child_process";
+import { readFile, readdir, rm, writeFile, mkdir } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-/// Where `tet studio` says where it is, for the MCP server of the same project.
-export const studioFile = (project) => join(project, ".tet", "studio.json");
+/// The agent session that the simulator tools act on unless told another.
+export const agentSession = "agent";
 
-/// Writes `studio.json`, readable by its owner alone: it holds Studio's access token.
-export async function announce(project, { origin, token, studio }) {
-  await mkdir(join(project, ".tet"), { recursive: true });
-  await writeFile(studioFile(project), JSON.stringify({ origin, token: studio ? token : null, pid: process.pid }) + "\n", { mode: 0o600 });
+/// Whether `name` can name an agent session: a folder of `.tet/sessions/`.
+export const sessionName = (name) => typeof name === "string" && /^[a-z0-9][a-z0-9-]{0,31}$/.test(name);
+
+/// The folder of agent session `name` of `project`: its lock, its port, `session.json` and what its game keeps.
+export const sessionFolder = (project, name) => join(project, ".tet", "sessions", name);
+
+/// Where `tet studio` says where it is, for the MCP server of the same project; an agent session, in its folder.
+export const studioFile = (project, session) => (session ? join(sessionFolder(project, session), "session.json") : join(project, ".tet", "studio.json"));
+
+/// Writes `studio.json`, or an agent session's `session.json`, readable by its owner alone: it holds Studio's access token.
+export async function announce(project, { origin, token, studio, session = null }) {
+  const file = studioFile(project, session);
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, JSON.stringify({ origin, token: studio ? token : null, pid: process.pid, ...(session && { session }) }) + "\n", { mode: 0o600 });
 }
 
-export const withdraw = (project) => rm(studioFile(project), { force: true });
-
-/// The page's side of `tet studio`: the page asks for what to do and gets one request at a time, long-polled; what an agent asks
-/// waits for the page's answer. Of several pages, one takes the requests, the first that asked, for as long as it stays: it asks again
-/// within 3 seconds, or answers a request. Then the next that asks takes them.
-export class PageChannel {
-  #waiting = [];  // Pages that asked, each `{ page, take }`, `take` a function that takes a request.
-  #queue = [];    // Requests that no page took yet.
-  #pending = new Map();
-  #seen = new Map(); // By page, when it last asked or answered.
-  #busy = new Map(); // By page, how many requests it has yet to answer.
-  #holder = null;    // The page that takes the requests.
-  #last = 0;
-  #closed = false;
-
-  /// Whether `page` is there: it waits for a request, answers one, or asked a moment ago.
-  #there(page) {
-    return this.#waiting.some((one) => one.page === page) || (this.#busy.get(page) ?? 0) > 0 || Date.now() - (this.#seen.get(page) ?? 0) < 3000;
-  }
-
-  /// The page that takes the requests: the one that does, while it is there, else the first of the others that is.
-  #taker() {
-    if (this.#holder === null || !this.#there(this.#holder)) this.#holder = [...this.#seen.keys()].find((page) => this.#there(page)) ?? null;
-    for (const page of this.#seen.keys()) if (page !== this.#holder && !this.#there(page)) this.#seen.delete(page);
-    return this.#holder;
-  }
-
-  /// Gives `request` to `page`, which is to answer it.
-  #give(page, request) {
-    this.#busy.set(page, (this.#busy.get(page) ?? 0) + 1);
-    this.#pending.get(request.id).page = page;
-  }
-
-  /// Page `page` asks for its next request; null after `ms` without one, or once `signal` says the page went.
-  next(signal, ms = 20000, page = "") {
-    if (this.#closed) return Promise.resolve(null);
-    this.#seen.set(page, Date.now());
-    if (this.#taker() === page && this.#queue.length) {
-      const request = this.#queue.shift();
-      this.#give(page, request);
-      return Promise.resolve(request);
-    }
-    return new Promise((resolve) => {
-      const one = {
-        page,
-        take: (value) => {
-          clearTimeout(timer);
-          signal?.removeEventListener("abort", gone);
-          this.#waiting = this.#waiting.filter((other) => other !== one);
-          this.#seen.set(page, Date.now());
-          if (value) this.#give(page, value);
-          resolve(value);
-        },
-      };
-      const gone = () => one.take(null);
-      const timer = setTimeout(gone, ms);
-      signal?.addEventListener("abort", gone);
-      this.#waiting.push(one);
-    });
-  }
-
-  /// A page's answer to request `id`: `{ result }` or `{ error }`.
-  answer(id, { result, error }) {
-    const waiting = this.#pending.get(id);
-    if (!waiting) return false;
-    this.#pending.delete(id);
-    clearTimeout(waiting.timer);
-    this.#done(waiting.page);
-    if (error !== undefined) waiting.reject(Error(String(error)));
-    else waiting.resolve(result);
-    return true;
-  }
-
-  /// Page `page` has one request fewer to answer.
-  #done(page) {
-    if (page === undefined) return;
-    this.#seen.set(page, Date.now());
-    const left = (this.#busy.get(page) ?? 1) - 1;
-    if (left > 0) this.#busy.set(page, left);
-    else this.#busy.delete(page);
-  }
-
-  /// Whether a page asks now, or did a moment ago.
-  get open() {
-    return this.#taker() !== null;
-  }
-
-  /// Asks the page `method` with `args`, and gives its answer, within `ms`.
-  ask(method, args = {}, ms = 180000) {
-    if (!this.open) return Promise.reject(Error("No page of the app is open: open the address that tet studio printed"));
-    const id = ++this.#last;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        const { page } = this.#pending.get(id) ?? {};
-        this.#pending.delete(id);
-        this.#done(page);
-        this.#queue = this.#queue.filter((one) => one.id !== id);
-        reject(Error("The app did not answer in time"));
-      }, ms);
-      this.#pending.set(id, { resolve, reject, timer, page: undefined });
-      const request = { id, method, args }, taker = this.#taker(), waiting = this.#waiting.find((one) => one.page === taker);
-      if (waiting) waiting.take(request);
-      else {
-        this.#queue.push(request);
-        // The page that took the requests may be gone by then: another that waits takes it.
-        setTimeout(() => this.#serve(), 3100).unref?.();
-      }
-    });
-  }
-
-  /// Gives what waits in the queue to the page that takes the requests, if it waits.
-  #serve() {
-    const taker = this.#taker();
-    while (this.#queue.length) {
-      const waiting = this.#waiting.find((one) => one.page === taker);
-      if (!waiting) return;
-      waiting.take(this.#queue.shift());
-    }
-  }
-
-  close() {
-    this.#closed = true;
-    for (const { take } of this.#waiting.splice(0)) take(null);
-    for (const [id] of this.#pending) this.answer(id, { error: "tet studio stopped" });
-  }
-}
+export const withdraw = (project, session) => rm(studioFile(project, session), { force: true });
 
 /// What the root knows, by `ask(form)`, which gives its answer or throws: its status and devices, and with a full root its live view,
 /// shared values and parameters; what it refuses is left out, with why. With `log`, the encounters after number `since` instead.
@@ -160,48 +48,141 @@ export async function rootView(ask, { since = 0, log = false } = {}) {
   return out;
 }
 
-/// The MCP server's way to `tet studio` of `project`: its root, and its page.
+/// The MCP server's way to the root of the person's `tet studio` or `tet root` of `project`.
 export function studioOf(project) {
   async function where() {
-    let found;
     try {
-      found = JSON.parse(await readFile(studioFile(project), "utf8"));
+      return JSON.parse(await readFile(studioFile(project), "utf8"));
     } catch {
-      throw Error("tet studio does not run for this project: start it (tet studio, in the project's folder), and open the app");
+      throw Error("tet studio does not run for this project: start it (tet studio, in the project's folder)");
     }
-    return found;
-  }
-  async function post(path, body, headers) {
-    const { origin } = await where();
-    let response;
-    try {
-      response = await fetch(origin + path, { method: "POST", headers, body });
-    } catch {
-      throw Error("tet studio does not answer: start it again (tet studio, in the project's folder)");
-    }
-    const value = await response.json().catch(() => ({}));
-    return { status: response.status, value };
   }
   return {
     /// A form of the admin page's `/api/root`, to the root of `tet studio`: the parsed answer, or an error with what it said.
     async root(form) {
-      const { status, value } = await post("/api/root", form, {
-        "Content-Type": "application/x-www-form-urlencoded",
-        "X-Bricks-Admin": "1",
-      });
-      if (status !== 200) throw Error(value.error ? value.error + (value.detail ? ": " + value.detail : "") : "The root answered " + status);
+      const { origin } = await where();
+      let response;
+      try {
+        response = await fetch(origin + "/api/root", {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded", "X-Bricks-Admin": "1" },
+          body: form,
+        });
+      } catch {
+        throw Error("tet studio does not answer: start it again (tet studio, in the project's folder)");
+      }
+      const value = await response.json().catch(() => ({}));
+      if (response.status !== 200)
+        throw Error(value.error ? value.error + (value.detail ? ": " + value.detail : "") : "The root answered " + response.status);
       return value;
     },
-    /// Asks the app's page `method`: its answer, or an error.
-    async page(method, args = {}) {
-      const { token } = await where();
-      if (!token) throw Error("This is tet root, without the app: start tet studio for the simulated devices");
-      const { status, value } = await post("/api/tet/agent", JSON.stringify({ method, args }), {
-        Authorization: "Bearer " + token,
-        "Content-Type": "application/json",
+  };
+}
+
+/// Whether process `pid` runs.
+function running(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+
+/// The MCP server's way to the agent sessions of `project` (docs/tet.md#agents-in-the-app). `session(which)` finds one, by its name or
+/// its port, and starts one by its name if none runs; `ask(found, method, args)` asks its game. The sessions it started stop with
+/// `close()`, as the MCP server stops.
+export function sessionsOf(project) {
+  const cli = fileURLToPath(new URL("cli.mjs", import.meta.url));
+  const started = new Map(); // By name, the processes of the sessions it started.
+  const starting = new Map(); // By name, the start of one under way.
+
+  /// What `session.json` of session `name` says, while its process runs; else null.
+  async function alive(name) {
+    try {
+      const found = JSON.parse(await readFile(studioFile(project, name), "utf8"));
+      return running(found.pid) ? { ...found, name, url: found.origin + "/#tet=" + found.token } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /// Starts `tet studio --session name`, and gives what its `session.json` says once it listens.
+  async function start(name) {
+    const child = spawn(process.execPath, [cli, "studio", project, "--session", name, "--no-open"], { stdio: ["ignore", "pipe", "pipe"] });
+    let err = "";
+    child.stderr.on("data", (data) => (err += data));
+    const listening = await new Promise((resolve) => {
+      let out = "";
+      const timer = setTimeout(() => resolve(false), 60000);
+      child.stdout.on("data", (data) => {
+        out += data;
+        if (/^http:\S+$/m.test(out)) {
+          clearTimeout(timer);
+          resolve(true);
+        }
       });
-      if (status !== 200) throw Error(value.error ?? "tet studio answered " + status);
+      child.once("exit", () => {
+        clearTimeout(timer);
+        resolve(false);
+      });
+    });
+    if (!listening) {
+      child.kill();
+      throw Error(`The agent session ${name} did not start: ${err.trim() || "it said nothing"}`);
+    }
+    // It says nothing more; what it would say goes nowhere, and the MCP server may end without waiting for it.
+    child.stdout.destroy();
+    child.stderr.destroy();
+    child.unref();
+    started.set(name, child);
+    const found = await alive(name);
+    if (!found) throw Error(`The agent session ${name} did not say where it listens`);
+    return found;
+  }
+
+  return {
+    /// The agent session `which`, a name or a port; by default the agent's own. One by name that does not run is started; a port is
+    /// one of a session that runs. The person's `tet studio` is not one.
+    async session(which = agentSession) {
+      if (typeof which === "number") {
+        const names = await readdir(join(project, ".tet", "sessions")).catch(() => []);
+        for (const name of names) {
+          const found = sessionName(name) && (await alive(name));
+          if (found && Number(new URL(found.origin).port) === which) return found;
+        }
+        const studio = await readFile(studioFile(project), "utf8").then(JSON.parse, () => null);
+        if (studio && Number(new URL(studio.origin).port) === which)
+          throw Error(`Port ${which} is the person's own tet studio: the simulator tools act on an agent session, by default the agent's own (leave session out)`);
+        throw Error(`No agent session of this project listens at port ${which}`);
+      }
+      if (!sessionName(which))
+        throw Error("A session is named with small letters, digits and -, up to 32 of them, or given by its port");
+      const found = await alive(which);
+      if (found) return found;
+      if (!starting.has(which)) starting.set(which, start(which).finally(() => starting.delete(which)));
+      return starting.get(which);
+    },
+    /// Asks agent session `found` the request `method` of its game, with `args`: its answer, or an error.
+    async ask(found, method, args = {}) {
+      let response;
+      try {
+        response = await fetch(found.origin + "/api/tet/agent", {
+          method: "POST",
+          headers: { Authorization: "Bearer " + found.token, "Content-Type": "application/json" },
+          body: JSON.stringify({ method, args }),
+        });
+      } catch {
+        throw Error(`The agent session ${found.name} does not answer`);
+      }
+      const value = await response.json().catch(() => ({}));
+      if (response.status !== 200) throw Error(value.error ?? `The agent session answered ${response.status}`);
       return value.result;
+    },
+    /// Stops the sessions that this started.
+    close() {
+      for (const child of started.values()) child.kill();
+      started.clear();
     },
   };
 }

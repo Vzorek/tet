@@ -59,8 +59,8 @@ holds another build of its revision for, or a newer one, takes the revision one 
 `revision` in the project's `game.build.json`, builds again, and goes on, and its status line says so (`build` and `raiseRevision` in
 `studio/src/main.ts`). The page tells it the revision from the root's catalog (`tetPage.neededRevision` in `admin/web/app.js`;
 `revisionFor` in `admin/web/setups.js`). The same build again keeps its revision. The root's rule stays as it is: should the root still
-play another build after all, the page says so, and asks to raise `revision`. An agent's build is never raised, as it leaves real
-devices alone ([agents in the app](tet.md#agents-in-the-app)).
+play another build after all, the page says so, and asks to raise `revision`. An agent builds and plays in a session of its own, so
+its build is never raised and never reaches the real root ([agents in the app](tet.md#agents-in-the-app)).
 
 **Build** (Ctrl+B), the hammer, builds only. With real devices, it raises the revision as **▶** does, and its setups reach the page as
 they do on **▶**; with simulated devices, the newest build's setups reach it once real devices are picked (`built` in
@@ -118,13 +118,12 @@ The app opens in Prepare, unless the root is running a game, or has paused one: 
 
 The seams that a tool driving the app uses: `window.tetPage` in the admin page (`run`, `gameSetups`, `openBundle`), and `window.tetSimulator`
 with the messages between the app and the simulator's page (`tet-simulator-ready`, `tet-simulated-game`, `tet-simulator-kept`,
-`tet-simulator-again`, `tet-simulator-failed`, `tet-page-mode`). `tetSimulator.agent` is what an agent may do in the simulation
-(`studio/simulator/agent.js`).
+`tet-simulator-again`, `tet-simulator-failed`, `tet-page-mode`). `tetSimulator.agent` is what such a tool may do in the simulation
+(`studio/simulator/agent.js`); an agent session asks its own game through the same, in Node.
 
-The tet MCP server reaches the app through them while `tet studio` runs: the page that `tet studio` opened takes an agent's requests
-from it, builds and runs as the hammer and **▶** do, and passes the rest to `tetSimulator.agent` (`studio/src/agent.ts`). Of several
-such pages, the first that asked takes them while it stays open. An agent's run is always on simulated devices and leaves the target
-as it is: with real devices, the simulation plays hidden behind the real root's page, and a simulation that fails does not switch to
-the Editor. An agent's build gives the real root's page nothing (`play` and `agentAnswer` in `studio/src/main.ts`). The tools, and how
-they reach the page, are in [agents in the app](tet.md#agents-in-the-app).
-
+The tet MCP server does not drive the person's page. An agent's game runs in an agent session, a `tet studio --session` of the
+project on a port of its own, and the page that opens it watches that game: it shows the session's simulation, in Play, and sends
+what it does there to the session, whose game runs in Node (`watch` in `studio/simulator/simulator.js`, `watchSession` and
+`runSession` in `studio/src/main.ts`). There, **▶** and **Play it again from the start** have the session play anew, and only
+simulated devices can be picked, as the session serves no admin page. The person's own `tet studio` keeps its target, its mode and
+its real root's page whatever an agent does. The sessions, and the tools, are in [agents in the app](tet.md#agents-in-the-app).

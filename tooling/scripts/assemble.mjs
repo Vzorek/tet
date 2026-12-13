@@ -12,6 +12,19 @@ await build({
   format: "esm",
   packages: "external",
   alias: { esbuild: "esbuild-wasm/esm/browser.js" },
+  // A file's text, as Vite gives it to Studio for `?raw`.
+  plugins: [
+    {
+      name: "raw",
+      setup(builder) {
+        builder.onResolve({ filter: /\?raw$/ }, (args) => ({
+          path: fileURLToPath(new URL(args.path.slice(0, -"?raw".length), pathToFileURL(args.resolveDir + "/"))),
+          namespace: "raw",
+        }));
+        builder.onLoad({ filter: /.*/, namespace: "raw" }, async (args) => ({ contents: await readFile(args.path, "utf8"), loader: "text" }));
+      },
+    },
+  ],
 });
 await rm(new URL("dist/web", root), { recursive: true, force: true });
 await cp(new URL("../studio/dist", root), new URL("dist/web", root), {

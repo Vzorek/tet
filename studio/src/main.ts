@@ -10,8 +10,7 @@ import {
 } from "./diagnostics";
 import { mountDeployment } from "./deployment";
 import "./deployment.css";
-import { mountApp, type Target } from "./app";
-import { connectAgent } from "./agent";
+import { mountApp, type SimulatedGame } from "./app";
 import { createWorkbench } from "./workbench";
 import { Simulator } from "../../.bricks/schwi/web/src/core";
 import { mountVisualizer } from "../../.bricks/schwi/web/src/visualizer";
@@ -34,10 +33,7 @@ if ("keep" in document.documentElement.dataset && navigator.serviceWorker) {
 const el = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 const button = (id: string) => el<HTMLButtonElement>(id);
-/** What the status line said last as an error, for an agent that asked for what failed. */
-let lastError = "";
 const status = (text: string, error = false) => {
-  if (error) lastError = text;
   el("status").textContent = text;
   el("status").classList.toggle("error", error);
 };
@@ -180,6 +176,8 @@ const app = mountApp({
   status,
   project: () => projectId ?? project.name,
   onChange: () => menu?.refresh(),
+  // In an agent session, the same game again is the session's.
+  again: () => void sessionRequest("run", { again: true }).then(() => watchSession()).catch((e) => status(String(e.message ?? e), true)),
 });
 function makeSimulator() {
   let worker: WorkerClient | undefined;
@@ -351,10 +349,7 @@ function compilerAssets() {
     },
   ));
 }
-/** The problems shown last, for an agent whose game did not run. */
-let shownProblems: BuildDiagnostic[] = [];
 async function showProblems(diagnostics: BuildDiagnostic[]) {
-  shownProblems = diagnostics;
   if (diagnostics.length)
     el("diagnostics").textContent =
       `${diagnostics.length} problem(s). Select one to open its source.`;
@@ -369,16 +364,15 @@ async function showProblems(diagnostics: BuildDiagnostic[]) {
 }
 type Built = { ok: boolean; diagnostics: BuildDiagnostic[]; error?: string } | undefined;
 /**
- * Builds the project: whether it built, with the diagnostics; undefined while something else runs. An agent's build (`byAgent`) gives the
- * real root's page nothing (docs/tet.md#agents-in-the-app). With real devices, a build that the root would not play, as it holds another
- * build of that revision or a newer one, takes the revision it needs: `game.build.json` is raised to it, and the project is built again
- * (docs/app.md#build-and-run).
+ * Builds the project: whether it built, with the diagnostics; undefined while something else runs. With real devices, a build that the
+ * root would not play, as it holds another build of that revision or a newer one, takes the revision it needs: `game.build.json` is
+ * raised to it, and the project is built again (docs/app.md#build-and-run).
  */
-async function build(byAgent = false): Promise<Built> {
-  const real = !byAgent && app.target() === "real";
-  let result = await compile(byAgent, !real);
+async function build(): Promise<Built> {
+  const real = app.target() === "real";
+  let result = await compile(!real);
   if (!real || !result?.ok) return result;
-  if (await raiseRevision()) result = await compile(byAgent, false);
+  if (await raiseRevision()) result = await compile(false);
   if (result?.ok) void app.built(builtSetups).catch((e) => status(String(e), true));
   return result;
 }
@@ -398,7 +392,7 @@ async function raiseRevision() {
   return true;
 }
 /** Builds the project, as `build` does; `give` gives the build's setups to the real root's page. */
-async function compile(byAgent: boolean, give: boolean): Promise<Built> {
+async function compile(give: boolean): Promise<Built> {
   if (busy) return;
   busy = true;
   controls();
@@ -431,7 +425,7 @@ async function compile(byAgent: boolean, give: boolean): Promise<Built> {
         (r.metadata?.classes ?? []).map((c: any) => c.name),
       );
       // A setup changed in the Editor drops what Prepare changed in it (docs/app.md).
-      void app.built(builtSetups, give && !byAgent).catch((e) => status(String(e), true));
+      void app.built(builtSetups, give).catch((e) => status(String(e), true));
       el("diagnostics").textContent +=
         `\nPackage: ${packageBytes.length} bytes. Ready to simulate or export.`;
       el("dirty").textContent =
@@ -452,18 +446,20 @@ async function compile(byAgent: boolean, give: boolean): Promise<Built> {
   }
 }
 /**
- * Build and run: builds the project if it changed, and runs it `on` the target, the simulated devices with their simulated players, or the
- * real root (docs/app.md#build-and-run). An agent runs on simulated devices, whatever the target.
+ * Build and run: builds the project if it changed, and runs it on the target, the simulated devices with their simulated players, or the
+ * real root (docs/app.md#build-and-run). In an agent session, its own game runs anew (`runSession`).
  */
-async function play(on: Target = app.target(), byAgent = false): Promise<boolean> {
+async function play(): Promise<boolean> {
+  if (session) return runSession();
+  const on = app.target();
   if (busy || switching) return false;
   status("");
   el("diagnostics").textContent = "";
   await showProblems([]);
   project = await workbench.flush();
-  if (!packageBytes || builtSources !== sources()) await build(byAgent);
+  if (!packageBytes || builtSources !== sources()) await build();
   // A build made before is raised too, if the real root would not play it.
-  else if (on === "real" && (await raiseRevision())) await build(byAgent);
+  else if (on === "real" && (await raiseRevision())) await build();
   if (!packageBytes || builtSources !== sources()) return false;
   if (on === "real") {
     try {
@@ -884,51 +880,64 @@ if (disk) {
   }, 2000);
 }
 
-/** Takes what changed on disk, as an agent edits the files there; edits of the Editor that are not on disk yet stop it. */
-async function fromDisk() {
-  if (!disk || !(await disk.changed())) return;
-  if (saveRevision !== savedRevision)
-    throw new Error("The Editor has edits that are not on disk yet: ask the person to save them (File → Save)");
-  await activateProject((await library.current())!);
+/** Asks the agent session that serves the page `path` of `/api/tet/session/`, with `body`: its answer, or an error. */
+async function sessionRequest(path: string, body: unknown = {}) {
+  const reply = await fetch("/api/tet/session/" + path, {
+    method: "POST",
+    headers: { Authorization: "Bearer " + disk!.token, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const value = await reply.json().catch(() => ({}));
+  if (!reply.ok) throw new Error(value.error ?? "The session answered " + reply.status);
+  return value;
 }
-/** The simulation's agent, once it has loaded; else why not. */
-async function loaded() {
-  const agent = await app.simulator(120000);
-  if (!agent) throw new Error(lastError || "The simulation did not load");
-  return agent;
-}
+type Watched = { name: string; run: number; game: Omit<SimulatedGame, "hex" | "names" | "players" | "lines"> | null; ended?: string };
 /**
- * What an agent asks through the tet MCP server (docs/tet.md#agents-in-the-app): builds, runs on simulated devices, and what the
- * simulation's page does (`tetSimulator.agent`, studio/simulator/agent.js).
+ * The agent session that serves the page (docs/tet.md#agents-in-the-app): its game runs in `tet studio --session`, and the page watches
+ * it and plays along, whatever runs it, an agent or ▶ here. Undefined in the person's own `tet studio` and on the site.
  */
-async function agentAnswer(method: string, args: Record<string, unknown>): Promise<unknown> {
-  if (method === "build" || method === "run") {
-    await fromDisk();
-    lastError = "";
-    const built = await build(true);
-    if (!built) throw new Error("The app is busy: try again in a moment");
-    if (method === "build" || !built.ok) return built;
-    // On simulated devices, without changing the target: with real devices, the person keeps seeing the real game.
-    if (!(await play("simulated", true)))
-      throw new Error([lastError || "The game did not run", ...shownProblems.map((p) => `${p.file ?? ""}:${p.line ?? ""} ${p.message}`)].join("\n"));
-    return (await loaded()).state({});
-  }
-  // A device that the simulation does not have: a new simulation of the same game, with it.
-  if (method === "add" && args.className !== undefined) {
-    const game = app.game();
-    if (!game || !(await app.simulator())) throw new Error("No simulation runs: run one first (simulator_run)");
-    const scenario = game.scenario as { devices: unknown[] };
-    const { name, className, x, y, player, values } = args;
-    app.simulate({ ...game, scenario: { ...scenario, devices: [...scenario.devices,
-      { name, className, x, y, ...(player !== undefined && { player }), ...(values !== undefined && { values }) }] } });
-    return (await loaded()).state({});
-  }
-  const agent = await app.simulator();
-  if (!agent) throw new Error("No simulation runs: run one first (simulator_run)");
-  if (!Object.hasOwn(agent, method)) throw new Error("The simulator cannot " + method);
-  return agent[method](args);
+const session: Watched | undefined = disk ? await sessionRequest("watch").catch(() => undefined) : undefined;
+/** Shows the session's simulation that runs now, if the page shows another. */
+async function watchSession() {
+  const now: Watched = await sessionRequest("watch");
+  if (now.ended && now.ended !== session!.ended) status(now.ended, true);
+  session!.ended = now.ended;
+  if (!now.game || now.run === watching) return;
+  watching = now.run;
+  app.simulate({ ...now.game, hex: "", names: "", players: "", lines: [], session: { token: disk!.token, run: now.run } });
 }
-if (disk) connectAgent(disk.token, agentAnswer);
+let watching = 0;
+/** ▶ in an agent session: the session builds the files on disk and runs them anew; the page shows what it says, then the game. */
+async function runSession(): Promise<boolean> {
+  if (busy || switching) return false;
+  busy = true;
+  controls();
+  status("Building and running in the session…");
+  await showProblems([]);
+  try {
+    await flushAndSave();
+    const { result } = await sessionRequest("run");
+    await showProblems((result.diagnostics ?? []).map(normalizeDiagnostic));
+    if (result.ok === false) {
+      status(result.error ?? "Build failed. See diagnostics.", true);
+      return false;
+    }
+    status("");
+    await watchSession();
+    return true;
+  } catch (e) {
+    status(String(e instanceof Error ? e.message : e), true);
+    return false;
+  } finally {
+    busy = false;
+    controls();
+  }
+}
+if (session) {
+  document.title = `Tet · ${session.name} session`;
+  setInterval(() => void watchSession().catch(() => {}), 1000);
+  void watchSession().catch(() => {});
+}
 
 /** View's panels: shown, and in sight once shown. */
 function panel(id: string): MenuEntry {
