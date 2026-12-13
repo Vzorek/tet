@@ -1,6 +1,7 @@
 // The app (docs/app.md): one page with three modes on a switch at the top, Editor, Prepare and Play. The Editor is Studio's own;
 // Prepare and Play are the admin page's own screens, in a frame, fed by the simulated root or by the real one, as the target says.
 import type { buttonsOf } from "../simulator/game.js";
+import { readBundle } from "../../admin/web/setups.js";
 
 export type Mode = "editor" | "prepare" | "play";
 export type Target = "simulated" | "real";
@@ -68,6 +69,8 @@ export function mountApp(options: Options) {
       .catch(() => false);
 
   const frameOf = (which: Target) => (which === "real" ? real : simulated);
+  /** A bundle opened on simulated devices while none ran, kept for the project until a simulation runs (docs/app.md#bundles). */
+  const bundleKey = () => "tet-simulated-bundle-" + options.project();
   const keptKey = () => "tet-simulated-" + options.project();
   const kept = () => {
     try {
@@ -230,6 +233,19 @@ export function mountApp(options: Options) {
     simulated.title = next.name;
     if (target === "simulated") setMode("play");
     else show();
+    void openKept(simulated);
+  }
+
+  /** Opens the bundle kept for the project on the simulation in `frame`, once its page is ready, if simulated devices are the target. */
+  async function openKept(frame: HTMLIFrameElement) {
+    if (!localStorage.getItem(bundleKey())) return;
+    for (let i = 0; i < 600 && frame === simulated && !(frame.contentDocument?.body?.hasAttribute("data-ready") && pageOf(frame)); ++i)
+      await new Promise((done) => setTimeout(done, 100));
+    const page = pageOf(frame), source = localStorage.getItem(bundleKey());
+    if (frame !== simulated || target !== "simulated" || !page || !source) return;
+    localStorage.removeItem(bundleKey());
+    setMode("prepare");
+    await page.openBundle(source);
   }
 
   /** Gives the real root's page the newest build's setups, once, if it is open and the target. */
@@ -277,17 +293,24 @@ export function mountApp(options: Options) {
       return page ? page.neededRevision(artifact) : null;
     },
     /**
-     * Opens a bundle on the target (docs/setups.md#bundles): the target's page asks, installs its game, takes its setups and makes the
-     * first ready, in Prepare. Simulated devices take it on the root of the simulation that runs: they have no devices without one.
+     * Opens a bundle on the target (docs/setups.md#bundles): the target's page asks, installs its game, takes its setups and makes
+     * ready those that were, in Prepare. Simulated devices take it on the root of the simulation that runs; without one, it is kept for
+     * the project and opens once a simulation runs, as they have no devices without a scenario. Returns whether it opened now.
      */
     async openBundle(source: string) {
+      if (target === "simulated" && !pageOf(simulated)) {
+        readBundle(source);
+        try {
+          localStorage.setItem(bundleKey(), source);
+        } catch {
+          throw new Error("This bundle is too large to keep until a simulation runs: run a game on simulated devices (▶), then open it.");
+        }
+        options.status("The bundle opens on the simulated devices once a game runs on them (▶).");
+        if (simulated) void openKept(simulated);
+        return false;
+      }
       const page = target === "real" ? await realPage() : pageOf(simulated);
-      if (!page)
-        throw new Error(
-          target === "real"
-            ? "The admin page did not open."
-            : "Run a game on simulated devices first (▶): a bundle opens on the root of that simulation.",
-        );
+      if (!page) throw new Error("The admin page did not open.");
       setMode("prepare");
       return page.openBundle(source);
     },

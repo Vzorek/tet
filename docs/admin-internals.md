@@ -58,11 +58,17 @@ The root runs in the `tet` process, not in the page, so that every client of tha
 
 ## Talking to the root
 
-The page posts to `/api/root`: `status`, `upload`, `create`, `start`, `pause`, `link`, `place`, `param`, `conflict`, `make-root` and others. There is no way to send the root an arbitrary line.
+The page posts to `/api/root`: `status`, `upload`, `create`, `start`, `pause`, `link`, `place`, `places`, `package`, `param`, `conflict`, `make-root` and others. There is no way to send the root an arbitrary line.
 
 A device that is not the root answers only `status`, with `root` false and `loaded` false; everything else is refused (`Connected station is not a TET root`). `make-root`, bound like a command to what the page saw, sends it `root 1 now` and answers with its status as the root ([console](console.md#root-01-now)). The page sends it only for the device the organizer picked as the root, and asks first (`showRoots` in `web/app.js`).
 
 `upload` stores a setup under its number (`store` in `src/root.cpp`). `create` takes the setup's number, four hexadecimal digits. `session` reads the loaded session: its number, the root, the game, the setup's number and the setup as the root holds it. The workspace keeps it with the game it was made from only if that setup is the same (`record-session` in `src/core.cpp`).
+
+For [bundles](setups.md#bundles): `package` with `id` reads a game's package back from the root's library, as hex in `artifact`, and
+refuses an object that is no package. `places` with `setup`, four hexadecimal digits, reads where the root's notes of that setup place
+devices: `places`, each with `id`, `map`, `x` and `y`. `place` writes the notes of the loaded session's setup, or with `setup` those of
+that setup, loaded or not, also with no session loaded (`say` in `src/root.cpp`). All three read and store the notes object with the
+library's own commands (`has`, `read`, `put`).
 
 A request that changes something says which root and session the page saw last, and whether the game ran: `mac`, `session` and `running` (`RootProxy::execute` in `src/root.cpp`). If the root's are others, nothing is done. The root's counter `seq` is not among them: devices that join move it, and a Pause would be refused while they do.
 

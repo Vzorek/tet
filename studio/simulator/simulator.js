@@ -334,8 +334,6 @@ function bar() {
   step.setAttribute("aria-disabled", view.flowing);
 }
 
-// The page keeps the packages it puts on the root, for Prepare to export in a bundle; the simulated root got its game without it.
-localStorage.setItem("tet-game-packages-service", JSON.stringify([{ artifact: payload.game.hex }]));
 document.body.classList.add("simulating");
 await import("./app.js");
 

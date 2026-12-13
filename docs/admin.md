@@ -22,7 +22,7 @@ The bar on top has the buttons for playing, the panel on the right those for pre
 
 Press **Prepare**, the wrench.
 
-1. **Install the game**: the file icon, then the file that Studio exported, then the arrow beside its name. A [bundle](setups.md#bundles) opens instead: after a question the game is installed, its setups come in, and the first is made ready, which also does step 2. Once for each root, while no game runs. Its details show the [format version](storage.md#format-version) it was built for; a root of another refuses it, and the page says whether to reflash the root or rebuild the game.
+1. **Install the game**: the file icon, then the file that Studio exported, then the arrow beside its name. A [bundle](setups.md#bundles) opens instead: after a question the game is installed, its setups come in with their map pictures and the places of their devices, and those that were ready are made ready, the first on the root, which also does steps 2 and 5. Once for each root, while no game runs. Its details show the [format version](storage.md#format-version) it was built for; a root of another refuses it, and the page says whether to reflash the root or rebuild the game.
 2. **Make it ready**: press the game. It loads on the root, paused.
 3. **Switch the devices on**, near the root. They join by themselves.
 4. **Give each a class**: in the list on the left, such as player or charger. Tick several to give all of them one. The lamp makes a device blink.
@@ -77,7 +77,7 @@ A *setup* holds what a game needs to know beforehand: its values, and which devi
 
 A setup of the game that [the app](app.md#setups-changed-in-prepare) built, changed here, says *changed here*; the arrow beside it goes back to the game's setup.
 
-**Export bundle**, under a setup's **More**, downloads its game and this setup as one file, a [bundle](setups.md#bundles), with what was changed here and its map icons, to open on another computer. It needs the game's file as this page last installed it.
+**Export bundle**, under a setup's **More**, downloads its game and all its setups as one file, a [bundle](setups.md#bundles), each with what was changed here, whether it was made ready, its map icons, its map pictures and the places of its devices, to open on another computer. It needs the root that plays the game connected: the game and the places are read from it.
 
 NOTE: the workspace holds at most 16 setups and 32 sessions. A session that was never played can be deleted under its **More**; the
 test sessions of [the app](app.md#build-and-run) are deleted by the app.

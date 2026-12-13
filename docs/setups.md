@@ -69,59 +69,81 @@ These are the rows of the setup form on the admin page. Values that have names a
 
 ## Bundles
 
-A *bundle* is one file, `<name>.tet-bundle`, that passes a game on: its package, and, if it likes, setups of it. The organizer opens it
-in [the app](app.md#bundles) or on the [admin page](admin.md#prepare), which installs the game on the root and takes its setups; the
-first setup is then made ready.
+A *bundle* is one file, `<name>.tet-bundle`, that passes a game on with everything about its setups: its package, and, if it likes,
+setups of it, each with what Prepare made of it. The organizer opens it in [the app](app.md#bundles) or on the
+[admin page](admin.md#prepare), which installs the game on the root, takes its setups and makes ready again those that were.
 
-It is JSON, and a person can read all but the game:
+It is JSON, and a person can read all but the game and the pictures:
 
 ```json
 {
   "format": "tet-bundle",
-  "version": 1,
+  "version": 2,
   "game": "RwAB…",
   "setups": [
     {
       "number": 1, "name": "Foxes and owls", "game": "flag-race",
       "values": "rounds=3", "devices": "name=A player", "cards": "",
       "prepared": { "name": "Foxes and owls", "values": "rounds=5", "devices": "name=A player", "cards": "" },
-      "icons": "020000000001 star #d32f2f"
+      "ready": true,
+      "icons": "020000000001 star #d32f2f",
+      "maps": [{ "name": "Playing field", "type": "image/jpeg", "picture": "/9j/4AAQ…" }, { "name": "Cellar" }],
+      "places": [{ "device": "020000000001", "map": "Playing field", "x": 2500, "y": 6000 }]
     }
   ]
 }
 ```
 
-- **`format`**, **`version`**: what the file is, and the version of this container, 1. It is not the game's
+- **`format`**, **`version`**: what the file is, and the version of this container, 2. It is not the game's
   [format version](storage.md#format-version): the package keeps that, and the root checks it as it checks any package. A reader
-  refuses a bundle of a newer version than its own.
+  refuses a bundle of another version than its own, newer or older.
 - **`game`**: the package, as `tet build` writes it to `.tet/game.tet`, in base64. At most 64 KiB.
-- **`setups`**: none, one, or more, each as `tet build` writes it ([above](#what-the-build-writes)), with two fields more that only
-  Prepare writes:
+- **`setups`**: none, one, or more, each as `tet build` writes it ([above](#what-the-build-writes)), with these fields more, each left
+  out where there is nothing to say:
   - **`prepared`**: the setup as Prepare changed it, a patch on the game's own ([setups changed in
     Prepare](app.md#setups-changed-in-prepare)). It comes in as such: *changed here*, with the arrow back to the game's setup.
+  - **`ready`**: `true` if a game was made ready of it: opening the bundle makes one ready of it again.
   - **`icons`**: its [map icons](admin.md#map-icons), a line for each device: its MAC, the icon, the colour.
+  - **`maps`**: the maps that its devices are placed on, by name (at most 32 bytes, as the root's notes keep it), each with its
+    picture if it has one: `type` PNG, JPEG or WebP, and `picture`, the bytes as the workspace keeps them, at most 32 KiB, in base64.
+    A picture is in the bundle once for each setup that places devices on its map.
+  - **`places`**: where its devices stand, as the root's [notes](storage.md#notes) of the setup say: a device's MAC, the map, and
+    `x` and `y` in ten-thousandths of the map's width and height, 0 to 10000. Each map is one of `maps`.
 
-Opening one asks first. Then the game goes on the root, as installing its package does; each setup comes into the workspace over the
-setup of its number, if there is one; and the first is made ready, in a session named after it. A bundle without setups installs the
-game alone. A setup for another game than the bundle's is refused, before anything changes.
+Opening one asks first. Then:
+
+1. The game goes on the root, as installing its package does.
+2. Each setup comes into the workspace over the setup of its number, if there is one, with its patch and its map icons.
+3. Each map picture goes to the workspace's map of that name, or to a new map of it.
+4. Where a setup has `places`, they go into the root's notes of its number, loaded or not, in place of the places there; a setup
+   without them leaves the notes as they are.
+5. Each setup that was ready is made ready, in a session named after it, unless it has one that was neither changed nor played
+   since. The first of them goes on the root, as **▶** does; the others wait in Prepare, under their setups.
+
+A bundle without setups installs the game alone. A setup for another game than the bundle's is refused, before anything changes.
 
 Who writes them:
 
-- **The Editor**: **File → Export bundle**, the game alone or the game and its setups, as the build makes them.
-- **Prepare**: a setup's **More → Export bundle**, the game and this setup as Prepare left it, with its patch and its map icons. The
-  game is the package that this page last put on the root, by installing it, by **▶**, or by opening a bundle
-  (`tet-game-packages-<mode>` in the browser): the root cannot give a game back.
-- **`tet bundle`**, from a project ([the `tet` command](tet.md#tet-bundle-folder)).
+- **The Editor**: **File → Export bundle**, the game alone or the game and its setups, as the build makes them; the first setup is
+  `ready`.
+- **Prepare**: a setup's **More → Export bundle**, the game and every setup of it in the workspace, each as Prepare left it. The
+  game is read back from the root, the build of it that the root plays (`package` of [the root's side](admin-internals.md#talking-to-the-root));
+  the places from the root's notes of each setup (`places`); the pictures from the workspace (`map-image`). It needs the root
+  connected.
+- **`tet bundle`**, from a project ([the `tet` command](tet.md#tet-bundle-folder)); the first setup is `ready`.
 
-`writeBundle` and `readBundle` in `admin/web/setups.js` write and read them, for Studio, the admin page and `tet` alike; that file is
-served by every host of the admin page already. `openBundle` and `exportBundle` in `admin/web/app.js` open and export them on the
-page.
+`writeBundle` and `readBundle` in `admin/web/setups.js` write and read them, for Studio, the admin page and `tet` alike; `toBundled`
+and `fromBundled` turn a workspace's setup and the game's own into a bundle's setup and back, and `readyFirst` marks the first of a
+build's setups. That file is served by every host of the admin page already. `openBundle`, `bundleMaps`, `bundlePlaces` and
+`exportBundle` in `admin/web/app.js` open and export them on the page.
 
-Why so: the game and a setup are what an organizer needs to be handed, as one file. JSON with the package in base64 needs no zip
-library in the browser or in Node, and a setup in it stays readable. The setup inside is the same as the one
-`tet build` writes, so nothing else has to learn a new format. The map icons and Prepare's patch went in because they are the admin
-page's own, and cheap to carry; the map's picture and the places of devices did not. Making the first setup ready follows **▶**,
-which does the same; it is to revisit, as is one bundle holding several setups.
+Why so: the game and its setups are what an organizer needs to be handed, as one file, and everything Prepare did to them is part
+of that. JSON with the package and the pictures in base64 needs no zip library in the browser or in Node, and a setup in it stays
+readable. The setup inside is the same as the one `tet build` writes, so nothing else has to learn a new format. A picture is kept
+per setup rather than once for the file, so that each setup can be read alone; it is at most 32 KiB, as the workspace keeps it. The
+game is read back from the root, rather than kept in the browser, so that the bundle has the very build that the root plays, from
+any browser. Reading and writing the notes of a setup that is not loaded takes no new firmware: the proxy reads and stores the notes
+object with the library's own commands.
 
 ## See
 

@@ -184,14 +184,12 @@ async function main() {
         join("setups", setup.number + ".json"),
         JSON.stringify(setup, null, 2) + "\n",
       );
-    if (command === "bundle")
-      await save(
-        "game.tet-bundle",
-        (await bundles()).writeBundle({
-          game: result.packageBytes,
-          setups: values["game-only"] ? [] : (result.setups ?? []).map(({ file, ...setup }) => setup),
-        }),
-      );
+    // The first setup is made ready where the bundle opens, as Build and run makes it.
+    if (command === "bundle") {
+      const { readyFirst, writeBundle } = await bundles();
+      const setups = values["game-only"] ? [] : readyFirst((result.setups ?? []).map(({ file, ...setup }) => setup));
+      await save("game.tet-bundle", writeBundle({ game: result.packageBytes, setups }));
+    }
     // The engine's trace is JSON text already, hundreds of megabytes in a long scenario: it is written as it is, uncopied.
     if (command === "test") {
       const rest = JSON.stringify({ ...result, packageBytes: undefined, trace: undefined }, null, 2);

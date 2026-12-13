@@ -487,6 +487,40 @@ with service() as (root, request, port):
     code, body = request({'op':'catalog'})
     assert code == 503 and 'hash mismatch' in body['error'], body
 
+# What a bundle takes from the root (docs/setups.md#bundles): a game's package read back, and where the root's notes of any setup place
+# devices, loaded or not, which `place` with `setup` writes.
+with service() as (root, request, port):
+    code, body = request({'op':'install-package', **observation(request), 'artifact':package})
+    assert code == 200, body
+    code, body = request({'op':'package', 'id':body['object']})
+    assert code == 200 and body['artifact'] == package, body
+    for bad in ({'id':'0' * 16}, {'id':'12'}, {'id':body['observed']['mac']}, {}):
+        assert request({'op':'package', **bad})[0] == 400, bad
+    code, uploaded = request({'op':'upload', **observation(request), 'artifact':artifact(request)})
+    assert code == 200, uploaded
+    code, body = request({'op':'package', 'id':uploaded['object']})
+    assert code == 400 and 'not a game' in body['error'], body
+    assert request({'op':'status'})[0] == 200
+    assert root.session == 0
+    code, body = request({'op':'places', 'setup':'0009'})
+    assert code == 200 and body['places'] == [], body
+    field, cellar = 'Playing field'.encode().hex(), 'Cellar'.encode().hex()
+    code, body = request({'op':'place', **observation(request), 'setup':'0009', 'devices':f'020000000002.{field}.2500.10000_020000000001.{cellar}.0.1'})
+    assert code == 200, body
+    code, body = request({'op':'places', 'setup':'0009'})
+    assert body['places'] == [{'id':'020000000001', 'map':'Cellar', 'x':0, 'y':1}, {'id':'020000000002', 'map':'Playing field', 'x':2500, 'y':10000}], body
+    assert request({'op':'place', **observation(request), 'setup':'0009', 'devices':'020000000001.-'})[0] == 200
+    assert request({'op':'places', 'setup':'0009'})[1]['places'] == [{'id':'020000000002', 'map':'Playing field', 'x':2500, 'y':10000}]
+    assert request({'op':'places', 'setup':'000a'})[1]['places'] == []
+    before = len(root.commands)
+    for bad in ({'setup':'0000'}, {'setup':'9'}, {'setup':'zzzz'}, {}):
+        assert request({'op':'places', **bad})[0] == 400, bad
+    assert request({'op':'place', **observation(request), 'setup':'0000', 'devices':f'020000000001.{field}.0.0'})[0] == 400
+    assert request({'op':'nickname', **observation(request), 'setup':'0009', 'devices':'020000000001.-'})[0] == 400
+    assert all(c == 'status' for c in root.commands[before:])
+    # Without `setup`, `place` still needs a loaded session, whose setup it writes.
+    assert request({'op':'place', **observation(request), 'devices':f'020000000001.{field}.0.0'})[0] == 409
+
 if '--browser' in sys.argv:
     with service() as (root, request, port):
         root.params = [['hit', 100, 1, 1000], ['team.rest', 5, 0, 60]]
@@ -494,9 +528,9 @@ if '--browser' in sys.argv:
         root.conflicts = [conflict(severity='low', merge=False, time=1), conflict(time=2), conflict(time=2), conflict(time=3, severity='auto', state='merged'), conflict(time=4, severity='auto'), conflict(time=4, severity='auto', event=4)]
         env = dict(os.environ, ADMIN_URL=f'http://127.0.0.1:{port}')
         subprocess.run(['node', str(pathlib.Path(__file__).with_name('root-browser.mjs'))], env=env, check=True)
-        # Four runs per mode, three test runs that Build and run makes in the service's, and one of a bundle there; one that could not be
-        # linked, or whose answer was lost, is never made again.
+        # Four runs per mode, three test runs that Build and run makes in the service's, and one for each opening of a bundle, there and
+        # in a fresh workspace; one that could not be linked, or whose answer was lost, is never made again.
         creates = sum(c.startswith('create ') for c in root.commands)
-        assert creates == 12, creates
+        assert creates == 13, creates
         assert [(c['time'], c['state']) for c in root.conflicts] == [(2, 'merged'), (2, 'merged'), (4, 'open'), (4, 'open')], root.conflicts
 print('Root proxy: package inspection/install/limits, upload hash, noisy serial, controls, stale guards, lost/late replies, staging contamination and origin rejection passed')

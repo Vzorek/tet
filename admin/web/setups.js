@@ -27,6 +27,19 @@ export function same(one, other) {
   return setupFields.every(key => String(one?.[key] ?? '').trim() === String(other?.[key] ?? '').trim());
 }
 
+/// A workspace's setup as a bundle holds it (docs/setups.md#bundles): the game's own setup `own`, if it has one, with what Prepare changed
+/// in `setup` as `prepared`, a patch on it.
+export function toBundled(setup, own) {
+  const entry = toBuilt(own ?? setup);
+  if (own && !same(setup, own)) { const { name, values, devices, cards } = toBuilt(setup); entry.prepared = { name, values, devices, cards }; }
+  return entry;
+}
+
+/// The other way: `own`, the game's setup, and `setup`, the workspace's, which is `own` with the patch on it.
+export function fromBundled(entry) {
+  return { own: fromBuilt(entry), setup: fromBuilt({ ...entry, ...entry.prepared }) };
+}
+
 /// What the workspace's setup `kept` becomes when the game's own goes from `was` (null the first time) to `now`: `save`, the fields to save
 /// over it, or null to leave it; `reset`, whether that drops a patch made in Prepare. Without `kept`, the game's is saved as it is.
 export function follow(kept, was, now) {
@@ -37,45 +50,79 @@ export function follow(kept, was, now) {
 
 /// What the file says it is, and the version of its container. The package inside has a format version of its own.
 export const bundleFormat = 'tet-bundle';
-export const bundleVersion = 1;
-/// The largest package a root takes (docs/storage.md#package).
-const packageLimit = 65536;
+export const bundleVersion = 2;
+/// The largest package a root takes (docs/storage.md#package), and the largest map picture a workspace keeps.
+const packageLimit = 65536, pictureLimit = 32768;
 const text = ['name', 'game', 'values', 'devices', 'cards'];
+const pictureTypes = ['image/png', 'image/jpeg', 'image/webp'];
 
-/// An error with the key of the admin page's text for it (`notBundle`, `newerBundle`, `bundleGame` or `bundleSetup`).
+/// An error with the key of the admin page's text for it (`notBundle`, `newerBundle`, `olderBundle`, `bundleGame` or `bundleSetup`).
 function fail(code, message, values = {}) { return Object.assign(new Error(message), { code, values }); }
 
-function base64(bytes) {
+/// Bytes as base64, and back.
+export function base64(bytes) {
   let out = '';
   for (let i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(out);
 }
-
-function bytesOf(value) {
+export function bytesOf(value) {
   const raw = atob(value);
   return Uint8Array.from(raw, c => c.charCodeAt(0));
 }
 
-/// A setup as the bundle holds it: the fields of `tet build`'s setup file, `prepared`, the same fields as the admin page changed
-/// them, and `icons`, its map icons. Throws on anything else.
+/// Bytes of a map's name, or a device's place on it, as the root's notes hold them (docs/storage.md#notes).
+const nameBytes = name => new TextEncoder().encode(name).length;
+const placeMost = 10000;
+
+/// A setup as the bundle holds it: the fields of `tet build`'s setup file; `prepared`, the same fields as the admin page changed
+/// them; `ready`, whether it was made ready; `icons`, its map icons; `maps`, the maps it places devices on, each with its picture if
+/// it has one; and `places`, where its devices stand on them. Throws on anything else.
 function setupOf(setup, at) {
-  const where = `Setup ${at + 1} of the bundle`;
+  const where = `Setup ${at + 1} of the bundle`, broken = why => fail('bundleSetup', `${where}: ${why}.`);
   if (!setup || typeof setup !== 'object') throw fail('bundleSetup', `${where} is not a setup.`);
   if (!Number.isInteger(setup.number) || setup.number < 1 || setup.number > 65535) throw fail('bundleSetup', `${where} has no number from 1 to 65535.`);
-  for (const key of text) if (setup[key] !== undefined && typeof setup[key] !== 'string') throw fail('bundleSetup', `${where}: ${key} is not text.`);
+  for (const key of text) if (setup[key] !== undefined && typeof setup[key] !== 'string') throw broken(`${key} is not text`);
   if (!setup.name || !setup.game) throw fail('bundleSetup', `${where} has no name or no game.`);
   const out = Object.fromEntries([['number', setup.number], ...text.map(key => [key, setup[key] ?? ''])]);
   if (setup.prepared !== undefined) {
-    if (!setup.prepared || typeof setup.prepared !== 'object') throw fail('bundleSetup', `${where}: prepared is not a setup.`);
+    if (!setup.prepared || typeof setup.prepared !== 'object') throw broken('prepared is not a setup');
     out.prepared = {};
     for (const key of ['name', 'values', 'devices', 'cards']) {
-      if (typeof (setup.prepared[key] ?? '') !== 'string') throw fail('bundleSetup', `${where}: prepared ${key} is not text.`);
+      if (typeof (setup.prepared[key] ?? '') !== 'string') throw broken(`prepared ${key} is not text`);
       out.prepared[key] = setup.prepared[key] ?? '';
     }
   }
+  if (setup.ready !== undefined) {
+    if (typeof setup.ready !== 'boolean') throw broken('ready is neither true nor false');
+    if (setup.ready) out.ready = true;
+  }
   if (setup.icons !== undefined) {
-    if (typeof setup.icons !== 'string') throw fail('bundleSetup', `${where}: icons are not text.`);
+    if (typeof setup.icons !== 'string') throw broken('icons are not text');
     out.icons = setup.icons;
+  }
+  if (setup.maps !== undefined) {
+    if (!Array.isArray(setup.maps) || setup.maps.length > 8) throw broken('maps are not a list of at most 8');
+    out.maps = setup.maps.map(map => {
+      if (!map || typeof map.name !== 'string' || !map.name || nameBytes(map.name) > 32) throw broken('a map has no name of 1 to 32 bytes');
+      if (map.picture === undefined && map.type === undefined) return { name: map.name };
+      let bytes = new Uint8Array();
+      try { bytes = bytesOf(String(map.picture ?? '')); } catch { /* broken below */ }
+      if (!pictureTypes.includes(map.type) || !bytes.length || bytes.length > pictureLimit) throw broken(`the picture of ${map.name} is no PNG, JPEG or WebP of at most 32 KiB`);
+      return { name: map.name, type: map.type, picture: map.picture };
+    });
+    if (new Set(out.maps.map(map => map.name)).size !== out.maps.length) throw broken('two maps have one name');
+  }
+  if (setup.places !== undefined) {
+    if (!Array.isArray(setup.places)) throw broken('places are not a list');
+    const on = new Set((out.maps ?? []).map(map => map.name));
+    out.places = setup.places.map(place => {
+      const { device, map, x, y } = place ?? {};
+      if (typeof device !== 'string' || !/^[0-9a-f]{12}$/.test(device)) throw broken('a place has no device');
+      if (!on.has(map)) throw broken(`the device ${device} is placed on a map not among its maps`);
+      if (![x, y].every(value => Number.isInteger(value) && value >= 0 && value <= placeMost)) throw broken(`the device ${device} is placed outside its map`);
+      return { device, map, x, y };
+    });
+    if (new Set(out.places.map(place => place.device)).size !== out.places.length) throw broken('a device is placed twice');
   }
   return out;
 }
@@ -88,6 +135,9 @@ export function writeBundle({ game, setups = [] }) {
   return JSON.stringify({ format: bundleFormat, version: bundleVersion, game: base64(game), setups: own }, null, 1) + '\n';
 }
 
+/// A build's setups as Studio and `tet bundle` put them in a bundle: the first is made ready where it opens, as Build and run makes it.
+export function readyFirst(setups) { return setups.map((setup, i) => (i ? setup : { ...setup, ready: true })); }
+
 /// Whether a file's bytes are a bundle rather than a package: a package begins with its kind, `G`.
 export function isBundle(bytes) {
   for (const byte of bytes) if (![9, 10, 13, 32].includes(byte)) return byte === 0x7b;
@@ -95,12 +145,13 @@ export function isBundle(bytes) {
 }
 
 /// The game and the setups of a bundle's text: `{ version, game, setups }`, `game` the package's bytes. Throws, saying why, on anything
-/// that is not a bundle of this version or an older one.
+/// that is not a bundle of this version.
 export function readBundle(source) {
   let made;
   try { made = JSON.parse(source); } catch { made = null; }
   if (made?.format !== bundleFormat || !Number.isInteger(made.version)) throw fail('notBundle', 'This is not a Tet bundle.');
   if (made.version > bundleVersion) throw fail('newerBundle', `This bundle is of version ${made.version}, newer than this Tet's ${bundleVersion}: update Tet.`, { n: made.version });
+  if (made.version < bundleVersion) throw fail('olderBundle', `This bundle is of version ${made.version}, older than this Tet's ${bundleVersion}: export it again.`, { n: made.version });
   let game;
   try { game = bytesOf(String(made.game ?? '')); } catch { game = new Uint8Array(); }
   if (!game.length || game.length > packageLimit) throw fail('bundleGame', 'The game of this bundle is missing or larger than 64 KiB.');
