@@ -41,6 +41,13 @@ and pressing it shows its game state in its box. Only the root renders a view of
   session, `<setup> · test`, and starts it (`tetPage.run` in `admin/web/app.js`). Without a root, it opens Prepare and asks to
   connect one. A test session that runs is paused first.
 
+Test sessions do not fill the workspace, which holds at most 16 setups and 32 sessions. **▶** takes the setup's test session again while
+the setup is the same and it has fewer than 16 runs. Otherwise it makes a new one, and deletes the setup's test sessions before it, with
+their runs, the one that was on the root once the new one is there (`dropTests` in `admin/web/app.js`; `delete-session` with `runs=1`
+in `admin/src/core.cpp`). A test session is one named `<setup> · test` after the name its setup had when it was made: a session given
+that name by hand is taken for one. A setup of the game that a build no longer has is deleted as the build's setups come in, if Prepare
+did not change it and no session was made from it (`gameSetups`, `delete-setup`).
+
 A session on the root is thrown away only after a question. One that the app started as a test session (`tet-test-sessions` in the
 browser) asks only once it was played, and its question has **Don't ask again** (`tet-discard-tests`); any other asks each time,
 without that box. Cancelled, nothing changes.

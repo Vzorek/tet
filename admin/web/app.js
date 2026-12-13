@@ -319,6 +319,12 @@ async function gameSetups(built) {
     if (save && !await execute({ op: 'save-setup', revision: state.revision, ...save, id: there?.id ?? '' }, true)) return null;
     if (dropped) reset.push(own.name);
   }
+  // A setup of the game's that this build no longer has goes, unless Prepare changed it or a session was made from it.
+  for (const gone of was.filter(w => !now.some(own => own.number === w.number))) {
+    const there = state.setups.find(s => s.number === gone.number);
+    if (there && same(there, gone) && !state.sessions.some(s => s.setup.id === there.id) &&
+      !await execute({ op: 'delete-setup', revision: state.revision, id: there.id }, true)) return null;
+  }
   render();
   if (reset.length) notice(t('setupReset', { name: reset.join(', ') }));
   return now.map(own => state.setups.find(s => s.number === own.number));
@@ -1229,9 +1235,11 @@ async function run({ artifact, setups = [] }) {
     if (!await execute({ op: 'save-setup', revision: state.revision, id: '', name: selectedPackage.name, game: selectedPackage.name, info: '', assignments: '', cards: '' }, true)) return false;
     setup = state.setups.at(-1);
   }
-  const name = t('testOf', { name: setup.name });
-  let session = state.sessions.findLast(s => s.name === name && s.setup.id === setup.id && !lacksChange(s) && (s.associations?.length ?? 0) < 16);
+  // A test session of this setup has the name that the setup had when it was made.
+  const name = t('testOf', { name: setup.name }), tested = s => s.setup.id === setup.id && s.name === t('testOf', { name: s.setup.name });
+  let session = state.sessions.findLast(s => tested(s) && s.name === name && !lacksChange(s) && (s.associations?.length ?? 0) < 16);
   if (!session) {
+    if (!await dropTests(tested)) return false;
     if (!await execute({ op: 'create-session', revision: state.revision, name, seed: 1, setup: setup.id }, true)) return false;
     session = state.sessions.at(-1);
   }
@@ -1239,10 +1247,18 @@ async function run({ artifact, setups = [] }) {
   agreed = gameKey();
   await runSteps();
   if (!loadedWell()) return false;
+  if (!await dropTests(s => tested(s) && s.id !== session.id)) return false;
   kept.set(testsKey, JSON.stringify([...tests.filter(key => key !== sessionKey()), sessionKey()].slice(-20)));
   if (!await rootCommand('start')) return false;
   location.hash = 'map';
   notice(t('testStarted'));
+  return true;
+}
+/// Deletes the test sessions that `which` picks, with their runs, but the one on the root: one test session of a setup stays, so that
+/// Build and run does not fill the workspace (docs/app.md#build-and-run). Returns whether all of them went.
+async function dropTests(which) {
+  for (const session of state.sessions.filter(s => which(s) && !isLoaded(s)))
+    if (!await execute({ op: 'delete-session', revision: state.revision, id: session.id, runs: '1' }, true)) return false;
   return true;
 }
 /// Opens a bundle (docs/setups.md#bundles), after a question: its game goes on the root, its setups into the workspace, and the first of

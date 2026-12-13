@@ -11,7 +11,7 @@ build-admin/admin-service workspace build-admin/web 8787 /dev/ttyACM0
 ## The parts
 
 - **The page** (`web/`): `app.js` the setups and commands, `live.js` the list and the map, and all texts, in English and Czech; `setups.js` how a workspace's setup follows the game's ([setups changed in Prepare](app.md#setups-changed-in-prepare)), and [bundles](setups.md#bundles).
-- **The workspace** (`src/core.cpp`): setups with their numbers, maps, and which session on which root was played from what. One command in, one new state out.
+- **The workspace** (`src/core.cpp`): setups with their numbers, maps, and which session on which root was played from what. One command in, one new state out. It holds at most 16 setups and 32 sessions. `delete-session` deletes a session that was never played, and with `runs=1` one that was, with its runs; `delete-setup` deletes a setup that no session was made from. The app deletes its own [test sessions](app.md#build-and-run) so; the page offers only the first.
 - **The root's side** (`src/root.cpp`): `RootProxy` turns what the page asks into lines of the [console](console.md), one at a time, and checks the answers.
 - **A host**: gives both to the page.
 

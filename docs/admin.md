@@ -77,6 +77,9 @@ A setup of the game that [the app](app.md#setups-changed-in-prepare) built, chan
 
 **Export bundle**, under a setup's **More**, downloads its game and this setup as one file, a [bundle](setups.md#bundles), with what was changed here and its map icons, to open on another computer. It needs the game's file as this page last installed it.
 
+NOTE: the workspace holds at most 16 setups and 32 sessions. A session that was never played can be deleted under its **More**; the
+test sessions of [the app](app.md#build-and-run) are deleted by the app.
+
 NOTE: the root checks a setup only as it is made ready, and then says what is wrong.
 
 NOTE: a device that already has a setup does not notice when you change it under the same number. Change a setup before its devices get it, give it a new number, or wipe the devices.

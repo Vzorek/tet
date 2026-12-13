@@ -1169,14 +1169,28 @@ Result execute(std::string_view snapshot, std::string_view command) {
 
             it->setup = *now;
         } else if (op == "delete-session") {
-            // One that was played is history.
+            // One that was played is history, unless `runs=1` says to drop its runs with it: the app's test sessions.
+            const bool runs = f.contains("runs");
+            if (f.size() != 3u + runs || (runs && f.at("runs") != "1"))
+                throw std::runtime_error("Unexpected fields");
+
+            const auto removed = std::erase_if(state.sessions, [&](const auto& s) {
+                return s.id == f.at("id") && (runs || s.associations.empty());
+            });
+            if (!removed)
+                throw std::runtime_error(runs ? "Select an existing session" : "Select a session without runs");
+        } else if (op == "delete-setup") {
+            // A setup that no session was made from: a session keeps its setup's id.
             if (f.size() != 3)
                 throw std::runtime_error("Unexpected fields");
 
-            const auto removed = std::erase_if(
-                state.sessions, [&](const auto& s) { return s.id == f.at("id") && s.associations.empty(); });
+            if (std::any_of(state.sessions.begin(), state.sessions.end(),
+                            [&](const auto& s) { return s.setup.id == f.at("id"); }))
+                throw std::runtime_error("A session was made from this setup");
+
+            const auto removed = std::erase_if(state.setups, [&](const auto& s) { return s.id == f.at("id"); });
             if (!removed)
-                throw std::runtime_error("Select a session without runs");
+                throw std::runtime_error("Unknown setup");
         } else if (op == "create-session") {
             if (f.size() != 5 || state.sessions.size() == 32)
                 throw std::runtime_error("Invalid fields or session limit reached");

@@ -1,12 +1,14 @@
 // The root of the admin page that `tet studio` serves (docs/admin.md#the-root), in Chromium, on simulated boards: the
 // device at the USB with its switch, nothing asked as the page opens, its role changed only once the organizer has
-// agreed, and the next device plugged in in its place.
+// agreed, and the next device plugged in in its place. Then Build and run, 40 times, each with a changed setup, on this computer as
+// the root: the workspace does not fill up (docs/app.md#build-and-run).
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace, initProject } from "../src/workspace.mjs";
 import { serve } from "../src/server.mjs";
+import { runProject } from "../src/operations.mjs";
 import { Board, serial } from "./boards.mjs";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const base = await mkdtemp(join(tmpdir(), "tet-admin-browser-"));
@@ -67,4 +69,50 @@ try {
   await browser.close();
   await host.close();
   await rm(base, { recursive: true, force: true });
+}
+
+{
+  const base = await mkdtemp(join(tmpdir(), "tet-admin-runs-"));
+  const root = join(base, "game");
+  await initProject(root);
+  const workspace = new Workspace(root);
+  const built = await runProject((await workspace.read()).project);
+  assert.ok(built.ok, JSON.stringify(built.diagnostics));
+  // A gateway at the USB: this computer is the root.
+  const host = await serve(workspace, { serial: serial({ "/simulated/a": new Board("0a0000000001", { gateway: true }) }) });
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH });
+  const errors = [];
+  try {
+    const page = await browser.newPage();
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(host.admin + "?app#prepare");
+    await page.locator("body[data-ready]").waitFor();
+    await page.locator('#root-use [aria-checked=true]:has-text("Use as gateway")').waitFor({ timeout: 15000 });
+    await page.locator("#tool-connect.on").waitFor({ timeout: 15000 });
+    const { file: _, ...setup } = built.setups[0];
+    const artifact = Buffer.from(built.packageBytes).toString("hex");
+    const run = (i) => page.evaluate((game) => tetPage.run(game), { artifact, setups: [{ ...setup, name: "Trail " + i }] });
+    const asking = page.locator(".ask[role=alertdialog]");
+    for (let i = 1; i <= 40; ++i) {
+      const ran = run(i);
+      // The first test session that was played asks once; told not to ask again, the others go without a question.
+      if (i === 2) {
+        await asking.filter({ hasText: "Throw away the test session?" }).waitFor();
+        await asking.locator("input[type=checkbox]").check();
+        await asking.getByRole("button", { name: "Throw away" }).click();
+      }
+      assert.equal(await ran, true, "run " + i + ": " + (await page.locator("#notice").textContent()));
+      await page.locator("#bar.running", { hasText: "Trail " + i + " · test" }).waitFor();
+    }
+    // One setup, and one test session of it, the last.
+    const { state } = await (await fetch(host.origin + "/api/workspace")).json();
+    assert.deepEqual(state.setups.map((s) => s.name), ["Trail 40"]);
+    assert.deepEqual(state.sessions.map((s) => s.name), ["Trail 40 · test"]);
+    assert.deepEqual(errors, []);
+    console.log("Admin page: Build and run 40 times with a changed setup, one test session left, passed");
+  } finally {
+    await browser.close();
+    await host.close();
+    await rm(base, { recursive: true, force: true });
+  }
 }
