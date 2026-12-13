@@ -842,6 +842,40 @@ void too_far_ahead() {
     require(resident->clock().now(185'000) + 6'000 < own + 184'000, "then slews back, 100 ms a second");
 }
 
+/// A device whose clock is more than a second behind the root's does not slew toward it: it waits for the root's next
+/// command, and takes that one's time (docs/sessions.md#the-clock).
+void too_far_behind() {
+    using bricks::tet::RegisterPacket;
+
+    esp_partition_t journal{8 * 4096};
+    std::mt19937_64 random{4};
+    Device resident(&journal, 0x200, MeshNetwork::payload_bytes, false, [&] { return random(); },
+                    [](const bricks::tet::Register&) {});
+    bricks::tet::Register state{.seq = 1, .session = 1, .root = 0x100, .game = game, .timeline = {}};
+    resident.receive(bricks::tet::encode(RegisterPacket{.state = state, .time = 50'000, .latest = 50'000}), 1000, 0x100);
+    require(resident.clock()._synchronized && resident.clock().now(1000) == 50'000, "told the time");
+
+    // The root's summaries say its clock is 3 s further on.
+    std::uint64_t root_time = 53'000;
+    std::uint64_t now = 1000;
+
+    for (; now < 60'000; now += 100, root_time += 100) {
+        if (now % 1000 == 0) {
+            const bricks::tet::RegisterSummary summary{
+                .seq = state.seq, .session = state.session, .root = state.root, .time = root_time, .latest = root_time, .depth = 0};
+            resident.receive(summary.encode(), now, 0x100);
+        }
+
+        resident.poll(now);
+    }
+
+    require(resident.clock().now(now) + 3000 == root_time, "it does not slew forward");
+
+    ++state.seq;
+    resident.receive(bricks::tet::encode(RegisterPacket{.state = state, .time = root_time, .latest = root_time}), now, 0x100);
+    require(resident.clock()._synchronized && resident.clock().now(now) == root_time, "the next command sets it");
+}
+
 } // namespace
 
 // Bounds are against the previous fixed broadcast every 2 s from every resident, measured with this file:
@@ -854,6 +888,7 @@ int main() {
     later_clocks();
     passed_on();
     too_far_ahead();
+    too_far_behind();
     full_journal_stops_input();
 
     // The Trickle state, clock forwarding and following, and the device journal's bookkeeping (its newest control and

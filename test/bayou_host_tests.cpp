@@ -10,6 +10,7 @@
 #include "support/runtime_packages.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <iostream>
 #include <iterator>
@@ -386,6 +387,49 @@ void corrections_fold_under_a_partial_root(Field& field) {
         if (number == one || number == two || number == three)
             require(corrections.status(entry) == CorrectionStatus::Sent);
     }
+}
+
+/**
+ * A device whose records name an older owner number than its latest admission's missed the answer to its latest join:
+ * the root answers it again, at most once every 6 s (docs/sessions.md#changing-a-class).
+ */
+void stale_records_answered_again(Field& field) {
+    const auto& control = field.root().device().state();
+    const auto* admission = control.admission(a_mac);
+    require(admission && admission->owner > 1);
+
+    std::array<std::uint8_t, 32> buffer{};
+    bayou::detail::PacketWriter writer(buffer);
+    require(writer.byte(tet::UplinkFrame::tag) && writer.number(control.session) &&
+            writer.value(a_mac, tet::device_id_bytes) && writer.number(admission->owner - 1) && writer.number(1) &&
+            writer.byte(0));
+    const std::vector<std::uint8_t> stale(buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(writer.size()));
+    int answers = 0;
+    const auto wire = [&](bool count) {
+        tet::test::wire(field.root(), [&field, &answers, count](const auto& packet) {
+            if (const auto link = tet::LinkFrame::read(packet); count && link && link->answer(a_mac))
+                ++answers;
+
+            field.a().receive(root_mac, packet, field._now);
+
+            if (!field._b_deaf)
+                field.b().receive(root_mac, packet, field._now);
+        });
+    };
+    const auto hear = [&] {
+        field.root().receive(a_mac, stale, field._now);
+        field.run(field._now + 1000);
+    };
+
+    wire(true);
+    hear();
+    require(answers == 1);
+    hear();
+    require(answers == 1);
+    field.run(field._now + 4500);
+    hear();
+    require(answers == 2);
+    wire(false);
 }
 
 /// The build's card layout for the example truck, and the reasons a package is refused.
@@ -1238,6 +1282,18 @@ void card_view_starts_at_its_first_visit(const std::string& packages) {
     require(views.device(a_mac)->broken.empty());
     const auto* card = views.device(visit.card);
     require(card && card->class_index == truck && card->admitted == 1 && card->view->actual() == state);
+
+    // A record that does not apply marks its device broken: the root still counts its later records, and applies none.
+    views.add(b_mac, 3, organizer, entries);
+    auto torn = visit;
+    torn.card = 0x0123'4567'89ac;
+    torn.state = torn.state.first(torn.state.size() - 1);
+    views.admit({.device = b_mac, .record = tet::partial::LocalRecords::encode(torn, buffer)});
+    require(!views.device(b_mac)->broken.empty() && views.device(b_mac)->admitted == 1);
+    auto later = visit;
+    later.card = 0x0123'4567'89ad;
+    views.admit({.device = b_mac, .record = tet::partial::LocalRecords::encode(later, buffer)});
+    require(views.device(b_mac)->admitted == 2 && views.device(later.card) == nullptr);
 }
 
 /// What a host holds for guest classes besides its own session, measured on the build machine.
@@ -1734,6 +1790,7 @@ int main(int argc, char** argv) {
         labelling(field);
         guest_on_a_host(field);
         cards_in_provisioning(field);
+        stale_records_answered_again(field);
         rendering_a_visit(field);
         done_ends_with_a_hard_error(field);
         missed_timeline_events(field);
