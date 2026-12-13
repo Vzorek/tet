@@ -6,8 +6,8 @@ Which game is on, with which setup, whether it is paused, and what time it is. T
 create <setup number>   # on the console of the root; the admin page does it for you
 start
 pause
-pause +900000           # scheduled: in 15 minutes of the session clock
-cancel 5                # a scheduled start or pause that has not taken effect, by its number in `timeline`
+pause +900              # scheduled: in 15 minutes of the session clock
+cancel 5                # a scheduled start or pause that has not taken effect, by its number in `timeline` (hex)
 provision on            # from a pause; `provision off` goes back to it
 ```
 

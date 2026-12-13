@@ -118,11 +118,11 @@ Restarts. The only answer is `TET RESTARTING`.
 
 ### `cancel <n>`
 
-*Root.* Cancels the scheduled start or pause numbered `<n>`, before it takes effect. It stays in the timeline, and no longer counts. Not in provisioning. One of the [game's schedule](sessions.md#the-games-schedule) is then skipped.
+*Root.* Cancels the scheduled start or pause numbered `<n>` (hexadecimal, as `timeline` numbers it), before it takes effect. It stays in the timeline, and no longer counts. Not in provisioning. One of the [game's schedule](sessions.md#the-games-schedule) is then skipped.
 
 ### `schedule`
 
-*Root.* Prints `TET STEP <n> <action> <clock> <ms> <prepared> <state>` for each step of the [game's schedule](rules.md#schedule): its number; `start`, `pause`, `provision`, `provisioned` or `send`; `game`, `after` or `sinceStart`, and how many seconds; 1 if prepared; `done <time>`, `prepared <at>` or `waiting`, session times in ms as `timeline` gives them. The step's number hexadecimal, times decimal. Result: how many steps there are.
+*Root.* Prints `TET STEP <n> <action> <clock> <s> <prepared> <state>` for each step of the [game's schedule](rules.md#schedule): its number; `start`, `pause`, `provision`, `provisioned` or `send`; `game`, `after` or `sinceStart`, and how many seconds; 1 if prepared; `done <time>`, `prepared <at>` or `waiting`, session times in ms as `timeline` gives them. The step's number hexadecimal, times decimal. Result: how many steps there are.
 
 ### `next`
 
