@@ -2,12 +2,14 @@
 
 The routing game, its trucks [guests](../../../docs/cards.md) on NTAG213
 cards, played in the default mode: a Destination's completion raises the game's `won`, which every router
-shows.
+shows. The round lasts `round` seconds, 900 in the current round; then the game's [schedule](../../../docs/rules.md#schedule)
+pauses it.
 
 Routers run on `generic` devices or on the routing-system box (`rg_box`, [RG box](../../../docs/screens.md)).
 
 `scenario.json` and `players.ts` play a quicker short chain than `setup.ts` on the simulator ([cards](../../../docs/cards.md#in-the-simulator)):
-Ann drives the blue truck between A and B, Ben the red one between B and C, until C, the sink, wins. Its routers
+Ann drives the blue truck between A and B, Ben the red one between B and C, until C, the sink, wins; its 30 s round
+then ends, and every router shows the win, paused. Its routers
 `tick` each second (`tickMs`). `tet test` and `tet studio` open this folder on its own: its `rg_box` adapters draw with `rg-box-screen.ts`, a copy of the box's screen helper from `devices/rg_box/` ([RG box](../../../docs/screens.md#the-rg-box)). `ts/test/card-games-simulated.test.ts` also plays its `actions` as `tet test` does, and checks `expectations.json`.
 
 ## Mapping
@@ -24,16 +26,16 @@ The rules are in [RULES.md](RULES.md). `game.ts` maps them so:
 | Truck: one colour, a load, crashed | Guest class `truck` on a card: `colour` from the card's colour, `load`, `intact` |
 | A visit, steps 2–7 | The truck's `onEnter` for each router class: a hop over no link crashes it (a transaction of `intact` into the router's `crashes`); a tap again at the same router pays no duty; any other arrival pays `duty` (`subtractClamped`). Then the cargo by its colour: unload the whole load, or load as much as fits (`moveUpTo`) |
 | Win, shown by every router | The sink's `finish` raises the game's `won`, which every router's adapter shows |
+| Round time; outside it, visits refused; lost when time runs out | The schedule's prepared pause at `gameTime(game.params.round)`: every router takes it by its own clock, also one out of the root's reach, and a paused run refuses every visit. While the round runs, a router shows the time left (`game.left`); once the game time reaches `round`, it shows `WON` or, without a win, `LOST` (the box: `Lost`) |
 
-Every number of the rules is a setup parameter (`setup.number`): durations, amounts, storage capacity, links and the
-game's `duty`. Nothing changes during a round. The truck capacity is the declared max of `load`, 6, fixed when the game
+Every number of the rules is a setup parameter (`setup.number`): durations, amounts, storage capacity, links, the
+game's `duty` and its `round`. Nothing changes during a round. The truck capacity is the declared max of `load`, 6, fixed when the game
 is built.
 
 Where the port departs from the rules:
 
-- **No round time.** The round lasts as long as the organizer runs it; nothing is lost when a time runs out. A
-  [schedule](../../../docs/rules.md#schedule) could give it its 900 s round, `{ do: "pause", at: gameTime(900),
-  prepared: true }`; the port does not have one yet.
+- **The organizer may start the game again** after the round's pause; visits are then accepted again, and routers go
+  on showing the round's end.
 - **The visit record keeps only router ids.** `visits` holds the last eight routers, not when, how much moved, or the
   duty paid.
 - **Only a 3-router setup.** `setup.ts` is a short chain of three routers, not the current round's sixteen.

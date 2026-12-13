@@ -5,7 +5,7 @@
   "touch": 4,
   "near": 10,
   "tickMs": 1000,
-  "values": { "duty": 0 },
+  "values": { "duty": 0, "round": 30 },
   "devices": [
     { "name": "Base", "className": "game", "x": 40, "y": 55 },
     { "name": "A", "identifier": "A", "className": "source", "x": 15, "y": 30,

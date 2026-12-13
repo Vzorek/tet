@@ -2,11 +2,11 @@ import { defineSetup } from "../authoring.js";
 import * as rules from "./game.js";
 
 // A short chain: router A makes blue cargo, B turns blue into red, and C, the goal, takes red. A link is a bit for
-// each linked router, bit 0 for A. Blue and red cards are trucks.
+// each linked router, bit 0 for A. Blue and red cards are trucks. The round lasts 900 s.
 export default defineSetup(rules, {
   number: 1,
   name: "Short chain",
-  values: { duty: 1 },
+  values: { duty: 1, round: 900 },
   devices: [
     { name: "A", class: "source", values: { duration: 20_000, capacity: 20, outAmount: 2, out: "blue", links: 0b010 } },
     { name: "B", class: "factory", values: { duration: 30_000, capacity: 20, in1Amount: 2, in2Amount: 0, outAmount: 1,

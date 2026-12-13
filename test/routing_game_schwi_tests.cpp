@@ -6,7 +6,8 @@
 // each shuttling one colour along a fixed path of linked routers, until the rocket at E, the sink, is built. Every
 // router, the twelve out of the root's reach too, shows the win. A truck's visit is its card's onEnter, one transaction
 // with the router. A truck that hops over a missing link crashes for good, and a process cannot finish before its
-// duration.
+// duration. The round lasts 900 s, the game's schedule pausing it then; a round whose time runs out unwon is lost, and
+// every router refuses visits.
 #include "bricks/tet/node.hpp"
 #include "bricks/tet/partial/replay.hpp"
 #include "support/fake_card.hpp"
@@ -149,9 +150,9 @@ struct State {
     std::unique_ptr<Resident> resident;
 };
 
-/// A truck card's state as its class lays it out (docs/storage.md): one byte a number, info then state, each
-/// by name, then the ring.
-enum TruckField : std::size_t { CardColour, Duty, Intact, Load, Visits };
+/// A truck card's state as its class lays it out (docs/storage.md): info then state, each by name, then the ring. A
+/// number takes one byte, the game's round two.
+enum TruckField : std::size_t { CardColour, Duty, Round, Intact = 4, Load, Visits };
 
 /// A visit log, oldest first: a ring of eight 5-bit router numbers at `offset`, after the numbers.
 std::vector<std::uint32_t> visits(const bayou::CardImage::Slot& slot, std::size_t offset = Visits) {
@@ -200,7 +201,7 @@ struct Field {
     std::uint16_t setup = 1;
     std::vector<std::unique_ptr<Truck>> trucks;
 
-    explicit Field(const std::map<char, Process>& processes = round_processes()) {
+    explicit Field(const std::map<char, Process>& processes = round_processes(), std::uint32_t round = 900) {
         const auto type = sim.add_device_class(
             [index = std::size_t{0}]() mutable { return State{.resident = std::make_unique<Resident>(index++)}; },
             schwi::on<Act>([](schwi::Context& ctx, State& state, const Act& act) {
@@ -227,11 +228,14 @@ struct Field {
         };
 
         // Every router's row, matched by its name: its class, the round's process and its links. The round's numbers:
-        // storage capacity 20, and one unit of duty a hop, the
-        // game-wide value every truck reads. Trucks hold `capacity` units, their load's declared max.
+        // storage capacity 20, one unit of duty a hop, the
+        // game-wide value every truck reads, and the round's seconds, after which the schedule pauses the game.
+        // Trucks hold `capacity` units, their load's declared max.
         using Row = tet::Setup::Row;
-        tet::Setup plan{
-            .number = 1, .name = "routing", .game = index.name, .info = {{.key = key("duty"), .value = 1}}};
+        tet::Setup plan{.number = 1,
+                        .name = "routing",
+                        .game = index.name,
+                        .info = {{.key = key("duty"), .value = 1}, {.key = key("round"), .value = round}}};
 
         for (const auto& [letter, process] : processes) {
             const auto kind = process.inputs.empty() ? "source" : process.output.first == None ? "sink" : "factory";
@@ -338,6 +342,10 @@ struct Field {
 
     bool won(std::size_t i) {
         return shown(i).ends_with(" WON");
+    }
+
+    bool lost(std::size_t i) {
+        return shown(i).ends_with(" LOST");
     }
 
     /// One visit of `truck` at router `i`: the card's onEnter decides it, so a tap makes no event of its own. Whether
@@ -467,6 +475,41 @@ void same_colour_in_and_out() {
     std::cout << "routing game: an empty truck loads at a factory whose input and output are its colour\n";
 }
 
+/**
+ * The round's time runs out before any Destination completes: the schedule's prepared pause stops every router at once,
+ * the twelve out of the root's reach too, by its own clock; each shows the loss, and refuses a visit. While it runs,
+ * each counts down to the pause. A round of 20 s here.
+ */
+void round_ends() {
+    Field field(round_processes(), 20);
+    load(field);
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.start(local); });
+    field.pass(2000ms);
+
+    for (int i = 0; i < 5; ++i)
+        field.second();
+
+    for (std::size_t i = 1; i < Count; ++i) {
+        require(field.shown(i).find(" left=0:") != std::string::npos, "every router counts down to the round's end");
+    }
+
+    for (int i = 0; i < 16; ++i)
+        field.second();
+
+    for (std::size_t i = 1; i < Count; ++i) {
+        const auto text = field.shown(i);
+        require(text.starts_with("paused ") && field.lost(i), "every router shows the lost round");
+    }
+
+    auto& blue = *field.trucks[0];
+    require(!field.visit(router('D'), blue) && blue.slot.events == 0, "after the round a router refuses a visit");
+
+    for (std::size_t i = 0; i < Count; ++i)
+        require(field.node(i).error() == std::nullopt, "nobody failed");
+
+    std::cout << "routing game: a round whose time runs out unwon is lost, and refuses visits\n";
+}
+
 void play() {
     Field field;
     load(field);
@@ -584,6 +627,7 @@ void play() {
 
     std::cout << "routing game: rocket built after " << seconds << " s, " << delivered << " units delivered, " << duty
               << " paid as duty\n";
+    require(field.shown(e).find(" left=") != std::string::npos, "the round goes on after the win, counting down");
     require(field.shown(e).find("done=1") != std::string::npos, "the rocket completed once");
 
     // Every router learns of the win from its neighbors, the twelve the root does not reach too.
@@ -691,7 +735,8 @@ void duration() {
                                       {"out", 2u},
                                       {"outAmount", 1u},
                                       {"capacity", 20u},
-                                      {"duty", 1u}}) {
+                                      {"duty", 1u},
+                                      {"round", 900u}}) {
         const auto key = std::ranges::find(index.keys, std::string_view(name), [](const auto& k) { return k.name; });
         require(key != index.keys.end(), "a routing game setup key");
         row.push_back({.key = key->key, .value = value});
@@ -735,5 +780,6 @@ int main(int argc, char** argv) {
     duration();
     same_colour_in_and_out();
     play();
+    round_ends();
     std::cout << "the routing game over Schwi passed\n";
 }

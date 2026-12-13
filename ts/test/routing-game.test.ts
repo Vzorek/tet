@@ -32,9 +32,14 @@ test("the routing game builds for a full root in the default mode, with truck gu
     assert.ok(bytes.length <= 64 * 1024, `package of ${bytes.length} B`);
     const name = bytes.readUInt16LE(3);
     assert.equal(bytes[1 + 2 + 2 + name + 4 + 1], 1, "needs a full root");
-    // A router's letter (from its name), links, duration, capacity, four colours and five amounts; the game-wide duty;
-    // a truck's colour (from the card's). The truck capacity is the declared max of a truck's load, not a key.
-    assert.equal(bytes.readUInt16LE(1 + 2 + 2 + name + 4 + 2 + 4), 14);
+    // A router's letter (from its name), links, duration, capacity, four colours and five amounts; the game-wide duty
+    // and round; a truck's colour (from the card's). The truck capacity is the declared max of a truck's load, not a key.
+    assert.equal(bytes.readUInt16LE(1 + 2 + 2 + name + 4 + 2 + 4), 15);
+    // The schedule, the package's last bytes: one step, a prepared pause at the game time of the setup's round
+    // (docs/storage.md: action, clock, flags prepared and from a setup value, then the setup key).
+    assert.equal(bytes[bytes.length - 8], 1, "one step");
+    assert.deepEqual([...bytes.subarray(bytes.length - 7, bytes.length - 4)], [1, 0, 1 | 2]);
+    assert.notEqual(bytes.readUInt32LE(bytes.length - 4), 0, "the setup key of round");
 
     // The generated guards: `finish` is due at `start`'s recorded game time plus the setup's duration, and a crash
     // tests the bit of the truck's last router in the host's links.
@@ -76,14 +81,14 @@ test("the routing game's rg_box adapters render the box screen and make only sta
     const load = async (file: string) => {
       let render!: Render;
       let input!: (name: string) => number[];
-      const clock = { now: 0 };
+      const clock = { now: 0, left: undefined as number | undefined };
       const values = new Map<number, number>();
       const lvars = new Map<number, number>();
       const shared = new Map<number, number>();
       const context = {
         __mjaculusModules: { "tet-bayou": {
           game: (text: string) => adapterGame(text, { read: (code, kind) => (kind === 5 ? shared : values).get(code) ?? 0,
-            lvar: index => lvars.get(index) ?? 0, gameTime: () => clock.now }),
+            lvar: index => lvars.get(index) ?? 0, gameTime: () => clock.now, gameLeft: () => clock.left }),
           renderer: (fn: Render) => { render = fn; },
           adapter: (on: Record<string, () => number[] | undefined>) => { input = name => on[name]?.() ?? []; },
         } },
@@ -157,6 +162,16 @@ test("the routing game's rg_box adapters render the box screen and make only sta
     assert.equal(delivered.sound.cue, "accept");
     assert.notEqual(delivered.sound.id, refused.sound.id);
 
+    // The round: while it runs, the time left until the schedule's pause; once the game time reaches the game's round,
+    // in seconds, a router that saw no win shows the loss.
+    a.values.set(a.tables.params.round[0], 900);
+    a.clock.left = 61_500;
+    assert.match(JSON.parse(a.render(false, 0, "changed")).body, /\nLeft: 1:02$/);
+    assert.doesNotMatch(JSON.parse(a.render(true, 0, "changed")).body, /Left/, "paused, no countdown");
+    a.clock.left = undefined;
+    a.clock.now = 900_000;
+    assert.match(JSON.parse(a.render(true, 0, "changed")).body, /\nLost$/);
+
     // The sink shows each input's stock against what a run needs, waits for them, and shows the organizer's win,
     // asking for the points cue.
     const sink = await load("adapter-sink-rg_box.js");
@@ -175,6 +190,9 @@ test("the routing game's rg_box adapters render the box screen and make only sta
     const won = JSON.parse(sink.render(false));
     assert.match(won.body, /\nWON$/);
     assert.deepEqual(won.sound, { cue: "points", id: "won" });
+    sink.values.set(sink.tables.params.round[0], 900);
+    sink.clock.now = 900_000;
+    assert.match(JSON.parse(sink.render(true)).body, /\nWON$/, "a won round stays won when its time runs out");
   } finally {
     await rm(out, { recursive: true, force: true });
   }

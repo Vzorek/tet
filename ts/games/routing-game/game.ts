@@ -1,5 +1,5 @@
 import {
-  all, definePackage, deviceClass, guards, match, setup, transaction, number, ring, Sum, Flag, defineGame,
+  all, definePackage, deviceClass, gameTime, guards, match, setup, transaction, number, ring, Sum, Flag, defineGame,
 } from "../authoring.js";
 
 /*
@@ -8,7 +8,7 @@ import {
  * between linked routers. A router is a source (an output only), a factory (up to two inputs and an output) or the
  * sink, the goal (up to three inputs, no output), each its own class.
  * The round is won when the sink completes its process once, and
- * every router shows it. The rules are in ts/games/routing-game/RULES.md; the README maps them, and says where this
+ * every router shows it; it ends when its time runs out, a pause of the game's schedule. The rules are in ts/games/routing-game/RULES.md; the README maps them, and says where this
  * departs from them.
  *
  * A truck is a guest (docs/cards.md): a card whose cargo's colour is the colour of the setup row that matched it,
@@ -31,9 +31,10 @@ const slots = { values: { none: 0, gray: 1, blue: 2, purple: 3, pink: 4, red: 5,
 const most = 1000;
 
 // The round's game-wide values: the duty of a hop, which every
-// truck reads; and the win, which the sink sets and every router shows, as the original's `GameWasWon` broadcast.
+// truck reads; the round's length in seconds, after which the schedule pauses the game; and the win, which the sink
+// sets and every router shows, as the original's `GameWasWon` broadcast.
 export const game = defineGame({
-  params: { duty: setup.number({ min: 0, max: 15 }) },
+  params: { duty: setup.number({ min: 0, max: 15 }), round: setup.number({ min: 1, max: 65_535 }) },
   state: { global: { won: Flag() } },
 });
 const won = game.state.global.won;
@@ -228,9 +229,12 @@ truck.onEnter(sink, (self, router) => guards()
     .when(router.state.in2, unload2Sink)
     .when(router.state.in3, unload3Sink).else([])]));
 
-// The round ends when the root pauses the run.
+// The round ends when its time runs out: the schedule's pause at game time `round`. It is prepared, so every router
+// takes it by its own clock, also one out of the root's reach, and counts down to it (`game.left`). A paused run refuses
+// every visit.
 export default definePackage({
   root: "full",
+  schedule: [{ do: "pause", at: gameTime(game.params.round), prepared: true }],
   classes: [source, factory, sink, truck],
   adapters: {
     game: { generic: "./game-generic.ts" },

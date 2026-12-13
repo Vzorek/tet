@@ -1,4 +1,4 @@
-import type { Adapter, AdapterInput, GuestRefusal, GuestType } from "../authoring.js";
+import type { Adapter, AdapterGame, AdapterInput, AdapterValue, GuestRefusal, GuestType } from "../authoring.js";
 import { screen } from "./rg-box-screen.js";
 
 /*
@@ -36,6 +36,30 @@ export interface Router {
   ready: boolean;
   /** The game time `finish` is due, while the process runs. */
   due?: number;
+  /** Game time in ms left in the round, while its pause is known (`game.left`). */
+  left?: number;
+  /** The round's time has run out (RULES.md "Winning"): lost, unless won. */
+  over: boolean;
+}
+
+/**
+ * Whether the round's time ran out: the game time reached the game's `round`, in seconds. The game's params are in
+ * every class's tables, so a router's adapter reads it (docs/screens.md).
+ */
+export function timeUp(game: AdapterGame<unknown>): boolean {
+  const length = (game.params as { round?: AdapterValue<number> }).round?.get() ?? 0;
+  return length > 0 && game.time.get() >= length * 1000;
+}
+
+/** The round's end as shown: the win, else a loss once the time ran out. */
+function outcome(router: Router): string | undefined {
+  return router.won ? "WON" : router.over ? "LOST" : undefined;
+}
+
+/** Whole seconds, as `m:ss`. */
+function clock(ms: number): string {
+  const seconds = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(seconds / 60)}:${seconds % 60 < 10 ? "0" : ""}${seconds % 60}`;
 }
 
 /** Whether `start`'s guard would hold for a router's stores. */
@@ -53,7 +77,10 @@ function stored(router: Router): Store[] {
   return router.output ? router.inputs.concat(router.output) : router.inputs;
 }
 
-/** `generic`: the hardware event `tick` makes `start` while its guard would hold; the render is one text line. */
+/**
+ * `generic`: the hardware event `tick` makes `start` while its guard would hold; the render is one text line, with the
+ * round's time left while it runs, and its end.
+ */
 export function lineAdapter(read: () => Router, start: () => AdapterInput): Adapter {
   return {
     on: { tick: () => read().ready ? start() : undefined },
@@ -63,7 +90,10 @@ export function lineAdapter(read: () => Router, start: () => AdapterInput): Adap
       let line = `${paused ? "paused " : ""}${letters.charAt(router.letter)} ${router.role}`;
       for (const store of stores) line += ` ${shown(router, store)}`;
       line += `${router.busy ? " busy" : " idle"} done=${router.completed}`;
-      return router.won ? `${line} WON` : line;
+      const left = paused ? undefined : router.left;
+      if (left !== undefined) line += ` left=${clock(left)}`;
+      const end = outcome(router);
+      return end ? `${line} ${end}` : line;
     },
   };
 }
@@ -72,7 +102,8 @@ export function lineAdapter(read: () => Router, start: () => AdapterInput): Adap
  * `rg_box`: the touch screen shows the router's letter, role, stores and process, and the native status bar its letter
  * and the process's remaining seconds, from the rules' due time of `finish`. `tick` is the generic adapter's one-second
  * `handle_tick`; the Start button (`primary`) is a manual attempt of the same `start`, enabled while its guard would
- * hold. Details (`secondary`) opens a recipe popup that Close (`back`) closes; neither makes an event. A truck card's tap
+ * hold. The body shows the round's time left while it runs, and its end: the win, or a loss once its time ran out.
+ * Details (`secondary`) opens a recipe popup that Close (`back`) closes; neither makes an event. A truck card's tap
  * is one visit, which its onEnter decides; when it is done the screen says what it was and asks for a cue while the card
  * is on the reader: the drop cue for a refused visit, the error cue for a crash (the router's `crashes` grew), the accept
  * cue otherwise.
@@ -85,7 +116,7 @@ export function boxAdapter(read: () => Router, start: () => AdapterInput, time: 
   // The router's crashes when it last rendered: a visit that raised them crashed its truck.
   let crashes: number | undefined;
 
-  function outcome(refused: GuestRefusal | undefined, crashed: boolean) {
+  function visited(refused: GuestRefusal | undefined, crashed: boolean) {
     ++visits;
     if (refused) return { text: "Refused", cue: "drop" as const };
     return crashed ? { text: "Crashed", cue: "error" as const } : { text: "", cue: "accept" as const };
@@ -104,7 +135,7 @@ export function boxAdapter(read: () => Router, start: () => AdapterInput, time: 
     render(paused, _now, reason, guestType?: GuestType, _guestId?, guestRefused?: GuestRefusal) {
       const router = read();
       const letter = letters.charAt(router.letter);
-      if (reason === "guestDone") visit = outcome(guestRefused, crashes !== undefined && router.crashes > crashes);
+      if (reason === "guestDone") visit = visited(guestRefused, crashes !== undefined && router.crashes > crashes);
       else if (guestType === undefined) visit = undefined;
       crashes = router.crashes;
 
@@ -114,8 +145,11 @@ export function boxAdapter(read: () => Router, start: () => AdapterInput, time: 
       }
       body += router.busy ? "Processing" : "Idle";
       body += `\nCompleted: ${router.completed}`;
+      const left = paused ? undefined : router.left;
+      if (left !== undefined) body += `\nLeft: ${clock(left)}`;
       if (visit?.text) body += `\n${visit.text}`;
-      if (router.won) body += "\nWON";
+      const end = outcome(router);
+      if (end) body += `\n${end === "WON" ? "WON" : "Lost"}`;
       const remaining = router.busy && router.due !== undefined
         ? Math.max(0, Math.ceil((router.due - time()) / 1000)) : undefined;
       // The visit on the reader asks for its cue; else every router asks for the win's, once (its id is the same).
