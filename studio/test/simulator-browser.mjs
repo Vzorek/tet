@@ -139,14 +139,14 @@ try {
     await page.locator("#play").click();
   };
   const line = (file, text) => project.files[file].split("\n").findIndex(line => line.includes(text)) + 1;
-  await play("Misspelt", [["players.ts", "player.state.charge", "player.state.chrage"], ["players.ts", 'hold("button")', 'hold("trigger")'],
+  await play("Misspelt", [["players.ts", "player.state.charge", "player.state.chrage"], ["players.ts", 'hold("sw1")', 'hold("trigger")'],
     ["scenario.json", '"className": "ghost"', '"className": "gost"'], ["scenario.json", '"chargeRate"', '"chrgeRate"'], ["scenario.json", '"Ben"', '"Ann"']]);
   const problems = page.locator("#build-problems button");
   await page.waitForFunction(() => document.querySelectorAll("#build-problems button").length === 5, {}, { timeout: 90000 });
   const said = (await problems.allInnerTexts()).join("\n");
   await shot("10-mistakes");
 
-  for (const [file, text, words] of [["players.ts", "player.state.charge", "Did you mean 'charge'?"], ["players.ts", 'hold("button")', '"trigger"'],
+  for (const [file, text, words] of [["players.ts", "player.state.charge", "Did you mean 'charge'?"], ["players.ts", 'hold("sw1")', '"trigger"'],
     ["scenario.json", '"ghost"', 'no class "gost"; it has'], ["scenario.json", '"chargeRate"', 'no value "chrgeRate"'], ["scenario.json", '"Ben"', 'Two devices are called "Ann"']])
     assert.ok(said.split("ERROR · ").some(one => one.includes(`${file}:${line(file, text)}:`) && one.includes(words)), said);
 
