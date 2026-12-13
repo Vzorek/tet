@@ -454,6 +454,29 @@ class Node {
     }
 
     /**
+     * @brief Root: a start or a pause at session time `at`, later than now (`Device::schedule`). Returns its index in the
+     * timeline. A schedule of several, each resolved to a session time, is a call for each. See docs/sessions.md.
+     * @throws std::runtime_error If no session is loaded, it is in provisioning, `at` has passed, or the timeline has no
+     * room.
+     */
+    std::size_t schedule(bool start, std::uint64_t at, std::uint64_t local_ms) {
+        const auto index = m_device.schedule(start, at, local_ms);
+        push(local_ms);
+        return index;
+    }
+
+    /**
+     * @brief Root: cancels the scheduled start or pause at index `target` of the timeline, before it takes effect
+     * (`Device::cancel`). See docs/sessions.md.
+     * @throws std::runtime_error If there is no such entry, it took effect or was cancelled already, or the timeline has
+     * no room.
+     */
+    void cancel(std::size_t target, std::uint64_t local_ms) {
+        m_device.cancel(target, local_ms);
+        push(local_ms);
+    }
+
+    /**
      * @brief Root: into provisioning, from a pause, or out of it back to the pause. See docs/sessions.md.
      * @throws std::runtime_error If no session is loaded, or it runs.
      */

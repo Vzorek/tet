@@ -63,10 +63,12 @@ inline std::uint64_t get_varint(Reader& in, unsigned max_bits) {
 inline constexpr std::size_t register_header_bytes = 1 + 2 + 8 + 4 + device_id_bytes + 8 + 2 + 8 + 1;
 
 /**
- * @brief One entry of a session's timeline: a start, a pause, the begin or end of provisioning, or an event the game's
- * root pushed, with its arguments.
+ * @brief One entry of a session's timeline: a start or a pause, for now or scheduled for later, the cancel of a
+ * scheduled one, the begin or end of provisioning, or an event the game's root pushed, with its arguments.
  *
- * `time` is the game clock time the root pushed it at. Only game events carry arguments. See docs/sessions.md.
+ * `time` is the session time the root pushed it at. A scheduled start or pause takes effect at `at`, later than
+ * `time`; any other start or pause at `time`. Only game events carry arguments, and only a cancel a `target`. See
+ * docs/sessions.md.
  */
 struct TimelineEntry {
     static constexpr std::uint8_t start = 0xfe; ///< The session runs from here: its first start, or a resume.
@@ -75,20 +77,46 @@ struct TimelineEntry {
     static constexpr std::uint8_t provision = 0xfd;
     /// Provisioning ends, back to the pause.
     static constexpr std::uint8_t provisioned = 0xfc;
+    /// An earlier scheduled start or pause, the entry at index `target`, no longer counts.
+    static constexpr std::uint8_t cancel = 0xfb;
+    /// A start that takes effect at `at`, by each device's own clock.
+    static constexpr std::uint8_t scheduled_start = 0xfa;
+    /// A pause that takes effect at `at`, by each device's own clock.
+    static constexpr std::uint8_t scheduled_pause = 0xf9;
     /// Game types are 1 to this; the build numbers them by name from 1.
-    static constexpr std::uint8_t last_game_type = 0xfb;
+    static constexpr std::uint8_t last_game_type = 0xf8;
     /// Argument bytes of one game event: one byte counts them, a transport length.
     static constexpr std::size_t max_args = 255;
 
     std::uint8_t type = 0;
     std::uint64_t time = 0;
+    std::uint64_t at = 0;     ///< A scheduled start's or pause's session time; 0 for any other entry.
+    std::uint32_t target = 0; ///< A cancel's: the index of the entry it cancels.
     /// A game event's data at the widths its package declares, which a device decodes with the package and a relay
     /// passes on without it: docs/storage.md.
     std::vector<std::uint8_t> args{};
 
-    /// Whether a start or a pause, which decide when the session was running.
+    bool starts() const {
+        return type == start || type == scheduled_start;
+    }
+
+    bool pauses() const {
+        return type == pause || type == scheduled_pause;
+    }
+
+    /// Whether a start or a pause, for now or scheduled, which decide when the session was running.
     bool boundary() const {
-        return type == start || type == pause;
+        return starts() || pauses();
+    }
+
+    /// Whether a start or pause scheduled for `at`.
+    bool scheduled() const {
+        return type == scheduled_start || type == scheduled_pause;
+    }
+
+    /// When it takes effect: `at` if scheduled, else `time`.
+    std::uint64_t effective() const {
+        return scheduled() ? at : time;
     }
 
     /// Whether the begin or end of provisioning.
@@ -105,6 +133,12 @@ struct TimelineEntry {
     std::size_t bytes(std::optional<std::uint64_t> previous) const {
         std::size_t out = 1 + detail::varint_size(previous ? time - *previous : time);
 
+        if (scheduled())
+            out += detail::varint_size(at - time);
+
+        if (type == cancel)
+            out += detail::varint_size(target);
+
         if (!game())
             return out;
 
@@ -115,14 +149,18 @@ struct TimelineEntry {
 };
 
 /**
- * @brief The ordered list of what the root pushed in one session: its starts and pauses, the begins and ends of
- * provisioning, and the game's own events.
+ * @brief The list of what the root pushed in one session: its starts and pauses, for now or scheduled for later, the
+ * cancels of scheduled ones, the begins and ends of provisioning, and the game's own events.
  *
- * A session loads paused; starts and pauses alternate, the first a start. Provisioning begins and ends only while
- * paused, the two alternate, and a start comes only after its end. Times never decrease, a start or pause comes
- * strictly after the start or pause before it, and no entry comes more than a u32 of milliseconds after the one before.
- * The list lives in the session-control register, so one datagram bounds it in bytes (`capacity`). Order is position:
- * a device applies the entries in order, so whether a game event came before or after a pause is the same everywhere.
+ * Entries are kept in the order the root pushed them, and their push times never decrease, no entry more than a u32 of
+ * milliseconds after the one before. Game events, provisioning and cancels count by position. Starts and pauses count
+ * by when they take effect (`effective`), which for a scheduled one may be later than entries after it: each sets the
+ * session running or paused from then on, the later in effect winning, and position breaking ties. A start while running
+ * and a pause while paused change nothing. A session loads paused. A start or pause for now takes effect on a device
+ * once it has it, as its time is the root's now; a scheduled one when the device's own clock reaches it (`running`). A
+ * cancelled one no longer counts, but stays in the list. Provisioning begins and ends only while paused, the two
+ * alternate, and no start or pause, nor cancel, is pushed in it. The list lives in the session-control register, so one
+ * datagram bounds it in bytes (`capacity`).
  */
 struct Timeline {
     /// Bytes the register packet leaves in one datagram for its entries: 1,447 less its header, the entry count and
@@ -130,10 +168,15 @@ struct Timeline {
     static constexpr std::size_t capacity = bayou::max_datagram_bytes - (register_header_bytes + 2 + 8);
     /// Bytes of a start or pause after another entry, at its widest: the type and a difference of up to a u32.
     static constexpr std::size_t boundary_bytes = 1 + 5;
+    /// Bytes of a scheduled start or pause at its widest: a start's, and how much later it takes effect, up to a u32.
+    static constexpr std::size_t scheduled_bytes = 1 + 5 + 5;
+    /// Bytes of a cancel at its widest: the type, a difference of up to a u32, and the index of an entry: fewer than
+    /// 16,384 fit (`capacity`), two varint bytes.
+    static constexpr std::size_t cancel_bytes = 1 + 5 + 2;
     /// Room an organizer's start or pause leaves: a root restart's pause, the start after it and one more restart's
     /// pause, which only the root's own session control pushes.
     static constexpr std::size_t restart_reserve = 3 * boundary_bytes;
-    /// Room a game event leaves besides: one more organizer pause and resume.
+    /// Room a game event, a scheduled start or pause and a cancel leave besides: one more organizer pause and resume.
     static constexpr std::size_t organizer_reserve = 2 * boundary_bytes;
     /// Bytes of a begin or end of provisioning, at its widest: as a start's.
     static constexpr std::size_t provisioning_bytes = boundary_bytes;
@@ -161,39 +204,51 @@ struct Timeline {
     }
 
     bool valid() const {
-        std::size_t boundaries = 0;
         bool provisioning = false;
         std::optional<std::uint64_t> previous;
-        std::uint64_t last_boundary = 0;
+        std::vector<bool> cancelled(_entries.size());
 
-        for (const auto& event : _entries) {
-            if (!event.game() && !event.boundary() && !event.provisioning())
+        for (std::size_t i = 0; i < _entries.size(); ++i) {
+            const auto& event = _entries[i];
+
+            if (!event.game() && !event.boundary() && !event.provisioning() && event.type != TimelineEntry::cancel)
                 return false;
 
             if ((!event.game() && !event.args.empty()) || event.args.size() > TimelineEntry::max_args)
                 return false;
 
+            if ((!event.scheduled() && event.at != 0) || (event.type != TimelineEntry::cancel && event.target != 0))
+                return false;
+
             if (previous && (event.time < *previous || event.time - *previous > std::numeric_limits<std::uint32_t>::max()))
                 return false;
+
+            if (event.scheduled() &&
+                (event.at <= event.time || event.at - event.time > std::numeric_limits<std::uint32_t>::max()))
+                return false;
+
+            if (event.boundary() && (event.effective() == 0 || provisioning))
+                return false;
+
+            // A start or pause for now turns the session the other way.
+            if (event.boundary() && !event.scheduled() &&
+                Timeline{{_entries.begin(), _entries.begin() + i}}.running(event.time) == event.starts())
+                return false;
+
+            if (event.type == TimelineEntry::cancel) {
+                if (provisioning || event.target >= i || !_entries[event.target].scheduled() || cancelled[event.target])
+                    return false;
+
+                cancelled[event.target] = true;
+            }
 
             if (event.provisioning()) {
                 const auto expected = provisioning ? TimelineEntry::provisioned : TimelineEntry::provision;
 
-                if (event.type != expected || boundaries % 2 == 1)
+                if (event.type != expected || (!provisioning && Timeline{{_entries.begin(), _entries.begin() + i}}.running(event.time)))
                     return false;
 
                 provisioning = !provisioning;
-            }
-
-            if (event.boundary()) {
-                const auto expected = boundaries % 2 == 0 ? TimelineEntry::start : TimelineEntry::pause;
-
-                if (event.type != expected || event.time == 0 || (boundaries && event.time <= last_boundary) ||
-                    provisioning)
-                    return false;
-
-                last_boundary = event.time;
-                ++boundaries;
             }
 
             previous = event.time;
@@ -202,10 +257,36 @@ struct Timeline {
         return bytes() <= capacity;
     }
 
-    /// Starts and pauses.
+    /// Which entries a cancel cancelled, by index.
+    std::vector<bool> cancelled() const {
+        std::vector<bool> out(_entries.size());
+
+        for (const auto& event : _entries) {
+            if (event.type == TimelineEntry::cancel && event.target < out.size())
+                out[event.target] = true;
+        }
+
+        return out;
+    }
+
+    /// The starts and pauses no cancel cancelled, by index, in the order they take effect: by `effective`, then by
+    /// position.
+    std::vector<std::size_t> in_effect() const {
+        const auto gone = cancelled();
+        std::vector<std::size_t> out;
+
+        for (std::size_t i = 0; i < _entries.size(); ++i) {
+            if (_entries[i].boundary() && !gone[i])
+                out.push_back(i);
+        }
+
+        std::ranges::stable_sort(out, {}, [this](std::size_t i) { return _entries[i].effective(); });
+        return out;
+    }
+
+    /// Starts and pauses that no cancel cancelled, scheduled ones among them.
     std::size_t boundaries() const {
-        return static_cast<std::size_t>(
-            std::ranges::count_if(_entries, [](const auto& event) { return event.boundary(); }));
+        return in_effect().size();
     }
 
     /// The game's own events.
@@ -213,8 +294,26 @@ struct Timeline {
         return static_cast<std::uint32_t>(std::ranges::count_if(_entries, [](const auto& event) { return event.game(); }));
     }
 
+    /**
+     * @brief Whether the session runs on a device whose clock says `now`: by the start or pause latest in effect among
+     * those it has, a scheduled one only once `now` reached it.
+     *
+     * A start or pause for now counts at once, also on a device whose clock is a little behind the root's.
+     */
+    bool running(std::uint64_t now) const {
+        std::optional<std::size_t> last;
+
+        for (const auto i : in_effect()) {
+            if (!_entries[i].scheduled() || _entries[i].effective() <= now)
+                last = i;
+        }
+
+        return last && _entries[*last].starts();
+    }
+
+    /// Whether the session runs once every entry took effect, scheduled ones too.
     bool running() const {
-        return boundaries() % 2 == 1;
+        return running(std::numeric_limits<std::uint64_t>::max());
     }
 
     /// Whether in provisioning: a kind of pause (docs/sessions.md).
@@ -222,20 +321,23 @@ struct Timeline {
         return std::ranges::count_if(_entries, [](const auto& event) { return event.provisioning(); }) % 2 == 1;
     }
 
-    /// The phase the session is in: its starts, pauses, and begins and ends of provisioning so far. A correction
-    /// belongs to one (`partial::Correction`).
+    /// The phase the session is in: its starts, pauses, cancels, and begins and ends of provisioning pushed so far, a
+    /// scheduled start or pause counted when pushed. A correction belongs to one (`partial::Correction`).
     std::uint32_t phase() const {
         return static_cast<std::uint32_t>(_entries.size() - game_events());
     }
 
-    /// The last start's or pause's time; 0 before the first start.
-    std::uint64_t last_boundary() const {
-        for (auto event = _entries.rbegin(); event != _entries.rend(); ++event) {
-            if (event->boundary())
-                return event->time;
+    /// The latest time a start or pause took effect, among those in effect on a device whose clock says `now`
+    /// (`running`); 0 before the first start.
+    std::uint64_t last_boundary(std::uint64_t now = std::numeric_limits<std::uint64_t>::max()) const {
+        std::uint64_t out = 0;
+
+        for (const auto i : in_effect()) {
+            if (!_entries[i].scheduled() || _entries[i].effective() <= now)
+                out = std::max(out, _entries[i].effective());
         }
 
-        return 0;
+        return out;
     }
 
     /// The last entry's time; 0 while there is none.
@@ -244,45 +346,66 @@ struct Timeline {
     }
 
     /**
-     * @brief Whether the session was running at a time. An unknown time (0) counts as running.
+     * @brief Whether the session was running at a time, by when its starts and pauses took effect. An unknown time (0)
+     * counts as running.
      */
     bool running_at(std::uint64_t time) const {
         if (time == 0)
             return true;
 
-        std::size_t passed = 0;
+        bool out = false;
 
-        for (const auto& event : _entries) {
-            if (event.boundary() && event.time <= time)
-                ++passed;
+        for (const auto i : in_effect()) {
+            if (_entries[i].effective() > time)
+                break;
+
+            out = _entries[i].starts();
         }
 
-        return passed % 2 == 1;
+        return out;
     }
 
     /**
-     * @brief Game time at a time: for how long the session had been running.
+     * @brief Game time at a time: for how long the session had been running, by when its starts and pauses took effect.
      */
     std::uint64_t elapsed(std::uint64_t time) const {
         std::uint64_t out = 0;
         std::optional<std::uint64_t> started;
 
-        for (const auto& event : _entries) {
-            if (!event.boundary())
-                continue;
+        for (const auto i : in_effect()) {
+            const auto& event = _entries[i];
 
-            if (event.time >= time)
+            if (event.effective() >= time)
                 break;
 
-            if (event.type == TimelineEntry::start)
-                started = event.time;
-            else {
-                out += event.time - *started;
+            if (event.starts() && !started)
+                started = event.effective();
+            else if (event.pauses() && started) {
+                out += event.effective() - *started;
                 started.reset();
             }
         }
 
         return started ? out + (time - *started) : out;
+    }
+
+    /**
+     * @brief The game time at which a scheduled pause after `now` next stops the session, or nothing if none does: the
+     * first such pause that comes while it runs. `game.left` counts down to it (docs/screens.md).
+     */
+    std::optional<std::uint64_t> next_stop(std::uint64_t now) const {
+        bool runs = false;
+
+        for (const auto i : in_effect()) {
+            const auto& event = _entries[i];
+
+            if (event.scheduled() && event.pauses() && event.effective() > now && runs)
+                return elapsed(event.effective());
+
+            runs = event.starts();
+        }
+
+        return std::nullopt;
     }
 
     /**
@@ -293,22 +416,61 @@ struct Timeline {
     }
 
     /**
-     * @brief Appends a start or a pause, whichever comes next, at `time` or just after the last one.
+     * @brief Appends a start or a pause for now, whichever turns the session at `time` the other way, at `time` or at
+     * the last entry's time if later.
      * @throws std::runtime_error If it does not fit with `reserve` bytes left, or the session lasted too long.
      */
     void toggle(std::uint64_t time, std::size_t reserve = 0) {
-        const auto last = last_boundary();
-        const auto earliest = std::max(last + 1, last_time());
-        TimelineEntry next{.type = running() ? TimelineEntry::pause : TimelineEntry::start,
-                           .time = std::max(time, earliest)};
+        set(!running(std::max(time, last_time())), time, reserve);
+    }
 
-        if (!_entries.empty() && next.time - last_time() > std::numeric_limits<std::uint32_t>::max())
-            throw std::runtime_error("the session lasted too long");
+    /**
+     * @brief Appends a start or a pause for now at `time`, or at the last entry's time if later.
+     * @throws std::runtime_error If the session already runs, or is already paused, then; if it does not fit with
+     * `reserve` bytes left, or the session lasted too long.
+     */
+    void set(bool start, std::uint64_t time, std::size_t reserve = 0) {
+        time = std::max(time, last_time());
 
-        if (!fits(next, reserve))
-            throw std::runtime_error("the timeline is full: too many pauses in one session");
+        if (running(time) == start)
+            throw std::runtime_error(start ? "the session runs already" : "the session is paused already");
 
-        _entries.push_back(std::move(next));
+        append({.type = start ? TimelineEntry::start : TimelineEntry::pause, .time = time}, reserve);
+    }
+
+    /**
+     * @brief Appends a start or a pause pushed at `time`, which takes effect at `at`, a later session time.
+     * @throws std::runtime_error If `at` is not later, it is more than a u32 of ms later, it does not fit with
+     * `reserve` bytes left, or the session lasted too long.
+     */
+    void schedule(bool start, std::uint64_t time, std::uint64_t at, std::size_t reserve = 0) {
+        time = std::max(time, last_time());
+
+        if (at <= time)
+            throw std::runtime_error("that time has passed");
+
+        if (at - time > std::numeric_limits<std::uint32_t>::max())
+            throw std::runtime_error("that time is too far ahead");
+
+        append({.type = start ? TimelineEntry::scheduled_start : TimelineEntry::scheduled_pause, .time = time, .at = at},
+               reserve);
+    }
+
+    /**
+     * @brief Appends the cancel, at `time`, of the scheduled start or pause at index `target`.
+     * @throws std::runtime_error If there is no such scheduled entry, it was cancelled already, it does not fit with
+     * `reserve` bytes left, or the session lasted too long.
+     */
+    void cancel(std::size_t target, std::uint64_t time, std::size_t reserve = 0) {
+        if (target >= _entries.size() || !_entries[target].scheduled())
+            throw std::runtime_error("no scheduled start or pause has that number");
+
+        if (cancelled()[target])
+            throw std::runtime_error("that entry is cancelled already");
+
+        append({.type = TimelineEntry::cancel, .time = std::max(time, last_time()),
+                .target = static_cast<std::uint32_t>(target)},
+               reserve);
     }
 
     /**
@@ -317,15 +479,21 @@ struct Timeline {
      * the session lasted too long.
      */
     void provision(bool on, std::uint64_t time, std::size_t reserve = 0) {
-        if (running())
+        time = std::max(time, last_time());
+
+        if (running(time))
             throw std::runtime_error("provisioning begins only while the session is paused");
 
         if (provisioning() == on)
             throw std::runtime_error(on ? "already in provisioning" : "not in provisioning");
 
-        TimelineEntry next{.type = on ? TimelineEntry::provision : TimelineEntry::provisioned,
-                           .time = std::max(time, last_time())};
+        append({.type = on ? TimelineEntry::provision : TimelineEntry::provisioned, .time = time}, reserve);
+    }
 
+    bool operator==(const Timeline&) const = default;
+
+  private:
+    void append(TimelineEntry next, std::size_t reserve) {
         if (!_entries.empty() && next.time - last_time() > std::numeric_limits<std::uint32_t>::max())
             throw std::runtime_error("the session lasted too long");
 
@@ -334,8 +502,6 @@ struct Timeline {
 
         _entries.push_back(std::move(next));
     }
-
-    bool operator==(const Timeline&) const = default;
 };
 
 /**
@@ -365,7 +531,9 @@ struct Admission {
  *
  * Format, little endian: 'R', u64 seq, u32 session, the root's 6-byte id, u64 game, u16 setup, u64 setup hash, u8 root
  * type, then a varint count of timeline entries, each: u8 type, the time as a varint (the first absolute, the others the
- * difference from the one before), and for a game event a u8 argument count and the arguments. The admissions are not in
+ * difference from the one before), for a scheduled start or pause the varint ms from that time to when it takes
+ * effect, for a cancel the varint index of the entry it cancels, and for a game event a u8 argument count and the
+ * arguments. The admissions are not in
  * it: the journal keeps each in a record of its own (`encode(const Admission&)`), and they do not travel.
  */
 struct Register {
@@ -425,8 +593,9 @@ constexpr std::string_view register_remedy = "reflash the root with the Tet of t
 
 /**
  * Timeline entries as the register encodes them, without their count: each a u8 type, its time as a varint (the
- * difference from `previous`, absolute when there is none) and for a game event a u8 count of argument bytes and the
- * bytes.
+ * difference from `previous`, absolute when there is none), for a scheduled start or pause how much later it takes
+ * effect as a varint, for a cancel the index of the entry it cancels as a varint, and for a game event a u8 count of
+ * argument bytes and the bytes.
  */
 inline void put_entries(std::vector<std::uint8_t>& out, std::span<const TimelineEntry> events,
                         std::optional<std::uint64_t> previous) {
@@ -434,6 +603,12 @@ inline void put_entries(std::vector<std::uint8_t>& out, std::span<const Timeline
         out.push_back(event.type);
         put_varint(out, previous ? event.time - *previous : event.time);
         previous = event.time;
+
+        if (event.scheduled())
+            put_varint(out, event.at - event.time);
+
+        if (event.type == TimelineEntry::cancel)
+            put_varint(out, event.target);
 
         if (!event.game())
             continue;
@@ -449,6 +624,12 @@ inline void get_entries(Reader& in, std::uint64_t count, std::vector<TimelineEnt
         TimelineEntry event{.type = static_cast<std::uint8_t>(in.get(1))};
         const auto time = get_varint(in, events.empty() ? 61 : 32);
         event.time = events.empty() ? time : events.back().time + time;
+
+        if (event.scheduled())
+            event.at = event.time + get_varint(in, 32);
+
+        if (event.type == TimelineEntry::cancel)
+            event.target = static_cast<std::uint32_t>(get_varint(in, 14));
 
         if (event.game()) {
             event.args.resize(in.get(1));

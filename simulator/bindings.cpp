@@ -320,8 +320,8 @@ class TetSimulator {
         browser_call([&] { engine->withdraw(card); });
     }
 
-    void command(const std::string& name) {
-        browser_call([&] { engine->command(name); });
+    double command(const std::string& line) {
+        return browser_call([&] { return static_cast<double>(engine->command(line)); });
     }
 
     std::string readFrame() const {

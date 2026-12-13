@@ -102,6 +102,14 @@ function validateCards(list: unknown) {
       throw new Error("A card with values needs a className");
   }
 }
+/**
+ * A command action as the engine takes it (`Engine::command`): `start`, or `start +<in>` scheduled `in` ms of the
+ * session clock later, or `cancel <entry>` of a scheduled entry by its number in the timeline (docs/tet.md).
+ */
+export function commandLine(a: { name: string; in?: number; entry?: number }): string {
+  if (a.name === "cancel") return `cancel ${(a.entry ?? 0).toString(16)}`;
+  return a.in != null ? `${a.name} +${a.in}` : a.name;
+}
 export function validateAction(
   a: any,
   count: number,
@@ -119,8 +127,15 @@ export function validateAction(
       throw new Error("Invalid input name");
   } else if (a.type === "withdraw") card();
   else if (a.type === "command") {
-    if (!["create", "start", "pause"].includes(a.name))
+    if (!["create", "start", "pause", "cancel"].includes(a.name))
       throw new Error("Unknown game command");
+    if (a.in != null) {
+      if (a.name !== "start" && a.name !== "pause")
+        throw new Error("Only a start or pause is scheduled with in");
+      number(a.in, 1, 0xffffffff, "Command in", true);
+    }
+    if (a.name === "cancel") number(a.entry, 0, 0xffff, "Cancelled entry", true);
+    else if (a.entry != null) throw new Error("Only cancel names an entry");
   } else if (a.type === "input" || a.type === "move") {
     number(a.device, 0, count - 1, "Action device", true);
     if (

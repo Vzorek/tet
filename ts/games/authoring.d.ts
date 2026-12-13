@@ -1040,6 +1040,11 @@ export interface AdapterGame<C> {
    * Read-only and not replicated; rules see only the game time their event recorded.
    */
   readonly time: AdapterValue<number>;
+  /**
+   * Game time in ms left until a pause the organizer scheduled stops the run, by the timeline this device knows; undefined
+   * while none is scheduled (docs/screens.md). For a countdown on the screen; not replicated.
+   */
+  readonly left: AdapterValue<number | undefined>;
   /** The values of the game, by name, as this device shows them: a Flag is 1 once raised, else 0. Untyped. */
   readonly global: AdapterShared;
   /**

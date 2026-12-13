@@ -68,7 +68,7 @@ std::vector<std::uint8_t> from_hex(std::string_view text) {
  * existed. It still checks byte offsets and the test encoder independently; its schema hash is arbitrary.
  */
 constexpr std::string_view golden_hex = R"(
-    47  0400  0600 676f6c64656e  07000000  04 01  44332211
+    47  0500  0600 676f6c64656e  07000000  04 01  44332211
     0200
       01000080 04 7465616d 00 00000000 01000000 02  03 726564 00000000  04 626c7565 01000000
       02000080 05 61726d6564 01 00000000 01000000 00

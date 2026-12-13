@@ -878,6 +878,250 @@ void too_far_behind() {
 
 } // namespace
 
+/// A root's Device on its own journal, booted and polled until its clock is defined.
+struct Root {
+    esp_partition_t journal{32 * 4096};
+    std::mt19937_64 random{11};
+    std::unique_ptr<Device> device;
+    std::uint64_t now = 0;
+
+    void boot() {
+        device.reset();
+        device = std::make_unique<Device>(&journal, 0x100, MeshNetwork::payload_bytes, true, [this] { return random(); },
+                                          [](const bricks::tet::Register&) {});
+        now = 0;
+        device->poll(now);
+        now = 2'500;
+        device->poll(now);
+    }
+
+    /// Session time now.
+    std::uint64_t time() const {
+        return device->session_time(now);
+    }
+
+    std::vector<std::uint8_t> packet() const {
+        return bricks::tet::encode(bricks::tet::RegisterPacket{.state = device->state(), .time = time()});
+    }
+};
+
+/// An ordinary device that hears what it is given, and nothing else.
+struct Player {
+    esp_partition_t journal{8 * 4096};
+    std::mt19937_64 random{12};
+    Device device{&journal, 0x200, MeshNetwork::payload_bytes, false, [this] { return random(); },
+                  [](const bricks::tet::Register&) {}};
+
+    void hear(const std::vector<std::uint8_t>& packet, std::uint64_t local) {
+        require(device.receive(packet, local, 0x100) == Device::Receive::Accepted, "the register is taken");
+    }
+
+    /// Polls it every `poll_ms` from `from` to `to`, local time.
+    void run(std::uint64_t from, std::uint64_t to) {
+        for (auto local = from; local <= to; local += poll_ms)
+            device.poll(local);
+    }
+};
+
+template <class Run> bool throws(Run run) {
+    try {
+        run();
+    } catch (const std::runtime_error&) {
+        return true;
+    }
+
+    return false;
+}
+
+/// Scheduled starts and pauses take effect by when, not by where they are in the timeline: the same entries pushed in
+/// another order give the same state and game time at every moment, and the same as starts and pauses made then
+/// (docs/sessions.md#scheduled-starts-and-pauses).
+void scheduled_out_of_order() {
+    using bricks::tet::Timeline;
+    using bricks::tet::TimelineEntry;
+
+    Timeline in_order, out_of_order, made_then;
+    in_order.set(true, 1'000);
+    in_order.schedule(false, 2'000, 20'000);
+    in_order.schedule(true, 3'000, 30'000);
+    in_order.schedule(false, 4'000, 45'000);
+    out_of_order.set(true, 1'000);
+    out_of_order.schedule(false, 2'000, 45'000);
+    out_of_order.schedule(true, 3'000, 30'000);
+    out_of_order.schedule(false, 4'000, 20'000);
+    made_then.set(true, 1'000);
+    made_then.set(false, 20'000);
+    made_then.set(true, 30'000);
+    made_then.set(false, 45'000);
+
+    // Starts and pauses for now count once known, so only `running_at` says when those were made.
+    for (std::uint64_t t = 1'000; t < 60'000; t += 250) {
+        require(in_order.running(t) == out_of_order.running(t) && in_order.running(t) == made_then.running_at(t) &&
+                    in_order.running_at(t) == made_then.running_at(t),
+                "the same running state at every moment");
+        require(in_order.elapsed(t) == out_of_order.elapsed(t) && in_order.elapsed(t) == made_then.elapsed(t),
+                "the same game time at every moment");
+    }
+
+    require(in_order.elapsed(60'000) == 19'000 + 15'000 && !in_order.running(50'000) && in_order.running(10'000),
+            "game time stops in the scheduled pause, and runs again after the scheduled start");
+    require(in_order.next_stop(10'000) == 19'000 && in_order.next_stop(25'000) == 34'000 && !in_order.next_stop(46'000),
+            "the next stop is the next scheduled pause that comes while it runs");
+
+    // It round-trips, and a scheduled entry costs its start's bytes and how much later it takes effect.
+    bricks::tet::Register state{.seq = 1, .session = 1, .root = 0x100, .game = game, .timeline = out_of_order};
+    const auto back = bricks::tet::decode_register_packet(bricks::tet::encode(bricks::tet::RegisterPacket{.state = state}));
+    require(back.state.timeline == out_of_order, "scheduled entries round-trip");
+    require(out_of_order._entries[1].bytes(1'000) == 1 + 2 + 3, "type, push difference and delay");
+
+    const auto refused = [&](auto change) {
+        auto copy = state;
+        change(copy.timeline._entries);
+        try {
+            bricks::tet::decode_register_packet(bricks::tet::encode(bricks::tet::RegisterPacket{.state = copy}));
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+
+        return false;
+    };
+    require(refused([](auto& events) { events[1].at = events[1].time; }), "a scheduled entry not later is refused");
+    require(refused([](auto& events) {
+                events.push_back({.type = TimelineEntry::cancel, .time = 5'000, .target = 0});
+            }),
+            "a cancel of a start for now is refused");
+    require(refused([](auto& events) {
+                events.push_back({.type = TimelineEntry::cancel, .time = 5'000, .target = 1});
+                events.push_back({.type = TimelineEntry::cancel, .time = 5'000, .target = 1});
+            }),
+            "a second cancel of one entry is refused");
+    require(refused([](auto& events) { events.push_back({.type = TimelineEntry::start, .time = 5'000}); }),
+            "a start for now while running is refused");
+}
+
+/// A pause scheduled for later stops the game on time on a device that never hears the root again; one heard before
+/// it is cancelled does too, and one that heard the cancel plays on.
+void scheduled_pause_offline() {
+    Root root;
+    root.boot();
+    root.device->begin_session(game, 1, 0, bricks::tet::RootType::Partial, root.now);
+    root.now += 1'000;
+    root.device->start(root.now);
+    const auto pause_at = root.time() + 60'000;
+    const auto index = root.device->schedule(false, pause_at, root.now);
+    require(root.device->active() && root.device->left(root.now) == 60'000, "the root runs, 60 s left");
+
+    Player away, told;
+    away.hear(root.packet(), 1'000);
+    told.hear(root.packet(), 1'000);
+    require(away.device.active() && away.device.left(1'000) == 60'000, "the device runs, 60 s left");
+
+    // The device's local time 1,000 is the root's session time `pause_at - 60'000`.
+    away.run(1'000, 60'000);
+    require(away.device.active(), "it runs until the pause");
+    away.run(60'000, 61'100);
+    require(!away.device.active() && away.device.game_time(70'000) == 60'000,
+            "it stops on time by its own clock, game time stands");
+    require(away.device.left(70'000) == std::nullopt, "and no pause is scheduled any more");
+
+    // The organizer cancels it: the root plays on, and so does a device that heard the cancel.
+    root.now += 10'000;
+    root.device->cancel(index, root.now);
+    told.hear(root.packet(), 11'000);
+    told.run(11'000, 90'000);
+    root.now += 80'000;
+    root.device->poll(root.now);
+    require(root.device->active() && told.device.active() && told.device.game_time(90'000) > 80'000,
+            "a cancelled pause no longer counts");
+    require(!root.device->left(root.now), "nothing is left to count down");
+    require(throws([&] { root.device->cancel(index, root.now); }), "it is not cancelled twice");
+    require(throws([&] { root.device->cancel(0, root.now); }), "a start for now is not cancelled");
+
+    // A scheduled entry that took effect is not cancelled, nor is a time that has passed scheduled.
+    const auto soon = root.device->schedule(false, root.time() + 1'000, root.now);
+    root.now += 2'000;
+    root.device->poll(root.now);
+    require(!root.device->active(), "the scheduled pause took effect on the root");
+    require(throws([&] { root.device->cancel(soon, root.now); }), "and is not cancelled then");
+    require(throws([&] { root.device->schedule(true, root.time() - 1, root.now); }), "a past time is refused");
+
+    // A start scheduled from now: the game starts in ten minutes, everywhere.
+    root.device->schedule(true, root.time() + 600'000, root.now);
+    Player late;
+    late.hear(root.packet(), 5'000);
+    late.run(5'000, 604'000);
+    require(!late.device.active(), "not before its time");
+    late.run(604'000, 605'100);
+    require(late.device.active(), "then it starts");
+    require(throws([&] { root.device->provision(true, root.now); }), "provisioning waits for the scheduled start's cancel");
+}
+
+/// A root restart pauses a running game as before and waits for the organizer's start; a pause scheduled before it
+/// stays in the timeline, and a start scheduled for after the restart still takes effect.
+void scheduled_across_restart() {
+    Root root;
+    root.boot();
+    root.device->begin_session(game, 1, 0, bricks::tet::RootType::Partial, root.now);
+    root.now += 1'000;
+    root.device->start(root.now);
+    root.device->schedule(false, root.time() + 300'000, root.now);
+
+    for (; root.now < 40'000; root.now += poll_ms)
+        root.device->poll(root.now);
+
+    const auto entries = root.device->state().timeline._entries.size();
+    root.boot();
+    const auto& timeline = root.device->state().timeline;
+    require(!root.device->active() && timeline._entries.size() == entries + 1 &&
+                timeline._entries.back().type == bricks::tet::TimelineEntry::pause,
+            "the restart pauses the game");
+    require(timeline._entries[entries - 1].scheduled(), "the scheduled pause stays");
+
+    // A start scheduled while paused, then a restart before it: it takes effect all the same.
+    root.device->schedule(true, root.time() + 20'000, root.now);
+    root.boot();
+    require(!root.device->active(), "paused after the second restart");
+
+    for (; root.now < 30'000; root.now += poll_ms)
+        root.device->poll(root.now);
+
+    require(root.device->active(), "the scheduled start took effect");
+}
+
+/// The organizer's scheduled starts, pauses and cancels leave the room that game events leave, so that an organizer's
+/// pause and start, and a root restart's, always fit.
+void scheduled_budget() {
+    using bricks::tet::Timeline;
+    Root root;
+    root.boot();
+    root.device->begin_session(game, 1, 0, bricks::tet::RootType::Partial, root.now);
+    root.now += 1'000;
+    root.device->start(root.now);
+    std::size_t scheduled = 0;
+
+    for (;;) {
+        root.now += 2'000'000;
+        try {
+            root.device->schedule(scheduled % 2 == 1, root.time() + 3'000'000'000ull, root.now);
+        } catch (const std::runtime_error&) {
+            break;
+        }
+
+        ++scheduled;
+    }
+
+    const auto left = Timeline::capacity - root.device->state().timeline.bytes();
+    require(left >= Timeline::restart_reserve + Timeline::organizer_reserve &&
+                left < Timeline::restart_reserve + Timeline::organizer_reserve + Timeline::scheduled_bytes,
+            "scheduling stops where the reserves begin");
+    root.device->pause(root.now);
+    root.device->start(root.now + 1);
+    require(root.device->active(), "the organizer's pause and start still fit");
+    root.boot();
+    require(!root.device->active(), "and a restart's pause after them");
+    std::cout << "scheduled budget: " << scheduled << " scheduled entries, " << left << " B left\n";
+}
+
 // Bounds are against the previous fixed broadcast every 2 s from every resident, measured with this file:
 // 2 and 10 packets/s agreeing; line worst 6.6 s (23.7 s at 30 % loss); grid worst 4.7 s (11.1 s);
 // rejoin worst 0.7 s; restart clock worst 0.9 s; newcomer worst 0.6 s (1.3 s).
@@ -890,6 +1134,10 @@ int main() {
     too_far_ahead();
     too_far_behind();
     full_journal_stops_input();
+    scheduled_out_of_order();
+    scheduled_pause_offline();
+    scheduled_across_restart();
+    scheduled_budget();
 
     // The Trickle state, clock forwarding and following, and the device journal's bookkeeping (its newest control and
     // clock) are a few fixed fields; nothing grows with neighbours or time.

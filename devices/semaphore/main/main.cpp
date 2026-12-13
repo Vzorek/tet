@@ -17,6 +17,7 @@
 #include "bricks/tet/words.hpp"
 #include "../../common/gateway_mode.hpp"
 #include "../../common/corrections_console.hpp"
+#include "../../common/session_console.hpp"
 #include "../../common/radio_power.hpp"
 #include "../../common/recovery.hpp"
 #include "lamps.hpp"
@@ -539,7 +540,7 @@ void print_status(Node& node, bool is_root) {
            static_cast<unsigned long>(state.session),
            static_cast<unsigned>(state.setup), static_cast<unsigned long long>(state.game),
            static_cast<unsigned>(state.timeline._entries.size()), static_cast<unsigned>(state.timeline.bytes()),
-           state.timeline.running(), state.timeline.boundaries() != 0, device.provisioning(), device.clock()._synchronized, device.clock().now(now_ms()),
+           device.timeline_running(), state.timeline.boundaries() != 0, device.provisioning(), device.clock()._synchronized, device.clock().now(now_ms()),
            static_cast<unsigned>(node.library().items().size()), stats.received, stats.overflowed,
            node.error() ? std::string(bricks::tet::name(*node.error())).c_str() : "none",
            static_cast<unsigned>(node.airtime().flood().ttl()), radio_dbm(), reach.text().c_str(), reach.loss_percent);
@@ -732,10 +733,12 @@ class Console {
             result = m_node->library().contains(read_hex(in));
         } else if (name == "create") {
             result = m_node->create_session(static_cast<std::uint16_t>(read_hex(in)), now_ms());
-        } else if (name == "start") {
-            m_node->start(now_ms());
-        } else if (name == "pause") {
-            m_node->pause(now_ms());
+        } else if (name == "start" || name == "pause") {
+            result = session_console::boundary(*m_node, name == "start", in, now_ms());
+        } else if (name == "cancel") {
+            session_console::cancel(*m_node, in, now_ms());
+        } else if (name == "timeline") {
+            result = session_console::list(*m_node);
         } else if (name == "provision") {
             corrections_console::provision(*m_node, in, now_ms());
         } else if (name == "correct") {

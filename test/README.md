@@ -77,6 +77,10 @@ checks the organizer's starts and pauses stopping at the timeline's restart rese
 root restart's pauses using it ([paused events](../docs/sessions.md)), that session control and the clock save
 survive a restart in the device journal, and that a full journal stops input without
 throwing ([restart and session switch](../docs/sessions.md)).
+[Scheduled starts and pauses](../docs/sessions.md#scheduled-starts-and-pauses): entries pushed out of
+order give the state and game time of the same entries in order; a scheduled pause stops a device on
+time that never hears the root again; a cancel; a scheduled start from now; a root restart; and the
+reserves the organizer's pause and start keep.
 
 `airtime_tests` checks the resident's [airtime](../docs/radio.md) token bucket:
 burst, rate, priority, Flood versus nearby, the transfer's share of one token in four,

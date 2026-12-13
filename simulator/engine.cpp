@@ -730,21 +730,25 @@ void Engine::withdraw(std::size_t card) {
     m_impl->tick();
 }
 
-void Engine::command(const std::string& name) {
-    if (name != "create" && name != "start" && name != "pause")
-        throw std::invalid_argument("command must be create, start or pause");
+std::size_t Engine::command(const std::string& line) {
+    tet::Words in(line);
+    std::string name;
+    in >> name;
 
+    if (name != "create" && name != "start" && name != "pause" && name != "cancel")
+        throw std::invalid_argument("command must be create, start, pause or cancel");
+
+    std::size_t out = 0;
     m_impl->act(0, [&](Node& root, std::uint64_t local) {
         if (name == "create")
             root.create_session(m_impl->setup, local);
-
-        if (name == "start")
-            root.start(local);
-
-        if (name == "pause")
-            root.pause(local);
+        else if (name == "cancel")
+            session_console::cancel(root, in, local);
+        else
+            out = session_console::boundary(root, name == "start", in, local);
     });
     m_impl->tick();
+    return out;
 }
 
 std::string Engine::console(const std::string& line) {

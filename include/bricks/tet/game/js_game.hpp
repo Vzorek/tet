@@ -42,6 +42,9 @@ struct DeviceTime {
     std::uint64_t now = 0;  ///< The device's local clock in ms, a hardware value.
     std::uint32_t game = 0; ///< Game time: how long the session has been running, by this device's timeline.
     std::uint32_t session = 0; ///< The session clock in ms, which `E` and `C` records hold (`partial::LocalRecords`).
+    /// Game time left until a scheduled pause stops the session, by this device's timeline; none while none is
+    /// scheduled (`Device::left`).
+    std::optional<std::uint32_t> left{};
 };
 
 /// Who may see a field, as declared (`local`, `neighborhood`, `global`, `environment`). See docs/state.md.
@@ -811,7 +814,7 @@ class JsGame final {
             throw std::runtime_error("recursive game invocation");
 
         auto snapshot = state;
-        Invocation active(*this, snapshot, time.game);
+        Invocation active(*this, snapshot, time);
         m_seat.enter();
         const auto values = adapter_input(event, time, host, parameters);
         if (values.length() == 0)
@@ -980,7 +983,7 @@ class JsGame final {
             throw std::runtime_error("renderer unavailable or recursive game invocation");
 
         auto snapshot = state;
-        Invocation active(*this, snapshot, time.game);
+        Invocation active(*this, snapshot, time);
         m_reads = reads;
         m_seat.enter();
         const auto none = jac::Value::undefined(m_seat.machine().context());
@@ -1007,7 +1010,7 @@ class JsGame final {
             return std::nullopt;
 
         auto snapshot = state;
-        Invocation active(*this, snapshot, time.game);
+        Invocation active(*this, snapshot, time);
         m_reads = reads;
         m_seat.enter();
         const auto context = m_seat.machine().context();
@@ -1052,7 +1055,7 @@ class JsGame final {
         std::uint32_t code = 0;
         {
             auto snapshot = state;
-            Invocation active(*this, snapshot, time.game);
+            Invocation active(*this, snapshot, time);
             m_reads = &reads;
             m_seat.enter();
             const auto values = adapter_input(event, time, host, parameters);
@@ -1631,6 +1634,11 @@ class JsGame final {
             game.m_game_time = game_time;
         }
 
+        /// For a device adapter, with the device's game time and the time left until a scheduled pause.
+        Invocation(JsGame& game, State& state, const DeviceTime& time) : Invocation(game, state, time.game) {
+            game.m_game_left = time.left;
+        }
+
         ~Invocation() {
             m_game.m_state = nullptr;
             m_game.m_before = nullptr;
@@ -1640,6 +1648,7 @@ class JsGame final {
             m_game.m_effects = nullptr;
             m_game.m_mutable = false;
             m_game.m_game_time.reset();
+            m_game.m_game_left.reset();
             m_game.m_callback.containers.clear(); // Left by a callback that threw.
         }
 
@@ -1722,6 +1731,7 @@ class JsGame final {
     std::vector<shared::Part> m_shares; ///< What the running rule changed of shared values.
     ExecutionContext m_context{};
     std::optional<std::uint32_t> m_game_time; ///< Set only while the `adapter` or `renderer` export runs.
+    std::optional<std::uint32_t> m_game_left; ///< `DeviceTime::left`, while `m_game_time` is set.
     const Sensors* m_sensors = nullptr;       ///< Set only while the poll function runs.
     bool m_mutable = false;
     bool m_valid = false;
@@ -3203,7 +3213,7 @@ class JsGame final {
     enum class Method : std::uint32_t {
         Size, At, Last, Has, Append, Pop, Clear, Set,
         Message, Schedule, Cancel, Change, Contribute, Read, Time,
-        Number, Flag, GameTime, Event, Sense, LvarNumber, LvarFlag, Shared, Scheduled, Due
+        Number, Flag, GameTime, Event, Sense, LvarNumber, LvarFlag, Shared, Scheduled, Due, GameLeft
     };
     static constexpr std::array container_methods{"size", "at", "last", "has", "append", "pop", "clear", "set"};
 
@@ -3258,6 +3268,7 @@ class JsGame final {
             js_set(game, "scheduled", native_method(Method::Scheduled).getVal());
 
         js_set(game, "time", value_object(Method::GameTime).getVal());
+        js_set(game, "left", value_object(Method::GameLeft).getVal());
         return game;
     }
 
@@ -3597,6 +3608,10 @@ class JsGame final {
         }
         case Method::GameTime:
             return jac::Value::from(context, static_cast<double>(game_time()));
+        case Method::GameLeft:
+            game_time();
+            return m_game_left ? jac::Value::from(context, static_cast<double>(*m_game_left))
+                               : jac::Value::undefined(context);
         case Method::Event: {
             if (container == 0 || container > m_event_count || arguments.size() != m_events[container - 1].adapter_inputs)
                 throw std::runtime_error("event " + std::to_string(container) + " given the wrong number of inputs");

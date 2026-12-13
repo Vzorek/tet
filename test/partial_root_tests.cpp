@@ -658,7 +658,7 @@ void register_timeline() {
     full.timeline._entries.push_back({.type = 1, .time = 1'000, .args = {}});
     require(refused(bricks::tet::encode(RegisterPacket{.state = full, .time = 1})), "past the capacity it is refused");
 
-    // Out of order, a pause first, an undefined type, a start at its pause's time, a non-canonical varint. A start or
+    // Out of order, a pause first, an undefined type, a pause while paused, a non-canonical varint. A start or
     // pause has no argument count on the wire, so it cannot carry arguments.
     const auto bad = [&](auto change) {
         auto copy = state;
@@ -669,7 +669,7 @@ void register_timeline() {
             "a pause before the first start is refused");
     require(bad([](auto& events) { events[1].time = 500; }), "a time before the one before is refused");
     require(bad([](auto& events) { events[1].type = 0; }), "type 0 is refused");
-    require(bad([](auto& events) { events[5].time = 3'000; }), "a start at its pause's time is refused");
+    require(bad([](auto& events) { events[5].type = TimelineEntry::pause; }), "a pause while paused is refused");
     auto padded = bricks::tet::encode(RegisterPacket{.state = with_events(0), .time = 1});
     padded[tet::register_header_bytes] = 0x81; // The count as 0x81 0x00: not canonical.
     padded.insert(padded.begin() + tet::register_header_bytes + 1, 0x00);

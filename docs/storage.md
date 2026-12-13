@@ -84,8 +84,8 @@ number for the build (`ts/test/format.test.ts` checks it), which writes it into 
 Whoever changes one of these formats bumps the number in the same change, in both files. Nothing reads another version:
 a device refuses the bytes whole, before reading anything else of them, and keeps what it had.
 
-- **A game** of another version is refused by `put`: `TET ERROR put: this game needs Tet format 5; this device has
-  format 4: reflash this device with a newer Tet`, or for an older game `rebuild it with this Tet`. The admin page reads
+- **A game** of another version is refused by `put`: `TET ERROR put: this game needs Tet format 6; this device has
+  format 5: reflash this device with a newer Tet`, or for an older game `rebuild it with this Tet`. The admin page reads
   the root's version from `status` (`format=`) and refuses such a game before it sends it ([admin](admin.md)).
 - **A setup** or **notes** of another version are refused by `put`; one stored by older firmware is not loaded.
 - **A register** of another version is not taken: the device keeps its own session and warns, in `status`

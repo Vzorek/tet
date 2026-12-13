@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../devices/common/corrections_console.hpp"
+#include "../devices/common/session_console.hpp"
 #include "bricks/tet/console_library.hpp"
 #include "bricks/tet/console_linking.hpp"
 #include "bricks/tet/console_params.hpp"
@@ -59,7 +60,7 @@ template <class Node> class RootConsole {
                           static_cast<unsigned long long>(state.seq),
                           static_cast<unsigned long long>(state.session), static_cast<unsigned>(state.setup),
                           static_cast<unsigned long long>(state.game),
-                          state.timeline.running(), state.timeline.boundaries() != 0, root.provisioning(),
+                          root.device().timeline_running(), state.timeline.boundaries() != 0, root.provisioning(),
                           root.error() ? std::string(tet::name(*root.error())).c_str() : "none");
             auto warning = status_warning ? status_warning() : std::string();
 
@@ -109,8 +110,14 @@ template <class Node> class RootConsole {
                 if (verb == "create") {
                     out = done(node.create_session(static_cast<std::uint16_t>(detail::read_hex_number(rest)), at));
                 } else if (verb == "start" || verb == "pause") {
-                    verb == "start" ? node.start(at) : node.pause(at);
+                    Words in(rest);
+                    out = done(session_console::boundary(node, verb == "start", in, at));
+                } else if (verb == "cancel") {
+                    Words in(rest);
+                    session_console::cancel(node, in, at);
                     out = done(0);
+                } else if (verb == "timeline") {
+                    out = done(session_console::list(node, print));
                 } else if (verb == "provision") {
                     Words in(rest);
                     corrections_console::provision(node, in, at);

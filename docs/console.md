@@ -30,8 +30,8 @@ Prints one line, `TET STATUS <field>=<value> ...`, and no `TET OK`. Numbers are 
 - **`format`**: the [format version](storage.md#format-version) of its firmware: the games, setups and sessions it reads.
 - **`seq`**: the number of the root's last command that it knows, 0 before the first.
 - **`session`**, **`setup`**, **`game`**: the session's number, its setup's number and its game's id, hexadecimal; 0 for nothing.
-- **`running`**: 0 while paused.
-- **`started`**: 1 once the session was first started; 0 before, and without a session.
+- **`running`**: 0 while paused, by the timeline and this device's clock: a [scheduled](sessions.md#scheduled-starts-and-pauses) start or pause counts once its time came.
+- **`started`**: 1 once a start is in the timeline, also one scheduled for later; 0 before, and without a session.
 - **`provisioning`**: 1 in [provisioning](sessions.md#provisioning).
 - **`timeline`**: entries/bytes.
 - **`clock`**, **`time`**: 1 if it knows the session's clock; that clock, in ms.
@@ -113,6 +113,16 @@ Restarts. The only answer is `TET RESTARTING`.
 ### `start`, `pause`
 
 *Root.* Starts or continues the session; pauses it. Not in provisioning.
+
+- **`start <at>`**, **`pause <at>`**: [scheduled](sessions.md#scheduled-starts-and-pauses) for session time `<at>`, in decimal ms (as `time` in `status`), later than now; **`start +<ms>`**, **`pause +<ms>`**: that many ms (decimal) from now. Every device applies it at that time by its own clock. Result: its number in the timeline. It leaves the room that game events leave.
+
+### `cancel <n>`
+
+*Root.* Cancels the scheduled start or pause numbered `<n>`, before it takes effect. It stays in the timeline, and no longer counts. Not in provisioning.
+
+### `timeline`
+
+*Root.* Prints `TET ENTRY <n> <kind> <time> [<at>] [cancelled]` for each start, pause, cancel and begin or end of provisioning: its number; `start`, `pause`, `cancel`, `provision` or `provisioned`; the session time it was pushed at, in decimal ms; for a scheduled one the time it takes effect at, for a cancel the number it cancels. Game events are not listed. Result: how many entries the timeline has.
 
 ### `provision on|off`
 

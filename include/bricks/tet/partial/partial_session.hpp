@@ -778,7 +778,10 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
     }
 
     bayou::DeviceTime time(std::uint64_t local_ms) const {
-        return {.now = local_ms, .game = m_device.game_time(local_ms), .session = m_device.session_time(local_ms)};
+        return {.now = local_ms,
+                .game = m_device.game_time(local_ms),
+                .session = m_device.session_time(local_ms),
+                .left = m_device.left(local_ms)};
     }
 
     /**

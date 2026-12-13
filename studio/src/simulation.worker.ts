@@ -1,4 +1,4 @@
-import {validateScenario, validateAction, scenarioCards} from "./scenario";
+import {validateScenario, validateAction, scenarioCards, commandLine} from "./scenario";
 // Actual TET execution is inside the precompiled C++ module; this worker owns replay.
 let engine: any,
   module: any,
@@ -25,7 +25,7 @@ function action(a: any) {
       engine.present(card(), a.device, a.input ?? "tap").outcome ===
       "Committed";
   else if (a.type === "withdraw") engine.withdraw(card());
-  else engine.command(a.name);
+  else engine.command(commandLine(a));
   extra.push({
     id: `input-${eventId++}`,
     time: a.time,
