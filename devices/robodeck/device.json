@@ -3,5 +3,6 @@
   "description": { "en": "RoboticsBrno's RoboDeck (ESP32-S3 Saturn board): a 64×64 LED panel, BOOT and a D-pad module; console over UART", "cs": "RoboDeck od RoboticsBrno (deska Saturn s ESP32-S3): LED panel 64×64, tlačítko BOOT a modul D-pad; konzole přes UART" },
   "chip": "esp32s3",
   "root": ["partial", "full-via-computer"],
+  "tested": false,
   "photos": []
 }

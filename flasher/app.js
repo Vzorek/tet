@@ -6,7 +6,7 @@ const $ = id => document.getElementById(id), { serial } = navigator, preset = ne
 const svg = path => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
 const icons = {
   plug: svg('M9 3v5M15 3v5M6 8h12v3a6 6 0 01-12 0zM12 17v4'), tick: svg('M5 13l4 4L19 7'), alert: svg('M12 4l9 16H3zM12 10v4M12 17v.1'), write: svg('M12 4v12M7 11l5 5 5-5M4 20h16'),
-  app: svg('M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 100 6 3 3 0 000-6'), play: svg('M7 4l13 8-13 8z'), stop: svg('M6 6h12v12H6z'), restart: svg('M4 12a8 8 0 108-8H6M10 8L6 4l4-4'), copy: svg('M9 9h11v11H9zM15 9V4H4v11h5'), bin: svg('M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13'), send: svg('M4 12h15M13 6l6 6-6 6'),
+  notices: svg('M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h7'), app: svg('M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 100 6 3 3 0 000-6'), play: svg('M7 4l13 8-13 8z'), stop: svg('M6 6h12v12H6z'), restart: svg('M4 12a8 8 0 108-8H6M10 8L6 4l4-4'), copy: svg('M9 9h11v11H9zM15 9V4H4v11h5'), bin: svg('M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13'), send: svg('M4 12h15M13 6l6 6-6 6'),
   kept: svg('M7 19h10a4 4 0 000-8 6 6 0 00-11.500-1A4.500 4.500 0 007 19zM9 14l2 2 4-4'), notKept: svg('M7 19h10a4 4 0 000-8 6 6 0 00-11.500-1A4.500 4.500 0 007 19zM4 4l16 16'),
   sun: svg('M12 8a4 4 0 100 8 4 4 0 000-8M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6L19 19M5 19l1.4-1.4M17.6 6.4L19 5'), moon: svg('M20 14A8 8 0 1110 4a7 7 0 0010 10z'), half: svg('M12 3a9 9 0 100 18 9 9 0 000-18M12 3v18M12 7h7M12 11h9M12 15h8'),
 };
@@ -34,13 +34,13 @@ async function fetched(path, fresh = false) {
   } catch (error) { if (kept) return kept; throw error; }
 }
 const get = async path => (await fetched(path)).arrayBuffer();
-/// The newest firmware of every device is kept for when there is no network; what the index no longer has is dropped.
+/// The build of every device chosen by default is kept for when there is no network; what the index no longer has is dropped.
 async function keep() {
   const cache = await globalThis.caches?.open(store).catch(() => null);
   if (!cache) return;
-  const newest = devices.map(device => builds.find(b => b.device === device));
-  await Promise.all(newest.flatMap(b => [...b.parts.map(p => p.path), ...b.photos.slice(0, 1)]).map(path => fetched(path).catch(error => log(String(error)))));
-  const wanted = new Set([indexUrl.href, ...builds.flatMap(b => [...b.parts.map(p => p.path), ...b.photos]).map(path => new URL(path, indexUrl).href)]);
+  const chosen = devices.map(device => builds.filter(b => b.device === device)).map(list => list[preferred(list)]);
+  await Promise.all(chosen.flatMap(b => [...b.parts.map(p => p.path), ...b.photos.slice(0, 1)]).map(path => fetched(path).catch(error => log(String(error)))));
+  const wanted = new Set([indexUrl.href, ...builds.flatMap(b => [...b.parts.map(p => p.path), ...b.photos, ...(b.notices ? [b.notices] : [])]).map(path => new URL(path, indexUrl).href)]);
   for (const request of await cache.keys()) if (!wanted.has(request.url)) await cache.delete(request);
 }
 
@@ -103,11 +103,14 @@ function showDevices() {
   }));
   $('devices').hidden = !devices.length;
 }
-/// A device type, and its newest build.
+/// Of a device type's builds, newest first, the one offered first: the newest release (a build of a `v…` tag), else the newest.
+function preferred(list) { return Math.max(0, list.findIndex(v => /^v\d/.test(v.branch))); }
+/// A device type, and the build asked for, else its newest release, else its newest build.
 function pick(id, version) {
   device = id; stored.set('tet-flasher-device', id);
   versions = builds.filter(b => b.device === id);
-  const at = Math.max(0, versions.findIndex(v => version && (v.version === version || v.commit.startsWith(version))));
+  const asked = version ? versions.findIndex(v => v.version === version || v.commit.startsWith(version)) : -1;
+  const at = asked >= 0 ? asked : preferred(versions);
   $('version').replaceChildren(...versions.map((v, i) => Object.assign(document.createElement('option'), { value: i, selected: i === at })));
   translate();
 }
@@ -121,6 +124,8 @@ function showVersion() {
   $('version-text').textContent = it && versions.length < 2 ? nameOf(it) : '';
   $('chip').textContent = it ? chipName(it.chip) : ''; $('chip').title = t('chip');
   $('power').textContent = it ? t(it.power) : ''; $('power').className = it?.power ?? ''; $('power').title = it ? t(it.power + 'Title') : '';
+  $('untested').hidden = it?.tested !== false; $('untested').textContent = t('untested'); $('untested').title = t('untestedTitle');
+  $('notices').hidden = !it?.notices; if (it?.notices) $('notices').href = new URL(it.notices, indexUrl).href;
 }
 const nameOf = v => `${v.branch} · ${v.commit.slice(0, 7)} · ${new Date(v.date).toLocaleDateString(language, { dateStyle: 'medium' })} · ${v.version}` + (v.power === 'bench' ? ` · ${t('bench')}` : '');
 /// Everything anew, in the language and colours chosen.

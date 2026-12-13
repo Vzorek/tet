@@ -30,7 +30,10 @@ app loads once more on its first visit, when that worker first serves it (`studi
 ## Using it
 
 1. Choose the device type by its photo (its name is in the tooltip). Types without a photo show a drawn board with their chip.
-2. Choose the build, newest first: branch, commit, date and version. By default the newest of the type.
+2. Choose the build, newest first: branch, commit, date and version. By default the newest release of the type, a build of a tag
+   `v…` (a name that starts with `v` and a digit), else its newest build. A type whose firmware has never run on a board of it
+   says "not yet tested on a board" (`tested` in `device.json`). The icon beside the build opens its licences, the notices of
+   the third-party software in it.
 3. Plug in the device and press the button. The browser asks which port it is.
 
 The page then:
@@ -42,7 +45,7 @@ The page then:
 
 The log under the button shows everything, and doubles as a serial console. A device done a moment ago is not done again without
 asking. The page works offline once it was opened: its service worker keeps the page, and the page keeps `index.json` and the
-newest build of every type in the Cache Storage `tet-flasher-firmware`.
+build of every type that it offers by default in the Cache Storage `tet-flasher-firmware`.
 
 The page reads `firmware/index.json` beside itself, relative to its own address, so a copy of the site on another host offers
 that host's firmware.
@@ -58,7 +61,9 @@ prefix>`, `lang=en|cs`, `speed=921600|460800|115200`, `erase=1`, `log`.
   `sdkconfig.defaults`, at full radio power. It fails when a folder has no `device.json`, when
   `device.json`'s chip is not the target, when its `root` lists no partial root or an unknown one, or when a photo is too big. It writes the parts named by `flasher_args.json`'s
   `flash_files`, and the photos, under their hashes into `STAGE/files/`, and one entry for each device into
-  `STAGE/entries.json`. A new device folder needs no change to the script.
+  `STAGE/entries.json`, with the build's [notices](development.md#licences) as a file of its own. In a tag's run on GitHub
+  (`GITHUB_REF_TYPE` `tag`) it refuses a tag that is not `v` + `devices/VERSION` and the version of `tooling/package.json`. A new
+  device folder needs no change to the script.
 - **`site SITE STAGE…`** adds the entries to `SITE/firmware/index.json`, copies their files into `SITE/firmware/files/`, drops old
   builds and the files that only they used, and puts the flasher's page at `SITE/`, the admin page at `SITE/admin/` and the app at
   `SITE/app/`. All are built anew each time, before anything of the old ones is removed, so a page that does not build leaves the site's pages as they
@@ -67,20 +72,30 @@ prefix>`, `lang=en|cs`, `speed=921600|460800|115200`, `erase=1`, `log`.
   `site` refuses. The app is Studio's build (`npm run build` in `studio/`, after its WebAssembly, so Node.js 24 and Emscripten
   too), with a copy of the admin page at `app/admin/` whose link to the flasher is `../../` and whose service worker is dropped
   (`app_page`); `--studio DIR` takes a Studio built already, such as `studio/dist`.
+- **`check [REF]`** refuses a tag (`refs/tags/…`, by default `GITHUB_REF`) that is not `v` + `devices/VERSION` and the
+  version of `tooling/package.json`; on GitHub (`GITHUB_REPOSITORY`) it also asks, by `gh api`, whether the `github-pages`
+  environment lets the ref deploy, and refuses one that it does not.
 - **`publish [STAGE]`** builds unless given a stage, takes the `firmware` branch of `origin`, runs `site` on it, and pushes it back
   as a single commit without parents. It pushes with `--force-with-lease`; if another publish came in between, it starts again
   from the new tip, up to five times.
 
-The Action has three jobs: `build` in the `espressif/idf:v6.1` container, on a push to any branch but `firmware` that changes
+The Action has these jobs: `check`, for a tag or `workflow_dispatch`, which runs `check`; `test`, after it, which builds
+`tet.tgz` and runs the tests that need no hardware ([releasing](development.md#releasing)); `build` in the `espressif/idf:v6.1` container, on a push to any branch but `firmware` that changes
 what firmware or the pages are made of (`devices/`, `include/`, `bricks.commit`, the flasher's page, the admin page's `admin/web/`,
 `admin/offline/`, `admin/src/`, `admin/include/` and `admin/CMakeLists.txt`, the app's `studio/`, `ts/` and `simulator/`,
 `scripts/firmware.py`, the workflow), on every `v*` tag and on `workflow_dispatch`; `publish`, only for a tag or
-`workflow_dispatch`, which installs Node.js 24 (`setup-node`) and Emscripten (`setup-emsdk`, a pinned version, cached) and runs `publish stage` with the build's artifact; `deploy`, which deploys the tip of the
-`firmware` branch to GitHub Pages. `workflow_dispatch` with `deploy_only` runs `deploy` alone. Builds of one branch cancel the older ones still running, except on `main`, whose every commit
+`workflow_dispatch` and once `check`, `test` and `build` passed, which installs Node.js 24 (`setup-node`) and Emscripten (`setup-emsdk`, a pinned version, cached) and runs `publish stage` with the build's artifact; `deploy`, which deploys the tip of the
+`firmware` branch to GitHub Pages; `release`, for a tag once `deploy` passed, which makes its GitHub Release with `tet.tgz`.
+`workflow_dispatch` with `deploy_only` runs `deploy` alone. Builds of one branch cancel the older ones still running, except on `main`, whose every commit
 is kept. Deploys are in one concurrency group: a waiting deploy is replaced by a newer one, which deploys a tip that has
 everything. The build caches ccache and the component manager's downloads, keyed by `bricks.commit` and the locks.
 
-Only `publish` writes (`contents: write`), only `deploy` deploys (`pages: write`, `id-token: write`); the rest read.
+Only `publish` and `release` write (`contents: write`), only `deploy` deploys (`pages: write`, `id-token: write`); the rest
+read, `check` also the environment's rules (`actions: read`).
+
+`check` and `test` must pass before anything is published, as `publish` pushes the `firmware` branch before `deploy`: an environment that refuses
+the ref would otherwise leave the branch ahead of the site. A `deploy` that fails for another reason still can; then the
+failed jobs are run again ([releasing](development.md#releasing)).
 
 ### Radio power
 
@@ -122,6 +137,8 @@ device type and commit:
       "bricks": "<bricks commit>",
       "date": "2026-12-12T10:00:00Z",
       "power": "field",
+      "tested": true,
+      "notices": "files/<hash>.txt",
       "parts": [{ "offset": 0, "path": "files/<hash>.bin", "size": 26176, "sha256": "…", "md5": "…" }],
       "photos": ["files/<hash>.webp"]
     }
@@ -129,7 +146,9 @@ device type and commit:
 }
 ```
 
-- `device` is the folder in `devices/`; `name`, `description`, `chip`, `root` and `photos` come from its `device.json`.
+- `device` is the folder in `devices/`; `name`, `description`, `chip`, `root`, `tested` and `photos` come from its `device.json`.
+- `tested` is `false` for a type whose firmware has never run on a board; `notices` is the build's third-party notices. Both may
+  be missing in builds published before they were added: such a build counts as tested, with no notices.
 - `chip` is ESP-IDF's target; the page compares it with esptool-js's chip name (`esp32c3` is `ESP32-C3`).
 - `flash` is `flasher_args.json`'s `flash_settings`; `psram` whether the build needs PSRAM (`CONFIG_SPIRAM`).
 - `version` is `devices/VERSION`; the image itself says `<version>-<commit, 8 digits>`. `bricks` is `bricks.commit`.
@@ -147,7 +166,8 @@ parts too. GitHub Release assets were turned down: their downloads redirect from
 `firmware` branch holds what Pages serves, so that each publish can add to what earlier ones left; it is one commit without
 history, so old binaries do not pile up in the repository. Binaries are never committed to `main`.
 
-Pages is set up once in the repository's settings: Pages, Source: GitHub Actions.
+Pages is set up once in the repository's settings: Pages, Source: GitHub Actions; and Environments, `github-pages`, a rule
+for tags `v*` beside the branch `main`, so that a version tag may deploy.
 
 ## Manual publishing
 

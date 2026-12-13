@@ -8,6 +8,8 @@
                                                             (studio/dist), else it is built
     scripts/firmware.py publish [STAGE]                     builds (unless STAGE is given), adds it to the `firmware` branch
                                                             of origin, and pushes that branch: GitHub Pages serves it
+    scripts/firmware.py check [REF]                         refuses a release whose tag is not v + devices/VERSION and the
+                                                            tooling's version, and a ref that GitHub Pages would not deploy
 
 A firmware is a folder of devices/ with CMakeLists.txt and main/; its device.json names it (devices/README.md). build needs
 ESP-IDF's environment; site and publish need Node.js 24, npm, cmake and Emscripten (emcmake). Builds are for games, at full radio power, as a plain idf.py build is;
@@ -15,6 +17,7 @@ ESP-IDF's environment; site and publish need Node.js 24, npm, cmake and Emscript
 """
 import argparse
 import datetime
+import fnmatch
 import hashlib
 import json
 import os
@@ -32,6 +35,8 @@ root_kinds = {'partial', 'full', 'full-via-computer'}
 chips = {'esp32', 'esp32c2', 'esp32c3', 'esp32c5', 'esp32c6', 'esp32h2', 'esp32p4', 'esp32s2', 'esp32s3'}
 photo_types = {'.webp', '.jpg', '.jpeg', '.png'}
 photo_limit = 200 * 1024
+# What a firmware's notices take from each component it is built of (docs/flasher.md#licences).
+licence_names = ('LICENSE*', 'LICENCE*', 'COPYING*', 'NOTICE*')
 page_files = ('index.html', 'app.js', 'flash.js', 'texts.js', 'style.css', 'manifest.webmanifest')
 field_power = 20  # dBm, every device's sdkconfig.defaults
 
@@ -102,6 +107,10 @@ def describe(folder):
         raise Refused(f'{folder.name}: device.json "root" must list the roots it can be: "partial", then "full" or '
                       f'"full-via-computer" or both')
 
+    tested = meta.get('tested', True)
+    if not isinstance(tested, bool):
+        raise Refused(f'{folder.name}: device.json "tested" must be true or false')
+
     photos = meta.get('photos', [])
     if not isinstance(photos, list):
         raise Refused(f'{folder.name}: device.json "photos" must be a list of file names')
@@ -115,7 +124,7 @@ def describe(folder):
             raise Refused(f'{folder.name}: photo {name} has {-(-path.stat().st_size // 1024)} KB, more than {photo_limit // 1024} KB')
 
     return {'folder': folder, 'device': folder.name, 'name': meta['name'], 'description': meta['description'],
-            'chip': meta['chip'], 'root': root, 'photos': photos}
+            'chip': meta['chip'], 'root': root, 'tested': tested, 'photos': photos}
 
 
 # Building.
@@ -133,6 +142,8 @@ def build(options):
 
     commit = git('rev-parse', 'HEAD') + ('+' if dirty else '')
     branch = options.branch or os.environ.get('GITHUB_REF_NAME') or git('rev-parse', '--abbrev-ref', 'HEAD')
+    if os.environ.get('GITHUB_REF_TYPE') == 'tag':
+        check_tag(branch)
     if branch == options.branch_out:
         raise Refused(f'{branch} is the branch that firmware is published to, not one to build')
     common = {'commit': commit, 'branch': branch, 'version': (repo / 'devices/VERSION').read_text().strip(),
@@ -178,10 +189,72 @@ def build_device(device, common, files, options):
 
     settings_flash = flasher['flash_settings']
     return {'device': device['device'], 'name': device['name'], 'description': device['description'], 'chip': device['chip'],
-            'root': device['root'],
+            'root': device['root'], 'tested': device['tested'],
+            'notices': put(files, notices(folder, directory).encode(), '.txt'),
             'flash': {'size': settings_flash['flash_size'], 'mode': settings_flash['flash_mode'], 'freq': settings_flash['flash_freq']},
             'psram': 'CONFIG_SPIRAM=y' in settings, **common, 'parts': parts,
             'photos': [put(files, (device['folder'] / name).read_bytes(), pathlib.Path(name).suffix.lower()) for name in device['photos']]}
+
+
+def licence_texts(folder):
+    """The licence files at the top of a folder, each with its name."""
+    return [path for pattern in licence_names for path in sorted(folder.glob(pattern)) if path.is_file()]
+
+
+def notices(folder, directory, idf=None):
+    """A firmware's third-party notices: every component of its dependencies.lock (from managed_components/), every source
+    that CMake fetched into the build directory (_deps/), ESP-IDF, and licence files in the device's own folder (the rg_box's
+    fonts and sounds), each with its licence texts as found. bricks' components carry no licence file of their own: theirs
+    is bricks' LICENSE, kept in scripts/notices/bricks.txt."""
+    idf = pathlib.Path(idf or os.environ.get('IDF_PATH', '') or '/nonexistent')
+    parts = [f'Third-party software in the Tet firmware of {folder.name}\n\nTet itself is under the GNU General Public License, '
+             'version 3 or later: the LICENSE file of https://github.com/Vzorek/tet.\n']
+
+    def section(title, files, note=''):
+        texts = ''.join(f'\n--- {path.name}\n\n{path.read_text(errors="replace").strip()}\n' for path in files)
+        parts.append(f'\n{"=" * 78}\n{title}\n{note}{texts}')
+
+    lock = folder / 'dependencies.lock'
+    components = re.findall(r'^  (\S+):\n((?:    .*\n)*)', lock.read_text(), re.M) if lock.is_file() else []
+    without = {}  # git repository -> its components that have no licence file of their own
+    for name, body in components:
+        version = re.search(r'^    version: (.*)$', body, re.M)
+        version = version[1].strip().strip("'") if version else ''
+        source = re.search(r'^    source:\n((?:      .*\n)*)', body, re.M)
+        git_url = re.search(r'^      git: (.*)$', source[1], re.M) if source else None
+        if name == 'idf':
+            copyright = idf / 'docs/en/COPYRIGHT.rst'
+            section(f'ESP-IDF {version}', licence_texts(idf) if idf.is_dir() else [],
+                    'Espressif IoT Development Framework, https://github.com/espressif/esp-idf: Apache License 2.0. The '
+                    'third-party software that ESP-IDF carries, and its licences, are listed in its docs/en/COPYRIGHT.rst' +
+                    (', below.\n' if copyright.is_file() else '.\n'))
+            if copyright.is_file():
+                section('ESP-IDF: docs/en/COPYRIGHT.rst', [copyright])
+            continue
+
+        found = folder / 'managed_components' / name.replace('/', '__')
+        files = licence_texts(found) if found.is_dir() else []
+        if not files and git_url:
+            without.setdefault(git_url[1].strip(), []).append(f'{name} {version[:8]}')
+            continue
+        section(f'{name} {version}', files, '' if files else 'From the ESP Component Registry, '
+                f'https://components.espressif.com/components/{name}: its licence is stated there.\n')
+
+    for url, names in without.items():
+        bricks = url.rstrip('/').removesuffix('.git').endswith('haberturdeur/bricks')
+        section(f'{url}: {", ".join(names)}', [repo / 'scripts/notices/bricks.txt'] if bricks else [],
+                '' if bricks else 'Its licence is that of this repository.\n')
+
+    fetched = directory / '_deps'
+    for source in sorted(fetched.glob('*-src')) if fetched.is_dir() else []:
+        section(source.name.removesuffix('-src'), licence_texts(source))
+
+    own = sorted(path for pattern in ('LICENSES.md', 'LICENSE-*.txt', 'SOURCE.md') for path in folder.rglob(pattern)
+                 if 'managed_components' not in path.parts)
+    if own:
+        section(f'Files in devices/{folder.name}', [])
+        parts[-1] += ''.join(f'\n--- {path.relative_to(folder)}\n\n{path.read_text().strip()}\n' for path in own)
+    return ''.join(parts)
 
 
 # The site.
@@ -210,6 +283,13 @@ def check_index(index):
                  re.fullmatch('[0-9a-f]{64}', str(part.get('sha256'))) and re.fullmatch('[0-9a-f]{32}', str(part.get('md5'))) and str(part.get('path', '')).startswith('files/'),
                  f'{where}: part {part}')
         need(all(str(photo).startswith('files/') for photo in build['photos']), f'{where}: photos')
+        need(isinstance(build.get('tested', True), bool), f'{where}: "tested" is not a bool')
+        need(str(build.get('notices', 'files/')).startswith('files/'), f'{where}: notices')
+
+
+def files_of(build):
+    """The files a build's entry names: its parts, photos and notices."""
+    return [part['path'] for part in build['parts']] + build['photos'] + ([build['notices']] if 'notices' in build else [])
 
 
 def merge(index, entries, keep, main='main', branches=None):
@@ -248,7 +328,7 @@ def site(options):
                 raise Refused(f'{entry["device"]}: a bench build, with little radio power, is not published')
             if entry['commit'].endswith('+') and not options.bench:
                 raise Refused(f'{entry["device"]}: built from uncommitted changes, not published')
-            for path in [part['path'] for part in entry['parts']] + entry['photos']:
+            for path in files_of(entry):
                 shutil.copy(stage / path, firmware / path)
         entries += added
 
@@ -258,7 +338,7 @@ def site(options):
     index_path.write_text(json.dumps(index, indent=1) + '\n')
 
     # Files of builds that are gone.
-    used = {path for b in index['builds'] for path in [p['path'] for p in b['parts']] + b['photos']}
+    used = {path for b in index['builds'] for path in files_of(b)}
     for path in (firmware / 'files').iterdir():
         if f'files/{path.name}' not in used:
             path.unlink()
@@ -337,6 +417,56 @@ def app_page(builds, jobs, admin, studio=None):
     return folder
 
 
+# Releasing.
+
+def check_tag(tag, root=repo):
+    """Refuses a release tag that is not v + devices/VERSION, or whose version the tooling's package.json does not have."""
+    version = (root / 'devices/VERSION').read_text().strip()
+    tooling = json.loads((root / 'tooling/package.json').read_text())['version']
+    if tag != f'v{version}':
+        raise Refused(f'the tag {tag} is not v + devices/VERSION ({version}); set the version, commit, and tag that commit')
+    if tooling != version:
+        raise Refused(f'tooling/package.json has version {tooling}, devices/VERSION {version}; they must be the same')
+
+
+def deployable(ref, environment, policies):
+    """Whether GitHub lets ref (refs/heads/… or refs/tags/…) deploy to an environment with these deployment policies: what
+    GET /repos/…/environments/NAME and …/deployment-branch-policies answer. Refs are matched as fnmatch patterns."""
+    rule = environment.get('deployment_branch_policy')
+    if not rule or not rule.get('custom_branch_policies'):
+        return True  # Every ref, or only protected branches, which GitHub itself then checks.
+
+    kind, name = ('tag', ref.removeprefix('refs/tags/')) if ref.startswith('refs/tags/') else ('branch', ref.removeprefix('refs/heads/'))
+    return any(policy.get('type', 'branch') == kind and fnmatch.fnmatchcase(name, policy['name'])
+               for policy in policies.get('branch_policies', []))
+
+
+def check(options):
+    """Before a release or a publish pushes anything: the tag's version, and that the Pages environment takes the ref, as
+    otherwise the firmware branch would be pushed and Pages refuse to deploy it (docs/development.md#releasing)."""
+    ref = options.ref or os.environ.get('GITHUB_REF', '')
+    if ref.startswith('refs/tags/'):
+        check_tag(ref.removeprefix('refs/tags/'))
+        print(f'{ref}: the versions are the same')
+    repository = os.environ.get('GITHUB_REPOSITORY')
+    if not repository:
+        print('not on GitHub (no GITHUB_REPOSITORY): the Pages environment is not checked')
+        return
+
+    def api(path):
+        done = subprocess.run(['gh', 'api', f'repos/{repository}/environments/{options.environment}{path}'], capture_output=True, text=True)
+        if done.returncode != 0:
+            raise Refused(f'could not read the {options.environment} environment\'s rules: {done.stderr.strip()}')
+        return json.loads(done.stdout)
+
+    environment = api('')
+    custom = (environment.get('deployment_branch_policy') or {}).get('custom_branch_policies')
+    if not deployable(ref, environment, api('/deployment-branch-policies') if custom else {}):
+        raise Refused(f'the {options.environment} environment does not let {ref} deploy, so Pages would refuse it after the firmware '
+                      f'branch is pushed; add a rule for it in Settings, Environments, {options.environment} (docs/development.md#releasing)')
+    print(f'{ref}: the {options.environment} environment lets it deploy')
+
+
 # Publishing.
 
 def publish(options):
@@ -392,6 +522,10 @@ def main():
     one.add_argument('--branch', help='by default GITHUB_REF_NAME, else the checked out branch')
     one.add_argument('--branch-out', default='firmware', help=argparse.SUPPRESS)
 
+    one = commands.add_parser('check')
+    one.add_argument('ref', nargs='?', help='refs/tags/… or refs/heads/…; by default GITHUB_REF')
+    one.add_argument('--environment', default='github-pages')
+
     for name in ('site', 'publish'):
         one = commands.add_parser(name)
         if name == 'site':
@@ -411,7 +545,7 @@ def main():
     options = arguments.parse_args()
     options.builds.mkdir(parents=True, exist_ok=True)
     try:
-        {'build': build, 'site': site, 'publish': publish}[options.command](options)
+        {'build': build, 'site': site, 'publish': publish, 'check': check}[options.command](options)
     except Refused as error:
         sys.exit(f'firmware.py: {error}')
 

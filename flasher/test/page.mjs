@@ -67,10 +67,10 @@ const pick = (page, device) => page.locator(`#devices [data-device="${device}"]`
 const flash = async (page, board, after) => { await page.evaluate(b => { window.did = []; plug(b); window.before = speeds.length; }, board); await page.locator('#go').click(); await page.waitForFunction(() => speeds.length > window.before); if (after) await look(page, after); return page.evaluate(() => window.did); };
 const says = (page, name, part = 0) => page.locator(part ? '#words' : '#title', { hasText: texts.en[name][part].replace(/\{.*/, '') }).waitFor();
 /// The page with another index.json than the site's.
-const withIndex = async (change, query = '') => {
+const withIndex = async (change, query = '', lang = 'en') => {
   const page = await context.newPage(); page.on('pageerror', e => errors.push(e.message));
   await page.route('**/index.json', route => route.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(change(structuredClone(index))) }));
-  await page.goto(`${server.url}?${at}&lang=en&${query}`); await page.locator('body[data-ready]').waitFor();
+  await page.goto(`${server.url}?${at}&lang=${lang}&${query}`); await page.locator('body[data-ready]').waitFor();
   return page;
 };
 const normal = offsets('semaphore');
@@ -126,6 +126,11 @@ try {
   assert.equal(await page.locator('[data-device="semaphore"]').getAttribute('aria-checked'), 'true');
   assert.equal(await page.locator('#chip').innerText(), 'ESP32-C3');
   assert.match(await page.locator('#power').innerText(), /for games/);
+  assert.ok(await page.locator('#untested').isHidden());
+  // The licences of what the build holds, beside it.
+  const notices = await page.locator('#notices').getAttribute('href');
+  assert.ok(notices.endsWith(newest.semaphore.notices), notices);
+  assert.match(await (await fetch(notices)).text(), /Third-party software in the Tet firmware of semaphore[^]*ESP-IDF/);
   assert.match(await page.locator('#version-text').innerText(), new RegExp(`${newest.semaphore.branch} · ${newest.semaphore.commit.slice(0, 7)} · .* · ${newest.semaphore.version}`));
   // The browser's list is asked, and nothing happens without an answer.
   await page.locator('#go').click();
@@ -235,6 +240,19 @@ try {
   await page.close();
   page = await withIndex(it => ({ ...it, builds: [older, ...it.builds] }), `device=semaphore&version=fffffff`);
   assert.equal(await page.locator('#version').inputValue(), '1');
+  await page.close();
+  // The newest release is offered first, before newer builds of a branch.
+  const release = { ...older, branch: 'v0.0.9', commit: 'e'.repeat(40) };
+  page = await withIndex(it => ({ ...it, builds: [release, ...it.builds] }), 'device=semaphore');
+  assert.equal(await page.locator('#version').inputValue(), '1');
+  assert.match(await page.locator('#version option:checked').innerText(), /^v0\.0\.9 · eeeeeee/);
+  await page.close();
+  // A type whose firmware never ran on a board says so, in both languages.
+  page = await withIndex(it => ({ ...it, builds: it.builds.map(b => b.device === 'semaphore' ? { ...b, tested: false } : b) }), 'device=semaphore');
+  assert.equal(await page.locator('#untested').innerText(), texts.en.untested);
+  await page.close();
+  page = await withIndex(it => ({ ...it, builds: it.builds.map(b => b.device === 'semaphore' ? { ...b, tested: false } : b) }), 'device=semaphore', 'cs');
+  assert.equal(await page.locator('#untested').innerText(), texts.cs.untested);
   await page.close();
 
   // What was loaded is written only if it is what was built: its size and SHA-256, as index.json says.
