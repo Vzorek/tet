@@ -709,7 +709,7 @@ async function verifyOutputs(game: GameModel, input: Input, merged: boolean, cat
 
 /**
  * How much Z3 may do for one query. Every proof of the repo's games takes less (at most 252,000); more would slow the
- * largest builds, as it goes to counterexamples never found (measured 2026-12-11).
+ * largest builds, as it goes to counterexamples never found (measured).
  */
 const scopedResourceLimit = 400_000;
 
