@@ -1,70 +1,15 @@
 // One simulated game: the Wasm engine, the simulated players' movement, and what the admin's page asks of a service and
 // its root. It runs in a worker (worker.js) and in Node's tests. See docs/tutorial.md and docs/app.md.
 import { follow } from "../../admin/web/setups.js";
+import { buttonsFor } from "./buttons.js";
+
+export { buttonsFor, buttonsOf } from "./buttons.js";
 
 const stepMs = 100;
 /// The most entries the god view's event log keeps: the oldest go first.
 const mostEvents = 5000;
 /// The map the scenario's devices that stay in one place are put on, as the admin's page names a first map.
 const fieldName = "Playing field";
-
-/**
- * The buttons of each device class on each device type, from the game's device adapters: those held and those pressed,
- * as `buttons[className][deviceType]`. An adapter's type is the one its `defineAdapter<typeof cls, "type">` names, else
- * the key that names its file in the package's `adapters` (a family, such as `logic`, as it is), else `*`, any type.
- */
-export function buttonsOf(files) {
-  const types = new Map();
-
-  for (const text of Object.values(files))
-    for (const [, type, file] of text.matchAll(/["']?([\w.-]+)["']?\s*:\s*["'`]\.\/([\w.-]+)\.(?:ts|js)["'`]/g))
-      types.set(file, type);
-
-  const out = {};
-
-  for (const [file, text] of Object.entries(files)) {
-    const adapter = /defineAdapter<\s*typeof\s+(\w+)\s*(?:,\s*["'`]([\w.-]+)["'`]\s*)?>/.exec(text);
-
-    if (!adapter)
-      continue;
-
-    const [, name, typed] = adapter;
-    const type = typed ?? types.get(file.replace(/^.*\//, "").replace(/\.ts$/, "")) ?? "*";
-    const held = [...text.matchAll(/\.read\(\s*["'`]([^"'`]+)/g)].map(match => match[1]);
-    (out[name] ??= {})[type] = { held: [...new Set(held)], pressed: keys(text, /\bon:\s*\{/.exec(text)) };
-  }
-
-  return out;
-}
-
-/** The buttons of a device of `className` and `deviceType` (`buttonsOf`): its type's, its family's, or any type's. */
-export function buttonsFor(buttons, className, deviceType = "generic") {
-  const types = buttons?.[className] ?? {};
-  const family = Object.keys(types).find(key => deviceType.startsWith(key + "-"));
-  return types[deviceType] ?? (family && types[family]) ?? types["*"] ?? { held: [], pressed: [] };
-}
-
-/** The keys of the object that `start` found the beginning of. */
-function keys(text, start) {
-  const out = [];
-  let depth = 0, due = true;
-
-  for (let i = start ? start.index + start[0].length : text.length; i < text.length && depth >= 0; ++i) {
-    const key = due && /^(\w+|"[^"]+"|'[^']+')/.exec(text.slice(i));
-
-    if (key) {
-      out.push(key[1].replace(/["']/g, ""));
-      due = false;
-    }
-
-    if (text[i] === "," && depth === 0)
-      due = true;
-
-    depth += "{[(".includes(text[i]) ? 1 : "}])".includes(text[i]) ? -1 : 0;
-  }
-
-  return out;
-}
 
 /** Each class's values by name, from a names table (docs/compiler.md). */
 export function valuesOf(names) {

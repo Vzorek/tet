@@ -177,7 +177,7 @@ Each kind of player has `objectives`, a `speed` in metres a second, and:
 - **`onObjectiveReached(player, place)`**: what to do there.
 - **`strategy(player, place)`**: where to go next, by weight: `{ fire: 3, west: 1 }`. Without it, the objective's `transitions`, or anywhere.
 
-A `player` can `press(<button>)`, `hold(<button>)` and `release(<button>)`, the buttons of its device's adapter for the device's `deviceType` (`buttonsOf` in `studio/simulator/game.js`), and `present(<card>, <station>, <input>)`: hold one of its `cards` to a station at touch distance, for a visit ([cards](cards.md#in-the-simulator)). It knows its `state`, what its screen has `shown`, the `time`, what it last `saw(<device>)` show, and a `random()` number.
+A `player` can `press(<button>)`, `hold(<button>)` and `release(<button>)`, the buttons of its device's adapter for the device's `deviceType` (`buttonsOf` in `studio/simulator/buttons.js`), and `present(<card>, <station>, <input>)`: hold one of its `cards` to a station at touch distance, for a visit ([cards](cards.md#in-the-simulator)). It knows its `state`, what its screen has `shown`, the `time`, what it last `saw(<device>)` show, and a `random()` number.
 
 The eye in the bar switches between the *god view*, where the dots are where the devices really are and their boxes show their own state, and the *root view*, which shows only what the root knows ([god view and root view](app.md#god-view-and-root-view)). With `root: "partial"`, only the god view shows where the players walk and what their state is.
 

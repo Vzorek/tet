@@ -3,7 +3,7 @@
 // true state, and the root view, which shows what the root knows. See docs/app.md and docs/tutorial.md.
 import { IsolatedWorker } from "./isolated.js";
 import { simulatorAgent } from "./agent.js";
-import { buttonsFor } from "./game.js";
+import { buttonsFor } from "./buttons.js";
 
 const $ = id => document.getElementById(id);
 const make = (tag, text = "", props = {}) => Object.assign(document.createElement(tag), { textContent: text, ...props });
