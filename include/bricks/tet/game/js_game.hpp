@@ -171,8 +171,11 @@ class Effects {
     virtual void read(std::uint32_t code, std::uint32_t slot, std::uint32_t value) = 0;
 
     /// A device's event starts transaction `type` with neighbor `owner` (0 when none is bound), sending `data` at their
-    /// widths; the event recorded `game_time`.
+    /// widths, its data then its offer; the event recorded `game_time`.
     virtual void start(std::uint32_t, DeviceId, std::span<const std::uint8_t>, std::uint32_t) {}
+
+    /// A responder makes its answer of transaction `type`, its entries at their widths.
+    virtual void reply(std::uint32_t, std::span<const std::uint8_t>) {}
 
     /// A device's event changes a shared value (docs/full-root.md).
     virtual void share(const shared::Part&) {}
@@ -312,9 +315,9 @@ class JsGame final {
     using RecordBytes = std::span<std::uint8_t, max_record_bytes>;
 
     /// What a partial-root runtime record runs: a class event, the root's rule for a request, a reaction to a
-    /// timeline event, or by transaction type the responder's rule and the initiator's actions when it settled or
-    /// failed.
-    enum class Entry : std::uint8_t { Event, Request, Reaction, Respond, Settled, Failed };
+    /// timeline event, or by transaction type the responder's rule, the initiator's action when it settled, the
+    /// initiator's test of its request on the answer, and the responder's making of its answer.
+    enum class Entry : std::uint8_t { Event, Request, Reaction, Respond, Settled, Check, Answer };
 
     /**
      * @brief One partial-root runtime input: an event code, a request type or a timeline event type, and the record's
@@ -581,7 +584,7 @@ class JsGame final {
 
         if (entry == Entry::Respond) {
             const auto* side = transaction(type, TransactionRole::Responder);
-            return side ? std::optional(side->data_bytes()) : std::nullopt;
+            return side ? std::optional(side->sent_bytes()) : std::nullopt;
         }
 
         return entry == Entry::Event ? std::nullopt : message_bytes(entry, type);
@@ -990,14 +993,16 @@ class JsGame final {
 
     /**
      * Renderer sees a read-only snapshot and cannot emit replicated mutations. It is called as
-     * `renderer(paused, now, reason, guestType, guestId, guestRefused)`, the last three undefined while no guest is on the
-     * reader, and the last two while unknown. The pause, `now`, the reason, the guest and the game
-     * time are presentation context only; actions and replay never receive them. The strings are made once per engine,
-     * so a frame allocates nothing in JS. `reads` gives the environment's and other owners' LVars the adapter reads;
-     * without it they read 0.
+     * `renderer(paused, now, reason, guestType, guestId, guestRefused, tradeType, tradeFailure)`: the guest's three
+     * undefined while no guest is on the reader, and its last two while unknown; the trade's two only for a failed trade
+     * this class started (`trade`, with `RenderReason::TradeFailed`), its name and why. The pause, `now`, the reason,
+     * the guest, the trade and the game time are presentation context only; actions and replay never receive them. The
+     * strings are made once per engine, so a frame allocates nothing in JS. `reads` gives the environment's and other
+     * owners' LVars the adapter reads; without it they read 0.
      */
     std::string render(const State& state, bool paused, DeviceTime time, const std::optional<Guest>& guest = {},
-                       RenderReason reason = RenderReason::Changed, const Reads* reads = nullptr) {
+                       RenderReason reason = RenderReason::Changed, const Reads* reads = nullptr,
+                       const std::optional<FailedTrade>& trade = {}) {
         if (!m_renderer || m_state)
             throw std::runtime_error("renderer unavailable or recursive game invocation");
 
@@ -1008,14 +1013,18 @@ class JsGame final {
         const auto none = jac::Value::undefined(m_seat.machine().context());
         const auto why = interned(name(reason));
         const auto now = static_cast<double>(time.now);
+        const auto* named = trade ? trade_name(trade->type) : nullptr;
+        const auto type = named ? interned(*named) : none;
+        const auto failure = named ? interned(name(trade->why)) : none;
 
         if (!guest)
-            return m_renderer->template callThis<std::string>(*m_renderer_self, paused, now, why, none, none, none);
+            return m_renderer->template callThis<std::string>(*m_renderer_self, paused, now, why, none, none, none, type,
+                                                             failure);
 
         const auto id = guest->id ? jac::Value::from(m_seat.machine().context(), static_cast<double>(*guest->id)) : none;
         const auto refused = guest->refused.empty() ? none : interned(guest->refused);
         return m_renderer->template callThis<std::string>(*m_renderer_self, paused, now, why, interned(name(guest->type)), id,
-                                                         refused);
+                                                         refused, type, failure);
     }
 
     /**
@@ -1346,14 +1355,28 @@ class JsGame final {
         return typed(Entry::Respond, type, values, 0, out, reads);
     }
 
-    /// Partial-root runtime: the initiator's action when transaction `type` settled (`Entry::Settled`) or failed
-    /// (`Entry::Failed`), reading its data; nothing if the class declares none.
+    /**
+     * Partial-root runtime: the initiator's action when transaction `type` settled (`Entry::Settled`), its test of its
+     * request on the answer (`Entry::Check`, its guard only), or the responder's
+     * making of its answer (`Entry::Answer`, its action only, which calls `reply`), reading the transaction's words:
+     * the data and the offer, and for `Settled` and `Check` the answer after them. Nothing if the class declares none.
+     */
     std::optional<Call> outcome(Entry entry, std::uint32_t type, std::span<const std::uint8_t> data,
                                 RecordBytes out) const {
-        if (entry != Entry::Settled && entry != Entry::Failed)
+        if (entry != Entry::Settled && entry != Entry::Check && entry != Entry::Answer)
             return std::nullopt;
 
         return typed(entry, type, data, 0, out, nullptr);
+    }
+
+    /// Partial-root runtime: the name of transaction `type` this class starts, the event that starts it, if it does.
+    const std::string* trade_name(std::uint32_t type) const {
+        for (std::size_t i = 0; i < m_transaction_count; ++i) {
+            if (m_transactions[i].type == type && m_transactions[i].role == TransactionRole::Initiator)
+                return &m_transaction_names[i];
+        }
+
+        return nullptr;
     }
 
     /// Partial-root runtime: the transaction sides this class takes, in registration order (type, then role).
@@ -1736,6 +1759,7 @@ class JsGame final {
     std::size_t m_physical_count = 0;
     /// The transaction sides this class takes; a class takes few, so a type's two sides fit with room to spare.
     std::array<TransactionSide, 16> m_transactions{};
+    std::array<std::string, 16> m_transaction_names{}; ///< By `m_transactions` index: the event that starts it.
     std::size_t m_transaction_count = 0;
     bool m_configured = false;
     Phase m_phase = Phase::Logic;
@@ -2298,9 +2322,10 @@ class JsGame final {
         }));
         // Partial-root runtime: this class takes side `role` (1 initiator, 2 responder) of transaction `type`, which
         // ends in `mode` (0 loss, 1 doubling) when its sides part, waits `giveUpAfter` ms and has the other side in
-        // class `counterpart`: transaction(type, role, mode, giveUpAfter, counterpart). Before the class's events.
+        // class `counterpart`; `name`, the event that starts it, names it to the render of a failed trade:
+        // transaction(type, role, mode, giveUpAfter, counterpart, name). Before the class's events.
         module.addExport("transaction", ff.newFunction([this](double type, double role, double mode,
-                                                              double give_up, double counterpart) {
+                                                              double give_up, double counterpart, std::string name) {
             registration(Phase::Logic);
             const auto code = word(type);
             const auto side = word(role);
@@ -2309,6 +2334,7 @@ class JsGame final {
                 word(counterpart) > 0xff || transaction(code, static_cast<TransactionRole>(side)))
                 throw std::runtime_error("invalid transaction descriptor");
 
+            m_transaction_names[m_transaction_count] = std::move(name);
             m_transactions[m_transaction_count++] = {.type = static_cast<std::uint8_t>(code),
                                                      .role = static_cast<TransactionRole>(side),
                                                      .mode = static_cast<TransactionMode>(word(mode)),
@@ -2325,7 +2351,8 @@ class JsGame final {
             auto* side = last_transaction(word(type), word(role));
             const auto index = word(field);
             if (!side || side->leg_count == side->legs.size() || index >= m_field_count || m_fields[index].readonly ||
-                (word(amount) == 0) == (word(datum) == 0) || word(datum) > side->data.size() || word(gives) > 1 ||
+                (word(amount) == 0) == (word(datum) == 0) ||
+                word(datum) > side->data.size() + side->offer.size() + side->answer.size() || word(gives) > 1 ||
                 word(up_to) > 1 || (word(up_to) == 1 && word(datum) == 0) ||
                 std::ranges::any_of(side->leg_list(), [&](const auto& leg) { return leg.field == index; }))
                 throw std::runtime_error("invalid transaction leg");
@@ -2348,8 +2375,33 @@ class JsGame final {
 
             side->data[side->data_count++] = {.min = word(min), .max = word(max)};
         }));
+        // Partial-root runtime: the next entry of the offer (message 1) or of the answer (2) of the transaction side
+        // registered last, after its data: its range, and for a field its sender passes on the field's index + 1, a
+        // field of this class when this side sends the message: transactionMessage(type, role, message, min, max,
+        // field).
+        module.addExport("transactionMessage", ff.newFunction([this](double type, double role, double message,
+                                                                     double min, double max, double field) {
+            registration(Phase::Logic);
+            auto* side = last_transaction(word(type), word(role));
+            const auto which = word(message);
+            const auto index = word(field);
+            const auto sends = side && (which == 1) == (side->role == TransactionRole::Initiator);
+            if (!side || which < 1 || which > 2 || word(min) > word(max) || index > 0xff ||
+                (sends && index > m_field_count) ||
+                (which == 1 ? side->offer_count == side->offer.size() : side->answer_count == side->answer.size()))
+                throw std::runtime_error("invalid transaction message");
+
+            const TransactionSide::Datum datum{
+                .min = word(min), .max = word(max), .field = static_cast<std::uint8_t>(index)};
+
+            if (which == 1)
+                side->offer[side->offer_count++] = datum;
+            else
+                side->answer[side->answer_count++] = datum;
+        }));
         // Partial-root runtime: the next entry is the responder's rule for transaction `type`, or the initiator's
-        // action when it settled or failed; captures are its data, a rule's physical reads after them.
+        // action when it settled; captures are its data and offer, a rule's physical reads after them, and for the
+        // settled action the answer after the offer.
         module.addExport("respond", ff.newFunction([this](double code, double type) {
             registration(Phase::Logic);
             transaction_entry(word(code), Entry::Respond, word(type), TransactionRole::Responder);
@@ -2358,9 +2410,21 @@ class JsGame final {
             registration(Phase::Logic);
             transaction_entry(word(code), Entry::Settled, word(type), TransactionRole::Initiator);
         }));
-        module.addExport("failed", ff.newFunction([this](double code, double type) {
+        // The initiator's test of its request on the answer: captures are the transaction's words, data, offer and
+        // answer. `late`: its request's action or its legs take amounts from the answer, so it makes them at the accept.
+        module.addExport("check", ff.newFunction([this](double code, double type, double late) {
             registration(Phase::Logic);
-            transaction_entry(word(code), Entry::Failed, word(type), TransactionRole::Initiator);
+            transaction_entry(word(code), Entry::Check, word(type), TransactionRole::Initiator);
+
+            for (auto& side : std::span(m_transactions).first(m_transaction_count)) {
+                if (side.type == word(type) && side.role == TransactionRole::Initiator)
+                    side.late = word(late) != 0;
+            }
+        }));
+        // The responder's making of its answer, whose action calls `reply`: captures are the data and the offer.
+        module.addExport("answer", ff.newFunction([this](double code, double type) {
+            registration(Phase::Logic);
+            transaction_entry(word(code), Entry::Answer, word(type), TransactionRole::Responder);
         }));
         // One data element group of a request this class sends (kind 0) or of a timeline event of the package (kind 1),
         // in capture-name order: message(kind, type, min, max, count). A device class of a game with a full root sends
@@ -2600,6 +2664,10 @@ class JsGame final {
         module.addExport("start", ff.newFunction([this](double type, double owner, jac::Array data) {
             start(word(type), id(owner), data);
         }));
+        // Partial-root runtime: the responder's answer of transaction `type`, its entries in order.
+        module.addExport("reply", ff.newFunction([this](double type, jac::Array values) {
+            reply(word(type), values);
+        }));
     }
 
     /// The transaction side registered last, if it is side `role` of `type`.
@@ -2619,27 +2687,55 @@ class JsGame final {
         add_entry(code, entry, type);
     }
 
-    /// A transaction the running event starts, its data checked against the side's ranges.
+    /**
+     * A transaction the running event starts, its data and then its offer, each checked against the side's ranges: an
+     * entry outside its range fails the event.
+     */
     void start(std::uint32_t type, DeviceId owner, jac::Array data) {
         if (!m_mutable || !m_effects || m_events[m_entry].entry != Entry::Event)
             throw std::runtime_error("a transaction starts only in a partial-root runtime event's action");
 
         const auto* side = transaction(type, TransactionRole::Initiator);
 
-        if (!side || data.length() != side->data_count)
+        if (!side || data.length() != std::size_t{side->data_count} + side->offer_count)
             throw std::runtime_error("undeclared transaction or wrong data length");
 
-        std::array<std::uint8_t, device_limits::transaction_data_bytes> bytes{};
+        std::array<std::uint8_t, device_limits::transaction_data_bytes + device_limits::transaction_message_bytes>
+            bytes{};
         detail::PacketWriter writer(bytes);
 
-        for (std::uint32_t i = 0; i < side->data_count; ++i) {
+        for (std::uint32_t i = 0; i < side->data_count + side->offer_count; ++i) {
             const auto value = word(data.get<double>(i));
-            m_valid = m_valid && value >= side->data[i].min && value <= side->data[i].max &&
-                      writer.value(value, value_width(side->data[i].max));
+            const auto range = *side->word(i + 1);
+            m_valid =
+                m_valid && value >= range.min && value <= range.max && writer.value(value, value_width(range.max));
         }
 
         if (m_valid)
             m_effects->start(type, owner, *writer.written(), event_time());
+    }
+
+    /// The answer the running `Entry::Answer` makes, each entry checked against its range: one outside fails it.
+    void reply(std::uint32_t type, jac::Array values) {
+        if (!m_effects || m_entry == no_entry || m_events[m_entry].entry != Entry::Answer)
+            throw std::runtime_error("an answer is made only by a responder's answer entry");
+
+        const auto* side = transaction(type, TransactionRole::Responder);
+
+        if (!side || values.length() != side->answer_count)
+            throw std::runtime_error("undeclared transaction or wrong answer length");
+
+        std::array<std::uint8_t, device_limits::transaction_message_bytes> bytes{};
+        detail::PacketWriter writer(bytes);
+
+        for (std::uint32_t i = 0; i < side->answer_count; ++i) {
+            const auto value = word(values.get<double>(i));
+            m_valid = m_valid && value >= side->answer[i].min && value <= side->answer[i].max &&
+                      writer.value(value, value_width(side->answer[i].max));
+        }
+
+        if (m_valid)
+            m_effects->reply(type, *writer.written());
     }
 
     /// A partial-root runtime LVar descriptor; `own` keeps this class's components, `width` bytes a slot, in its state

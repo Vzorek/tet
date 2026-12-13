@@ -50,8 +50,8 @@ Only the root gives out games and setups, to devices that hear it straight (`rep
 | `0xc0` state | session, sender, its class, the game's values, the sender's neighborhood values | to neighbors, as often as the game says and when a value changes |
 | `0xc1` events | session, id, owner number, number of the first, then each with its length | to the root |
 | `0xc2` acknowledgement | session, then for up to 90 devices the id, owner number and last event that the root has | flooded by the root |
-| `0xc5` offer | session, sender, its class, kind of transaction, to whom, its number, when it ends, data | to neighbors |
-| `0xc6` answer | session, sender, and for each offer: yes, no or finished | to neighbors |
+| `0xc5` offer | session, sender, its class, kind of transaction, to whom, its number, when it ends, data, then the offer's entries | to neighbors |
+| `0xc6` answer | session, sender, and for each: yes with the answer's entries, no, finished, settled, declined or abandoned | to neighbors |
 
 ## With a full root
 

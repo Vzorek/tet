@@ -55,17 +55,23 @@ inline constexpr std::size_t transaction_changes = 8;
 /// Data values one transaction carries from its initiator to its responder, and their bytes at most, four each.
 inline constexpr std::size_t transaction_data = 4;
 inline constexpr std::size_t transaction_data_bytes = 4 * transaction_data;
+/// Entries of one transaction's offer, and of its answer, and their bytes at most, four each: the initiator sends the
+/// offer after the data, the responder the answer with its accept.
+inline constexpr std::size_t transaction_message = 4;
+inline constexpr std::size_t transaction_message_bytes = 4 * transaction_message;
+/// The words of one transaction: its data, its offer and its answer.
+inline constexpr std::size_t transaction_word_bytes = transaction_data_bytes + 2 * transaction_message_bytes;
 /// Open transactions one device holds in escrow, as initiator or responder. When none is free, an initiator's new one
 /// gives up its oldest, and a responder leaves the offer unanswered.
 inline constexpr std::size_t escrows = 4;
 /// The default RAM budget of one device's transaction tables (`partial::Transactions::bytes`), which a package may set
 /// per device type: its escrows, the transactions it closed last, the answers it owes and its
-/// responder table, which takes the rest. 700 B are fixed and an initiator takes 15 B, so 2 KiB holds 89 initiators;
+/// responder table, which takes the rest. 828 B are fixed and an initiator takes 15 B, so 2 KiB holds 81 initiators;
 /// when they are all taken, an offer from a new initiator is not answered. See
 /// docs/errors.md.
 inline constexpr std::size_t transaction_bytes = 2048;
 /// The fixed part of the transaction tables, and one responder table entry (`partial::Transactions`).
-inline constexpr std::size_t transaction_table_bytes = 700;
+inline constexpr std::size_t transaction_table_bytes = 828;
 inline constexpr std::size_t initiator_bytes = 15;
 
 } // namespace bricks::tet::bayou::device_limits

@@ -72,6 +72,8 @@ export const maxTransactionLegs = 4;
 /** The most values of one side that a transaction holds back changes of. */
 export const maxTransactionChanges = 8;
 export const maxTransactionData = 4;
+/** The most entries of one transaction's offer, and of its answer (`device_limits::transaction_message`). */
+export const maxTransactionMessage = 4;
 /** `giveUpAfter`: its default, and its bounds. */
 export const defaultGiveUpAfter = 20_000;
 const minGiveUpAfter = 1000;
@@ -283,7 +285,7 @@ export function readDeviceClasses(
     ["event.key", 1], ["setup.key", 1], ["setup.names", 1], ["setup.graph", 2], ["SetupGraph.neighbours", 1],
     ["TimelineEvent.send", 1], ["Request.send", 1], ["absent", 1], ["Stale.heardWithin", 1],
     ["guards", 0], ["match", 1], ["Arms.when", 2], ["Arms.else", 1],
-    ["transaction", 1], ["Transaction.move", 3], ["Transaction.error", 1],
+    ["transaction", 1], ["Transaction.move", 3],
     ["event.device", 0], ["state.device", 0],
     ["DeviceField.set", 1], ["DeviceField.clear", 0], ["DeviceField.is", 1], ["DeviceField.isNot", 1],
     ["DeviceField.present", 0], ["DeviceField.absent", 0], ["ElementValue.is", 1], ["ElementValue.isNot", 1],
@@ -587,7 +589,9 @@ export function readDeviceClasses(
       continue;
     }
     const arity = arities.get(kind);
-    if (arity !== undefined && call.args.length !== arity) fail(call, `${kind} requires ${arity} arguments.`);
+    // event.u32(min, max, value) is an entry of a transaction's message, which its transaction checks.
+    const entry = kind === "event.u32" && call.args.length === 3;
+    if (arity !== undefined && call.args.length !== arity && !entry) fail(call, `${kind} requires ${arity} arguments.`);
   }
   const stray = unusedRecords(definition.trace, exported.exports.default);
   if (stray) {
@@ -618,6 +622,7 @@ export function readDeviceClasses(
   function frameworkCall(input: Expr | undefined, kind: string, message: string): Call {
     const call = callIn(input?.value, kind);
     if (!call) fail(input, message);
+    if (kind.endsWith(".u32") && call.args.length !== 2) fail(call, "event.u32(min, max, value) is an entry of a transaction's message; here it takes its range alone.");
     return call;
   }
 
@@ -1666,11 +1671,31 @@ export function readDeviceClasses(
   type DeclaredTransaction = {
     call: Call; name: string; code: number; initiator: object; responder: object; onPart: "loss" | "doubling"; giveUpAfter: number;
     data: Capture[]; words: Map<string, Capture>;
+    /**
+     * Its two messages, each entry a word after the data (the offer's, then the answer's): `passOn` a field of its
+     * sender it passes on (its code), `value` the expression its sender computes, `flag` whether that is a test.
+     */
+    offer: MessageEntry[]; answer: MessageEntry[];
     legs: Record<"initiator" | "responder", TransactionRole["legs"]>;
-    /** The request's action, and the rest of the chain. */
-    settled?: Expr; response?: Call; error?: Call; isNeighbor(ref: Ref): boolean;
+    /** The request's action, and the rest of the chain; `first` its first call, `transaction(options)`. */
+    settled?: Expr; request?: Call; response?: Call; isNeighbor(ref: Ref): boolean; first: Call;
   };
+  type MessageEntry = { capture: Capture; passOn?: number; value?: Expr; flag?: boolean; node: Expr };
   const transactions: DeclaredTransaction[] = [];
+  /** The entry of a message `ref` names, if it is of transaction `first` (its chain's first call). */
+  const messageOf = (ref: Ref | undefined, first: Call) =>
+    ref?.kind === "message" && callOf(ref.transaction) === first ? ref : undefined;
+  /** Whether `value` reads an entry of message `message` of transaction `first`. */
+  function readsMessage(value: unknown, first: Call, message: "offer" | "answer", seen = new Set<unknown>()): boolean {
+    if (typeof value !== "object" || value === null || seen.has(value)) return false;
+    seen.add(value);
+    const ref = refOf(value);
+    if (ref) return messageOf(ref, first)?.message === message;
+    const call = callOf(value);
+    if (call) return [...call.args, call.owner].some(item => readsMessage(item, first, message, seen));
+    if (Array.isArray(value)) return value.some(item => readsMessage(item, first, message, seen));
+    return Object.getPrototypeOf(value) === Object.prototype && Object.values(value).some(item => readsMessage(item, first, message, seen));
+  }
   const isTransaction = (call: Call | undefined) => call?.kind === "transaction" || !!call?.kind.startsWith("Transaction.");
   /** The calls of a transaction's chain, in order, after `transaction(options)` itself, the first. */
   function transactionChain(last: Call): Call[] {
@@ -2567,13 +2592,25 @@ export function readDeviceClasses(
     type Guard = Call | { node: Expr; subject: Expr; value: Expr };
     const guardKind = (guard: Guard) => "subject" in guard ? "match" : guard.kind;
 
-    /** The conditions of the requests of the transactions that `action` starts. */
+    /**
+     * The conditions of the requests of the transactions that `action` starts, as the start tests them: a test of the
+     * answer is not known yet, and is tested when the accept comes (`answerGuards`).
+     */
     function requestGuards(action: Expr): Call[] {
       return flatten(action, call => call, maxElements, () => undefined).flatMap(call => {
-        const request = call && isTransaction(call) ? transactionChain(call).find(item => item.kind === "Transaction.request") : undefined;
+        const chain = call && isTransaction(call) ? transactionChain(call) : undefined;
+        const request = chain?.find(item => item.kind === "Transaction.request");
         const condition = request && halfOf(request).condition;
-        return condition ? readGuards(condition) : [];
+        if (request && readsMessage(request.args, chain![0], "offer")) {
+          fail(request, "A request reads the other side's message, t.answer: its own offer goes to the other side.");
+        }
+        return condition ? readGuards(condition).filter(guard => !readsMessage(guard, chain![0], "answer")) : [];
       });
+    }
+
+    /** The tests of a request's condition that read the answer: the second part of the test, at the accept. */
+    function answerGuards(condition: Expr | undefined, first: Call): Call[] {
+      return condition ? readGuards(condition).filter(guard => readsMessage(guard, first, "answer")) : [];
     }
 
     function readGuards(dependency: Expr): Call[] {
@@ -2815,7 +2852,7 @@ export function readDeviceClasses(
       for (const item of chain) {
         const arity = arities.get(item.kind);
         if (arity !== undefined && item.args.length !== arity) fail(item, `${item.kind} requires ${arity} arguments.`);
-        if (["Transaction.request", "Transaction.response", "Transaction.error"].includes(item.kind) &&
+        if (["Transaction.request", "Transaction.response"].includes(item.kind) &&
             chain.some(other => other !== item && other.kind === item.kind)) {
           fail(item, `A transaction has one ${item.kind.slice("Transaction.".length)}.`);
         }
@@ -2828,7 +2865,7 @@ export function readDeviceClasses(
       }
       // Two devices of one class: each half names its own device's fields, and a move goes from this device to the other.
       const same = responder === definition;
-      const options = properties(argOf(call, 0), ["onPart", "giveUpAfter"], "transaction options");
+      const options = properties(argOf(call, 0), ["onPart", "giveUpAfter", "offer", "answer"], "transaction options");
       const onPartNode = options.get("onPart");
       const onPart = literalOf(onPartNode);
       if (onPart !== "loss" && onPart !== "doubling") {
@@ -2866,6 +2903,11 @@ export function readDeviceClasses(
         seen.add(value);
         const ref = refOf(value);
         if (ref) {
+          // The response reads the initiator only through the offer; in a visit, a host and its guest read each other.
+          if (response && !same && !game.guest && !other.game.guest && ref.kind === "field" && ref.section !== "physical" && fieldOf(value)?.cls === definition) {
+            fail({ value, at: { call: at, path: [] } }, `A response reads the other side only through the transaction's offer: ` +
+              `transaction({ ..., offer: { ${ref.name}: ${game.classInfo!.name}.${ref.section}.…${ref.name} } }), read as t.offer.${ref.name}.`);
+          }
           const key = wordOf(ref, response, captures.subject!, responder, same);
           if (key) word(key, { value, at: { call: at, path: [] } });
           return;
@@ -2885,10 +2927,14 @@ export function readDeviceClasses(
         legs[role].push({ field, gives, ...amount });
         if (legs[role].length > maxTransactionLegs) fail(at, `A transaction moves at most ${maxTransactionLegs} fields a side.`);
       };
-      /** An amount: a literal up to `room`, or a value the offer carries. */
-      const amountOf = (input: Expr, room: number): { amount: number; datum?: number } => {
+      /** Legs whose amount is an entry of a message, by leg, resolved once the data are all known. */
+      const fromMessage = new Map<TransactionRole["legs"][number], { message: "offer" | "answer"; name: string }>();
+      /** An amount: a literal up to `room`, an entry of a message, or a value the offer carries. */
+      const amountOf = (input: Expr, room: number): { amount: number; datum?: number; message?: { message: "offer" | "answer"; name: string } } => {
         if (literalOf(input) !== undefined) return { amount: u32(input, "amount", 1, room) };
         const ref = refOf(input.value);
+        const message = messageOf(ref, call);
+        if (message) return { amount: 0, datum: 0, message: { message: message.message, name: message.name } };
         // `fieldOf`: a game-wide param is this class's too.
         const key = ref && (wordOf(ref.kind === "field" ? fieldOf(input.value)! : ref, true, captures.subject!, responder) ??
           wordOf(ref, false, captures.subject!, responder));
@@ -2920,14 +2966,19 @@ export function readDeviceClasses(
         // As much as fits: only a visit holds both sides' states to tell how much that is (docs/cards.md).
         if (upTo && !game.guest && !other.game.guest) fail(item, "moveUpTo moves as much as fits, which only a visit can tell: one side must be a guest class.");
         // Each has a word of its own, which then says what moved.
-        const amount = upTo ? { amount: 0, upTo, datum: word(`upTo:${data.length}`, argOf(item, 2) ?? { value: room, at: { call: item, path: [] } }, true) }
+        const { message, ...amount } = upTo
+          ? { amount: 0, upTo, datum: word(`upTo:${data.length}`, argOf(item, 2) ?? { value: room, at: { call: item, path: [] } }, true), message: undefined }
           : amountOf(argOf(item, 2)!, room);
         add(item, from.role, from.index, true, amount);
         add(item, to.role, to.index, false, amount);
+        if (message) {
+          fromMessage.set(legs[from.role].at(-1)!, message);
+          fromMessage.set(legs[to.role].at(-1)!, message);
+        }
       }
 
       const member = (name: string) => chain.find(item => item.kind === `Transaction.${name}`);
-      const request = member("request"), response = member("response"), error = member("error");
+      const request = member("request"), response = member("response");
       let settled: Expr | undefined;
       if (request) {
         const { action } = halfOf(request);
@@ -2949,16 +3000,80 @@ export function readDeviceClasses(
         // What a move takes from the responder waits for a confirmation, and with it all its half does.
         if (legs.responder.some(leg => leg.gives)) holdsBack(action.value, response);
       }
-      if (error) carry(error.args[0], error, false);
       if (!settled && !response && !legs.initiator.length) fail(call, "This transaction does nothing: give it a request, a response or a move.");
 
+      // Its messages: the offer, computed here in the initiator's event after the data; the answer, declared here and
+      // computed by the responder's class (`transactionParts`).
+      const messages = (message: "offer" | "answer", sender: GameModel, senderClass: object, first: number): MessageEntry[] => {
+        const node = options.get(message);
+        const declared = node && entriesOf(node);
+        if (node && !declared) fail(node, `Declare a transaction's ${message} as a static object: { name: field }.`);
+        const entries = [...declared ?? []];
+        if (entries.length > maxTransactionMessage) fail(node, `A transaction's ${message} has at most ${maxTransactionMessage} entries.`);
+        return entries.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([name, entry], place): MessageEntry => {
+          const code = first + place + 1;
+          const descriptor = (min: number, max: number): Capture => ({ name: `${message}:${name}`, code, min, max, count: 1, payloadWord: code });
+          const computed = callIn(entry.value);
+          if (computed?.kind === "event.u32" && computed.args.length === 3) {
+            const min = u32(argOf(computed, 0), "minimum"), max = u32(argOf(computed, 1), "maximum");
+            if (min > max) fail(entry, "A message entry's minimum is above its maximum.");
+            return { capture: descriptor(min, max), value: argOf(computed, 2), node: entry };
+          }
+          if (computed?.kind === "event.flag") {
+            if (computed.args.length !== 1) fail(entry, "event.flag takes the test whose truth it sends.");
+            return { capture: descriptor(0, 1), value: argOf(computed, 0), flag: true, node: entry };
+          }
+          const ref = refOf(entry.value);
+          const field = ref?.kind === "field" ? (ref.cls === gameClass && ref.section === "params" ? { ...ref, cls: senderClass } : ref) : undefined;
+          const index = field && field.cls === senderClass
+            ? sender.fields.findIndex(item => item.name === field.name && item.section === field.section) : -1;
+          const found = index < 0 ? undefined : sender.fields[index];
+          if (!found || field?.section === "physical" || (found.codecKind !== "number" && found.codecKind !== "flag") || found.max === undefined) {
+            fail(entry, `An ${message} entry is a number field of the ${message === "offer" ? "initiator" : "responder"} (${sender.classInfo!.name}) ` +
+              "passed on, event.u32(min, max, value) or event.flag(test).");
+          }
+          return { capture: descriptor(found.min ?? 0, found.max), node: entry, value: entry,
+            ...found.section === "state" && found.scope !== "global" ? { passOn: index + 1 } : {} };
+        });
+      };
+      const offer = messages("offer", game, definition, data.length);
+      const answer = messages("answer", other.game, responder, data.length + offer.length);
+      // Each half reads the other side's message only: its own goes to the other side.
+      if (request && readsMessage(request.args, call, "offer")) {
+        fail(request, "A request reads the other side's message, t.answer: its own offer goes to the other side.");
+      }
+      if (response && readsMessage(response.args, call, "answer")) {
+        fail(response, "A response reads the other side's message, t.offer: its own answer goes to the other side.");
+      }
+      if (answer.length && !(request && readsMessage(request.args, call, "answer")) && ![...fromMessage.values()].some(item => item.message === "answer")) {
+        fail(options.get("answer"), "No request reads this answer: test it in the request, or take an amount from it.");
+      }
+      if (offer.length && !(response && readsMessage(response.args, call, "offer")) && ![...fromMessage.values()].some(item => item.message === "offer")) {
+        fail(options.get("offer"), "No response reads this offer: test it in the response, or take an amount from it.");
+      }
+      for (const message of ["offer", "answer"] as const) {
+        const list = message === "offer" ? offer : answer;
+        for (const [leg, from] of fromMessage) {
+          if (from.message !== message) continue;
+          const at = list.findIndex(item => item.capture.name === `${message}:${from.name}`);
+          if (at < 0) fail(call, `The ${message} has no entry "${from.name}".`);
+          leg.datum = list[at].capture.code;
+        }
+      }
+      // The offer's values follow the data in the start, made here as the rule leaves the initiator's fields.
+      for (const entry of offer) {
+        args.push(entry.flag ? { value: 0, holds: predicates(readGuards(entry.value!), captures, "event", `${lowering}Offer`) }
+          : entry.passOn ? { value: 0, valueField: entry.passOn } : operand(entry.value, captures));
+      }
+
       const name = `${game.classInfo!.name}.${lowering}`;
-      const shape = JSON.stringify(data);
-      let tx = transactions.find(item => item.call === last && item.initiator === definition && item.responder === responder && JSON.stringify(item.data) === shape);
+      const shape = JSON.stringify([data, offer.map(item => item.capture), answer.map(item => item.capture)]);
+      let tx = transactions.find(item => item.call === last && item.initiator === definition && item.responder === responder &&
+        JSON.stringify([item.data, item.offer.map(entry => entry.capture), item.answer.map(entry => entry.capture)]) === shape);
       if (!tx) {
         const count = transactions.filter(item => item.name === name || item.name.startsWith(`${name} `)).length;
         tx = { call: last, name: count ? `${name} ${count + 1}` : name, code: transactions.length + 1, initiator: definition, responder, onPart, giveUpAfter,
-          data, words, legs, settled, response, error, isNeighbor };
+          data, words, offer, answer, legs, settled, request, response, isNeighbor, first: call };
         transactions.push(tx);
       }
       return { code: tx.code, kind: "start", value: 0, capture: owner.code, args };
@@ -3551,23 +3666,43 @@ export function readDeviceClasses(
     for (const role of ["initiator", "responder"] as const) {
       if ((role === "initiator" ? tx.initiator : tx.responder) !== definition) continue;
       const other = games.find(item => item.definition === (role === "initiator" ? tx.responder : tx.initiator))!.game;
-      const rule = (action: Expr | undefined, label: string, condition?: Expr) => {
+      /** Which message a rule labelled `label` reads: the response the offer, the request and its test the answer. */
+      const readable = (label: string) => label === "Response" || label === "Answer" ? "offer" : label === "Request" || label === "Check" ? "answer" : undefined;
+      // The words a rule's record holds: the data, the offer, and for the request and its test the answer.
+      const binding = (label: string): Binding => {
         const response = role === "responder";
-        const slots = new Map([...tx.words].map(([key, word]) => [key, { list: false, unnamed: true, descriptor: { ...word } }]));
-        const captures: Binding = {
-          call: tx.call, slots: new Map([...slots.values()].map(slot => [slot.descriptor.name, slot])),
-          resolve: ref => {
+        const words = [...[...tx.words.values()], ...tx.offer.map(entry => entry.capture),
+          ...readable(label) === "answer" ? tx.answer.map(entry => entry.capture) : []];
+        const slots = new Map(words.map(word => [word.name, { list: false, unnamed: true, descriptor: { ...word } }]));
+        const byKey = new Map([...tx.words].map(([key, word]) => [key, slots.get(word.name)!]));
+        return {
+          call: tx.call, slots,
+          resolve: (ref, at) => {
+            const message = messageOf(ref, tx.first);
+            if (message) {
+              if (readable(label) !== message.message) {
+                fail(at, `A ${label === "Answer" ? "response's answer" : label.toLowerCase()} reads the other side's message, ` +
+                    `${readable(label) === "offer" ? "t.offer" : "t.answer"}: its own goes to the other side.`);
+              }
+              const slot = slots.get(`${message.message}:${message.name}`);
+              if (!slot) fail(at, `The ${message.message} has no entry "${message.name}".`);
+              return slot;
+            }
             const key = ref.kind === "neighborValue" ? `theirs:${ref.name}`
               : ref.kind !== "field" || same ? undefined : response && ref.cls === tx.initiator ? `own:${ref.section}.${ref.name}`
               : !response && ref.cls === tx.responder ? `theirs:${ref.name}` : undefined;
-            return key === undefined ? undefined : slots.get(key);
+            return key === undefined ? undefined : byKey.get(key);
           },
           counterpart: ref => response ? !same && ref.kind === "classId" && ref.cls === tx.initiator : tx.isNeighbor(ref),
         };
+      };
+      const rule = (action: Expr | undefined, label: string, condition?: Expr, guards?: Guard[]) => {
+        const response = role === "responder";
+        const captures = binding(label);
         const writes = ["add", "subtract", "subtractClamped", "addClamped", "set"];
-        const lowered = ruleOf(action, condition ? readGuards(condition) : [], captures, "transaction", `${tx.name}${label}`, apply => {
+        const lowered = ruleOf(action, guards ?? (condition ? readGuards(condition) : []), captures, "transaction", `${tx.name}${label}`, apply => {
           // What is held back, by the half's changes and its legs.
-          const held = label === "Request" || response && tx.legs.responder.some(leg => leg.gives);
+          const held = label === "Request" || response && (tx.legs.responder.some(leg => leg.gives) || tx.answer.length > 0);
           const changed = new Set([...apply.filter(item => writes.includes(item.kind)).map(item => item.code - 1),
             ...apply.filter(item => item.kind === "contribute").map(item => `lvar ${item.code} ${JSON.stringify(item.slot)}`), ...tx.legs[role].map(leg => leg.field)]);
           if (held && changed.size > maxTransactionChanges) {
@@ -3577,18 +3712,34 @@ export function readDeviceClasses(
             fail(action, "A transaction's rules write local fields only: a global write there is refused for now.");
           }
           return apply;
-        }, { physical: response });
+        }, { physical: response && label === "Response" });
         const polled = [...captures.slots.values()].map(slot => slot.descriptor).filter(item => item.observe?.kind === "physical");
-        if (polled.length && !response) fail(action, "A request's and an error's action read no physical state: the outcome arrives by radio, not by an event.");
+        if (polled.length && !response) fail(action, "A request's action reads no physical state: the outcome arrives by radio, not by an event.");
         return { ...lowered, ...(polled.length ? { physical: polled } : {}) };
       };
+      const entries = (list: readonly MessageEntry[]) => list.map(entry => ({ ...entry.capture, ...entry.passOn ? { passOn: entry.passOn } : {} }));
       const part: TransactionRole = {
         name: tx.name, code: tx.code, role, onPart: tx.onPart, giveUpAfter: tx.giveUpAfter, counterpart: other.classInfo!.code - 1,
-        legs: tx.legs[role], data: tx.data, sourceNode: nodeOf(tx.call),
+        legs: tx.legs[role], data: tx.data, offer: entries(tx.offer), answer: entries(tx.answer), sourceNode: nodeOf(tx.call),
       };
       if (role === "responder") {
         const { condition, action } = tx.response ? halfOf(tx.response) : { condition: undefined, action: undefined };
         part.respond = rule(action, "Response", condition);
+        // The answer, made by the responder as it accepts: each entry a field of its own passed on, or computed from its
+        // fields, params and the offer.
+        if (tx.answer.length) {
+          const captures = binding("Answer");
+          part.reply = tx.answer.map(entry => entry.flag
+            ? { value: 0, holds: predicates(readGuards(entry.value!), captures, "transaction", `${tx.name}Answer`) }
+            : entry.passOn ? { value: 0, valueField: entry.passOn } : operand(entry.value, captures));
+        }
+      }
+      // The second part of the request's test, on the answer; and whether the request takes amounts from it.
+      if (role === "initiator" && tx.answer.length) {
+        const guards = answerGuards(tx.request && halfOf(tx.request).condition, tx.first);
+        const late = (tx.settled ? readsMessage(tx.settled.value, tx.first, "answer") : false) ||
+          tx.legs.initiator.some(leg => leg.datum !== undefined && leg.datum > tx.data.length + tx.offer.length);
+        part.check = { predicates: rule(undefined, "Check", undefined, guards).predicates, late };
       }
       // The initiator's actions take no guard of their own; one that branches keeps its arms'.
       const outcome = (action: Expr, label: string) => {
@@ -3596,7 +3747,6 @@ export function readDeviceClasses(
         return { apply, ...(found ? { arms: found } : {}) };
       };
       if (role === "initiator" && tx.settled) part.settled = outcome(tx.settled, "Request");
-      if (role === "initiator" && tx.error) part.failed = outcome(argOf(tx.error, 0)!, "Error");
       (game.transactions ??= []).push(part);
     }
     }
@@ -3808,7 +3958,7 @@ const actionKinds = new Set(["U32Field.set", "U32Field.add", "U32Field.subtract"
   "SharedValue.subtract", "SharedValue.max", "SharedValue.min", "SharedValue.set", "DeviceField.set", "DeviceField.clear",
   "ArrayField.set", "ListField.append", "ListField.pop", "ListField.clear", "TimelineEvent.send", "Request.send",
   "Timer.start", "Timer.cancel", "transaction", "Transaction.request", "Transaction.move",
-  "Transaction.moveUpTo", "Transaction.response", "Transaction.error", "sequence", "guards", "match", "Arms.when",
+  "Transaction.moveUpTo", "Transaction.response", "sequence", "guards", "match", "Arms.when",
   "Arms.else", "run"]);
 /** The kinds of the calls that make a predicate, an invariant or an aggregate. */
 const predicateKinds = new Set([...guardKinds, "all", "Reach.max", "Reach.sum", "Reach.count", "observe.global", "Aggregate.atMost", "Aggregate.atLeast", "Aggregate.equals", "exactlyOne",

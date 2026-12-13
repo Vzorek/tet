@@ -84,6 +84,13 @@ export declare namespace event {
   function list(length: number, element: EventSpec<number>): EventSpec<readonly number[]>;
   /** One of `names`, supplied when the event is submitted: `event.key(teamNames)`. */
   function key<const L extends Names>(names: L): EventSpec<Key<L>>;
+  /**
+   * An entry of a transaction's offer or answer that its sender computes: a number from `min` through `max`, the value
+   * of `value` when the message is made. A value outside the range refuses the transaction.
+   */
+  function u32(min: number, max: number, value: U32Operand): MessageSpec;
+  /** An entry of a transaction's offer or answer: 1 when `test` holds for its sender as it makes the message, else 0. */
+  function flag(test: Guard<never>): MessageSpec;
 }
 
 /**
@@ -227,7 +234,7 @@ export interface Arms<T, C = LooseCallback> extends Branch<C> {
  * - as the whole action of an arm of an enclosing `guards` or `match`, that arm does not hold either, and the next is
  *   tried;
  * - as the whole action of the event or rule, nothing happens: it is refused (a guest's visit too). A response
- *   refuses; a merge and a transaction's `error` do nothing.
+ *   refuses; a merge does nothing.
  */
 export declare function guards<C = LooseCallback>(): Arms<Guard, C>;
 /**
@@ -244,7 +251,19 @@ export declare function absent(reach: Reach<any>): Predicate;
 
 /** What a transaction ends in when the two neighbors part midway: what it moves may vanish, or exist on both sides. */
 export type OnPart = "loss" | "doubling";
-export interface TransactionOptions {
+declare const messageSpecBrand: unique symbol;
+/** An entry of a transaction's message that its sender computes (`event.u32(min, max, value)`, `event.flag(test)`). */
+export interface MessageSpec { readonly [messageSpecBrand]: true }
+/** A transaction's message: up to four named entries, each a number field of its sender passed on, or computed. */
+export type MessageMap = Readonly<Record<string, ReadableU32Field | MessageSpec>>;
+/** An entry of a message as the other side reads it: a number, tested or used as an amount. */
+export interface MessageValue extends Captured<number> {
+  atLeast(value: U32PredicateOperand): Predicate;
+  atMost(value: U32PredicateOperand): Predicate;
+  is(value: U32PredicateOperand): Predicate;
+}
+export type MessageValues<M extends MessageMap> = { readonly [K in keyof M]: MessageValue };
+export interface TransactionOptions<O extends MessageMap = {}, A extends MessageMap = {}> {
   /** Required: the only failure it may end in when its two sides part midway. */
   readonly onPart: OnPart;
   /**
@@ -252,44 +271,51 @@ export interface TransactionOptions {
    * through `minutes(60)`, by default `seconds(20)`.
    */
   readonly giveUpAfter?: number;
+  /** What the initiator tells the responder with its offer, made as it starts: the response reads it. */
+  readonly offer?: O;
+  /** What the responder tells the initiator with its accept, made as it accepts: the request reads it. */
+  readonly answer?: A;
 }
 /**
- * An exchange with the neighbor its rule binds, which changes both or ends in its declared failure
- * (docs/rules.md): an action of a device's event or tick, or an arm of one, once each.
- * A half is an action, or a condition and an action; what it leaves out always holds.
+ * An exchange with the neighbor its rule binds, which changes both or neither (docs/rules.md): an action of a device's
+ * event or tick, or an arm of one, once each. A half is an action, or a condition and an action; what it leaves out
+ * always holds. A trade that fails changes nothing: the device's `render` hears of it (`reason` "tradeFailed").
  *
- * The response and the error may read what the neighbor advertised, and the response this class's number fields, as
- * they were when it started: they travel with the offer, at most four numbers.
+ * A half reads the other side only through its message: the response `offer`, the request `answer`, in its tests and
+ * as amounts. The request may also read what the neighbor advertised, as it was when it started.
  */
-export interface Transaction extends Action {
+export interface Transaction<O extends MessageMap = {}, A extends MessageMap = {}> extends Action {
+  /** The offer's entries, for the response. */
+  readonly offer: MessageValues<O>;
+  /** The answer's entries, for the request: a test of one is tested again when the accept comes. */
+  readonly answer: MessageValues<A>;
   /**
    * This device's half. Its condition is one more of the rule's, or of the arm's. The action runs once, when
    * it starts (a write past a field's limit refuses the rule), but what it changed is held back, reserved and unshown,
    * until the other side agrees. So it changes amounts: numbers and counters.
    */
-  request(action: Handler): Transaction;
-  request(condition: Guard, action: Handler): Transaction;
+  request(action: Handler): Transaction<O, A>;
+  request(condition: Guard, action: Handler): Transaction<O, A>;
   /**
    * The neighbor's half, its own rule on its own fields, written on its class: it refuses when the condition fails or
    * a write passes a field's limit, and else saves. It reads its physical state too, sends no request and starts no timer.
    */
-  response(action: Handler): Transaction;
-  response(condition: Guard, action: Handler): Transaction;
+  response(action: Handler): Transaction<O, A>;
+  response(condition: Guard, action: Handler): Transaction<O, A>;
   /**
    * Moves `amount` units from a local `number` field of one side to one of the other. The giver must hold them and the
    * receiver have room; until it settles they stay in the giver's field, reserved.
    */
-  move(from: U32Field<"local">, to: U32Field<"local">, amount: U32Operand): Transaction;
+  move(from: U32Field<"local">, to: U32Field<"local">, amount: U32Operand): Transaction<O, A>;
   /**
    * Moves as much as fits, never refusing: no more than the giver holds above its minimum, the receiver has room for
    * or `most` says, perhaps nothing. Only between a guest and its host: a visit holds both sides' states.
    */
-  moveUpTo(from: U32Field<"local">, to: U32Field<"local">, most?: U32Operand): Transaction;
-  /** What this device does when the other refused, or did not answer in time. */
-  error(action: Handler): Transaction;
+  moveUpTo(from: U32Field<"local">, to: U32Field<"local">, most?: U32Operand): Transaction<O, A>;
 }
 /** A transaction with the neighbor its rule binds: `player.onEnter(shop.near, transaction({ onPart: "loss" }).request(...).response(...))`. */
-export declare function transaction(options: TransactionOptions): Transaction;
+export declare function transaction<const O extends MessageMap = {}, const A extends MessageMap = {}>(
+  options: TransactionOptions<O, A>): Transaction<O, A>;
 
 export interface SetupValue<T> { readonly [setupValueBrand]: T }
 /** Names for a setup value's allowed values, for setup tools. */
@@ -1172,10 +1198,11 @@ export interface Adapter<C = unknown, T extends DeviceType | undefined = undefin
    * Presentation only; `paused` is the session's pause status, `now` the device's local clock in ms, and `reason` why it runs
    * now. On a host, `guestType` is the kind of guest on its reader (undefined while none is), `guestId` its card id (its
    * UID's six serial bytes, a 48-bit number) once the host has read the card, and `guestRefused` why the host refused it.
-   * Game rules never see them.
+   * When a trade this device started failed (`reason` "tradeFailed", once for it), `tradeType` names the event that
+   * started it and `tradeFailure` says why. Game rules never see them.
    */
   render(paused: boolean, now: number, reason: RenderReason, guestType?: GuestType, guestId?: DeviceId,
-    guestRefused?: GuestRefusal): string;
+    guestRefused?: GuestRefusal, tradeType?: string, tradeFailure?: TradeFailure): string;
   /**
    * What the device shows in provisioning, when the organizer prepares the game, in place of `render`: for example how
    * to prepare a card. The arguments are `render`'s without `paused`. Without it the device shows its own provisioning
@@ -1333,9 +1360,15 @@ export interface DeviceEvents {
 // end of device events
 /**
  * Why the renderer runs: what it shows changed (`"changed"`), its period passed with nothing changed (`"periodic"`, once
- * a second), or a visit to this host finished and its guest may leave (`"guestDone"`, once per visit).
+ * a second), a visit to this host finished and its guest may leave (`"guestDone"`, once per visit), or a trade this
+ * device started failed (`"tradeFailed"`, once per trade).
  */
-export type RenderReason = "changed" | "periodic" | "guestDone";
+export type RenderReason = "changed" | "periodic" | "guestDone" | "tradeFailed";
+/**
+ * Why a trade this device started failed, changing nothing: the other side refused it (`"refused"`), its request's test
+ * failed on the answer (`"declined"`), or no answer came in time (`"noAnswer"`, which `onPart` settles).
+ */
+export type TradeFailure = "refused" | "declined" | "noAnswer";
 /** A kind of guest on a host's reader; each new kind adds a member. */
 export type GuestType = "card";
 /**

@@ -151,12 +151,27 @@ class LateEntries {
     static constexpr std::uint32_t margin_ms = 1000;
 
     /// What one record did as it ran: per event or firing, the session clock it was made at and whether it was the
-    /// device's own; and whether it marks a meeting with another (`V`, `H`, `W`, a request's `R`, a part's ending).
+    /// device's own; and whether it marks a meeting with another (`V`, `H`, `W`, a request's `R`, a part's ending). A
+    /// declined trade did not happen: a held responder's `H` that its declined ending ends, and that ending, mark none.
     struct Ran {
         std::vector<std::uint32_t> made{};
         std::vector<bool> own{};
         bool involves = false;
     };
+
+    /// The part's ending that `bytes` journals, if it is one.
+    static std::optional<Report> ending(std::span<const std::uint8_t> bytes) {
+        if (bytes.empty() || bytes[0] != LocalRecords::request_kind)
+            return std::nullopt;
+
+        const auto request = LocalRecords::request(bytes);
+
+        if (request.type != Report::type)
+            return std::nullopt;
+
+        const auto data = std::span(request.data);
+        return Report::decode(data.first(std::min(data.size(), Report::bytes)));
+    }
 
     /// Replays `records` from `base` as they ran, and tells what each did. @throws std::runtime_error If one fails.
     static std::vector<Ran> classify(Game& game, std::uint32_t session, DeviceId owner, Game::RecordBytes values,
@@ -165,21 +180,35 @@ class LateEntries {
         Replay replay(game, session, owner, probe, values);
         auto played = base;
         std::vector<Ran> out(records.size());
+        std::vector<std::pair<DeviceId, std::uint32_t>> declined; // Held parts that ended declined, by initiator.
+
+        for (const auto bytes : records) {
+            if (const auto report = ending(bytes); report && report->ending == Ending::Declined)
+                declined.emplace_back(report->counterpart, report->sequence);
+        }
 
         for (std::size_t at = 0; at < records.size(); ++at) {
             const auto bytes = records[at];
             const auto kind = bytes.empty() ? 0 : bytes[0];
             auto& ran = out[at];
 
-            if (kind == LocalRecords::held_kind || kind == LocalRecords::visit_kind || kind == LocalRecords::write_kind) {
+            if (kind == LocalRecords::held_kind) {
+                const auto mark = Report::decode(bytes.subspan(1).first(std::min(bytes.size() - 1, Report::bytes)));
+                ran.involves = !mark || std::ranges::find(declined, std::pair(mark->counterpart, mark->sequence)) ==
+                                            declined.end();
+                continue;
+            }
+
+            if (kind == LocalRecords::visit_kind || kind == LocalRecords::write_kind) {
                 ran.involves = true;
                 continue;
             }
 
             if (kind == LocalRecords::request_kind) {
-                ran.involves = true; // A request, or a part's ending.
+                const auto report = ending(bytes);
+                ran.involves = !report || report->ending != Ending::Declined; // A request, or a part's ending.
 
-                if (LocalRecords::request(bytes).type != Report::type)
+                if (!report)
                     continue;
             }
 

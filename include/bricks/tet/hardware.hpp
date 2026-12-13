@@ -98,10 +98,10 @@ struct Guest {
 };
 
 /**
- * @brief Why the renderer runs: what it reads changed, its period passed, or a visit to this host finished and the
- * guest may leave. See docs/screens.md.
+ * @brief Why the renderer runs: what it reads changed, its period passed, a visit to this host finished and the
+ * guest may leave, or a trade this device started failed. See docs/screens.md.
  */
-enum class RenderReason : std::uint8_t { Changed, Periodic, GuestDone };
+enum class RenderReason : std::uint8_t { Changed, Periodic, GuestDone, TradeFailed };
 
 constexpr std::string_view name(RenderReason reason) {
     switch (reason) {
@@ -109,11 +109,40 @@ constexpr std::string_view name(RenderReason reason) {
         return "periodic";
     case RenderReason::GuestDone:
         return "guestDone";
+    case RenderReason::TradeFailed:
+        return "tradeFailed";
     case RenderReason::Changed:
         break;
     }
 
     return "changed";
+}
+
+/**
+ * @brief A trade this device started that failed, changing nothing (docs/rules.md): its transaction type, and why: the
+ * other side refused, no answer came in time (settled by `onPart`), or its request's test failed on the answer. The
+ * render gets it with `RenderReason::TradeFailed`; nothing of it is journaled.
+ */
+struct FailedTrade {
+    enum class Why : std::uint8_t { Refused, NoAnswer, Declined };
+
+    std::uint8_t type = 0;
+    Why why = Why::Refused;
+
+    bool operator==(const FailedTrade&) const = default;
+};
+
+constexpr std::string_view name(FailedTrade::Why why) {
+    switch (why) {
+    case FailedTrade::Why::NoAnswer:
+        return "noAnswer";
+    case FailedTrade::Why::Declined:
+        return "declined";
+    case FailedTrade::Why::Refused:
+        break;
+    }
+
+    return "refused";
 }
 
 /**

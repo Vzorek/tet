@@ -19,7 +19,7 @@ const authoring = join(here, "../../games/authoring.d.ts");
 
 /** A partial-root game of a farm and a scout around `body`, with `options` for its package. */
 function game(body: string, options = "", storm = "") {
-  return `import { definePackage, defineGame, deviceClass, event, number } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
+  return `import { definePackage, defineGame, deviceClass, event, number, transaction } from ${JSON.stringify(authoring.replace(/\.d\.ts$/, ".js"))};
 export const game = defineGame({ state: { local: { calls: number({ min: 0, max: 100 }, 0) } } });
 export const storm = game.timelineEvent("storm", { on: event.u32(0, 1) }${storm});
 game.on("storm", storm.send({ on: 1 }));
@@ -28,7 +28,7 @@ export const farm = deviceClass({ name: "farm", state: {
   neighborhood: { flag: number({ min: 0, max: 1 }, 0) },
 } });
 ${body}
-export default definePackage({ root: "partial", classes: [farm]${options} });
+export default definePackage({ root: "partial", classes: [farm${body.includes("export const shop") ? ", shop" : ""}]${options} });
 `;
 }
 
@@ -83,6 +83,21 @@ farm.every(1000, farm.state.local.grain.add(1)).precondition(farm.state.local.gr
   assert.equal(found.length, 1);
   assert.match(found[0], /^Class farm: under late "atItsTimeIfAlone" of "storm", one raise .* in a stretch makes it count whole/);
   assert.doesNotMatch(found[0], /almost never/);
+});
+
+test("a neighborhood field other classes read only in a transaction's message: the warning suggests making it local", async () => {
+  // A message passes a local field on as well; a field no resident reads over the radio need not be in the beacon.
+  const body = (radio: string) => `export const shop = deviceClass({ name: "shop", state: { local: { seen: number({ min: 0, max: 1 }, 0) } } });
+farm.on("raise", farm.state.neighborhood.flag.set(1));
+const tell = transaction({ onPart: "loss", offer: { flag: farm.state.neighborhood.flag } });
+farm.on("tell", tell.response(shop.state.local.seen.set(tell.offer.flag))).precondition(shop.near);
+${radio}`;
+  const [only] = warnings(await read(game(body(""), "", `, { late: "atItsTimeIfAlone" }`)));
+  assert.match(only, /changes neighborhood field "flag" \(other classes read it only through a transaction's message, which passes a local field on too: make it local\)/);
+  // A shop that also reads the flag over the radio: it stays in the beacon, and no such advice.
+  const [heard] = warnings(await read(game(body(`shop.on("look", shop.state.local.seen.set(1)).precondition(farm.near.where(farm.state.neighborhood.flag.atLeast(1)));`),
+    "", `, { late: "atItsTimeIfAlone" }`)));
+  assert.match(heard, /changes neighborhood field "flag", which involves others/);
 });
 
 test("a class whose only events are onEnter and onLeave: named, as they involve others by nature", async () => {

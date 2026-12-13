@@ -35,7 +35,6 @@ export const panel = deviceClass({
     hits: number({ min: 0, max: 60_000 }, 0),
     spins: number({ min: 0, max: 60_000 }, 0),
     coins: number({ min: 0, max: 60_000 }, 1000),
-    refused: number({ min: 0, max: 60_000 }, 0), // payments the stall did not take, or did not answer
     met: number({ min: 0, max: 60_000 }, 0),
     left: number({ min: 0, max: 60_000 }, 0),
   } },
@@ -51,8 +50,7 @@ panel.on("spin", run(({ local, api }) => {
   api.add.pot(1);
 }));
 panel.on("pay", transaction({ onPart: "loss" })
-  .move(panel.state.local.coins, stall.state.local.coins, 1)
-  .error(panel.state.local.refused.add(1)))
+  .move(panel.state.local.coins, stall.state.local.coins, 1))
   .precondition(stall.far.where(stall.state.neighborhood.open.atLeast(1)));
 panel.onEnter(stall.far, panel.state.local.met.add(1));
 panel.onLeave(stall.far, panel.state.local.left.add(1));

@@ -57,7 +57,17 @@ Values in the order of their names in the alphabet: with `{ team, amount }`, fir
 
 ### `render(paused, now, reason)`
 
-Returns what to show, as text. It runs when something changed, and once a second. `now` is the device's clock in ms.
+Returns what to show, as text. It runs when something changed, and once a second. `now` is the device's clock in ms. `reason` says why it runs: `"changed"`, `"periodic"`, `"guestDone"` ([cards](cards.md)) or `"tradeFailed"`.
+
+A [trade](rules.md#a-failed-trade) this device started that failed changes no state, so the render hears of it, once: with `"tradeFailed"`, and after the [guest's](cards.md) three arguments the event that started it and why, `"refused"`, `"declined"` or `"noAnswer"`. Of several failures between two renders it hears the last. To show it for a while, keep the time in a variable of the file:
+
+```
+let failed = 0, until = 0;
+render: (paused, now, reason, guestType, guestId, guestRefused, tradeType, tradeFailure) => {
+  if (reason === "tradeFailed") { failed += 1; until = now + 3000; }
+  return now < until ? "No deal" : "Gold " + game.state.gold.get() + ", " + failed + " failed";
+},
+```
 
 It may read:
 

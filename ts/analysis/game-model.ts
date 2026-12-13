@@ -88,6 +88,8 @@ export type Operand = {
   container?: number; position?: number;
   /** Of a `log` element: one field of its record. */
   part?: RecordPart;
+  /** An entry of a transaction's message that is a test (`event.flag`): 1 when all these predicates hold, else 0. */
+  holds?: number[];
 };
 /**
  * `field`: scalar field `code` is at least the operand. `target`: a ledger threshold (legacy).
@@ -274,7 +276,7 @@ export type RuleArm = { predicates: number[]; apply: Action[] };
  * A class's part in one transaction (docs/rules.md): its role, the failure mode,
  * the counterpart class (package class index), its own field of each leg in declaration order (0-based scalar field
  * index; `gives` when it is the leg's `from`), the transaction's data, and the rules it runs: the responder's `respond`
- * (always), the initiator's optional `settled` and `failed`.
+ * (always), the initiator's optional `settled`. A trade that fails runs nothing.
  */
 export type TransactionRole = {
   name: string; code: number; role: "initiator" | "responder"; onPart: "loss" | "doubling"; giveUpAfter: number;
@@ -282,9 +284,21 @@ export type TransactionRole = {
   /** A leg's amount is the literal `amount`, or data word `datum` (from 1); `upTo`: at most that, as much as fits. */
   legs: { field: number; amount: number; gives: boolean; datum?: number; upTo?: boolean }[];
   data: Capture[];
+  /**
+   * Its messages, the words after the data: the offer the initiator sends, the answer the responder sends with its
+   * accept. `passOn`: the entry passes a field of its sender on (its code), sent with the sender's reservations applied.
+   */
+  offer: (Capture & { passOn?: number })[];
+  answer: (Capture & { passOn?: number })[];
   respond?: { predicates: number[]; apply: Action[]; arms?: RuleArm[]; physical?: Capture[] };
+  /** The responder's: what it computes for each entry of the answer, its fields, params and the offer. */
+  reply?: Operand[];
+  /**
+   * The initiator's, of a type with an answer: the tests of its request that read the answer, tested when the accept
+   * comes; `late` when its request or its legs take amounts from the answer, made then too.
+   */
+  check?: { predicates: number[]; late: boolean };
   settled?: { apply: Action[]; arms?: RuleArm[] };
-  failed?: { apply: Action[]; arms?: RuleArm[] };
   sourceNode?: ts.Node;
 };
 /** A physical field of a class, by its index in name order: `min` through `max` (a Flag 0 through 1). */

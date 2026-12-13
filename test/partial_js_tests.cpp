@@ -1252,7 +1252,7 @@ void callbacks(const char* directory) {
     };
     // Event codes and state words in name order, the components last.
     enum : std::uint32_t { alarm = 1, arm, buy, claims, look, scores, unknown, wrong };
-    enum : std::size_t { alarms, gold, partner, due, found, total };
+    enum : std::size_t { alarms, gold, due, found, total };
     const auto player = load("player");
     auto state = player->initial();
     Heard heard;
@@ -1316,21 +1316,22 @@ void callbacks(const char* directory) {
     require(looks(1, 7) == 3 && looks(0, 7) == 0 && looks(1, 0xabcdef) == 0);
     require(player->execute(state, {.entry = Entry::Settled, .code = 1, .values = {}}, {}, heard, emitted) ==
                 Outcome::Applied &&
-            player->execute(state, {.entry = Entry::Failed, .code = 1, .values = {}}, {.counterpart = 0xabcdef}, heard,
-                            emitted) == Outcome::Applied &&
-            player->value(state, partner) == 0xabcdef && player->value(state, gold) == 15);
+            player->value(state, gold) == 15);
 
-    // The stall's half: exact, so a write past its till's 100 fails, where an event's would clamp.
+    // The stall's half: exact, so a write past its till's 100 fails, where an event's would clamp; it keeps who paid.
+    // Its words in name order: open, partner, till.
     const auto stall = load("stall");
     auto other = stall->initial();
     const auto answers = [&](bool exact) {
-        return stall->execute(other, {.entry = Entry::Respond, .code = 1, .values = {}}, {.exact = exact}, heard, emitted);
+        return stall->execute(other, {.entry = Entry::Respond, .code = 1, .values = {}},
+                              {.counterpart = 0xabcdef, .exact = exact}, heard, emitted);
     };
 
     for (int i = 0; i < 20; ++i)
         require(answers(true) == Outcome::Applied);
 
-    const auto till = [&] { return stall->value(other, 1); };
+    require(stall->value(other, 1) == 0xabcdef);
+    const auto till = [&] { return stall->value(other, 2); };
     require(till() == 100 && answers(true) == Outcome::Failed && till() == 100);
     require(answers(false) == Outcome::Applied && till() == 100);
 

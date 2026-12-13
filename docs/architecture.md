@@ -46,7 +46,7 @@ A device's id is its MAC address, six bytes; a card's, six bytes of its UID. Not
 
 ## Two devices at once
 
-A transaction is an exchange of messages between neighbors: an *offer*, an *answer* and, if the one who answers gives something, a *confirmation*. Each side keeps in reserve what it is to give, until both are done or the time is up. The two may part in between; the game says whether things are then [lost or doubled](rules.md#transactions). One who made an offer and loses its power forgets it, so then things may double in any case. See `partial/transactions.hpp`.
+A transaction is an exchange of messages between neighbors: an *offer*, an *answer* and, if the one who answers gives something or its answer is tested, a *confirmation* or a *decline*. The offer and an accepting answer carry the trade's [messages](rules.md#messages). Each side keeps in reserve what it is to give, until both are done or the time is up. A refused or declined trade leaves no record on either side, but the decline of a part the responder held, which ends its held mark. The two may part in between; the game says whether things are then [lost or doubled](rules.md#transactions). One who made an offer and loses its power forgets it, so then things may double in any case. See `partial/transactions.hpp`.
 
 ## Cards
 
@@ -62,6 +62,8 @@ Neighbors and transactions:
 - **The neighbor table.** Kept only by a class that hears another (class flag b4); otherwise beacons are not taken in. `neighborhood_plan`, `Neighborhood::listens` (`partial/neighborhood.hpp`), `StateCarrier::receive`.
 - **The beacon's fields.** A neighborhood field goes on the beacon only if a resident class reads it by radio: a bound neighbor's value, `max`, `sum` or a `where`. Others are built as local. `markAdvertised` (`device-class.ts`), `advertisedValues`.
 - **The responder table.** Reserved only for a class that responds to a transaction (class flag b5); the build counts it against the device type's budget only then. `responds` (`game-compiler.ts`), `transaction_initiators` (`partial/transactions.hpp`), `tableBudgets` (`device-limits.ts`).
+- **Messages.** The offer and the answer carry entries only for a transaction that declares them, at their types' widths. A responder holds its part (an `H` mark, an escrow, a confirmation awaited) only if it gives or its answer is tested. `TransactionSide::responder_holds` (`game/types.hpp`), `partialFrames` (`partial-frames.ts`).
+- **Failed trades.** A refused or declined trade journals nothing and is no interaction for late entries; only the render hears of it. `LocalPlay::end`, `LateEntries::classify`.
 
 Values of the game and the root:
 

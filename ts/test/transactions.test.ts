@@ -122,25 +122,27 @@ test("two devices of one class trade: the class has both parts, and each half na
 });
 
 test("a transaction lowers to each side's part: role, mode, give-up time, counterpart, own legs, data and rules", async () => {
-  const { games, errors } = await read(game(buy(`
+  const { games, errors } = await read(game(`const sale = transaction({ onPart: "loss", giveUpAfter: seconds(30), offer: { receipt: pack.state.local.receipt } });
+pack.on("buy", sale
+  .move(pack.state.local.points, charger.state.local.till, 10)
+  .move(charger.state.local.stock, pack.state.local.charge, 100)
   .request(pack.state.local.fails.atMost(9), pack.state.local.receipt.set(7))
-  .response(all(charger.state.neighborhood.open.atLeast(1), charger.physical.lid.atMost(0), charger.state.local.till.atMost(pack.state.local.receipt)),
-    charger.state.local.last.set(pack.state.local.receipt))
-  .error(pack.state.local.fails.add(1))`)));
+  .response(all(charger.state.neighborhood.open.atLeast(1), charger.physical.lid.atMost(0), charger.state.local.till.atMost(sale.offer.receipt)),
+    charger.state.local.last.set(sale.offer.receipt))).precondition(all(shop, pack.state.local.points.atLeast(10)));`));
   assert.deepEqual(errors, []);
-  // The response reads the pack's receipt, which the offer carries.
-  const word: Capture = { name: "own:state.receipt__word", code: 1, min: 0, max: 255, count: 1, payloadWord: 1 };
+  // The response reads the pack's receipt in the offer, which passes the field on.
+  const word = { name: "offer:receipt", code: 1, min: 0, max: 255, count: 1, payloadWord: 1, passOn: 5 };
   // Fields in name order: pack beam 0, charge 1, fails 2, points 3, receipt 4; charger last 0, open 1, stock 2, till 3.
   assert.deepEqual(part(games!, "pack"), {
     name: "pack.buy", code: 1, role: "initiator", onPart: "loss", giveUpAfter: 30_000, counterpart: 0,
-    legs: [{ field: 3, amount: 10, gives: true }, { field: 1, amount: 100, gives: false }], data: [word],
+    legs: [{ field: 3, amount: 10, gives: true }, { field: 1, amount: 100, gives: false }], data: [], offer: [word], answer: [],
     settled: { apply: [{ code: 5, kind: "set", value: 7 }] },
-    failed: { apply: [{ code: 3, kind: "add", value: 1 }] },
   });
   const responder = part(games!, "charger");
   assert.deepEqual({ ...responder, respond: undefined }, {
     name: "pack.buy", code: 1, role: "responder", onPart: "loss", giveUpAfter: 30_000, counterpart: 2,
-    legs: [{ field: 3, amount: 10, gives: false }, { field: 2, amount: 100, gives: true }], data: [word], respond: undefined,
+    legs: [{ field: 3, amount: 10, gives: false }, { field: 2, amount: 100, gives: true }], data: [], offer: [word], answer: [],
+    respond: undefined,
   });
   assert.equal(responder.respond!.predicates.length, 3);
   assert.deepEqual(responder.respond!.apply, [{ code: 1, kind: "set", value: 0, capture: 1, element: 0 }]);
@@ -191,8 +193,7 @@ export default definePackage({ classes: [shop, player] });`);
   };
   const chain = `transaction({ onPart: "loss" })
   .request(player.state.local.gold.atLeast(10), [player.state.local.gold.subtract(10), player.state.local.potions.add(1)])
-  .response(shop.state.local.open.atLeast(1), [shop.state.local.gold.add(10), shop.state.local.potions.subtract(1)])
-  .error(player.state.local.refusals.add(1))`;
+  .response(shop.state.local.open.atLeast(1), [shop.state.local.gold.add(10), shop.state.local.potions.subtract(1)])`;
   const plain = await started(chain);
   assert.deepEqual(plain.settled!.apply.map(item => item.kind), ["subtract", "add"]);
   assert.deepEqual(await started(`() => ${chain}`), plain);
@@ -200,15 +201,85 @@ export default definePackage({ classes: [shop, player] });`);
 
 test("a half may be a JS callback; its neighbor's values travel as the offer's data", async () => {
   const { games, errors } = await read(game(`pack.on("buy", transaction({ onPart: "loss" })
-  .request(run(({ local }) => local.points > 9), run(({ local, api }) => { local.points -= 10; }))
-  .response(run(() => true), run(({ local }) => { local.till += 10; }))
-  .error([pack.state.local.fails.add(shop.state.open), pack.state.local.receipt.set(0)])).precondition(shop);`));
+  .request(all(run(({ local }) => local.points > 9), shop.state.open.atLeast(1)), run(({ local, api }) => { local.points -= 10; }))
+  .response(run(() => true), run(({ local }) => { local.till += 10; }))).precondition(shop);`));
   assert.deepEqual(errors, []);
   const pack = part(games!, "pack");
   assert.deepEqual(pack.legs, []);
   assert.deepEqual(pack.settled!.apply.map(item => item.kind), ["callback"]);
   assert.deepEqual(pack.data.map(item => [item.name, item.min, item.max]), [["theirs:open__word", 0, 1]]);
   assert.deepEqual(named(games!, "charger").transactions![0].respond!.apply.map(item => item.kind), ["callback"]);
+});
+
+test("messages: the offer and the answer lower to words after the data, each read only by the other half", async () => {
+  const { games, errors } = await read(game(`const quote = transaction({ onPart: "loss",
+  offer: { points: pack.state.local.points },
+  answer: { price: charger.state.local.last, open: event.flag(charger.state.local.stock.atLeast(100)) } });
+pack.on("quote", quote.move(pack.state.local.points, charger.state.local.till, quote.answer.price)
+  .request(quote.answer.open.atLeast(1), [])
+  .response(quote.offer.points.atLeast(5), [])).precondition(shop);`));
+  assert.deepEqual(errors, []);
+  // Entries by name: the offer's after the data, then the answer's. A field passed on names its sender's field (index + 1):
+  // pack points 3, charger last 0.
+  const offer = [{ name: "offer:points", code: 1, min: 0, max: 100, count: 1, payloadWord: 1, passOn: 4 }];
+  const answer = [{ name: "answer:open", code: 2, min: 0, max: 1, count: 1, payloadWord: 2 },
+    { name: "answer:price", code: 3, min: 0, max: 255, count: 1, payloadWord: 3, passOn: 1 }];
+  const pack = part(games!, "pack"), charger = part(games!, "charger");
+  assert.deepEqual([pack.offer, pack.answer, charger.offer, charger.answer], [offer, answer, offer, answer]);
+  // The move's amount is the answer's price: the initiator makes it at the accept (late), and tests the answer then.
+  assert.deepEqual(pack.legs, [{ field: 3, gives: true, amount: 0, datum: 3 }]);
+  assert.equal(pack.check!.late, true);
+  assert.equal(pack.check!.predicates.length, 1);
+  // The responder makes the answer: a test as 1 or 0, a field passed on.
+  assert.deepEqual(charger.reply!.map(item => [item.valueField, item.holds?.length]), [[undefined, 1], [1, undefined]]);
+
+  const initiator = partialGameSource(named(games!, "pack"), []).split("\n").map(line => line.trim());
+  assert.ok(initiator.includes(`api.transaction(1, 1, 0, 20000, 0, "quote");`));
+  assert.deepEqual(initiator.filter(line => line.startsWith("api.transactionMessage(")),
+    ["api.transactionMessage(1, 1, 1, 0, 100, 4);", "api.transactionMessage(1, 1, 2, 0, 1, 0);", "api.transactionMessage(1, 1, 2, 0, 255, 1);"]);
+  assert.ok(initiator.some(line => /^api\.check\(\d+, 1, 1\);$/.test(line)));
+  assert.ok(initiator.some(line => /^n\.start\(1, n\.capture\(1, 0\), \[n\.read\(3, 6\)\]\);$/.test(line)));
+  const responder = partialGameSource(named(games!, "charger"), []).split("\n").map(line => line.trim());
+  assert.ok(responder.some(line => /^api\.answer\(\d+, 1\);$/.test(line)));
+  assert.ok(responder.some(line => /^n\.reply\(1, \[\(\(n\.read\(2\) >= 100\) \? 1 : 0\), n\.read\(0, 6\)\]\);$/.test(line)));
+});
+
+test("messages: the build refuses a half that reads its own message, an entry it cannot carry, and one nobody reads", async () => {
+  const on = (options: string, chain: string) => `const t = transaction({ onPart: "loss", ${options} });
+pack.on("t", t${chain}).precondition(shop);`;
+  const cases: [string, RegExp][] = [
+    [on(`offer: { p: pack.state.local.points }`, `.request(t.offer.p.atLeast(1), []).response(t.offer.p.atLeast(1), [])`),
+      /A request reads the other side's message, t\.answer/],
+    [on(`answer: { p: charger.state.local.last }`, `.request(t.answer.p.atLeast(1), []).response(t.answer.p.atLeast(1), [])`),
+      /A response reads the other side's message, t\.offer/],
+    [on(`answer: { p: charger.state.local.last }`, `.response([])`), /No request reads this answer/],
+    [on(`offer: { p: pack.state.local.points }`, `.response([])`), /No response reads this offer/],
+    [on(`offer: { p: charger.state.local.last }`, `.response(t.offer.p.atLeast(1), [])`), /An offer entry is a number field of the initiator \(pack\)/],
+    // A device id: the types refuse it, and the build too.
+    [on(`offer: { p: pack.state.local.seen }`, `.response(t.offer.p.atLeast(1), [])`), /not assignable to type 'ReadableU32Field \| MessageSpec'/],
+    [on(`offer: { p: pack.state.local.seen as any }`, `.response(t.offer.p.atLeast(1), [])`), /An offer entry is a number field/],
+    [`pack.on("x", note.send({ n: 1 }));\nexport const bad = game.request("bad", { n: event.u32(0, 9, 3) as any });\ngame.on(bad, []);`,
+      /event\.u32\(min, max, value\) is an entry of a transaction's message/],
+  ];
+  const wrong: string[] = [];
+  for (const [body, pattern] of cases) {
+    const { errors } = await read(game(body));
+    if (!errors.length || !pattern.test(errors.join("\n"))) wrong.push(`${body}\n  => ${errors.join(" | ") || "accepted"}`);
+  }
+  assert.deepEqual(wrong, []);
+});
+
+test("messages: an accept carries the answer, which must fit one frame", () => {
+  const entry = (name: string): Capture => ({ name, code: 1, min: 0, max: 0xffff_ffff, count: 1, payloadWord: 1 });
+  const initiator = (answer: number): GameModel => ({
+    classInfo: { name: "initiator", code: 1, root: false }, fields: [], targets: [], predicates: [], operations: [],
+    transactions: [{ name: "t", code: 1, role: "initiator", onPart: "loss", giveUpAfter: 20_000, counterpart: 0, legs: [],
+      data: [entry("d0"), entry("d1"), entry("d2"), entry("d3")], offer: [entry("o0"), entry("o1"), entry("o2"), entry("o3")],
+      answer: Array.from({ length: answer }, (_, i) => entry(`a${i}`)) }],
+  });
+  // 30 fixed bytes and 8 u32 words fit an offer; 25 fixed bytes and 4 u32 entries an accept.
+  assert.equal(partialFrames.answerFixedBytes, 25);
+  assert.deepEqual(frameProblems([initiator(4)], "partial"), []);
 });
 
 test("a chain two arms share is one transaction; its guards are the arm's", async () => {
@@ -332,15 +403,16 @@ test("the build refuses transactions outside the rules", async () => {
     [`pack.on("buy", sequence(transaction({ onPart: "loss" })${move}, transaction({ onPart: "loss" })${move})).precondition(shop);`,
       /starts at most one transaction/],
     [`pack.on(game.timelineEvent("n", {}), transaction({ onPart: "loss" })${move});`, /Only a device's events start a transaction/],
-    [on(move + `.error(transaction({ onPart: "loss" })${move})`), /A transaction starts no other/],
     // The rules: own fields, physical state (the response only) and data; no requests, timers or LVar thresholds.
     [on(".response(ghost.state.local.soul.atLeast(1), [])"), /not this class's/],
     [on(".response(pack.state.local.points.add(1))"), /not this class's/],
     [on(".response(game.state.global.total.atLeast(1), [])"), /A transaction's halves change their own two devices/],
     [on(".response(note.send({ n: 1 }))"), /send no requests/],
-    [on(move + ".error(pack.state.local.fails.set(pack.physical.trigger))"), /read no physical state/],
-    [on(".response(all(charger.state.local.till.atMost(pack.state.local.points), charger.state.local.till.atMost(pack.state.local.charge), charger.state.local.till.atMost(pack.state.neighborhood.beam), charger.state.local.till.atMost(pack.state.local.receipt), charger.state.local.till.atMost(pack.state.local.fails)), [])"),
-      /carries at most 4 values/],
+    [on(move + ".request(pack.state.local.fails.set(pack.physical.trigger))"), /reads no physical state/],
+    // The response reads the initiator only through the offer, of at most 4 entries.
+    [on(".response(charger.state.local.till.atMost(pack.state.local.points), [])"), /reads the other side only through the transaction's offer/],
+    [on(".response([])", "shop", `onPart: "loss", offer: { a: pack.state.local.points, b: pack.state.local.charge, c: pack.state.local.receipt, d: pack.state.local.fails, e: pack.state.neighborhood.beam }`),
+      /has at most 4 entries/],
   ];
   const wrong: string[] = [];
   for (const [body, pattern] of cases) {
@@ -389,16 +461,16 @@ test("the offer and the responder's ending must fit one frame", () => {
   const side = (role: "initiator" | "responder", data: number, reads: number): GameModel => ({
     classInfo: { name: role, code: 1, root: false }, fields: [], targets: [], predicates: [], operations: [],
     transactions: [{ name: "t", code: 1, role, onPart: "loss", giveUpAfter: 20_000, counterpart: 0, legs: [],
-      data: Array.from({ length: data }, (_, i) => datum(`d${i}`)),
+      data: Array.from({ length: data }, (_, i) => datum(`d${i}`)), offer: [], answer: [],
       ...(role === "responder" ? { respond: { predicates: [], apply: [], physical: physical(reads) } } : {}) }],
   });
   assert.equal(partialFrames.offerFixedBytes + 4 * 4, 46, "four u32 data values always fit an offer");
   assert.deepEqual(frameProblems([side("initiator", 4, 0)], "partial"), []);
-  // 32 fixed bytes, the data among them, and 4 a u32 physical value: 348 fit one uplink event's 1,427 bytes (1,424),
-  // 349 do not (1,428), as a full root gets the record whole.
-  assert.deepEqual(frameProblems([side("responder", 4, 348)], "partial"), []);
-  const [problem] = frameProblems([side("responder", 4, 349)], "partial");
-  assert.match(problem.message, /The response of responder to transaction "t" in its ending \(R record\) may take 1428 bytes \(32 fixed \+ 1396/);
+  // 64 fixed bytes, the words among them, and 4 a u32 physical value: 340 fit one uplink event's 1,427 bytes (1,424),
+  // 341 do not (1,428), as a full root gets the record whole.
+  assert.deepEqual(frameProblems([side("responder", 4, 340)], "partial"), []);
+  const [problem] = frameProblems([side("responder", 4, 341)], "partial");
+  assert.match(problem.message, /The response of responder to transaction "t" in its ending \(R record\) may take 1428 bytes \(64 fixed \+ 1364/);
 });
 
 test("a responder does not hear its initiators: it resends an accept without knowing whether one is near", async () => {
@@ -415,34 +487,32 @@ test("a responder does not hear its initiators: it resends an accept without kno
 test("generated logic: each side registers its part, its rules are entries, and the start is native", async () => {
   const { games, errors } = await read(game(buy(`
   .request([pack.state.local.receipt.set(shop.state.open)])
-  .response(charger.physical.lid.atMost(0), charger.state.local.last.set(charger.state.local.till))
-  .error(pack.state.local.fails.add(1))`)));
+  .response(charger.physical.lid.atMost(0), charger.state.local.last.set(charger.state.local.till))`)));
   assert.deepEqual(errors, []);
   const initiator = partialGameSource(named(games!, "pack"), []).split("\n");
   const tail = (lines: string[], from: string, count: number) => lines.slice(lines.indexOf(from), lines.indexOf(from) + count);
-  assert.deepEqual(tail(initiator, "  api.transaction(1, 1, 0, 30000, 0);", 4), [
-    "  api.transaction(1, 1, 0, 30000, 0);",
+  assert.deepEqual(tail(initiator, `  api.transaction(1, 1, 0, 30000, 0, "buy");`, 4), [
+    `  api.transaction(1, 1, 0, 30000, 0, "buy");`,
     "  api.leg(1, 1, 3, 10, 1, 0, 0);",
     "  api.leg(1, 1, 1, 100, 0, 0, 0);",
     "  api.transactionData(1, 1, 0, 1, 1);",
   ]);
   assert.ok(initiator.indexOf("  api.transactionData(1, 1, 0, 1, 1);") < initiator.findIndex(line => line.startsWith("  api.event(")));
-  assert.deepEqual(tail(initiator, "  api.settled(2, 1);", 4), [
+  // A trade that fails runs nothing: the request is the initiator's only entry.
+  assert.deepEqual(tail(initiator, "  api.settled(2, 1);", 2), [
     "  api.settled(2, 1);",
     "  api.captureDefinition(2, 1, 0, 1, 1, 1);",
-    "  api.failed(3, 1);",
-    "  api.captureDefinition(3, 1, 0, 1, 1, 1);",
   ]);
+  assert.ok(!initiator.some(line => line.includes("api.failed(")));
   assert.ok(initiator.includes("  api.recordTime(1);"));
   assert.ok(initiator.includes("      n.start(1, n.capture(1, 0), [n.capture(2, 0)]);"));
-  assert.deepEqual(tail(initiator, "    case 2:", 6), [
+  assert.deepEqual(tail(initiator, "    case 2:", 4), [
     "    case 2:", "      if (phase === 0) return true;", "      n.set(4, n.capture(1, 0));", "      return true;",
-    "    case 3:", "      if (phase === 0) return true;",
   ]);
 
   const responder = partialGameSource(named(games!, "charger"), []).split("\n");
-  assert.deepEqual(tail(responder, "  api.transaction(1, 2, 0, 30000, 2);", 4), [
-    "  api.transaction(1, 2, 0, 30000, 2);",
+  assert.deepEqual(tail(responder, `  api.transaction(1, 2, 0, 30000, 2, "buy");`, 4), [
+    `  api.transaction(1, 2, 0, 30000, 2, "buy");`,
     "  api.leg(1, 2, 3, 10, 0, 0, 0);",
     "  api.leg(1, 2, 2, 100, 1, 0, 0);",
     "  api.transactionData(1, 2, 0, 1, 1);",
@@ -502,14 +572,14 @@ test("partial-packs: sale and trap build; the package marks responders; starting
     const files = await readdir(out);
     assert.ok(files.includes("adapter-ghost-generic.js"));
     const lines = (name: string) => classes.find(item => item.name === name)!.logic.split("\n")
-      .filter(line => /api\.(transaction|leg|transactionData|respond|settled|failed)\(|n\.start\(/.test(line))
+      .filter(line => /api\.(transaction|leg|transactionData|respond|settled)\(|n\.start\(/.test(line))
       .map(line => line.trim());
-    assert.deepEqual(lines("charger"), ["api.transaction(2, 2, 0, 20000, 2);", "api.leg(2, 2, 2, 10, 0, 0, 0);",
+    assert.deepEqual(lines("charger"), [`api.transaction(2, 2, 0, 20000, 2, "buy");`, "api.leg(2, 2, 2, 10, 0, 0, 0);",
       "api.leg(2, 2, 1, 100, 1, 0, 0);", "api.respond(3, 2);"]);
-    assert.deepEqual(lines("ghost"), ["api.transaction(1, 1, 1, 20000, 2);", "api.leg(1, 1, 1, 1, 1, 0, 0);",
+    assert.deepEqual(lines("ghost"), [`api.transaction(1, 1, 1, 20000, 2, "every~002");`, "api.leg(1, 1, 1, 1, 1, 0, 0);",
       "n.start(1, n.capture(1, 0), []);"]);
-    assert.deepEqual(lines("pack"), ["api.transaction(1, 2, 1, 20000, 1);", "api.leg(1, 2, 7, 1, 0, 0, 0);",
-      "api.transaction(2, 1, 0, 20000, 0);", "api.leg(2, 1, 4, 10, 1, 0, 0);", "api.leg(2, 1, 3, 100, 0, 0, 0);",
+    assert.deepEqual(lines("pack"), [`api.transaction(1, 2, 1, 20000, 1, "every~002");`, "api.leg(1, 2, 7, 1, 0, 0, 0);",
+      `api.transaction(2, 1, 0, 20000, 0, "buy");`, "api.leg(2, 1, 4, 10, 1, 0, 0);", "api.leg(2, 1, 3, 100, 0, 0, 0);",
       "api.respond(10, 1);", "n.start(2, n.capture(1, 0), []);"]);
   } finally { await rm(out, { recursive: true, force: true }); }
 });

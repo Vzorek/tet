@@ -16,10 +16,12 @@
 
 namespace bricks::tet::partial {
 
-/// How one side's part of a transaction ended: settled (or, for a responder without legs of its own, accepted),
-/// refused, given up (also when its escrow slot was taken by a newer one, or the responder said stale), or abandoned
-/// (an initiator that answered an accept with abandoned, a responder told so).
-enum class Ending : std::uint8_t { Settled = 0, Refused = 1, GivenUp = 2, Abandoned = 3 };
+/// How one side's part of a transaction ended: settled (or, for a responder that holds nothing back, accepted),
+/// refused, given up (also when its escrow slot was taken by a newer one, or the responder said stale), abandoned
+/// (an initiator that answered an accept with abandoned, a responder told so), or declined (an initiator whose request
+/// no longer held on the accept's values, a responder told so): as if it had not happened. A refused or declined part
+/// changes nothing and leaves no ending record, but for a held responder's decline, which ends its held mark.
+enum class Ending : std::uint8_t { Settled = 0, Refused = 1, GivenUp = 2, Abandoned = 3, Declined = 4 };
 
 /**
  * @brief What one side of a transaction changes in its own state once the other agrees: for each number or counter, by
@@ -199,7 +201,8 @@ class Transactions {
         PackedId counterpart = 0;
         Packed<std::uint32_t> deadline = 0; ///< This side's game time to give up; an initiator's is also its offer's.
         std::uint8_t data_bytes = 0;
-        std::array<std::uint8_t, bayou::device_limits::transaction_data_bytes> data{}; ///< At their widths.
+        /// The transaction's words at their widths: its data and offer, and once a responder made it, the answer.
+        std::array<std::uint8_t, bayou::device_limits::transaction_word_bytes> data{};
         Changes changes{};
         Packed<std::uint64_t> next_ms = 0; ///< RAM: when to send its offer or accept next.
         std::uint32_t backoff_ms = 0;      ///< RAM: the wait after that send.
@@ -209,12 +212,12 @@ class Transactions {
         }
     };
 
-    /// A transaction this device closed as an initiator: whether it credited the responder's legs, so a late accept
-    /// gets the confirm again.
+    /// A transaction this device closed as an initiator and how it ended, so that a late accept gets the confirm or
+    /// the decline again.
     struct Closed {
         PackedId counterpart = 0;
         Packed<std::uint32_t> sequence = 0;
-        bool settled = false;
+        Ending ending = Ending::GivenUp;
 
         bool operator==(const Closed&) const = default;
     };
@@ -230,7 +233,7 @@ class Transactions {
         bool operator==(const Resolved&) const = default;
     };
 
-    static_assert(sizeof(Escrow) == 100 && sizeof(Closed) == 11 && sizeof(Resolved) == 15);
+    static_assert(sizeof(Escrow) == 132 && sizeof(Closed) == 11 && sizeof(Resolved) == 15);
 
     /// RAM of the tables for `initiators` entries in the responder table, as the device type's budget counts it.
     static constexpr std::size_t bytes(std::size_t initiators) {
@@ -331,12 +334,11 @@ class Transactions {
         m_closed.push_back(closed);
     }
 
-    /// Whether the initiator closed (`counterpart`, `sequence`) having credited the responder's legs; nothing if it
-    /// does not remember it.
-    std::optional<bool> settled(DeviceId counterpart, std::uint32_t sequence) const {
+    /// How the initiator closed (`counterpart`, `sequence`); nothing if it does not remember it.
+    std::optional<Ending> ended(DeviceId counterpart, std::uint32_t sequence) const {
         for (const auto& closed : m_closed) {
             if (closed.counterpart == counterpart && closed.sequence == sequence)
-                return closed.settled;
+                return closed.ending;
         }
 
         return std::nullopt;
@@ -432,21 +434,23 @@ class Transactions {
 
 /**
  * @brief How one side's part of a transaction ended: its ending record, journaled as the data of an `R` record of
- * request type 0, which no request type of a game uses, and synced to the root as the side's report.
+ * request type 0, which no request type of a game uses, and synced to the root as the side's report. A part that
+ * changes something has one: settled, given up or abandoned; of the others only a held responder's decline.
  *
  * Self-contained, so that replay ends the part without an escrow: the transaction type, the side's
  * role and ending, the transaction's sequence, the counterpart (for a responder, the initiator) and the transaction's
- * data, and whether the side's action applied: an initiator's `error`, a responder's `response` (live, one
- * that breaks a bound or eats into a reservation is skipped, and replay has no reservations to tell). In the journal
+ * words (its data, its offer and, once the responder made it, its answer), and whether a responder's `response`
+ * applied (live, one that breaks a bound or eats into a reservation is skipped,
+ * and replay has no reservations to tell). In the journal
  * there follows what the part changes: the `Changes` this side held back, or for a responder that holds nothing the
  * physical values its action read, as replay runs it again; the outbox takes the report alone. The initiator's id is the sender's or the
- * counterpart's, the mode and the legs the type's. Bytes: the type; flags (b0 responder, b1–b2 the `Ending`, b3
- * acted, b4 within a visit: docs/cards.md); the u32 sequence; the counterpart's 6-byte
- * id; the data at their widths, zeros to 16 bytes. See docs/full-root.md.
+ * counterpart's, the mode and the legs the type's. Bytes: the type; flags (b0 responder, b1–b3 the `Ending`, b4
+ * acted, b5 within a visit: docs/cards.md); the u32 sequence; the counterpart's 6-byte
+ * id; the words at their widths, zeros to 48 bytes. See docs/full-root.md.
  */
 struct Report {
     static constexpr std::uint8_t type = 0;
-    static constexpr std::size_t bytes = 2 + 4 + device_id_bytes + bayou::device_limits::transaction_data_bytes;
+    static constexpr std::size_t bytes = 2 + 4 + device_id_bytes + bayou::device_limits::transaction_word_bytes;
 
     std::uint8_t transaction = 0;
     bayou::TransactionRole role = bayou::TransactionRole::Initiator;
@@ -455,7 +459,7 @@ struct Report {
     bool visit = false; ///< Ended within a visit, with its guest: it takes no responder table entry.
     std::uint32_t sequence = 0;
     DeviceId counterpart = 0;
-    std::array<std::uint8_t, bayou::device_limits::transaction_data_bytes> data{};
+    std::array<std::uint8_t, bayou::device_limits::transaction_word_bytes> data{}; ///< Its words.
 
     bool operator==(const Report&) const = default;
 
@@ -464,8 +468,8 @@ struct Report {
         bayou::detail::PacketWriter writer(out);
         writer.byte(transaction);
         writer.byte(static_cast<std::uint8_t>(role == bayou::TransactionRole::Responder) |
-                    static_cast<std::uint8_t>(ending) << 1 | static_cast<std::uint8_t>(acted) << 3 |
-                    static_cast<std::uint8_t>(visit) << 4);
+                    static_cast<std::uint8_t>(ending) << 1 | static_cast<std::uint8_t>(acted) << 4 |
+                    static_cast<std::uint8_t>(visit) << 5);
         writer.value(sequence, 4);
         writer.value(counterpart, device_id_bytes);
         writer.bytes(data);
@@ -483,13 +487,14 @@ struct Report {
         reader.value(out.counterpart, device_id_bytes);
         reader.bytes(out.data);
 
-        if (!reader.done() || out.transaction == 0 || flags > 31)
+        if (!reader.done() || out.transaction == 0 || flags > 63 ||
+            ((flags >> 1) & 7) > static_cast<std::uint8_t>(Ending::Declined))
             return std::nullopt;
 
         out.role = flags & 1 ? bayou::TransactionRole::Responder : bayou::TransactionRole::Initiator;
-        out.ending = static_cast<Ending>((flags >> 1) & 3);
-        out.acted = ((flags >> 3) & 1) != 0;
-        out.visit = ((flags >> 4) & 1) != 0;
+        out.ending = static_cast<Ending>((flags >> 1) & 7);
+        out.acted = ((flags >> 4) & 1) != 0;
+        out.visit = ((flags >> 5) & 1) != 0;
         return out;
     }
 };

@@ -17,7 +17,7 @@ game.on(claims, run(({ local, inputs, api }) => {
 
 export const stall = deviceClass({
   name: "stall",
-  state: { local: { till: number({ min: 0, max: 100 }, 0) }, neighborhood: { open: number({ min: 0, max: 1 }, 1) } },
+  state: { local: { till: number({ min: 0, max: 100 }, 0), partner: device() }, neighborhood: { open: number({ min: 0, max: 1 }, 1) } },
 });
 export const player = deviceClass({
   name: "player",
@@ -25,7 +25,6 @@ export const player = deviceClass({
   state: { local: {
     gold: number({ min: 0, max: 50 }, 20),
     alarms: number({ min: 0, max: 9 }, 0),
-    partner: device(),
   } },
 });
 const stand = stall.near;
@@ -53,12 +52,11 @@ player.on(player.input("arm", points), run(({ inputs, api }) => {
   else api.timers.alarm.cancel();
 }));
 player.on(player.timer("alarm"), run(({ local }) => { local.alarms += 1; }));
-// A transaction whose halves are callbacks: the player's condition, what it pays once the stall agrees, who it was that did not, and the stall's
-// rule, which takes the price itself.
+// A transaction whose halves are callbacks: the player's condition, what it pays once the stall agrees, and the stall's
+// rule, which takes the price itself and keeps who paid.
 player.on("buy", transaction({ onPart: "loss", giveUpAfter: seconds(30) })
   .request(run(({ local, params }) => local.gold > params.spare), run(({ local }) => { local.gold -= 5; }))
-  .response(run(({ neighborhood }) => neighborhood.open > 0), run(({ local }) => { local.till += 5; }))
-  .error(run(({ local, api }) => { local.partner = api.counterpart; })))
+  .response(run(({ neighborhood }) => neighborhood.open > 0), run(({ local, api }) => { local.till += 5; local.partner = api.counterpart; })))
   .precondition(all(stand, player.state.local.gold.atLeast(5)));
 // What the neighbor advertises, the device's own id and the event's game time.
 player.on("look", run(({ local, neighbor, api }) => {

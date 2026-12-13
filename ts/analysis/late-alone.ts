@@ -19,10 +19,22 @@ function involves(game: GameModel, operation: Operation): string | undefined {
     if (action.kind === "share") return "changes a value of the game";
     if (action.kind === "contribute") return "raises a value of the game";
     const field = game.fields[action.code - 1];
-    if (scalarKinds.has(action.kind) && field?.scope === "neighborhood") return `changes neighborhood field "${field.name}"`;
+    if (scalarKinds.has(action.kind) && field?.scope === "neighborhood") return `changes neighborhood field "${field.name}"${local(game, action.code)}`;
   }
   if (callbackWrites(game, operation.apply, "neighborhood")) return "changes a neighborhood field in its JS callback";
   return undefined;
+}
+
+/**
+ * Advice for neighborhood field `code` of `game` that no resident reads over the radio and that the class passes on in
+ * a message of a transaction: a message passes a local field on as well, so the field need not involve others.
+ */
+function local(game: GameModel, code: number): string {
+  const field = game.fields[code - 1];
+  if (field?.advertised !== false) return "";
+  const passed = (game.transactions ?? []).some(part =>
+    (part.role === "initiator" ? part.offer : part.answer)?.some(entry => entry.passOn === code));
+  return passed ? ` (other classes read it only through a transaction's message, which passes a local field on too: make it local)` : "";
 }
 
 /** Where `operation` is, for the message: its file's name and line. */

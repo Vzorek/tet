@@ -465,18 +465,19 @@ export const buyer = deviceClass({ name: "buyer", state: {
 const stand = stall.near;
 buyer.on("buy", transaction({ onPart: "loss" })
   .move(buyer.state.local.coins, stall.state.local.till, 10)
-  .request(run(() => true), run(({ local }) => { local.thanks = 1; }))
-  .error(run(({ global }) => { global.fame = 1; }))).precondition(stand);
+  .request(run(() => true), run(({ local, global }) => { local.thanks = 1; if (local.coins > 60) global.fame = 1; }))).precondition(stand);
 buyer.on("show", run(({ global }) => { global.fame = 2; }));
+buyer.on("earn", run(({ local }) => { local.coins = 70; }));
 export default definePackage({ classes: [stall, buyer] });
 `);
   assert.deepEqual(errors, []);
   const buyer = run(games!.find(item => item.classInfo?.name === "buyer")!);
-  // Its events first (buy 1, show 2), then the initiator's request (3) and error (4).
+  // Its events first (buy 1, show 2, earn 3), then the initiator's request (4).
   assert.ok(buyer.event("show"));
   assert.equal(buyer.field("fame"), 2);
-  buyer.entry(3);
+  buyer.entry(4);
   assert.equal(buyer.field("thanks"), 1);
+  assert.ok(buyer.event("earn"));
   assert.throws(() => buyer.entry(4), /fame cannot be written here by a callback/);
   // The refusal ends with the rule: an event writes the global field again.
   assert.ok(buyer.event("show"));
@@ -657,7 +658,7 @@ test("a callback gets the parts it names, and must name them", async () => {
   assert.match((await refused("({ loca }: any) => {}")).join(), /"loca" is none/);
   // A part the handler cannot give is refused where the types do not see it.
   assert.match((await refused("({ neighbor }: any) => {}")).join(), /binds no neighbor/);
-  assert.match((await compile(readsProject('player.on("buy", sale().error(run(({ physical }) => {}))).precondition(stand);'))).errors.join(), /reads no physical state/);
+  assert.match((await compile(readsProject('player.on("buy", sale().request(run(({ physical }) => {}))).precondition(stand);'))).errors.join(), /reads no physical state/);
   assert.match((await refused("({ inputs }) => {}")).join(), /'inputs' does not exist/);
 
   const { games, errors } = await compile(`import { definePackage, defineGame, deviceClass, literal, run, event, Flag, Sum, Max, device, number, ring } from ${authoringImport};
@@ -767,11 +768,11 @@ test("run() marks a JS callback: anywhere else a function is refused, or is the 
   for (const body of ['player.on("e", f);', 'player.on("e", player.state.local.gold.set(1)).precondition(f);',
     'player.on("e", player.state.local.gold.set(1)).precondition(all(f));', 'player.onEnter(stall, () => f);',
     'player.on("e", guards().when(f, player.state.local.gold.set(1)));', 'player.on("e", guards().else(f));',
-    'player.on("e", sale().error(f)).precondition(stand);', 'player.on("e", run(1 as any));', 'player.on("e", (run as any)());']) {
+    'player.on("e", sale().request(f)).precondition(stand);', 'player.on("e", run(1 as any));', 'player.on("e", (run as any)());']) {
     assert.match(await build(`const f: any = ({ local }: any) => { local.gold = 1; };\n${body}`), wrap, body);
   }
   // Where the types refuse it, the build still says so.
-  for (const body of ['player.on("e", ({ local }) => { local.gold = 1; });', 'player.on("e", sale().error(({ local }) => {})).precondition(stand);',
+  for (const body of ['player.on("e", ({ local }) => { local.gold = 1; });', 'player.on("e", sale().request(({ local }) => {})).precondition(stand);',
     'player.on("e", guards().else(({ local }: any) => {}));', "player.onEnter(stall, ({ local }: any) => { local.gold = 1; });"]) {
     assert.match(await build(body), wrap, body);
   }
@@ -785,7 +786,7 @@ test("run() marks a JS callback: anywhere else a function is refused, or is the 
   for (const action of ["[player.state.local.gold.set(1), step]", "sequence(step as any)", "[guards().else(step)]",
     "sequence(player.state.local.gold.set(1), match(player.state.local.gold).when(1, guards().else(step)))", "guards().else([step])"]) {
     for (const body of [`player.on("e", ${action} as any);`, `player.onEnter(stall, () => ${action} as any);`,
-      `player.on("e", sale().error(${action} as any)).precondition(stand);`]) {
+      `player.on("e", sale().request(${action} as any)).precondition(stand);`]) {
       assert.match(await build(step + body), /it cannot be in a sequence|not assignable to type 'ActionTree'/, body);
     }
   }

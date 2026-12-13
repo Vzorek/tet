@@ -38,18 +38,25 @@ export function ownComponents(game: GameModel): number[] {
 
 /**
  * The handler entries of a class's parts in transactions, after its events, rules and reactions, by transaction code:
- * the responder's rule (`api.respond`, always), then the initiator's request and error (`api.settled`,
- * `api.failed`), when declared. Their captures are the transaction's data; a responder's rule then the physical values
- * it reads.
+ * the responder's rule (`api.respond`, always) and its making of the answer (`api.answer`, with one), then the
+ * initiator's request and test of the answer (`api.settled`, `api.check`), when declared. Their captures are the
+ * transaction's words: the data and the offer, then for the request and its test the answer; a
+ * responder's rule then the physical values it reads.
  */
-export function transactionRules(game: GameModel): { kind: "respond" | "settled" | "failed"; code: number; captures: Capture[];
-  predicates: number[]; apply: Action[]; arms?: RuleArm[] }[] {
-  return (game.transactions ?? []).flatMap(part => [
-    ...part.respond ? [{ kind: "respond" as const, code: part.code, captures: [...part.data, ...part.respond.physical ?? []],
-      predicates: part.respond.predicates, apply: part.respond.apply, arms: part.respond.arms }] : [],
-    ...part.settled ? [{ kind: "settled" as const, code: part.code, captures: part.data, predicates: [], ...part.settled }] : [],
-    ...part.failed ? [{ kind: "failed" as const, code: part.code, captures: part.data, predicates: [], ...part.failed }] : [],
-  ]);
+export function transactionRules(game: GameModel): { kind: "respond" | "answer" | "settled" | "check"; code: number;
+  captures: Capture[]; predicates: number[]; apply: Action[]; arms?: RuleArm[]; reply?: Operand[]; late?: boolean }[] {
+  return (game.transactions ?? []).flatMap(part => {
+    const sent = [...part.data, ...part.offer ?? []];
+    const all = [...sent, ...part.answer ?? []];
+    return [
+      ...part.respond ? [{ kind: "respond" as const, code: part.code, captures: [...sent, ...part.respond.physical ?? []],
+        predicates: part.respond.predicates, apply: part.respond.apply, arms: part.respond.arms }] : [],
+      ...part.reply ? [{ kind: "answer" as const, code: part.code, captures: sent, predicates: [], apply: [], reply: part.reply }] : [],
+      ...part.settled ? [{ kind: "settled" as const, code: part.code, captures: all, predicates: [], ...part.settled }] : [],
+      ...part.check ? [{ kind: "check" as const, code: part.code, captures: all, predicates: part.check.predicates, apply: [],
+        late: part.check.late }] : [],
+    ];
+  });
 }
 
 /** Every action the class's rules may run but its merges: each event's, request rule's, reaction's and transaction rule's. */
@@ -117,11 +124,19 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
   // amount (0: the literal) and whether it moves only as much as fits; the data's ranges.
   for (const part of parts) {
     const role = part.role === "initiator" ? 1 : 2;
-    lines.push(`  api.transaction(${part.code}, ${role}, ${part.onPart === "loss" ? 0 : 1}, ${part.giveUpAfter}, ${part.counterpart});`);
+    // Its name for the render of a failed trade: the event that starts it.
+    lines.push(`  api.transaction(${part.code}, ${role}, ${part.onPart === "loss" ? 0 : 1}, ${part.giveUpAfter}, ${part.counterpart}, ` +
+      `${JSON.stringify(part.name.slice(part.name.indexOf(".") + 1))});`);
     for (const leg of part.legs) {
       lines.push(`  api.leg(${part.code}, ${role}, ${leg.field}, ${leg.amount}, ${Number(leg.gives)}, ${leg.datum ?? 0}, ${Number(!!leg.upTo)});`);
     }
     for (const datum of part.data) lines.push(`  api.transactionData(${part.code}, ${role}, ${datum.min}, ${datum.max}, ${datum.count});`);
+    // Its messages' entries, offer (1) then answer (2): the range, and the field its sender passes on (its index + 1).
+    for (const [message, list] of [[1, part.offer ?? []], [2, part.answer ?? []]] as const) {
+      for (const entry of list) {
+        lines.push(`  api.transactionMessage(${part.code}, ${role}, ${message}, ${entry.min}, ${entry.max}, ${entry.passOn ?? 0});`);
+      }
+    }
   }
 
   // Captures in record order: the device adapter's (and random draws) by name, then the device's reads; then the
@@ -142,7 +157,8 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     }
     if (timedEntry) lines.push(`  api.recordTime(${entry});`);
   };
-  const entries: { guards: Predicate[]; apply: Action[]; start?: Operation["start"]; mode?: number; post?: Predicate[] }[] = [];
+  const entries: { guards: Predicate[]; apply: Action[]; start?: Operation["start"]; mode?: number; post?: Predicate[];
+    reply?: { code: number; args: Operand[] } }[] = [];
   const guardsOf = (rule: RuleArm) => rule.predicates.map(index => game.predicates[index - 1]);
   /** A rule's handler entry, the last registered; a branched one's arms are handler codes after every entry's. */
   const branched: { entry: number; arms: RuleArm[]; mode: number }[] = [];
@@ -184,9 +200,10 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
   }
   for (const rule of transactionRules(game)) {
     const entry = entries.length + 1;
-    lines.push(`  api.${rule.kind}(${entry}, ${rule.code});`);
+    lines.push(`  api.${rule.kind}(${entry}, ${rule.code}${rule.kind === "check" ? `, ${Number(!!rule.late)}` : ""});`);
     define(entry, rule.captures, false);
     addRule(rule, transactionMode);
+    if (rule.reply) entries[entry - 1].reply = { code: rule.code, args: rule.reply };
   }
 
   for (const { entry, arms, mode } of branched) {
@@ -215,10 +232,14 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     for (const test of entry.post ?? []) lines.push(`      n.read(${test.code - 1}, ${test.test === "atMost" ? 9 : 8}, ${operand(test)});`);
     // The transaction's legs move natively, after the action; its data follow in capture-name order. A field among them is
     // as the rule left it, which is what the request reads too (n.read(field, 6)).
+    // A message's entry that is a test is 1 when it holds.
+    const datum = (item: Operand) => item.holds ? `((${item.holds.map(index => partialGuard(game.predicates[index - 1], game, mode)).join(" && ") || "true"}) ? 1 : 0)`
+      : item.valueField ? `n.read(${item.valueField - 1}, 6)` : operand(item);
     if (entry.start) {
-      const datum = (item: Operand) => item.valueField ? `n.read(${item.valueField - 1}, 6)` : operand(item);
       lines.push(`      n.start(${entry.start.code}, n.capture(${entry.start.owner}, 0), [${entry.start.args.map(datum).join(", ")}]);`);
     }
+    // A responder's answer, made from its fields and the offer.
+    if (entry.reply) lines.push(`      n.reply(${entry.reply.code}, [${entry.reply.args.map(datum).join(", ")}]);`);
     lines.push('      return true;');
   }
   lines.push('    default: return false;', '    }', installEnd(game, !(fullRoot && rootClass), true), '})(__mjaculusModules["tet-bayou"]);', '');

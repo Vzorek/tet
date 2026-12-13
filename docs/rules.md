@@ -202,9 +202,9 @@ player.on("buy", transaction({ onPart: "loss" })
 
 - **`onPart`**: what may go wrong if they part in the middle: `"loss"`, the buyer pays for nothing; `"doubling"`, the buyer keeps the gold, though the shop got it too.
 - **`giveUpAfter`**: how long to wait for an answer; 20 seconds.
+- **`offer`**, **`answer`**: the trade's two [messages](#messages).
 - **`.request([<test>], <action>)`**, **`.response([<test>], <action>)`**: this device's half, and the neighbor's.
 - **`.move(<from>, <to>, <n>)`**: moves an amount between two fields; instead of halves, or beside them.
-- **`.error(<action>)`**: when it was refused or not answered.
 
 A half changes only numbers; a `move` only those in `local` state. A change past a field's limit refuses the trade.
 
@@ -215,6 +215,44 @@ player.onEnter(player.near, transaction({ onPart: "loss" })
   .request(player.state.local.gold.atLeast(5), player.state.local.gold.subtract(5))
   .response(player.state.local.gold.add(5)));
 ```
+
+#### Messages
+
+A half reads the other side only through the other side's message. The initiator sends the **offer** with its request; the responder sends the **answer** with its accept. Each has at most 4 entries, by name:
+
+- a field of the sender, `local` or `neighborhood`, passed on: its value when the message is made, less what the sender's other open trades reserve;
+- `event.u32(<min>, <max>, <value>)`: a number made from the sender's fields, params or, for the answer, the offer;
+- `event.flag(<test>)`: 1 when the test holds, else 0.
+
+```ts
+export const shop = deviceClass({
+  name: "shop",
+  state: { local: { gold: number({ min: 0, max: 9999 }, 0), stock: number({ min: 0, max: 50 }, 10),
+    price: number({ min: 1, max: 20 }, 10) } },
+});
+
+const buy = transaction({ onPart: "loss",
+  offer: { level: player.state.local.level },
+  answer: { price: shop.state.local.price, inStock: event.flag(shop.state.local.stock.atLeast(1)) } });
+player.on("buy", buy.move(player.state.local.gold, shop.state.local.gold, buy.answer.price)
+  .request(buy.answer.inStock.atLeast(1), player.state.local.potions.add(1))
+  .response(buy.offer.level.atLeast(2), shop.state.local.stock.subtract(1)))
+  .precondition(shop.near);
+```
+
+The response reads `buy.offer`, the request `buy.answer`, in tests and as amounts; neither reads the other's fields. Between a guest and its host, which read each other in a visit, a response also reads the guest's fields.
+
+A request tests its condition twice: before the offer, on what the neighbor advertises, the tests of the answer left out; and when the accept comes, with the answer. Amounts it takes from the answer are taken then, in the step that settles: at the offer it reserves only the least of them. If the test fails or it cannot pay, the trade is declined.
+
+#### A failed trade
+
+A trade that fails changes nothing:
+
+- **refused**: the response's test failed, or a change passed a field's limit;
+- **declined**: the request failed on the answer;
+- **no answer**: the neighbor did not answer in time. `onPart` says what each side keeps.
+
+Neither side records a refused or declined trade. The device that started it renders with the reason `"tradeFailed"`, the event that started it and why ([screens](screens.md#renderpaused-now-reason)). Count failures there, in a variable of the adapter.
 
 NOTE: a trade that is still open with a neighbor cannot be started again. A fifth open trade that a device starts gives up its oldest. A device that answers with all four taken leaves the offer unanswered, and the other sends it again. The end of a trade stays on the device; with a partial root, trading needs no root.
 

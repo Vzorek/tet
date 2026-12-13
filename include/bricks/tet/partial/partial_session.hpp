@@ -381,7 +381,13 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
         if (provisioning)
             return m_game->provisioning(m_local->state(), time(local_ms), guest, reason, &reads);
 
-        return m_game->render(m_local->state(), !m_device.active(), time(local_ms), guest, reason, &reads);
+        // A failed trade renders once, with what it was and why.
+        const auto trade = reason == RenderReason::TradeFailed ? m_local->last_failure() : std::nullopt;
+        return m_game->render(m_local->state(), !m_device.active(), time(local_ms), guest, reason, &reads, trade);
+    }
+
+    std::uint32_t failures() const noexcept override {
+        return m_local ? m_local->failures() : 0;
     }
 
     std::span<const std::uint8_t> view() const noexcept override {
@@ -855,8 +861,8 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
         if (offer)
             m_local->offer(offer->class_index, *offer, time(local_ms));
 
-        for (const auto& answer : answers ? answers->items() : std::span<const AnswerFrame::Answer>{})
-            m_local->answer(sender, answer, time(local_ms));
+        for (std::size_t i = 0; answers && i < answers->count; ++i)
+            m_local->answer(sender, answers->answers[i], time(local_ms), answers->values_of(i));
     }
 
     /// A device: its correction in this session, applied at once if it is live, else only while it knows the session is

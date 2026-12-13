@@ -187,6 +187,8 @@ class Host {
         std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>> requests;
         std::vector<Start> starts;
         std::vector<shared::Part> parts;
+        std::vector<std::uint8_t> answer; ///< A responder's answer entry's answer (`replied`).
+        bool replied = false;
 
         void request(std::uint32_t type, std::span<const std::uint8_t> data) override {
             requests.push_back({type, {data.begin(), data.end()}});
@@ -203,6 +205,11 @@ class Host {
 
         void share(const shared::Part& part) override {
             parts.push_back(part);
+        }
+
+        void reply(std::uint32_t, std::span<const std::uint8_t> values) override {
+            answer.assign(values.begin(), values.end());
+            replied = true;
         }
 
         /// Passes the requests and shared changes on; a start is its host's to resolve.

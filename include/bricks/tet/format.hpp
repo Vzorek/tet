@@ -17,7 +17,7 @@ namespace bricks::tet {
  * build writes it into every package (`ts/analysis/format.ts` says the same number), and a device refuses bytes of any
  * other: an older firmware cannot read a newer format, and a newer one does not read an older.
  */
-inline constexpr std::uint16_t format_version = 7;
+inline constexpr std::uint16_t format_version = 8;
 
 /**
  * @brief Bytes of another format version than this firmware's, refused whole before anything of them is read.

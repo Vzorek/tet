@@ -127,7 +127,17 @@ either settles on both sides or, when they part midway, ends in the failure mode
 _designer_ declared for it: loss (what was moved may vanish) or doubling (it may
 exist on both sides), never the other. The word is for exchanges between neighbors only:
 a _device_'s exchanges with the _root_ (requests, uploads, publications, _corrections_) are
-not transactions.
+not transactions. A transaction that is refused or declined did not happen: neither side
+changes or records anything.
+
+**Offer**, **answer** (of a _transaction_):
+Its two messages. The initiator sends the offer, the responder the answer with its accept;
+each half reads only the other side's message, never the other's fields. An entry passes a
+field of the sender on, or is a value made from the sender's state.
+
+**Decline**:
+The initiator's end of a _transaction_ whose request fails on the answer, or cannot pay what
+the answer asks: as if it had not happened. Unlike a refusal, which the responder gives.
 
 **Escrow**:
 One side's open part in a _transaction_ until the other side confirms: a reservation in

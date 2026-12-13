@@ -125,12 +125,17 @@ enum class TransactionMode : std::uint8_t { Loss = 0, Doubling = 1 };
 
 /**
  * @brief One side of a transaction as its class registered it (partial-root runtime): its type, role, failure mode,
- * how long it waits, the other side's class, its legs and the data the initiator sends.
+ * how long it waits, the other side's class, its legs, the data the initiator sends, and its two messages: the offer
+ * the initiator sends with the data and the answer the responder sends with its accept.
  *
- * A leg names this side's field: `gives` when the units leave it, otherwise they arrive in it. It moves its literal
- * `amount`, or the data word `datum` (from 1) says how many; an `up_to` leg moves as much as fits, at most that word,
- * which then holds what moved. Legs keep their declaration order on both sides. See
- * docs/rules.md.
+ * The transaction's words are its data, then its offer, then its answer, each value at its width. A message entry that
+ * passes a field of its sender on names it (`Datum::field`, the index + 1), so that the sender sends it with its open
+ * reservations applied. A leg names this side's field: `gives` when the units leave it, otherwise they arrive in it. It
+ * moves its literal `amount`, or the word `datum` (from 1, counted over data, offer and answer) says how many; an `up_to`
+ * leg moves as much as fits, at most that word, which then holds what moved. Legs keep their declaration order on both
+ * sides. An initiator whose request reads the answer tests it again at the accept (`checked`); one whose amounts read
+ * it (`late`) reserves at the start only what it knows then, its amounts at the answer entries' minimums, and makes
+ * the true amounts when the accept comes, in the step that settles. See docs/rules.md.
  */
 struct TransactionSide {
     struct Leg {
@@ -144,6 +149,7 @@ struct TransactionSide {
     struct Datum {
         std::uint32_t min = 0;
         std::uint32_t max = 0;
+        std::uint8_t field = 0; ///< A message entry that passes a field of its sender on: its index + 1; else 0.
     };
 
     std::uint8_t type = 0;
@@ -155,35 +161,114 @@ struct TransactionSide {
     std::array<Leg, device_limits::transaction_legs> legs{};
     std::uint8_t data_count = 0;
     std::array<Datum, device_limits::transaction_data> data{};
+    std::uint8_t offer_count = 0;
+    std::array<Datum, device_limits::transaction_message> offer{};
+    std::uint8_t answer_count = 0;
+    std::array<Datum, device_limits::transaction_message> answer{};
+    bool late = false; ///< An initiator's: its request's action or its legs take amounts from the answer.
 
     std::span<const Leg> leg_list() const {
         return std::span(legs).first(leg_count);
     }
 
-    /// Bytes of its data, each value at its width.
-    std::size_t data_bytes() const {
+    std::span<const Datum> data_list() const {
+        return std::span(data).first(data_count);
+    }
+
+    std::span<const Datum> offer_list() const {
+        return std::span(offer).first(offer_count);
+    }
+
+    std::span<const Datum> answer_list() const {
+        return std::span(answer).first(answer_count);
+    }
+
+    /// Bytes of `list`, each value at its width.
+    static std::size_t bytes(std::span<const Datum> list) {
         std::size_t out = 0;
 
-        for (std::size_t i = 0; i < data_count; ++i)
-            out += value_width(data[i].max);
+        for (const auto& datum : list)
+            out += value_width(datum.max);
 
         return out;
     }
 
-    /// The units `leg` moves, with `data` the transaction's data at their widths.
-    std::uint32_t units(const Leg& leg, std::span<const std::uint8_t> data) const {
-        const auto at = datum(leg);
-        return !leg.datum                   ? leg.amount
-               : at.offset + at.width <= data.size() ? static_cast<std::uint32_t>(load_value(data, at))
-                                                     : 0;
+    /// Bytes of its data, each value at its width.
+    std::size_t data_bytes() const {
+        return bytes(data_list());
     }
 
-    /// Sets the units `leg` moves to `units`, in its data word in `data`.
-    void set_units(const Leg& leg, std::span<std::uint8_t> data, std::uint32_t units) const {
+    std::size_t offer_bytes() const {
+        return bytes(offer_list());
+    }
+
+    std::size_t answer_bytes() const {
+        return bytes(answer_list());
+    }
+
+    /// Bytes of what an offer carries: the data, then the offer.
+    std::size_t sent_bytes() const {
+        return data_bytes() + offer_bytes();
+    }
+
+    /// Bytes of all its words: the data, the offer, then the answer.
+    std::size_t word_bytes() const {
+        return sent_bytes() + answer_bytes();
+    }
+
+    /// Word `index` (from 1) of data, offer and answer, in that order; nothing past them.
+    std::optional<Datum> word(std::size_t index) const {
+        if (index == 0)
+            return std::nullopt;
+
+        if (index <= data_count)
+            return data[index - 1];
+
+        if (index <= std::size_t{data_count} + offer_count)
+            return offer[index - 1 - data_count];
+
+        if (index <= std::size_t{data_count} + offer_count + answer_count)
+            return answer[index - 1 - data_count - offer_count];
+
+        return std::nullopt;
+    }
+
+    /// Whether word `index` (from 1) is an entry of the answer.
+    bool in_answer(std::size_t index) const {
+        return index > std::size_t{data_count} + offer_count && word(index).has_value();
+    }
+
+    /// Where word `index` (from 1) lies in the words, or nowhere (width 0).
+    Placement place(std::size_t index) const {
+        Placement at{};
+
+        for (std::size_t i = 1; i <= index; ++i) {
+            const auto found = word(i);
+
+            if (!found)
+                return {};
+
+            at.offset = static_cast<std::uint16_t>(at.offset + at.width);
+            at.width = value_width(found->max);
+        }
+
+        return index ? at : Placement{};
+    }
+
+    /// The units `leg` moves, with `words` the transaction's words at their widths.
+    std::uint32_t units(const Leg& leg, std::span<const std::uint8_t> words) const {
+        const auto at = datum(leg);
+        return !leg.datum                   ? leg.amount
+               : at.offset + at.width <= words.size() ? static_cast<std::uint32_t>(load_value(words, at))
+                                                      : 0;
+    }
+
+    /// Sets the units `leg` moves to `units`, in its word in `words`.
+    void set_units(const Leg& leg, std::span<std::uint8_t> words, std::uint32_t units) const {
         const auto at = datum(leg);
 
-        if (leg.datum && at.offset + at.width <= data.size())
-            store_value(data, at, units);
+        if (leg.datum && at.offset + at.width <= words.size())
+            store_value(words, at, units);
     }
 
     /// Whether the other side gives anything, so that it holds an escrow until this side confirms.
@@ -196,16 +281,22 @@ struct TransactionSide {
         return std::any_of(legs.begin(), legs.begin() + leg_count, [](const Leg& leg) { return leg.gives; });
     }
 
-    /// Where `leg`'s data word lies in the data, or nowhere (width 0).
+    /// Whether the initiator's request reads the answer, so that it may decline at the accept.
+    bool checked() const {
+        return answer_count != 0;
+    }
+
+    /**
+     * Whether the responder holds its part back until the initiator says how it ended: when it gives, and when the
+     * initiator may decline. Then the initiator always answers its accept.
+     */
+    bool responder_holds() const {
+        return checked() || (role == TransactionRole::Responder ? gives() : receives());
+    }
+
+    /// Where `leg`'s word lies in the words, or nowhere (width 0).
     Placement datum(const Leg& leg) const {
-        Placement at{};
-
-        for (std::size_t i = 0; leg.datum && i < data_count && i < leg.datum; ++i) {
-            at.offset = static_cast<std::uint16_t>(at.offset + at.width);
-            at.width = value_width(data[i].max);
-        }
-
-        return leg.datum && leg.datum <= data_count ? at : Placement{};
+        return place(leg.datum);
     }
 };
 

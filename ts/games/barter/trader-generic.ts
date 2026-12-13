@@ -2,6 +2,8 @@ import { defineAdapter } from "../authoring.js";
 import type { trader } from "./game.js";
 
 // Device type "generic": a button per event.
+let failures = 0;
+let last = "";
 defineAdapter<typeof trader>(game => ({
   on: {
     earn: () => game.events.earn(),
@@ -21,11 +23,17 @@ defineAdapter<typeof trader>(game => ({
     coax: () => game.events.coax(),
     mix: () => game.events.mix(),
     zbid: () => game.events.zbid(),
-    zfine: () => game.events.zfine(),
     zhalt: () => game.events.zhalt(),
+    zquote: () => game.events.zquote(),
+    zstock: () => game.events.zstock(),
   },
-  render() {
+  render(_paused, _now, reason, _guestType, _guestId, _guestRefused, tradeType, tradeFailure) {
+    // What did not come about is the screen's alone: a failed trade changes no state.
+    if (reason === "tradeFailed") {
+      failures += 1;
+      last = `${tradeType} ${tradeFailure}`;
+    }
     return `coins=${game.state.coins.get()} gold=${game.state.gold.get()} goods=${game.state.goods.get()} ` +
-      `gems=${game.state.gems.get()}`;
+      `gems=${game.state.gems.get()} failed=${failures}${last ? ` (${last})` : ""}`;
   },
 }));

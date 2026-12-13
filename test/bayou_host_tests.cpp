@@ -1415,8 +1415,9 @@ void guest_buys_under_a_partial_root(Field& field) {
             std::ranges::count(outbox.requests(), std::uint8_t{0}, &tet::partial::Outbox::Request::type) == 0);
 }
 
-/// Transactions in two halves within a visit, started by the truck and by the box: both halves, or the starter's error
-/// where the other refuses or its own cannot apply; the box's records replay to the same.
+/// Transactions in two halves within a visit, started by the truck and by the box: both halves, or nothing where the
+/// other refuses or the starter's own half cannot apply, the box's render told of its own failed trade; the box's
+/// records replay to the same.
 void visits_in_halves(Field& field) {
     FakeCard card(1600), empty(1601);
     const auto cargo = [](const auto& visit) { return +visit.slot.state[0]; };
@@ -1431,12 +1432,15 @@ void visits_in_halves(Field& field) {
     for (auto served = box(field.a(), 0); served < 3; ++served)
         require(field.a().input("serve", field._now));
 
-    // The box starts now: a truck with no cargo refuses, as its field would pass its limit.
+    // The box starts now: a truck with no cargo refuses, as its field would pass its limit; nothing changes, and the
+    // box's render is told.
     FakeCard bare(1602);
     visit = field.visit(field.a(), bare, "inspect");
-    require(cargo(visit) == 0 && box(field.a(), 1) == wares - 1 && box(field.a(), 0) == 4);
+    const auto failure = field.a().partial()->local()->last_failure();
+    require(cargo(visit) == 0 && box(field.a(), 1) == wares - 1 && box(field.a(), 0) == 3 && failure &&
+            failure->why == tet::FailedTrade::Why::Refused);
     visit = field.visit(field.a(), empty, "inspect");
-    require(cargo(visit) == 1 && box(field.a(), 1) == wares - 2 && box(field.a(), 0) == 4);
+    require(cargo(visit) == 1 && box(field.a(), 1) == wares - 2 && box(field.a(), 0) == 3);
 
     // Both: the box takes the last cargo, so the truck's request cannot apply and it does nothing.
     visit = field.visit(field.a(), card, "haggle");
@@ -1444,11 +1448,11 @@ void visits_in_halves(Field& field) {
 
     field.settle();
     field.reboot_a();
-    require(box(field.a(), 1) == wares - 3 && box(field.a(), 0) == 4);
+    require(box(field.a(), 1) == wares - 3 && box(field.a(), 0) == 3);
 }
 
 /// A box with no ware left refuses a truck's purchase: the event still applies, the card gains no ware, and the box
-/// reports its part refused.
+/// journals nothing of the refused trade.
 void refused_purchase(Field& field) {
     using tet::partial::Report;
     FakeCard card(1700);
@@ -1461,7 +1465,7 @@ void refused_purchase(Field& field) {
     require(box(field.a(), 1) == 0);
     const auto visit = field.visit(field.a(), card, "buy");
     require(visit.journaled && !visit.event_refused && visit.slot.state[13] == bought && box(field.a(), 1) == 0);
-    // The box's ending stays on it: its newest `R` record.
+    // A refused trade leaves no ending: the box's newest `R` record is an earlier purchase's.
     std::optional<Report> report;
     tet::DeviceJournal(&field._a_flash.journal).records([&](const auto&, std::span<const std::uint8_t> bytes, auto) {
         if (bytes[0] == tet::partial::LocalRecords::request_kind) {
@@ -1471,13 +1475,13 @@ void refused_purchase(Field& field) {
 
         return true;
     });
-    require(report && report->ending == tet::partial::Ending::Refused && report->visit);
+    require(report && report->ending == tet::partial::Ending::Settled && report->visit);
 
     const auto inspections = visit.slot.state[5];
     FakeCard laden(1701);
     require(field.visit(field.a(), laden, "load").journaled);
     const auto haggled = field.visit(field.a(), laden, "haggle");
-    require(haggled.slot.state[0] == 2 && haggled.slot.state[5] == inspections + 1 && haggled.slot.state[13] == 0);
+    require(haggled.slot.state[0] == 2 && haggled.slot.state[5] == inspections && haggled.slot.state[13] == 0);
 }
 
 /**

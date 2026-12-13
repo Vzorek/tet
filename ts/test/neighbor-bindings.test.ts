@@ -555,8 +555,7 @@ const ch = charger.far;
 const sale = transaction({ onPart: "loss", giveUpAfter: seconds(9) })
   .move(charger.state.local.stock, player.state.local.charge, 1)
   .response(charger.state.local.stock.atLeast(5), guards().when(charger.state.local.stock.atLeast(20), charger.state.local.stock.subtract(1))
-    .else(charger.state.local.stock.add(1)))
-  .error(match(player.state.local.charge).when(9, sequence(player.state.local.charge.set(1), later.cancel())).else(player.state.local.charge.add(1)));
+    .else(charger.state.local.stock.add(1)));
 player.on("buy", sale).precondition(ch);
 ${body}
 export default definePackage({ classes: [player, charger], root: "partial" });
@@ -579,8 +578,7 @@ export default definePackage({ classes: [player, charger], root: "partial" });
   assert.deepEqual(reaction.arms!.map(arm => [arm.predicates.map(code => own.predicates[code - 1].source), arm.apply.map(item => item.kind)]),
     [[["time"], ["add"]], [[], ["schedule"]]]);
   assert.equal(charger.transactions![0].respond!.arms!.length, 2);
-  assert.deepEqual(own.transactions![0].failed!.arms!.map(arm => arm.apply.map(item => item.kind)), [["set", "set"], ["add"]]);
-  assert.equal([...partialGameSource(own, base.requests!).matchAll(/api\.arm\(\d+, \d+, 2\)/g)].length, 2);
+  assert.equal([...partialGameSource(own, base.requests!).matchAll(/api\.arm\(\d+, \d+, 2\)/g)].length, 1);
 
   // What a rule's record does not hold stays refused, with the reason.
   const problem = async (body: string) => (await read(root(body))).errors.join("\n");

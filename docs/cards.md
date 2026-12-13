@@ -97,10 +97,10 @@ In its `on`, a handler also gets the host's id: `tap: (now, host) => game.events
 The host's `render` hears about the card on its reader:
 
 ```
-render(paused, now, reason, guestType, guestId, guestRefused)
+render(paused, now, reason, guestType, guestId, guestRefused, tradeType, tradeFailure)
 ```
 
-- **`reason`**: `"guestDone"` when all its visits are over and the card may go. Only then is it sure.
+- **`reason`**: `"guestDone"` when all its visits are over and the card may go. Only then is it sure. `"tradeFailed"` when a trade the host started with the card failed, told by the last two arguments ([screens](screens.md#renderpaused-now-reason)).
 - **`guestType`**: `"card"` while one is there.
 - **`guestId`**: its number, once it is accepted.
 - **`guestRefused`**: why it was refused:

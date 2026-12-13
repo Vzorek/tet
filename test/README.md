@@ -243,7 +243,10 @@ each with legs both ways) it checks
 rules: a doubling give-up after the holder's rule filled the field loses nothing;
 `subtract` cannot spend reserved units, and a merged tick whose `subtractClamped` or
 `addClamped` would clamp into a reservation is refused, equal in replay; a lost confirm in
-both modes. One randomized harness (20 seeds by default each) runs both games with
+both modes; the crash table, where a failure changes no state and leaves no record, only the render told; the `0xc6`
+frame with an accept's answer and a decline; and messages (`zquote`, `zstock`): a price from the answer paid at the
+accept, one above what the trader holds or that its own rules spent meanwhile declined, a test of the answer, and a
+lost, resent and never-repeated decline. One randomized harness (20 seeds by default each) runs both games with
 walking, loss, cut links and restarts, the barter holders' rules adding to and taking from
 reserved fields. Every case counts the units on both sides, reserved units
 once: loss never doubles but for what an initiator's reboot allows, doubling never loses,

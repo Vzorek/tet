@@ -100,7 +100,7 @@ Each takes one of three values (`Late`, `root_type.hpp`):
 - **`"atItsTimeIfAlone"`**: placed at its time only if nothing the device did since involved another device or the root; otherwise as `"now"`.
 - **`"atItsTime"`**: placed at its time. What the device did alone and no longer may, it never did; what involved others stays.
 
-*Involving others* (`LateEntries::classify`): a request; starting a transaction or ending a part of one; any change of a value of the game (a `W`), as a device sends its own at once whether anyone is in reach or not; a change of a neighborhood field or of the device's part of an LVar; an `onEnter` or `onLeave`; a card's visit. A timeline event the device applied and a correction never count as its own: they stay.
+*Involving others* (`LateEntries::classify`): a request; starting a transaction or ending a part of one; any change of a value of the game (a `W`), as a device sends its own at once whether anyone is in reach or not; a change of a neighborhood field or of the device's part of an LVar; an `onEnter` or `onLeave`; a card's visit. A trade that was refused or declined did not happen and is none: neither side journals it, and a responder's held part that ends declined counts neither. A timeline event the device applied and a correction never count as its own: they stay.
 
 Placing (`LateEntries::rebuild`): the device replays its records since the last placing, from the snapshot before them, in their order. Within a placed pause, its own events and ticks made in it, give or take a second (`LateEntries::margin_ms`), are left out. A placed timeline event goes before the first event or tick made at or after its time, with that game time, and a merged run of ticks (`C`) is split around it. Its own events made after the earliest entry's time are tried again, and dropped where they no longer apply; the rest must apply as before, a transaction's giving part too. If one does not, the device takes the latest entry `"now"` and tries again with the others. Several entries heard together are placed in one pass, by time.
 
@@ -110,7 +110,7 @@ Placing (`LateEntries::rebuild`): the device replays its records since the last 
 - **Taken now**: an entry older than the device's first record of the session that is still in its journal, as when the journal is reused under a full root; one heard while its journal is full; one heard before a power cut that came before its `U`.
 - **Memory.** The records a device replays come into RAM, at most 64 KB (`LocalPlay::late_bytes`); beyond that it takes the entries `"now"`.
 
-The build warns of `"atItsTimeIfAlone"` where a class's own events always involve others (`GAME1026`, `late-alone.ts`): a tick or a timer that does so makes almost every stretch count whole; a button, every stretch in which it is pressed; a class whose only events are `onEnter` and `onLeave` is named too.
+The build warns of `"atItsTimeIfAlone"` where a class's own events always involve others (`GAME1026`, `late-alone.ts`): a tick or a timer that does so makes almost every stretch count whole; a button, every stretch in which it is pressed; a class whose only events are `onEnter` and `onLeave` is named too. A neighborhood field that other classes read only in a transaction's message is named with the advice to make it `local`.
 
 ## Provisioning
 

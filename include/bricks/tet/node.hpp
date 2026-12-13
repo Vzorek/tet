@@ -1195,6 +1195,7 @@ class Node {
         std::optional<Guest> guest;
         std::vector<std::uint8_t> view;
         std::uint64_t at = 0;
+        std::uint32_t failures = 0; ///< The session's failed trades shown.
     };
 
     std::optional<Shown> m_shown;
@@ -1238,8 +1239,9 @@ class Node {
     }
 
     /**
-     * Why the renderer runs at `local_ms`, if it does: a visit finished, what it reads changed (the session, the pause, the
-     * guest or the state), or its period passed with nothing changed.
+     * Why the renderer runs at `local_ms`, if it does: a visit finished, a trade this device started failed, what it
+     * reads changed (the session, the pause, the guest or the state), or its period passed with nothing changed. A
+     * failed trade renders at the next call after a visit's end; of several between two calls, the last.
      */
     std::optional<RenderReason> due(std::uint64_t local_ms) {
         const auto view = m_session ? m_session->view() : std::span<const std::uint8_t>{};
@@ -1251,12 +1253,16 @@ class Node {
                              m_shown->guest != guest ||
                              !std::ranges::equal(m_shown->view, view);
         const auto done = std::exchange(m_done, false);
+        const auto failures = m_session ? m_session->failures() : 0;
+        const auto failed = m_shown && failures > m_shown->failures;
 
-        if (!done && !changed && local_ms >= m_shown->at && local_ms - m_shown->at < render_period_ms)
+        if (!done && !failed && !changed && local_ms >= m_shown->at && local_ms - m_shown->at < render_period_ms)
             return std::nullopt;
 
-        m_shown = Shown{.paused = paused, .provisioning = provisioning, .guest = guest, .view = {view.begin(), view.end()}, .at = local_ms};
-        return done ? RenderReason::GuestDone : changed ? RenderReason::Changed : RenderReason::Periodic;
+        const auto shown = done && m_shown ? m_shown->failures : failures;
+        m_shown = Shown{.paused = paused, .provisioning = provisioning, .guest = guest, .view = {view.begin(), view.end()}, .at = local_ms,
+                        .failures = shown};
+        return done ? RenderReason::GuestDone : failed ? RenderReason::TradeFailed : changed ? RenderReason::Changed : RenderReason::Periodic;
     }
 
     /// Before every command naming a session.

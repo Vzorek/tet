@@ -148,7 +148,7 @@ One list of records, only ever added to (`device_journal.hpp`), kept by the comp
 
 A tick costs a record each time it fires, unless its firings merge into a `C`: with a partial root, those that change only the device's own state. An `E` of a tick takes some 9 bytes and what it records, so a tick every 100 ms fills about 316 KB an hour, and a 576 KB journal in under 2 hours; once a second, in about 18. The build warns of a tick under a second apart (`GAME1025`, `tick-cost.ts`).
 - **`L`**: a timeline event and what it did.
-- **`R`**: a request, or the end of a transaction, which is numbered 0 and not sent to a partial root. **`H`**: a promise to give something in one.
+- **`R`**: a request, or the end of a transaction, which is numbered 0 and not sent to a partial root; it holds the trade's data and messages. A refused or declined trade has none, but for a held part's decline. **`H`**: a promise to give something in one, or to wait for the initiator's decision on a tested answer.
 - **`V`**: what a card did here; under a partial root only with a late setting ([only what a game uses](architecture.md#only-what-a-game-uses)).
 - **`W`**: a change of a value of the game. **`A`**: a page of the root's last answer, one record each.
 - **`X`**: a correction: values the organizer set, or with `"liveCorrections"` a merge the root sent, to run on the device's own state.

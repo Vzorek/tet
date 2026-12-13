@@ -34,6 +34,8 @@ export type Ref =
   | { readonly kind: "classId"; readonly cls: object }
   | { readonly kind: "capture"; readonly binding: object; readonly name: string; readonly data?: boolean }
   | { readonly kind: "neighborValue"; readonly binding: object; readonly name: string }
+  /** An entry of a transaction's offer or answer (`t.offer.gold`), `transaction` the chain's first record. */
+  | { readonly kind: "message"; readonly transaction: object; readonly message: "offer" | "answer"; readonly name: string }
   | { readonly kind: "self" };
 
 /** A check the API makes as it is called, which the reader reports at `site` (argument `arg`). */
@@ -478,11 +480,18 @@ export function createAuthoring(): Authoring {
 
   /**
    * `transaction({ onPart }).request(...).response(...)`: an action, longer with each call, as `arms`; which neighbor it is
-   * with is its rule's (device-class.ts `startTransaction`).
+   * with is its rule's (device-class.ts `startTransaction`). `offer` and `answer`, the entries of its two messages as
+   * its options declare them, are on every chain of it: `t.offer.gold`.
    */
-  function transaction(chain: object): object {
-    for (const name of ["request", "move", "moveUpTo", "response", "error"]) {
-      Object.defineProperty(chain, name, { value: (...args: unknown[]) => transaction(record(`Transaction.${name}`, args, chain)) });
+  function transaction(chain: object, first = chain): object {
+    for (const name of ["request", "move", "moveUpTo", "response"]) {
+      Object.defineProperty(chain, name, { value: (...args: unknown[]) => transaction(record(`Transaction.${name}`, args, chain), first) });
+    }
+    const options = codecs(callOf(first)?.args[0]);
+    for (const message of ["offer", "answer"] as const) {
+      const entries = Object.fromEntries(Object.keys(codecs(options[message])).map(name =>
+        [name, handle({ kind: "message", transaction: first, message, name }, u32Reads)]));
+      Object.defineProperty(chain, message, { value: entries, enumerable: false });
     }
     return chain;
   }
@@ -523,7 +532,7 @@ export function createAuthoring(): Authoring {
     invariant: plainCall("invariant"), total: aggregate("total"), highest: aggregate("highest"), lowest: aggregate("lowest"),
     count: aggregate("count"), exactlyOne: plainCall("exactlyOne"), conserved: plainCall("conserved"),
     random: { ...codec("random", ["u32", "list"]), capture: capturing("random.capture") },
-    event: codec("event", ["u32", "device", "list", "key"]),
+    event: codec("event", ["u32", "device", "list", "key", "flag"]),
     setup: {
       number: plainCall("setup.number"), Flag: plainCall("setup.Flag"), fromIdentifier: plainCall("setup.fromIdentifier"),
       names, key: plainCall("setup.key"),

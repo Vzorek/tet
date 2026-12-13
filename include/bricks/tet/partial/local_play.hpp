@@ -642,6 +642,15 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         return m_full;
     }
 
+    /// Trades this device started that failed since it booted, and the last of them, for the render (docs/screens.md).
+    std::uint32_t failures() const {
+        return m_failures;
+    }
+
+    std::optional<FailedTrade> last_failure() const {
+        return m_failure;
+    }
+
     /// Events and timeline events the last `open` replayed through the class.
     std::size_t replayed() const {
         return m_replayed;
@@ -667,11 +676,11 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         return m_merge ? m_merge->count * m_merge->firings.size() : 0;
     }
 
-    /// The bytes of transaction `type`'s data, as an offer carries them, if this class takes part in it.
+    /// The bytes of transaction `type`'s data and offer, as an offer carries them, if this class takes part in it.
     std::optional<std::size_t> offer_bytes(std::uint8_t type) const {
         const auto* side = m_game.transaction(type, Role::Initiator);
         side = side ? side : m_game.transaction(type, Role::Responder);
-        return side ? std::optional(side->data_bytes()) : std::nullopt;
+        return side ? std::optional(side->sent_bytes()) : std::nullopt;
     }
 
     /**
@@ -679,20 +688,20 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
      * docs/architecture.md). One for another device, of a type this class
      * does not respond to, or from another class is ignored. A duplicate gets the stored answer, an older one stale; a
      * new initiator that finds the responder table full or a timeline event waiting, or an accept that finds every
-     * escrow slot taken, gets no answer, and the initiator sends it again. Otherwise it is accepted or refused
-     * (late, by the rule's guard or action tried on a copy, without the funds for this side's legs or room for the
-     * initiator's). A part that ends
-     * there (refused, or accepted without legs to give) journals its ending, which applies it, and then owes its
-     * answer; an accept that gives journals its held mark, keeps an escrow in RAM that reserves its legs and room for
-     * the initiator's, applies nothing until its ending and sends its
-     * accept with the escrow's resends. Applied when it answered.
+     * escrow slot taken, gets no answer, and the initiator sends it again; so does a duplicate of an accepted one whose
+     * answer this device no longer holds. Otherwise it makes the type's answer, if it declares one, and is accepted or
+     * refused (late, by the rule's guard or action tried on a copy, without the funds for this side's legs or room for
+     * the initiator's, or an answer it cannot make). A refused part journals nothing and owes its refuse; one accepted
+     * holding nothing back journals its ending, which applies it, and then owes its accept; an accept that holds its part back (it gives, or the initiator may decline) journals its held mark, keeps
+     * an escrow in RAM that reserves its legs and room for the initiator's, applies nothing until its ending and sends
+     * its accept, with its answer, with the escrow's resends. Applied when it answered.
      */
     Result offer(std::size_t initiator_class, const OfferFrame& offer, bayou::DeviceTime time) {
         const auto initiator = offer.sender;
         const auto* side = m_game.transaction(offer.type, Role::Responder);
         const auto offered = offer.values();
 
-        if (offer.responder != m_owner || initiator == m_owner || !side || offered.size() != side->data_bytes() ||
+        if (offer.responder != m_owner || initiator == m_owner || !side || offered.size() != side->sent_bytes() ||
             side->counterpart_class != initiator_class)
             return Result::Ignored;
 
@@ -700,7 +709,11 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             const auto kind = offer.sequence < last->sequence ? Kind::Stale
                               : last->accepted                ? Kind::Accept
                                                               : Kind::Refuse;
-            m_book.owe({.counterpart = initiator, .sequence = offer.sequence, .kind = kind});
+
+            // An open escrow resends its accept with its answer; once it ended, the answer is gone.
+            if (kind != Kind::Accept || !side->checked())
+                m_book.owe({.counterpart = initiator, .sequence = offer.sequence, .kind = kind, .type = offer.type});
+
             return Result::Ignored;
         } else if ((!last && !m_book.room(time.game)) || m_event_waits) {
             return Result::Ignored;
@@ -711,6 +724,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
         auto accepted = false;
         auto candidate = m_state;
+        std::vector<std::uint8_t> words(offered.begin(), offered.end());
 
         if (offer.give_up > time.game) {
             Live reads(m_interactions, time);
@@ -722,11 +736,17 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                 call.reset(); // A failed poll refuses, like a false guard.
             }
 
-            accepted = call && decide(m_game, candidate, *side, *call, context(0, initiator), reads, offered);
+            const auto answer = answered(m_game, m_state, *side, offered, context(0, initiator));
+            accepted = answer && call;
+
+            if (accepted) {
+                words.insert(words.end(), answer->begin(), answer->end());
+                accepted = decide(m_game, candidate, *side, *call, context(0, initiator), reads, words);
+            }
         }
 
         // A new escrow needs a slot: with none free the offer goes unanswered, and the initiator sends it again.
-        if (accepted && side->gives() && m_book.full())
+        if (accepted && Replay::holds(*side) && m_book.full())
             return Result::Ignored;
 
         Report report{.transaction = offer.type,
@@ -734,22 +754,24 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                       .ending = accepted ? Ending::Settled : Ending::Refused,
                       .sequence = offer.sequence,
                       .counterpart = initiator};
-        std::ranges::copy(offered, report.data.begin());
+        std::ranges::copy(accepted ? std::span<const std::uint8_t>(words) : offered, report.data.begin());
 
-        // A part that ends here (refused, or accepted without legs to give) journals its ending before it answers; one
-        // that gives journals its held mark.
-        const auto ends = !accepted || !side->gives();
+        // A refused part did not happen: it journals nothing. An accepted part that holds nothing back journals its
+        // ending before it answers; one that holds its part back journals its held mark.
+        const auto ends = !accepted || !Replay::holds(*side);
         const auto changes = ends ? Changes{} : Changes::between(m_game, m_state, candidate);
 
-        if (ends ? !finish(report, changes, time) : !hold(report, changes))
+        if (accepted && (ends ? !finish(report, changes, time) : !hold(report, changes)))
             return Result::Full;
 
         m_book.resolve(
             {.initiator = initiator, .sequence = offer.sequence, .give_up = offer.give_up, .accepted = accepted});
 
         if (ends) {
-            m_book.owe(
-                {.counterpart = initiator, .sequence = offer.sequence, .kind = accepted ? Kind::Accept : Kind::Refuse});
+            m_book.owe({.counterpart = initiator,
+                        .sequence = offer.sequence,
+                        .kind = accepted ? Kind::Accept : Kind::Refuse,
+                        .type = offer.type});
             return Result::Applied;
         }
 
@@ -760,26 +782,31 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     }
 
     /**
-     * An answer from neighbor `sender` heard at `time` (steps 3 to 5). To an open offer of this device: accept settles
-     * it (the responder's legs credited into the room reserved for them), refuse releases its reservations, stale
-     * gives it up. An accept for one it closed gets the confirm again if it credited the responder's legs, else
-     * abandoned. To this device's escrow as a responder: confirm settles it, abandoned ends it by its mode. Applied
-     * when its ending was journaled.
+     * An answer from neighbor `sender` heard at `time` (steps 3 to 5), with `values`, an accept's answer. To an open
+     * offer of this device: accept settles it (the responder's legs credited into the room reserved for them), but for
+     * a type whose request tests the answer, which it tests again on `values` first: if it fails, the part ends
+     * declined, as if it had not happened; refuse releases its reservations, stale gives it up. An accept for one it
+     * closed gets the confirm again, a decline for one refused or declined, and else abandoned. To this device's escrow as a responder: confirm settles
+     * it, decline ends it declined, abandoned ends it by its mode. Applied when its ending was journaled.
      */
-    Result answer(DeviceId sender, const AnswerFrame::Answer& answer, bayou::DeviceTime time) {
+    Result answer(DeviceId sender, const AnswerFrame::Answer& answer, bayou::DeviceTime time,
+                  std::span<const std::uint8_t> values = {}) {
         if (answer.counterpart != m_owner || sender == m_owner)
             return Result::Ignored;
 
-        const auto responder = answer.kind == Kind::Confirm || answer.kind == Kind::Abandoned;
+        const auto responder =
+            answer.kind == Kind::Confirm || answer.kind == Kind::Abandoned || answer.kind == Kind::Decline;
         const auto initiator = responder ? sender : m_owner;
         const auto* escrow = m_book.find(responder ? Role::Responder : Role::Initiator, initiator, answer.sequence);
 
         if (!escrow || escrow->counterpart != sender) {
             if (answer.kind == Kind::Accept) {
-                const auto settled = m_book.settled(sender, answer.sequence).value_or(false);
+                const auto ended = m_book.ended(sender, answer.sequence);
                 m_book.owe({.counterpart = sender,
                             .sequence = answer.sequence,
-                            .kind = settled ? Kind::Confirm : Kind::Abandoned});
+                            .kind = ended == Ending::Settled ? Kind::Confirm
+                                    : ended == Ending::Refused || ended == Ending::Declined ? Kind::Decline
+                                                                                            : Kind::Abandoned});
             }
 
             return Result::Ignored;
@@ -794,8 +821,39 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             ending = Ending::Settled;
         else if (answer.kind == Kind::Abandoned)
             ending = Ending::Abandoned;
+        else if (answer.kind == Kind::Decline)
+            ending = Ending::Declined;
 
-        return end(*escrow, ending, time) ? Result::Applied : Result::Full;
+        auto ended = *escrow;
+        const auto& legs = side(ended.type, ended.role);
+
+        // The second part of the request's test, on the answer.
+        if (answer.kind == Kind::Accept && legs.checked()) {
+            if (values.size() != legs.answer_bytes())
+                return Result::Ignored;
+
+            std::ranges::copy(values, ended.data.begin() + static_cast<std::ptrdiff_t>(legs.sent_bytes()));
+            ended.data_bytes = static_cast<std::uint8_t>(legs.word_bytes());
+
+            if (!tested(m_game, m_state, legs, ended.type, std::span(ended.data).first(ended.data_bytes),
+                        context(0, sender)))
+                ending = Ending::Declined;
+
+            // Amounts from the answer are made now, in the step that settles, on the fields as they are, beside what
+            // its other open transactions reserve: what it cannot pay declines.
+            if (ending == Ending::Settled && legs.late) {
+                const auto in_force = context(0, sender);
+                reserve(m_reserve, escrow->changes, false);
+                const auto changes = requested(m_game, m_state, reported(ended, Ending::Settled), in_force);
+
+                if (changes)
+                    ended.changes = *changes;
+                else
+                    ending = Ending::Declined;
+            }
+        }
+
+        return end(ended, ending, time) ? Result::Applied : Result::Full;
     }
 
     /// Gives up every open transaction whose give-up time has passed by `time.game`, settling its escrow by its mode
@@ -831,13 +889,19 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         }
 
         for (auto& escrow : m_book.escrows()) {
-            const AnswerFrame::Answer accept{
-                .counterpart = escrow.initiator, .sequence = escrow.sequence, .kind = Kind::Accept};
-
             if (escrow.role != Role::Responder || !due(escrow, now))
                 continue;
 
-            if (answers.bytes() + AnswerFrame::bytes(accept) > limit || !answers.add(accept))
+            // Its answer follows the data and the offer in its words.
+            const auto& legs = side(escrow.type, escrow.role);
+            const auto answer = std::span(escrow.data).subspan(legs.sent_bytes(), legs.answer_bytes());
+            const AnswerFrame::Answer accept{.counterpart = escrow.initiator,
+                                             .sequence = escrow.sequence,
+                                             .kind = Kind::Accept,
+                                             .type = escrow.type,
+                                             .value_bytes = static_cast<std::uint8_t>(answer.size())};
+
+            if (answers.bytes() + AnswerFrame::bytes(accept) > limit || !answers.add(accept, answer))
                 break;
 
             sent(escrow, now);
@@ -855,12 +919,14 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                              .type = escrow.type,
                              .responder = escrow.counterpart,
                              .sequence = escrow.sequence,
-                             .give_up = escrow.deadline,
-                             .data_bytes = escrow.data_bytes,
-                             .data = escrow.data};
+                             .give_up = escrow.deadline};
 
             if (escrow.role != Role::Initiator || !m_book.first_with(escrow) || !due(escrow, now))
                 continue;
+
+            // The data and the offer.
+            offer.data_bytes = static_cast<std::uint8_t>(side(escrow.type, escrow.role).sent_bytes());
+            std::copy_n(escrow.data.begin(), offer.data_bytes, offer.data.begin());
 
             if (const auto written = offer.write(output.first(limit))) {
                 sent(escrow, now);
@@ -880,13 +946,13 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     using Role = bayou::TransactionRole;
     using Side = bayou::TransactionSide;
     using Kind = AnswerFrame::Kind;
-    /// A transaction an event starts: its type, the neighbor, its data and the event's game time.
+    /// A transaction an event starts: its type, the neighbor, its data and offer, and the event's game time.
     struct Start {
         std::uint32_t type = 0;
         DeviceId owner = 0;
         std::uint32_t game_time = 0;
         std::uint8_t data_bytes = 0;
-        std::array<std::uint8_t, bayou::device_limits::transaction_data_bytes> data{};
+        std::array<std::uint8_t, bayou::device_limits::transaction_word_bytes> data{}; ///< Its data, then its offer.
     };
 
     /// What a rule emitted while it ran: a device's requests, the transaction it starts and what it changes in shared
@@ -1030,6 +1096,17 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     Transactions m_book;              ///< Escrows, closed and resolved transactions, answers owed.
     Reserve m_reserve;                ///< What a rule run sees reserved (`context`).
     bool m_event_waits = false;       ///< The next timeline event waits for the open transactions: none is added.
+    std::uint32_t m_failures = 0;           ///< Trades this device started that failed (`failures`).
+    std::optional<FailedTrade> m_failure; ///< The last of them.
+
+    /// A trade of type `type` this device started ended with `ending` without settling: tells the render.
+    void failed(std::uint8_t type, Ending ending) {
+        ++m_failures;
+        m_failure = FailedTrade{.type = type,
+                                .why = ending == Ending::Refused    ? FailedTrade::Why::Refused
+                                       : ending == Ending::Declined ? FailedTrade::Why::Declined
+                                                                    : FailedTrade::Why::NoAnswer};
+    }
 
     /**
      * Whether what a run of a visit sent fits after what the visit holds: valid requests that, with the ending of the
@@ -1075,15 +1152,17 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
     /**
      * The guest's run started transaction `start` with this device: resolved whole at once (docs/cards.md), this
-     * device deciding as a responder does, reading the guest, and ending its part as its next record, and the guest's
-     * part ending with it in its slot. False, refusing the run, if the start names another device or the guest lacks
-     * the funds for its legs or room for this side's.
+     * device making its answer and deciding as a responder does, reading the guest, the guest testing its request on
+     * the answer, and this device ending its part as its next record, and the guest's part ending with it in its slot.
+     * A refused trade, or a request that fails on the answer, which declines, did not happen: neither side records or
+     * changes anything. False, refusing the run, if the start names
+     * another device or the guest lacks the funds for its legs or room for this side's.
      */
     bool respond(const bayou::Host::Held::Start& start, Guest& guest) {
         const auto* side = m_game.transaction(start.type, Role::Responder);
         const auto* theirs = guest.game.transaction(start.type, Role::Initiator);
 
-        if (start.owner != m_owner || !side || !theirs || start.data.size() != side->data_bytes())
+        if (start.owner != m_owner || !side || !theirs || start.data.size() != side->sent_bytes())
             return false;
 
         auto trial = current();
@@ -1093,55 +1172,62 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
         fit({guest.game, guest.slot.state, *theirs, card}, {m_game, trial, *side, own}, data);
 
+        const auto sent = data;
+        const auto answer = answered(m_game, trial, *side, sent, own);
+        if (answer)
+            data.insert(data.end(), answer->begin(), answer->end());
+
         Report report{.transaction = static_cast<std::uint8_t>(start.type), .counterpart = m_owner};
         std::ranges::copy(data, report.data.begin());
 
+        // What the guest pays: amounts from the answer are known within the visit.
         const auto changes = requested(guest.game, guest.slot.state, report, card);
 
-        if (!changes)
+        if (!changes && !theirs->late)
             return false;
 
         std::optional<Game::Call> call;
 
         try {
-            call = m_game.respond(start.type, data, m_values, &*m_visit);
+            call = m_game.respond(start.type, sent, m_values, &*m_visit);
         } catch (const std::runtime_error&) {
             call.reset(); // A failed poll refuses, like a false guard.
         }
 
-        const auto accepted = call && decide(m_game, trial, *side, *call, own, *m_visit, data);
+        auto accepted = answer && call && decide(m_game, trial, *side, *call, own, *m_visit, data);
+        const auto declined = accepted && (!changes || !tested(guest.game, guest.slot.state, *theirs, start.type, data,
+                                                               guest.context(m_owner)));
+        accepted = accepted && !declined;
+
+        // A refused or declined trade did not happen: neither side records or changes anything.
+        if (!accepted)
+            return true;
+
         report.role = Role::Responder;
-        report.ending = accepted ? Ending::Settled : Ending::Refused;
+        report.ending = Ending::Settled;
         report.sequence = guest.slot.events;
         report.counterpart = guest.card;
-        stage(report, accepted && side->gives() ? Changes::between(m_game, current(), trial) : Changes{},
-              *m_visit);
+        stage(report, Replay::holds(*side) ? Changes::between(m_game, current(), trial) : Changes{}, *m_visit);
 
-        // The guest's `request` or `error` that applies takes the next card event number, as any run of its logic.
-        const auto outcome = guest.game.outcome(accepted ? Game::Entry::Settled : Game::Entry::Failed, start.type, data,
-                                                m_values);
-
-        if (accepted)
-            changes->apply(guest.game, guest.slot.state);
-
-        if (outcome && (accepted || conclude(guest.game, guest.slot.state, *outcome, guest.context(m_owner), guest.reads,
-                                             Game::Phases::Both)))
-            ++guest.slot.events;
-
+        // The guest's part takes the next card event number, as any run of its logic.
+        changes->apply(guest.game, guest.slot.state);
+        ++guest.slot.events;
         return true;
     }
 
     /**
-     * This device's `onEnter` started transaction `start` with the guest: resolved whole at once, the guest deciding on
-     * its card state as a responder does, its accepted part taking a card event number, and this device's part ending
-     * after its `E`, as its next record. False if the start names another device, or this device lacks the funds for
-     * its changes.
+     * This device's `onEnter` started transaction `start` with the guest: resolved whole at once, the guest making its
+     * answer and deciding on its card state as a responder does, its accepted part taking a card event number, this
+     * device testing its request on the answer, and its part ending after its `E`, as its next record. A refused trade,
+     * or a request that fails on the answer, which declines, did not happen: neither side records or changes anything,
+     * and the render hears of it. False if the start names another device, or this device lacks
+     * the funds for its changes.
      */
     bool initiate(const bayou::Host::Held::Start& start, Guest& guest) {
         const auto* side = m_game.transaction(start.type, Role::Initiator);
         const auto* theirs = guest.game.transaction(start.type, Role::Responder);
 
-        if (start.owner != guest.card || !side || !theirs || start.data.size() != side->data_bytes())
+        if (start.owner != guest.card || !side || !theirs || start.data.size() != side->sent_bytes())
             return false;
 
         auto data = start.data;
@@ -1149,6 +1235,11 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         const auto card = guest.context(m_owner);
 
         fit({m_game, current(), *side, own}, {guest.game, guest.slot.state, *theirs, card}, data);
+
+        const auto sent = data;
+        const auto answer = answered(guest.game, guest.slot.state, *theirs, sent, card);
+        if (answer)
+            data.insert(data.end(), answer->begin(), answer->end());
 
         Report report{.transaction = static_cast<std::uint8_t>(start.type),
                       .role = Role::Responder,
@@ -1159,7 +1250,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
         const auto changes = requested(m_game, current(), report, own);
 
-        if (!changes)
+        if (!changes && !side->late)
             return false;
 
         report.counterpart = m_owner;
@@ -1167,20 +1258,26 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         std::optional<Game::Call> call;
 
         try {
-            call = guest.game.respond(start.type, data, m_values, &guest.reads);
+            call = guest.game.respond(start.type, sent, m_values, &guest.reads);
         } catch (const std::runtime_error&) {
             call.reset();
         }
 
-        const auto accepted = call && decide(guest.game, state, *theirs, *call, card, guest.reads, data);
+        auto accepted = answer && call && decide(guest.game, state, *theirs, *call, card, guest.reads, data);
+        const auto declined =
+            accepted && (!changes || !tested(m_game, current(), *side, start.type, data, context(0, guest.card)));
+        accepted = accepted && !declined;
 
-        if (accepted) {
-            guest.slot.state = state;
-            ++guest.slot.events;
+        // A refused or declined trade did not happen: nothing is recorded, and the render hears of it.
+        if (!accepted) {
+            failed(static_cast<std::uint8_t>(start.type), declined ? Ending::Declined : Ending::Refused);
+            return true;
         }
 
+        guest.slot.state = state;
+        ++guest.slot.events;
         report.role = Role::Initiator;
-        report.ending = accepted ? Ending::Settled : Ending::Refused;
+        report.ending = Ending::Settled;
         report.counterpart = guest.card;
         stage(report, *changes, *m_visit);
         return true;
@@ -1331,7 +1428,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         // One time for both its records, no earlier than the last write's: the session clock may step back.
         const auto made = std::max({m_written_at, time.session, heard(time.session)});
         m_staged.write.when = made;
-        const auto started = m_staged.started;
+        auto started = m_staged.started;
         const auto* starts = started ? m_game.transaction(started->type, Role::Initiator) : nullptr;
 
         if (started && (!starts || started->owner == 0))
@@ -1348,8 +1445,12 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         std::optional<Changes> changes;
 
         if (started) {
+            // The fields its offer passes on, with its other open transactions' reservations applied.
+            pass_on(m_game, candidate, starts->offer_list(), starts->data_bytes(), started->data, context());
             Report report{.transaction = static_cast<std::uint8_t>(started->type), .counterpart = started->owner};
             report.data = started->data;
+            // What it knows now: amounts from the answer at their entries' minimums, made true at the accept.
+            least(*starts, report.data);
             changes = requested(m_game, candidate, report, context());
 
             if (!changes)
@@ -1497,7 +1598,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     static std::optional<Changes> requested(Game& game, const State& state, const Report& report,
                                             bayou::ExecutionContext context) {
         const auto& side = *game.transaction(report.transaction, Role::Initiator);
-        const auto data = std::span(report.data).first(side.data_bytes());
+        // All its words: the request reads no answer (the build refuses it), which is zeros until one comes.
+        const auto data = std::span(report.data).first(side.word_bytes());
         std::vector<std::uint8_t> values(Game::max_record_bytes);
         auto after = state;
         context.counterpart = report.counterpart;
@@ -1514,6 +1616,92 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         return Changes::between(game, state, after);
     }
 
+    /// Writes each answer entry of `side` at its minimum into `words`, after the data and the offer.
+    static void least(const Side& side, std::span<std::uint8_t> words) {
+        auto offset = side.sent_bytes();
+
+        for (const auto& entry : side.answer_list()) {
+            const auto width = bayou::value_width(entry.max);
+
+            if (offset + width <= words.size())
+                bayou::store_value(words, {.offset = static_cast<std::uint16_t>(offset), .width = width}, entry.min);
+
+            offset += width;
+        }
+    }
+
+    /**
+     * The values of the entries of `list` (at `offset` in `words`) that pass a field of `state` on, as the sender's
+     * other open transactions would leave them if they settled (`context`'s reservations applied), each within its
+     * entry's range.
+     */
+    static void pass_on(const Game& game, const State& state, std::span<const Side::Datum> list, std::size_t offset,
+                        std::span<std::uint8_t> words, const bayou::ExecutionContext& context) {
+        for (const auto& entry : list) {
+            const auto width = bayou::value_width(entry.max);
+
+            if (entry.field && entry.field <= game.field_count() && offset + width <= words.size()) {
+                const auto field = static_cast<std::size_t>(entry.field - 1);
+                const auto out = field < context.outgoing.size() ? context.outgoing[field] : 0;
+                const auto in = field < context.incoming.size() ? context.incoming[field] : 0;
+                const auto at = game.value(state, field);
+                const auto applied = (at > out ? at - out : 0) + in;
+                bayou::store_value(words, {.offset = static_cast<std::uint16_t>(offset), .width = width},
+                                   std::clamp<std::uint64_t>(applied, entry.min, entry.max));
+            }
+
+            offset += width;
+        }
+    }
+
+    /**
+     * The answer a responder of `game` on `state` makes to an offer of `side`'s type carrying `offered` (data, then
+     * offer): its answer entry run on a copy, the fields it passes on with `context`'s reservations applied. Empty if
+     * the type declares no answer; nothing if it cannot be made (an entry outside its range, a failed poll).
+     */
+    static std::optional<std::vector<std::uint8_t>> answered(Game& game, const State& state, const Side& side,
+                                                             std::span<const std::uint8_t> offered,
+                                                             const bayou::ExecutionContext& context) {
+        if (!side.checked())
+            return std::vector<std::uint8_t>{};
+
+        std::vector<std::uint8_t> values(Game::max_record_bytes);
+        const auto call = game.outcome(Game::Entry::Answer, side.type, offered,
+                                       Game::RecordBytes(values.data(), values.size()));
+        auto copy = state;
+        bayou::Host::Held made;
+
+        try {
+            if (!call || game.execute(copy, *call, context, Replay::Recorded{}, made, Game::Phases::Both) !=
+                             Game::Outcome::Applied || !made.replied || made.answer.size() != side.answer_bytes())
+                return std::nullopt;
+        } catch (const std::runtime_error&) {
+            return std::nullopt;
+        }
+
+        pass_on(game, state, side.answer_list(), 0, made.answer, context);
+        return made.answer;
+    }
+
+    /**
+     * The second part of the request's test of an initiator of `game` on `state`, for transaction `type` whose words
+     * (data, offer and the accept's answer) are `words`: true if it holds, or if the type has no test of the answer.
+     */
+    static bool tested(Game& game, const State& state, const Side& side, std::uint8_t type,
+                       std::span<const std::uint8_t> words, const bayou::ExecutionContext& context) {
+        std::vector<std::uint8_t> values(Game::max_record_bytes);
+        const auto call =
+            game.outcome(Game::Entry::Check, type, words, Game::RecordBytes(values.data(), values.size()));
+
+        if (!call || !side.checked())
+            return true;
+
+        auto probe = state;
+        bayou::Host::Held sent;
+        return game.execute(probe, *call, context, Replay::Recorded{}, sent, Game::Phases::Guard) ==
+               Game::Outcome::Applied;
+    }
+
     /// Adds what `changes` reserve to `out`, or takes it away.
     void reserve(Reserve& out, const Changes& changes, bool add) const {
         for (const auto& change : changes.list()) {
@@ -1524,15 +1712,15 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
     /**
      * What a part's ending does to `state` live, reading `reads`, as the `ahead`th record after the next. A side that
-     * held its part back (`Replay::holds`) makes its `changes` as the ending says (`Replay::made`), an initiator's
-     * `error` then runs; a responder that held nothing takes the initiator's legs and runs its rule's action, polling the
+     * held its part back (`Replay::holds`) makes its `changes` as the ending says (`Replay::made`); a responder that
+     * held nothing takes the initiator's legs and runs its rule's action, polling the
      * physical values it reads now. `report.acted` says whether an action applied: one that breaks a bound or eats
      * into a reservation is skipped. Returns what its record holds after the report.
      */
     std::vector<std::uint8_t> ended(State& state, Report& report, const Changes& changes, const bayou::Reads& reads,
                                     std::uint32_t ahead = 0) {
         const auto& legs = side(report.transaction, report.role);
-        const auto data = std::span(report.data).first(legs.data_bytes());
+        const auto data = std::span(report.data).first(legs.sent_bytes());
         const auto in_force = context(ahead, report.counterpart);
         report.acted = false;
 
@@ -1540,19 +1728,16 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             const auto made = Replay::made(legs, changes, report.ending);
             made.apply(m_game, state);
 
-            // Its own escrow reserves nothing for its action, as its part has ended.
-            if (m_book.find(report.role, report.role == Role::Initiator ? m_owner : report.counterpart, report.sequence))
-                reserve(m_reserve, changes, false);
-
-            if (report.role == Role::Initiator && report.ending != Ending::Settled) {
-                const auto call = m_game.outcome(Game::Entry::Failed, report.transaction, data, m_values);
-                report.acted = call && conclude(m_game, state, *call, in_force, Replay::Recorded{}, Game::Phases::Both);
-            }
+            // Its own escrow reserves nothing for its action, as its part has ended: what it reserved, which an
+            // initiator that took amounts from the answer made anew.
+            if (const auto* open = m_book.find(report.role, report.role == Role::Initiator ? m_owner : report.counterpart,
+                                               report.sequence))
+                reserve(m_reserve, open->changes, false);
 
             return made.encode();
         }
 
-        if (report.ending == Ending::Refused)
+        if (report.ending != Ending::Settled)
             return {};
 
         Replay::move(m_game, state, legs, report.data, false, true);
@@ -1569,7 +1754,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         if (!report.acted)
             return {};
 
-        const auto physical = call->values.subspan(legs.data_bytes());
+        const auto physical = call->values.subspan(legs.sent_bytes());
         return {physical.begin(), physical.end()};
     }
 
@@ -1617,28 +1802,39 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
     /**
      * Ends `escrow` live with `ending` at `time`: journals and applies its ending, then owes the answer that depends on
-     * it. False if the outbox or the journal has no room.
+     * it. An initiator's part that was refused or declined did not happen: it releases what it reserved and journals
+     * nothing; a held responder's decline journals its ending, which changes nothing, to end its held mark. An
+     * initiator's failed part is told to the render. False if the outbox or the journal has no room.
      */
     bool end(Transactions::Escrow escrow, Ending ending, bayou::DeviceTime time) {
-        if (!finish(reported(escrow, ending), escrow.changes, time))
+        const auto initiator = escrow.role == Role::Initiator;
+
+        const auto trace = !initiator || (ending != Ending::Refused && ending != Ending::Declined);
+
+        if (!trace)
+            reserve(m_reserve, escrow.changes, false);
+        else if (!finish(reported(escrow, ending), escrow.changes, time))
             return false;
 
-        const auto initiator = escrow.role == Role::Initiator;
         m_book.remove(escrow.role, escrow.initiator, escrow.sequence);
 
-        if (m_since >= snapshot_every)
+        if (trace && m_since >= snapshot_every)
             snapshot();
 
         if (initiator)
-            m_book.close(
-                {.counterpart = escrow.counterpart, .sequence = escrow.sequence, .settled = ending == Ending::Settled});
+            m_book.close({.counterpart = escrow.counterpart, .sequence = escrow.sequence, .ending = ending});
 
-        // The responder holds its legs in escrow until the initiator says whether it took them.
-        if (initiator && side(escrow.type, escrow.role).receives() &&
-            (ending == Ending::Settled || ending == Ending::Abandoned))
+        if (initiator && ending != Ending::Settled && ending != Ending::Abandoned)
+            failed(escrow.type, ending);
+
+        // A responder that holds its part back waits for the initiator to say whether it settled.
+        if (initiator && side(escrow.type, escrow.role).responder_holds() &&
+            (ending == Ending::Settled || ending == Ending::Abandoned || ending == Ending::Declined))
             m_book.owe({.counterpart = escrow.counterpart,
                         .sequence = escrow.sequence,
-                        .kind = ending == Ending::Settled ? Kind::Confirm : Kind::Abandoned});
+                        .kind = ending == Ending::Settled    ? Kind::Confirm
+                                : ending == Ending::Declined ? Kind::Decline
+                                                             : Kind::Abandoned});
 
         return true;
     }
@@ -1654,7 +1850,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         return report;
     }
 
-    /// The escrow of a giving responder's part `report`, which gives up at game time `deadline`.
+    /// The escrow of a responder's part `report` that holds it back, which gives up at game time `deadline`.
     Transactions::Escrow held_escrow(const Report& report, const Changes& changes, std::uint32_t deadline) const {
         return {.type = report.transaction,
                 .role = Role::Responder,
@@ -1662,7 +1858,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                 .sequence = report.sequence,
                 .counterpart = report.counterpart,
                 .deadline = deadline,
-                .data_bytes = static_cast<std::uint8_t>(side(report.transaction, Role::Responder).data_bytes()),
+                .data_bytes = static_cast<std::uint8_t>(side(report.transaction, Role::Responder).word_bytes()),
                 .data = report.data,
                 .changes = changes};
     }

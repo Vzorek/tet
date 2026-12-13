@@ -285,8 +285,8 @@ struct RequestFrame {
  * @brief `0xc5`: one transaction offer of one initiator to one of its neighbors, sent to neighbours only.
  *
  * It names the transaction type, its responder, the transaction (the initiator's event sequence, which with the
- * sender's device id is unique in the session), the game time at which the initiator gives up, and its data at the widths
- * the type declares (docs/storage.md), with no count: the type fixes the
+ * sender's device id is unique in the session), the game time at which the initiator gives up, and its data and then its
+ * offer at the widths the type declares (docs/storage.md), with no count: the type fixes the
  * data's layout on both sides and the frame's own length bounds it. A device that takes no part in
  * the type does not know its layout, and the offer is not for it. See
  * docs/architecture.md.
@@ -296,7 +296,8 @@ struct OfferFrame {
     /// Tag, session, sender, its class and the type, then the responder, sequence and give-up time, worst case.
     static constexpr std::size_t fixed_bytes =
         1 + session_bytes + device_id_bytes + 1 + 1 + device_id_bytes + sequence_bytes + 5;
-    static constexpr std::size_t max_data_bytes = bayou::device_limits::transaction_data_bytes;
+    static constexpr std::size_t max_data_bytes =
+        bayou::device_limits::transaction_data_bytes + bayou::device_limits::transaction_message_bytes;
     static_assert(fixed_bytes == offer_fixed_bytes);
 
     std::uint32_t session = 0;
@@ -362,11 +363,13 @@ struct OfferFrame {
 
 /**
  * @brief `0xc6`: answers about transactions, sent to neighbours only: from a responder to an initiator (accept, refuse,
- * stale) or back (confirm, abandoned).
+ * stale) or back (confirm, decline, abandoned).
  *
  * An answer names the device it is for and the transaction's sequence; the initiator is the sender of an accept,
- * refuse or stale, and the receiver of a confirm or abandoned. See
- * docs/architecture.md.
+ * refuse or stale, and the receiver of a confirm, decline or abandoned. An accept of a transaction type that declares an
+ * answer carries the answer's entries at their widths: the answer's kind byte holds the kind in its low three bits and
+ * the count of those bytes in its high five, so that any device can step over an answer that is not for it without
+ * knowing the type. See docs/architecture.md.
  */
 struct AnswerFrame {
     static constexpr std::uint8_t tag = 0xc6;
@@ -374,18 +377,27 @@ struct AnswerFrame {
     static constexpr std::size_t answer_bytes = device_id_bytes + sequence_bytes + 1;
     /// Answers of one frame: more than a device's transaction tables ever owe at once.
     static constexpr std::size_t max_answers = 64;
+    /// The bytes of one accept's answer at most, and of the answers of all the accepts of one frame.
+    static constexpr std::size_t max_read_bytes = bayou::device_limits::transaction_message_bytes;
+    static constexpr std::size_t max_values_bytes = 16 * max_read_bytes;
+    static_assert(max_read_bytes < 32, "an accept's value count fits the kind byte's high five bits");
 
     /**
-     * Accept: the responder credited the initiator's legs and holds its own in escrow. Refuse: it refused, for good.
-     * Stale: it already resolved a later transaction of the initiator. Confirm: the initiator credited the responder's
-     * legs. Abandoned: the initiator gave the transaction up.
+     * Accept: the responder agreed; one that holds its part back (it gives, or the initiator may decline) has applied
+     * nothing yet and waits for the initiator's answer, one that holds nothing has ended its part. Refuse: it refused,
+     * for good. Stale: it already resolved a later transaction of the initiator. Confirm: the initiator settled.
+     * Decline: the initiator's request no longer held on the accept's values, and it settled nothing. Abandoned: the
+     * initiator gave the transaction up.
      */
-    enum class Kind : std::uint8_t { Accept = 1, Refuse = 2, Stale = 3, Confirm = 4, Abandoned = 5 };
+    enum class Kind : std::uint8_t { Accept = 1, Refuse = 2, Stale = 3, Confirm = 4, Abandoned = 5, Decline = 6 };
 
     struct Answer {
         DeviceId counterpart = 0; ///< The device the answer is for.
         std::uint32_t sequence = 0;
         Kind kind = Kind::Accept;
+        /// In RAM only, for an accept that a device owes: its transaction type, whose values it reads as it sends it.
+        std::uint8_t type = 0;
+        std::uint8_t value_bytes = 0; ///< The accept's values in the frame's `values`, after the answers' before it.
 
         bool operator==(const Answer&) const = default;
     };
@@ -394,13 +406,25 @@ struct AnswerFrame {
     DeviceId sender = 0;
     std::uint8_t count = 0;
     std::array<Answer, max_answers> answers{};
+    std::uint16_t values_used = 0;
+    std::array<std::uint8_t, max_values_bytes> values{}; ///< The accepts' answers, back to back, in order.
 
     std::span<const Answer> items() const {
         return std::span(answers).first(count);
     }
 
+    /// The values the `index`th answer carries.
+    std::span<const std::uint8_t> values_of(std::size_t index) const {
+        std::size_t at = 0;
+
+        for (std::size_t i = 0; i < index && i < count; ++i)
+            at += answers[i].value_bytes;
+
+        return index < count ? std::span(values).subspan(at, answers[index].value_bytes) : std::span<const std::uint8_t>{};
+    }
+
     static std::size_t bytes(const Answer& answer) {
-        return device_id_bytes + varint_bytes(answer.sequence) + 1;
+        return device_id_bytes + varint_bytes(answer.sequence) + 1 + answer.value_bytes;
     }
 
     std::size_t bytes() const {
@@ -412,10 +436,15 @@ struct AnswerFrame {
         return out;
     }
 
-    bool add(const Answer& answer) {
-        if (count == max_answers)
+    /// Adds `answer` with `read`, an accept's values (none for any other kind). False if the frame has no room.
+    bool add(Answer answer, std::span<const std::uint8_t> read = {}) {
+        if (count == max_answers || read.size() > max_read_bytes || (!read.empty() && answer.kind != Kind::Accept) ||
+            values_used + read.size() > values.size())
             return false;
 
+        answer.value_bytes = static_cast<std::uint8_t>(read.size());
+        std::ranges::copy(read, values.begin() + values_used);
+        values_used = static_cast<std::uint16_t>(values_used + read.size());
         answers[count++] = answer;
         return true;
     }
@@ -425,9 +454,12 @@ struct AnswerFrame {
         bool fits = sender != 0 && count != 0 && writer.byte(tag) && writer.number(session) && writer.value(sender, device_id_bytes) &&
                     writer.byte(count);
 
-        for (const auto& answer : items())
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto& answer = answers[i];
             fits = fits && writer.value(answer.counterpart, device_id_bytes) && writer.number(answer.sequence) &&
-                   writer.byte(static_cast<std::uint8_t>(answer.kind));
+                   writer.byte(static_cast<std::uint8_t>(static_cast<std::uint8_t>(answer.kind) | answer.value_bytes << 3)) &&
+                   writer.bytes(values_of(i));
+        }
 
         if (!fits)
             return std::nullopt;
@@ -441,20 +473,37 @@ struct AnswerFrame {
 
         bayou::detail::PacketReader reader(bytes.subspan(1));
         AnswerFrame out;
+        std::uint8_t count = 0;
 
-        if (!reader.number(out.session) || !reader.value(out.sender, device_id_bytes) || out.sender == 0 || !reader.byte(out.count) ||
-            out.count == 0 || out.count > max_answers)
+        if (!reader.number(out.session) || !reader.value(out.sender, device_id_bytes) || out.sender == 0 || !reader.byte(count) ||
+            count == 0 || count > max_answers)
             return std::nullopt;
 
-        for (auto& answer : std::span(out.answers).first(out.count)) {
-            std::uint8_t kind = 0;
+        for (std::uint8_t i = 0; i < count; ++i) {
+            Answer answer;
+            std::uint8_t byte = 0;
+            std::array<std::uint8_t, max_read_bytes> read{};
 
-            if (!reader.value(answer.counterpart, device_id_bytes) || answer.counterpart == 0 || !reader.number(answer.sequence) ||
-                answer.sequence == 0 || !reader.byte(kind) || kind == 0 ||
-                kind > static_cast<std::uint8_t>(Kind::Abandoned))
+            if (!reader.value(answer.counterpart, device_id_bytes) || answer.counterpart == 0 ||
+                !reader.number(answer.sequence) || answer.sequence == 0 || !reader.byte(byte))
                 return std::nullopt;
 
+            const auto kind = static_cast<std::uint8_t>(byte & 7);
+            const auto length = static_cast<std::size_t>(byte >> 3);
+
+            if (kind == 0 || kind > static_cast<std::uint8_t>(Kind::Decline) || length > max_read_bytes ||
+                (length && kind != static_cast<std::uint8_t>(Kind::Accept)))
+                return std::nullopt;
+
+            for (auto& value : std::span(read).first(length)) {
+                if (!reader.byte(value))
+                    return std::nullopt;
+            }
+
             answer.kind = static_cast<Kind>(kind);
+
+            if (!out.add(answer, std::span(read).first(length)))
+                return std::nullopt;
         }
 
         if (!reader.done())

@@ -71,8 +71,9 @@ constexpr std::uint32_t give_up_ms = 20'000;
 /// the transactions; the stall's advertised `open`.
 constexpr std::size_t Stall = 0, Trader = 1;
 enum StallWord : std::size_t { StallCoins, StallGems, StallGold, StallGoods, Made, StallOpen, Used };
-enum TraderWord : std::size_t { Coins, Earned, Gems, Gold, Goods, Leaking, Refusals, Spent, Tapped, Tip, Wealth, Bid, Who };
-constexpr std::uint8_t mix = 3, sell = 5, swap = 6, tip = 7, vend = 8, ward = 9; // Coded in the order the rules are read, by name.
+enum StallZWord : std::size_t { ZPrice = 7, ZStock };
+enum TraderWord : std::size_t { Coins, Earned, Gems, Gold, Goods, Leaking, Spent, Tapped, Tip, Wealth, Bid, Who };
+constexpr std::uint8_t mix = 3, sell = 5, swap = 6, tip = 7, vend = 8, ward = 9, quote = 13, stock = 14; // Coded in the order the rules are read, by name.
 constexpr std::uint32_t stall_open_code = 0x10006;
 
 /// The teammates test game's codes: its one class, its state words in name order, and its one transaction.
@@ -256,6 +257,12 @@ struct Device {
         return play->reserved().in[word];
     }
 
+    /// Why the last trade this device started failed since it booted, if one did: what its render was told.
+    std::optional<tet::FailedTrade::Why> failure() const {
+        const auto failed = play->last_failure();
+        return failed ? std::optional(failed->why) : std::nullopt;
+    }
+
     /// Open escrows of transaction `type` in role `role`.
     std::size_t escrows(std::uint8_t transaction, Role role) const {
         std::size_t count = 0;
@@ -396,9 +403,11 @@ struct World {
             if (offered && (!drop || !drop(from, partial::OfferFrame::tag, Kind::Accept)) && to->up())
                 powered(*to, [&] { to->play->offer(from.type, *offered, time()); });
 
-            for (const auto& answer : answered ? answered->items() : std::span<const partial::AnswerFrame::Answer>{}) {
+            for (std::size_t i = 0; answered && i < answered->count; ++i) {
+                const auto& answer = answered->answers[i];
+
                 if ((!drop || !drop(from, partial::AnswerFrame::tag, answer.kind)) && to->up())
-                    powered(*to, [&] { to->play->answer(from.owner, answer, time()); });
+                    powered(*to, [&] { to->play->answer(from.owner, answer, time(), answered->values_of(i)); });
             }
         }
     }
@@ -928,9 +937,10 @@ void refusal(const Loader& load) {
     require(world.until([&] { return pack.escrows(sale, Role::Initiator) == 0; }), "the sale ends");
 
     require(pack[Points] == 30 && charger[Till] == 0 && charger[Stock] == 100'000, "refused: the points are back");
-    require(world.reported(sale, Role::Initiator, Ending::Refused) == 1 &&
-                world.reported(sale, Role::Responder, Ending::Refused) == 1,
-            "both sides report the refusal");
+    require(world.reported(sale, Role::Initiator, Ending::Refused) == 0 &&
+                world.reported(sale, Role::Responder, Ending::Refused) == 0,
+            "a refused trade did not happen: neither side journals or reports it");
+    require(pack.failure() == tet::FailedTrade::Why::Refused, "the pack's render is told");
     world.conserve();
 }
 
@@ -1909,16 +1919,20 @@ void confirm_lost_both_ways(const Loader& load) {
 /**
  * The crash table of a transaction in two halves (docs/architecture.md): either side
  * leaves or dies at each step. `vend` (loss) and `ward` (doubling) give the stall 2 of the trader's coins for a good.
+ * A failure changes no game state: the trader's render is told why (`Device::failure`), in RAM, gone at a reboot.
  */
 void crash_table(const Loader& load) {
     for (const auto type : {vend, ward}) {
         const auto loses = type == vend;
         const auto* event = loses ? "vend" : "ward";
-        const auto holds = [](const Device& trader, const Device& stall, int coins, int goods, int errors, int paid) {
+        using Why = tet::FailedTrade::Why;
+        const auto holds = [](const Device& trader, const Device& stall, int coins, int goods,
+                              std::optional<Why> failure, int paid) {
             return trader[Coins] == static_cast<unsigned>(coins) && trader[Goods] == static_cast<unsigned>(goods) &&
-                   trader[Refusals] == static_cast<unsigned>(errors) && stall[StallCoins] == static_cast<unsigned>(paid) &&
+                   trader.failure() == failure && stall[StallCoins] == static_cast<unsigned>(paid) &&
                    stall[StallGoods] == 10u - static_cast<unsigned>(paid) / 2;
         };
+        const std::optional<Why> none;
         const auto settle = [&](Barter& b) {
             require(b.world.until([&] { return b.trader.escrows(type, Role::Initiator) == 0; }, give_up_ms + 2000),
                     "the trader's part ends");
@@ -1931,7 +1945,7 @@ void crash_table(const Loader& load) {
             require(b.trader[Coins] == 10 && b.trader[Goods] == 0 && b.trader.out(Coins) == 2 && b.trader.in(Goods) == 1,
                     "the request is reserved, not shown");
             settle(b);
-            require(holds(b.trader, b.stall, 8, 1, 0, 2), "both halves");
+            require(holds(b.trader, b.stall, 8, 1, none, 2), "both halves");
         }
         { // The stall refuses: its goods would go below 0.
             Barter b(load);
@@ -1943,9 +1957,11 @@ void crash_table(const Loader& load) {
                 if (again)
                     b.world.restart(b.trader);
 
-                require(b.trader[Coins] == 10 && b.trader[Goods] == 0 && b.trader[Refusals] == 1 &&
-                            b.stall[StallCoins] == 0 && b.stall[StallGoods] == 0,
-                        "a write past a limit refuses: the error, no half; replayed alike");
+                require(b.trader[Coins] == 10 && b.trader[Goods] == 0 && b.stall[StallCoins] == 0 &&
+                            b.stall[StallGoods] == 0 && b.trader.failure() == (again ? none : Why::Refused),
+                        "a write past a limit refuses: no half, the render told; replayed alike");
+                require(b.trader.kinds().find('R') == std::string::npos && b.stall.kinds().find('R') == std::string::npos,
+                        "a refused trade leaves no record on either side");
             }
         }
         { // They part before the stall hears it: no answer.
@@ -1953,7 +1969,7 @@ void crash_table(const Loader& load) {
             b.press(b.trader, event);
             b.world.x[10] = 100;
             settle(b);
-            require(holds(b.trader, b.stall, loses ? 8 : 10, 0, 1, 0), "the trader gives up by its mode: the error");
+            require(holds(b.trader, b.stall, loses ? 8 : 10, 0, Why::NoAnswer, 0), "the trader gives up by its mode, told");
         }
         { // The trader dies before the stall hears it.
             Barter b(load);
@@ -1962,7 +1978,7 @@ void crash_table(const Loader& load) {
             b.world.restart(b.trader);
             b.world.drop = nullptr;
             settle(b);
-            require(holds(b.trader, b.stall, 10, 0, 0, 0), "as if it never started");
+            require(holds(b.trader, b.stall, 10, 0, none, 0), "as if it never started");
         }
         { // The stall dies before it hears it, and comes back.
             Barter b(load);
@@ -1971,7 +1987,7 @@ void crash_table(const Loader& load) {
             b.world.run(3000);
             b.stall.boot(load, b.world.directory);
             settle(b);
-            require(holds(b.trader, b.stall, 8, 1, 0, 2), "the offer comes again");
+            require(holds(b.trader, b.stall, 8, 1, none, 2), "the offer comes again");
         }
 
         for (const auto part : {0, 1, 2, 3}) { // The stall saved, its answer lost.
@@ -1981,7 +1997,7 @@ void crash_table(const Loader& load) {
             };
             b.press(b.trader, event);
             require(b.world.until([&] { return b.stall[StallCoins] == 2; }), "the stall saves its half");
-            require(holds(b.trader, b.stall, 10, 0, 0, 2), "the trader does not know");
+            require(holds(b.trader, b.stall, 10, 0, none, 2), "the trader does not know");
 
             if (part == 0)
                 b.world.x[10] = 100; // They part.
@@ -1993,13 +2009,13 @@ void crash_table(const Loader& load) {
             b.world.drop = nullptr;
             settle(b);
             const auto once = part >= 2;
-            require(once ? holds(b.trader, b.stall, 8, 1, 0, 2)
-                         : holds(b.trader, b.stall, part == 0 && loses ? 8 : 10, 0, part == 0 ? 1 : 0, 2),
-                    "parting ends it by its mode; a dead trader forgets it; the stall's record answers the offer again");
+            require(once ? holds(b.trader, b.stall, 8, 1, none, 2)
+                         : holds(b.trader, b.stall, part == 0 && loses ? 8 : 10, 0, part == 0 ? std::optional(Why::NoAnswer) : none, 2),
+                    "parting ends it by its mode, told; a dead trader forgets it; the stall's record answers the offer again");
             b.world.restart(b.trader);
-            require(once ? holds(b.trader, b.stall, 8, 1, 0, 2)
-                         : holds(b.trader, b.stall, part == 0 && loses ? 8 : 10, 0, part == 0 ? 1 : 0, 2),
-                    "replayed alike, the error too");
+            require(once ? holds(b.trader, b.stall, 8, 1, none, 2)
+                         : holds(b.trader, b.stall, part == 0 && loses ? 8 : 10, 0, none, 2),
+                    "replayed alike; what the render was told is gone");
         }
         { // Either dies once both saved.
             Barter b(load);
@@ -2008,7 +2024,7 @@ void crash_table(const Loader& load) {
             b.world.restart(b.trader);
             b.world.restart(b.stall);
             b.world.run(give_up_ms + 1000);
-            require(holds(b.trader, b.stall, 8, 1, 0, 2), "saved is saved");
+            require(holds(b.trader, b.stall, 8, 1, none, 2), "saved is saved");
         }
     }
 
@@ -2021,6 +2037,137 @@ void crash_table(const Loader& load) {
     require(b.world.until([&] { return b.trader[Coins] == 20; }), "once the stall agrees");
     b.world.restart(b.trader);
     require(b.trader[Coins] == 20, "and after a reboot");
+}
+
+/**
+ * The `0xc6` frame: an accept carries its answer, whose length its kind byte holds, so that each answer is read without
+ * knowing its type; a decline is one more kind. Written and read back alike, at the size `bytes` says; values on any
+ * other kind, or past a message's bytes, are refused.
+ */
+void answer_frames() {
+    using Frame = partial::AnswerFrame;
+    Frame frame{.session = 5, .sender = 0x0a0b0c0d0e0f};
+    const std::array<std::uint8_t, 3> answer{7, 0, 9};
+    require(frame.add({.counterpart = 10, .sequence = 3, .kind = Kind::Accept}, answer), "an accept with its answer");
+    require(frame.add({.counterpart = 11, .sequence = 4, .kind = Kind::Decline}), "a decline");
+    require(frame.add({.counterpart = 12, .sequence = 200, .kind = Kind::Accept}), "an accept with no answer");
+    require(!frame.add({.counterpart = 13, .sequence = 5, .kind = Kind::Refuse}, answer), "only an accept carries values");
+    require(!frame.add({.counterpart = 13, .sequence = 5, .kind = Kind::Accept},
+                       std::array<std::uint8_t, Frame::max_read_bytes + 1>{}),
+            "no more than a message's bytes");
+
+    Bytes buffer(tet::frame_bytes);
+    const auto written = frame.write(buffer);
+    require(written && *written == frame.bytes(), "the size is known before writing");
+    const auto read = Frame::read(std::span(buffer).first(*written));
+    require(read && read->count == 3 && read->answers[1].kind == Kind::Decline && read->answers[2].sequence == 200,
+            "read back");
+    require(std::ranges::equal(read->values_of(0), answer) && read->values_of(1).empty() && read->values_of(2).empty(),
+            "each answer's values");
+    buffer[1 + 1 + 6 + 1 + 6 + 1] = static_cast<std::uint8_t>(static_cast<std::uint8_t>(Kind::Refuse) | 3 << 3);
+    require(!Frame::read(std::span(buffer).first(*written)), "a refuse with values is malformed");
+}
+
+/**
+ * Messages (docs/rules.md): the stall's answer of `zquote` names its price, a local field passed on, which the trader
+ * pays when the accept comes, in the step that settles; one it cannot pay then declines, also when its own rules spent
+ * the coins meanwhile. `zstock`'s answer says whether the stall has stock, which the trader's request tests again at the
+ * accept. A declined trade did not happen: neither side changes, the trader journals nothing and its render is told;
+ * the stall, which held its part, ends it on the decline, also when the decline comes only for a resent accept; a
+ * decline that never comes ends the stall's part given up, as a lost confirm does.
+ */
+void messages(const Loader& load) {
+    using Why = tet::FailedTrade::Why;
+    const auto settle = [](Barter& b, std::uint8_t type) {
+        require(b.world.until([&] { return b.trader.escrows(type, Role::Initiator) == 0 &&
+                                           b.stall.escrows(type, Role::Responder) == 0; },
+                              give_up_ms + 2000),
+                "both parts end");
+    };
+
+    { // The price is paid at the accept; at the offer only the least price is reserved.
+        Barter b(load);
+        b.world.drop = [](const Device& from, std::uint8_t tag, Kind) {
+            return from.type == Stall && tag == partial::AnswerFrame::tag;
+        };
+        b.press(b.trader, "zquote");
+        require(b.trader.out(Coins) == 1 && b.trader[Coins] == 10, "the least price is reserved, nothing shown");
+        b.world.drop = nullptr;
+        settle(b, quote);
+        require(b.trader[Coins] == 6 && b.stall[StallCoins] == 4 && !b.trader.failure(), "the stall's price is paid");
+        b.world.restart(b.trader);
+        b.world.restart(b.stall);
+        require(b.trader[Coins] == 6 && b.stall[StallCoins] == 4, "replayed alike from the recorded answer");
+    }
+    { // A price above what the trader holds declines: nothing happened.
+        Barter b(load);
+        b.press(b.stall, "zdear");
+        b.press(b.trader, "spend", 5);
+        const auto before = b.trader.kinds();
+        b.press(b.trader, "zquote");
+        settle(b, quote);
+        require(b.trader[Coins] == 5 && b.stall[StallCoins] == 0 && b.trader.failure() == Why::Declined,
+                "declined: neither side pays, the render is told");
+        require(b.trader.kinds() == before + "E", "the trader journals only the event that started it");
+        require(b.trader.play->reserved() == Play::Reserve{} && b.stall.play->reserved() == Play::Reserve{},
+                "nothing stays reserved");
+    }
+    { // The trader's own rules spend the coins between the offer and the accept: declined.
+        Barter b(load);
+        b.world.drop = [](const Device& from, std::uint8_t tag, Kind) {
+            return from.type == Stall && tag == partial::AnswerFrame::tag;
+        };
+        b.press(b.trader, "zquote");
+        b.press(b.trader, "spend", 8);
+        require(b.trader[Coins] == 2 && b.trader.out(Coins) == 1, "its rules spend all but the least price");
+        b.world.drop = nullptr;
+        settle(b, quote);
+        require(b.trader[Coins] == 2 && b.stall[StallCoins] == 0 && b.trader.failure() == Why::Declined,
+                "the price of 4 no longer fits: declined");
+    }
+    { // A test of the answer: in stock, then out of it.
+        Barter b(load);
+        b.press(b.trader, "zstock");
+        settle(b, stock);
+        require(b.trader[Goods] == 1 && b.stall[ZStock] == 0 && !b.trader.failure(), "in stock: settled");
+        b.press(b.trader, "zstock");
+        settle(b, stock);
+        require(b.trader[Goods] == 1 && b.stall[ZStock] == 0 && b.trader.failure() == Why::Declined,
+                "out of stock: declined");
+        b.world.restart(b.stall);
+        require(b.stall[ZStock] == 0 && b.stall.escrows(stock, Role::Responder) == 0,
+                "the declined held part stays ended after a reboot");
+    }
+    { // The decline is lost; the stall resends its accept and the trader's closed ring declines again.
+        Barter b(load);
+        b.press(b.stall, "zdear");
+        b.press(b.trader, "spend", 7);
+        auto declines = 0;
+        b.world.drop = [&](const Device& from, std::uint8_t, Kind kind) {
+            const auto lost = from.type == Trader && kind == Kind::Decline && declines < 2;
+            declines += lost;
+            return lost;
+        };
+        b.press(b.trader, "zquote");
+        settle(b, quote);
+        require(declines == 2, "two declines were lost");
+        require(b.trader[Coins] == 3 && b.stall[StallCoins] == 0 && b.stall[ZPrice] == 9, "the resent decline ends it");
+    }
+    { // The decline never comes: the stall gives its part up by its mode, as for a lost confirm, so a loss stall takes
+      // the price the trader kept.
+        Barter b(load);
+        b.press(b.stall, "zdear");
+        b.press(b.trader, "spend", 7);
+        b.world.drop = [](const Device& from, std::uint8_t, Kind kind) {
+            return from.type == Trader && kind == Kind::Decline;
+        };
+        b.press(b.trader, "zquote");
+        require(b.world.until([&] { return b.trader.escrows(quote, Role::Initiator) == 0; }), "the trader declines");
+        b.world.x[10] = 100;
+        settle(b, quote);
+        require(b.trader[Coins] == 3 && b.trader.failure() == Why::Declined && b.stall[StallCoins] == 9,
+                "the trader paid nothing; the stall's give-up credits the price, as a lost confirm would");
+    }
 }
 
 /// A request changes the trader by what it did at the start, whatever it is made of, and nothing can take that away
@@ -2066,12 +2213,6 @@ void held_back(const Loader& load) {
         idle(b);
         require(b.trader[Coins] == 9 && b.stall[StallCoins] == 1, "the stall gets what the trader pays");
     }
-    { // Its error may spend what its own request held.
-        Barter b(load);
-        b.press(b.trader, "zfine");
-        idle(b);
-        require(b.trader[Coins] == 0, "the fine, not the request, is paid");
-    }
     { // Two transactions do not give the same units.
         Barter b(load);
         b.press(b.trader, "spend", 7);
@@ -2111,7 +2252,8 @@ void held_back(const Loader& load) {
         require(b.trader.play->correct(correction) == Play::Result::Applied && b.trader[Coins] == 1, "corrected");
         b.press(b.trader, "tap");
         b.world.run(give_up_ms + 1000);
-        require(b.trader[Coins] == 0 && b.trader[Refusals] == 1, "the transaction takes what is left");
+        require(b.trader[Coins] == 0 && b.trader.failure() == tet::FailedTrade::Why::NoAnswer,
+                "the transaction takes what is left, and the render is told");
         require(round() == Play::Result::Applied && b.trader[Coins] == 0, "then the round begins");
         require(b.world.press(b.trader, "pay") == Play::Result::Applied, "and transactions start again");
     }
@@ -2280,6 +2422,8 @@ int main(int argc, char** argv) {
     confirm_lost_both_ways(barter);
     crash_table(barter);
     held_back(barter);
+    answer_frames();
+    messages(barter);
 
     same_class(teammates);
 

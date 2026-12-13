@@ -1,5 +1,5 @@
 import {
-  definePackage, deviceClass, all, seconds, run, transaction, device, number, Sum, defineGame,
+  definePackage, deviceClass, all, seconds, run, transaction, device, number, Sum, defineGame, event,
 } from "../authoring.js";
 
 // A test game for transactions whose giving fields the holders' own rules also change
@@ -8,6 +8,8 @@ import {
 // in both modes. Each side's own events add to and take from the fields it gives, counting what they did, so a test
 // can count every unit; the trader's `drip` tick takes coins with a clamp while it leaks, its `pour` tick adds goods with
 // a clamp while tapped. A `tip` (loss) moves as many coins as the trader's field says, which the offer carries.
+// `zquote` and `zstock` carry messages: the stall's answer names its price, which the trader pays when the accept comes,
+// or says whether it has stock, and the trader's offer passes its wealth on.
 export const game = defineGame({ state: { global: { trades: Sum() } } });
 
 export const stall = deviceClass({
@@ -20,6 +22,8 @@ export const stall = deviceClass({
       gems: number({ min: 0, max: 20 }, 10),
       made: number({ min: 0, max: 1_000_000 }, 0),
       used: number({ min: 0, max: 1_000_000 }, 0),
+      zprice: number({ min: 1, max: 9 }, 4),
+      zstock: number({ min: 0, max: 5 }, 1),
     },
     neighborhood: { open: number({ min: 0, max: 1 }, 1) },
   },
@@ -28,6 +32,7 @@ stall.on("make", [stall.state.local.goods.add(1), stall.state.local.gems.add(1),
   .precondition(all(stall.state.local.goods.atMost(19), stall.state.local.gems.atMost(19)));
 stall.on("use", [stall.state.local.goods.subtract(1), stall.state.local.gems.subtract(1), stall.state.local.used.add(1)])
   .precondition(all(stall.state.local.goods.atLeast(1), stall.state.local.gems.atLeast(1)));
+stall.on("zdear", stall.state.local.zprice.set(9));
 
 export const trader = deviceClass({
   name: "trader",
@@ -42,7 +47,6 @@ export const trader = deviceClass({
       leaking: number({ min: 0, max: 1 }, 0),
       tapped: number({ min: 0, max: 1 }, 0),
       tip: number({ min: 1, max: 5 }, 3),
-      refused: number({ min: 0, max: 99 }, 0),
       zbid: number({ min: 1, max: 9 }, 3),
       zwho: device(),
     },
@@ -77,12 +81,11 @@ trader.on("tip", transaction({ onPart: "loss" })
   .response(open, []))
   .precondition(all(counter, trader.state.local.coins.atLeast(3)));
 
-// The same trade as `swap` in two halves, each side changing its own fields alone, in both modes; what did not come
-// about is counted.
+// The same trade as `swap` in two halves, each side changing its own fields alone, in both modes; the trader's screen
+// counts what did not come about.
 const halves = (onPart: "loss" | "doubling") => transaction({ onPart })
   .request(trader.state.local.coins.atLeast(2), [trader.state.local.coins.subtract(2), trader.state.local.goods.add(1)])
-  .response(open, [stall.state.local.coins.add(2), stall.state.local.goods.subtract(1)])
-  .error(trader.state.local.refused.add(1));
+  .response(open, [stall.state.local.coins.add(2), stall.state.local.goods.subtract(1)]);
 trader.on("vend", halves("loss")).precondition(counter);
 trader.on("ward", halves("doubling")).precondition(counter);
 // A request that is a callback: 15 coins once the stall agrees, refused at once when they do not fit.
@@ -99,15 +102,25 @@ trader.on("coax", transaction({ onPart: "loss" })
 trader.on("mix", transaction({ onPart: "loss" })
   .move(stall.state.local.gems, trader.state.local.gems, 1)
   .request(trader.state.local.goods.add(5)).response(open, stall.state.local.goods.subtract(5))).precondition(counter);
-// No move, and a value the response reads, which another step of the rule changes: both halves read what it left.
-trader.on("zbid", [trader.state.local.zbid.set(1), transaction({ onPart: "loss" })
-  .request(trader.state.local.coins.subtract(trader.state.local.zbid)).response(open, stall.state.local.coins.add(trader.state.local.zbid))]).precondition(counter);
-// A fine that only fits once the units of the refused request are free again.
-trader.on("zfine", transaction({ onPart: "loss" }).request(trader.state.local.coins.subtract(10)).response(stall.state.neighborhood.open.atMost(0), [])
-  .error(trader.state.local.coins.subtract(10))).precondition(counter);
+// No move, and a value the response reads in the offer, which another step of the rule changes: both halves read what
+// it left.
+const bid = transaction({ onPart: "loss", offer: { bid: trader.state.local.zbid } });
+trader.on("zbid", [trader.state.local.zbid.set(1), bid
+  .request(trader.state.local.coins.subtract(trader.state.local.zbid)).response(open, stall.state.local.coins.add(bid.offer.bid))]).precondition(counter);
 // What cannot be held back, which the build does not see in a callback: it stops the game.
 trader.on("zhalt", transaction({ onPart: "loss" }).request(run(() => true), run(({ local }) => { local.zwho = 1; })))
   .precondition(counter);
+// The stall's price comes in its answer, a local field passed on: the trader pays it when the accept comes, and declines
+// when it no longer has the coins.
+const quote = transaction({ onPart: "loss", answer: { price: stall.state.local.zprice } });
+trader.on("zquote", quote.move(trader.state.local.coins, stall.state.local.coins, quote.answer.price).response(open, []))
+  .precondition(counter);
+// Whether the stall has stock comes as a test in its answer, the trader's wealth in its offer: the trader declines when
+// it has none, the stall refuses a poor trader.
+const stock = transaction({ onPart: "loss", offer: { wealth: trader.state.neighborhood.wealth },
+  answer: { inStock: event.flag(stall.state.local.zstock.atLeast(1)) } });
+trader.on("zstock", stock.request(stock.answer.inStock.atLeast(1), trader.state.local.goods.add(1))
+  .response(stock.offer.wealth.atLeast(5), stall.state.local.zstock.subtract(1))).precondition(counter);
 // A round begins again, also for a trader that holds coins back.
 export const round = game.timelineEvent("round", {});
 game.on("again", round.send({}));

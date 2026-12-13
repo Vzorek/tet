@@ -38,10 +38,16 @@ export const partialFrames = {
    */
   offerFixedBytes: 30,
   /**
-   * The responder's ending, its one journal record (`R`): u8 kind, u16 request sequence, u8 type 0 and the 28-byte
-   * report, which holds the data; then the physical values its rule read, or 6 B for each of at most 8 changes it held back. It travels to a full root as one uplink event.
+   * A `0xc6` answers frame with one answer: tag, session, the sender's 6-byte id, u8 count (13); the counterpart's 6-byte
+   * id, transaction sequence and u8 kind (12). An accept's answer follows its kind byte, at the type's widths.
    */
-  endingRecordFixedBytes: 32,
+  answerFixedBytes: 25,
+  /**
+   * The responder's ending, its one journal record (`R`): u8 kind, u16 request sequence, u8 type 0 and the 60-byte
+   * report, which holds the words (data, offer and answer); then the physical values its rule read, or 6 B for each of
+   * at most 8 changes it held back. It travels to a full root as one uplink event.
+   */
+  endingRecordFixedBytes: 64,
   /** A recorded game time is a u32. */
   gameTimeBytes: 4,
   /**
@@ -155,11 +161,14 @@ export function frameProblems(games: readonly GameModel[], kind: "partial" | "fu
         partialFrames.reactionFixedBytes, capturedBytes([...note.data, ...reaction.physical!]), "its data and physical values",
         record);
     }
-    // An initiator's offer carries the data; the responder's ending the data and the physical values its rule reads.
+    // An initiator's offer carries the data and the offer; an accept the answer; the responder's ending the words and
+    // the physical values its rule reads.
     for (const part of game.transactions ?? []) {
       if (part.role === "initiator") {
         check(part.sourceNode, `Transaction "${part.name}" in a 0xc5 offer frame`, partialFrames.offerFixedBytes,
-          valueBytes(part.data), "its data");
+          valueBytes([...part.data, ...part.offer ?? []]), "its data and offer");
+        check(part.sourceNode, `Transaction "${part.name}" in a 0xc6 accept`, partialFrames.answerFixedBytes,
+          valueBytes(part.answer ?? []), "its answer");
       } else {
         check(part.sourceNode, `The response of ${name} to transaction "${part.name}" in its ending (R record)`,
           partialFrames.endingRecordFixedBytes, valueBytes(part.respond?.physical ?? []),

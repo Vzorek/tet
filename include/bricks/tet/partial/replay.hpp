@@ -144,13 +144,13 @@ class Replay {
      * Of the `changes` that `side` of a transaction held back, those that its part makes when it ends with `ending`.
      * An initiator: all when it settled; when it gave up or was abandoned in loss mode, or the
      * responder answered abandoned, what leaves it; else none. A responder that accepted: all, but what leaves it stays
-     * when a doubling part did not settle.
+     * when a doubling part did not settle. A declined part, on either side: none.
      */
     static Changes made(const Side& side, const Changes& changes, Ending ending) {
         if (ending == Ending::Settled)
             return changes;
 
-        if (ending == Ending::Refused)
+        if (ending == Ending::Refused || ending == Ending::Declined)
             return {};
 
         const auto doubling = side.mode == bayou::TransactionMode::Doubling;
@@ -161,9 +161,10 @@ class Replay {
         return doubling && ending == Ending::GivenUp ? Changes{} : changes.only(true);
     }
 
-    /// Whether `side` holds its part back until it ends: an initiator, and a responder that gives.
+    /// Whether `side` holds its part back until it ends: an initiator, and a responder that gives or whose
+    /// initiator may decline (`TransactionSide::responder_holds`).
     static bool holds(const Side& side) {
-        return side.role == bayou::TransactionRole::Initiator || side.gives();
+        return side.role == bayou::TransactionRole::Initiator || side.responder_holds();
     }
 
     /// Whether going from `before` to `after` changed a global field.
@@ -311,7 +312,7 @@ class Replay {
     /**
      * An `R` record of type 0, a part's ending: the changes it holds; or, of a responder that held nothing back and
      * accepted, the initiator's legs and its rule's action, if it applied live, on the data and then the physical values
-     * the record holds. Then an initiator's `error` if it applied live.
+     * the record holds. A held responder's declined ending, which only ends its held mark, changes nothing.
      */
     void ending(Played& played, const Outbox::Request& request) const {
         if (request.type != Report::type)
@@ -338,11 +339,11 @@ class Replay {
                 throw std::runtime_error("a device's transaction gives more than it holds");
 
             changes.apply(m_game, moved);
-        } else if (report->ending != Ending::Refused) {
+        } else if (report->ending == Ending::Settled) {
             move(m_game, moved, *side, report->data, false, true);
 
             if (report->acted) {
-                std::vector<std::uint8_t> values(report->data.begin(), report->data.begin() + side->data_bytes());
+                std::vector<std::uint8_t> values(report->data.begin(), report->data.begin() + side->sent_bytes());
                 values.insert(values.end(), rest.begin(), rest.end());
                 const auto call = m_game.respond(report->transaction, values, m_values);
 
@@ -351,16 +352,6 @@ class Replay {
 
                 run(played, moved, *call, Game::Phases::Action, report->counterpart);
             }
-        }
-
-        if (report->role == bayou::TransactionRole::Initiator && report->ending != Ending::Settled && report->acted) {
-            const auto call = m_game.outcome(Game::Entry::Failed, report->transaction,
-                                             std::span(report->data).first(side->data_bytes()), m_values);
-
-            if (!call)
-                throw std::runtime_error("a device's failed transaction no longer applies");
-
-            run(played, moved, *call, Game::Phases::Both, report->counterpart);
         }
 
         number(played, moved);

@@ -82,6 +82,11 @@ class Session {
     /// The state the renderer reads, for `Node` to tell when it changed: held state, so it cannot fail.
     virtual std::span<const std::uint8_t> view() const noexcept = 0;
 
+    /// Trades this device started that failed so far: a new one renders with `RenderReason::TradeFailed`.
+    virtual std::uint32_t failures() const noexcept {
+        return 0;
+    }
+
     /// The hard error that stops this session, if any; `problem` says why.
     virtual std::optional<Error> error() const = 0;
 

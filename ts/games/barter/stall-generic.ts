@@ -6,6 +6,7 @@ defineAdapter<typeof stall>(game => ({
   on: {
     make: () => game.events.make(),
     use: () => game.events.use(),
+    zdear: () => game.events.zdear(),
   },
   render() {
     return `coins=${game.state.coins.get()} gold=${game.state.gold.get()} goods=${game.state.goods.get()} ` +
