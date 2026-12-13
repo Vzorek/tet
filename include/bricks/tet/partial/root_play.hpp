@@ -92,8 +92,13 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     /// does not is refused: journaled as refused, never numbered or pushed.
     std::function<bool(const TimelineEvent&)> fits;
     std::size_t _duplicates = 0; ///< Requests received again since boot: their acks were lost.
+    std::size_t _boot_passes = 0; ///< Reads of the whole journal at the last boot: 2 with `late`, else 1.
     /// A full root's views of its devices, which take their records in place of requests; set before `open`.
     RootViews* views = nullptr;
+
+    /// Whether the game places any timeline entry heard late at its time, so that a device may write a `U` that its
+    /// view rebuilds (docs/sessions.md#late-entries); set before `open`. Without, boot reads the journal once.
+    bool late = false;
 
     /// @throws std::invalid_argument If the class is not a partial-root runtime class.
     BasicRootPlay(Game& game, DeviceJournal& journal, StateCarrier& carrier, AckBatch& acks)
@@ -1101,19 +1106,22 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
 
         // The devices with a `U`, whose records the views keep as boot admits them: a rebuild cannot read the journal
         // within this read (docs/sessions.md#late-entries).
-        if (views) {
-            std::vector<DeviceId> late;
+        _boot_passes = 1;
+
+        if (views && late) {
+            std::vector<DeviceId> found;
+            ++_boot_passes;
             m_journal.records([&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
                 if (DeviceRecord::is(bytes)) {
                     const auto record = DeviceRecord::decode(bytes);
 
-                    if (LateRecord::is(record.record) && std::ranges::find(late, record.device) == late.end())
-                        late.push_back(record.device);
+                    if (LateRecord::is(record.record) && std::ranges::find(found, record.device) == found.end())
+                        found.push_back(record.device);
                 }
 
                 return true;
             });
-            views->keep(std::move(late));
+            views->keep(std::move(found));
             views->history = [this](DeviceId id, std::uint32_t owner, std::uint32_t skip,
                                     const std::function<void(std::span<const std::uint8_t>)>& visit) {
                 std::uint32_t seen = 0;
@@ -1204,7 +1212,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         // Power was cut before the last event's write.
         share();
 
-        if (views)
+        if (views && late)
             views->keep({});
     }
 

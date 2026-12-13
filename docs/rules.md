@@ -169,6 +169,8 @@ NOTE: of two classes, only one may have `onEnter`, `onLeave` or `every` that nam
 
 ### Distance
 
+A class advertises only if another reads it, and only the fields read by radio go on the beacon ([only what a game uses](architecture.md#only-what-a-game-uses)).
+
 Distance is judged by the strength of the radio, so a body or a wall makes a device seem farther. Try it where you play.
 
 ```

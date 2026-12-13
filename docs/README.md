@@ -44,7 +44,7 @@ Devices:
 How Tet works, for who changes it:
 
 - [development.md](development.md): build and test Tet
-- [architecture.md](architecture.md): the parts, and the way of one event from a button to the root
+- [architecture.md](architecture.md): the parts, the way of one event from a button to the root, and what a game that does not use a feature does not pay for
 - [sessions.md](sessions.md): starting, pausing, joining, the clock
 - [radio.md](radio.md): every radio message
 - [timelines.md](timelines.md): how messages get from device to device, in pictures

@@ -1078,6 +1078,7 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
         };
         m_views = std::make_unique<RootViews>(session, std::move(load), external);
         m_root->views = m_views.get();
+        m_root->late = index.late_pause != Late::Now || !index.late_events.empty();
 
         // A device's initial state, for `conserved`, from the setup as it joined (`join_members`).
         auto initial = [this, session, external](const Invariants::Device& device) {

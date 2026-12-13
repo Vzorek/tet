@@ -293,6 +293,8 @@ void final_effects(const std::vector<std::uint8_t>& package) {
     field.pass(3000ms);
     require(admitted > 0 && field.views(Ann).admitted >= admitted && field.views(Ann).view->actual() == actual,
             "the restarted root replays its archive to the same view");
+    require(field.run(Root).root()->_boot_passes == 1,
+            "a game with no late setting boots reading the journal once, looking for no device's U");
     // Nothing of the root's writes a device's state.
     field.pass(3000ms);
     require(field.value(Ann, Score) == 2 && field.agreed(Ann), "the player's state stays its own");
@@ -401,6 +403,7 @@ void late_pause_undone(const std::vector<std::uint8_t>& package) {
     field.restart(Root);
     field.pass(3000ms);
     require(field.root(Ann, Ecto) == 1 && field.root(Ann, Score) == 1, "the restarted root rebuilds the same");
+    require(field.run(Root).root()->_boot_passes == 2, "after a pass that finds the devices with a U");
     require(field.settle([&] { return field.agreed(Ann); }), "and still agrees with her");
     std::cout << "a bust in a pause heard late is undone\n";
 }

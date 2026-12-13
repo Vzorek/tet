@@ -52,6 +52,43 @@ A transaction is an exchange of messages between neighbors: an *offer*, an *answ
 
 A card holds its own state. A visit reads it, runs its rules on the host, and writes it back, to one of two places on the card in turns, so that one pulled away early keeps its old state. See `guests/card.hpp`.
 
+## Only what a game uses
+
+A game pays only for the features it uses: where a game does not use one, the build leaves it out of the package, or the runtime does not set it up. Each entry says what is skipped, when, and where.
+
+Neighbors and transactions:
+
+- **Advertising.** A class advertises only if a resident class reads its neighborhood values or binds its devices, as often as the most eager of them asks. Otherwise no beacon and no frame on change. `neighborhoodPlan` (`neighborhood.ts`), class flag b3; `carrier_plan` (`roster.hpp`), `StateCarrier::poll`.
+- **The neighbor table.** Kept only by a class that hears another (class flag b4); otherwise beacons are not taken in. `neighborhood_plan`, `Neighborhood::listens` (`partial/neighborhood.hpp`), `StateCarrier::receive`.
+- **The beacon's fields.** A neighborhood field goes on the beacon only if a resident class reads it by radio: a bound neighbor's value, `max`, `sum` or a `where`. Others are built as local. `markAdvertised` (`device-class.ts`), `advertisedValues`.
+- **The responder table.** Reserved only for a class that responds to a transaction (class flag b5); the build counts it against the device type's budget only then. `responds` (`game-compiler.ts`), `transaction_initiators` (`partial/transactions.hpp`), `tableBudgets` (`device-limits.ts`).
+
+Values of the game and the root:
+
+- **Shared values.** Only a game that shares (`Game::shares`) gets `shared::Gossip`, the root's `shared::Order` with its conflicts, `shared::Held` and the boot scan of `A` pages, and the write number in each `E` record. `partial_session.hpp`, `root_play.hpp`, `local_records.hpp`.
+- **A full root.** Only under `root: "full"`: publications, the relay, `RootViews`, `RecordUplink` in place of the outbox; and the `published` list in the package. `PartialSession::m_full_root`; `publishedValues` (`game-compiler.ts`). See [state](state.md#settings).
+- **Live corrections.** Only with `corrections: "liveCorrections"` does the root keep merged events' values and take back, and a device take live corrections. `RootPlay::take_back`; [live corrections](full-root.md#live-corrections).
+- **Invariants.** Loaded and checked only if the game declares some. `PartialSession::check_invariants`; [invariants](rules.md#invariants).
+- **Classes on the root.** A full root loads a class's code at its first device's admission. `RootViews::class_game`.
+- **The schedule.** Followed only if the game has one. `Device::follow_schedule`; [the game's schedule](sessions.md#the-games-schedule).
+
+The journal:
+
+- **Merged ticks.** Firings of ticks merge into one `C` record when none of them reaches beyond the device: no request, transaction, shared write, neighborhood or LVar change, no value an `all` reads, one period. `LocalPlay::fire`, `merge`, `outward`, `owns`.
+- **Recorded game time.** An event records its game time only if it is timed: it reads elapsed or heard times, schedules, starts a transaction, logs a time. `device-class.ts`, `api.recordTime` (`runtime-game.ts`).
+- **LVar parts.** A class keeps words for an LVar only if it contributes to it (or a JS callback may). `ownComponents` (`runtime-game.ts`).
+- **Card visits.** A host journals a visit (`V`) only under a full root or with a late setting. `LocalPlay::journal`.
+- **Late entries.** A device judges entries heard late only with a late setting other than `"now"`, and a full root reads its journal a second time at boot, for devices with a `U`, only then. `LocalPlay::late`, `RootPlay::late`; [late entries](sessions.md#late-entries).
+
+Code and hardware:
+
+- **Package code.** A device reads the package's index and loads only its own class, its own screen and the guests it hosts. `RangedReader` (`package.hpp`); [storage](storage.md#game).
+- **Card hosting.** A device sets up `bayou::Host` only if some guest class names its class as a host; the root never. `PartialSession::load_host`; [cards](cards.md).
+- **JS callbacks.** A class without callbacks gets no callback scope or table. `callbackScope` (`runtime-game.ts`).
+- **Physical state.** The adapter's poll runs only when a rule reads a physical value and the hardware changed since. `polled` (`partial/interactions.hpp`).
+
+The state carrier's Trickle runs in every session, also for a class with no LVar and nothing to advertise.
+
 ## See
 
 - [Sessions](sessions.md): which game is on, and the clock.
