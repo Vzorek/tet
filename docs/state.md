@@ -37,8 +37,23 @@ NOTE: devices read `global` state of each other only through [`all`](#other-devi
 ## Types
 
 - **`number`**, **`Flag`**, **`Sum`**, **`device`**: a number; a number from 0 to 1, which `raise` sets to 1; a number from 0 up, which `add` raises; the id of a device or none. Rules test a `Flag` and a `Sum` as numbers, and neighbors and invariants read them. A screen reads a `Flag` as true or false.
+- **`oneOf(<names>, [<initial>])`**: one of a list of names, a named state, wherever a `number` goes. See [oneOf](#oneof).
 - **`ring`**, **`stack`**, **`array`**: lists of numbers or devices. Only in `local`.
 - **Merging types**: data that many devices change at once. Tet joins their changes into one result. For the [values of the game](#values-of-the-game).
+
+### oneOf
+
+```ts
+const ways = ["up", "right", "down", "left"] as const;
+heading: oneOf(ways, "right"),        // starts at right; without a start, at the first name
+winner: oneOf(teamNames),             // a list the setup gives
+```
+
+It holds the name's place in the list, from 0, at a number's width; the names stay in the build. Rules test and set
+it by name: `heading.is("up")`, `heading.isNot("down")`, `heading.set("left")`, `match(heading).when("up", ...)`. Of a
+list the setup gives, by what picks one of its names: `teamNames[1]`, a `setup.key` param, an `event.key` value. It is
+not computed with. A screen, a JS callback and an invariant read it as the number. A name the list lacks is refused
+where it is written (`placeOf` in `ts/analysis/authoring.ts`).
 
 ## Who decides
 

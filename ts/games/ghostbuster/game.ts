@@ -1,4 +1,4 @@
-import { all, definePackage, deviceClass, physical, run, runtime, seconds, setup, number } from "../authoring.js";
+import { all, definePackage, deviceClass, physical, run, runtime, seconds, setup, number, oneOf } from "../authoring.js";
 
 /*
  * GhostBuster by its rules (README.md): packs, chargers, ghosts and artefacts. The players win when every artefact is
@@ -22,14 +22,14 @@ export const charger = deviceClass({ name: "charger" });
 export const ghost = deviceClass({
   name: "ghost",
   physical: { button: physical.Flag() },
-  state: { neighborhood: { angry: number({ min: 0, max: 1 }, 0) } },
+  state: { neighborhood: { angry: oneOf(["calm", "angry"] as const) } },
 });
-ghost.every(seconds(1), ghost.state.neighborhood.angry.set(1))
-  .precondition(all(ghost.physical.button.atLeast(1), ghost.state.neighborhood.angry.atMost(0)));
-ghost.every(seconds(1), ghost.state.neighborhood.angry.set(0))
-  .precondition(all(ghost.physical.button.atMost(0), ghost.state.neighborhood.angry.atLeast(1)));
+ghost.every(seconds(1), ghost.state.neighborhood.angry.set("angry"))
+  .precondition(all(ghost.physical.button.atLeast(1), ghost.state.neighborhood.angry.is("calm")));
+ghost.every(seconds(1), ghost.state.neighborhood.angry.set("calm"))
+  .precondition(all(ghost.physical.button.atMost(0), ghost.state.neighborhood.angry.is("angry")));
 // Every angry ghost counts. The rules say `close` for an artefact, but tet has no distance between `touch` and `near`.
-const angryGhosts = ghost.near.where(ghost.state.neighborhood.angry.atLeast(1)).count();
+const angryGhosts = ghost.near.where(ghost.state.neighborhood.angry.is("angry")).count();
 
 // A player's pack.
 export const pack = deviceClass({

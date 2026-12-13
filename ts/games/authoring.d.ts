@@ -237,6 +237,8 @@ export declare function guards<C = LooseCallback>(): Arms<Guard, C>;
  */
 export declare function match<C = LooseCallback>(
   subject: ReadableU32Field | DeviceField | ElementValue | NeighborAggregate): Arms<U32Operand | DeviceIdOperand, C>;
+/** A case-of on a `oneOf` field: each arm's value is one of its names. */
+export declare function match<L, C = LooseCallback>(subject: OneOfField<L>): Arms<KeyOperand<L>, C>;
 /** Holds when none is there: `absent(charger.near)`. The rule may then not act on the neighbor. */
 export declare function absent(reach: Reach<any>): Predicate;
 
@@ -380,6 +382,10 @@ export type Key<L> = number & { readonly [keyBrand]: L };
 export interface KeyField<L> extends ReadableField<Key<L>> {
   is(value: KeyOperand<L>): Predicate;
   isNot(value: KeyOperand<L>): Predicate;
+}
+/** A `oneOf` field: one of names `L`, tested and set by name. */
+export interface OneOfField<L, S extends FieldScope = FieldScope> extends KeyField<L>, Scoped<S> {
+  set(value: KeyOperand<L>): Action;
 }
 /** What picks one of names `L`: a literal name, a `setup.names` entry, a `setup.key` param or an `event.key` value. */
 export type KeyOperand<L> = (L extends readonly (infer N)[] ? N : never) | Key<L> | KeyField<L> | Captured<Key<L>>;
@@ -564,6 +570,8 @@ export interface IndexedCodec<F extends EntryCodecs> extends Codec<number> { rea
 /** The fields of an entry: values of the game. */
 export type EntryCodecs = Readonly<Record<string, FlagCodec | SumCodec | SharedValueCodec<any>>>;
 export interface NumberCodec extends Codec<number> { readonly kind: "number" }
+/** One of names `L`: its place among them, from 0, which the build names (docs/state.md). */
+export interface OneOfCodec<L extends Names> extends Codec<Key<L>> { readonly kind: "oneOf"; readonly names: L }
 export interface DeviceCodec extends Codec<DeviceId> { readonly kind: "device" }
 /** A container (docs/state.md) of elements of type `T`. */
 export interface ContainerCodec<K extends "ring" | "stack" | "array", T> extends Codec<readonly T[]> { readonly kind: K }
@@ -581,7 +589,7 @@ export interface FlagCodec extends Codec<boolean> { readonly kind: "flag" }
 export interface SumCodec extends Codec<number> { readonly kind: "sum" }
 export type CodecMap = Readonly<Record<string, Codec<unknown>>>;
 /** What any device's group may hold. */
-type OwnCodec = NumberCodec | FlagCodec | SumCodec | DeviceCodec;
+type OwnCodec = NumberCodec | OneOfCodec<any> | FlagCodec | SumCodec | DeviceCodec;
 /** A class's state, in groups by who sees it (docs/state.md). One name is in one group. */
 export interface StateGroups {
   /** Its device. */
@@ -608,6 +616,7 @@ type Handle<C, G extends FieldScope> =
   C extends FlagCodec ? FlagField<G>
   : C extends SumCodec ? CounterField<G>
   : C extends DeviceCodec ? DeviceField<G>
+  : C extends OneOfCodec<infer L> ? OneOfField<L, G>
   : C extends ContainerCodec<"ring" | "stack", infer T> ? ListField<T>
   : C extends ContainerCodec<"array", infer T> ? ArrayField<T> : U32Field<G>;
 /** A class's fields in their groups: `player.state.local.hp`. */
@@ -828,6 +837,13 @@ export declare function number(range: NumberRange, initial: Initializer<number>)
 /** Starting from a setup value, the field's own name keys it: `number(setup.number({ min: 0, max: 9 }))`. */
 export declare function number(initial?: Initializer<number>): NumberCodec;
 export declare function Flag(initial?: Initializer<boolean>): FlagCodec;
+/**
+ * One of a list of names, a named state: `heading: oneOf(["up", "right", "down", "left"] as const, "right")`, or of a
+ * list the setup gives, `winner: oneOf(teamNames)`. It starts at `initial`, else the first name. It holds the name's
+ * place from 0 in as few bytes as a number of that range; the names stay in the build. Tested and set by name, not
+ * computed with.
+ */
+export declare function oneOf<const L extends Names>(names: L, initial?: KeyOperand<L>): OneOfCodec<L>;
 /** Only grows. */
 export declare function Sum(initial?: Initializer<number>): SumCodec;
 /** A device id, none at first. */

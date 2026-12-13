@@ -1006,8 +1006,28 @@ export function readDeviceClasses(
           continue;
         }
         if (factory === "keyed" || factory === "indexed") fail(codec, `Only the game's global state holds ${factory} values.`);
-        if (!["number", "Flag", "Sum", "device"].includes(factory)) {
-          fail(codec, `The group ${scope} has no ${factory}: it holds number, Flag, Sum and device. The game's global state has Max and the like.`);
+        if (!["number", "oneOf", "Flag", "Sum", "device"].includes(factory)) {
+          fail(codec, `The group ${scope} has no ${factory}: it holds number, oneOf, Flag, Sum and device. The game's global state has Max and the like.`);
+        }
+        if (factory === "oneOf") {
+          // One of a list of names (docs/state.md): a number from 0, the name's place, which the build names.
+          if (codec.args.length < 1 || codec.args.length > 2) fail(codec, "oneOf takes its names and, if not the first, the name it starts at.");
+          const names = namesOf(argOf(codec, 0), "names of oneOf");
+          const given = argOf(codec, 1);
+          const named = given && refOf(given.value);
+          const start = given === undefined ? 0 : typeof given.value === "string" ? names.fixed?.indexOf(given.value)
+            : named?.kind === "name" && callOf(named.names) === names.list?.call ? named.index : literalOf(given);
+          if (typeof start !== "number" || !Number.isInteger(start) || start < 0 || start >= names.min) {
+            fail(given, `oneOf starts at one of its names${names.fixed ? `: ${names.fixed.join(", ")}` : ", one a setup always has"}.`);
+          }
+          game.fields.push({ name, scope, section, initializer: { kind: "literal", value: start }, ownerClass: classInfo.code,
+            fieldCode: ++fieldCode, codecKind: "number", min: 0, max: names.room - 1, value: start,
+            ...names.list ? { names: names.list.name } : {} });
+          if (scope === "global") {
+            fullOnly.push({ node: nodeOf(codec), what: `global field "${name}"`, why: "games with a partial root have no global scope" });
+          }
+          if (game.fields.length > maxEntries) fail(codec, `At most ${maxEntries} fields are supported per class.`);
+          continue;
         }
         if (factory === "device") {
           // A device id (docs/state.md): none at first, six bytes in the state.
