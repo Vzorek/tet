@@ -115,6 +115,25 @@ std::string studio_asset_type(const std::string& web, const std::string& path) {
     return {};
 }
 
+/// Whether the request on `fd` with these header fields may be answered (`bricks::admin::trusted`): the address it came to is the
+/// socket's own, the computer's name the system's.
+bool trusted_request(int fd, std::map<std::string, std::string>& fields, const std::string& address, unsigned port) {
+    sockaddr_in socket{};
+    socklen_t length = sizeof(socket);
+    char local[INET_ADDRSTRLEN] = "";
+    if (getsockname(fd, reinterpret_cast<sockaddr*>(&socket), &length) == 0)
+        inet_ntop(AF_INET, &socket.sin_addr, local, sizeof(local));
+
+    char machine[256] = "";
+    if (gethostname(machine, sizeof(machine) - 1) != 0)
+        machine[0] = 0;
+
+    const auto origin = fields.find("origin");
+    return bricks::admin::trusted(fields["host"],
+                                  origin == fields.end() ? std::nullopt : std::optional<std::string_view>(origin->second),
+                                  address, local, machine, port);
+}
+
 void handle(int fd, bricks::admin::Store& store, const std::string& web, unsigned port, bricks::admin::RootProxy* root,
             const std::string& address, const std::string& authorization) {
     timeval timeout{3, 0};
@@ -181,21 +200,13 @@ void handle(int fd, bricks::admin::Store& store, const std::string& web, unsigne
         }
     }
 
-    auto host = fields["host"];
-    auto suffix = port == 80 ? "" : ":" + std::to_string(port);
-    if ((host != address + suffix && !(address == "127.0.0.1" && host == "localhost" + suffix)) ||
-        fields.contains("transfer-encoding")) {
+    if (!trusted_request(fd, fields, address, port) || fields.contains("transfer-encoding")) {
         send_response(fd, 403, "{}");
         return;
     }
 
     if (!authorization.empty() && fields["authorization"] != authorization) {
         send_response(fd, 401, "{}");
-        return;
-    }
-
-    if (fields.contains("origin") && fields["origin"] != "http://" + host) {
-        send_response(fd, 403, "{}");
         return;
     }
 
@@ -285,6 +296,38 @@ void handle(int fd, bricks::admin::Store& store, const std::string& web, unsigne
 }
 } // namespace
 namespace bricks::admin {
+bool trusted(std::string_view host, std::optional<std::string_view> origin, std::string_view bound, std::string_view local,
+             std::string_view machine, unsigned port) {
+    const auto lower = [](std::string_view text) {
+        std::string out(text);
+        std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return std::tolower(c); });
+        return out;
+    };
+    auto name = lower(host);
+    const auto colon = name.rfind(':');
+    unsigned given = 80;
+    if (colon != std::string::npos) {
+        const auto digits = name.substr(colon + 1);
+        if (digits.empty() || digits.size() > 5 || digits.find_first_not_of("0123456789") != std::string::npos)
+            return false;
+
+        given = std::stoul(digits);
+        name.resize(colon);
+    }
+
+    // A name or an IPv4 address alone: no user, path or IPv6 address, as the service listens on IPv4.
+    if (given != port || name.empty() || name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789.-") != std::string::npos)
+        return false;
+
+    const auto computer = lower(machine);
+    const bool known = name == bound || name == local || (local.starts_with("127.") && name == "localhost") ||
+                       (!computer.empty() && (name == computer || name == computer + ".local"));
+    if (!known)
+        return false;
+
+    return !origin || lower(*origin) == "http://" + name + (port == 80 ? "" : ":" + std::to_string(port));
+}
+
 HttpServer::HttpServer(Store& store, std::string web, unsigned port, RootProxy* root, std::string address,
                        std::string authorization)
     : store_(store), web_(std::move(web)), address_(std::move(address)), authorization_(std::move(authorization)),
@@ -405,7 +448,8 @@ int main(int argc, char** argv) {
         const std::string address = asked ? asked : "127.0.0.1";
         bricks::admin::HttpServer server(store, argv[2], port, root.get(), address);
         std::atomic_bool stop{false};
-        std::cout << "Admin: http://" << address << ":" << port << "/\n" << std::flush;
+        // Bound to every address, it says the one of this computer to itself.
+        std::cout << "Admin: http://" << (address == "0.0.0.0" ? "127.0.0.1" : address) << ":" << port << "/\n" << std::flush;
         server.run(stop);
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

@@ -27,10 +27,12 @@ def service(connected=True):
         root.path = directory + '-root'
         os.symlink(os.ttyname(root.slave), root.path)
         process = subprocess.Popen([executable, directory, web, str(port)] + ([root.path] if connected else []), stdout=subprocess.DEVNULL)
-        def request(fields, path='/api/root', origin=None):
+        def request(fields, path='/api/root', origin=None, host=None):
             headers = {'Content-Type':'application/x-www-form-urlencoded', 'X-Bricks-Admin':'1'}
             if origin:
                 headers['Origin'] = origin
+            if host:
+                headers['Host'] = host
             connection = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
             connection.request('POST', path, urlencode(fields), headers)
             response = connection.getresponse()
@@ -76,6 +78,13 @@ with service() as (root, request, port):
     assert request({'op':'upload', **current, 'artifact':'ffff'})[0] == 400
     assert request([('op','status'), ('op','start')])[0] == 400
     assert len(root.commands) == before
+    # The Host names this service at an address or a name of this computer (bricks::admin::trusted), at its port.
+    assert request({'op':'status'}, host=f'localhost:{port}', origin=f'http://localhost:{port}')[0] == 200
+    assert request({'op':'status'}, host=f'{socket.gethostname()}:{port}')[0] == 200
+    assert request({'op':'status'}, host=f'{socket.gethostname()}.local:{port}')[0] == 200
+    assert request({'op':'status'}, host=f'evil.example:{port}')[0] == 403
+    assert request({'op':'status'}, host=f'127.0.0.1:{port + 1}')[0] == 403
+    assert request({'op':'status'}, host=f'localhost:{port}', origin=f'http://127.0.0.1:{port}')[0] == 403
     stale = dict(current, session='00000123')
     assert request({'op':'start', **stale})[0] == 409
     assert root.commands[-1] == 'status'

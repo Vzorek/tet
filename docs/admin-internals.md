@@ -21,6 +21,8 @@ Both cores are C++, native or as WebAssembly.
 
 - **The service** (`admin-service`), on a laptop. The workspace is a folder. Only this computer can open it, at `http://127.0.0.1:8787/`. The root must be plugged in when it starts; unplugged later, it is found again.
 
+  It answers a request only by the rule of [`tet root`](tet.md#tet-root-folder): its `Host` names its port at the address it is bound to (`ADMIN_ADDRESS`, `127.0.0.1` if not set), at the address of this computer that the request came to, at `localhost` when that is a loopback one, or at the computer's name, also with `.local`; an `Origin`, if the page says one, is that `Host`'s (`bricks::admin::trusted` in `src/server.cpp`). The two hosts keep one rule, so that a page that one of them answers the other answers too. Bound to `0.0.0.0`, the service prints its loopback address.
+
   With `--full-root <port>` in place of the root's port, the service runs a [full root](full-root.md#on-a-computer) itself, and the board at that port, of any type, is only its radio (`ComputerRootConsole` in `src/computer_root.cpp`):
 
   ```sh
