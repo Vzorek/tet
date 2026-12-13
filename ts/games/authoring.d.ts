@@ -400,22 +400,18 @@ export interface ReadableU32Field extends ReadableField<number> {
   isNot(value: U32PredicateOperand): Predicate;
 }
 /**
- * A number field's writes. A result past the declared bounds clamps to them, local and global fields alike: only a
- * guard stops an event.
+ * A number field's writes. In a rule, a result past the declared bounds stops at them, local and global fields alike.
+ * In a transaction's halves (docs/rules.md#transactions), `set`, `add` and `subtract` past the bounds refuse the trade;
+ * `addClamped` and `subtractClamped` stop at them there too. Any write that eats into the units or the room open
+ * transactions hold back fails the action.
  */
 export interface U32Field<S extends FieldScope = FieldScope> extends ReadableU32Field, Scoped<S> {
   set(value: U32Operand): Action;
   add(value: U32Operand): Action;
   subtract(value: U32Operand): Action;
-  /**
-   * Subtracts, but stops at the declared minimum (plus the units reserved for open transactions to give) instead of
-   * failing the action.
-   */
+  /** Subtracts, but stops at the declared minimum, in a transaction's halves too. */
   subtractClamped(value: U32Operand): Action;
-  /**
-   * Adds, but stops at the declared maximum (less the room reserved for open transactions' units to come) instead of
-   * failing the action.
-   */
+  /** Adds, but stops at the declared maximum, in a transaction's halves too. */
   addClamped(value: U32Operand): Action;
 }
 /**

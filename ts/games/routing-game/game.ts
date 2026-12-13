@@ -8,14 +8,14 @@ import {
  * between linked routers. A router is a source (an output only), a factory (up to two inputs and an output) or the
  * sink, the goal (up to three inputs, no output), each its own class.
  * The round is won when the sink completes its process once, and
- * every router shows it. See ts/games/routing-game/README.md for the mapping and the gaps.
+ * every router shows it. The rules are in ts/games/routing-game/RULES.md; the README maps them, and says where this
+ * departs from them.
  *
  * A truck is a guest (docs/cards.md): a card whose cargo's colour is the colour of the setup row that matched it,
  * a colour row matching the colour written on the card's persistent page;
  * a card matched by a UID or marking-only row has none, and its setup fails. Every card
  * plays the one `truck` class for now; white cards are left out.
- * One class per colour waits for class templates
- * (ts/games/routing-game/README.md). Its load, crash and visit log live on the card. The card decides what a
+ * One class per colour waits for class templates. Its load, crash and visit log live on the card. The card decides what a
  * visit does: its `enter` at a router runs the whole visit, and the cargo it moves is one transaction with the router,
  * resolved whole within the visit.
  */
@@ -139,7 +139,7 @@ factory.on(factoryDone, [f.local.busy.set(0), f.global.completed.add(1),
   f.local.stockOut.add(factory.params.outAmount)])
   .precondition(f.local.busy.atLeast(1));
 
-// The sink's completion wins the round, as the rules word it: it raises the game's Flag, which spreads from
+// The sink's completion wins the round, as RULES.md words it: it raises the game's Flag, which spreads from
 // neighbor to neighbor to every router, however far from the sink or the root, and each router shows it.
 const s = sink.state;
 const sinkDone = sink.timer("finish");
@@ -183,7 +183,7 @@ const crashFactory = cargo().move(truck.state.local.intact, f.local.crashes, 1);
 const crashSink = cargo().move(truck.state.local.intact, s.local.crashes, 1);
 
 /*
- * A visit, decided by the truck in the rules' order: its one `enter` at each router class (a paused run refuses the
+ * A visit, decided by the truck in the order of RULES.md: its one `enter` at each router class (a paused run refuses the
  * visit). First the arrival, by guards: a hop over no link crashes the truck (which the router shows, from its
  * own `crashes`), and a crashed truck holds no arm, so its visit is refused; a tap again at the same router logs
  * it; any other arrival, over a link or the first of the round, logs it and pays the duty (on the first, from an empty

@@ -343,14 +343,36 @@ std::string inspect_package(const std::string& hex) {
 } // namespace
 
 namespace {
+/// What a render reads at the start of a game, before it heard anybody: 0 everywhere.
+class NothingHeard final : public bricks::tet::bayou::Reads {
+  public:
+    std::uint32_t lvar(std::uint32_t, std::uint32_t) const override {
+        return 0;
+    }
+
+    std::uint32_t neighborhood(bricks::tet::bayou::Observation, std::uint32_t,
+                               const bricks::tet::bayou::NeighborQuery&) const override {
+        return 0;
+    }
+
+    std::optional<std::int32_t> shared(std::uint32_t) const override {
+        return 0;
+    }
+
+    std::uint32_t physical(std::uint32_t) const override {
+        return 0;
+    }
+};
+
 /// Loads classes, each `[logic, adapter]` with "" for no adapter, in one engine of `arena_bytes`, in order, as a device
-/// does its guests and then its own; the error, or "".
+/// does its guests and then its own, then renders once each that has a renderer, from its initial state (zeros where the
+/// setup would give a value) with nothing heard; the error, or "". A render's error begins with `render: `.
 std::string load_logic(const val& classes, std::uint32_t arena_bytes) {
     using Game = bricks::tet::bayou::SessionGame;
+    std::vector<std::unique_ptr<Game>> loaded;
 
     try {
         const auto engine = std::make_shared<bricks::tet::bayou::JsEngine>(arena_bytes);
-        std::vector<std::unique_ptr<Game>> loaded;
 
         for (unsigned i = 0; i < classes["length"].as<unsigned>(); ++i) {
             const auto logic = classes[i][0].as<std::string>(), adapter = classes[i][1].as<std::string>();
@@ -358,10 +380,30 @@ std::string load_logic(const val& classes, std::uint32_t arena_bytes) {
                 Game::CodeReader([&] { return logic; }),
                 adapter.empty() ? Game::CodeReader() : Game::CodeReader([&] { return adapter; }), engine));
         }
+    } catch (const std::exception& error) {
+        return error.what();
+    }
+
+    try {
+        for (const auto& game : loaded) {
+            if (!game->has_renderer())
+                continue;
+
+            Game::State state{};
+
+            try {
+                state = game->initial();
+            } catch (const std::runtime_error&) {
+                // A value only a setup row gives: zeros.
+            }
+
+            const NothingHeard reads;
+            game->render(state, false, {}, {}, bricks::tet::RenderReason::Changed, &reads);
+        }
 
         return {};
     } catch (const std::exception& error) {
-        return error.what();
+        return std::string("render: ") + error.what();
     }
 }
 } // namespace

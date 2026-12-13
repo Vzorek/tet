@@ -220,7 +220,9 @@ if (TET_BUILD_RUNTIME_TESTS)
         DEPENDS game_build ${game_build_sources}
             ../ts/games/ghostbuster/game.ts ../ts/games/ghostbuster/artefact-generic.ts
             ../ts/games/ghostbuster/charger-generic.ts ../ts/games/ghostbuster/ghost-generic.ts
-            ../ts/games/ghostbuster/pack-generic.ts
+            ../ts/games/ghostbuster/pack-generic.ts ../ts/games/ghostbuster/artefact-semaphore.ts
+            ../ts/games/ghostbuster/charger-semaphore.ts ../ts/games/ghostbuster/ghost-semaphore.ts
+            ../ts/games/ghostbuster/pack-semaphore.ts
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/partial-packs/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js

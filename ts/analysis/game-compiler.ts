@@ -50,8 +50,9 @@ export interface GameCompilerHost {
     options: AdapterBundleOptions): Promise<{ adapters: BundledAdapter[]; diagnostics: ts.Diagnostic[] }>;
   /**
    * Loads classes, each its logic and its adapter ("" for none), into one of the devices' engines with `arenaBytes` of
-   * memory, as a device does its guests and then its own; the error, or "" (simulator/bindings.cpp `loadLogic`).
-   * Without it, the build cannot tell whether a class fits.
+   * memory, as a device does its guests and then its own, and renders each once from its initial state; the error, or
+   * "", a render's beginning with `render: ` (simulator/bindings.cpp `loadLogic`). Without it, the build cannot tell
+   * whether a class fits.
    */
   loadLogic?: (classes: readonly (readonly [logic: string, adapter: string])[], arenaBytes: number) => string;
 }
@@ -189,7 +190,7 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
   // Without indentation, as the device adapters (adapter-core.ts `lower`): the package a device caches holds 64 KiB.
   const sources = games.map(g => partialGameSource(g, requests, !partial, isRootClass(g)).replace(/^[ \t]+/gm, ""));
   // Whether each resident class loads on a device (docs/errors.md): in one engine after the guest classes
-  // it hosts, as `bayou::Host` loads them, each with its adapter for the device's type.
+  // it hosts, as `bayou::Host` loads them, each with its adapter for the device's type; and renders once there.
   const nameOf = (g: Game) => g.classInfo?.name ?? "game";
   for (const g of host.loadLogic ? games.filter(item => !item.guest) : []) {
     const hosted = games.filter(item => item.guest?.hosts.includes(games.indexOf(g)));
@@ -199,11 +200,15 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
         bundled.adapters.find(adapter => adapter.className === nameOf(item) && adapter.deviceType === type)?.code ?? ""] as const);
       const error = host.loadLogic!(loaded, arenaBytes);
       if (!error) continue;
-      const needs = /not enough memory/.test(error) ? smallestArena(bytes => !host.loadLogic!(loaded, bytes), arenaBytes) : undefined;
+      const rendering = error.startsWith("render: ");
+      const needs = /not enough memory|out of memory/.test(error)
+        ? smallestArena(bytes => !host.loadLogic!(loaded, bytes), arenaBytes) : undefined;
       const kib = (bytes: number) => `${(bytes / 1024).toFixed(1)} KiB`;
       const together = [...type ? ["its adapter"] : [], ...hosted.length ? [`its guests (${hosted.map(nameOf).join(", ")})`] : []];
-      diagnostics.push(packageDiagnostic(`Class ${nameOf(g)} does not load on a device: ${needs
-        ? `it needs about ${kib(needs)} of memory${together.length ? ` with ${together.join(" and ")}` : ""}, and has ${kib(arenaBytes)}` : error}`));
+      const fails = rendering ? `does not render on a device${type ? ` of type ${type}` : ""}` : "does not load on a device";
+      diagnostics.push(packageDiagnostic(`Class ${nameOf(g)} ${fails}: ${needs
+        ? `it needs about ${kib(needs)} of memory${together.length ? ` with ${together.join(" and ")}` : ""}, and has ${kib(arenaBytes)}`
+        : rendering ? error.slice("render: ".length) : error}`));
     }
   }
   // Without the engine, a warning for the classes likeliest not to fit: those with callbacks, and hosts with their guests.

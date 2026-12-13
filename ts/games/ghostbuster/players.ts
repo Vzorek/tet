@@ -16,7 +16,7 @@ const beside: Record<string, string> = { Crown: "West", Idol: "Middle", Mask: "E
 
 // A player beams wherever there is something to beam at.
 function beam(player: Player, place: string) {
-  if (!(place in chargers)) player.hold("button");
+  if (!(place in chargers)) player.hold("sw1");
 }
 
 // The first artefact this player did not see green.
@@ -69,7 +69,7 @@ export default {
     },
     speed: { min: 1.2, max: 1.8 },
     onObjectiveReached(player, place) {
-      if (player.saw(place)?.includes("beams=0")) player.hold("button");
+      if (player.saw(place)?.includes("beams=0")) player.hold("sw1");
     },
   },
 } satisfies Players;

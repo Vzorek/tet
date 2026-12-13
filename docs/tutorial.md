@@ -177,7 +177,7 @@ Each kind of player has `objectives`, a `speed` in metres a second, and:
 - **`onObjectiveReached(player, place)`**: what to do there.
 - **`strategy(player, place)`**: where to go next, by weight: `{ fire: 3, west: 1 }`. Without it, the objective's `transitions`, or anywhere.
 
-A `player` can `press(<button>)`, `hold(<button>)` and `release(<button>)`, and `present(<card>, <station>, <input>)`: hold one of its `cards` to a station at touch distance, for a visit ([cards](cards.md#in-the-simulator)). It knows its `state`, what its screen has `shown`, the `time`, what it last `saw(<device>)` show, and a `random()` number.
+A `player` can `press(<button>)`, `hold(<button>)` and `release(<button>)`, the buttons of its device's adapter for the device's `deviceType` (`buttonsOf` in `studio/simulator/game.js`), and `present(<card>, <station>, <input>)`: hold one of its `cards` to a station at touch distance, for a visit ([cards](cards.md#in-the-simulator)). It knows its `state`, what its screen has `shown`, the `time`, what it last `saw(<device>)` show, and a `random()` number.
 
 The eye in the bar switches between the *god view*, where the dots are where the devices really are and their boxes show their own state, and the *root view*, which shows only what the root knows ([god view and root view](app.md#god-view-and-root-view)). With `root: "partial"`, only the god view shows where the players walk and what their state is.
 
@@ -189,7 +189,7 @@ The eye in the bar switches between the *god view*, where the dots are where the
 
 ## Examples
 
-**File → Open example** opens the games that Studio carries, each as a project beside yours: 👻 [GhostBuster](../ts/games/ghostbuster/README.md) (`ts/games/ghostbuster`, where the players charge every artefact at once, with ten simulated players), 🐍 [Snake](../ts/games/snake/README.md) (`ts/games/snake`, for one [Logic board](devices.md#logic-v20-and-logic-v21)) and 🧭 Discovery trail, the game of a new project. Pointing at one says what it is. They are the files of those folders as Studio was built with them (`studio/src/examples.ts`). An example that was opened before opens as it was left.
+**File → Open example** opens the games that Studio carries, each as a project beside yours: 👻 [GhostBuster](../ts/games/ghostbuster/README.md) (`ts/games/ghostbuster`, where the players charge every artefact at once, on semaphores with ten simulated players), 🐍 [Snake](../ts/games/snake/README.md) (`ts/games/snake`, for one [Logic board](devices.md#logic-v20-and-logic-v21)) and 🧭 Discovery trail, the game of a new project. Pointing at one says what it is. They are the files of those folders as Studio was built with them (`studio/src/examples.ts`). An example that was opened before opens as it was left.
 
 ## Studio
 

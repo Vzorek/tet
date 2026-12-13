@@ -1083,6 +1083,24 @@ test("the build loads each class in the devices' engine with each of its adapter
   }
 });
 
+test("the build names the device type whose adapter's first render fails in the devices' engine", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "tet-engine-"));
+  const engine = join(directory, "tet_simulator.mjs");
+  // The robodeck adapter is the one that draws with robodeck-screen.ts.
+  await writeFile(engine, 'export default () => ({ loadLogic: (classes, bytes) => classes.some(item => item[1].includes("palette")) && bytes < 30000 ? "render: InternalError: out of memory" : "" });');
+  const before = process.env.TET_ENGINE;
+  process.env.TET_ENGINE = engine;
+  try {
+    const result = await buildGame(join(here, "../../games/flag-race/tsconfig.json"), join(directory, "out"));
+    const messages = result.diagnostics.map(item => ts.flattenDiagnosticMessageText(item.messageText, " "));
+    assert.deepEqual(messages.filter(item => /render/.test(item)).map(item => item.replace(/\d+\.\d KiB/, "N KiB")),
+      ["Class player does not render on a device of type robodeck: it needs about N KiB of memory with its adapter, and has 24.0 KiB"]);
+  } finally {
+    if (before === undefined) delete process.env.TET_ENGINE; else process.env.TET_ENGINE = before;
+    await rm(directory, { recursive: true });
+  }
+});
+
 test("a callback uses no arguments object", async () => {
   assert.match((await refused("function ({ local }: any) { const all: any = arguments; all[0].other = 1; }")).join(), /cannot use arguments/);
 });

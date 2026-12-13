@@ -56,6 +56,30 @@ for (const [name, helper] of helpers) {
     assert.equal(expand(full.pixels)[20], "b");
     display.clear();
   });
+
+  test(`robodeck's screen helper draws overlapping rectangles as a pixel by pixel picture would (${name})`, async () => {
+    const { display, show } = await import(helper) as { display: Display; show(): string };
+    const colours = [0, 1, 2, 3].map(i => ({ r: 60 * i, g: 255 - 60 * i, b: 7 }));
+    const picture = new Array<number>(4096).fill(-1);
+    let seed = 11;
+    const next = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+    display.clear();
+
+    for (let i = 0; i < 300; i++) {
+      const [x, y, w, h, c] = [next(80) - 8, next(80) - 8, next(30), next(30), next(4)];
+      if (i % 3 === 0) display.set(x, y, colours[c]); else display.rect(x, y, w, h, colours[c]);
+      for (let row = Math.max(0, y); row < Math.min(64, y + (i % 3 === 0 ? 1 : h)); row++)
+        for (let column = Math.max(0, x); column < Math.min(64, x + (i % 3 === 0 ? 1 : w)); column++) picture[row * 64 + column] = c;
+    }
+
+    const drawn = JSON.parse(show()) as { palette: string; pixels: string };
+    const places = colours.map(({ r, g, b }) => drawn.palette.match(/.{6}/g)!.indexOf(
+      [r, g, b].map(value => value.toString(16).padStart(2, "0")).join("")));
+    const expected = picture.map(c => "abcdefghijklmnop"[c < 0 ? 0 : places[c]]).join("");
+    assert.equal(expand(drawn.pixels), expected);
+    assert.ok(!/([a-p])\1/.test(drawn.pixels.replace(/\d+/g, "")), "neighbouring runs have other colours");
+    display.clear();
+  });
 }
 
 // test/fixtures/robodeck-events.txt, which test/robodeck_inputs_tests.cpp compares with devices/robodeck/inputs.hpp. A

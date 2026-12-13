@@ -3,6 +3,7 @@
 // true state, and the root view, which shows what the root knows. See docs/app.md and docs/tutorial.md.
 import { IsolatedWorker } from "./isolated.js";
 import { simulatorAgent } from "./agent.js";
+import { buttonsFor } from "./game.js";
 
 const $ = id => document.getElementById(id);
 const make = (tag, text = "", props = {}) => Object.assign(document.createElement(tag), { textContent: text, ...props });
@@ -162,7 +163,7 @@ function fill({ id }, box) {
     box.controls = make("div", "", { className: "controls" });
     box.simulated.append(box.screen, box.going, box.controls);
     box.body.prepend(box.simulated);
-    const { held = [], pressed = [] } = payload.game.buttons[device.className] ?? {};
+    const { held, pressed } = buttonsFor(payload.game.buttons, device.className, device.deviceType);
 
     for (const name of held) {
       const button = make("button", name, { className: "secondary hold", title: say("hold") });

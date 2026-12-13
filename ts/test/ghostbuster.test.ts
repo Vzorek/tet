@@ -16,7 +16,8 @@ test("GhostBuster builds for a partial root, without portals or a win; none of i
     const errors = result.diagnostics.filter(d => d.category === ts.DiagnosticCategory.Error);
     assert.deepEqual(errors.map(d => ts.flattenDiagnosticMessageText(d.messageText, "\n")), []);
     assert.deepEqual(result.files.map(file => basename(file)).sort(), [
-      "adapter-artefact-generic.js", "adapter-charger-generic.js", "adapter-ghost-generic.js", "adapter-pack-generic.js",
+      "adapter-artefact-generic.js", "adapter-artefact-semaphore.js", "adapter-charger-generic.js", "adapter-charger-semaphore.js",
+      "adapter-ghost-generic.js", "adapter-ghost-semaphore.js", "adapter-pack-generic.js", "adapter-pack-semaphore.js",
       "class-1.js", "class-2.js", "class-3.js", "class-4.js", "class-5.js", "package.bin",
     ]);
 

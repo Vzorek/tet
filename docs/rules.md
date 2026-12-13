@@ -97,7 +97,7 @@ player.on(rest, player.state.neighborhood.power.set(100));
 
 An action changes state: `<field>.<change>(...)`. An array of actions is done as a whole or not at all.
 
-- **number**: `set`, `add`, `subtract`. They stop at the field's limits.
+- **number**: `set`, `add`, `subtract`. They stop at the field's limits, except in a [transaction](#transactions)'s halves, where a change past a limit refuses the trade. `addClamped` and `subtractClamped` add and subtract but stop at the limits there too: `charge.subtractClamped(drain)` empties what holds less than `drain`. Whichever the change, one that eats into what open transactions hold back fails the action.
 - **`Flag`**: `raise`. **`Sum`**: `add`.
 - **`device`**: `set`, `clear`.
 - **`ring`**, **`stack`**: `append`, `pop`, `clear`. A full ring forgets its oldest; a full stack refuses the event. **`array`**: `set(<index>, <value>)`.
@@ -124,7 +124,7 @@ If it does not hold, nothing happens. For `on` and `every`; in `onEnter` and `on
 - **number**: `atLeast`, `atMost`, `is`, `isNot`.
 - **`device`**: `is`, `isNot`, `present()`, `absent()`.
 - **`Flag`**, **`Sum`** of the device: as numbers; a `Flag` is 0 or 1. A `Flag` param has no test.
-- **lists**: `size()`, `at(<index>)` and `last()` to test, `has(<value>)`.
+- **lists**: `size()`, `at(<index>)` and `last()` to test, `has(<value>)`. An element is tested as a number, and also with `inBits(<mask>)`, which holds when bit `<element>` of the mask is 1, and `notInBits(<mask>)`, when it is 0: `visits.last().notInBits(router.state.links)`. An element of 32 or more is in no mask.
 - **`all(<test>, ...)`**: all of them hold.
 - **`elapsed(<time>)`**: the game has run this long.
 

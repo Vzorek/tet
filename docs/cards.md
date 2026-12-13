@@ -32,7 +32,9 @@ A truck counts its visits to open boxes. With `load`, it takes up to 5 goods fro
 
 A class with `guest: true`. Its hosts are the classes that have an `onEnter` with it. Only a device with a card reader can be a host: an `rg_box`, or a device type that [says so](#device-types).
 
-A card has no radio. So its class has only `local` and `neighborhood` state, and no `every`, `onLeave`, timers, or runtime params. It hears a timeline event at its next visit.
+A card has no radio. So its class has only `local` and `neighborhood` state, and no `every`, `onLeave`, or runtime params. It hears a timeline event at its next visit.
+
+Its rules may start a [timer](rules.md#timers), but on a card a timer never fires: the card keeps when it ends, which its adapter reads with `game.scheduled("<timer>")`, and no visit runs the timer's rule, also once that time has passed (`bayou::Host::run` in `include/bricks/tet/guests/host.hpp` applies the missed timeline events, the `onEnter` and the event, nothing that is due).
 
 ## A visit
 

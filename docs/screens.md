@@ -171,7 +171,7 @@ What is drawn stays until it is changed, also between renders. A picture has at 
 
 `show()` returns `{"palette": ..., "pixels": ...}`. `palette` is 6 hex digits (`rrggbb`) for each of 1 to 16 colours. `pixels` is all 4096 pixels, row by row from the top left, as runs of one colour: a count, left out for 1, then the colour's letter, `a` for the palette's first to `p` for its sixteenth. `"4096a"` is the whole panel in the first colour. Without `pixels` the panel has the palette's first colour; without `palette`, it is black. Plain text is dark; so is anything else, such as a wrong count.
 
-The runs keep a render short: the deck prints each new one on its console, and a picture of a few shapes takes some hundred bytes.
+The runs keep a render short: the deck prints each new one on its console, and a picture of a few shapes takes some hundred bytes. The helper keeps the picture as these runs too, so a picture of a few shapes takes little of the class's memory; one of many small shapes, or pixels set one by one in many colours, takes more, and the build's render runs only the first frame ([limits](errors.md#limits)).
 
 ## Readings
 
