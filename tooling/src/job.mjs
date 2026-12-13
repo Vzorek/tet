@@ -15,7 +15,8 @@ async function run({ project, simulate: simulated, scenario, trace, names }) {
     diagnostics: built.diagnostics,
     packageBytes: built.packageBytes,
     setups: built.setups,
-    ...(names && { names: built.names ?? "" }),
+    // What an agent session's simulation needs besides: the names table, and the metadata it works out the scenario's values from.
+    ...(names && { names: built.names ?? "", metadata: built.metadata }),
   };
   if (!result.ok || !simulated) return result;
   // A scenario or expectations that cannot be played or checked is a result too: it says why (docs/tet.md#tet-test-folder).

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { buildGame } from "../analysis/game-build.js";
 import type { RuntimePackage } from "../analysis/runtime-package.js";
-import { scenarioValues } from "../analysis/setup-file.js";
+import { scenarioValues } from "../analysis/scenario-values.js";
 
 // Setup files (docs/setups.md): checked against the built game, and written as the admin page's setup form takes them.
 const authoring = JSON.stringify(fileURLToPath(new URL("../../games/authoring.js", import.meta.url)));

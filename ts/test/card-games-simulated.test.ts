@@ -46,11 +46,11 @@ test("card trucks: a truck loads and buys at North, and unloads at South", async
 async function playRouting(): Promise<Played> {
   const out = await mkdtemp(join(tmpdir(), "tet-routing-simulated-"));
   try {
-    await buildGame(join(tet, "ts/games/routing-game/tsconfig.json"), out, { resourceLimit: 10_000_000 });
+    const built = await buildGame(join(tet, "ts/games/routing-game/tsconfig.json"), out, { resourceLimit: 10_000_000 });
     const tool = (name: string) => import(pathToFileURL(join(tet, "tooling/src", name)).href);
     const { simulate } = await tool("engine.mjs"), { checkExpectations } = await tool("expectations.mjs");
     const file = async (name: string) => JSON.parse(await readFile(join(tet, "ts/games/routing-game", name), "utf8"));
-    const result = await simulate(await readFile(join(out, "package.bin")), await file("scenario.json"));
+    const result = await simulate(await readFile(join(out, "package.bin")), await file("scenario.json"), { game: built.metadata });
     const failures = [...result.failures, ...checkExpectations(result.frame, result.actions, await file("expectations.json"))];
     const changes = result.changes.map(({ time, device, shown }: { time: number; device: string; shown: string }) =>
       `${time / 1000} s, ${device}: ${shown}`);

@@ -66,7 +66,12 @@ const card = (game, name) => game.frame.cards.find(its => its.name === name);
 // The routing game: drivers shuttle the blue truck from A to B and the red one from B to C, until the sink wins. The
 // scenario's round of 30 s is for its scripted actions; the drivers get the round of the setup, 900 s.
 {
-  const game = await begin("routing-game", routing, scenario => ({ ...scenario, values: { ...scenario.values, round: 900 } }));
+  // The build's folder has no metadata to work out the routers' values from (scenarioValues in ts/analysis/scenario-values.ts), so
+  // they are given here as the setup tool works them out from the scenario's routers and network, which goes to no device.
+  const derived = { A: { router: 0, links: 2 }, B: { router: 1, links: 5 }, C: { router: 2, links: 2 } };
+  const game = await begin("routing-game", routing, ({ values: { network: _, ...values }, ...scenario }) => ({ ...scenario,
+    values: { ...values, round: 900 },
+    devices: scenario.devices.map(device => device.identifier ? { ...device, values: { ...device.values, ...derived[device.identifier] } } : device) }));
   game.play(3);
   assert.deepEqual(["A", "B", "C"].map(name => of(game, name).shown.split(" ")[0]), ["A", "B", "C"],
     "each router has its letter from its persistent name");

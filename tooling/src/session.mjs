@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { confined, runProject } from "./operations.mjs";
+import { scenarioValues } from "../dist/shared.mjs";
 
 /// How long a step of the game may take before the simulation is stopped, as on the simulator's page.
 const patienceMs = 10000;
@@ -57,7 +58,7 @@ export class SimulatedSession {
       if (!built.ok) return { ok: false, diagnostics: built.diagnostics, ...(built.error && { error: built.error }) };
       const { project } = await this.#workspace.read();
       await this.#load({ name: project.name, hex: Buffer.from(built.packageBytes).toString("hex"), names: built.names, files: project.files,
-        scenario: parsed(project.files["scenario.json"]) });
+        scenario: parsed(project.files["scenario.json"], built.metadata) });
       return this.#agent.state({});
     });
     // A device that the simulation does not have: a new simulation of the same game, with it.
@@ -254,10 +255,13 @@ export class SimulatedSession {
   }
 }
 
-/// scenario.json, read; a mistake in it names the file.
-function parsed(text) {
+/// scenario.json, read, with the values the setup tool works out for its devices from the build's `metadata`, as `tet test` plays it
+/// (docs/tutorial.md#scenariojson); a mistake in it names the file.
+function parsed(text, metadata) {
   try {
-    return JSON.parse(text);
+    const scenario = JSON.parse(text);
+    // One that cannot be played says why when it is loaded (scenarioMistakes).
+    return Array.isArray(scenario?.devices) ? scenarioValues(metadata, scenario) : scenario;
   } catch (e) {
     throw Error(`scenario.json: ${e.message ?? e}`);
   }

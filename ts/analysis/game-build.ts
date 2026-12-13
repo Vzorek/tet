@@ -9,6 +9,7 @@ import { loadEngine } from "./engine.js";
 import { runDefinition, type Definition } from "./definition.js";
 import { compileGame, type BuildOptions, type CompileResult } from "./game-compiler.js";
 import { loadProject } from "./project.js";
+import type { RuntimePackage } from "./runtime-package.js";
 
 // The filesystem build: reads a project's tsconfig from disk, compiles it with the shared in-memory compiler
 // (game-compiler.ts) and writes the runtime package's files (docs/compiler.md).
@@ -23,6 +24,8 @@ export interface BuildResult extends Omit<CompileResult, "artifacts" | "runtimeP
   files: readonly string[];
   /** The names table written beside them, absolute (`names.txt`): not part of the package. */
   namesFile?: string;
+  /** The package's metadata, as Studio's build gives it: for the values a scenario's devices get (scenario-values.ts). */
+  metadata?: RuntimePackage;
 }
 
 /**
@@ -41,7 +44,7 @@ export async function buildGame(project: string, outDir: string, options: BuildO
     const adapters = options.package.adapters.map(adapter => ({ ...adapter, path: resolve(adapter.path) }));
     resolved.package = { ...options.package, adapters };
   }
-  const { artifacts, runtimePackage: _, names, ...result } = await compileGame(program, resolved,
+  const { artifacts, runtimePackage, names, ...result } = await compileGame(program, resolved,
     { authoringFiles, defaultPackageName: basename(dirname(resolve(project))), build, bundleAdapters,
       loadLogic: await loadEngine() }, compilerDiagnostics);
   const files: string[] = [];
@@ -60,7 +63,7 @@ export async function buildGame(project: string, outDir: string, options: BuildO
       await writeFile(namesFile, `TETNAMES1 ${digest}\n${names}`);
     }
   }
-  return { ...result, files, ...(namesFile ? { namesFile } : {}) };
+  return { ...result, files, ...(namesFile ? { namesFile } : {}), ...(runtimePackage ? { metadata: runtimePackage } : {}) };
 }
 
 /** Runs a type-checked program's game definition with Node's esbuild (tests read its classes with readDeviceClasses). */

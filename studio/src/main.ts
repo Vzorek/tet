@@ -21,6 +21,8 @@ import { examples } from "./examples";
 import { mountMenuBar, type MenuEntry } from "./menu";
 import { validateProject, type Project } from "./project";
 import { keysOfRows, scenarioMistakes } from "./scenario";
+import { scenarioValues } from "../../ts/analysis/scenario-values";
+import type { RuntimePackage } from "../../ts/analysis/runtime-package";
 import { IsolatedWorker } from "../simulator/isolated.js";
 import { buttonsOf, valuesOf } from "../simulator/game.js";
 import { bundleLimit, bundleTooLarge, readyFirst, withRevision, writeBundle } from "../../admin/web/setups.js";
@@ -75,6 +77,8 @@ let project: Project = examples[0].project(),
   fieldNames = "",
   /** Per class of the built game, the setup keys a row of it may give, also those the setup tool works out (docs/setups.md). */
   rowKeys = new Map<string, string[]>(),
+  /** The built game's metadata, for the values the setup tool works out for the scenario's devices (`played`). */
+  builtMetadata: RuntimePackage | undefined,
   builtSources = "",
   builtName = "studio-game",
   selected = 0,
@@ -455,6 +459,7 @@ async function compile(give: boolean): Promise<Built> {
       builtSources = source;
       fieldNames = r.names ?? "";
       rowKeys = keysOfRows(r.metadata);
+      builtMetadata = r.metadata;
       scenarioEditor?.setClasses(
         (r.metadata?.classes ?? []).map((c: any) => c.name),
       );
@@ -553,7 +558,7 @@ async function play(): Promise<boolean> {
         "\n" +
         fieldNames,
       buttons,
-      scenario: JSON.parse(project.files["scenario.json"]),
+      scenario: played(project.files["scenario.json"]),
       players: players.code,
       lines: players.lines,
     };
@@ -567,6 +572,18 @@ async function play(): Promise<boolean> {
 }
 button("play").onclick = () => void play();
 button("stage-run").onclick = () => void play();
+/**
+ * scenario.json as the simulator plays it: each device with an identifier gets the values the setup tool works out from the built
+ * game's metadata, a router's place in its list and its graph's links, as `tet test` gives them (docs/tutorial.md#scenariojson).
+ */
+function played(text: string) {
+  const scenario = JSON.parse(text);
+  try {
+    return builtMetadata && Array.isArray(scenario?.devices) ? scenarioValues(builtMetadata, scenario) : scenario;
+  } catch (e) {
+    throw new Error(`scenario.json: ${e instanceof Error ? e.message : e}`);
+  }
+}
 function hexOf(bytes: Uint8Array) {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
@@ -582,7 +599,7 @@ button("run").onclick = async () => {
     project = await workbench.flush();
     if (!packageBytes || builtSources !== sources())
       throw new Error("Build the current source before running.");
-    const scenario = JSON.parse(project.files["scenario.json"]);
+    const scenario = played(project.files["scenario.json"]);
     const hex = Array.from(packageBytes!, (b) =>
       b.toString(16).padStart(2, "0"),
     ).join("");

@@ -56,16 +56,28 @@ test("the Snake example builds in Studio to the package and setup of tet build t
   ]);
 });
 
-test("the routing game's scenario fits its build: a router's row gives the keys the setup tool works out", async () => {
+test("the routing game's scenario fits its build: the routers' values are worked out, and a row's keys may still be given", async () => {
   const { valuesOf } = await modules.load("/simulator/game.js");
   const { keysOfRows, scenarioMistakes } = await modules.load("/src/scenario.ts");
+  const { scenarioValues } = await modules.load(fileURLToPath(new URL("../../ts/analysis/scenario-values.ts", import.meta.url)));
   const project = examples.find((e) => e.id === "routing-game").project();
   const built = await studioBuild(modules, project);
   assert.deepEqual(built.diagnostics.filter((d) => d.category === "error"), []);
   const fields = valuesOf(built.names), keys = keysOfRows(built.metadata);
   assert.ok(keys.get("source").includes("router") && keys.get("source").includes("links"), JSON.stringify([...keys]));
-  // The fields alone, as Studio checked before, miss `router`.
-  assert.ok(scenarioMistakes(project.files["scenario.json"], fields).some((m) => /no value "router"/.test(m.message)));
+  // The scenario gives the routers and the network; ▶ works out each router's place and links, as `tet test` does.
+  assert.deepEqual(scenarioMistakes(project.files["scenario.json"], fields), []);
+  const played = scenarioValues(built.metadata, JSON.parse(project.files["scenario.json"]));
+  assert.deepEqual(played.devices.filter((d) => d.identifier).map((d) => [d.identifier, d.values.router, d.values.links]),
+    [["A", 0, 2], ["B", 1, 5], ["C", 2, 2]]);
+  assert.equal(played.values.network, undefined);
+  // A router's value given by hand is a key of its class's row: the fields alone miss it, the row's keys take it.
+  const scenario = JSON.parse(project.files["scenario.json"]);
+  scenario.devices[1].values.router = 0;
+  const text = JSON.stringify(scenario);
+  assert.ok(scenarioMistakes(text, fields).some((m) => /no value "router"/.test(m.message)));
   const allowed = new Map([...fields].map(([name, own]) => [name, [...own, ...(keys.get(name) ?? [])]]));
-  assert.deepEqual(scenarioMistakes(project.files["scenario.json"], allowed), []);
+  assert.deepEqual(scenarioMistakes(text, allowed), []);
+  assert.throws(() => scenarioValues(built.metadata, { ...scenario, devices: scenario.devices.map((d) =>
+    d.identifier === "B" ? { ...d, values: { ...d.values, router: 0 } } : d) }), /B's router is 1/);
 });
