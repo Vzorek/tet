@@ -12,6 +12,7 @@ import { mountDeployment } from "./deployment";
 import "./deployment.css";
 import { mountApp, type SimulatedGame } from "./app";
 import { connectAgent } from "./agent";
+import { menuWord, say, translatePage } from "./words";
 import { createWorkbench } from "./workbench";
 import { Simulator } from "../../.bricks/schwi/web/src/core";
 import { mountVisualizer } from "../../.bricks/schwi/web/src/visualizer";
@@ -19,10 +20,10 @@ import { WorkerClient } from "./rpc";
 import { examples } from "./examples";
 import { mountMenuBar, type MenuEntry } from "./menu";
 import { validateProject, type Project } from "./project";
-import { scenarioMistakes } from "./scenario";
+import { keysOfRows, scenarioMistakes } from "./scenario";
 import { IsolatedWorker } from "../simulator/isolated.js";
 import { buttonsOf, valuesOf } from "../simulator/game.js";
-import { readyFirst, withRevision, writeBundle } from "../../admin/web/setups.js";
+import { bundleLimit, bundleTooLarge, readyFirst, withRevision, writeBundle } from "../../admin/web/setups.js";
 import "./style.css";
 // On the site, the app keeps itself for use offline, and its service worker isolates it, as the compiler needs; the first visit is
 // isolated once that worker is there (docs/flasher.md#the-site).
@@ -41,6 +42,22 @@ const status = (text: string, error = false) => {
   el("status").textContent = text;
   el("status").classList.toggle("error", error);
 };
+/**
+ * Says in the bar, in every mode, what the last build does or did: building; built; or failed, with the way to its problems in the
+ * Editor (docs/app.md#build-and-run). Each says it once: a failure stays until the next build, or until it is closed.
+ */
+let shownBuild: ReturnType<typeof setTimeout> | undefined;
+function buildState(state: "building" | "built" | "failed" | "", text = "") {
+  const box = el("build-state"), open = button("build-state-open");
+  clearTimeout(shownBuild);
+  box.hidden = !state;
+  box.dataset.state = state;
+  button("build").dataset.state = state;
+  box.querySelector("span")!.textContent = text || (state ? say(state === "failed" ? "buildFailed" : state) : "");
+  open.hidden = state !== "failed";
+  open.textContent = say("problems");
+  if (state === "built") shownBuild = setTimeout(() => buildState(""), 4000);
+}
 const download = (name: string, data: BlobPart, type = "application/json") => {
   const url = URL.createObjectURL(new Blob([data], { type }));
   const a = document.createElement("a");
@@ -56,6 +73,8 @@ let project: Project = examples[0].project(),
   /** The setups of the built game, each as `tet build` writes it to `.tet/setups/` (docs/setups.md). */
   builtSetups: { number: number }[] = [],
   fieldNames = "",
+  /** Per class of the built game, the setup keys a row of it may give, also those the setup tool works out (docs/setups.md). */
+  rowKeys = new Map<string, string[]>(),
   builtSources = "",
   builtName = "studio-game",
   selected = 0,
@@ -169,6 +188,11 @@ async function install(next: Project) {
   controls();
 }
 el("project-name").textContent = project.name;
+// The bar's words, in the language of the admin page in its frame, as it changes.
+translatePage(() => {
+  app.refresh();
+  menu?.refresh();
+});
 /** The app's modes and targets (docs/app.md). */
 const app = mountApp({
   editor: el("main"),
@@ -405,6 +429,7 @@ async function compile(give: boolean): Promise<Built> {
   busy = true;
   controls();
   el("diagnostics").textContent = "Building and verifying game…";
+  buildState("building");
   el("build-problems").replaceChildren();
   await workbench.setDiagnostics([]);
   try {
@@ -429,6 +454,7 @@ async function compile(give: boolean): Promise<Built> {
       );
       builtSources = source;
       fieldNames = r.names ?? "";
+      rowKeys = keysOfRows(r.metadata);
       scenarioEditor?.setClasses(
         (r.metadata?.classes ?? []).map((c: any) => c.name),
       );
@@ -442,11 +468,13 @@ async function compile(give: boolean): Promise<Built> {
       packageBytes = undefined;
       status("Build failed. See diagnostics.", true);
     }
+    buildState(r.packageBytes ? "built" : "failed");
     return { ok: !!r.packageBytes, diagnostics };
   } catch (e) {
     packageBytes = undefined;
     el("diagnostics").textContent = String(e);
     status("Compiler failed. Fix the source or build again to restart.", true);
+    buildState("failed");
     return { ok: false, diagnostics: [], error: String(e) };
   } finally {
     busy = false;
@@ -500,13 +528,16 @@ async function play(): Promise<boolean> {
           },
         ])
       : { diagnostics: [], code: "", lines: [] };
+    // A device's values in scenario.json are its setup row's: its fields', and the setup keys of its class, as the router a name gives.
+    const allowed = new Map([...values].map(([name, own]) => [name, [...new Set([...own, ...(rowKeys.get(name) ?? [])])]]));
     const mistakes = [
-      ...scenarioMistakes(project.files["scenario.json"], values),
+      ...scenarioMistakes(project.files["scenario.json"], allowed),
       ...players.diagnostics.map(normalizeDiagnostic),
     ];
     await showProblems(mistakes);
     if (mistakes.some((item) => item.severity === "error")) {
       status("The game cannot be played yet. See the problems.", true);
+      buildState("failed");
       return false;
     }
     const game = {
@@ -630,7 +661,7 @@ el<HTMLInputElement>("open-bundle-file").onchange = async (e) => {
   input.value = "";
   if (!file) return;
   try {
-    if (file.size > 4 * 1024 * 1024) throw new Error("This is not a Tet bundle.");
+    if (file.size > bundleLimit) throw bundleTooLarge();
     await app.openBundle(await file.text());
   } catch (e) {
     status(String(e), true);
@@ -668,10 +699,21 @@ el<HTMLInputElement>("import-project").onchange = async (e) => {
     el<HTMLInputElement>("import-project").value = "";
   }
 };
-// An example as it was, beside whatever else is open: as made before, or made anew.
+// An example as it was, beside whatever else is open: as made before, or made anew. In the folder of `tet studio`, which is the one
+// project, the example's files take the place of the game's, after a question; what the folder has for editors and agents stays.
 async function openExample(made: () => Project) {
   try {
     const example = made();
+    if (disk) {
+      if (!confirm(`Copy the example ${example.name} into this folder? Its game's files are replaced by the example's.`)) return;
+      await flushAndSave();
+      const files = { ...example.files };
+      for (const name of folderOwn) if (Object.hasOwn(project.files, name)) files[name] = project.files[name];
+      await persist(projectId!, validateProject({ ...project, active: example.active, files }));
+      await activateProject((await library.current())!);
+      status(`The example ${example.name} is in this folder now.`);
+      return;
+    }
     if (storageBlocked) {
       await activateProject(await library.recover(example));
       return;
@@ -688,6 +730,8 @@ async function openExample(made: () => Project) {
     status(String(e), true);
   }
 }
+/** What `tet init` gives a folder for editors and agents, which an example copied into it leaves as it is. */
+const folderOwn = ["tsconfig.json", "authoring.d.ts", "schwi.d.ts", "verification/model.ts"];
 /** File → Save: what autosave would write in a moment, now. */
 async function saveNow() {
   try {
@@ -924,17 +968,21 @@ async function runSession(): Promise<boolean> {
   await showProblems([]);
   try {
     await flushAndSave();
+    buildState("building");
     const { result } = await sessionRequest("run");
     await showProblems((result.diagnostics ?? []).map(normalizeDiagnostic));
     if (result.ok === false) {
       status(result.error ?? "Build failed. See diagnostics.", true);
+      buildState("failed");
       return false;
     }
+    buildState("");
     status("");
     await watchSession();
     return true;
   } catch (e) {
     status(String(e instanceof Error ? e.message : e), true);
+    buildState("failed", String(e instanceof Error ? e.message : e));
     return false;
   } finally {
     busy = false;
@@ -994,6 +1042,16 @@ async function agentAnswer(method: string, args: Record<string, unknown>): Promi
 if (disk && !session) connectAgent(disk.token, agentAnswer);
 if (session) {
   document.title = `Tet · ${session.name} session`;
+  // Marked as the agent's, in the bar, by its colour, a robot and the session's name: not the person's own page.
+  const mark = el("session-mark"), named = () => {
+    mark.querySelector("span")!.textContent = say("agentShort", { name: session.name });
+    mark.title = say("agentSession", { name: session.name });
+    mark.setAttribute("aria-label", mark.title);
+  };
+  document.body.dataset.session = session.name;
+  mark.hidden = false;
+  named();
+  window.addEventListener("storage", named);
   setInterval(() => void watchSession().catch(() => {}), 1000);
   void watchSession().catch(() => {});
 }
@@ -1063,7 +1121,7 @@ menu = mountMenuBar(el("menu"), [
       {
         label: "Open example",
         id: "open-example",
-        visible: browserLibrary,
+        title: disk ? "Copies an example game into this folder, in place of the game's files" : "Opens an example game as a project of its own",
         enabled: idle,
         submenu: examples.map((example) => ({
           label: example.name,
@@ -1231,8 +1289,19 @@ menu = mountMenuBar(el("menu"), [
       { label: "All documentation", href: docs("README.md") },
     ],
   },
-]);
+], menuWord);
 for (const id of ["scenario-panel", "trace-panel", "deployment-panel"])
   el(id).addEventListener("toggle", () => menu?.refresh());
 button("build").onclick = () => void build();
+// A failed build's problems: the Editor, with its list of them in sight.
+button("build-state-open").onclick = () => {
+  buildState("");
+  app.setMode("editor");
+  el("main").classList.remove("diagnostics-hidden");
+  requestAnimationFrame(() => {
+    el("build-problems").scrollIntoView({ block: "nearest" });
+    el("build-problems").querySelector<HTMLElement>("button,a")?.focus();
+  });
+};
+button("build-state-close").onclick = () => buildState("");
 controls();

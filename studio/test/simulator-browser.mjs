@@ -89,7 +89,9 @@ try {
   await box.getByRole("button", { name: "Let the player play again" }).click();
   await until(now => Math.hypot(now.x - pulled.x, now.y - pulled.y) > 5, "given back, they go on");
 
+  // Pausing asks first, as on real devices.
   await game.locator("#tool-play").click();
+  await game.locator(".ask[role=alertdialog]", { hasText: "Pause GhostBuster?" }).getByRole("button", { name: "Pause" }).click();
   await game.locator("#bar.paused").waitFor();
   const stood = await game.locator("#simulated-time").innerText();
   await page.waitForTimeout(1500);
@@ -100,8 +102,13 @@ try {
   assert.notEqual(await game.locator("#simulated-time").innerText(), stood, "a step is a second");
   await game.locator("#theme").click(); await game.locator("#theme").click(); await game.locator("#language").click();
   await game.locator("#tool-play").click();
+  await game.locator(".ask[role=alertdialog]").getByRole("button").first().click();
   await page.waitForTimeout(1500);
   await shot("6-dark-czech");
+  // The app's own bar and menus follow the page's language, and go back with it.
+  await page.locator("#mode-play span", { hasText: /^Hra$/ }).waitFor();
+  await game.locator("#language").click();
+  await page.locator("#mode-play span", { hasText: /^Play$/ }).waitFor();
   // The organizer changes a number while it runs: a lower goal turns the artefacts green sooner. The game keeps no win:
   // the organizer judges it by eye.
   if (!await game.locator("#params").isVisible()) await game.locator("#toggle-panel").click();

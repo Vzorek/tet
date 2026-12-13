@@ -92,10 +92,11 @@ export class SimulatedGame {
   /** The admin's own way from a setup to a paused game on the root, then the time devices take to join. */
   prepare() {
     const pairs = values => Object.entries(values ?? {}).map(([key, value]) => `${key}=${value}`);
-    // A device with a persistent name has its row by that name, whose values may come from it (docs/setups.md).
-    const rows = this.devices.filter(device => device.device !== false).map(device =>
+    // A device with a persistent name has its row by that name, whose values may come from it (docs/setups.md). Each row says its
+    // device's class, so that the setup, and a bundle of it, says what each device plays; the root, the first, has none.
+    const rows = this.devices.filter((device, at) => at > 0 && device.device !== false && (device.className || device.values)).map(device =>
       [device.identifier ? `name=${device.identifier}` : this.frame.devices[this.devices.indexOf(device)].id,
-        ...pairs(device.values)].join(" "));
+        ...(device.className ? [device.className] : []), ...pairs(device.values)].join(" "));
     // A card with a class has its row: by the colour and marking on it, else by its id (docs/cards.md).
     const cards = this.frame.cards.filter(card => card.className).map(card => [
       ...(card.colour || card.marking ? [card.colour && `colour=${card.colour}`, card.marking && `marking=${card.marking}`]
@@ -125,7 +126,7 @@ export class SimulatedGame {
 
     // The scenario's setup is the game's own here: what Prepare changed in it stays, until the scenario's changes (docs/app.md).
     const own = { name, game: list.name, info: Object.entries(this.scenario.values ?? {}).map(([key, value]) => `${key}=${value}`).join(" "),
-      assignments: rows.filter(row => row.includes("=")).join("\n"), cards: cards.join("\n") };
+      assignments: rows.join("\n"), cards: cards.join("\n") };
     const there = state.setups.find(setup => setup.id === this.game.kept?.setup), { save } = follow(there, this.game.kept?.base ?? null, own);
 
     if (save)

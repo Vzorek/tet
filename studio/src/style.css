@@ -201,13 +201,113 @@ body:not([data-mode="editor"]) #menu {
 #target-menu[hidden] {
   display: none;
 }
+/* Not the bar's square buttons: each item is a row of its own, its icon and its words on one line. */
 #target-menu button {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
+  height: auto;
+  min-height: 32px;
+  padding: 5px 10px;
   border: 0;
   background: none;
   text-align: left;
+  white-space: nowrap;
+}
+/* An agent's session (docs/tet.md#agents-in-the-app): its own colour, and its robot and name, so that it is not taken for the person's page. */
+body[data-session] header {
+  background: #3b2463;
+  border-bottom-color: #a27be0;
+}
+#session-mark {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 2px 10px 2px 6px;
+  border-radius: 14px;
+  background: #a27be0;
+  color: #1a0f2e;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+#session-mark[hidden] {
+  display: none;
+}
+#session-mark svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* What the last build did, in any mode: building, built, or failed and where to look. */
+#build-state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  max-width: 340px;
+  padding: 2px 4px 2px 10px;
+  border-radius: 14px;
+  font-size: 13px;
+  white-space: nowrap;
+  background: #1b2d43;
+}
+#build-state[hidden] {
+  display: none;
+}
+#build-state > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#build-state button {
+  min-height: 0;
+  padding: 1px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: #ffffff1a;
+  font-size: 12px;
+}
+#build-state[data-state="building"] > span::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border: 2px solid #7ee0cf;
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -1px;
+  animation: spin 0.8s linear infinite;
+}
+#build-state[data-state="built"] {
+  color: #6fd38a;
+}
+#build-state[data-state="failed"] {
+  color: #ffd6d6;
+  background: #7a1f24;
+}
+#build[data-state="building"] svg {
+  animation: spin 1.2s linear infinite;
+}
+#build[data-state="failed"]::after {
+  content: "";
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  margin: -12px -14px 0 0;
+  border-radius: 50%;
+  background: #ff6b6b;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 #target-menu button:hover:not(:disabled),
 #target-menu button:focus-visible {

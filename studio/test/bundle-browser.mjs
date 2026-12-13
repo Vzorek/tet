@@ -1,6 +1,7 @@
 // Bundles on simulated devices (docs/app.md#bundles): Prepare exports the simulation's game with its setups, the package read back from
-// the simulated root and the places of the scenario's fixed devices from its notes. Opened while no simulation runs, a bundle is kept
-// for the project and opens once a game runs, and exported again it says the same. STUDIO_URL is Studio.
+// the simulated root and the places of the scenario's fixed devices from its notes; its setup rows keep each device's class. Opened,
+// after a question, a bundle plays its own game on simulated devices made of its setup, and exported again it says the same. A bundle
+// over 4 MiB says so. STUDIO_URL is Studio.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 const { readBundle, writeBundle } = await import("../../admin/web/setups.js");
@@ -32,24 +33,31 @@ try {
   const [own] = exported.setups;
   assert.equal(exported.setups.length, 1);
   assert.ok(own.ready && own.places.length > 0 && own.maps.some(map => map.name === "Playing field"), JSON.stringify(own));
+  assert.match(own.devices, /^0200000000[0-9a-f]{2} (charger|artefact) /m, "a row says its device's class");
 
-  // With another setup, ready too, it is opened anew, before any game runs: the app keeps it until one does.
+  // Opened in a fresh page, before any game runs, after a question it plays at once, on the devices of its setup.
   const copy = { ...own, number: 12, name: "Ghost copy", places: own.places.slice(0, 1) };
   await page.reload();
   await editor();
   assert.equal(await page.locator("#played").count(), 0);
+  const asked = [];
+  page.removeAllListeners("dialog");
+  page.on("dialog", dialog => { asked.push(dialog.message()); dialog.accept(); });
   await page.locator("#open-bundle-file").setInputFiles({ name: "ghostbuster.tet-bundle", mimeType: "application/json",
     buffer: Buffer.from(writeBundle({ game: exported.game, setups: [own, copy] })) });
-  await page.getByText("The bundle opens on the simulated devices once a game runs on them").first().waitFor();
-  const kept = () => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("tet-simulated-bundle-")));
-  assert.equal((await kept()).length, 1);
-  await page.locator("#play").click();
-  await game.locator("#notice", { hasText: /^Ready: / }).waitFor({ timeout: 120000 });
+  await game.locator("#bar", { hasText: "GhostBuster, " }).filter({ hasText: " is ready" }).waitFor({ timeout: 120000 });
+  assert.match(asked[0] ?? "", /^Play the game of this bundle, ghostbuster, on simulated devices/);
   assert.equal(await page.locator("#mode-prepare").getAttribute("aria-checked"), "true");
   await game.locator("#setup-list .row", { hasText: "12 · Ghost copy" }).waitFor();
-  assert.deepEqual(await kept(), []);
+  // Each device of its setup plays its class.
+  await game.locator("#live-devices .group", { hasText: "charger · 3" }).waitFor();
   const again = await exportAll("Ghost copy");
   assert.deepEqual([Buffer.from(again.game), again.setups.find(setup => setup.number === 12)], [Buffer.from(exported.game), copy]);
+
+  // Larger than a bundle may be: it says so.
+  await editor();
+  await page.locator("#open-bundle-file").setInputFiles({ name: "big.tet-bundle", mimeType: "application/json", buffer: Buffer.alloc((4 << 20) + 1, 32) });
+  await page.locator("#status", { hasText: "This bundle is too large: a bundle is at most 4 MiB." }).waitFor();
   assert.deepEqual(errors, []);
   console.log("Bundles on simulated devices passed");
 } finally {
