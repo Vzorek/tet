@@ -6,12 +6,15 @@ Under **Prepare**, the organizer says how the device at the USB is used: as the 
 
 ## Open it
 
+- **In the app**: Prepare and Play of [the app](app.md) are this page, at `tet studio` and at `https://tet.vzorek.com/app/`, beside the game's Editor.
 - **In a browser**: the page that needs no service, at `https://tet.vzorek.com/admin/`, in Chrome, Edge or a new Firefox. Once opened, it works without internet. Press the plug and choose the device. Its chip in the bar leads to the [flasher](flasher.md), which puts firmware on devices; it asks first while a root is connected.
 - **With Studio**: `tet studio` on the game's folder serves the page too, at the address it prints after `Admin:` ([the `tet` command](tet.md#tet-studio-folder)). The folder is its workspace. On a computer without a screen, such as a Raspberry Pi, `tet root` serves the page and the root alone.
 - **On a laptop**: the admin service, at `http://127.0.0.1:8787/`. It connects by itself. It can also be the root itself, for a game with a full root, with any device at its USB as the root's radio ([on a computer](full-root.md#on-a-computer)).
 - **On a phone**: the Tet Organizer app for Android. Press **USB root**; or **Full root**, for the app to be the root itself with a `semaphore` at its USB as the root's radio.
 
 [How it works](admin-internals.md) says how to build each. What you prepare stays where you prepared it. To move it, use **Save everything to a file** under **More**, in the browser.
+
+The page opens in **Prepare**, unless the root is running a game or has paused one: then in **Play**, on the map. An address that ends in `#prepare` or `#map` opens there.
 
 The bar on top has the buttons for playing, the panel on the right those for preparing. Pointing at one says what it does.
 
@@ -69,13 +72,15 @@ A *setup* holds what a game needs to know beforehand: its values, and which devi
 
 `uid` is the card's number without the `04` at its start. The row with its number counts; else the first that fits. You can also add a card with the plus over the list of devices.
 
+A setup of the game that [the app](app.md#setups-changed-in-prepare) built, changed here, says *changed here*; the arrow beside it goes back to the game's setup.
+
 NOTE: the root checks a setup only as it is made ready, and then says what is wrong.
 
 NOTE: a device that already has a setup does not notice when you change it under the same number. Change a setup before its devices get it, give it a new number, or wipe the devices.
 
 ## Play
 
-**Game**, the eye, goes back from preparing.
+**Play**, the eye, goes back from preparing.
 
 - **Start**: starts the game. Press it again to pause. Pausing reaches the devices one after another, as they hear of it.
 - **New session**: the same game from the beginning, once paused. What was played is lost, and it cannot be loaded again. Then press **Start**.

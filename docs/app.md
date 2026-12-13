@@ -1,0 +1,89 @@
+# The app
+
+Tet is one app with three modes, on the switch at the top right:
+
+- **Editor**, the pen: Studio, where the game is written and built ([tutorial](tutorial.md)).
+- **Prepare**, the wrench: the admin page's Prepare ([run a game](admin.md#prepare)).
+- **Play**, the eye: the admin page's game, on the map ([run a game](admin.md#play)).
+
+Prepare and Play are the admin page's own screens, `admin/web`, in a frame under the app's bar (`studio/src/app.ts`). Its bar keeps
+its buttons; its own switch and name are hidden, as the app's switch takes their place (`?app` on the page's address, `inApp` in
+`admin/web/app.js`). A host that cannot edit games has no Editor: the [admin page](admin.md) alone, at `/admin/`, is the app
+without it.
+
+It opens at `tet studio` ([the `tet` command](tet.md#tet-studio-folder)) and at `https://tet.vzorek.com/app/` ([the site](flasher.md#the-site)).
+
+## The target
+
+Prepare and Play show one of two kinds of root, as the button left of the hammer says: *simulated devices*, the flask, or *real
+devices*, the plug. The caret beside it, or **Build → Simulated devices / Real devices**, changes it. The app remembers it
+(`tet-app-target` in the browser).
+
+- **Simulated devices**: the simulated root, in the browser (`studio/simulator`). The admin page runs against it as against a
+  service: `/api/workspace` and `/api/root` are answered by `SimulatedGame` (`studio/simulator/game.js`) in a worker, and there is no
+  device at a USB (`/api/host` answers 404). The simulated root is a full root, or a partial one as the game says. Its devices are
+  the scenario's, with simulated players ([more about the simulator](tutorial.md#more-about-the-simulator)).
+- **Real devices**: the admin page beside the app (`admin/?app`), with the root that it reaches: the root of `tet studio`
+  (`/api/root`, `/api/host`), or, on the site, a board at the browser's USB over Web Serial. A host without the admin page beside it,
+  such as Studio's development server, offers only simulated devices.
+
+Both are the same page and show the same: a device is a dot on the map, and pressing it shows its game state in its box. Only the
+root renders a view of its own. Nothing draws a picture of a device.
+
+## Build and run
+
+**▶** (F5) builds the game and runs it on the target, in Play:
+
+- **Simulated devices**: a new simulation of the game. Its root installs it, makes it ready with the setup of the scenario's values
+  and devices, places the devices that stay in one place on the map *Playing field*, and starts it. **Play it again from the
+  start**, in the bar, is a new simulation of the same build.
+- **Real devices**: the page installs the build on the root, takes the game's setups (below), makes the first one ready in a test
+  session, `<setup> · test`, and starts it (`tetPage.run` in `admin/web/app.js`). Without a root, it opens Prepare and asks to
+  connect one. A test session that runs is paused first.
+
+A session on the root is thrown away only after a question. One that the app started as a test session (`tet-test-sessions` in the
+browser) asks only once it was played, and its question has **Don't ask again** (`tet-discard-tests`); any other asks each time,
+without that box. Cancelled, nothing changes.
+
+The root plays the newest revision of a game. A build of the same revision as the one on the root may not be the one it plays: the
+page then says so, and asks to raise `revision` in `game.build.json`.
+
+**Build** (Ctrl+B), the hammer, builds only. With real devices, its setups reach the page as they do on **▶**.
+
+## Setups changed in Prepare
+
+The game's setups, as the build makes them ([setups](setups.md)), come into the workspace under their numbers. What Prepare
+changes in one of them is a *patch* over the game's: its row says *changed here*, and the arrow beside it, **Back to the game's
+setup**, drops the patch after a question. The patch stays over builds whose setup is the same. A build that changes the setup
+drops the patch, and the page says so. `follow` in `admin/web/setups.js` decides it, for the page and the simulated root alike.
+
+The page keeps the game's setups as it last saw them (`tet-game-setups-<mode>` in the browser). The simulated root keeps its
+workspace and what Prepare made of the setup with the project, for the next simulation (`tet-simulated-<project>`, `keep` in
+`studio/simulator/game.js`).
+
+## God view and root view
+
+In the simulator the bar has one switch more, the eye or the plug (`tool-view` in `studio/simulator/simulator.js`):
+
+- **God view**: everything the simulator knows. Dots stand where the devices really are, and a device's box shows its own state,
+  also under a partial root.
+- **Root view**: only what the root knows. Devices stand at the fixed devices they meet, as on a real root, and a box shows only
+  the state that the root keeps.
+
+Prepare is the same in both. The choice stays in the browser (`tet-simulator-view`).
+
+## Where it opens
+
+The app opens in Prepare, unless the root is running a game, or has paused one: then in Play. The admin page alone does the same
+([run a game](admin.md#open-it)). `?open=editor`, `?open=prepare` or `?open=play` on the app's address opens that mode.
+
+## For agents
+
+The seams that a tool driving the app uses: `window.tetPage` in the admin page (`run`, `gameSetups`), and `window.tetSimulator`
+with the messages between the app and the simulator's page (`tet-simulator-ready`, `tet-simulated-game`, `tet-simulator-kept`,
+`tet-simulator-again`, `tet-simulator-failed`, `tet-page-mode`). Through them an agent could run a build and read the simulation;
+no tool does yet.
+
+## Not yet
+
+Map icons, bundles, and cards in the simulator.

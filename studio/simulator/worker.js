@@ -20,11 +20,13 @@ const methods = {
   },
   /// Lets time pass, unless it stands.
   play(seconds) {
-    if (game.running)
+    if (!game.frozen)
       game.play(seconds);
 
     return game.view();
   },
+  /// What the next game of the project takes up again (docs/app.md).
+  keep: () => game.keep(),
   /// A second, while time stands.
   step() {
     game.play(1);

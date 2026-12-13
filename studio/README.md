@@ -15,8 +15,10 @@ npm --prefix studio run build
 npm --prefix studio run dev
 ```
 
-Open the development server's localhost URL. Press **▶** at the top right, Build and run (simulated devices), F5: the
-example plays, with [simulated players](../docs/tutorial.md). The menu bar holds the rest
+Studio is the Editor of [the app](../docs/app.md) (`src/app.ts`), whose Prepare and Play are the admin page's own screens.
+Open the development server's localhost URL; it opens in Prepare. Press the pen for the Editor, and **▶** at the top right, Build
+and run, F5: the example plays on simulated devices, with [simulated players](../docs/tutorial.md). `?open=editor` opens the
+Editor at once. Real devices need the admin page beside Studio, as `tet studio` and the site serve it. The menu bar holds the rest
 ([Studio's menus](../docs/tutorial.md#studio)): File creates, opens and saves projects, opens the
 [examples](../docs/tutorial.md#examples) (GhostBuster, Snake and Discovery trail), and exports the
 package, the built game `<name>.tet` and its setups as `tet build` writes them, for the

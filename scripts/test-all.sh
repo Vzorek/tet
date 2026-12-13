@@ -149,7 +149,7 @@ test_admin() {
     cmake -S admin -B "$native" -G Ninja && cmake --build "$native" -j4 &&
         ctest --test-dir "$native" -j4 --output-on-failure || return 1
     emcmake cmake -S admin -B "$wasm" -G Ninja && cmake --build "$wasm" -j4 || return 1
-    node admin/test/wasm-store.mjs "$wasm/web" && node admin/test/live-page.mjs && node admin/test/page-texts.mjs &&
+    node admin/test/wasm-store.mjs "$wasm/web" && node admin/test/live-page.mjs && node admin/test/page-texts.mjs && node admin/test/setups.mjs &&
         node admin/test/usb.mjs "$wasm/static" || return 1
 
     if [ $browser -eq 1 ]; then
@@ -161,12 +161,13 @@ test_admin() {
     fi
 }
 
-# The flasher: scripts/firmware.py without ESP-IDF, and with a browser its page on a site of these firmwares.
+# The flasher: scripts/firmware.py without ESP-IDF, and with a browser its page on a site of these firmwares, with the app
+# from this Studio build.
 test_flasher() {
     python3 scripts/firmware_test.py || return 1
     [ $browser -eq 1 ] || { echo "page test skipped: no browser"; return 0; }
     python3 scripts/firmware.py --builds "$work/flasher-builds" -j4 build "$work/flasher-stage" --dirty &&
-        python3 scripts/firmware.py site "$work/flasher-site" "$work/flasher-stage" --bench &&
+        python3 scripts/firmware.py site "$work/flasher-site" "$work/flasher-stage" --bench --studio studio/dist &&
         node flasher/test/page.mjs "$work/flasher-site"
 }
 
@@ -197,7 +198,7 @@ suite docs "$rest_cores" cpp-build -- test_docs &
 suite studio "$rest_cores" studio-build -- test_studio &
 suite tooling "$rest_cores" tooling-build -- test_tooling &
 suite admin "$rest_cores" -- test_admin &
-suite flasher "$rest_cores" -- test_flasher &
+suite flasher "$rest_cores" studio-build -- test_flasher &
 
 offset=24
 for folder in "$repo"/devices/*/device.json; do

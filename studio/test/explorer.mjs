@@ -41,7 +41,7 @@ async function saved() {
   await page.getByText("Saved on this browser.", { exact: true }).waitFor();
 }
 try {
-  await page.goto(process.env.STUDIO_URL || "http://127.0.0.1:5187");
+  await page.goto(new URL("?open=editor", process.env.STUDIO_URL || "http://127.0.0.1:5187").href);
   await openStarter(page);
   await item("game.ts").waitFor();
   await explorer

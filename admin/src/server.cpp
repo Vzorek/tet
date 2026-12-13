@@ -269,6 +269,7 @@ void handle(int fd, bricks::admin::Store& store, const std::string& web, unsigne
 
     const std::map<std::string, std::string> assets{
         {"/", "text/html; charset=utf-8"}, {"/app.js", "text/javascript"},  {"/browser-store.js", "text/javascript"}, {"/live.js", "text/javascript"},
+        {"/setups.js", "text/javascript"},
         {"/style.css", "text/css"},        {"/core.js", "text/javascript"}, {"/core.wasm", "application/wasm"}};
     auto asset = assets.find(path);
     if (asset == assets.end()) {

@@ -56,7 +56,7 @@ function attack(where) {
 }
 
 try {
-  await page.goto(process.env.STUDIO_URL || "http://127.0.0.1:5187");
+  await page.goto(new URL("?open=editor", process.env.STUDIO_URL || "http://127.0.0.1:5187").href);
   await page.evaluate(url => fetch(url), outside + "/control");
   await page.evaluate(() => fetch("/api/root?control"));
   assert.equal(asked.splice(0).length, 1);

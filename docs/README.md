@@ -16,6 +16,7 @@ Then tell it what game you want: who plays, where, for how long, and how one win
 
 - [tet.md](tet.md): the `tet` command, which you or the agent install: make, build and test games
 - [tutorial.md](tutorial.md): make your first game by hand in Studio
+- [app.md](app.md): the app, with its Editor, Prepare and Play, on simulated or real devices
 - [rules.md](rules.md): say what happens and when: buttons, timers, conditions, devices near each other
 - [state.md](state.md): what devices remember and share, and who decides when they disagree
 - [cards.md](cards.md): use NFC cards

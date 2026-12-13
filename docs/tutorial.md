@@ -11,11 +11,11 @@ tet init campfire
 tet studio campfire
 ```
 
-Studio opens in the browser. In a Studio that is already running somewhere, choose **File → New project…** instead.
+The app opens in the browser, in **Prepare**. Press the pen at the top right, **Editor**: that is Studio, where the game is written. In a Studio that is already running somewhere, choose **File → New project…** instead.
 
 ## Look around
 
-A new project holds a small game, "Discovery trail". Press **▶** at the top right, *Build and run (simulated devices)* (F5): after some seconds it plays. The dots are devices, the round ones carried by simulated players. Press one: its box shows what its screen shows. Press **1×** to make time go faster, and **Code**, the pen, to go back.
+A new project holds a small game, "Discovery trail". Press **▶** at the top right, *Build and run* (F5), with the flask beside it, *simulated devices*: after some seconds it plays, in **Play**, the eye. The dots are devices, the round ones carried by simulated players. Press one: its box shows its state. Press **1×** to make time go faster, and the pen, **Editor**, to go back. [The app](app.md) says more about its modes.
 
 On the left are the files:
 
@@ -154,7 +154,7 @@ Help them:
 
 1. Open the panel on the right. Under *Game values*, set `warmth` to 30 and press Enter. Now the fire lasts.
 2. Press Ann's dot, then the hand in her box. She is yours: pull her dot, and press her button. Press the hand again, and she goes on alone.
-3. Press the pen. In `players.ts`, let them chop five times. In `game.ts`, let them give five pieces at once, with `atLeast(5)` and `subtract(5)`, and make `warmth` 25.
+3. Press the pen, **Editor**. In `players.ts`, let them chop five times. In `game.ts`, let them give five pieces at once, with `atLeast(5)` and `subtract(5)`, and make `warmth` 25.
 
 Like this you find the numbers that make a game fun, before anybody goes outdoors.
 
@@ -177,13 +177,13 @@ Each kind of player has `objectives`, a `speed` in metres a second, and:
 
 A `player` can `press(<button>)`, `hold(<button>)` and `release(<button>)`. It knows its `state`, what its screen has `shown`, the `time`, what it last `saw(<device>)` show, and a `random()` number.
 
-NOTE: keep the full root, the default. With `root: "partial"` the simulator shows the dots, but not their state.
+The eye in the bar switches between the *god view*, where the dots are where the devices really are and their boxes show their own state, and the *root view*, which shows only what the root knows ([god view and root view](app.md#god-view-and-root-view)). With `root: "partial"`, only the god view shows where the players walk and what their state is.
 
 ## On real devices
 
 1. If the devices do not have Tet yet, [put it on them](devices.md#building).
 2. Give each class a file for your type of device, next to `generic`: [screens](screens.md).
-3. Press **Build**, then choose **File → Export package**. It downloads the game, `<name>.tet`, and each of its [setups](setups.md), `<name>-setup-<number>.json`: the files `tet build` writes. [Run the game](admin.md) from the admin page.
+3. Choose *real devices*, the plug, by the caret beside the flask, and press **▶**: the root gets the game and its setups, and a test session starts ([build and run](app.md#build-and-run)). Or press **Build**, then choose **File → Export package**: it downloads the game, `<name>.tet`, and each of its [setups](setups.md), `<name>-setup-<number>.json`, the files `tet build` writes, for the [admin page](admin.md).
 
 ## Examples
 
@@ -191,11 +191,11 @@ NOTE: keep the full root, the default. With `root: "partial"` the simulator show
 
 ## Studio
 
-Studio has a menu bar at the top, as other editors have; in a narrow window it folds into **☰**. F10, or Alt and the first letter of a menu, opens it from the keyboard; the arrows move, Enter chooses, Escape goes back. The menu bar is `studio/src/menu.ts`, its menus are at the end of `studio/src/main.ts`.
+Studio, the app's Editor, has a menu bar at the top, as other editors have; in a narrow window it folds into **☰**. F10, or Alt and the first letter of a menu, opens it from the keyboard; the arrows move, Enter chooses, Escape goes back. The menu bar is `studio/src/menu.ts`, its menus are at the end of `studio/src/main.ts`.
 
 - **File**: *New project…*; *Open project…*, the projects on this browser, to open, duplicate or archive; *Open project file…*, a file that *Export project file* wrote, as a project of its own; *Open recent*; *Open example*; *Save* (Ctrl+S), though Studio saves by itself too; *Save as…*, a copy under another name; *Export package*; *Export project file*; *Close editor*. Started with `tet studio`, Studio has one folder: File has *Save*, *Reload from disk* and the exports.
 - **Edit**: the editor's *Undo*, *Redo*, *Find* and *Replace*, with its keys.
-- **Build**: *Build* (Ctrl+B) and *Build and run (simulated devices)* (F5), as the hammer and ▶ at the top right. Studio runs a game on simulated devices only; for real ones, see [On real devices](#on-real-devices).
+- **Build**: *Build* (Ctrl+B) and *Build and run* (F5), as the hammer and ▶ at the top right, and *Simulated devices* or *Real devices*, where it runs ([the target](app.md#the-target)).
 - **View**: shows or hides the files, *Build & verification*, and the panels on the right.
 - **Help**: these pages.
 

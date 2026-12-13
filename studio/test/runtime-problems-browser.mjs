@@ -7,7 +7,7 @@ const browser=await chromium.launch({headless:true,executablePath:process.env.CH
 const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];
 page.on('pageerror',e=>errors.push(e.message));
 try {
- await page.goto(process.env.STUDIO_URL||'http://127.0.0.1:5190');
+ await page.goto(new URL("?open=editor", process.env.STUDIO_URL||'http://127.0.0.1:5190').href);
  await openStarter(page);
  const download=page.waitForEvent('download');await command(page, "File", "Export project file");
  const project=JSON.parse(await readFile(await (await download).path(),'utf8'));

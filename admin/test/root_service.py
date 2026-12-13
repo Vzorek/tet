@@ -494,6 +494,9 @@ if '--browser' in sys.argv:
         root.conflicts = [conflict(severity='low', merge=False, time=1), conflict(time=2), conflict(time=2), conflict(time=3, severity='auto', state='merged'), conflict(time=4, severity='auto'), conflict(time=4, severity='auto', event=4)]
         env = dict(os.environ, ADMIN_URL=f'http://127.0.0.1:{port}')
         subprocess.run(['node', str(pathlib.Path(__file__).with_name('root-browser.mjs'))], env=env, check=True)
-        assert sum(c.startswith('create ') for c in root.commands) == 8  # Four runs per mode; one that could not be linked, or whose answer was lost, is never made again.
+        # Four runs per mode, and three test runs that Build and run makes in the service's; one that could not be linked, or whose
+        # answer was lost, is never made again.
+        creates = sum(c.startswith('create ') for c in root.commands)
+        assert creates == 11, creates
         assert [(c['time'], c['state']) for c in root.conflicts] == [(2, 'merged'), (2, 'merged'), (4, 'open'), (4, 'open')], root.conflicts
 print('Root proxy: package inspection/install/limits, upload hash, noisy serial, controls, stale guards, lost/late replies, staging contamination and origin rejection passed')

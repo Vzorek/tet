@@ -109,8 +109,8 @@ try {
     const asked = (await page.evaluate(() => fakeUsb.calls)).filter(([call]) => call === 'ask');
     assert.ok(asked.every(([, filters, active]) => active && (filters === undefined || filters === '[]')), JSON.stringify(asked));
 
-    // Preparing: the game is installed, and made ready with a click.
-    await page.locator('#switch a:not([aria-current])').click();
+    // Preparing, where the page opens while no game runs: the game is installed, and made ready with a click.
+    assert.equal(new URL(page.url()).hash, '#prepare');
     if (kind === 'serial') {
       await page.locator('#package-file').setInputFiles(game);
       await page.locator('#package').waitFor();
@@ -167,6 +167,7 @@ try {
     assert.equal(await page.evaluate(() => fakeUsb.asked), 0);
     await page.close(); page = await context.newPage(); await opened();
     await page.locator('#bar.running').waitFor();
+    await page.waitForURL(/#map$/); // A running game opens where it is played.
     await context.setOffline(false);
 
     // A version that arrives during the game waits, also over a reload, until the page is closed; one that is not whole is never taken.

@@ -28,7 +28,7 @@ public final class OrganizerService extends Service {
    try {
     nativeStop(); if (usb != null) { usb.close(); usb = null; }
     File web = new File(getFilesDir(), "web"); if (!web.isDirectory() && !web.mkdirs()) throw new IOException("Cannot create asset directory");
-    for (String name : new String[]{"index.html","app.js","style.css","browser-store.js","live.js","core.js","core.wasm"}) {
+    for (String name : new String[]{"index.html","app.js","style.css","browser-store.js","live.js","setups.js","core.js","core.wasm"}) {
      try (InputStream in = getAssets().open(name); FileOutputStream out = new FileOutputStream(new File(web, name))) { byte[] buffer = new byte[8192]; int n; while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n); out.getFD().sync(); }
     }
     if (usbName != null) {

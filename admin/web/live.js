@@ -1025,9 +1025,10 @@ function fillValues(device, box) {
 
 const unsentPlace = id => unsent.get('place ' + id)?.change.map;
 /// The devices placed on the map shown: what the setup on the root says, and where this page could not yet tell it, which is marked; or where
-/// they are in a simulated game (docs/admin-internals.md).
+/// they really are, in a simulated game seen as by a god (docs/app.md#god-view-and-root-view).
 function placements() {
-  if (simulated) return simulated.placements();
+  const real = simulated?.placements();
+  if (real) return real;
   const name = currentMap()?.name;
   return name ? (known()?.list ?? []).filter(d => d.map === cut(name)).map(d => ({ device: d.id, x: d.x, y: d.y })).filter(d => !unsentPlace(d.device)).concat([...unsent.values()].filter(its => its.change.map === cut(name)).map(({ id, change }) => ({ device: id, x: change.x, y: change.y }))) : [];
 }
@@ -1412,7 +1413,7 @@ export const texts = { en: {
   settingUp: 'Setting up', connectingNow: 'Connecting…', notConnected: 'Not connected', noGameYet: 'No game yet', stopped: 'Stopped', running: 'Running', paused: 'Paused', isReady: 'Ready',
   oneStopped: '{name} stopped', oneRunning: '{name} is running', onePaused: '{name} is paused', oneReady: '{name} is ready', oneThere: '{name} is on the root', again: 'Connected again.', notRepeated: 'The last command was not repeated.', old: '{n} s old',
   connected: 'Connected. Check again', connecting: 'Connecting', connect: 'Connect to the root', makeReady: 'Make ready', start: 'Start', resume: 'Resume', pause: 'Pause', newSession: 'New session',
-  gripTitle: 'Drag to make it wider or narrower. Double-click: back to the usual width.', switchTitle: 'Prepare or game', sidePrepare: 'Prepare', sideGame: 'Game', backToGame: 'Back to the game', doneSettingUp: 'Done setting up', setUpNext: 'Set up the next game', setUpGame: 'Set up a game',
+  gripTitle: 'Drag to make it wider or narrower. Double-click: back to the usual width.', switchTitle: 'Prepare or play', sidePrepare: 'Prepare', sideGame: 'Play', backToGame: 'Back to the game', doneSettingUp: 'Done setting up', setUpNext: 'Set up the next game', setUpGame: 'Set up a game',
   whyBack: 'go back to the game first', whySetUp: 'set up a game first', whyRunning: 'a game is running', whyReady: 'it is ready', whyNotConnected: 'not connected', whyNoGame: 'make a game ready first', whyStopped: 'it has stopped: make a new session', whyNothing: 'nothing to play again', whyPause: 'pause the game first', whyNotStarted: 'this one has not started yet', whyProvisioning: 'end provisioning first',
   provision: 'Provisioning', endProvisioning: 'End provisioning', provisioning: 'Provisioning', provisionQ: 'Prepare cards and devices of {name}? No rules run.', endProvisionQ: 'End provisioning of {name}? It stays paused.', setValues: 'Set', valuesSet: 'Sent.', noFields: 'Values have no names: add the names file.',
   warnings: 'Warnings', warningsN: { one: '{n} warning', other: '{n} warnings' }, rootSays: 'The root says', warnTimeline: 'Too many messages to everyone', warnTimelineWhy: 'Not sent: {n}. The rest of the game works.', warnRoom: 'The root may run out of room', warnRoomWhy: 'It has room for about {hours} h, and the game is to take {expected} h. Once it is full, the game stops.',
@@ -1461,6 +1462,10 @@ export const texts = { en: {
   notPreparedHere: 'A game that was not prepared here', gameOnRoot: 'the game on the root', noSessionRead: 'No session read yet.', nothingSent: 'Nothing sent from this page yet.', storedSetup: 'Stored setup {id}', sessionIs: 'Session {session}\nRoot {root}\nGame {game} · Setup {setup}', rootIs: 'Root {mac}\nSession {session} · Setup {setup}\nSequence {seq}\n{state} · Error: {error}\nRead {time}', idle: 'Paused or idle', rootUnknown: 'Not known. Connect before sending anything.', liveIs: 'Root {mac} · Session {session} · {name} revision {n}, game {game}\nRead {time}',
   object: 'Object {id}', packageIs: 'Object {id} · {size} bytes\nRequires {root} root\nTet format {format}', formatMismatch: 'This game needs Tet format {game}; the root has {root}: reflash the root with the Tet of the game, or rebuild the game with the Tet of the root.', noFormat: 'an older Tet without a format', cardClass: '{name} (card)', noAdapters: 'no device adapters',
   browserData: 'Browser workspace', serviceData: 'Service workspace', inBrowser: 'Stored in this browser. Clearing site data removes this workspace.', inService: 'Stored by the local service on disk.', toService: 'Use service storage →', toBrowser: 'Use browser storage →', dataRevision: 'Workspace revision {n}',
+  // The app that holds the page (docs/app.md).
+  changedHere: 'changed here', changedHereTitle: 'Changed in Prepare: a patch on the game’s own setup, which stays until the game’s setup changes', resetSetup: 'Back to the game’s setup', resetSetupQ: 'Back to the game’s setup {name}?', reset: 'Back', resetLoses: 'What was changed here is lost.',
+  setupReset: 'The game’s setup {name} changed, so what was changed here was dropped.', runConnect: 'Connect the root, then Build and run again.', testOf: '{name} · test', testStarted: 'The test session runs.', otherBuild: 'The root plays another build of {name}, revision {n}: raise the revision in game.build.json, then Build and run again.',
+  discardTestQ: 'Throw away the test session?', discardRealQ: 'Throw away {name}?', discard: 'Throw away', discardLoses: 'Its journal is lost: what was played cannot be loaded again.', dontAsk: 'Don’t ask again',
 }, cs: {
   title: 'Tet · Organizátor', loading: 'Načítám…', close: 'Zavřít', cancel: 'Zrušit', details: 'Podrobnosti', parameters: 'Parametry', more: 'Více', copy: 'Kopírovat', export: 'Exportovat',
   sharedN: 'hodnota {n}', eventN: 'událost {n}', sharedValue: 'mění se hrou', warned: 'Kontrola hry s tím nesouhlasí.',
@@ -1513,6 +1518,9 @@ export const texts = { en: {
   notPreparedHere: 'Hra, která nevznikla tady', gameOnRoot: 'hra v ústředně', noSessionRead: 'Zatím se žádné nenačetlo.', nothingSent: 'Z této stránky se zatím nic neposlalo.', storedSetup: 'Uložená příprava {id}', sessionIs: 'Relace {session}\nÚstředna {root}\nHra {game} · Příprava {setup}', rootIs: 'Ústředna {mac}\nRelace {session} · Příprava {setup}\nPořadí {seq}\n{state} · Chyba: {error}\nNačteno {time}', idle: 'Pauza nebo nečinná', rootUnknown: 'Neví se. Než něco pošlete, připojte ji.', liveIs: 'Ústředna {mac} · Relace {session} · {name} verze {n}, hra {game}\nNačteno {time}',
   object: 'Objekt {id}', packageIs: 'Objekt {id} · {size} bajtů\nPotřebuje root {root}\nFormát Tetu {format}', formatMismatch: 'Tahle hra potřebuje formát Tetu {game}; ústředna má {root}: nahrajte do ústředny Tet té hry, nebo hru sestavte s Tetem ústředny.', noFormat: 'starší Tet bez formátu', cardClass: '{name} (karta)', noAdapters: 'bez ovladačů zařízení',
   browserData: 'Data v prohlížeči', serviceData: 'Data v programu', inBrowser: 'Uložená v tomto prohlížeči. Smazáním dat stránek zmizí.', inService: 'Uložená místním programem na disku.', toService: 'Použít data v programu →', toBrowser: 'Použít data v prohlížeči →', dataRevision: 'Verze dat {n}',
+  changedHere: 'změněno zde', changedHereTitle: 'Změněno v přípravě: oprava přípravy ze hry, která platí, dokud se příprava ve hře nezmění', resetSetup: 'Zpět na přípravu ze hry', resetSetupQ: 'Zpět na přípravu ze hry {name}?', reset: 'Zpět', resetLoses: 'Co se tu změnilo, se ztratí.',
+  setupReset: 'Příprava {name} ve hře se změnila, a tak se zahodilo, co se tu v ní změnilo.', runConnect: 'Připojte ústřednu a pak znovu Sestavit a spustit.', testOf: '{name} · zkouška', testStarted: 'Zkušební relace běží.', otherBuild: 'Ústředna hraje jiné sestavení hry {name}, revize {n}: zvyšte revizi v game.build.json a pak znovu Sestavit a spustit.',
+  discardTestQ: 'Zahodit zkušební relaci?', discardRealQ: 'Zahodit {name}?', discard: 'Zahodit', discardLoses: 'Její záznam se ztratí: co se hrálo, už nejde načíst.', dontAsk: 'Už se neptat',
 } };
 /// What the core and the root say, in English, that an organizer can meet, in another language; the rest shows as it is.
 const refusals = { cs: [

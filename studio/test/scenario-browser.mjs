@@ -11,7 +11,7 @@ async function scenario(){return JSON.parse((await snapshot()).files['scenario.j
 async function saved(){await panel.getByText('Scenario saved',{exact:true}).waitFor();}
 async function change(input,value){await input.fill(value);await input.press('Tab');await saved();}
 try{
- await page.goto(process.env.STUDIO_URL||'http://127.0.0.1:5187');
+ await page.goto(new URL("?open=editor", process.env.STUDIO_URL||'http://127.0.0.1:5187').href);
  await page.locator('#files').getByRole('treeitem',{name:'game.ts',exact:true}).waitFor();
  await openStarter(page);
  await page.locator('#scenario-panel summary').click();

@@ -430,7 +430,7 @@ export function mountMenuBar(nav: HTMLElement, menus: Menu[]) {
         e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey
           ? tops.find((t) => t.textContent![0].toLowerCase() === e.key.toLowerCase())
           : undefined;
-      if (mnemonic || (e.key === "F10" && !e.shiftKey)) {
+      if ((mnemonic || (e.key === "F10" && !e.shiftKey)) && nav.offsetParent) {
         e.preventDefault();
         e.stopPropagation();
         remember();
