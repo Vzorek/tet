@@ -82,20 +82,31 @@ def erase_tet():
 
 
 def restart_and_replay(text, game='full-charging'):
-    """Restart the root mid-run: it replays its journal and shows the same state, paused."""
+    """Restart the root mid-run. It plays as an ordinary device while it listens for another root
+    (docs/devices.md#falling-back), then is the root again: it replays its journal and shows the same state, paused."""
     before = shown()
     records = status(root)['journal']
     began = time.monotonic()
     root.output = None
-    bench.restart(root, text)
+    bench.restart(root, text, hear=[root.mac])
     ready = next((stamp for stamp, line in root.stamped if stamp >= began and line.startswith('TET READY')), None)
-    back = wait(until=lambda: shown() is not None, limit=30)
+    roles = lambda: [i for i, (stamp, line) in enumerate(root.stamped)
+                     if stamp >= began and line.startswith('TET ROLE')]
+    wait(until=roles, limit=15)
+    role = roles()[0] if roles() else None
+    stamp, line = root.stamped[role] if role is not None else (None, None)
+    check(f'the root is the root again after its listen, after a {text} ({game})', line == 'TET ROLE root=1', line)
+    measure(f'seconds from the {text} ({game}) command to the root again', round(stamp - began, 2) if stamp else None)
+    # The output the root shows: the first after it is the root again.
+    replayed = lambda: role is not None and any(line.startswith('TET OUTPUT ') for _, line in root.stamped[role:])
+    back = wait(until=lambda: replayed() and shown() is not None, limit=30)
     check(f'the root comes back after a {text} ({game})', back)
     measure(f'seconds from the {text} ({game}) command to TET READY', round(ready - began, 2) if ready else None)
     measure(f'seconds from the {text} ({game}) command to the replayed output', round(time.monotonic() - began, 2))
     check(f'the state survives a {text} ({game})', shown() == dict(before, paused=True), (before, shown()))
-    journal = status(root)['journal']
-    check(f'the journal survives a {text} ({game})', journal == records, (records, journal))
+    after = status(root)
+    check(f'the journal survives a {text} ({game})', after['journal'] == records and after['root'] == 1,
+          (records, after['journal'], after['root']))
     check(f'no LASTFAIL after a {text} ({game})', not any(line.startswith('TET LASTFAIL') for line in boot_lines(began)))
 
 
@@ -121,15 +132,14 @@ def run():
     check('boots without a failure', not any(line.startswith(('TET LASTFAIL', 'TET FAILURES FULL', 'TET FAIL boot'))
                                              for line in lines), lines)
     check('an empty failure log', command(root, 'failures') == 0)
-    # Hear only itself: other bench boards may be playing their own games in radio range.
     root.mac = int(status(root)['mac'], 16)
     if flash:
         check('an erased board is a device until chosen as root', status(root)['root'] == 0)
-    command(root, f'hear {root.mac:x}')
     bench.restart(root, 'wipe')
     command(root, 'root 1')
     command(root, 'class game')
-    bench.restart(root)
+    # Hear only itself, again after each restart: other bench boards may be playing their own games in radio range.
+    bench.restart(root, hear=[root.mac])
     s = memory('after boot, blank')
     check('blank, root', s['items'] == 0 and s['seq'] == 0 and s['root'] == 1, s)
 
