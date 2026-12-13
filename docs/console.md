@@ -84,7 +84,7 @@ The class it asks for when it joins a game, from the next restart; none without 
 
 ### `label <colour> <marking>`
 
-Labels each card read next, one marking higher each time. `label off` ends it. Decimal.
+Labels each card read next, one marking higher each time. `label off` ends it. Decimal: a colour up to 255, a marking up to 65535; anything else is refused.
 
 ### `in <event> [<buttons>]`
 
@@ -259,7 +259,7 @@ on one line. All but the mac is decimal.
 
 ### `correct <mac> <code>[:<slot>] <value> ...`
 
-*Root.* Sets up to 16 values of a device. Codes and values are decimal, or a code hexadecimal with `0x`. Result: the correction's number.
+*Root.* Sets up to 16 values of a device. Codes and values are decimal, or a code hexadecimal with `0x`. A pair that is not two such numbers, a code or slot past 32 bits, or a code without its value refuses the whole command. Result: the correction's number.
 
 - **Under a full root**: while paused, after the first start; with `corrections: "liveCorrections"`, at any time.
 - **In provisioning**, under either root: also before the first start. `<mac>` may also be a card on a host's reader.
