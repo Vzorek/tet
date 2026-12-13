@@ -27,6 +27,7 @@ interface Page {
   run(game: BuiltGame): Promise<boolean>;
   gameSetups(setups: unknown[]): Promise<unknown>;
   openBundle(source: string): Promise<boolean>;
+  neededRevision(artifact: string): Promise<number | null>;
 }
 
 interface Options {
@@ -266,6 +267,14 @@ export function mountApp(options: Options) {
       if (mode === "editor") setMode("prepare");
       setups = undefined; // The page takes the build's setups with it.
       if (await page.run(built)) setMode("play");
+    },
+    /**
+     * The revision that a built package, as hex, needs for the real root to play it, or null if it plays as it is or there is no root
+     * (docs/app.md#build-and-run).
+     */
+    async neededRevision(artifact: string) {
+      const page = await realPage();
+      return page ? page.neededRevision(artifact) : null;
     },
     /**
      * Opens a bundle on the target (docs/setups.md#bundles): the target's page asks, installs its game, takes its setups and makes the

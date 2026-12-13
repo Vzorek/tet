@@ -5,6 +5,9 @@
 // And game bundles (docs/setups.md#bundles): one file with a game's package and, if it likes, setups of it, with what the admin page
 // prepared in them. Written by Studio, by the admin page and by `tet bundle`; read by the admin page and by `tet deploy`. They are
 // here, in a file that every host of the page serves already, and that has no imports, so that Node can use it too.
+//
+// And the revision that a build needs for the root to play it (docs/app.md#build-and-run), used by the page, by Studio and by
+// `tet deploy`.
 
 /// What a setup is made of besides its number, as the workspace keeps it.
 export const setupFields = ['name', 'game', 'info', 'assignments', 'cards'];
@@ -104,4 +107,18 @@ export function readBundle(source) {
   const setups = (Array.isArray(made.setups) ? made.setups : []).map(setupOf);
   if (new Set(setups.map(s => s.number)).size !== setups.length) throw fail('bundleSetup', 'Two setups of the bundle have one number.');
   return { version: made.version, game, setups };
+}
+
+/// The revision that a build `{ id, name, revision }` needs for a root that holds `games` (its catalog) to play it, or null if it plays
+/// as it is. The root plays the newest revision of a game, and of two builds of one revision the one of the larger id: a build of a
+/// revision that another build of the game on the root has already, or that a newer one exceeds, takes one above the newest there.
+export function revisionFor(games, build) {
+  const newest = Math.max(0, ...games.filter(game => game.name === build.name && game.id !== build.id).map(game => Number(game.revision)));
+  return newest < build.revision ? null : newest + 1;
+}
+
+/// The text of a `game.build.json` with `revision` in place of its own, and the rest as it was.
+export function withRevision(text, revision) {
+  const field = /("revision"\s*:\s*)\d+/;
+  return field.test(text) ? text.replace(field, '$1' + revision) : JSON.stringify({ ...JSON.parse(text), revision }, null, 2) + '\n';
 }

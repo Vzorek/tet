@@ -17,6 +17,7 @@ export interface RootReply {
   acknowledged?: boolean;
   object?: string;
   games?: unknown[];
+  package?: { id: string; name: string; revision: number };
   runtime?: unknown;
   error?: string;
   uncertain?: boolean;
@@ -120,6 +121,23 @@ export class DeploymentController {
       // An HTTP/parse/transport failure cannot establish whether a mutation happened.
       if (!definiteFailure) this.uncertain = true;
       throw e;
+    } finally {
+      this.busy = false;
+    }
+  }
+  /** The package as the root reads it, its `id`, `name` and `revision`: it asks the root nothing, and keeps what was observed. */
+  async inspect(artifact: Uint8Array) {
+    if (this.busy) throw new Error("Another root request is in progress");
+    const fields = new URLSearchParams({
+      op: "inspect-package",
+      artifact: Array.from(artifact, (b) => b.toString(16).padStart(2, "0")).join(""),
+    });
+    this.busy = true;
+    try {
+      const { status, body } = await this.transport.execute(fields.toString());
+      if (status !== 200 || body.error || !body.package)
+        throw new Error(body.error || "Root request failed (" + status + ")");
+      return body.package;
     } finally {
       this.busy = false;
     }
