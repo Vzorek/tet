@@ -2,7 +2,7 @@ import ghostbusterPlayers from "../examples/ghostbuster/players.ts?raw";
 import ghostbusterScenario from "../examples/ghostbuster/scenario.json?raw";
 import { folderProject, type Project } from "./project";
 
-/** GhostBuster with ten simulated players (docs/tutorial.md). */
+/** GhostBuster (ts/games/ghostbuster/README.md) with ten simulated players (docs/tutorial.md). */
 export function ghostbusterProject(): Project {
   const sources = import.meta.glob("../../ts/games/ghostbuster/*.ts", {
     query: "?raw",

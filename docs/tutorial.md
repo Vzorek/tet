@@ -187,7 +187,7 @@ NOTE: keep the full root, the default. With `root: "partial"` the simulator show
 
 ## Examples
 
-**File → Open example** opens the games that Studio carries, each as a project beside yours: 👻 GhostBuster (`ts/games/ghostbuster`, with ten simulated players), 🐍 [Snake](../ts/games/snake/README.md) (`ts/games/snake`, for one [Logic board](devices.md#logic-v20-and-logic-v21)) and 🧭 Discovery trail, the game of a new project. Pointing at one says what it is. They are the files of those folders as Studio was built with them (`studio/src/examples.ts`). An example that was opened before opens as it was left.
+**File → Open example** opens the games that Studio carries, each as a project beside yours: 👻 [GhostBuster](../ts/games/ghostbuster/README.md) (`ts/games/ghostbuster`, where the players charge every artefact at once, with ten simulated players), 🐍 [Snake](../ts/games/snake/README.md) (`ts/games/snake`, for one [Logic board](devices.md#logic-v20-and-logic-v21)) and 🧭 Discovery trail, the game of a new project. Pointing at one says what it is. They are the files of those folders as Studio was built with them (`studio/src/examples.ts`). An example that was opened before opens as it was left.
 
 ## Studio
 

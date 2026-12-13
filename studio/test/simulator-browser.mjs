@@ -79,16 +79,17 @@ try {
   await game.locator("#tool-play").click();
   await page.waitForTimeout(1500);
   await shot("6-dark-czech");
-  // The game goes on until it is won, sooner with a stronger beam.
+  // The organizer changes a number while it runs: a lower goal turns the artefacts green sooner. The game keeps no win:
+  // the organizer judges it by eye.
   if (!await game.locator("#params").isVisible()) await game.locator("#toggle-panel").click();
-  const attack = game.locator("[id='param-portal.attack']");
-  await attack.fill("5"); await attack.press("Enter");
-  await page.waitForFunction(() => document.querySelector("#played").contentDocument.querySelector("#notice").textContent.includes("5"), {}, { timeout: 20000 });
+  const goal = game.locator("[id='param-artefact.goal']");
+  await goal.fill("50"); await goal.press("Enter");
+  await page.waitForFunction(() => document.querySelector("#played").contentDocument.querySelector("#notice").textContent.includes("50"), {}, { timeout: 20000 });
   await shot("8-values");
   for (let i = 0; i < 4; ++i) await game.locator("#tool-speed").click();
-  await page.waitForFunction(() => document.querySelector("#played").contentDocument.querySelector("#simulated-root").textContent.startsWith("won"), {}, { timeout: 150000 });
+  await page.waitForFunction(() => document.querySelector("#played").contentDocument.querySelector("#simulated-time").textContent >= "5:00", {}, { timeout: 150000 });
   await page.waitForTimeout(1500);
-  await shot("9-won");
+  await shot("9-later");
   await game.locator("#tool-new").click();
   await page.waitForFunction(() => document.querySelector("#played").contentDocument?.querySelector("#simulated-time")?.textContent === "0:02", {}, { timeout: 30000 });
   const back = async () => { await game.locator("#switch a").first().click(); await page.locator("#played").waitFor({ state: "detached" }); };
@@ -116,14 +117,14 @@ try {
   };
   const line = (file, text) => project.files[file].split("\n").findIndex(line => line.includes(text)) + 1;
   await play("Misspelt", [["players.ts", "player.state.charge", "player.state.chrage"], ["players.ts", 'hold("button")', 'hold("trigger")'],
-    ["scenario.json", '"className": "ghost"', '"className": "gost"'], ["scenario.json", '"energy"', '"enrgy"'], ["scenario.json", '"Ben"', '"Ann"']]);
+    ["scenario.json", '"className": "ghost"', '"className": "gost"'], ["scenario.json", '"chargeRate"', '"chrgeRate"'], ["scenario.json", '"Ben"', '"Ann"']]);
   const problems = page.locator("#build-problems button");
   await page.waitForFunction(() => document.querySelectorAll("#build-problems button").length === 5, {}, { timeout: 90000 });
   const said = (await problems.allInnerTexts()).join("\n");
   await shot("10-mistakes");
 
   for (const [file, text, words] of [["players.ts", "player.state.charge", "Did you mean 'charge'?"], ["players.ts", 'hold("button")', '"trigger"'],
-    ["scenario.json", '"ghost"', 'no class "gost"; it has'], ["scenario.json", '"energy"', 'no value "enrgy"'], ["scenario.json", '"Ben"', 'Two devices are called "Ann"']])
+    ["scenario.json", '"ghost"', 'no class "gost"; it has'], ["scenario.json", '"chargeRate"', 'no value "chrgeRate"'], ["scenario.json", '"Ben"', 'Two devices are called "Ann"']])
     assert.ok(said.split("ERROR · ").some(one => one.includes(`${file}:${line(file, text)}:`) && one.includes(words)), said);
 
   await play("Throws", [["players.ts", "const next =", "(undefined as any).x; const next ="]]);

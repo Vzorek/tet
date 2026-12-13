@@ -55,12 +55,11 @@ charger's full id. See
 merging under a full root](../docs/full-root.md).
 
 `ghostbuster_schwi_tests` plays the GhostBuster example (`ts/games/ghostbuster`),
-through `Node` over Schwi in the default mode: a charger refills a pack
-at touch, a beam leaves a ghost untouched, an angry ghost drains a pack from 9 m and an
-artefact beside it, a beam charges the artefact once its buttons raise its rate and
-drains the portal, tenfold while a charger's button is held, until the portal closes; the
-root's view of every device is its state as played. `ts/test/ghostbuster.test.ts`
-checks the package and its rules.
+through `Node` over Schwi, once under a partial root and once under a full one: a charger
+refills a pack at touch, a beam leaves a ghost untouched, an angry ghost drains a pack from 9 m
+and an artefact beside it, one beam cannot outpace an artefact's fade, two together turn it
+green, and two artefacts beamed at together are green at the same time, with nothing on the
+root to say so. `ts/test/ghostbuster.test.ts` checks the package and its rules.
 
 `bayou_host_tests` carries fake NTAG cards of the `card-trucks` example
 between two box hosts and an office root, full and partial: state continuity and the

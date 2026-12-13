@@ -54,9 +54,9 @@ assert.notEqual(after(7, 60), after(8, 60));
       assert.ok([200, 409].includes(game.ask("op=" + op).status), op);
   }
 
-  const { shared } = JSON.parse(game.ask("op=shared").body);
-  // `share` lists the values of the game, unlocked and won (docs/console.md); the counts of devices are not among them.
-  assert.deepEqual([shared.values, shared.conflicts], [[0, 0], []], "its shared values, and nothing to decide");
+  // The game has no values of the game, so a partial root has nothing to share or decide (docs/console.md).
+  const shared = game.ask("op=shared");
+  if (shared.status === 200) assert.deepEqual(JSON.parse(shared.body).shared?.values ?? [], [], "no values of the game");
 
   game.ask("op=start");
   assert.equal(running(), "1");
@@ -84,31 +84,29 @@ game.takeOver(game.frame.devices.indexOf(of(game, "Ann")), false);
 game.play(10);
 assert.ok(of(game, "Petr").on, "Petr came");
 
-let unlocked = 0;
+// The players win when every artefact is green at the same time, which the organizer judges by eye: the game keeps
+// no win, and the root shows nothing of it.
+const artefacts = ["Crown", "Idol", "Mask"];
+const allGreen = g => artefacts.every(name => of(g, name).shown.startsWith("green"));
 
-while (game.time < 1200 && of(game, "Base").shown !== "won") {
-  game.play(5);
-
-  if (!unlocked && of(game, "Base").shown === "unlocked")
-    unlocked = game.time;
-}
+while (game.time < 1200 && !allGreen(game))
+  game.play(1);
 
 assert.equal(game.problem, "");
-assert.ok(unlocked, "the players charge the artefacts, and the portals unlock");
-assert.equal(of(game, "Base").shown, "won");
-assert.ok(["North", "South"].every(name => of(game, name).shown.startsWith("closed")));
+assert.ok(allGreen(game), "the players charge every artefact at once");
 assert.equal(game.frame.devices.some(device => device.problem || device.error), false);
+assert.ok(!game.frame.devices.some(device => device.className === "portal"), "there are no portals");
 
-// The organizer changes a number while it runs: a stronger beam closes the portals sooner.
+// The organizer changes a number while it runs: with a lower goal, the artefacts are green sooner.
 // A decision names what it depends on: the root, its session and whether it runs.
 const quick = begin(), { observed: { mac, session, running } } = JSON.parse(quick.ask("op=status").body);
-const changed = quick.ask(new URLSearchParams({ op: "param", mac, session, running, name: "portal.attack", value: 5 }).toString());
+const changed = quick.ask(new URLSearchParams({ op: "param", mac, session, running, name: "artefact.goal", value: 50 }).toString());
 assert.equal(changed.status, 200, changed.body);
 
-while (quick.time < 1200 && of(quick, "Base").shown !== "won")
-  quick.play(5);
+while (quick.time < 1200 && !allGreen(quick))
+  quick.play(1);
 
-assert.ok(quick.time < game.time - 60, `${quick.time} s with portal.attack 5`);
+assert.ok(allGreen(quick) && quick.time < game.time, `${quick.time} s with artefact.goal 50`);
 
 // One alone cannot outpace an artefact's fade.
 const scenario = JSON.parse(example("scenario.json"));
@@ -121,4 +119,4 @@ const alone = begin(7, scenario);
 alone.play(600);
 assert.ok(["Crown", "Idol", "Mask"].every(name => Number(/charge=(\d+)/.exec(of(alone, name).shown)[1]) < 1000), "one alone charges nothing");
 
-console.log(`The example works: unlocked after ${unlocked.toFixed()} s, won after ${game.time.toFixed()} s; with portal.attack 5 after ${quick.time.toFixed()} s`);
+console.log(`The example works: every artefact green at once after ${game.time.toFixed()} s; with artefact.goal 50 after ${quick.time.toFixed()} s`);
