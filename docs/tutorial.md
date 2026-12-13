@@ -201,6 +201,8 @@ Studio, the app's Editor, has a menu bar at the top, as other editors have; in a
 - **View**: shows or hides the files, *Build & verification*, and the panels on the right.
 - **Help**: these pages.
 
+As you type, the editor underlines what TypeScript finds wrong, before any build. It sees every `.ts` file of the project, also those not open, so an import of the project's own file by its `.js` name, such as `./router-view.js` for `router-view.ts`, resolves as the build resolves it (`projectLibs` in `studio/src/editor-files.ts`).
+
 ## See
 
 - [Rules](rules.md): everything a rule can say.
