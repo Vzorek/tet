@@ -1265,11 +1265,15 @@ void card_view_starts_at_its_first_visit(const std::string& packages) {
 
     require(refused);
 
-    // The host is listed as the organizer, with the game-wide duty every class reads: the class of a `V`'s sender
-    // does not matter.
-    const auto duty = std::ranges::find(index.keys, std::string_view("duty"), [](const auto& k) { return k.name; });
-    require(duty != index.keys.end());
-    const std::array entries{bayou::SetupEntry{.key = duty->key, .value = 1}};
+    // The host is listed as the organizer, with the game-wide duty and round every class reads: the class of a `V`'s
+    // sender does not matter.
+    const auto key = [&index](std::string_view name) {
+        const auto found = std::ranges::find(index.keys, name, [](const auto& k) { return k.name; });
+        require(found != index.keys.end());
+        return found->key;
+    };
+    const std::array entries{bayou::SetupEntry{.key = key("duty"), .value = 1},
+                             bayou::SetupEntry{.key = key("round"), .value = 900}};
     tet::partial::RootViews views(1, load, {});
     views.add(a_mac, 1, organizer, entries);
     std::array<std::uint8_t, bayou::SessionGame::State{}.size()> state{};
