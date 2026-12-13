@@ -42,6 +42,8 @@ const methods = {
   },
   hold(i, button, on) { game.hold(i, button, on); },
   press(i, button) { return game.press(i, button); },
+  power(i, on) { game.power(i, on); return game.view(); },
+  log: (since, limit, trace) => game.log(since, limit, trace),
 };
 
 self.onmessage = async ({ data: { id, method, args } }) => {

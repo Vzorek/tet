@@ -98,9 +98,13 @@ The app opens in Prepare, unless the root is running a game, or has paused one: 
 
 The seams that a tool driving the app uses: `window.tetPage` in the admin page (`run`, `gameSetups`, `openBundle`), and `window.tetSimulator`
 with the messages between the app and the simulator's page (`tet-simulator-ready`, `tet-simulated-game`, `tet-simulator-kept`,
-`tet-simulator-again`, `tet-simulator-failed`, `tet-page-mode`). Through them an agent could run a build and read the simulation;
-no tool does yet.
+`tet-simulator-again`, `tet-simulator-failed`, `tet-page-mode`). `tetSimulator.agent` is what an agent may do in the simulation
+(`studio/simulator/agent.js`).
+
+The tet MCP server reaches the app through them while `tet studio` runs: the page that `tet studio` opened takes an agent's requests
+from it, builds and runs as the hammer and **▶** do, and passes the rest to `tetSimulator.agent` (`studio/src/agent.ts`). The tools,
+and how they reach the page, are in [agents in the app](tet.md#agents-in-the-app).
 
 ## Not yet
 
-Cards in the simulator. A bundle on simulated devices without a simulation that runs.
+Cards in the simulator, and so presenting a card through the MCP server. A bundle on simulated devices without a simulation that runs.

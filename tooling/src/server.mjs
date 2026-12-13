@@ -5,6 +5,7 @@ import { join, resolve, sep, extname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { runProject } from "./operations.mjs";
 import { AdminStore, RootHost, adminWeb } from "./admin.mjs";
+import { PageChannel, announce, withdraw } from "./agent.mjs";
 const web = fileURLToPath(new URL("../dist/web", import.meta.url));
 const admin = fileURLToPath(adminWeb).replace(/[\\/]$/, "");
 /// The largest request of the admin page, as the admin service takes them (admin/include/bricks/admin).
@@ -27,13 +28,17 @@ export async function serve(workspace, { port = 0, serial, studio = true, addres
   const store = new AdminStore(folder);
   const root = new RootHost(folder, typeof serial === "function" ? serial : serial && (async () => serial));
   await root.start();
+  const channel = new PageChannel();
   let origin,
-    operation = false;
+    operation = false,
+    closing = false;
   const server = createServer(async (req, res) => {
     res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
     res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Cache-Control", "no-store");
+    // A page that waits for an agent's request asks again at once: once closing, it asks on a new connection, which is refused.
+    if (closing) res.setHeader("Connection", "close");
     const json = (status, value) => {
       res.writeHead(status, { "Content-Type": "application/json" });
       res.end(JSON.stringify(value));
@@ -100,6 +105,21 @@ export async function serve(workspace, { port = 0, serial, studio = true, addres
         );
         if (path === "/api/tet/project")
           return json(200, await workspace.save(input.project, input.revision));
+        // An agent's request, through the MCP server, for the app's page; and the page that takes requests and answers them.
+        if (path === "/api/tet/agent") {
+          try {
+            return json(200, { result: await channel.ask(String(input.method), input.args ?? {}) });
+          } catch (e) {
+            return json(409, { error: String(e.message ?? e) });
+          }
+        }
+        if (path === "/api/tet/agent/next") {
+          const gone = new AbortController();
+          res.once("close", () => gone.abort());
+          return json(200, (await channel.next(gone.signal)) ?? {});
+        }
+        if (path === "/api/tet/agent/answer")
+          return json(channel.answer(input.id, input) ? 200 : 404, {});
         if (path === "/api/tet/build" || path === "/api/tet/test") {
           if (operation)
             return json(409, { error: "A build or test is already running" });
@@ -154,6 +174,7 @@ export async function serve(workspace, { port = 0, serial, studio = true, addres
     server.listen(port, address, resolve);
   });
   origin = "http://" + (address.includes(":") ? `[${address}]` : address) + ":" + server.address().port;
+  await announce(workspace.root, { origin, token, studio });
   return {
     server,
     url: origin + "/#tet=" + token,
@@ -162,6 +183,9 @@ export async function serve(workspace, { port = 0, serial, studio = true, addres
     origin,
     root,
     close: async () => {
+      closing = true;
+      channel.close();
+      await withdraw(workspace.root);
       await new Promise((resolve, reject) => {
         server.close((e) => (e ? reject(e) : resolve()));
         server.closeIdleConnections();

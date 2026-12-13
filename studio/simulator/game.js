@@ -3,6 +3,8 @@
 import { follow } from "../../admin/web/setups.js";
 
 const stepMs = 100;
+/// The most entries the god view's event log keeps: the oldest go first.
+const mostEvents = 5000;
 /// The map the scenario's devices that stay in one place are put on, as the admin's page names a first map.
 const fieldName = "Playing field";
 
@@ -115,6 +117,8 @@ export class SimulatedGame {
     this.players = new Map();
     this.problem = "";
     this.startedAt = null;
+    this.events = [];    // The god view's event log (docs/tet.md#agents-in-the-app): what changed, and who did what.
+    this.told = new Map();
     this.read();
   }
 
@@ -224,6 +228,7 @@ export class SimulatedGame {
 
     this.engine.advanceTo(this.frame.timeMs + stepMs);
     this.read();
+    this.note();
     this.devices.forEach((device, i) => {
       const now = at => at !== undefined && this.startedAt !== null && before < at && this.time >= at;
 
@@ -243,6 +248,62 @@ export class SimulatedGame {
 
     for (const device of this.frame.devices)
       device.id = device.mac.replaceAll(":", "");
+  }
+
+  /** Adds to the god view's event log. */
+  tell(entry) {
+    this.events.push({ time: Math.round(this.time * 10) / 10, ...entry });
+
+    if (this.events.length > mostEvents)
+      this.events.splice(0, this.events.length - mostEvents);
+  }
+
+  /** Notes in the event log what changed of each device: on or off, its screen, its state, its error or problem. */
+  note() {
+    for (const device of this.frame.devices) {
+      const now = { on: device.on, shown: device.shown ?? "", state: device.on && device.classIndex !== null ? JSON.stringify(this.stateOf(device)) : "",
+        status: device.status ?? "", error: device.error ?? "", problem: device.problem ?? "" };
+      const was = this.told.get(device.id) ?? { on: true, shown: "", state: "", status: "", error: "", problem: "" };
+      this.told.set(device.id, now);
+
+      for (const key of Object.keys(now))
+        if (now[key] !== was[key])
+          this.tell({ device: device.name, [key]: key === "state" && now.state ? JSON.parse(now.state) : now[key] });
+    }
+  }
+
+  /**
+   * The god view's event log from second `since` of the game, at most `limit` entries; with `trace`, also the engine's own log, of what
+   * the radio carried and who moved, by its handles of devices.
+   */
+  log(since = 0, limit = 200, trace = false) {
+    const entries = this.events.filter(entry => entry.time >= since);
+
+    if (trace) {
+      const seconds = ns => this.startedAt === null ? 0 : Math.round((ns / 1e6 - this.startedAt) / 100) / 10;
+
+      for (const item of JSON.parse(this.engine.exportTrace()).log ?? []) {
+        const time = seconds(item.time_ns);
+
+        if (time >= since)
+          entries.push({ time, kind: item.kind, source: item.source, target: item.target, bytes: item.payload_size });
+      }
+
+      entries.sort((a, b) => a.time - b.time);
+    }
+
+    return { entries: entries.slice(0, limit), more: Math.max(0, entries.length - limit) };
+  }
+
+  /** Device `i` is switched on, and its player walks, or off. */
+  power(i, on) {
+    this.engine.power(i, on);
+
+    if (on && this.startedAt !== null && !this.players.has(i))
+      this.walk(i);
+
+    this.read();
+    this.tell({ device: this.frame.devices[i].name, did: on ? "switched on" : "switched off" });
   }
 
   /** Everyone remembers what the devices near them show. */
@@ -354,7 +415,7 @@ export class SimulatedGame {
     const act = what => game.due.push(() => { if (!mine().taken && mine().on) what(); });
     const set = (button, on) => {
       held[on ? "add" : "delete"](button);
-      act(() => game.engine.reading(i, button, on ? 1 : 0));
+      act(() => game.hold(i, button, on));
     };
     return {
       seen, held,
@@ -375,7 +436,7 @@ export class SimulatedGame {
         random,
         hold: button => { one(button, "hold", buttons?.held); set(button, true); },
         release: button => { one(button, "release", buttons?.held); set(button, false); },
-        press: button => { one(button, "press", buttons?.pressed); act(() => game.engine.dispatch(i, button)); },
+        press: button => { one(button, "press", buttons?.pressed); act(() => game.press(i, button)); },
         saw: name => seen.get(name),
       },
     };
@@ -398,8 +459,15 @@ export class SimulatedGame {
   }
 
   move(i, x, y) { this.engine.move(i, x, y); this.read(); }
-  hold(i, button, on) { this.engine.reading(i, button, on ? 1 : 0); }
-  press(i, button) { return this.engine.dispatch(i, button); }
+  hold(i, button, on) {
+    this.engine.reading(i, button, on ? 1 : 0);
+    this.tell({ device: this.frame.devices[i].name, did: (on ? "holds " : "releases ") + button });
+  }
+  press(i, button) {
+    const accepted = this.engine.dispatch(i, button);
+    this.tell({ device: this.frame.devices[i].name, did: "presses " + button, accepted });
+    return accepted;
+  }
 
   /** POST /api/workspace. */
   execute(command) {

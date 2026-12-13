@@ -43,6 +43,9 @@ interface Options {
   onChange(): void;
 }
 
+/** What an agent may do on the simulated devices (`tetSimulator.agent`, studio/simulator/agent.js): each method takes its arguments in one object. */
+export type SimulatorAgent = Record<string, (args: Record<string, unknown>) => Promise<unknown>>;
+
 const pageOf = (frame: HTMLIFrameElement | undefined) =>
   (frame?.contentWindow as (Window & { tetPage?: Page }) | null | undefined)?.tetPage;
 
@@ -225,7 +228,21 @@ export function mountApp(options: Options) {
     mode: () => mode,
     target: () => target,
     setMode,
+    setTarget,
     simulate,
+    /** The game the simulated devices play, as `simulate` took it. */
+    game: () => game,
+    /**
+     * The simulation's agent, once its page is ready: undefined without a simulation, and once one failed to load. Waits up to `ms` for
+     * one that loads.
+     */
+    async simulator(ms = 0): Promise<SimulatorAgent | undefined> {
+      for (const end = Date.now() + ms; ; await new Promise((done) => setTimeout(done, 100))) {
+        const agent = (simulated?.contentWindow as (Window & { tetSimulator?: { agent?: SimulatorAgent } }) | null | undefined)
+          ?.tetSimulator?.agent;
+        if (agent || !simulated || Date.now() >= end) return agent;
+      }
+    },
     /** Runs a built game on the real root: the page installs it, makes it ready and starts a test session (docs/app.md#build-and-run). */
     async run(built: BuiltGame) {
       const page = await realPage();

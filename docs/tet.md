@@ -119,6 +119,52 @@ Start the agent in the folder of the game. Its `AGENTS.md` tells it how to make 
 
 `.mcp.json` also gives it `tet` as an MCP server, with tools to read and write the project, build it, run the scenario and read this manual. For an agent that keeps its settings elsewhere, the command is `tet mcp <folder>`.
 
+### Agents in the app
+
+While `tet studio` runs for the project, with the app open, the MCP server's other tools reach the simulation the app shows, and
+the root of `tet studio`, as the person sees them.
+
+`tet studio` writes where it listens, and the app's access token, to `.tet/studio.json`, readable by its owner alone, and removes it
+when it stops; `tet root` writes it without the token. The MCP server reads it, and asks `tet studio` (`studioOf` in
+`tooling/src/agent.mjs`):
+
+- **The root**: as the admin page does, at `/api/root`.
+- **The simulation**: at `/api/tet/agent`. The simulation runs in the app's page, so `tet studio` passes the request on to the page,
+  which takes it from `/api/tet/agent/next`, waiting for one, and answers at `/api/tet/agent/answer` (`PageChannel`;
+  `connectAgent` in `studio/src/agent.ts`). The page builds and runs as the hammer and **▶** do, and the rest is the simulator's
+  `tetSimulator.agent` (`studio/simulator/agent.js`), which asks the simulated game as the simulator's own buttons do. If two pages
+  are open, the one that asks first takes it. Without a page, a tool says to open the app.
+
+Simulated devices, as in [the app](app.md#the-target). A device is its number, counted from 0 as in `scenario.json`, or its name;
+places are in metres. A simulated player's device that a tool presses or moves is taken over first, as in the app: the player stops
+playing it.
+
+| Tool | What it does |
+| --- | --- |
+| `simulator_build` | Builds, as the hammer does, from the files on disk. Returns `ok` and the diagnostics. |
+| `simulator_run` | Builds and runs (**▶**) on the simulated devices: a new simulation, with its simulated players. Returns its state. |
+| `simulator_state` | The time, `paused`, the `speed`, and each device: on or off, its screen (`shown`), its state, where it stands, `taken`. With `view: "root"`, what the root knows instead, as `real_state` gives it. |
+| `simulator_log` | The event log. God view: what changed on each device (`on`, `shown`, `state`, `status`, `error`, `problem`) and each press, hold and release, by whoever, from second `since` of the game, at most `limit` (200); with `trace`, also the engine's log of the radio and of movement. Root view: the root's encounters after number `since`. |
+| `simulator_add_device` | Given `device`, one that is off, or joins later, is switched on, and its player walks. Given `name`, `className`, `x`, `y`, and perhaps `player` and `values`, a new device: the simulation is played again from the start with it, as the engine takes its devices when it starts. `scenario.json` stays as it is. |
+| `simulator_remove_device` | Switches a device off: it leaves, as at its `leavesAt`. |
+| `simulator_press`, `simulator_hold`, `simulator_release` | A device's `button`. A press says whether it was `accepted`. |
+| `simulator_present_card` | Presents a card. Not available yet: the simulator has no cards. |
+| `simulator_move` | Moves a device to `x`, `y`. |
+| `simulator_take_over` | Takes a simulated player over, or gives them back with `taken: false`. |
+| `simulator_speed` | How fast time passes: 1 is real time, up to 20. |
+| `simulator_pause`, `simulator_resume` | Pauses the game as the page's pause does, and starts it again. |
+| `simulator_step` | Lets `seconds` pass (1 to 600) while paused. |
+
+Real games: the root of `tet studio`, the device at its USB or this computer ([the root](admin.md#the-root)).
+
+| Tool | What it does |
+| --- | --- |
+| `real_state` | What the root knows: its status, its devices, and with a full root its live view, shared values and parameters; what the root refuses is listed under `refused`. With `log`, its encounters after number `since`. Changes nothing. |
+| `real_correct` | Changes the live game, with one of the root's corrections, as on the admin page: `values` of a `device` (its MAC; codes, or `code.key`, to numbers; [corrections](full-root.md#corrections)), a `shared` value (`change` `set` or `add`, `slot`, `amount`, `after`), or a `conflict` (`answer` `apply` or `dismiss`, `device`, `time`). It needs `confirm: true`, and its description tells the agent to use it only when the person asks. |
+
+The simulation is the app's own, not a second one in Node: what the agent does, the person sees, and the tools need no other copy of
+the simulator.
+
 ## What a game's code can do
 
 Building a game runs its code on your computer, in a process of its own (`tooling/src/confine.cjs`). It can read Tet and the npm packages beside it. It cannot read your other files, write any, start programs, use the network or see the environment.

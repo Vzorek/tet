@@ -1,0 +1,196 @@
+// Agents in the app (docs/tet.md#agents-in-the-app): the tet MCP server's tools reach the simulation of the app's page through
+// tet studio, and the root of tet studio. The page here is the simulator's own agent (studio/simulator/agent.js) over a simulated
+// game in Node, answering as the app's page does (studio/src/agent.ts).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import ts from "typescript";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { Workspace, initProject } from "../src/workspace.mjs";
+import { runProject } from "../src/operations.mjs";
+import { serve } from "../src/server.mjs";
+import { Board, serial } from "./boards.mjs";
+import { SimulatedGame, buttonsOf } from "../../studio/simulator/game.js";
+import { simulatorAgent } from "../../studio/simulator/agent.js";
+
+async function studio(t, boards = {}) {
+  const base = await mkdtemp(join(tmpdir(), "tet-agent-"));
+  const root = join(base, "game");
+  await initProject(root);
+  const workspace = new Workspace(root);
+  const host = await serve(workspace, { serial: serial(boards) });
+  const client = new Client({ name: "tet-test", version: "1" });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [resolve("src/cli.mjs"), "mcp", root], stderr: "pipe" }));
+  t.after(async () => {
+    await client.close();
+    await host.close();
+    await rm(base, { recursive: true, force: true });
+  });
+  const call = async (name, args = {}) => {
+    const { content, isError } = await client.callTool({ name, arguments: args }, undefined, { timeout: 300000 });
+    const text = content[0].text;
+    let value = text;
+    try {
+      value = JSON.parse(text);
+    } catch {
+      /* A refusal's text. */
+    }
+    return { value, isError: !!isError };
+  };
+  return { host, root, workspace, call };
+}
+
+/// The app's page: takes what tet studio passes on, and answers it from a simulated game, until `stop`.
+function page(host, workspace) {
+  const headers = { Authorization: "Bearer " + host.token, "Content-Type": "application/json" };
+  let game, view, speed = 1, agent, stopped = false;
+  // As studio/simulator/worker.js.
+  const methods = {
+    play: (seconds) => { if (!game.frozen) game.play(seconds); return game.view(); },
+    step: () => { game.play(1); return game.view(); },
+    ask: (form) => game.ask(form),
+    takeOver: (i, taken) => { game.takeOver(i, taken); return game.view(); },
+    move: (i, x, y) => {
+      const { width = 80, height = 60 } = game.scenario.field ?? {};
+      game.move(i, x * width, y * height);
+      return game.view();
+    },
+    hold: (i, button, on) => game.hold(i, button, on),
+    press: (i, button) => game.press(i, button),
+    power: (i, on) => { game.power(i, on); return game.view(); },
+    log: (since, limit, trace) => game.log(since, limit, trace),
+  };
+  async function run() {
+    const { project } = await workspace.read();
+    const built = await runProject(project);
+    if (!built.ok) return { ok: false, diagnostics: built.diagnostics };
+    const { default: create } = await import("../dist/web/wasm/tet_simulator.js");
+    const module = await create({ print: () => {}, printErr: () => {} });
+    const code = ts.transpileModule(project.files["players.ts"], { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+    const players = (await import("data:text/javascript," + encodeURIComponent(code))).default;
+    const scenario = JSON.parse(project.files["scenario.json"]);
+    game?.dispose();
+    game = new SimulatedGame(module, { hex: Buffer.from(built.packageBytes).toString("hex"), names: "", name: "game", scenario, players,
+      buttons: buttonsOf(project.files) });
+    game.prepare();
+    game.start();
+    view = game.view();
+    agent = simulatorAgent({ call: async (method, ...args) => methods[method](...args), view: () => view, show: (next) => { view = next; },
+      field: scenario.field, speed: (next) => (next === undefined ? speed : (speed = next)) });
+    return agent.state({});
+  }
+  const answer = async (method, args) => {
+    if (method === "run") return run();
+    if (!agent) throw Error("No simulation runs: run one first (simulator_run)");
+    return agent[method](args);
+  };
+  (async () => {
+    while (!stopped) {
+      const reply = await fetch(host.origin + "/api/tet/agent/next", { method: "POST", headers, body: "{}" }).catch(() => null);
+      if (!reply) await new Promise((done) => setTimeout(done, 200));
+      const request = await reply?.json();
+      if (!request?.id) continue;
+      let body;
+      try {
+        body = { id: request.id, result: (await answer(request.method, request.args)) ?? null };
+      } catch (e) {
+        body = { id: request.id, error: e.message };
+      }
+      await fetch(host.origin + "/api/tet/agent/answer", { method: "POST", headers, body: JSON.stringify(body) });
+    }
+  })();
+  return {
+    stop: () => { stopped = true; game?.dispose(); game = null; },
+  };
+}
+
+test("an agent plays the simulation of the app's page through tet studio", async (t) => {
+  const { host, root, workspace, call } = await studio(t);
+  const where = JSON.parse(await readFile(join(root, ".tet/studio.json"), "utf8"));
+  assert.equal(where.origin, host.origin);
+  assert.equal(where.token, host.token);
+
+  // No page is open.
+  const none = await call("simulator_state");
+  assert.equal(none.isError, true);
+  assert.match(none.value, /No page of the app is open/);
+
+  const app = page(host, workspace);
+  t.after(() => app.stop());
+  await new Promise((done) => setTimeout(done, 200));
+  assert.match((await call("simulator_press", { device: 1, button: "discover" })).value, /No simulation runs/);
+
+  const ran = await call("simulator_run");
+  assert.equal(ran.isError, false, JSON.stringify(ran.value));
+  assert.deepEqual(ran.value.devices.map((d) => d.name), ["Root", "Red player", "Blue player"]);
+  assert.equal(ran.value.paused, false);
+  assert.deepEqual([ran.value.devices[2].x, ran.value.devices[2].y], [25, 25]);
+
+  // Pressing takes the player over.
+  const pressed = await call("simulator_press", { device: "Red player", button: "discover" });
+  assert.equal(pressed.isError, false, JSON.stringify(pressed.value));
+  assert.equal(typeof pressed.value.accepted, "boolean");
+  assert.equal((await call("simulator_hold", { device: 1, button: "discover" })).isError, false);
+  assert.equal((await call("simulator_release", { device: 1, button: "discover" })).isError, false);
+
+  assert.match((await call("simulator_step")).value, /pause it first/);
+  const paused = await call("simulator_pause");
+  assert.equal(paused.value.paused, true, JSON.stringify(paused.value));
+  const stepped = await call("simulator_step", { seconds: 3 });
+  assert.equal(stepped.value.time, paused.value.time + 3);
+  assert.equal((await call("simulator_resume")).value.paused, false);
+
+  const moved = await call("simulator_move", { device: 2, x: 40, y: 45 });
+  assert.deepEqual([moved.value.x, moved.value.y, moved.value.taken], [40, 45, true]);
+  assert.equal((await call("simulator_take_over", { device: 2, taken: false })).value.taken, false);
+  assert.equal((await call("simulator_remove_device", { device: "Blue player" })).value.on, false);
+  assert.match((await call("simulator_press", { device: 2, button: "discover" })).value, /switched off/);
+  assert.equal((await call("simulator_add_device", { device: 2 })).value.on, true);
+  assert.equal((await call("simulator_add_device", {})).isError, true);
+  assert.equal((await call("simulator_speed", { speed: 5 })).value.speed, 5);
+  assert.equal((await call("simulator_state")).value.speed, 5);
+  assert.match((await call("simulator_present_card", { device: 1, card: "a" })).value, /not available/);
+
+  // The event logs: the god's, of what changed and who did what; the root's, of what it heard.
+  const god = await call("simulator_log", { limit: 2000 });
+  assert.ok(god.value.entries.some((e) => e.device === "Red player" && e.did === "presses discover"), JSON.stringify(god.value).slice(0, 2000));
+  assert.ok(god.value.entries.some((e) => e.device === "Blue player" && e.did === "switched off"));
+  assert.ok((await call("simulator_log", { limit: 5, trace: true })).value.entries.length <= 5);
+  const heard = await call("simulator_log", { view: "root" });
+  assert.equal(heard.value.observed.root, true, JSON.stringify(heard.value));
+  assert.ok(heard.value.encounters || heard.value.refused?.live);
+  const known = await call("simulator_state", { view: "root" });
+  assert.equal(known.value.root.observed.root, true);
+  assert.ok(known.value.root.devices || known.value.root.refused?.devices, JSON.stringify(known.value));
+});
+
+test("an agent reads a real game and corrects it only when confirmed", async (t) => {
+  const board = new Board("0a0000000009", { root: 1, capability: "full", session: "0000beef" });
+  const { host, call } = await studio(t, { "/simulated/r": board });
+  // The page takes up the device at the USB that is the root, as the admin page does.
+  await fetch(host.origin + "/api/host", {
+    method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "X-Bricks-Admin": "1" }, body: "op=device",
+  });
+
+  const state = await call("real_state");
+  assert.equal(state.isError, false, JSON.stringify(state.value));
+  assert.equal(state.value.observed.mac, "0a0000000009");
+  assert.equal(state.value.observed.session, "0000beef");
+
+  const values = { kind: "values", device: "0a:00:00:00:00:01", values: { 3: 7, "4.2": 1 } };
+  const unconfirmed = await call("real_correct", values);
+  assert.equal(unconfirmed.isError, true);
+  assert.ok(!board.heard.some((line) => line.startsWith("correct")));
+  assert.equal((await call("real_correct", { ...values, confirm: true, values: undefined })).isError, true);
+
+  const corrected = await call("real_correct", { ...values, confirm: true });
+  assert.equal(corrected.isError, false, JSON.stringify(corrected.value));
+  assert.ok(board.heard.includes("correct 0a0000000001 3 7 4:2 1"), board.heard.join("\n"));
+  const shared = await call("real_correct", { kind: "shared", confirm: true, change: "add", slot: 1, amount: 2, after: "0000000000000000" });
+  assert.equal(shared.isError, false, JSON.stringify(shared.value));
+  const conflict = await call("real_correct", { kind: "conflict", confirm: true, answer: "dismiss", device: "0a0000000001", time: 5 });
+  assert.equal(conflict.isError, false, JSON.stringify(conflict.value));
+});

@@ -11,6 +11,7 @@ import {
 import { mountDeployment } from "./deployment";
 import "./deployment.css";
 import { mountApp } from "./app";
+import { connectAgent } from "./agent";
 import { createWorkbench } from "./workbench";
 import { Simulator } from "../../.bricks/schwi/web/src/core";
 import { mountVisualizer } from "../../.bricks/schwi/web/src/visualizer";
@@ -33,7 +34,10 @@ if ("keep" in document.documentElement.dataset && navigator.serviceWorker) {
 const el = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 const button = (id: string) => el<HTMLButtonElement>(id);
+/** What the status line said last as an error, for an agent that asked for what failed. */
+let lastError = "";
 const status = (text: string, error = false) => {
+  if (error) lastError = text;
   el("status").textContent = text;
   el("status").classList.toggle("error", error);
 };
@@ -347,7 +351,10 @@ function compilerAssets() {
     },
   ));
 }
+/** The problems shown last, for an agent whose game did not run. */
+let shownProblems: BuildDiagnostic[] = [];
 async function showProblems(diagnostics: BuildDiagnostic[]) {
+  shownProblems = diagnostics;
   if (diagnostics.length)
     el("diagnostics").textContent =
       `${diagnostics.length} problem(s). Select one to open its source.`;
@@ -360,7 +367,8 @@ async function showProblems(diagnostics: BuildDiagnostic[]) {
   );
   await workbench.setDiagnostics(diagnostics);
 }
-async function build() {
+/** Builds the project: whether it built, with the diagnostics; undefined while something else runs. */
+async function build(): Promise<{ ok: boolean; diagnostics: BuildDiagnostic[]; error?: string } | undefined> {
   if (busy) return;
   busy = true;
   controls();
@@ -402,10 +410,12 @@ async function build() {
       packageBytes = undefined;
       status("Build failed. See diagnostics.", true);
     }
+    return { ok: !!r.packageBytes, diagnostics };
   } catch (e) {
     packageBytes = undefined;
     el("diagnostics").textContent = String(e);
     status("Compiler failed. Fix the source or build again to restart.", true);
+    return { ok: false, diagnostics: [], error: String(e) };
   } finally {
     busy = false;
     controls();
@@ -415,21 +425,22 @@ async function build() {
  * Build and run: builds the project if it changed, and runs it on the target, the simulated devices with their simulated players, or the
  * real root (docs/app.md#build-and-run).
  */
-async function play() {
-  if (busy || switching) return;
+async function play(): Promise<boolean> {
+  if (busy || switching) return false;
   status("");
   el("diagnostics").textContent = "";
   await showProblems([]);
   project = await workbench.flush();
   if (!packageBytes || builtSources !== sources()) await build();
-  if (!packageBytes || builtSources !== sources()) return;
+  if (!packageBytes || builtSources !== sources()) return false;
   if (app.target() === "real") {
     try {
       await app.run({ artifact: hexOf(packageBytes), setups: builtSetups });
     } catch (e) {
       status(String(e), true);
+      return false;
     }
-    return;
+    return true;
   }
   try {
     await scenarioEditor?.flush();
@@ -458,7 +469,7 @@ async function play() {
     await showProblems(mistakes);
     if (mistakes.some((item) => item.severity === "error")) {
       status("The game cannot be played yet. See the problems.", true);
-      return;
+      return false;
     }
     const game = {
       name: project.name,
@@ -478,9 +489,11 @@ async function play() {
       lines: players.lines,
     };
     app.simulate(game);
+    return true;
   } catch (e) {
     el("diagnostics").textContent = String(e);
     status(String(e), true);
+    return false;
   }
 }
 button("play").onclick = () => void play();
@@ -836,6 +849,52 @@ if (disk) {
     }
   }, 2000);
 }
+
+/** Takes what changed on disk, as an agent edits the files there; edits of the Editor that are not on disk yet stop it. */
+async function fromDisk() {
+  if (!disk || !(await disk.changed())) return;
+  if (saveRevision !== savedRevision)
+    throw new Error("The Editor has edits that are not on disk yet: ask the person to save them (File → Save)");
+  await activateProject((await library.current())!);
+}
+/** The simulation's agent, once it has loaded; else why not. */
+async function loaded() {
+  const agent = await app.simulator(120000);
+  if (!agent) throw new Error(lastError || "The simulation did not load");
+  return agent;
+}
+/**
+ * What an agent asks through the tet MCP server (docs/tet.md#agents-in-the-app): builds, runs on simulated devices, and what the
+ * simulation's page does (`tetSimulator.agent`, studio/simulator/agent.js).
+ */
+async function agentAnswer(method: string, args: Record<string, unknown>): Promise<unknown> {
+  if (method === "build" || method === "run") {
+    await fromDisk();
+    lastError = "";
+    const built = await build();
+    if (!built) throw new Error("The app is busy: try again in a moment");
+    if (method === "build" || !built.ok) return built;
+    if (app.target() !== "simulated") await app.setTarget("simulated");
+    if (!(await play()))
+      throw new Error([lastError || "The game did not run", ...shownProblems.map((p) => `${p.file ?? ""}:${p.line ?? ""} ${p.message}`)].join("\n"));
+    return (await loaded()).state({});
+  }
+  // A device that the simulation does not have: a new simulation of the same game, with it.
+  if (method === "add" && args.className !== undefined) {
+    const game = app.game();
+    if (!game || !(await app.simulator())) throw new Error("No simulation runs: run one first (simulator_run)");
+    const scenario = game.scenario as { devices: unknown[] };
+    const { name, className, x, y, player, values } = args;
+    app.simulate({ ...game, scenario: { ...scenario, devices: [...scenario.devices,
+      { name, className, x, y, ...(player !== undefined && { player }), ...(values !== undefined && { values }) }] } });
+    return (await loaded()).state({});
+  }
+  const agent = await app.simulator();
+  if (!agent) throw new Error("No simulation runs: run one first (simulator_run)");
+  if (!Object.hasOwn(agent, method)) throw new Error("The simulator cannot " + method);
+  return agent[method](args);
+}
+if (disk) connectAgent(disk.token, agentAnswer);
 
 /** View's panels: shown, and in sight once shown. */
 function panel(id: string): MenuEntry {

@@ -2,6 +2,7 @@
 // adds speed, step, a device's buttons and the switch between the god view, where dots are where devices really are and show their
 // true state, and the root view, which shows what the root knows. See docs/app.md and docs/tutorial.md.
 import { IsolatedWorker } from "./isolated.js";
+import { simulatorAgent } from "./agent.js";
 
 const $ = id => document.getElementById(id);
 const make = (tag, text = "", props = {}) => Object.assign(document.createElement(tag), { textContent: text, ...props });
@@ -258,6 +259,12 @@ document.body.classList.add("simulating");
 await import("./app.js");
 
 bar();
+
+// What an agent does here, through the tet MCP server and the app (docs/tet.md#agents-in-the-app).
+window.tetSimulator.agent = simulatorAgent({
+  call, view: () => view, show, field: payload.game.scenario.field ?? { width: 80, height: 60 },
+  speed: next => { if (next !== undefined) { speed = next; pace.textContent = speed + "×"; } return speed; },
+});
 
 function show(next) {
   seen = view; view = next; seenAt = performance.now();
