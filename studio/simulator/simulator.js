@@ -1,6 +1,8 @@
 // Runs the admin's own page (admin/web) against a simulated game: answers what the page asks of the service and of its root, and
 // adds speed, step, a device's buttons and the switch between the god view, where dots are where devices really are and show their
-// true state, and the root view, which shows what the root knows. See docs/app.md and docs/tutorial.md.
+// true state, and the root view, which shows what the root knows. See docs/app.md and docs/tutorial.md. With `watch` on its address, it
+// runs no game of its own: it shows the game of an agent session, which runs in `tet studio --session` (docs/tet.md#agents-in-the-app),
+// and asks that what it would ask its worker.
 import { IsolatedWorker } from "./isolated.js";
 import { simulatorAgent } from "./agent.js";
 import { buttonsFor } from "./buttons.js";
@@ -32,22 +34,28 @@ for (const [name, shared] of [["localStorage", ["bricks-language", "bricks-theme
 }
 
 const here = name => new URL(name, location.href);
-const [script, engine, wasm] = await Promise.all([
+const watching = new URLSearchParams(location.search).has("watch"), send = window.fetch.bind(window);
+/// How fast time passes, and whether the game is asked to let it pass now; `paced` shows the speed, once it can.
+let speed = 1, playing = false, paced = () => {};
+const [script, engine, wasm] = watching ? [] : await Promise.all([
   fetch(here("./worker.js")).then(reply => reply.text()), fetch(here("../wasm/tet_simulator.js")).then(reply => reply.text()),
   fetch(here("../wasm/tet_simulator.wasm")).then(reply => reply.arrayBuffer())]);
-const worker = new IsolatedWorker(script), calls = new Map(), patienceMs = 10000;
+const worker = watching ? null : new IsolatedWorker(script), calls = new Map(), patienceMs = 10000;
 let lastCall = 0, ended = "";
-worker.onmessage = ({ data }) => {
-  const its = calls.get(data?.id);
 
-  if (!its)
-    return;
+if (worker) {
+  worker.onmessage = ({ data }) => {
+    const its = calls.get(data?.id);
 
-  calls.delete(data.id);
-  clearTimeout(its.timer);
-  data.error !== undefined ? its.reject(new Error(String(data.error))) : its.resolve(data.result);
-};
-worker.onerror = event => end(event.message);
+    if (!its)
+      return;
+
+    calls.delete(data.id);
+    clearTimeout(its.timer);
+    data.error !== undefined ? its.reject(new Error(String(data.error))) : its.resolve(data.result);
+  };
+  worker.onerror = event => end(event.message);
+}
 
 /// The simulation is over: it crashed, or somebody's code runs without an end.
 function end(why) {
@@ -55,7 +63,7 @@ function end(why) {
     return;
 
   ended = why;
-  worker.terminate();
+  worker?.terminate();
 
   for (const { reject, timer } of calls.values()) {
     clearTimeout(timer);
@@ -69,11 +77,31 @@ function call(method, ...args) {
   if (ended)
     return Promise.reject(new Error(ended));
 
+  if (watching)
+    return remote(method, args);
+
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => end("The simulation was stopped: for 10 seconds it did not answer. Does something in players.ts repeat without an end?"), patienceMs);
     calls.set(++lastCall, { resolve, reject, timer });
     worker.postMessage({ id: lastCall, method, args });
   });
+}
+
+/// What the agent session's game answers, for the simulation that this page watches; and how fast time passes there.
+async function remote(method, args) {
+  const reply = await send("/api/tet/session/call", { method: "POST", headers: { Authorization: "Bearer " + payload.game.session.token,
+    "Content-Type": "application/json" }, body: JSON.stringify({ run: payload.game.session.run, method, args }) });
+  const body = await reply.json().catch(() => ({}));
+
+  if (!reply.ok)
+    throw new Error(body.error ?? `The session answered ${reply.status}`);
+
+  if (body.speed !== undefined && body.speed !== speed) {
+    speed = body.speed;
+    paced();
+  }
+
+  return body.result;
 }
 
 const payload = await new Promise(resolve => {
@@ -86,14 +114,15 @@ const payload = await new Promise(resolve => {
 let view, seen, seenAt = 0;
 
 try {
-  view = seen = await call("load", { engine, wasm }, payload.game);
+  view = seen = watching ? await call("play", 0) : await call("load", { engine, wasm }, payload.game);
 } catch (error) {
   parent.postMessage({ type: "tet-simulator-failed", message: error.message }, location.origin);
   throw error;
 }
 
 /// The app keeps the workspace and what Prepare made of the setup for the next game of the project (docs/app.md).
-const kept = async () => parent.postMessage({ type: "tet-simulator-kept", kept: await call("keep") }, location.origin);
+/// The session keeps it for its own: a page that watches keeps nothing.
+const kept = async () => watching || parent.postMessage({ type: "tet-simulator-kept", kept: await call("keep") }, location.origin);
 void kept();
 
 // The page asks its service as ever, and the simulation answers. Its root is the simulated one: there is no other at a USB.
@@ -146,7 +175,6 @@ window.tetSimulator = {
 const live = await import("./live.js");
 const say = key => texts[live.language === "cs" ? "cs" : "en"][key];
 
-let speed = 1, playing = false;
 
 /// A semaphore's render, its 12 LEDs as `#rrggbb`, LED 0 first (docs/screens.md); undefined for anything else.
 function ledsOf(shown) {
@@ -292,7 +320,17 @@ const tool = (id, html, key, onclick) => {
   button.dataset.say = key;
   return button;
 };
-const pace = tool("tool-speed", "1×", "speed", () => { speed = speeds[(speeds.indexOf(speed) + 1) % speeds.length]; pace.textContent = speed + "×"; });
+/// How fast time passes: in an agent session, there.
+const pace = tool("tool-speed", "1×", "speed", () => setSpeed(speeds[(speeds.indexOf(speed) + 1) % speeds.length]));
+paced = () => { pace.textContent = speed + "×"; };
+paced();
+function setSpeed(next) {
+  speed = next;
+  paced();
+
+  if (watching)
+    call("speed", next).catch(error => trouble(error.message));
+}
 const step = tool("tool-step", '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4l9 8-9 8zM19 5v14"/></svg>', "step", async () => { if (!view.flowing) show(await call("step")); });
 const godIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 100 6 3 3 0 000-6M12 1v2M4 4l1.500 1.500M20 4l-1.500 1.500"/></svg>';
 const rootIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 01-12 0zM12 17v4"/></svg>';
@@ -316,7 +354,7 @@ const root = make("span", "", { id: "simulated-root" });
 root.dataset.say = "root";
 let wonAt = "";
 $("tool-play").after(pace, step, seeing, clock, root);
-pace.oncontextmenu = event => { event.preventDefault(); speed = 1; pace.textContent = "1×"; };
+pace.oncontextmenu = event => { event.preventDefault(); setSpeed(1); };
 
 /// The game begins anew by loading the simulation again.
 addEventListener("click", event => {
@@ -339,10 +377,11 @@ await import("./app.js");
 
 bar();
 
-// What an agent does here, through the tet MCP server and the app (docs/tet.md#agents-in-the-app).
+// What an agent does here, through the tet MCP server and the person's page, and what a tool that drives the page may do
+// (docs/tet.md#agents-in-the-app, docs/app.md#for-agents).
 window.tetSimulator.agent = simulatorAgent({
   call, view: () => view, show, field: payload.game.scenario.field ?? { width: 80, height: 60 },
-  speed: next => { if (next !== undefined) { speed = next; pace.textContent = speed + "×"; } return speed; },
+  speed: next => { if (next !== undefined) setSpeed(next); return speed; },
 });
 
 function show(next) {
@@ -366,13 +405,24 @@ function trouble(message) {
   $("notice").textContent = message; $("notice").className = "error"; $("notice-close").hidden = false;
 }
 
-// Time passes in tenths of a second of the game; between them the dots walk on.
+// Time passes in tenths of a second of the game; between them the dots walk on. In an agent session, it passes there, and the page
+// looks at it as often.
 let wall = performance.now(), owed = 0;
 async function pass() {
   if (ended)
     return;
 
   const now = performance.now();
+
+  if (watching) {
+    if (!playing && now - wall >= 100) {
+      wall = now; playing = true;
+      try { show(await call("play", 0)); } catch (error) { trouble(error.message); } finally { playing = false; }
+    }
+
+    return;
+  }
+
   owed = Math.min(owed + (now - wall) / 1000 * speed, 0.2 * speed);
   wall = now;
   const seconds = Math.floor(owed * 10) / 10;

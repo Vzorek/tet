@@ -1,11 +1,12 @@
 import { createServer } from "node:http";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { join, resolve, sep, extname } from "node:path";
+import { dirname, join, resolve, sep, extname } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { runProject } from "./operations.mjs";
 import { AdminStore, RootHost, adminWeb, holdFolder } from "./admin.mjs";
-import { PageChannel, announce, withdraw } from "./agent.mjs";
+import { PageChannel, announce, withdraw, sessionFolder } from "./agent.mjs";
+import { SimulatedSession } from "./session.mjs";
 const web = fileURLToPath(new URL("../dist/web", import.meta.url));
 const admin = fileURLToPath(adminWeb).replace(/[\\/]$/, "");
 /// The largest request of the admin page, as the admin service takes them (admin/include/bricks/admin).
@@ -19,41 +20,48 @@ const mime = {
   ".svg": "image/svg+xml",
   ".ttf": "font/ttf",
 };
-/// Where `tet studio` of `project` remembers the port it listened at.
-const portFile = (project) => join(project, ".tet", "studio-port");
+/// Where `tet studio` of `project` remembers the port it listened at; that of agent session `session`, in its folder.
+const portFile = (project, session) => (session ? join(sessionFolder(project, session), "port") : join(project, ".tet", "studio-port"));
 
 /// The port `tet studio` of `project` listens at unless told another (docs/tet.md#tet-studio-folder): the one it listened at last, else
-/// one from 20000 to 29999 by the project's path. The same port is the same origin for the browser, which keeps the app's choices by it.
-export async function projectPort(project) {
-  const last = Number((await readFile(portFile(project), "utf8").catch(() => "")).trim());
+/// one from 20000 to 29999 by the project's path, and the name of agent session `session`. The same port is the same origin for the
+/// browser, which keeps the app's choices by it.
+export async function projectPort(project, session) {
+  const last = Number((await readFile(portFile(project, session), "utf8").catch(() => "")).trim());
   if (Number.isInteger(last) && last > 0 && last < 65536) return last;
   const path = await realpath(project).catch(() => resolve(project));
-  return 20000 + (createHash("sha256").update(path).digest().readUInt32BE(0) % 10000);
+  return 20000 + (createHash("sha256").update(session ? path + "\0" + session : path).digest().readUInt32BE(0) % 10000);
 }
 
-/// Remembers the port that `tet studio` of `project` listens at, for the next time.
-export async function keepPort(project, port) {
-  await mkdir(join(project, ".tet"), { recursive: true });
-  await writeFile(portFile(project), port + "\n");
+/// Remembers the port that `tet studio` of `project`, or its agent session `session`, listens at, for the next time.
+export async function keepPort(project, port, session) {
+  await mkdir(dirname(portFile(project, session)), { recursive: true });
+  await writeFile(portFile(project, session), port + "\n");
 }
 
 /// Studio at `/`, and the admin page at `/admin/` with its workspace and the root (docs/admin-internals.md#tet-studio-and-tet-root). `serial` gives the
 /// serial ports, `{ SerialPort, list }` as the `serialport` package does, or a function that loads them; by default that package, loaded once USB is used. Without `studio`, only the admin page and
-/// the root, at `address`. With `fallback`, a port that is taken gives way to the next free one.
-export async function serve(workspace, { port = 0, serial, studio = true, address = "127.0.0.1", fallback = false } = {}) {
+/// the root, at `address`. With `fallback`, a port that is taken gives way to the next free one. With `serialPort`, the root's board or
+/// gateway is the device at that serial port, which is not looked for among the ports the system lists (docs/tet.md#tet-root-folder).
+/// With `session`, its name, an agent session instead (docs/tet.md#agents-in-the-app): Studio, and a simulated game of its own in Node,
+/// without the admin page or a root.
+export async function serve(workspace, { port = 0, serial, studio = true, address = "127.0.0.1", fallback = false, serialPort = null, session = null } = {}) {
   const token = randomBytes(24).toString("hex");
-  const folder = join(workspace.root, ".tet", "admin");
-  // One process at a time has the folder's root, workspace and studio.json (docs/tet.md#one-tet-a-folder).
-  const hold = await holdFolder(folder, { command: studio ? "tet studio" : "tet root" });
-  const store = new AdminStore(folder);
-  const root = new RootHost(folder, typeof serial === "function" ? serial : serial && (async () => serial));
+  const folder = session ? sessionFolder(workspace.root, session) : join(workspace.root, ".tet", "admin");
+  // One process at a time has the folder's root, workspace and studio.json (docs/tet.md#one-tet-a-folder); an agent session's folder,
+  // its game and session.json.
+  const hold = await holdFolder(folder, { command: session ? `tet studio --session ${session}` : studio ? "tet studio" : "tet root" });
+  const store = session ? null : new AdminStore(folder);
+  const root = session ? null : new RootHost(folder, typeof serial === "function" ? serial : serial && (async () => serial), { port: serialPort });
   try {
-    await root.start();
+    await root?.start();
   } catch (e) {
     await hold.release();
     throw e;
   }
-  const channel = new PageChannel();
+  const simulated = session ? new SimulatedSession(workspace, folder) : null;
+  // The person's page, which takes an agent's requests when the agent acts on the person's session (docs/tet.md#agents-in-the-app).
+  const channel = session ? null : new PageChannel();
   let origin,
     stopped,
     operation = false,
@@ -63,7 +71,8 @@ export async function serve(workspace, { port = 0, serial, studio = true, addres
     res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Cache-Control", "no-store");
-    // A page that waits for an agent's request asks again at once: once closing, it asks on a new connection, which is refused.
+    // A page that waits for an agent's request, or watches an agent session, asks again soon: once closing, it asks on a new
+    // connection, which is refused.
     if (closing) res.setHeader("Connection", "close");
     const json = (status, value) => {
       res.writeHead(status, { "Content-Type": "application/json" });
@@ -76,6 +85,9 @@ export async function serve(workspace, { port = 0, serial, studio = true, addres
       )
         return json(403, { error: "Untrusted origin" });
       const path = new URL(req.url, origin).pathname;
+      // An agent session has simulated devices alone: no admin page, no root.
+      if (simulated && (Object.hasOwn(adminLimits, path) || path === "/admin" || path.startsWith("/admin/")))
+        return json(404, { error: "An agent session has simulated devices alone" });
       // The admin page asks as it asks the admin service: a header that no other site can send unasked.
       if (Object.hasOwn(adminLimits, path)) {
         if (req.method === "GET" && path === "/api/workspace")
@@ -135,20 +147,33 @@ export async function serve(workspace, { port = 0, serial, studio = true, addres
         );
         if (path === "/api/tet/project")
           return json(200, await workspace.save(input.project, input.revision));
-        // An agent's request, through the MCP server, for the app's page; and the page that takes requests and answers them.
-        if (path === "/api/tet/agent") {
+        // An agent session's game: an agent's request, through the MCP server, and a page that watches it (docs/tet.md#agents-in-the-app).
+        if (simulated && (path === "/api/tet/agent" || path.startsWith("/api/tet/session/"))) {
+          try {
+            if (path === "/api/tet/agent") return json(200, { result: await simulated.answer(String(input.method), input.args ?? {}) });
+            if (path === "/api/tet/session/watch") return json(200, { ...simulated.watch(), name: session });
+            if (path === "/api/tet/session/run")
+              return json(200, input.again ? await simulated.again() : { result: await simulated.answer("run") });
+            if (path === "/api/tet/session/call")
+              return json(200, { result: await simulated.call(Number(input.run), String(input.method), input.args ?? []), speed: simulated.speed });
+          } catch (e) {
+            return json(409, { error: String(e.message ?? e) });
+          }
+        }
+        // An agent's request for the person's page, through the MCP server; and the page that takes requests and answers them.
+        if (channel && path === "/api/tet/agent") {
           try {
             return json(200, { result: await channel.ask(String(input.method), input.args ?? {}) });
           } catch (e) {
             return json(409, { error: String(e.message ?? e) });
           }
         }
-        if (path === "/api/tet/agent/next") {
+        if (channel && path === "/api/tet/agent/next") {
           const gone = new AbortController();
           res.once("close", () => gone.abort());
           return json(200, (await channel.next(gone.signal, undefined, String(input.page ?? ""))) ?? {});
         }
-        if (path === "/api/tet/agent/answer")
+        if (channel && path === "/api/tet/agent/answer")
           return json(channel.answer(input.id, input) ? 200 : 404, {});
         if (path === "/api/tet/build" || path === "/api/tet/test") {
           if (operation)
@@ -219,31 +244,33 @@ export async function serve(workspace, { port = 0, serial, studio = true, addres
       break;
     } catch (e) {
       if (!fallback || e.code !== "EADDRINUSE" || at >= Math.min(port + 100, 65535)) {
-        await root.close();
+        await root?.close();
+        simulated?.close();
         await hold.release();
         throw e;
       }
     }
   origin = "http://" + (address.includes(":") ? `[${address}]` : address) + ":" + server.address().port;
   await hold.say({ origin });
-  await announce(workspace.root, { origin, token, studio });
+  await announce(workspace.root, { origin, token, studio, session });
   return {
     server,
     url: origin + "/#tet=" + token,
-    admin: origin + "/admin/",
+    admin: session ? null : origin + "/admin/",
     token,
     origin,
     root,
     // Once, however often it is asked.
     close: () => (stopped ??= (async () => {
       closing = true;
-      channel.close();
-      await withdraw(workspace.root);
+      simulated?.close();
+      channel?.close();
+      await withdraw(workspace.root, session);
       await new Promise((resolve, reject) => {
         server.close((e) => (e ? reject(e) : resolve()));
         server.closeIdleConnections();
       });
-      await root.close();
+      await root?.close();
       await hold.release();
     })()),
   };

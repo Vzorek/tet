@@ -234,6 +234,24 @@ test("tet root serves the admin page and the root without Studio", async (t) => 
   assert.equal((await post("/api/root", { op: "status" })).body.observed.root, true);
 });
 
+test("given a serial port, the root is the device there, though the system does not list it", async (t) => {
+  const boards = { "/lease/root": new Board("0a0000000005", { root: 1 }), "/simulated/a": new Board("0a0000000001", { root: 1 }) };
+  const ports = serial(boards, { unlisted: ["/lease/root"] });
+  // Unsaid, the ports are looked for, and the unlisted one is not among them.
+  const found = await studio(t, boards, { serial: ports });
+  assert.equal((await found.post("/api/host", { op: "device" })).body.device.port, "/simulated/a");
+  await found.host.close();
+  const asked = boards["/simulated/a"].heard.length;
+  const { root, post } = await studio(t, boards, { serial: ports, serialPort: "/lease/root", studio: false });
+  const slot = await post("/api/host", { op: "device" });
+  assert.equal(slot.status, 200);
+  assert.deepEqual([slot.body.device.port, slot.body.device.mac, slot.body.use], ["/lease/root", "0a0000000005", "root"]);
+  assert.equal((await post("/api/root", { op: "status" })).body.observed.mac, "0a0000000005");
+  assert.equal(JSON.parse(await readFile(join(root, ".tet/admin/root.json"), "utf8")).port, "/lease/root");
+  // The listed one is asked nothing.
+  assert.equal(boards["/simulated/a"].heard.length, asked);
+});
+
 test("without the native serial port, the pages are served and only USB says what is missing", async (t) => {
   const missing = serialLoader(async () => {
     throw Error("No native build for this platform");

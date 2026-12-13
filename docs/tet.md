@@ -35,12 +35,16 @@ It serves the [admin page](admin.md) alone too, at the address it prints after `
 
 - **`--no-open`**: prints the address instead of opening a browser.
 - **`--listen <port>`**: at this port, and no other; 0 for any free one.
+- **`--port <port>`**: the root's board or gateway is the device at this serial port, as `tet root --port` says.
+- **`--session <name>`**: an [agent session](#agents-in-the-app) of the project instead, with this name: Studio, and a game on
+  simulated devices of its own, without the admin page or a root. The MCP server starts these by itself.
 
 Without `--listen`, each project has a port of its own, so that its address stays the same from one run to the next: the browser
 keeps what the app remembers by the address (the target, the test sessions and **Don't ask again**, the game's setups, the
 simulated root's workspace), and loses it at another. The first time it is one from 20000 to 29999, chosen by the folder's path; if
 another program has it, the next free one. The port it listens at is kept in `.tet/studio-port` and taken again the next time
-(`projectPort` and `keepPort` in `tooling/src/server.mjs`).
+(`projectPort` and `keepPort` in `tooling/src/server.mjs`). An agent session has a port of its own in the same way, chosen by the
+folder's path and the session's name, and kept in `.tet/sessions/<name>/port`.
 
 ### `tet root [folder]`
 
@@ -48,6 +52,10 @@ The admin page and the root of `tet studio` without Studio, for a computer witho
 
 - **`--listen <port>`**: at this port; 8787 if not given.
 - **`--address <ip>`**: at this address of the computer; `127.0.0.1` if not given. Anyone who reaches the page controls the root.
+- **`--port <port>`**: the device at the USB, the root's board or this computer's gateway, is the one at this serial port, such as
+  `/dev/ttyACM0`, and no other is looked for. Unsaid, it is the first of the USB serial ports that the system lists that answers;
+  a port the system does not list, such as one that a program passes on from a board elsewhere, is found only so. A root with a
+  game made ready is waited for at this port alone (`port` of `RootHost` in `tooling/src/admin.mjs`).
 
 #### One `tet` a folder
 
@@ -57,6 +65,9 @@ address (`holdFolder` in `tooling/src/admin.mjs`), as the admin service holds it
 refuses to start and names the first: `tet studio (process 4242, at http://127.0.0.1:41234) uses this folder already`. It refuses
 before it listens, so it neither takes another port nor changes the one kept in `.tet/studio-port`. The lock
 goes when the first stops; one left by a process that no longer runs is taken over.
+
+An agent session is held the same way, by its own folder, `.tet/sessions/<name>/`, with its own `tet.lock`: one process a session,
+one session a port, beside the person's `tet studio` and other sessions of the folder.
 
 ### `tet build [folder]`
 
@@ -157,39 +168,77 @@ Start the agent in the folder of the game. Its `AGENTS.md` tells it how to make 
 
 ### Agents in the app
 
-While `tet studio` runs for the project, with the app open, the MCP server's other tools reach the simulation the app shows, and
-the root of `tet studio`, as the person sees them.
+Each game that runs, on real devices or simulated ones, runs in a session of its own, on a port of its own: one game a session.
 
-`tet studio` writes where it listens, and the app's access token, to `.tet/studio.json`, readable by its owner alone, and removes it
-when it stops; `tet root` writes it without the token. It is the file of the `tet` that holds the folder
-([one `tet` a folder](#one-tet-a-folder)): a second one that refuses to start neither writes it nor removes it. The MCP server reads it, and asks `tet studio` (`studioOf` in
-`tooling/src/agent.mjs`):
+- **The person's session** is their `tet studio`, with its target, its view and its root, as above. An agent's tools leave it alone
+  unless told to act there (below).
+- **The agent's session** is where the simulator tools play: a `tet studio --session agent` of the project, with a page and a
+  simulated game of its own. The MCP server starts it on the first simulator tool, and takes it up again while it runs; it stops
+  when the MCP server that started it stops. Each tool's result names it, with its address, `session.address`: the person opens it
+  to watch the game and play along.
 
-- **The root**: as the admin page does, at `/api/root`.
-- **The simulation**: at `/api/tet/agent`. The simulation runs in the app's page, so `tet studio` passes the request on to the page,
-  which takes it from `/api/tet/agent/next`, waiting for one, and answers at `/api/tet/agent/answer` (`PageChannel`;
-  `connectAgent` in `studio/src/agent.ts`). The page builds and runs as the hammer and **▶** do, and the rest is the simulator's
-  `tetSimulator.agent` (`studio/simulator/agent.js`), which asks the simulated game as the simulator's own buttons do. If two pages
-  are open, the first that asked takes every request, for as long as it stays open: each page names itself (`page` in what it sends
-  to `/api/tet/agent/next`), and one that has not asked again for 3 seconds, and answers nothing, is gone. Then the next that asks
-  takes them. Without a page, a tool says to open the app.
+An agent session edits the project's own files, the ones that the person's Studio edits, but its game is its own: its time, its
+players, its simulated root and what Prepare made there (`.tet/sessions/<name>/kept.json`, as the app keeps it for a simulation).
 
-The tools leave a game on real devices alone. `simulator_run` runs on simulated devices whatever the target, without changing it:
-with real devices, the simulation plays out of sight, and the person keeps seeing the real root, in the mode they chose, until they
-pick simulated devices themselves. A build of an agent, by `simulator_build` or `simulator_run`, gives the admin page none of its
-setups; the person's own build gives them, once real devices are the target ([build and run](app.md#build-and-run)).
+**Choosing a session.** Each simulator tool takes `session`, the name of a session, or the port of one that runs. Without it, the
+tool acts on the agent's own, `agent`. A name that does not run is started, so an agent can play two games side by side. `person`, or
+the port of the person's `tet studio`, is the person's own session; no agent session takes that name. `real_state` and `real_correct`
+take no session: they act on the root of the person's `tet studio` or `tet root`.
 
-Simulated devices, as in [the app](app.md#the-target). A device is its number, counted from 0 as in `scenario.json`, or its name;
-places are in metres. A simulated player's device that a tool presses or moves is taken over first, as in the app: the player stops
-playing it.
+**The person's session.** Told to, an agent plays in the person's own page: the tools then act on the simulation that page shows,
+as the person's own buttons do, and the agent's tool descriptions say to do so only when the person asks. `tet studio` passes each
+request to the page, which takes it from `/api/tet/agent/next`, waiting for one, and answers at `/api/tet/agent/answer`
+(`PageChannel` in `tooling/src/agent.mjs`; `connectAgent` in `studio/src/agent.ts`). The page builds the files on disk, taking up
+what changed there first, and runs as the hammer and **▶** do; the rest is the simulator's `tetSimulator.agent`, as in a session
+(`agentAnswer` in `studio/src/main.ts`). If two pages are open, the first that asked takes every request, for as long as it stays
+open: each names itself (`page` in what it sends to `/api/tet/agent/next`), and one that has not asked again for 3 seconds, and
+answers nothing, is gone. Without a page, a tool says to open the app. An agent's build there gives the real root's page none of its
+setups.
+
+`simulator_run` there plays on simulated devices. While the page shows real devices, it is refused, unless the call says
+`switchTarget: true`: then the page switches to simulated devices, as the person's own switch does, and runs. It is refused whenever
+the target is real devices, live game or not: whether a game is live is the root's to say, a real root the person watches is left
+for a simulation only on purpose, and an agent that was not asked to switch has its own session.
+
+**How it runs.** The session's game runs in Node: Studio's own simulated game (`SimulatedGame`, `studio/simulator/game.js`, with the
+methods its worker answers, `studio/simulator/methods.js`) in a process of its own, as a game's code runs
+([what a game's code can do](#what-a-games-code-can-do); `tooling/src/session-engine.mjs`). `SimulatedSession`
+(`tooling/src/session.mjs`) builds the files on disk as `tet build` does, checks `players.ts` and `scenario.json` as Studio does, lets
+time pass as the simulator's page does, and answers an agent through the simulator's own agent (`tetSimulator.agent`,
+`studio/simulator/agent.js`). A step that takes more than 10 seconds, such as `players.ts` that loops without an end, stops the
+game, as on the page. Running the Studio page itself in a browser without a screen was the other way; it needs a browser that Tet
+cannot count on being there, as it installs none, and a page the person opened would then run a second game rather than watch the
+first.
+
+**A page that watches.** The session serves Studio, as `tet studio` does, at its own address. Opened, the page shows the session's
+game, in Play, and asks the session for what it shows and what it does, as the simulator's page asks its worker (`watch` in
+`studio/simulator/simulator.js`; `watchSession` in `studio/src/main.ts`): pressing, moving, taking a player over, Prepare, speed and
+step act on the session's game, which the agent sees too. The page runs no game of its own: **▶** has the session build the files on
+disk and play them anew (`runSession`), **Play it again from the start** has it play the same build again, and when an agent runs a
+new game, the page shows that one. It has only simulated devices: the session serves neither the admin page nor a root.
+
+The session's requests, with the session's access token:
+
+- `/api/tet/agent`: an agent's, from the MCP server (`sessionsOf` in `tooling/src/agent.mjs`).
+- `/api/tet/session/watch`: the number of the simulation that runs (`run`), what a page needs of its game (its name, buttons and
+  scenario), and why it ended, if it did.
+- `/api/tet/session/call`: a page's request of simulation `run`, as the simulator's page asks its worker, and the speed.
+- `/api/tet/session/run`: a new game from the files on disk, or, with `again`, the same build again.
+
+The session writes where it listens, and its access token, to `.tet/sessions/<name>/session.json`, readable by its owner alone, and
+removes it when it stops, as `tet studio` does with `.tet/studio.json`. The MCP server finds a session by it, and the person's
+`tet studio` or `tet root` by `.tet/studio.json` (`studioOf`), whose root it asks as the admin page does, at `/api/root`.
+
+A device is its number, counted from 0 as in `scenario.json`, or its name; places are in metres. A simulated player's device that a
+tool presses or moves is taken over first, as in the app: the player stops playing it.
 
 | Tool | What it does |
 | --- | --- |
 | `simulator_build` | Builds, as the hammer does, from the files on disk. Returns `ok` and the diagnostics. |
-| `simulator_run` | Builds and runs (**▶**) on the simulated devices: a new simulation, with its simulated players. Returns its state. |
+| `simulator_run` | Builds and runs (**▶**) in the session: a new game, with its simulated players. Returns its state. |
 | `simulator_state` | The time, `paused`, the `speed`, and each device: on or off, its screen (`shown`), its state, where it stands, `taken`. With `view: "root"`, what the root knows instead, as `real_state` gives it. |
 | `simulator_log` | The event log. God view: what changed on each device (`on`, `shown`, `state`, `status`, `error`, `problem`) and each press, hold and release and each card held to a reader or taken away, by whoever, from second `since` of the game, at most `limit` (200); with `trace`, also the engine's log of the radio and of movement. Root view: the root's encounters after number `since`. |
-| `simulator_add_device` | Given `device`, one that is off, or joins later, is switched on, and its player walks. Given `name`, `className`, `x`, `y`, and perhaps `player` and `values`, a new device: the simulation is played again from the start with it, as the engine takes its devices when it starts. `scenario.json` stays as it is. |
+| `simulator_add_device` | Given `device`, one that is off, or joins later, is switched on, and its player walks. Given `name`, `className`, `x`, `y`, and perhaps `player` and `values`, a new device: the game is played again from the start with it, as the engine takes its devices when it starts. `scenario.json` stays as it is. |
 | `simulator_remove_device` | Switches a device off: it leaves, as at its `leavesAt`. |
 | `simulator_press`, `simulator_hold`, `simulator_release` | A device's `button`. A press says whether it was `accepted`. |
 | `simulator_present_card` | A player (`device`) holds a `card` to a `station` with a reader, by default the one they touch, for an `input` (`tap`): a visit, as a card's button does in the app ([cards](cards.md#in-the-simulator)). The player must be at touch distance. Returns the visit's `outcome`, what was `applied` and `refused`, and the card. |
@@ -200,15 +249,12 @@ playing it.
 | `simulator_pause`, `simulator_resume` | Pauses the game as the page's pause does, and starts it again. |
 | `simulator_step` | Lets `seconds` pass (1 to 600) while paused. |
 
-Real games: the root of `tet studio`, the device at its USB or this computer ([the root](admin.md#the-root)).
+Real games: the root of the person's `tet studio` or `tet root`, the device at its USB or this computer ([the root](admin.md#the-root)).
 
 | Tool | What it does |
 | --- | --- |
 | `real_state` | What the root knows: its status, its devices, and with a full root its live view, shared values and parameters; what the root refuses is listed under `refused`. With `log`, its encounters after number `since`. Changes nothing. |
 | `real_correct` | Changes the live game, with one of the root's corrections, as on the admin page: `values` of a `device` (its MAC; codes, or `code.key`, to numbers; [corrections](full-root.md#corrections)), a `shared` value (`change` `set` or `add`, `slot`, `amount`, `after`), or a `conflict` (`answer` `apply` or `dismiss`, `device`, `time`). It needs `confirm: true`, and its description tells the agent to use it only when the person asks. |
-
-The simulation is the app's own, not a second one in Node: what the agent does, the person sees once simulated devices are the
-target, and the tools need no other copy of the simulator.
 
 ## What a game's code can do
 

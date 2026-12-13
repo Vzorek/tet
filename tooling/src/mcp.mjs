@@ -4,7 +4,7 @@ import { z } from "zod";
 import { runProject } from "./operations.mjs";
 import { docsPage } from "./docs.mjs";
 import { report } from "./report.mjs";
-import { rootView, studioOf } from "./agent.mjs";
+import { rootView, sessionsOf, studioOf } from "./agent.mjs";
 export async function startMcp(workspace) {
   const server = new McpServer({ name: "tet", version: "0.1.0" });
   let queue = Promise.resolve();
@@ -97,7 +97,15 @@ export async function startMcp(workspace) {
       }
     },
   );
-  simulatorTools(tool, studioOf(workspace.root));
+  // The agent sessions that this started stop with it (docs/tet.md#agents-in-the-app).
+  const sessions = sessionsOf(workspace.root);
+  process.once("exit", () => sessions.close());
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
+    process.once(signal, () => {
+      sessions.close();
+      process.exit(0);
+    });
+  simulatorTools(tool, sessions);
   realTools(tool, studioOf(workspace.root));
   await server.connect(new StdioServerTransport());
   return server;
@@ -111,11 +119,23 @@ const view = z
   .optional()
   .describe("god (default): everything the simulator knows; root: only what the root knows");
 const simulated =
-  "On the simulated devices of the app that tet studio shows for this project (it must run, with its page open).";
+  "On the agent's own session: simulated devices that play a game of their own, apart from the person's tet studio, on a port of their own; it starts on first use, and session.address in the result is its page, where the person can watch and play along.";
+const session = z
+  .union([z.number().int().min(1).max(65535), z.string()])
+  .optional()
+  .describe("Another session: an agent session's name (one that does not run is started), or the port of one that runs; or \"person\" (or its port), the simulation in the person's own page of tet studio, only when the person asked for it.");
 
-/// The tools on the simulated devices: each is a request to the app's page, through tet studio (docs/tet.md#agents-in-the-app).
-function simulatorTools(tool, studio) {
-  const page = (method) => (args) => studio.page(method, args);
+/// The tools on the simulated devices: each is a request to an agent session's game (docs/tet.md#agents-in-the-app), with the session's
+/// name and address in its result.
+function simulatorTools(registered, sessions) {
+  const tool = (name, description, schema, fn) => registered(name, description, { ...schema, session }, fn);
+  const ask = async ({ session: which, ...args }, method) => {
+    const found = await sessions.session(which);
+    const result = await sessions.ask(found, method, args);
+    const where = { name: found.name, address: found.url };
+    return result && typeof result === "object" && !Array.isArray(result) ? { ...result, session: where } : { result, session: where };
+  };
+  const page = (method) => (args) => ask(args, method);
   tool(
     "simulator_build",
     `${simulated} Build, as the hammer does: the app takes the files on disk and builds them. Returns ok and the diagnostics.`,
@@ -124,8 +144,13 @@ function simulatorTools(tool, studio) {
   );
   tool(
     "simulator_run",
-    `${simulated} Build and run (▶): builds the files on disk and plays a new simulation of the game, with its simulated players, as the person sees it once simulated devices are the app's target; the target stays as the person chose it. Returns its state.`,
-    {},
+    `${simulated} Build and run (▶): builds the files on disk and plays a new simulation of the game in the session, with its simulated players. Returns its state. In the person's session, it is refused while their page shows real devices, unless switchTarget: true, which switches it to simulated devices: pass it only when the person asked for that.`,
+    {
+      switchTarget: z
+        .boolean()
+        .optional()
+        .describe("In the person's session: true switches their page from real devices to simulated ones, leaving the real game out of their sight. Only when the person asked."),
+    },
     page("run"),
   );
   tool(
@@ -160,7 +185,7 @@ function simulatorTools(tool, studio) {
     (args) => {
       if (args.device === undefined && (args.name === undefined || args.className === undefined || args.x === undefined || args.y === undefined))
         throw Error("Give device, or name, className, x and y");
-      return studio.page("add", args);
+      return ask(args, "add");
     },
   );
   tool(
@@ -219,10 +244,10 @@ function simulatorTools(tool, studio) {
   );
 }
 
-/// The tools on a real game: the root of tet studio, as the admin page reaches it.
+/// The tools on a real game: the root of the person's tet studio or tet root, as the admin page reaches it.
 function realTools(tool, studio) {
   const real =
-    "On the real game: the root of tet studio for this project (the device at its USB, or this computer with that device as its gateway).";
+    "On the real game: the root of the person's tet studio or tet root for this project (the device at its USB, or this computer with that device as its gateway).";
   tool(
     "real_state",
     `${real} Reads what the root knows: its status, its devices, and with a full root its live view, shared values and parameters. With log, the root's encounters after number since instead. Reads only; changes nothing.`,

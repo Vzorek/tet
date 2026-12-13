@@ -15,6 +15,11 @@ export interface SimulatedGame {
   scenario: unknown;
   players: string;
   lines: number[];
+  /**
+   * In an agent session, the simulation of the session that the page watches, number `run`: the simulator's page asks the session, with
+   * Studio's access token, and runs no game of its own (docs/tet.md#agents-in-the-app).
+   */
+  session?: { token: string; run: number };
 }
 
 /** A built game for the real root: the package as hex, and its setups as `tet build` writes them. */
@@ -43,13 +48,15 @@ interface Options {
   /** The project, by which what the simulated devices were prepared with is kept. */
   project(): string;
   onChange(): void;
+  /** The game again from the start, as the simulator's page asks, of a game that the page watches in an agent session. */
+  again(): void;
 }
-
-/** What an agent may do on the simulated devices (`tetSimulator.agent`, studio/simulator/agent.js): each method takes its arguments in one object. */
-export type SimulatorAgent = Record<string, (args: Record<string, unknown>) => Promise<unknown>>;
 
 const pageOf = (frame: HTMLIFrameElement | undefined) =>
   (frame?.contentWindow as (Window & { tetPage?: Page }) | null | undefined)?.tetPage;
+
+/** What an agent may do on the simulated devices (`tetSimulator.agent`, studio/simulator/agent.js): each method takes its arguments in one object. */
+export type SimulatorAgent = Record<string, (args: Record<string, unknown>) => Promise<unknown>>;
 
 export function mountApp(options: Options) {
   const base = new URL(import.meta.env.BASE_URL, location.href);
@@ -135,7 +142,10 @@ export function mountApp(options: Options) {
       } catch {
         /* Not kept: the next game starts from the scenario alone. */
       }
-    if (data?.type === "tet-simulator-again" && game) simulate(game);
+    if (data?.type === "tet-simulator-again" && game) {
+      if (game.session) options.again();
+      else simulate(game);
+    }
     if (data?.type === "tet-simulator-failed") {
       simulated?.remove();
       simulated = undefined;
@@ -223,13 +233,13 @@ export function mountApp(options: Options) {
   show();
 
   /**
-   * Plays a built game on simulated devices, with simulated players: the simulated root makes it ready and starts it. While the target is
-   * real devices, as when an agent runs it, it plays out of sight, and the app stays as it is.
+   * Plays a built game on simulated devices, with simulated players: the simulated root makes it ready and starts it. A game of an agent
+   * session is the session's: the page watches it.
    */
   function simulate(next: SimulatedGame) {
     game = next;
     simulated?.remove();
-    simulated = frame("played", "simulator/index.html?mode=service&app");
+    simulated = frame("played", "simulator/index.html?mode=service&app" + (next.session ? "&watch" : ""));
     simulated.title = next.name;
     if (target === "simulated") setMode("play");
     else show();

@@ -12,29 +12,38 @@ const readable = new Set([
     dirname(dirname(realpathSync(require.resolve(name + "/package.json")))),
   ),
 ]);
-/** Builds a project, and simulates it, in a process of its own: a game's code runs there (docs/tet.md#what-a-games-code-can-do). */
+/** Starts `script` of this folder in a process of its own, where a game's code may run (docs/tet.md#what-a-games-code-can-do). */
+export function confined(script) {
+  const child = fork(own(script), {
+    cwd: own(".."),
+    env: { SystemRoot: process.env.SystemRoot },
+    execArgv: [
+      "--permission",
+      "--allow-worker",
+      "--disable-warning=SecurityWarning",
+      "--disable-warning=ExperimentalWarning",
+      ...[...readable].map((path) => "--allow-fs-read=" + path),
+      "--require=" + own("confine.cjs"),
+    ],
+    serialization: "advanced",
+    stdio: ["ignore", "pipe", "pipe", "ipc"],
+  });
+  // Compiler logs must never contaminate the MCP stdio protocol.
+  child.stdout.pipe(process.stderr, { end: false });
+  child.stderr.pipe(process.stderr, { end: false });
+  return child;
+}
+
+/**
+ * Builds a project, and simulates it, in a process of its own: a game's code runs there (docs/tet.md#what-a-games-code-can-do). With
+ * `names`, the result has the build's names table too (docs/compiler.md).
+ */
 export function runProject(
   project,
-  { simulate = false, scenario, trace, timeout = 120000 } = {},
+  { simulate = false, scenario, trace, timeout = 120000, names = false } = {},
 ) {
   return new Promise((resolve, reject) => {
-    const child = fork(own("job.mjs"), {
-      cwd: own(".."),
-      env: { SystemRoot: process.env.SystemRoot },
-      execArgv: [
-        "--permission",
-        "--allow-worker",
-        "--disable-warning=SecurityWarning",
-        "--disable-warning=ExperimentalWarning",
-        ...[...readable].map((path) => "--allow-fs-read=" + path),
-        "--require=" + own("confine.cjs"),
-      ],
-      serialization: "advanced",
-      stdio: ["ignore", "pipe", "pipe", "ipc"],
-    });
-    // Compiler logs must never contaminate the MCP stdio protocol.
-    child.stdout.pipe(process.stderr, { end: false });
-    child.stderr.pipe(process.stderr, { end: false });
+    const child = confined("job.mjs");
     const timer = setTimeout(
       () => finish(Error("TET operation exceeded its deadline")),
       timeout,
@@ -54,6 +63,6 @@ export function runProject(
     child.on("exit", (code) =>
       finish(Error("TET build exited before returning: " + code)),
     );
-    child.send({ project, simulate, scenario, trace }, (e) => e && finish(e));
+    child.send({ project, simulate, scenario, trace, names }, (e) => e && finish(e));
   });
 }

@@ -8,13 +8,14 @@ function parsed(project, name, value) {
     throw Error(`${name}: ${e.message ?? e}`);
   }
 }
-async function run({ project, simulate: simulated, scenario, trace }) {
+async function run({ project, simulate: simulated, scenario, trace, names }) {
   const built = await compile(project);
   const result = {
     ok: !!built.packageBytes,
     diagnostics: built.diagnostics,
     packageBytes: built.packageBytes,
     setups: built.setups,
+    ...(names && { names: built.names ?? "" }),
   };
   if (!result.ok || !simulated) return result;
   // A scenario or expectations that cannot be played or checked is a result too: it says why (docs/tet.md#tet-test-folder).

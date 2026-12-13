@@ -46,11 +46,16 @@ The MCP server `tet` can build, test and read the manual too. Edit the files dir
 
 ## Playing it with the person
 
-While `tet studio` runs with the app open, the MCP server's `simulator_*` tools play the simulation that the person sees: build and
-run it (`simulator_run`), press, hold and release buttons, move devices, add and remove them, pause, step and change the speed, and
-read the state and the event log, in the god view (everything) or the root view (what the organizer's device knows). Use them to
-playtest: run it, play a round as the players would, and read what happened before you say it works. A tool that says the app is
-not open means: ask the person to run `tet studio` and keep it open. `tet docs tet` lists the tools.
+The MCP server's `simulator_*` tools play the game in a session of your own: simulated devices on a port of their own, apart from
+the person's `tet studio`, which you never change. The first tool starts it. Build and run it (`simulator_run`), press, hold and
+release buttons, move devices, add and remove them, pause, step and change the speed, and read the state and the event log, in the
+god view (everything) or the root view (what the organizer's device knows). Use them to playtest: run it, play a round as the
+players would, and read what happened before you say it works. Each result has `session.address`: give it to the person, who opens
+it to watch your game and play along. `tet docs tet` lists the tools.
+
+Only when the person asks you to play in their own page, pass `session: "person"`: the tools then act on the simulation they see.
+`simulator_run` there is refused while their page shows real devices; pass `switchTarget: true` only if they asked you to switch it
+to simulated devices, as a real game they watch then goes out of their sight.
 
 `real_state` reads a real game. `real_correct` changes a real game that people are playing: never use it unless the person asks for
 that change.

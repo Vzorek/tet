@@ -13,8 +13,9 @@ const usage = `TET ${version} — local game development
 Usage: tet <command> [directory] [options]
   init <directory>       Create an example game in a new or empty directory
   docs [page]            Print a page of the manual, or the list of them
-  studio [directory]     Serve Studio and the admin page, open a browser (--no-open)
-  root [directory]       Serve the admin page and the root only (--listen, --address)
+  studio [directory]     Serve Studio and the admin page, open a browser (--no-open, --port); with --session <name>,
+                         an agent session: Studio and a simulated game of its own, on a port of its own
+  root [directory]       Serve the admin page and the root only (--listen, --address, --port)
   build [directory]      Verify and write .tet/game.tet and .tet/setups/
   bundle [directory]     Build, and write .tet/game.tet-bundle: the game and its setups (--game-only: without them)
   test [directory]       Build and run scenario.json; write .tet/trace.json (--trace, --no-trace)
@@ -22,7 +23,8 @@ Usage: tet <command> [directory] [options]
   devices                List serial devices as JSON
   deploy [directory|bundle] --port <device>  Build, or take a bundle's game, and install it through RootProxy
   monitor --port <device>            Stream serial output
-Options: --json, --listen <port> (studio, root), --address <ip> (root), --no-open, --help, --version
+Options: --json, --listen <port> (studio, root), --address <ip> (root), --port <device> (studio, root: the root's board or
+  gateway at this serial port, without looking for one), --session <name> (studio), --no-open, --help, --version
 Node.js 24+ is required. No hosted service or agent credentials are needed.\n`;
 async function main() {
   const { values, positionals } = parseArgs({
@@ -32,6 +34,7 @@ async function main() {
       version: { type: "boolean" },
       json: { type: "boolean" },
       "no-open": { type: "boolean" },
+      session: { type: "string" },
       listen: { type: "string" },
       address: { type: "string" },
       port: { type: "string" },
@@ -90,16 +93,24 @@ async function main() {
   if (command === "studio" || command === "root") {
     await workspace.read();
     const studio = command === "studio";
+    // An agent session (docs/tet.md#agents-in-the-app): simulated devices alone, so neither a root nor its port.
+    const session = values.session ?? null;
+    if (session !== null) {
+      if (!studio) throw Error("--session is for tet studio");
+      if (!(await import("./agent.mjs")).sessionName(session))
+        throw Error("A session is named with small letters, digits and -, up to 32 of them");
+      if (values.port) throw Error("An agent session has no root: --port is for the person's tet studio");
+    }
     const server = await import("./server.mjs");
-    // Without --listen, tet studio keeps the project's own port, by which the browser keeps the app's choices.
+    // Without --listen, tet studio keeps the project's own port, by which the browser keeps the app's choices; an agent session, its own.
     const own = studio && values.listen === undefined;
-    const port = Number(values.listen ?? (studio ? await server.projectPort(root) : 8787));
+    const port = Number(values.listen ?? (studio ? await server.projectPort(root, session) : 8787));
     if (!Number.isInteger(port) || port < 0 || port > 65535)
       throw Error("Invalid --listen port");
     if (studio && values.address) throw Error("--address is for tet root");
-    const host = await server.serve(workspace, { port, studio, address: values.address, fallback: own });
-    if (own) await server.keepPort(root, Number(new URL(host.origin).port));
-    process.stdout.write(studio ? host.url + "\n" + "Admin: " + host.admin + "\n" : host.admin + "\n");
+    const host = await server.serve(workspace, { port, studio, address: values.address, fallback: own, serialPort: values.port ?? null, session });
+    if (own) await server.keepPort(root, Number(new URL(host.origin).port), session);
+    process.stdout.write(!studio ? host.admin + "\n" : session ? host.url + "\n" : host.url + "\n" + "Admin: " + host.admin + "\n");
     if (studio && !values["no-open"]) {
       const args =
         process.platform === "darwin"
