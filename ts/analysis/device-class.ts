@@ -3306,7 +3306,7 @@ export function readDeviceClasses(
         const at = step.get("at");
         const timing = at && callOf(at.value);
         if (!timing || !scheduleClocks.includes(timing.kind as typeof scheduleClocks[number])) {
-          fail(at ?? item, "A schedule step's time is gameTime(ms), after(ms) or sinceStart(ms).");
+          fail(at ?? item, "A schedule step's time is gameTime(s), after(s) or sinceStart(s).");
         }
         const amount = argOf(timing, 0);
         const field = scalarCode(amount?.value);
@@ -3318,7 +3318,12 @@ export function readDeviceClasses(
           }
           key = param.initializer.key;
         }
-        const ms = key === undefined ? milliseconds(amount) : 0;
+        // Seconds: seconds() and minutes() give ms, as timers take them, so they would be 1000 times too long here.
+        const spelled = amount && nodeOf(amount);
+        if (spelled && ts.isCallExpression(spelled) && ["seconds", "minutes"].includes(spelled.expression.getText())) {
+          fail(amount, "A schedule time is whole seconds: write 900, not seconds(900) or minutes(15), which give ms.");
+        }
+        const seconds = key === undefined ? u32(amount, "schedule time in seconds") : 0;
         if (send) {
           const call = callOf(send.value);
           if (!call || call.kind !== "TimelineEvent.send") fail(send, "A schedule step sends a timeline event of the game: alarm.send({ ... }).");
@@ -3332,7 +3337,7 @@ export function readDeviceClasses(
             reconcile: [], rejectOnSubmit: true, apply: [readAction(call, undefined, "root")], schedule: index,
           });
         }
-        return { action: action as ScheduleStep["action"], clock: timing.kind as ScheduleStep["clock"], ms,
+        return { action: action as ScheduleStep["action"], clock: timing.kind as ScheduleStep["clock"], seconds,
           ...(key !== undefined ? { key } : {}), prepared };
       });
     }

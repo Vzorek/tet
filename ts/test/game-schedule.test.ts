@@ -18,7 +18,7 @@ async function build(schedule: string, once = false) {
   const dir = await mkdtemp(join(tmpdir(), "tet-game-schedule-"));
   try {
     await writeFile(join(dir, "game.mts"), `import { defineGame, definePackage, deviceClass, event, minutes, gameTime, after, sinceStart, setup, runtime, number } from ${JSON.stringify(authoring)};
-export const game = defineGame({ params: { round: setup.number({ min: 60000, max: 3600000 }), hit: runtime.number({ min: 0, max: 9 }, 1) } });
+export const game = defineGame({ params: { round: setup.number({ min: 60, max: 3600 }), hit: runtime.number({ min: 0, max: 9 }, 1) } });
 export const alarm = game.timelineEvent("alarm", { team: event.u32(0, 3) }${once ? ", { once: true }" : ""});
 export const player = deviceClass({ name: "player", state: { local: { alarms: number({ min: 0, max: 9 }, 0) } } });
 player.on(alarm, player.state.local.alarms.add(1));
@@ -45,18 +45,18 @@ function steps(bytes: Buffer, count: number) {
 test("a schedule's steps go into the package, and a sent timeline event is the root's event", async () => {
   const built = await build(`
     { do: "pause", at: gameTime(game.params.round), prepared: true },
-    { do: "start", at: after(minutes(5)) },
-    { send: alarm.send({ team: 2 }), at: after(60000) },
-    { do: "pause", at: sinceStart(minutes(60)), prepared: true },
-    { do: "provision", at: after(1000) },`);
+    { do: "start", at: after(300) },
+    { send: alarm.send({ team: 2 }), at: after(60) },
+    { do: "pause", at: sinceStart(3600), prepared: true },
+    { do: "provision", at: after(1) },`);
   assert.deepEqual(built.errors, []);
   const [round, start, send, hour, provision] = steps(built.package!, 5);
   assert.deepEqual([round.action, round.clock, round.flags], [1, 0, 1 | 2], "a prepared pause by game time, on a setup value");
   assert.notEqual(round.time, 0, "the setup key");
-  assert.deepEqual(start, { action: 0, clock: 1, flags: 0, time: 300_000 });
-  assert.deepEqual(send, { action: 4, clock: 1, flags: 0, time: 60_000 });
-  assert.deepEqual(hour, { action: 1, clock: 2, flags: 1, time: 3_600_000 });
-  assert.deepEqual(provision, { action: 2, clock: 1, flags: 0, time: 1000 });
+  assert.deepEqual(start, { action: 0, clock: 1, flags: 0, time: 300 }, "in seconds");
+  assert.deepEqual(send, { action: 4, clock: 1, flags: 0, time: 60 });
+  assert.deepEqual(hour, { action: 1, clock: 2, flags: 1, time: 3600 });
+  assert.deepEqual(provision, { action: 2, clock: 1, flags: 0, time: 1 });
   assert.match(built.logic, /api\.step\(\d+, 2\);/, "the root's event that sends step 2's timeline event");
 });
 
@@ -68,4 +68,7 @@ test("a schedule refuses what it cannot do", async () => {
   assert.match((await build(`{ send: alarm.send({ team: 0 }), at: after(1000) }`, true)).errors.join("\n"),
     /declared once, so the schedule does not send it/);
   assert.match((await build(`{ do: "pause", at: 1000 }`)).errors.join("\n"), /not assignable to type .ScheduleTime./);
+  assert.match((await build(`{ do: "pause", at: gameTime(minutes(15)) }`)).errors.join("\n"),
+    /whole seconds: write 900, not seconds\(900\) or minutes\(15\)/);
+  assert.match((await build(`{ do: "pause", at: gameTime(1.5) }`)).errors.join("\n"), /schedule time in seconds must be a literal integer/);
 });

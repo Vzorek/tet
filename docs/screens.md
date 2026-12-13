@@ -65,7 +65,7 @@ It may read:
 - **`game.params.<name>.get()`**: its params.
 - **`game.global.<name>.get()`**: a [value of the game](state.md#values-of-the-game); a `Flag` is 1 once raised.
 - **`game.time.get()`**: how long the game has run, in ms.
-- **`game.left.get()`**: how much game time is left, in ms, until a pause the organizer [scheduled](sessions.md#scheduled-starts-and-pauses) stops the game, by this device's clock; `undefined` while none is scheduled. For a countdown.
+- **`game.left.get()`**: how much game time is left, in ms like `game.time`, until a scheduled pause stops the game, by this device's clock: one the organizer [scheduled](sessions.md#scheduled-starts-and-pauses), or a prepared one of the [schedule](rules.md#schedule); `undefined` while none is scheduled. For a countdown.
 - **`game.scheduled("<timer>").get()`**: when a timer ends, in game time; `undefined` while it is not running.
 
 A variable of the file, such as an open menu, lives on this device until it restarts. The game never sees it.

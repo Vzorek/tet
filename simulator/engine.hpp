@@ -102,8 +102,8 @@ class Engine {
     void withdraw(std::size_t card);
 
     /**
-     * The organizer's command at the root: `create`, `start`, `pause`, `start +<ms>` or `pause +<ms>`, scheduled that
-     * long after now on the session clock, `cancel <n>` of the scheduled entry numbered `n`, or `next`, the schedule's
+     * The organizer's command at the root: `create`, `start`, `pause`, `start +<s>` or `pause +<s>`, scheduled that
+     * many seconds after now on the session clock, `cancel <n>` of the scheduled entry numbered `n`, or `next`, the schedule's
      * next prepared step now, as the console takes them (docs/console.md). Returns a scheduled entry's number in the
      * timeline, or the step `next` did, else 0.
      */

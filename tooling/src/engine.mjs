@@ -153,7 +153,7 @@ export async function simulate(bytes, value, { trace } = {}) {
         started = true;
         scenario.devices.forEach((device, i) => {
           for (const [key, on] of [["joinsAt", true], ["leavesAt", false]])
-            if (device[key] > 0) powers.push({ time: a.time + (a.in ?? 0) + device[key] * 1000, device: i, on });
+            if (device[key] > 0) powers.push({ time: a.time + (a.in ?? 0) * 1000 + device[key] * 1000, device: i, on });
         });
         powers.sort((a, b) => a.time - b.time);
       }

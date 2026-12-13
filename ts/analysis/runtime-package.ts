@@ -264,14 +264,15 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
   out.integer(game.expectedHours ?? 8, 1, "expected hours");
   out.integer(game.autoMergeAfter ?? defaultAutoMergeAfter, 4, "auto merge delay");
   out.string(game.invariants ?? "", 4, "invariants");
-  // The schedule: per step its action, clock, flags (b0 prepared, b1 the time is a setup key's game-wide value) and time.
+  // The schedule: per step its action, clock, flags (b0 prepared, b1 the time is a setup key's game-wide value) and time
+  // in seconds.
   const schedule = game.schedule ?? [];
   out.integer(schedule.length, 1, "schedule steps");
   for (const step of schedule) {
     out.integer(scheduleActions.indexOf(step.action), 1, "schedule action");
     out.integer(scheduleClocks.indexOf(step.clock), 1, "schedule clock");
     out.integer(Number(step.prepared) | Number(step.key !== undefined) << 1, 1, "schedule flags");
-    out.integer(step.key ?? step.ms, 4, "schedule time");
+    out.integer(step.key ?? step.seconds, 4, "schedule time");
   }
 
   const result = out.bytes();

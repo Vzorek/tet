@@ -32,7 +32,7 @@ is built.
 Where the port departs from the rules:
 
 - **No round time.** The round lasts as long as the organizer runs it; nothing is lost when a time runs out. A
-  [schedule](../../../docs/rules.md#schedule) could give it its 900 s round, `{ do: "pause", at: gameTime(seconds(900)),
+  [schedule](../../../docs/rules.md#schedule) could give it its 900 s round, `{ do: "pause", at: gameTime(900),
   prepared: true }`; the port does not have one yet.
 - **The visit record keeps only router ids.** `visits` holds the last eight routers, not when, how much moved, or the
   duty paid.

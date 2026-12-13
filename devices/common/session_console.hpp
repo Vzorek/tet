@@ -8,6 +8,7 @@
 #include <charconv>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -15,8 +16,8 @@
 /// docs/sessions.md), shared by the devices and the root on a computer.
 namespace session_console {
 
-/// `start [<at>]`, `pause [<at>]`, the rest of `in`: for now, or at session time `<at>` in decimal ms, or `+<ms>` from
-/// now. Answers 0 for now, else the scheduled entry's number in the timeline, which `cancel` takes.
+/// `start [<at>]`, `pause [<at>]`, the rest of `in`: for now, or at session time `<at>` in decimal seconds, or `+<s>`
+/// seconds from now. Answers 0 for now, else the scheduled entry's number in the timeline, which `cancel` takes.
 template <class Node> std::uint64_t boundary(Node& node, bool start, bricks::tet::Words& in, std::uint64_t now) {
     std::string word;
 
@@ -31,9 +32,12 @@ template <class Node> std::uint64_t boundary(Node& node, bool start, bricks::tet
     const auto [end, error] = std::from_chars(first, word.data() + word.size(), value);
 
     if (error != std::errc{} || end != word.data() + word.size() || first == end)
-        throw std::runtime_error("the time is decimal ms of the session clock, or +ms from now");
+        throw std::runtime_error("the time is decimal seconds of the session clock, or +seconds from now");
 
-    const auto at = relative ? node.device().session_time(now) + value : value;
+    if (value > std::numeric_limits<std::uint32_t>::max())
+        throw std::runtime_error("that time is too far");
+
+    const auto at = relative ? node.device().session_time(now) + value * 1000 : value * 1000;
     return node.schedule(start, at, now);
 }
 
@@ -93,10 +97,10 @@ std::uint64_t list(Node& node, Print&& print = printf) {
 }
 
 /**
- * `schedule`: one line per step of the game's schedule, `TET STEP <n> <action> <clock> <ms> <prepared> <state> [<time>]`:
+ * `schedule`: one line per step of the game's schedule, `TET STEP <n> <action> <clock> <s> <prepared> <state> [<time>]`:
  * its number and what it does (`start`, `pause`, `provision`, `provisioned`, `send`), by which clock (`game`, `after`,
- * `sinceStart`) and how many ms, 1 if prepared, and `done` with when, `prepared` with when it takes effect, or
- * `waiting`. The step's number hexadecimal, times decimal. Answers how many steps there are.
+ * `sinceStart`) and how many seconds, 1 if prepared, and `done` with when, `prepared` with when it takes effect, or
+ * `waiting`, those session times in ms as `timeline` gives them. The step's number hexadecimal, times decimal. Answers how many steps there are.
  */
 template <class Node, class Print = decltype(&printf)>
 std::uint64_t steps(Node& node, std::uint64_t now, Print&& print = printf) {
@@ -117,7 +121,7 @@ std::uint64_t steps(Node& node, std::uint64_t now, Print&& print = printf) {
             state = "prepared " + std::to_string(timeline._entries[*progress.pending[i]].at);
 
         print("TET STEP %lx %s %s %lu %d %s\n", static_cast<unsigned long>(i), actions[static_cast<int>(step.action)],
-              clocks[static_cast<int>(step.clock)], static_cast<unsigned long>(step.ms), step.prepared ? 1 : 0,
+              clocks[static_cast<int>(step.clock)], static_cast<unsigned long>(step.ms / 1000), step.prepared ? 1 : 0,
               state.c_str());
     }
 

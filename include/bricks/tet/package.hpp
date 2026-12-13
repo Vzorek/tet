@@ -54,7 +54,7 @@ struct PackageSource {
  * str32 invariants: the code a full root checks its game invariants with, empty
  * for none (docs/full-root.md). u8 schedule steps x {u8 action (0 start, 1 pause, 2 provisioning begins, 3 it ends, 4 a
  * timeline event the root's step event sends), u8 clock (0 game time, 1 after the previous step, 2 since the first start),
- * u8 flags (b0 prepared, b1 the time is the game-wide setup value of the key that follows), u32 ms or setup key}: the
+ * u8 flags (b0 prepared, b1 the time is the game-wide setup value of the key that follows), u32 seconds or setup key}: the
  * game's schedule (docs/rules.md#schedule). Class flags: b0 the game itself, which the root plays, b1 owner scoped, b2
  * guest, b3 advertises, b4 hears, b5 responds, b6 provisions. A guest class has its card layout after the flags: u32
  * host class mask, u8 state pages. See docs/storage.md. A class another class hears (b3) then has u32
@@ -263,7 +263,8 @@ struct PackageIndex {
     std::uint32_t auto_merge_ms = 120'000; ///< How long after its event a merge marked "auto" applies by itself.
     Range invariants{}; ///< The game invariants' code, empty for none; only a full root runs it.
 
-    /// A step of the game's schedule as the package holds it: its time a number of ms, or a game-wide setup key's value.
+    /// A step of the game's schedule as the package holds it: its time a number of seconds, or a game-wide setup key's
+    /// value, which is seconds too.
     struct Step {
         static constexpr std::size_t max = 64;
 
@@ -271,7 +272,7 @@ struct PackageIndex {
         std::uint8_t clock = 0;  ///< `ScheduleStep::Clock`.
         bool prepared = false;
         bool keyed = false;      ///< `time` is a setup key.
-        std::uint32_t time = 0;
+        std::uint32_t time = 0;  ///< Seconds, or the setup key.
 
         bool operator==(const Step&) const = default;
     };

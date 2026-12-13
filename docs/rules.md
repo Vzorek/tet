@@ -247,10 +247,10 @@ What the root does by itself, and when: `definePackage({ schedule: [...] })`. A 
 export default definePackage({
   classes: [player],
   schedule: [
-    { do: "pause", at: gameTime(minutes(15)) },
-    { do: "start", at: after(minutes(5)) },
-    { send: siren.send({ team: 0 }), at: after(minutes(1)) },
-    { do: "pause", at: sinceStart(minutes(60)), prepared: true },
+    { do: "pause", at: gameTime(900) },
+    { do: "start", at: after(300) },
+    { send: siren.send({ team: 0 }), at: after(60) },
+    { do: "pause", at: sinceStart(3600), prepared: true },
   ],
 });
 ```
@@ -258,11 +258,11 @@ export default definePackage({
 - **`do`**: `"start"`, `"pause"`, `"provision"` (provisioning begins, from a pause), `"endProvision"`.
 - **`send`**: a [timeline event](#gametimelineeventname---), which reaches the classes as one a rule of the game sends. One with `{ once: true }` cannot be in the schedule: the build proves "once" of rules only.
 - **`at`**, when the step comes:
-  - `gameTime(ms)`: at that game time, which stands still while the game is paused.
-  - `after(ms)`: that long after the previous step. The first step counts from the first start. Starts and pauses of the organizer between do not move it.
-  - `sinceStart(ms)`: that long after the first start.
+  - `gameTime(s)`: at that game time, which stands still while the game is paused.
+  - `after(s)`: that long after the previous step. The first step counts from the first start. Starts and pauses of the organizer between do not move it.
+  - `sinceStart(s)`: that long after the first start.
 
-  The time is a number or a setup param of the game (`game.params.round`), which the [setup](setups.md) gives. A runtime param cannot be.
+  The time is whole seconds: a number, or a setup param of the game (`game.params.round`), which the [setup](setups.md) gives, read as seconds. A runtime param cannot be. Not `seconds(…)` or `minutes(…)`: those give ms, for timers, and the build refuses them here.
 - **`prepared: true`**, only a start or a pause: the root sends it to all devices as soon as it knows when it comes, and each takes it by its own clock, also one that is out of reach of the root then. Without it, the root does the step when it comes, and a device hears of it as of the organizer's.
 
 Steps come in order: each waits for the one before. A step by game time is not known while the game is paused, so a pause of the organizer moves it on: the root takes back a prepared one and sends it again once the game runs. The organizer can still pause and start at any time, do the next prepared step now, and skip a step ([console](console.md#running-a-game)). The session must still be started, by the organizer or by a start scheduled from now. How it works, and what it costs the timeline: [sessions](sessions.md#the-games-schedule).

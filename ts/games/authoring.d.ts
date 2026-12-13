@@ -379,14 +379,17 @@ export declare function all<C extends (...args: any[]) => boolean = LooseCallbac
  * `seconds(n)` and `minutes(n)` spell it in larger units.
  */
 export declare function elapsed(ms: number): Predicate;
-/** When a step of the game's schedule comes: by one clock, after `ms`, a literal or a setup param of the game (docs/rules.md#schedule). */
+/**
+ * When a step of the game's schedule comes: by one clock, after whole seconds, a literal or a setup param of the game
+ * read as seconds; not `seconds()` or `minutes()`, which give ms (docs/rules.md#schedule).
+ */
 export interface ScheduleTime { readonly [scheduleTimeBrand]: true }
-/** At this game time: how long the session has run, its pauses left out. */
-export declare function gameTime(ms: number | ReadableU32Field): ScheduleTime;
-/** This long on the session clock after the previous step of the schedule came; the first step's, after the first start. */
-export declare function after(ms: number | ReadableU32Field): ScheduleTime;
-/** This long on the session clock after the first start. */
-export declare function sinceStart(ms: number | ReadableU32Field): ScheduleTime;
+/** At this game time, in seconds: how long the session has run, its pauses left out. */
+export declare function gameTime(seconds: number | ReadableU32Field): ScheduleTime;
+/** This many seconds on the session clock after the previous step of the schedule came; the first step's, after the first start. */
+export declare function after(seconds: number | ReadableU32Field): ScheduleTime;
+/** This many seconds on the session clock after the first start. */
+export declare function sinceStart(seconds: number | ReadableU32Field): ScheduleTime;
 /**
  * A step of the game's schedule: a start, a pause, or provisioning's begin or end, which may be `prepared`, written into
  * the timeline ahead, if a start or a pause; or one of the game's timeline events, sent as a rule of the game sends it.

@@ -87,7 +87,7 @@ constexpr std::string_view golden_hex = R"(
     c0d40100
     01000000 49
     02
-      01 00 01 a0bb0d00
+      01 00 01 84030000
       04 01 02 02000080
 )";
 
@@ -116,7 +116,7 @@ PackageSpec golden_spec() {
             .adapters = {{.class_index = 0, .device_type = "screen", .code = "BB"},
                          {.class_index = 0, .device_type = "button", .code = "A"}},
             .invariants = "I",
-            .schedule = {{.action = 1, .clock = 0, .prepared = true, .time = 900'000},
+            .schedule = {{.action = 1, .clock = 0, .prepared = true, .time = 900},
                          {.action = 4, .clock = 1, .keyed = true, .time = 0x80000002}}};
 }
 

@@ -12,7 +12,7 @@ namespace bricks::tet {
 
 /**
  * @brief One step of a game's schedule (`definePackage({ schedule })`, docs/rules.md#schedule), its time resolved to
- * milliseconds: what the root does, and when, by which clock.
+ * milliseconds (the game declares seconds): what the root does, and when, by which clock.
  */
 struct ScheduleStep {
     enum class Action : std::uint8_t { Start, Pause, Provision, Provisioned, Send };
@@ -22,7 +22,7 @@ struct ScheduleStep {
 
     Action action = Action::Pause;
     Clock clock = Clock::Game;
-    std::uint32_t ms = 0;
+    std::uint64_t ms = 0;
     /// Written into the timeline ahead, as a scheduled start or pause, so that devices out of reach apply it; only a
     /// start or a pause. Else the root does it when it comes due.
     bool prepared = false;

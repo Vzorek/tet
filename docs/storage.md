@@ -68,7 +68,7 @@ u8  device types × { str8, i8 touch, i8 near, u16 and u16 bytes for tables }
 u8  published values × { u32 code, u8 width }
 u8  hours  u32 ms before a merge marked auto applies
 str32 invariants, as JavaScript
-u8  schedule steps × { u8 action, u8 clock, u8 flags (prepared, time from a setup value), u32 ms or setup key }
+u8  schedule steps × { u8 action, u8 clock, u8 flags (prepared, time from a setup value), u32 seconds or setup key }
 ```
 
 A device reads only its own class and screen, and those of the cards it hosts, as a board has no room for all of it.

@@ -339,14 +339,14 @@ export interface NeighborhoodDeclaration {
 }
 /** Package-wide metadata, shared by every class of one build. */
 /**
- * A step of the game's schedule (docs/rules.md#schedule): what the root does, by which clock and after how long, a
- * literal in ms or the game-wide value of setup key `key`, and whether it is written into the timeline ahead. A step
+ * A step of the game's schedule (docs/rules.md#schedule): what the root does, by which clock and after how many
+ * seconds, a literal or the game-wide value of setup key `key`, also seconds, and whether it is written into the timeline ahead. A step
  * that sends a timeline event does so by the root's event whose `schedule` is the step's index.
  */
 export interface ScheduleStep {
   action: "start" | "pause" | "provision" | "endProvision" | "send";
   clock: "gameTime" | "after" | "sinceStart";
-  ms: number;
+  seconds: number;
   key?: number;
   prepared: boolean;
 }

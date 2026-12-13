@@ -357,8 +357,8 @@ const goldenPackage: RuntimePackage = {
   published: [{ code: 0x1_0002, width: 1 }, { code: 0x2_0001, width: 4 }, { code: 0x2_0002, width: 4 }],
   invariants: "I",
   schedule: [
-    { action: "pause", clock: "gameTime", ms: 900_000, prepared: true },
-    { action: "send", clock: "after", ms: 0, key: stableSetupKey("team"), prepared: false },
+    { action: "pause", clock: "gameTime", seconds: 900, prepared: true },
+    { action: "send", clock: "after", seconds: 0, key: stableSetupKey("team"), prepared: false },
   ],
 };
 
@@ -378,7 +378,7 @@ test("package bytes match the shared golden file", async () => {
     [goldenPackage.classes[0].advertise, [{ classIndex: 0, leaveMs: 8000 }], goldenPackage.deviceTypes, goldenPackage.published]);
   assert.equal(decoded.expectedHours, 8, "absent, a session is expected to last 8 hours");
   assert.equal(decoded.autoMergeAfter, 120_000, "absent, a merge marked auto applies after two minutes");
-  assert.deepEqual(decoded.schedule, [{ action: 1, clock: 0, flags: 1, time: 900_000 },
+  assert.deepEqual(decoded.schedule, [{ action: 1, clock: 0, flags: 1, time: 900 },
     { action: 4, clock: 1, flags: 2, time: stableSetupKey("team") }], "the schedule, last");
 });
 

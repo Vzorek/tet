@@ -103,7 +103,7 @@ function validateCards(list: unknown) {
   }
 }
 /**
- * A command action as the engine takes it (`Engine::command`): `start`, or `start +<in>` scheduled `in` ms of the
+ * A command action as the engine takes it (`Engine::command`): `start`, or `start +<in>` scheduled `in` seconds of the
  * session clock later, `cancel <entry>` of a scheduled entry by its number in the timeline, or `next`, the schedule's
  * next prepared step now (docs/tet.md).
  */
@@ -133,7 +133,7 @@ export function validateAction(
     if (a.in != null) {
       if (a.name !== "start" && a.name !== "pause")
         throw new Error("Only a start or pause is scheduled with in");
-      number(a.in, 1, 0xffffffff, "Command in", true);
+      number(a.in, 1, 0xffffffff, "Command in (seconds)", true);
     }
     if (a.name === "cancel") number(a.entry, 0, 0xffff, "Cancelled entry", true);
     else if (a.entry != null) throw new Error("Only cancel names an entry");

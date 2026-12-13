@@ -1885,12 +1885,13 @@ class Node {
         guard([&] { m_session->step(step, local_ms); });
     }
 
-    /// The game's schedule with each time resolved: a setup key's game-wide value, or the step is left out.
+    /// The game's schedule with each time resolved to ms from its seconds: a literal, or a setup key's game-wide value,
+    /// also seconds; a step whose key the setup lacks is left out.
     static std::vector<ScheduleStep> schedule_steps(const PackageIndex& index, const Setup& setup) {
         std::vector<ScheduleStep> out;
 
         for (const auto& step : index.schedule) {
-            auto ms = step.time;
+            std::uint64_t seconds = step.time;
 
             if (step.keyed) {
                 const auto found = std::ranges::find(setup.info, step.time, &Setup::Value::key);
@@ -1898,12 +1899,12 @@ class Node {
                 if (found == setup.info.end())
                     continue;
 
-                ms = found->value;
+                seconds = found->value;
             }
 
             out.push_back({.action = static_cast<ScheduleStep::Action>(step.action),
                            .clock = static_cast<ScheduleStep::Clock>(step.clock),
-                           .ms = ms,
+                           .ms = seconds * 1000,
                            .prepared = step.prepared});
         }
 

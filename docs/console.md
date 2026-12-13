@@ -114,7 +114,7 @@ Restarts. The only answer is `TET RESTARTING`.
 
 *Root.* Starts or continues the session; pauses it. Not in provisioning.
 
-- **`start <at>`**, **`pause <at>`**: [scheduled](sessions.md#scheduled-starts-and-pauses) for session time `<at>`, in decimal ms (as `time` in `status`), later than now; **`start +<ms>`**, **`pause +<ms>`**: that many ms (decimal) from now. Every device applies it at that time by its own clock. Result: its number in the timeline. It leaves the room that game events leave.
+- **`start <at>`**, **`pause <at>`**: [scheduled](sessions.md#scheduled-starts-and-pauses) for session time `<at>`, in decimal seconds (`time` in `status` is ms), later than now; **`start +<s>`**, **`pause +<s>`**: that many seconds (decimal) from now, as `start +600` for in ten minutes. Every device applies it at that time by its own clock. Result: its number in the timeline. It leaves the room that game events leave.
 
 ### `cancel <n>`
 
@@ -122,7 +122,7 @@ Restarts. The only answer is `TET RESTARTING`.
 
 ### `schedule`
 
-*Root.* Prints `TET STEP <n> <action> <clock> <ms> <prepared> <state>` for each step of the [game's schedule](rules.md#schedule): its number; `start`, `pause`, `provision`, `provisioned` or `send`; `game`, `after` or `sinceStart`, and how many ms; 1 if prepared; `done <time>`, `prepared <at>` or `waiting`. The step's number hexadecimal, times decimal. Result: how many steps there are.
+*Root.* Prints `TET STEP <n> <action> <clock> <ms> <prepared> <state>` for each step of the [game's schedule](rules.md#schedule): its number; `start`, `pause`, `provision`, `provisioned` or `send`; `game`, `after` or `sinceStart`, and how many seconds; 1 if prepared; `done <time>`, `prepared <at>` or `waiting`, session times in ms as `timeline` gives them. The step's number hexadecimal, times decimal. Result: how many steps there are.
 
 ### `next`
 
