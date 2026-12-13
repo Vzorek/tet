@@ -106,6 +106,14 @@ try {
     await hand.waitFor();
     assert.match(await hand.locator('small').innerText(), /^Scheduled by hand · in (0:5\d|1:00) · \d\d:\d\d/);
     assert.equal(await page.locator('#bar.paused').count(), 1);
+    // With a start scheduled, the bar counts game time to step 3's pause, which stands still while paused; step 3 counts
+    // down by the session's clock, so it is ahead of the bar by the minute the game stays paused before the start.
+    const seconds = text => text.split(':').reduce((a, b) => a * 60 + Number(b), 0);
+    const leftThen = await page.locator('#bar-left').innerText();
+    await page.waitForTimeout(2500);
+    assert.equal(await page.locator('#bar-left').innerText(), leftThen);
+    const step3 = seconds((await steps.nth(2).locator('small').innerText()).match(/in ([\d:]+)/)[1]);
+    assert.ok(Math.abs(step3 - seconds(leftThen) - 60) <= 4, `step 3 in ${step3} s, the bar ${leftThen}`);
     if (process.env.SCREENSHOT && mode === 'service') await page.screenshot({path:process.env.SCREENSHOT});
     // A step skipped, and the start called off, each after a question.
     await steps.nth(1).getByRole('button', {name:'Skip this step'}).click();
