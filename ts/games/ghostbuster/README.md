@@ -90,13 +90,14 @@ capacity in twelfths: LED `i` is lit while the charge is over `i` twelfths. Each
 | Piece | Buttons | LEDs |
 |---|---|---|
 | **Pack** | SW1 held fires the beam (its reading `sw1`) | its charge as a bar: red, yellow-green (`#4b6432`) while the beam fires |
-| **Ghost** | SW1 held makes it angry | blue; every other one dark while it is calm |
+| **Ghost** | SW1 held makes it angry | blue at half intensity (`#000080`), whatever it does |
 | **Charger** | none | green |
 | **Artefact** | SW1: a click raises the charge rate, a double click lowers it. SW2: a click raises the fade, a double click lowers it. Both clicked at once (`chord`) empties it | its charge as a bar, green at or above the goal, else red |
 
-The colours of the pack, the ghost and the charger are the original firmware's; the artefact's green and red are the
-panel's of the rules above. The rates and the beams in reach, which the artefact's screen of the rules also shows, are
-not on its LEDs. Studio's simulated players read the LEDs as a player would (`players.ts`): a hunter takes an artefact
+The colours of the pack, the ghost and the charger are the original firmware's, the ghost's at half intensity; the
+artefact's green and red are the panel's of the rules above. The ghost's LEDs do not show whether it is angry, as the
+original's did not. The rates and the beams in reach, which the artefact's screen of the rules also shows, are not on
+its LEDs. Studio's simulated players read the LEDs as a player would (`players.ts`): a hunter takes an artefact
 whose bar is green as done, and a ghost stays calm while it sees a pack fire.
 
 **Decisions to revisit:**
@@ -108,5 +109,3 @@ whose bar is green as done, and a ghost stays calm while it sees a pack fire.
 - **The artefact's panel as a bar.** The original artefact filled its panel green or red and drew the charge as a
   separate white bar. Twelve LEDs have no room for both, so the bar itself is green or red, which leaves an empty
   artefact dark.
-- **The ghost's anger.** The original ghost was blue whatever it did. Here a calm ghost lights every other LED, so that
-  its own state shows; the pattern has no source in the rules or the original.
