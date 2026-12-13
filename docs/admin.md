@@ -114,6 +114,25 @@ When the root loses its power or restarts while the game runs, the game pauses, 
 
 Keep one root switched on where the game is played. Devices follow any root they hear, so another game's root in reach, or a board left on as a root, takes them ([troubleshooting](troubleshooting.md#devices-follow-another-game)).
 
+## Schedule
+
+In Play, the panel on the right, which the last button of the bar opens, has the **Schedule**: what the root does by itself, as the game's [schedule](sessions.md#the-games-schedule) says, and the starts and pauses [scheduled](sessions.md#scheduled-starts-and-pauses) by hand. A root from before there were schedules shows none.
+
+- **The steps**, in order: what each does, by its icon (start, pause, provisioning, its end, or an event of the game); when, by its clock: game time, after the step before, or after the first start; and its state, by an icon: done, prepared, waiting or skipped. A prepared step says how long until it comes, and at what time of day by this computer's clock; the one that comes next is marked. A done one says when.
+- **Scheduled by hand**: under the steps, each start or pause scheduled from this page or the console that has not taken effect, with the time left.
+- **Next step now**, the arrow to a bar: does the next prepared step at once, after a question, such as a pause the game would make in ten minutes. The steps after it count from then.
+- **Later**, the stopwatch: a start or a pause in some minutes from now, by the session's clock. Set the minutes, 1 to 1440, with the field or its minus and plus, and press the start or the pause; it asks first. Every device applies it at that time by its own clock, also one out of reach then.
+- **Skip**, beside a step not done yet: the step counts as done, without being done. It asks first.
+- **Call off**, the cross beside what was scheduled by hand: it no longer takes effect. It asks first. To call off a prepared step, skip it.
+
+None of them works in provisioning, or once the game has stopped.
+
+A step shows as skipped where the root marked it done without doing what it does: skipped, its prepared entry called off, or one on demand that found the game so already. One that sends an event of the game shows as done even when skipped, as the root does not list the game's events.
+
+**The countdown** in the bar, beside the game's state, is the game time left until a scheduled pause stops the game, as the devices count it down for their screens (`game.left`, [screens](screens.md#renderpaused-now-reason)). It shows while one is scheduled; it stands still while the game is paused.
+
+The page reads the schedule every 15 seconds, every 5 while the panel is open, and at once after each change (`readSchedule`, `showSchedule`, `stepState` and `gameLeft` in `admin/web/app.js`), with the `schedule` request of the service ([how it works](admin-internals.md#talking-to-the-root)), and counts down between reads by this computer's clock.
+
 ## Provisioning
 
 **Provisioning**, the card with a pencil, is for preparing devices and cards while the game is paused: before it starts, or between its parts. No rules run, and devices show their provisioning screen. Press it again to go back to the pause. Both ask first. **Start** waits until then.

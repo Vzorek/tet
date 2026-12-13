@@ -746,6 +746,7 @@ function observe(observed) {
   if (!observed) asked?.end(false);
   rootButtons();
   if (changedSession) { renderMap(); showParams(); showConflicts(); }
+  showSchedule();
   if (!was !== !observed || was?.running !== observed?.running) showCatalog();
 }
 
@@ -781,7 +782,7 @@ async function rootCommand(op, extra = {}, again = 0) {
   } catch (error) { if (error.uncertain && devices) observe(null); if (error.uncertain && !inspection) missing = reads.includes(op) ? missing || 'read' : 'command'; notice(error.message, true, error.detail); changed = /changed since/.test(error.detail); lost = !!error.uncertain; refused = !error.uncertain && !inspection && op !== 'status'; }
   finally { asking = false; lock(false); if (refused) await look(); }
   if (devices && changed && !again && game && game === gameKey()) return rootCommand(op, extra, 1);
-  if (op in retried && (changed || lost) && session && again < retries) {
+  if (op in retried && !extra.in && (changed || lost) && session && again < retries) {
     if (lost) await look();
     if (session !== sessionKey()) return;
     if (observedRoot.running === retried[op]) { missing = ''; notice(''); return { observed: observedRoot }; }
@@ -1004,6 +1005,150 @@ function keep(list) {
   notice(t('keptOf', { what: whatOf(list) }), false, '', { name: t('undo'), still: () => held().length > 0, act: drop });
 }
 function whatOf([c, ...more]) { return more.length ? `${eventName(c.class, c.event)} · ${more.length + 1}` : `${shortName(c.device)} · ${eventName(c.class, c.event)}`; }
+/// The game's schedule and what the organizer scheduled by hand (docs/admin.md#schedule), as last read: the steps with their state, the
+/// timeline's starts, pauses, cancels and marks, and the session's clock then, with when by this computer's clock it was read, so that
+/// times count down between reads. Null for a root from before the schedule.
+let plan = null, planFor = '', planAt = 0, planRead = 0, planShown = '';
+const planKey = () => observedRoot && [sessionKey(), observedRoot.running, observedRoot.provisioning].join();
+async function readSchedule() {
+  const mark = rootMark;
+  planAt = Date.now() + ($('panel').hidden ? 15000 : 5000);
+  let found = null;
+  try { const result = await askRoot({ op: 'schedule' }); if (mark === rootMark) { found = result.schedule; observe(result.observed); } }
+  catch (error) { if (error.uncertain) throw error; /* a root from before the schedule */ }
+  if (mark !== rootMark) return;
+  plan = found; planRead = Date.now(); planFor = planKey(); showSchedule();
+}
+/// The session's clock now, in ms, or null while the root does not know it.
+const sessionNow = () => plan?.time == null || planFor !== planKey() ? null : plan.time + Date.now() - planRead;
+/// Starts and pauses in effect, by when they take effect (`Timeline::in_effect`), and the game time played up to `time` (`Timeline::elapsed`).
+function boundaries() { return (plan?.entries ?? []).filter(e => ['start', 'pause'].includes(e.kind) && !e.cancelled).map(e => ({ ...e, effective: e.at ?? e.time })).sort((a, b) => a.effective - b.effective); }
+function elapsed(list, time) {
+  let out = 0, started = null;
+  for (const e of list) {
+    if (e.effective >= time) break;
+    if (e.kind === 'start' && started === null) started = e.effective;
+    else if (e.kind === 'pause' && started !== null) { out += e.effective - started; started = null; }
+  }
+  return started === null ? out : out + time - started;
+}
+/// Game time left until a scheduled pause stops the game, as the devices count it down (`game.left`, `Timeline::next_stop`); null while none does.
+function gameLeft() {
+  const now = sessionNow(), list = boundaries();
+  if (now === null) return null;
+  let runs = false;
+  for (const e of list) {
+    if (e.at != null && e.kind === 'pause' && e.at > now && runs) { const stop = elapsed(list, e.at); return stop - Math.min(stop, elapsed(list, now)); }
+    runs = e.kind === 'start';
+  }
+  return null;
+}
+/// A span of time as 4:05 or 1:04:05; a session time as this computer's time of day.
+function span(ms) { const s = Math.max(0, Math.ceil(ms / 1000)), two = n => String(n).padStart(2, '0'); return s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`; }
+function wall(at) { return new Date(Date.now() + at - (sessionNow() ?? at)).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }); }
+const actions = { start: ['play', 'actStart'], pause: ['pause', 'actPause'], provision: ['provision', 'actProvision'], provisioned: ['provision', 'actProvisioned'], send: ['send', 'actSend'] };
+const clocks = { game: 'clockGame', after: 'clockAfter', sinceStart: 'clockSince' };
+const states = { done: ['tick', 'stateDone'], prepared: ['timer', 'statePrepared'], waiting: ['hourglass', 'stateWaiting'], skipped: ['skip', 'stateSkipped'] };
+const stepName = step => t('stepNamed', { n: step.step + 1, action: t(actions[step.action][1]) });
+/// A step's state. The root says done also of one skipped: it is skipped where its mark came without what it does, as `skip` and a cancel
+/// of its entry leave it, or one on demand found the game so already. An event that a step sent is not listed, so such a step shows done.
+function stepState(step) {
+  if (step.state !== 'done' || step.action === 'send') return step.state;
+  const entries = plan.entries, at = entries.findIndex(e => e.kind === 'done' && e.target === step.step), mark = entries[at], before = entries[at - 1];
+  if (at < 0) return 'done';  // A prepared one, whose entry took effect.
+  return before && before.entry === mark.entry - 1 && before.time === mark.time && actions[before.kind] && before.at == null ? 'done' : 'skipped';
+}
+/// What was scheduled by hand and has not taken effect: its entries, by when.
+function byHand() { const now = sessionNow(); return (plan?.entries ?? []).filter(e => e.at != null && e.step == null && !e.cancelled && (now === null || e.at > now)).sort((a, b) => a.at - b.at); }
+/// The step that comes next, by when its prepared entry takes effect.
+function nextPrepared() { return (plan?.steps ?? []).filter(s => s.state === 'prepared').sort((a, b) => a.at - b.at)[0]; }
+function showSchedule() {
+  const shown = !!plan && hasSession() && !!observedRoot, list = $('schedule-list');
+  $('schedule').hidden = !shown;
+  const hand = shown ? byHand() : [], why = !observedRoot ? t('whyNotConnected') : stopped() ? t('whyStopped') : provisioning() ? t('whyProvisioning') : '';
+  const next = nextPrepared(), nextWhy = why || (!next ? t('nextNone') : '');
+  for (const [id, label, reason] of [['schedule-next', t('nextStep'), nextWhy], ['schedule-later', t('later'), why]]) {
+    $(id).title = label + (reason ? `: ${reason}` : ''); $(id).setAttribute('aria-label', $(id).title); $(id).setAttribute('aria-disabled', !!reason); $(id).disabled = busy;
+  }
+  const key = JSON.stringify([shown && plan.steps, shown && plan.entries, hand.map(e => e.entry), language, busy, why]);
+  if (key !== planShown) {
+    planShown = key;
+    const rows = !shown ? [] : [...plan.steps.map(step => {
+      const state = stepState(step), [icon, title] = states[state];
+      const item = row(stepName(step), ''), small = item.querySelector('small');
+      item.classList.add('step', state); item.dataset.step = step.step;
+      item.prepend(make('span', '', { className: 'icon', innerHTML: icons[actions[step.action][0]], title: t(actions[step.action][1]) }));
+      small.append(make('span', t(clocks[step.clock], { time: span(step.seconds * 1000) })), make('span', '', { className: 'when' }));
+      if (step.at != null) small.lastChild.dataset.at = step.at;
+      small.lastChild.dataset.state = state;
+      const mark = make('span', '', { className: 'icon state', innerHTML: icons[icon], title: t(title) });
+      mark.setAttribute('role', 'img'); mark.setAttribute('aria-label', t(title));
+      item.append(mark);
+      if (state !== 'done' && state !== 'skipped') { const skip = iconButton('skip', t('skipStep'), e => skipStep(e.currentTarget, step)); skip.disabled = busy || !!why; item.append(skip); }
+      return item;
+    }), ...hand.map(e => {
+      const item = row(t(actions[e.kind][1]), ''), small = item.querySelector('small');
+      item.classList.add('step', 'hand'); item.dataset.entry = e.entry;
+      item.prepend(make('span', '', { className: 'icon', innerHTML: icons[actions[e.kind][0]], title: t(actions[e.kind][1]) }));
+      small.append(make('span', t('byHand')), make('span', '', { className: 'when' }));
+      small.lastChild.dataset.at = e.at; small.lastChild.dataset.state = 'prepared';
+      const off = iconButton('close', t('cancelEntry'), event => cancelEntry(event.currentTarget, e)); off.disabled = busy || !!why;
+      item.append(off);
+      return item;
+    })];
+    list.replaceChildren(...rows);
+    $('schedule-none').hidden = !shown || rows.length > 0;
+  }
+  tickSchedule();
+}
+/// Counts down, every second: when each comes, and the game's time left in the bar.
+function tickSchedule() {
+  const now = sessionNow(), soonest = Math.min(...[...document.querySelectorAll('#schedule-list .when[data-at]')].filter(item => item.dataset.state === 'prepared').map(item => Number(item.dataset.at)));
+  for (const item of document.querySelectorAll('#schedule-list .when')) {
+    const at = Number(item.dataset.at), state = item.dataset.state;
+    const text = state === 'prepared' && now !== null ? t('inTime', { left: span(at - now), time: wall(at) }) : state === 'done' ? t('doneAt', { time: wall(at) }) : state === 'skipped' ? t('skippedAt', { time: wall(at) }) : '';
+    if (item.textContent !== (text && ' · ' + text)) item.textContent = text && ' · ' + text;
+    item.closest('.row').classList.toggle('next', state === 'prepared' && at === soonest);
+  }
+  const left = observedRoot && hasSession() && !preparing() ? gameLeft() : null;
+  $('bar-left').hidden = left === null;
+  if (left !== null && $('bar-left').lastChild.textContent !== span(left)) $('bar-left').lastChild.textContent = span(left);
+}
+setInterval(() => { if (plan) showSchedule(); }, 1000);
+async function scheduleCommand(op, extra, done) {
+  const run = sessionKey();
+  if (!await rootCommand(op, extra) || run !== sessionKey()) return;
+  notice(done);
+  await lookFirst(readSchedule);
+}
+async function nextStep() {
+  const step = nextPrepared();
+  if (step && await ask($('schedule-next'), t('nextQ', { name: gameName(), step: stepName(step) }), t('nextNow'))) await scheduleCommand('next', {}, t('stepDoneNow', { step: stepName(step) }));
+}
+async function skipStep(anchor, step) {
+  if (await ask(anchor, t('skipQ', { step: stepName(step) }), t('skip'))) await scheduleCommand('skip', { step: step.step }, t('skippedNow', { step: stepName(step) }));
+}
+async function cancelEntry(anchor, entry) {
+  if (await ask(anchor, t(entry.kind === 'start' ? 'cancelStartQ' : 'cancelPauseQ', { time: wall(entry.at) }), t('cancelIt'), '', t('keepIt'))) await scheduleCommand('cancel', { entry: entry.entry }, t('calledOff'));
+}
+/// A start or a pause in some minutes from now, by the session's clock: the minutes in a small picker, then a question.
+let laterMinutes = 5;
+function later() {
+  const anchor = $('schedule-later'), box = make('div', '', { className: 'later' }), input = make('input', '', { type: 'number', min: 1, max: 1440, step: 1, value: laterMinutes, id: 'later-minutes' });
+  input.setAttribute('aria-label', t('laterMinutes')); input.title = t('laterMinutes');
+  const by = n => () => { input.value = Math.min(1440, Math.max(1, (Number(input.value) || 0) + n)); };
+  const choose = op => async () => {
+    const n = Math.min(1440, Math.max(1, Math.round(Number(input.value) || 0)));
+    laterMinutes = n; menuOf?.close();
+    const time = t('minutes', { n });
+    if (await ask(anchor, t(op === 'start' ? 'startInQ' : 'pauseInQ', { name: gameName(), time }), t(op === 'start' ? 'start' : 'pause'))) await scheduleCommand(op, { in: n * 60 }, t(op === 'start' ? 'startsIn' : 'pausesIn', { time }));
+  };
+  input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); choose('start')(); } };
+  box.append(iconButton('minus', t('laterMinutes') + ' −1', by(-1)), input, iconButton('plus', t('laterMinutes') + ' +1', by(1)),
+    Object.assign(iconButton('play', t('start'), choose('start')), { id: 'later-start' }), Object.assign(iconButton('pause', t('pause'), choose('pause')), { id: 'later-pause' }));
+  menu(anchor, [], box);
+}
+for (const [id, act] of [['schedule-next', nextStep], ['schedule-later', later]]) $(id).onclick = () => { if (busy) return; if ($(id).getAttribute('aria-disabled') === 'true') notice($(id).getAttribute('aria-label') + '.'); else act(); };
 /// Reads the root's status without a word: as the page opens, after the root refused something, and now and then while it is not connected.
 let retryAt = 0, retryIn = 0, missing = '', rootMac = '', otherRoot = false;
 /// What the device at the plug said last, also when it is not the root: the picker's only device where the host lists none.
@@ -1149,6 +1294,7 @@ async function refresh() {
     if (hasSession() && (paramsFor !== sessionKey() || (!$('panel').hidden && Date.now() > paramsAt))) { await readParams(); if (!observedRoot || mark !== rootMark) return; }
     // Without shared values there are no conflicts over them either; then it is asked now and then, as one answer may have got lost.
     if (hasSession() && (sharedFor !== sessionKey() || shared?.values.length || Date.now() > sharedAt)) { await readShared(); if (!observedRoot || mark !== rootMark) return; }
+    if (hasSession() && !preparing() && (planFor !== planKey() || Date.now() > planAt)) { await readSchedule(); if (!observedRoot || mark !== rootMark) return; }
     if (hasSession() && $('live-auto').checked && await pollLive()) return;
     if (!observedRoot || mark !== rootMark) return;
     const result = await askRoot({ op: 'status' });

@@ -52,15 +52,17 @@ template <class Node> class RootConsole {
 
         if (verb == "status") {
             const auto& state = root.device().state();
-            char out[256];
+            char out[320];
             std::snprintf(out, sizeof out,
                           "TET STATUS mac=%012llx root=1 format=%u seq=%llu session=%08llx setup=%04x game=%016llx running=%d "
-                          "started=%d provisioning=%d error=%s capability=full",
+                          "started=%d provisioning=%d clock=%d time=%llu error=%s capability=full",
                           static_cast<unsigned long long>(mac), static_cast<unsigned>(tet::format_version),
                           static_cast<unsigned long long>(state.seq),
                           static_cast<unsigned long long>(state.session), static_cast<unsigned>(state.setup),
                           static_cast<unsigned long long>(state.game),
                           root.device().timeline_running(), state.timeline.boundaries() != 0, root.provisioning(),
+                          root.device().clock()._synchronized ? 1 : 0,
+                          static_cast<unsigned long long>(root.device().clock().now(local)),
                           root.error() ? std::string(tet::name(*root.error())).c_str() : "none");
             auto warning = status_warning ? status_warning() : std::string();
 

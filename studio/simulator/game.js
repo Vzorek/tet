@@ -545,18 +545,19 @@ export class SimulatedGame {
    * pauses it first, and then time goes on, so that devices hear of it. A session that never ran starts for real.
    */
   ask(form) {
-    const fields = new URLSearchParams(form), op = fields.get("op"), runs = this.rootRuns === "1";
+    // A start or pause scheduled for later (`in`) goes to the root as it is.
+    const fields = new URLSearchParams(form), op = fields.get("op"), runs = this.rootRuns === "1", now = !fields.has("in");
     const acknowledged = () => {
       const { status, body } = this.engine.askRoot("op=status");
       return this.seen(status, { ...JSON.parse(body), acknowledged: true });
     };
 
-    if (runs && op === "pause" && !this.frozen) {
+    if (runs && now && op === "pause" && !this.frozen) {
       this.frozen = true;
       return acknowledged();
     }
 
-    if (runs && op === "start" && this.frozen) {
+    if (runs && now && op === "start" && this.frozen) {
       this.frozen = false;
       return acknowledged();
     }
