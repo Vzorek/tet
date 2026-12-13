@@ -53,6 +53,10 @@ god view (everything) or the root view (what the organizer's device knows). Use 
 players would, and read what happened before you say it works. Each result has `session.address`: give it to the person, who opens
 it to watch your game and play along. `tet docs tet` lists the tools.
 
+Only when the person asks you to play in their own page, pass `session: "person"`: the tools then act on the simulation they see.
+`simulator_run` there is refused while their page shows real devices; pass `switchTarget: true` only if they asked you to switch it
+to simulated devices, as a real game they watch then goes out of their sight.
+
 `real_state` reads a real game. `real_correct` changes a real game that people are playing: never use it unless the person asks for
 that change.
 

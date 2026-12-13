@@ -164,9 +164,29 @@ try {
   await page.getByText("Saved to disk.", { exact: true }).waitFor();
   await page.locator("#build").click();
   await waitFor(async () => (await setups())[0] === "Agent trail");
+  // Told to act on the person's session, an agent plays in the person's page; while it shows real devices, a run is refused unless
+  // the agent may switch it to simulated devices (agentAnswer in studio/src/main.ts).
+  const person = async (method, args = {}) => {
+    const reply = await fetch(host.origin + "/api/tet/agent", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + host.token, "Content-Type": "application/json" },
+      body: JSON.stringify({ method, args }),
+    });
+    return { status: reply.status, body: await reply.json() };
+  };
+  const refused = await person("run");
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, /real devices/);
+  assert.equal(await page.evaluate(() => localStorage.getItem("tet-app-target")), "real");
+  const switched = await person("run", { switchTarget: true });
+  assert.equal(switched.status, 200, switched.body.error);
+  assert.deepEqual(switched.body.result.devices.map((d) => d.name), ["Root", "Red player", "Blue player"]);
+  assert.equal(await page.evaluate(() => localStorage.getItem("tet-app-target")), "simulated");
+  assert.equal(await page.locator("#played").evaluate((frame) => frame.hidden), false);
+  assert.equal((await person("state")).body.result.devices.length, 3);
   assert.deepEqual(errors, []);
   console.log(
-    "Local Studio: editor persistence, external reload, verified browser build, and an agent's own session beside real devices passed",
+    "Local Studio: editor persistence, external reload, verified browser build, an agent's own session beside real devices, and an agent in the person's page passed",
   );
 } finally {
   await browser.close();

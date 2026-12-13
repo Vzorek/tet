@@ -5,7 +5,7 @@ import { dirname, join, resolve, sep, extname } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { runProject } from "./operations.mjs";
 import { AdminStore, RootHost, adminWeb, holdFolder } from "./admin.mjs";
-import { announce, withdraw, sessionFolder } from "./agent.mjs";
+import { PageChannel, announce, withdraw, sessionFolder } from "./agent.mjs";
 import { SimulatedSession } from "./session.mjs";
 const web = fileURLToPath(new URL("../dist/web", import.meta.url));
 const admin = fileURLToPath(adminWeb).replace(/[\\/]$/, "");
@@ -60,6 +60,8 @@ export async function serve(workspace, { port = 0, serial, studio = true, addres
     throw e;
   }
   const simulated = session ? new SimulatedSession(workspace, folder) : null;
+  // The person's page, which takes an agent's requests when the agent acts on the person's session (docs/tet.md#agents-in-the-app).
+  const channel = session ? null : new PageChannel();
   let origin,
     stopped,
     operation = false,
@@ -69,7 +71,8 @@ export async function serve(workspace, { port = 0, serial, studio = true, addres
     res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Cache-Control", "no-store");
-    // A page that watches an agent session asks again soon: once closing, it asks on a new connection, which is refused.
+    // A page that waits for an agent's request, or watches an agent session, asks again soon: once closing, it asks on a new
+    // connection, which is refused.
     if (closing) res.setHeader("Connection", "close");
     const json = (status, value) => {
       res.writeHead(status, { "Content-Type": "application/json" });
@@ -157,6 +160,21 @@ export async function serve(workspace, { port = 0, serial, studio = true, addres
             return json(409, { error: String(e.message ?? e) });
           }
         }
+        // An agent's request for the person's page, through the MCP server; and the page that takes requests and answers them.
+        if (channel && path === "/api/tet/agent") {
+          try {
+            return json(200, { result: await channel.ask(String(input.method), input.args ?? {}) });
+          } catch (e) {
+            return json(409, { error: String(e.message ?? e) });
+          }
+        }
+        if (channel && path === "/api/tet/agent/next") {
+          const gone = new AbortController();
+          res.once("close", () => gone.abort());
+          return json(200, (await channel.next(gone.signal, undefined, String(input.page ?? ""))) ?? {});
+        }
+        if (channel && path === "/api/tet/agent/answer")
+          return json(channel.answer(input.id, input) ? 200 : 404, {});
         if (path === "/api/tet/build" || path === "/api/tet/test") {
           if (operation)
             return json(409, { error: "A build or test is already running" });
@@ -246,6 +264,7 @@ export async function serve(workspace, { port = 0, serial, studio = true, addres
     close: () => (stopped ??= (async () => {
       closing = true;
       simulated?.close();
+      channel?.close();
       await withdraw(workspace.root, session);
       await new Promise((resolve, reject) => {
         server.close((e) => (e ? reject(e) : resolve()));

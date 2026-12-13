@@ -377,7 +377,8 @@ await import("./app.js");
 
 bar();
 
-// What a tool that drives the page may do in the simulation (docs/app.md#for-agents).
+// What an agent does here, through the tet MCP server and the person's page, and what a tool that drives the page may do
+// (docs/tet.md#agents-in-the-app, docs/app.md#for-agents).
 window.tetSimulator.agent = simulatorAgent({
   call, view: () => view, show, field: payload.game.scenario.field ?? { width: 80, height: 60 },
   speed: next => { if (next !== undefined) setSpeed(next); return speed; },

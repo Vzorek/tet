@@ -11,6 +11,7 @@ import {
 import { mountDeployment } from "./deployment";
 import "./deployment.css";
 import { mountApp, type SimulatedGame } from "./app";
+import { connectAgent } from "./agent";
 import { createWorkbench } from "./workbench";
 import { Simulator } from "../../.bricks/schwi/web/src/core";
 import { mountVisualizer } from "../../.bricks/schwi/web/src/visualizer";
@@ -33,7 +34,10 @@ if ("keep" in document.documentElement.dataset && navigator.serviceWorker) {
 const el = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 const button = (id: string) => el<HTMLButtonElement>(id);
+/** What the status line said last as an error, for an agent that asked for what failed. */
+let lastError = "";
 const status = (text: string, error = false) => {
+  if (error) lastError = text;
   el("status").textContent = text;
   el("status").classList.toggle("error", error);
 };
@@ -349,7 +353,10 @@ function compilerAssets() {
     },
   ));
 }
+/** The problems shown last, for an agent whose game did not run. */
+let shownProblems: BuildDiagnostic[] = [];
 async function showProblems(diagnostics: BuildDiagnostic[]) {
+  shownProblems = diagnostics;
   if (diagnostics.length)
     el("diagnostics").textContent =
       `${diagnostics.length} problem(s). Select one to open its source.`;
@@ -364,13 +371,14 @@ async function showProblems(diagnostics: BuildDiagnostic[]) {
 }
 type Built = { ok: boolean; diagnostics: BuildDiagnostic[]; error?: string } | undefined;
 /**
- * Builds the project: whether it built, with the diagnostics; undefined while something else runs. With real devices, a build that the
- * root would not play, as it holds another build of that revision or a newer one, takes the revision it needs: `game.build.json` is
- * raised to it, and the project is built again (docs/app.md#build-and-run).
+ * Builds the project: whether it built, with the diagnostics; undefined while something else runs. An agent's build (`byAgent`) gives the
+ * real root's page nothing (docs/tet.md#agents-in-the-app). With real devices, a build that the root would not play, as it holds another
+ * build of that revision or a newer one, takes the revision it needs: `game.build.json` is raised to it, and the project is built again
+ * (docs/app.md#build-and-run).
  */
-async function build(): Promise<Built> {
-  const real = app.target() === "real";
-  let result = await compile(!real);
+async function build(byAgent = false): Promise<Built> {
+  const real = !byAgent && app.target() === "real";
+  let result = await compile(!real && !byAgent);
   if (!real || !result?.ok) return result;
   if (await raiseRevision()) result = await compile(false);
   if (result?.ok) void app.built(builtSetups).catch((e) => status(String(e), true));
@@ -933,6 +941,57 @@ async function runSession(): Promise<boolean> {
     controls();
   }
 }
+/** Takes what changed on disk, as an agent edits the files there; edits of the Editor that are not on disk yet stop it. */
+async function fromDisk() {
+  if (!disk || !(await disk.changed())) return;
+  if (saveRevision !== savedRevision)
+    throw new Error("The Editor has edits that are not on disk yet: ask the person to save them (File → Save)");
+  await activateProject((await library.current())!);
+}
+/** The simulation's agent, once it has loaded; else why not. */
+async function loaded() {
+  const agent = await app.simulator(120000);
+  if (!agent) throw new Error(lastError || "The simulation did not load");
+  return agent;
+}
+/**
+ * What an agent asks of the person's own session, when it is told to act there (docs/tet.md#agents-in-the-app): builds, runs on
+ * simulated devices, and what the simulation's page does (`tetSimulator.agent`, studio/simulator/agent.js). A run while the page shows
+ * real devices is refused, unless the agent says it may switch the page to simulated devices (`switchTarget`).
+ */
+async function agentAnswer(method: string, args: Record<string, unknown>): Promise<unknown> {
+  if (method === "build" || method === "run") {
+    if (method === "run" && app.target() === "real") {
+      if (args.switchTarget !== true)
+        throw new Error("The person's page shows real devices, where a game may be live: a run switches it to simulated devices. Pass switchTarget: true only if the person asked for that, or leave session out to play in your own session.");
+      await app.setTarget("simulated");
+    }
+    await fromDisk();
+    lastError = "";
+    const built = await build(true);
+    if (!built) throw new Error("The app is busy: try again in a moment");
+    if (method === "build" || !built.ok) return built;
+    if (!(await play()))
+      throw new Error([lastError || "The game did not run", ...shownProblems.map((p) => `${p.file ?? ""}:${p.line ?? ""} ${p.message}`)].join("\n"));
+    return (await loaded()).state({});
+  }
+  // A device that the simulation does not have: a new simulation of the same game, with it.
+  if (method === "add" && args.className !== undefined) {
+    const game = app.game();
+    if (!game || !(await app.simulator())) throw new Error("No simulation runs: run one first (simulator_run)");
+    const scenario = game.scenario as { devices: unknown[] };
+    const { name, className, x, y, player, values } = args;
+    app.simulate({ ...game, scenario: { ...scenario, devices: [...scenario.devices,
+      { name, className, x, y, ...(player !== undefined && { player }), ...(values !== undefined && { values }) }] } });
+    return (await loaded()).state({});
+  }
+  const agent = await app.simulator();
+  if (!agent) throw new Error("No simulation runs: run one first (simulator_run)");
+  if (!Object.hasOwn(agent, method)) throw new Error("The simulator cannot " + method);
+  return agent[method](args);
+}
+// The person's own page takes an agent's requests, for an agent told to act on the person's session.
+if (disk && !session) connectAgent(disk.token, agentAnswer);
 if (session) {
   document.title = `Tet · ${session.name} session`;
   setInterval(() => void watchSession().catch(() => {}), 1000);

@@ -170,8 +170,8 @@ Start the agent in the folder of the game. Its `AGENTS.md` tells it how to make 
 
 Each game that runs, on real devices or simulated ones, runs in a session of its own, on a port of its own: one game a session.
 
-- **The person's session** is their `tet studio`, with its target, its view and its root, as above. An agent's tools change none of
-  them.
+- **The person's session** is their `tet studio`, with its target, its view and its root, as above. An agent's tools leave it alone
+  unless told to act there (below).
 - **The agent's session** is where the simulator tools play: a `tet studio --session agent` of the project, with a page and a
   simulated game of its own. The MCP server starts it on the first simulator tool, and takes it up again while it runs; it stops
   when the MCP server that started it stops. Each tool's result names it, with its address, `session.address`: the person opens it
@@ -181,9 +181,24 @@ An agent session edits the project's own files, the ones that the person's Studi
 players, its simulated root and what Prepare made there (`.tet/sessions/<name>/kept.json`, as the app keeps it for a simulation).
 
 **Choosing a session.** Each simulator tool takes `session`, the name of a session, or the port of one that runs. Without it, the
-tool acts on the agent's own, `agent`. A name that does not run is started, so an agent can play two games side by side; the port of
-the person's `tet studio` is refused. `real_state` and `real_correct` take no session: they act on the root of the person's `tet
-studio` or `tet root`.
+tool acts on the agent's own, `agent`. A name that does not run is started, so an agent can play two games side by side. `person`, or
+the port of the person's `tet studio`, is the person's own session; no agent session takes that name. `real_state` and `real_correct`
+take no session: they act on the root of the person's `tet studio` or `tet root`.
+
+**The person's session.** Told to, an agent plays in the person's own page: the tools then act on the simulation that page shows,
+as the person's own buttons do, and the agent's tool descriptions say to do so only when the person asks. `tet studio` passes each
+request to the page, which takes it from `/api/tet/agent/next`, waiting for one, and answers at `/api/tet/agent/answer`
+(`PageChannel` in `tooling/src/agent.mjs`; `connectAgent` in `studio/src/agent.ts`). The page builds the files on disk, taking up
+what changed there first, and runs as the hammer and **▶** do; the rest is the simulator's `tetSimulator.agent`, as in a session
+(`agentAnswer` in `studio/src/main.ts`). If two pages are open, the first that asked takes every request, for as long as it stays
+open: each names itself (`page` in what it sends to `/api/tet/agent/next`), and one that has not asked again for 3 seconds, and
+answers nothing, is gone. Without a page, a tool says to open the app. An agent's build there gives the real root's page none of its
+setups.
+
+`simulator_run` there plays on simulated devices. While the page shows real devices, it is refused, unless the call says
+`switchTarget: true`: then the page switches to simulated devices, as the person's own switch does, and runs. It is refused whenever
+the target is real devices, live game or not: whether a game is live is the root's to say, a real root the person watches is left
+for a simulation only on purpose, and an agent that was not asked to switch has its own session.
 
 **How it runs.** The session's game runs in Node: Studio's own simulated game (`SimulatedGame`, `studio/simulator/game.js`, with the
 methods its worker answers, `studio/simulator/methods.js`) in a process of its own, as a game's code runs

@@ -4,6 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { cp, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import ts from "typescript";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -11,8 +12,10 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { Workspace, initProject } from "../src/workspace.mjs";
 import { runProject } from "../src/operations.mjs";
 import { serve } from "../src/server.mjs";
+import { sessionName } from "../src/agent.mjs";
 import { Board, serial } from "./boards.mjs";
 import { SimulatedGame, buttonsOf } from "../../studio/simulator/game.js";
+import { simulatorAgent } from "../../studio/simulator/agent.js";
 
 /// `tet studio` and `tet mcp` for a new project, or for a copy of the game folder `from`.
 async function studio(t, boards = {}, from = null) {
@@ -46,6 +49,88 @@ async function studio(t, boards = {}, from = null) {
     return { value, isError: !!isError };
   };
   return { host, root, workspace, call, client };
+}
+
+/// The person's page of the app: takes what their tet studio passes on, and answers it from a simulated game, as studio/src/main.ts
+/// does (`agentAnswer`), until `stop`, which closes it. Its `target` is that of the page: a run with real devices is refused unless the
+/// agent may switch it (`switchTarget`). `served` counts the requests it answered.
+function page(host, workspace, { target = "simulated" } = {}) {
+  const headers = { Authorization: "Bearer " + host.token, "Content-Type": "application/json" };
+  const id = Math.random().toString(36).slice(2), closed = new AbortController();
+  let game, view, speed = 1, agent, stopped = false, served = 0;
+  // As studio/simulator/worker.js.
+  const methods = {
+    play: (seconds) => { if (!game.frozen) game.play(seconds); return game.view(); },
+    step: () => { game.play(1); return game.view(); },
+    ask: (form) => game.ask(form),
+    takeOver: (i, taken) => { game.takeOver(i, taken); return game.view(); },
+    move: (i, x, y) => {
+      const { width = 80, height = 60 } = game.scenario.field ?? {};
+      game.move(i, x * width, y * height);
+      return game.view();
+    },
+    hold: (i, button, on) => game.hold(i, button, on),
+    press: (i, button) => game.press(i, button),
+    power: (i, on) => { game.power(i, on); return game.view(); },
+    present: (i, card, station, input) => {
+      const presented = game.present(i, game.frame.cards[card].name, station, input);
+      return { ...game.view(), presented };
+    },
+    withdraw: (card) => { game.withdraw(card); return game.view(); },
+    log: (since, limit, trace) => game.log(since, limit, trace),
+  };
+  async function run() {
+    const { project } = await workspace.read();
+    const built = await runProject(project);
+    if (!built.ok) return { ok: false, diagnostics: built.diagnostics };
+    const { default: create } = await import("../dist/web/wasm/tet_simulator.js");
+    const module = await create({ print: () => {}, printErr: () => {} });
+    const code = ts.transpileModule(project.files["players.ts"], { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+    const players = (await import("data:text/javascript," + encodeURIComponent(code))).default;
+    const scenario = JSON.parse(project.files["scenario.json"]);
+    game?.dispose();
+    game = new SimulatedGame(module, { hex: Buffer.from(built.packageBytes).toString("hex"), names: "", name: "game", scenario, players,
+      buttons: buttonsOf(project.files) });
+    game.prepare();
+    game.start();
+    view = game.view();
+    agent = simulatorAgent({ call: async (method, ...args) => methods[method](...args), view: () => view, show: (next) => { view = next; },
+      field: scenario.field, speed: (next) => (next === undefined ? speed : (speed = next)) });
+    return agent.state({});
+  }
+  const answer = async (method, args) => {
+    if (method === "run") {
+      if (target === "real" && args.switchTarget !== true) throw Error("The person's page shows real devices, where a game may be live");
+      target = "simulated";
+      return run();
+    }
+    if (!agent) throw Error("No simulation runs: run one first (simulator_run)");
+    return agent[method](args);
+  };
+  (async () => {
+    while (!stopped) {
+      const reply = await fetch(host.origin + "/api/tet/agent/next", { method: "POST", headers, body: JSON.stringify({ page: id }), signal: closed.signal })
+        .catch(() => null);
+      if (stopped) break;
+      if (!reply) await new Promise((done) => setTimeout(done, 200));
+      const request = await reply?.json().catch(() => null);
+      if (!request?.id) continue;
+      let body;
+      try {
+        body = { id: request.id, result: (await answer(request.method, request.args)) ?? null };
+      } catch (e) {
+        body = { id: request.id, error: e.message };
+      }
+      ++served;
+      // tet studio may have stopped meanwhile, at the end of a test.
+      await fetch(host.origin + "/api/tet/agent/answer", { method: "POST", headers, body: JSON.stringify(body) }).catch(() => null);
+    }
+  })();
+  return {
+    target: () => target,
+    stop: () => { stopped = true; closed.abort(); game?.dispose(); game = null; },
+    served: () => served,
+  };
 }
 
 /// Whether process `pid` runs.
@@ -278,22 +363,21 @@ test("an agent's simulation leaves the person's tet studio on real devices alone
   assert.equal(there.body.result.flowing, false);
   assert.equal((await call("simulator_state", { view: "root" })).value.root.observed.root, true);
 
-  // The person's session is as it was: its studio.json and lock, its workspace, its root; and it takes no agent's requests.
+  // The person's session is as it was: its studio.json and lock, its workspace, its root. No page of theirs was needed.
   assert.equal(await readFile(join(root, ".tet/studio.json"), "utf8"), before.studio);
   assert.equal(await readFile(join(root, ".tet/admin/tet.lock"), "utf8"), before.lock);
   assert.deepEqual((await admin("/api/workspace", { op: "list" })).state, before.workspace);
   assert.equal(board.heard.length, before.heard);
-  const asked = await fetch(host.origin + "/api/tet/agent", {
-    method: "POST", headers: { Authorization: "Bearer " + host.token, "Content-Type": "application/json" }, body: JSON.stringify({ method: "state" }),
-  });
-  assert.equal(asked.status, 404);
   // The real tools still read the person's root.
   assert.equal((await call("real_state")).value.observed.mac, "0a0000000009");
 
   // Sessions by name or port: the agent's own by its port, another by its name; never the person's.
   assert.equal((await call("simulator_state", { session: Number(new URL(found.origin).port) })).value.time, stepped.value.time);
-  assert.match((await call("simulator_state", { session: Number(new URL(host.origin).port) })).value, /person's own tet studio/);
+  // The person's port is the person's session, whose page is not open here.
+  assert.match((await call("simulator_state", { session: Number(new URL(host.origin).port) })).value, /No page of the app is open/);
+  assert.match((await call("simulator_state", { session: "person" })).value, /No page of the app is open/);
   assert.match((await call("simulator_state", { session: "Other one" })).value, /small letters/);
+  assert.equal(sessionName("person"), false);
   const other = await call("simulator_state", { session: "second" });
   assert.match(other.value, /No simulation runs/);
   const second = await sessionOf(root, "second");
@@ -305,4 +389,52 @@ test("an agent's simulation leaves the person's tet studio on real devices alone
   assert.equal(running(found.pid), false);
   assert.equal(running(second.pid), false);
   await assert.rejects(sessionOf(root), { code: "ENOENT" });
+});
+
+test("told to, an agent plays in the person's own page, and switches it from real devices only when it may", async (t) => {
+  const board = new Board("0a0000000009", { root: 1, capability: "full", session: "0000beef" });
+  const { host, root, workspace, call } = await studio(t, { "/simulated/r": board });
+  // The person's page shows the real game: a run there is refused, unless the agent may switch it.
+  const app = page(host, workspace, { target: "real" });
+  t.after(() => app.stop());
+  await new Promise((done) => setTimeout(done, 200));
+  const refused = await call("simulator_run", { session: "person" });
+  assert.equal(refused.isError, true);
+  assert.match(refused.value, /real devices/);
+  assert.equal(app.target(), "real");
+
+  const ran = await call("simulator_run", { session: "person", switchTarget: true });
+  assert.equal(ran.isError, false, JSON.stringify(ran.value));
+  assert.equal(app.target(), "simulated");
+  assert.deepEqual(ran.value.session, { name: "person", address: host.url });
+  assert.deepEqual(ran.value.devices.map((d) => d.name), ["Root", "Red player", "Blue player"]);
+  // By its port too, and each tool acts there.
+  const port = Number(new URL(host.origin).port);
+  assert.equal((await call("simulator_move", { session: port, device: 2, x: 40, y: 45 })).value.x, 40);
+  assert.equal((await call("simulator_state", { session: "person" })).value.devices[2].x, 40);
+
+  // Without a session, the agent's own, which the person's page knows nothing of.
+  const served = app.served();
+  const own = await call("simulator_state");
+  assert.match(own.value, /No simulation runs/);
+  assert.equal(app.served(), served);
+  assert.ok((await sessionOf(root)).origin !== host.origin);
+});
+
+test("of two pages of the person's session, the first takes an agent's requests until it closes", async (t) => {
+  const { host, workspace, call } = await studio(t);
+  const first = page(host, workspace);
+  await new Promise((done) => setTimeout(done, 200));
+  const second = page(host, workspace);
+  t.after(() => { first.stop(); second.stop(); });
+  await new Promise((done) => setTimeout(done, 200));
+  // Each asks without a simulation: the first answers every one, the second none.
+  for (let i = 0; i < 6; ++i) assert.match((await call("simulator_state", { session: "person" })).value, /No simulation runs/);
+  assert.deepEqual([first.served(), second.served()], [6, 0]);
+  // Closed, the first gives way to the second, which keeps them.
+  first.stop();
+  const ran = await call("simulator_run", { session: "person" });
+  assert.equal(ran.isError, false, JSON.stringify(ran.value));
+  assert.equal((await call("simulator_state", { session: "person" })).value.devices.length, 3);
+  assert.deepEqual([first.served(), second.served()], [6, 2]);
 });

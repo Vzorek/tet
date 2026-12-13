@@ -123,7 +123,7 @@ const simulated =
 const session = z
   .union([z.number().int().min(1).max(65535), z.string()])
   .optional()
-  .describe("Another agent session: its name (one that does not run is started), or the port of one that runs. Never the person's own tet studio.");
+  .describe("Another session: an agent session's name (one that does not run is started), or the port of one that runs; or \"person\" (or its port), the simulation in the person's own page of tet studio, only when the person asked for it.");
 
 /// The tools on the simulated devices: each is a request to an agent session's game (docs/tet.md#agents-in-the-app), with the session's
 /// name and address in its result.
@@ -144,8 +144,13 @@ function simulatorTools(registered, sessions) {
   );
   tool(
     "simulator_run",
-    `${simulated} Build and run (▶): builds the files on disk and plays a new simulation of the game in the session, with its simulated players. Returns its state.`,
-    {},
+    `${simulated} Build and run (▶): builds the files on disk and plays a new simulation of the game in the session, with its simulated players. Returns its state. In the person's session, it is refused while their page shows real devices, unless switchTarget: true, which switches it to simulated devices: pass it only when the person asked for that.`,
+    {
+      switchTarget: z
+        .boolean()
+        .optional()
+        .describe("In the person's session: true switches their page from real devices to simulated ones, leaving the real game out of their sight. Only when the person asked."),
+    },
     page("run"),
   );
   tool(
