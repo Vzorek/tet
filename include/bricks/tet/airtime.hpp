@@ -16,8 +16,8 @@
 namespace bricks::tet {
 
 /// The budget of `Airtime`; the defaults: 4 frames/s per resident, a burst of 4, a transfer share of 1
-/// in 4. A token pays for `token_bytes`, so a larger frame spends as many tokens as its bytes take. The root's rate
-/// grows with the devices it serves (`Airtime::serve`).
+/// in 4. A token pays for `token_bytes`, so a larger frame spends as many tokens as its bytes take, but for the root's
+/// transfer (`flat_transfer`). The root's rate grows with the devices it serves (`Airtime::serve`).
 struct AirtimeConfig {
     std::uint32_t frames_per_second = 4;
     /// The root gets one frame a second more for every `devices_per_frame` devices it serves, up to
@@ -29,6 +29,10 @@ struct AirtimeConfig {
     /// Bytes one token pays for: an ESP-NOW v1 frame, larger than every frame of the budget's time. A frame costs
     /// ⌈bytes / token_bytes⌉ tokens, at least one (docs/radio.md).
     std::size_t token_bytes = 250;
+    /// A frame of the transfer costs one token at `frames_per_second`, whatever its length and the rate: on the root,
+    /// the only device that serves games and setups, so that their pieces go at up to `frames_per_second` and not at a
+    /// sixth of it (docs/radio.md).
+    bool flat_transfer = false;
     FloodTtlConfig flood{};
 };
 
@@ -166,12 +170,12 @@ class Airtime {
         refill(local_ms);
 
         while (m_credit_ms >= static_cast<std::int64_t>(period_ms())) {
-            const auto tokens = next(local_ms, highest);
+            const auto cost_ms = next(local_ms, highest);
 
-            if (!tokens)
+            if (!cost_ms)
                 break;
 
-            m_credit_ms -= static_cast<std::int64_t>(tokens * period_ms());
+            m_credit_ms -= static_cast<std::int64_t>(cost_ms);
         }
     }
 
@@ -260,8 +264,8 @@ class Airtime {
         return last && last->priority == Priority::Transfer ? last : nullptr;
     }
 
-    /// Sends the first source's frame; the tokens it costs, 0 if no source had one.
-    std::size_t next(std::uint64_t local_ms, Priority highest) {
+    /// Sends the first source's frame; what it costs, in ms of the bucket, 0 if no source had one.
+    std::uint64_t next(std::uint64_t local_ms, Priority highest) {
         // The transfer's share comes first: otherwise steady session traffic could take every token.
         auto* share = transfer();
 
@@ -269,22 +273,22 @@ class Airtime {
             share = nullptr;
 
         if (share) {
-            if (const auto tokens = ask(*share, local_ms))
-                return tokens;
+            if (const auto cost_ms = ask(*share, local_ms))
+                return cost_ms;
         }
 
         for (std::size_t i = 0; i < m_count && m_entries[i].priority <= highest; ++i) {
             if (&m_entries[i] == share)
                 continue;
 
-            if (const auto tokens = ask(m_entries[i], local_ms))
-                return tokens;
+            if (const auto cost_ms = ask(m_entries[i], local_ms))
+                return cost_ms;
         }
 
         return 0;
     }
 
-    std::size_t ask(Entry& entry, std::uint64_t local_ms) {
+    std::uint64_t ask(Entry& entry, std::uint64_t local_ms) {
         if (writable && !writable(priority(entry.priority)))
             return 0;
 
@@ -305,7 +309,11 @@ class Airtime {
         if (send)
             send(options(entry.priority, *frame), std::span<const std::uint8_t>(m_frame).first(frame->bytes));
 
-        return tokens(frame->bytes);
+        // A flat transfer frame costs an ordinary device's token, also on a root whose rate grew.
+        if (entry.priority == Priority::Transfer && m_config.flat_transfer)
+            return std::max<std::uint64_t>(1, 1000 / m_config.frames_per_second);
+
+        return std::max<std::uint64_t>(1, tokens(frame->bytes) * period_ms());
     }
 };
 

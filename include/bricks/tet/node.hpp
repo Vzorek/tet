@@ -123,7 +123,7 @@ class Node {
           m_replicator(m_library, mac, m_device_type, limit, is_root, m_random),
           m_device(storage.journal, mac, limit, is_root, m_random,
                    [this](const Register& control) { authorize_root_session(control); }),
-          m_airtime(limit) {
+          m_airtime(limit, AirtimeConfig{.flat_transfer = is_root}) {
         if (limit < bayou::link_datagram_bytes)
             throw std::runtime_error("transport cannot carry one tet datagram");
 
