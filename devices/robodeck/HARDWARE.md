@@ -3,7 +3,7 @@
 The RoboDeck is the product of RoboticsBrno's RoboCamp 2026: a Saturn board (ESP32-S3), an RP-HUB75 display board
 (RP2350) and a 64×64 RGB HUB75 LED panel, in a wooden frame. It is modular: further inputs and outputs are PMOD modules
 plugged into the Saturn. Everything here comes from RoboticsBrno's repositories (and the Jaculus libraries their camp
-documentation uses), read on 2026-12-12 at the commits given. Nothing here was checked on a device.
+documentation uses), read at the commits given. Nothing here was checked on a device.
 
 ## Sources
 

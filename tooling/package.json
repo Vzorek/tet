@@ -4,13 +4,16 @@
   "private": true,
   "type": "module",
   "description": "TET local game development, simulation and agent tools",
+  "license": "GPL-3.0-or-later",
   "bin": {
     "tet": "src/cli.mjs"
   },
   "files": [
     "src",
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE",
+    "THIRD-PARTY-NOTICES.txt"
   ],
   "engines": {
     "node": ">=24"

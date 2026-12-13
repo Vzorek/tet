@@ -86,7 +86,8 @@ idf.py -C devices/semaphore -B ~/.cache/semaphore -p /dev/ttyACM0 flash
 
 `devices/logic-v2.0`, `devices/logic-v2.1` and `devices/robodeck` are built and flashed the same way.
 
-Or, without ESP-IDF, from the [flasher](flasher.md) page: it has the firmware of every push, at full radio power.
+Or, without ESP-IDF, from the [flasher](flasher.md) page: it has the firmware of every release, and of `main` when published by
+hand, at full radio power.
 
 ### Radio power
 

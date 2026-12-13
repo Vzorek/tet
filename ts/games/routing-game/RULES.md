@@ -3,7 +3,7 @@
 The rules of the outdoor routing game, and nothing about how Tet runs them. How the port maps them, and where it
 departs from them, is in the [README](README.md#mapping).
 
-**Sources:** the original game's `routing-system` repository, `boxes/game_logic/src/game/routing_game.{hpp,cpp}`
+**Sources:** the original game's `routing-system` repository ([what is known of it](../../../devices/rg_box/audio/SOURCE.md)), `boxes/game_logic/src/game/routing_game.{hpp,cpp}`
 (`handle_card_visit`, `handle_tick`, `get_active`, `is_victory`); the round, from
 `boxes/game_logic/data/robotabor_26/default_v3.json` ("Robotabor_v3.1"), the newest one.
 

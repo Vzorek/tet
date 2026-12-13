@@ -38,4 +38,9 @@ Then follow [your first game](docs/tutorial.md), or look into the [documentation
 
 ## Change Tet itself
 
-[Development](docs/development.md) says how to build and test it.
+[Development](docs/development.md) says how to build, test and release it.
+
+## License
+
+Tet is free software under the [GNU General Public License](LICENSE), version 3 or later, by Tomáš Rohlínek and its
+contributors. What it is built with keeps its own licence: [licences](docs/development.md#licences).

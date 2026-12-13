@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests of firmware.py without ESP-IDF: which folders are firmware, what device.json must hold, photos, index.json's pruning,
-and what the site holds: the flasher's page, the app at app/, the admin page at admin/, the firmware."""
+what the site holds: the flasher's page, the app at app/, the admin page at admin/, the firmware; a firmware's notices, and
+what a release is checked for."""
 import argparse
 import copy
 import json
@@ -80,6 +81,15 @@ class Devices(unittest.TestCase):
         with self.assertRaisesRegex(firmware.Refused, r'a: photo photos/big.png has 201 KB, more than 200 KB'):
             firmware.devices(self.root)
 
+    def test_a_type_is_tested_unless_it_says_not(self):
+        folder = self.device('a')
+        self.assertTrue(firmware.devices(self.root)[0]['tested'])
+        (folder / 'device.json').write_text((meta % '[]').replace('"photos"', '"tested": false, "photos"'))
+        self.assertFalse(firmware.devices(self.root)[0]['tested'])
+        (folder / 'device.json').write_text((meta % '[]').replace('"photos"', '"tested": "no", "photos"'))
+        with self.assertRaisesRegex(firmware.Refused, '"tested" must be true or false'):
+            firmware.devices(self.root)
+
     def test_a_missing_or_odd_photo_is_refused(self):
         folder = self.device('a', '["photos/none.webp"]')
         with self.assertRaisesRegex(firmware.Refused, 'not in devices/a'):
@@ -129,6 +139,96 @@ class Index(unittest.TestCase):
                 firmware.check_index(bad)
 
 
+lock = """dependencies:
+  chronicler:
+    component_hash: 0
+    source:
+      git: https://github.com/haberturdeur/bricks.git
+      path: chronicler
+      type: git
+    version: 51d6c763948129d4bb51a6a934ccfe9adeab062b
+  espressif/esp_lcd_touch:
+    dependencies:
+    - name: idf
+      registry_url: https://components.espressif.com
+      version: '>=4.4.2'
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    version: 1.2.1
+  idf:
+    source:
+      type: idf
+    version: 6.1.0
+  joltwallet/littlefs:
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.23.4
+"""
+
+
+class Notices(unittest.TestCase):
+    def test_every_component_fetched_source_esp_idf_and_own_licence_is_named(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = pathlib.Path(scratch)
+            folder, build, idf = root / 'devices/box', root / 'build', root / 'idf'
+            (folder / 'managed_components/joltwallet__littlefs').mkdir(parents=True)
+            (folder / 'managed_components/joltwallet__littlefs/LICENSE').write_text('MIT littlefs')
+            (folder / 'managed_components/chronicler').mkdir()
+            (folder / 'dependencies.lock').write_text(lock)
+            (folder / 'main/fonts').mkdir(parents=True)
+            (folder / 'main/fonts/LICENSES.md').write_text('# Font licences')
+            (folder / 'main/fonts/LICENSE-OFL-1.1.txt').write_text('SIL OPEN FONT LICENSE')
+            (build / '_deps/mquickjs-src').mkdir(parents=True)
+            (build / '_deps/mquickjs-src/LICENSE').write_text('MIT mquickjs')
+            (idf / 'docs/en').mkdir(parents=True)
+            (idf / 'LICENSE').write_text('Apache esp-idf')
+            (idf / 'docs/en/COPYRIGHT.rst').write_text('lwIP, mbedTLS')
+            text = firmware.notices(folder, build, idf)
+        for words in ('Tet firmware of box', 'GNU General Public License', 'ESP-IDF 6.1.0', 'Apache esp-idf', 'lwIP, mbedTLS',
+                      'joltwallet/littlefs 1.23.4', 'MIT littlefs', 'espressif/esp_lcd_touch 1.2.1',
+                      'https://components.espressif.com/components/espressif/esp_lcd_touch',
+                      'https://github.com/haberturdeur/bricks.git: chronicler 51d6c763', 'Copyright (c) 2025 Tomáš Rohlínek',
+                      'mquickjs', 'MIT mquickjs', 'main/fonts/LICENSES.md', 'SIL OPEN FONT LICENSE'):
+            self.assertIn(words, text)
+
+
+class Release(unittest.TestCase):
+    def setUp(self):
+        self.scratch = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.scratch.name)
+        (self.root / 'devices').mkdir()
+        (self.root / 'tooling').mkdir()
+        self.versions('0.1.0', '0.1.0')
+
+    def tearDown(self):
+        self.scratch.cleanup()
+
+    def versions(self, firmware_version, tooling):
+        (self.root / 'devices/VERSION').write_text(firmware_version + '\n')
+        (self.root / 'tooling/package.json').write_text(json.dumps({'version': tooling}))
+
+    def test_the_tag_is_v_and_the_version_everywhere(self):
+        firmware.check_tag('v0.1.0', self.root)
+        with self.assertRaisesRegex(firmware.Refused, r'the tag v0.2.0 is not v \+ devices/VERSION \(0.1.0\)'):
+            firmware.check_tag('v0.2.0', self.root)
+        self.versions('0.1.0', '0.0.9')
+        with self.assertRaisesRegex(firmware.Refused, 'tooling/package.json has version 0.0.9'):
+            firmware.check_tag('v0.1.0', self.root)
+
+    def test_pages_takes_only_the_refs_its_environment_lets_deploy(self):
+        custom = {'deployment_branch_policy': {'protected_branches': False, 'custom_branch_policies': True}}
+        policies = {'branch_policies': [{'name': 'main', 'type': 'branch'}, {'name': 'gh-pages', 'type': 'branch'}]}
+        self.assertTrue(firmware.deployable('refs/heads/main', custom, policies))
+        self.assertFalse(firmware.deployable('refs/tags/v0.1.0', custom, policies))
+        self.assertFalse(firmware.deployable('refs/heads/feat', custom, policies))
+        policies['branch_policies'].append({'name': 'v*', 'type': 'tag'})
+        self.assertTrue(firmware.deployable('refs/tags/v0.1.0', custom, policies))
+        self.assertFalse(firmware.deployable('refs/heads/v0.1.0', custom, policies))
+        self.assertTrue(firmware.deployable('refs/tags/v0.1.0', {'deployment_branch_policy': None}, {}))
+
+
 class Site(unittest.TestCase):
     """site with stand-ins for the pages, which need npm and Emscripten: page, admin_page and app_page are checked by flasher/test/page.mjs."""
     def setUp(self):
@@ -167,6 +267,14 @@ class Site(unittest.TestCase):
         self.assertEqual((self.out / 'app/index.html').read_text(), 'app')
         self.assertEqual([b['device'] for b in json.loads((self.out / 'firmware/index.json').read_text())['builds']], ['a'])
         self.assertTrue((self.out / 'firmware/files/a.bin').is_file() and (self.out / '.nojekyll').is_file())
+
+    def test_a_builds_notices_are_published_with_it(self):
+        (self.stage / 'files/n.txt').write_text('notices')
+        (self.stage / 'entries.json').write_text(json.dumps([{**entry('a', 'main', 'e' * 40, '2026-12-02T00:00:00Z'),
+                                                              'notices': 'files/n.txt', 'tested': False}]))
+        self.site()
+        self.assertEqual((self.out / 'firmware/files/n.txt').read_text(), 'notices')
+        self.assertFalse(json.loads((self.out / 'firmware/index.json').read_text())['builds'][0]['tested'])
 
     def test_nothing_of_an_earlier_admin_page_stays(self):
         self.site()

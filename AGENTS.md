@@ -8,7 +8,7 @@ Three places, each with its own job:
 | Where | What |
 | --- | --- |
 | [`docs/`](docs/README.md) | Reference: what it does and how it is used |
-| The tet-wiki repo | Decisions and their reasons |
+| The maintainers' decision log, outside this repo | Decisions and their reasons |
 | Commit messages | What changed, and why |
 
 ## Docs
@@ -31,7 +31,8 @@ When the person you work for decides something:
 1. Write down what you understood: the decision and its reason, in one to three sentences of your
    own.
 2. Show them that text and ask if it is right. Correct it until they approve it.
-3. Store the approved text in the tet-wiki repo, under `decisions/`, instead of their words.
+3. Store the approved text, instead of their words, in the maintainers' decision log. It is private and not part of this
+   repo; if you cannot reach it, put the approved text in the commit message or the pull request instead.
 
 What they have not approved is not a decision. Mark a missing reason as unknown.
 
@@ -49,8 +50,8 @@ The commit message goes on saying why. Write it as prose:
 
 Commit each doc with the code it describes.
 
-Tet was part of the bricks monorepo until 2026-12-11. A commit hash or message that names something
-this repo lacks is about bricks or about the wiki; changes to bricks' components are committed there.
+Tet was once part of the bricks monorepo. A commit hash or message that names something this repo
+lacks is about bricks or about the decision log; changes to bricks' components are committed in bricks.
 
 ## Done
 

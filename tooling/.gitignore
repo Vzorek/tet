@@ -1,3 +1,6 @@
 node_modules/
 dist/
 *.tgz
+# Copied in by scripts/assemble.mjs, for npm pack.
+/LICENSE
+/THIRD-PARTY-NOTICES.txt

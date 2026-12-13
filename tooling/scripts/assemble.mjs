@@ -82,4 +82,8 @@ for (const name of [
 const html = await readFile(new URL("dist/web/index.html", root), "utf8");
 if (!html.includes("assets/"))
   throw Error("Build Studio before assembling TET tooling");
+// Tet's licence, and the notices of what the package carries built in: Studio and the WebAssembly, whose sources are those of
+// Studio's engine. Its npm dependencies come with their own licences when npm installs them.
+await cp(new URL("../LICENSE", root), new URL("LICENSE", root));
+await cp(new URL("dist/web/THIRD-PARTY-NOTICES.txt", root), new URL("THIRD-PARTY-NOTICES.txt", root));
 

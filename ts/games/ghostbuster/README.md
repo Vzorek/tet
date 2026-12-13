@@ -100,7 +100,7 @@ original's did not. The rates and the beams in reach, which the artefact's scree
 its LEDs. Studio's simulated players read the LEDs as a player would (`players.ts`): a hunter takes an artefact
 whose bar is green as done, and a ghost stays calm while it sees a pack fire.
 
-**Decisions to revisit:**
+**Departures from the original:**
 
 - **The organizer's five buttons on two.** The rules' left and right become SW1's double click and click, up and down
   SW2's click and double click, and enter the chord, which is harder to press by mistake than a click.

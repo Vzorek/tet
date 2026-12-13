@@ -16,6 +16,11 @@ from two font files:
 - **`material-icons.woff`**: Google's [Material Icons](https://github.com/google/material-design-icons), ten icons
   (U+E322, U+E8B8, U+EA0B, U+EA25, U+EA3A, U+EA4B, U+EB9B, U+EBBA, U+EC08, U+F049): Apache License 2.0.
 
-The licence texts: [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0),
-[MIT, Nerd Fonts](https://github.com/ryanoasis/nerd-fonts/blob/master/LICENSE),
-[SIL OFL 1.1](https://openfontlicense.org/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The licence texts are beside this page, and go into the firmware's notices (`scripts/firmware.py`):
+
+- [`LICENSE-Apache-2.0.txt`](LICENSE-Apache-2.0.txt): Roboto Mono, Material Design Icons, Material Icons.
+- [`LICENSE-NerdFonts.txt`](LICENSE-NerdFonts.txt): the Nerd Fonts patcher and icons (MIT), and the SIL Open Font
+  License 1.1 that its patched fonts carry.
+- [`LICENSE-FontAwesome.txt`](LICENSE-FontAwesome.txt): Font Awesome Free, with the SIL Open Font License 1.1 for the font.
+- [`LICENSE-MaterialDesignIcons.txt`](LICENSE-MaterialDesignIcons.txt): the Pictogrammers' terms for Material Design Icons.
+- [`LICENSE-CC-BY-4.0.txt`](LICENSE-CC-BY-4.0.txt): Creative Commons Attribution 4.0, for Font Awesome's icons.

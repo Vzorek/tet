@@ -43,6 +43,8 @@ is all the build and the flasher know of the device type:
   gateway of a full root on a computer, which every type can be
   ([which device can be the root](../docs/devices.md#one-of-them-is-the-root)). The build checks the list, and
   `ts/test/device-types.test.ts` that `ts/analysis/device-types.ts` says the same.
+- `tested`, `false` for a type whose firmware has never run on a board of it (`logic-v2.1`, `robodeck`): the flasher then
+  says "not yet tested on a board". Left out, it is `true`. Set it to `true`, or drop it, once the firmware has run on one.
 - `photos` are paths within the folder, the first being what the flasher shows to choose the type by. None yet: the flasher then
   draws a board with the chip on it.
 

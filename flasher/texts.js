@@ -23,7 +23,7 @@ export const texts = {
     broke: ['It broke off', 'The device does not work until this succeeds. Check the cable and try again; if it breaks off again, choose a lower speed under Log.'],
     notSame: ['What was written does not read back right', 'The device may not work. Try again; if it happens again, its memory is probably broken.'],
     noSerial: ['This browser cannot reach devices', 'Open the page on a computer, in Chrome, Edge or a recent Firefox.'], notSecure: ['The browser lets a page reach devices only at an https:// address', 'Open it there.'],
-    version: 'Build', device: 'Device type', chip: 'Chip', field: 'for games', bench: 'for the test bench only: weak radio', fieldTitle: 'Radio at full power (20 dBm)', benchTitle: 'The radio reaches only a few metres. Not for games.', wipe: 'Erase everything, also its games and name',
+    version: 'Build', device: 'Device type', chip: 'Chip', field: 'for games', bench: 'for the test bench only: weak radio', fieldTitle: 'Radio at full power (20 dBm)', benchTitle: 'The radio reaches only a few metres. Not for games.', untested: 'not yet tested on a board', untestedTitle: 'This firmware was built, but has never run on a device of this type. It may not work.', notices: 'Licences of the software in this build', wipe: 'Erase everything, also its games and name',
     doneList: 'Done', log: 'Log and console', startConsole: 'Show what a device prints', stopConsole: 'Stop the console', reset: 'Restart the device', copy: 'Copy the log', clear: 'Clear', send: 'Send', command: 'command, such as status', speed: 'Writing speed',
   },
   cs: {
@@ -49,7 +49,7 @@ export const texts = {
     broke: ['Nahrávání se přerušilo', 'Zařízení nefunguje, dokud se to nepovede. Zkontrolujte kabel a zkuste to znovu; když se to opakuje, vyberte v Záznamu nižší rychlost.'],
     notSame: ['Zapsalo se to špatně', 'Zařízení nemusí fungovat. Zkuste to znovu; když se to opakuje, má nejspíš rozbitou paměť.'],
     noSerial: ['Tento prohlížeč se k zařízením nedostane', 'Otevřete stránku na počítači v Chromu, Edgi nebo novém Firefoxu.'], notSecure: ['Prohlížeč pustí stránku k zařízením jen na adrese https://', 'Otevřete ji tam.'],
-    version: 'Sestavení', device: 'Typ zařízení', chip: 'Čip', field: 'pro hry', bench: 'jen na zkoušení: slabé rádio', fieldTitle: 'Rádio na plný výkon (20 dBm)', benchTitle: 'Rádio dosáhne jen na pár metrů. Ne pro hry.', wipe: 'Všechno smazat, i hry a jméno',
+    version: 'Sestavení', device: 'Typ zařízení', chip: 'Čip', field: 'pro hry', bench: 'jen na zkoušení: slabé rádio', fieldTitle: 'Rádio na plný výkon (20 dBm)', benchTitle: 'Rádio dosáhne jen na pár metrů. Ne pro hry.', untested: 'zatím nevyzkoušeno na desce', untestedTitle: 'Tento firmware se sestavil, ale na zařízení tohoto typu ještě nikdy neběžel. Nemusí fungovat.', notices: 'Licence softwaru v tomto sestavení', wipe: 'Všechno smazat, i hry a jméno',
     doneList: 'Hotovo', log: 'Záznam a konzole', startConsole: 'Ukázat, co zařízení vypisuje', stopConsole: 'Zastavit konzoli', reset: 'Restartovat zařízení', copy: 'Kopírovat záznam', clear: 'Smazat záznam', send: 'Odeslat', command: 'příkaz, třeba status', speed: 'Rychlost zápisu',
   },
 };
