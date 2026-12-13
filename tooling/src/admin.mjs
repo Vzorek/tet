@@ -1,6 +1,6 @@
 // The admin's side of `tet studio` (docs/admin-internals.md#tet-studio-and-tet-root): the project's workspace, and the root, in this process. The root is a
 // board at a USB port, or this computer itself with a board at a USB port as its gateway.
-import { mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
+import { link, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 
@@ -230,8 +230,9 @@ export const serialLoader = (load) => async () => {
 export const loadSerialPort = serialLoader(() => import("serialport"));
 
 /// The root: the device at the USB as the root, or this computer with that device as its gateway, kept in
-/// `<project>/.tet/admin/root.json` as `{ kind: "board", port }` or `{ kind: "computer", port }`. One request to the
-/// root at a time.
+/// `<project>/.tet/admin/root.json` as `{ kind: "board" | "computer", port, mac, serial, ready }`: `mac` is what the device
+/// says it is, `serial` the USB serial number of its port, and `ready` whether its root has a game made ready. One request
+/// to the root at a time.
 export class RootHost {
   /// `serial` gives `{ SerialPort, list }`, as the `serialport` package does, once asked; by default that package.
   constructor(folder, serial = loadSerialPort) {
@@ -242,14 +243,20 @@ export class RootHost {
     this.last = Promise.resolve();
   }
 
-  /// Takes up the root chosen last time.
+  /// Takes up the root chosen last time. One with a game made ready is waited for, if it is not there.
   async start() {
+    let pick;
     try {
-      const pick = JSON.parse(await readFile(join(this.folder, "root.json"), "utf8"));
+      pick = JSON.parse(await readFile(join(this.folder, "root.json"), "utf8"));
       await this.#use(pick);
     } catch (e) {
-      if (e.code !== "ENOENT") process.emitWarning?.("The root chosen last time is not taken up: " + e.message);
+      if (pick?.ready) this.pick = RootHost.#picked(pick);
+      else if (e.code !== "ENOENT") process.emitWarning?.("The root chosen last time is not taken up: " + e.message);
     }
+  }
+
+  static #picked({ kind, port, mac = null, serial = null, ready = false }) {
+    return { kind, port, mac, serial, ready };
   }
 
   #queue(job) {
@@ -261,7 +268,11 @@ export class RootHost {
   /// A form of the admin page's `/api/root`: `{ status, body }`.
   execute(form) {
     return this.#queue(async () => {
-      if (this.root) return this.root.execute(form);
+      if (this.root) {
+        const reply = await this.root.execute(form);
+        if (reply.status !== 200 || !reply.body?.observed || (await this.#note(reply.body.observed))) return reply;
+        await this.#close();
+      }
       return JSON.parse(call(await host(), "_offline_execute", form));
     });
   }
@@ -270,25 +281,46 @@ export class RootHost {
   async #observed() {
     if (!this.root) return null;
     const { status, body } = await this.root.execute("op=status");
-    return status === 200 ? body.observed : null;
+    const observed = status === 200 ? body.observed : null;
+    if (!observed || (await this.#note(observed))) return observed;
+    await this.#close();
+    return null;
+  }
+
+  /// Keeps what the root says of its MAC and of a game made ready, whatever asked it, the page or the host; false for
+  /// another device than the root with a game made ready, such as one plugged in at its port, which is not the root.
+  async #note(observed) {
+    if (!this.pick) return true;
+    const { mac, ready } = this.pick;
+    if (ready && mac && observed.mac && observed.mac !== mac) return false;
+    if (mac !== (observed.mac || mac) || ready !== !!observed.loaded) {
+      Object.assign(this.pick, { mac: observed.mac || mac, ready: !!observed.loaded });
+      await this.#save();
+    }
+    return true;
   }
 
   /// The device at the USB, one at a time (docs/admin.md#the-root): the one the root uses while it is there, else the
   /// first that answers `status`. One that is the root or a gateway already is taken up as such; an ordinary one waits
-  /// for `use`. `{ device: { port, mac, root, gateway, capability } | null, use: "root" | "gateway" | null, changeable }`.
+  /// for `use`. Once the root has a game made ready, only the same device is: while it is gone, `missing` says which.
+  /// `{ device: { port, mac, root, gateway, capability } | null, use: "root" | "gateway" | null, changeable, missing? }`.
   device() {
     return this.#queue(() => this.#device());
   }
 
   async #device() {
     const { SerialPort, list = () => SerialPort.list() } = await this.serial();
-    const ports = (await list()).filter((port) => port.vendorId).map(({ path }) => path);
+    const listed = (await list()).filter((port) => port.vendorId);
+    const ports = listed.map(({ path }) => path);
     const observed = await this.#observed().catch(() => null);
     const answer = (device) => ({
       device,
       use: !device || device.port !== this.pick?.port ? null
         : this.pick.kind === "computer" ? "gateway" : device.root ? "root" : null,
-      changeable: !observed?.loaded,
+      changeable: !this.pick?.ready && !observed?.loaded,
+    });
+    const described = (port, fields) => ({
+      port, mac: fields.mac, root: fields.root === "1", gateway: fields.gateway === "1", capability: fields.capability ?? null,
     });
     if (this.pick && ports.includes(this.pick.port) && observed) {
       const computer = this.pick.kind === "computer";
@@ -305,14 +337,25 @@ export class RootHost {
       return answer({ port: this.pick.port, mac: null, root: false, gateway: false, capability: null });
     // The root's port is gone, or holds a device its root cannot read, such as a gateway: the ports are asked.
     if (this.pick?.kind === "board") await this.#close();
+    // A game is made ready: the root is the same device or none, found by its USB serial number or its MAC, at whatever port.
+    if (this.pick?.ready) {
+      const { serial, mac } = this.pick;
+      const same = (port) => !!serial && listed.some((each) => each.path === port && each.serialNumber === serial);
+      for (const port of [...ports].sort((a, b) => same(b) - same(a))) {
+        const fields = await probe(SerialPort, port);
+        if (!same(port) && !(fields && (mac ? fields.mac === mac : port === this.pick.port))) continue;
+        await this.#take({ ...this.pick, port });
+        return answer(fields ? described(port, fields) : { port, mac, root: false, gateway: false, capability: null });
+      }
+      return { ...answer(null), missing: { kind: this.pick.kind, port: this.pick.port, mac, serial } };
+    }
     for (const port of ports) {
       if (port === this.pick?.port && this.root) continue;
       const fields = await probe(SerialPort, port);
       if (!fields) continue;
-      const device = {
-        port, mac: fields.mac, root: fields.root === "1", gateway: fields.gateway === "1", capability: fields.capability ?? null,
-      };
-      if ((device.root || device.gateway) && !observed?.loaded) await this.#take({ kind: device.root ? "board" : "computer", port });
+      const device = described(port, fields);
+      if ((device.root || device.gateway) && !observed?.loaded)
+        await this.#take({ kind: device.root ? "board" : "computer", port, mac: device.mac });
       return answer(device);
     }
     return answer(null);
@@ -324,7 +367,7 @@ export class RootHost {
     return this.#queue(async () => {
       if (as !== "root" && as !== "gateway") return adminRefusal(400, "Use the device as the root or as the gateway");
       const observed = await this.#observed().catch(() => null);
-      if (observed?.loaded) return adminRefusal(409, "The root changes only before a game is made ready");
+      if (observed?.loaded || this.pick?.ready) return adminRefusal(409, "The root changes only before a game is made ready");
       const { device } = await this.#device();
       if (!device) return adminRefusal(409, "No device at the USB answers");
       const { SerialPort } = await this.serial();
@@ -338,7 +381,7 @@ export class RootHost {
           if (fields && fields.gateway !== "1") break;
         }
       }
-      await this.#take({ kind: as === "root" ? "board" : "computer", port: device.port });
+      await this.#take({ kind: as === "root" ? "board" : "computer", port: device.port, mac: device.mac });
       return { status: 200, body: { use: as, port: device.port } };
     });
   }
@@ -348,23 +391,29 @@ export class RootHost {
     this.root = null;
   }
 
-  /// Uses `pick`, and keeps it for the next start.
+  /// Uses `pick`, with the USB serial number of its port, and keeps it for the next start.
   async #take(pick) {
-    await this.#use(pick);
+    const { SerialPort, list = () => SerialPort.list() } = await this.serial();
+    const serial = (await list()).find((each) => each.path === pick.port)?.serialNumber ?? null;
+    await this.#use({ ...pick, serial: serial ?? pick.serial ?? null });
+    await this.#save();
+  }
+
+  async #save() {
     await mkdir(this.folder, { recursive: true });
     await writeFile(join(this.folder, "root.json"), JSON.stringify(this.pick) + "\n");
   }
 
+  /// Opens the root of `pick`. If it does not open, the pick before stays: one with a game made ready is still waited for.
   async #use(pick) {
     const { SerialPort } = await this.serial();
     await this.root?.close();
     this.root = null;
-    this.pick = null;
     this.root =
       pick.kind === "computer"
         ? await computerRoot(SerialPort, pick.port, join(this.folder, "full-root"))
         : await boardRoot(SerialPort, pick.port);
-    this.pick = { kind: pick.kind, port: pick.port };
+    this.pick = RootHost.#picked(pick);
   }
 
   close() {
@@ -373,6 +422,72 @@ export class RootHost {
       this.root = null;
     });
   }
+}
+
+/// Whether process `pid` runs: one of another user's runs too.
+function running(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+
+/// Holds `folder`, the project's `.tet/admin/`, for this process, as the admin service holds its workspace
+/// (docs/tet.md#one-tet-a-folder): `tet.lock` says who holds it, `{ pid, command, origin }`. One that a process holds that
+/// still runs is refused, naming it; one whose process is gone is taken over. `{ say(fields), release() }`.
+export async function holdFolder(folder, holder) {
+  await mkdir(folder, { recursive: true });
+  const path = join(folder, "tet.lock");
+  let fields = { pid: process.pid, ...holder };
+  // Written whole, then linked in its place: whoever reads it reads all of it, or there is none.
+  const write = async (to) => {
+    const staged = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+    await writeFile(staged, JSON.stringify(fields) + "\n", { mode: 0o600 });
+    try {
+      if (to === "new") await link(staged, path);
+      else await rename(staged, path);
+    } finally {
+      await rm(staged, { force: true });
+    }
+  };
+  for (let tries = 0; ; ++tries) {
+    try {
+      await write("new");
+      break;
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+    }
+    let other = null;
+    try {
+      other = JSON.parse(await readFile(path, "utf8"));
+    } catch {}
+    if (!other || running(other.pid) || tries) {
+      const who = other
+        ? `${other.command ?? "Another tet"} (process ${other.pid}${other.origin ? ", at " + other.origin : ""})`
+        : "Another tet";
+      throw Error(`${who} uses this folder already. Stop it first; if it does not run any more, delete ${path}.`);
+    }
+    await rm(path, { force: true });
+  }
+  const mine = async () => {
+    try {
+      return JSON.parse(await readFile(path, "utf8")).pid === process.pid;
+    } catch {
+      return false;
+    }
+  };
+  return {
+    async say(more) {
+      fields = { ...fields, ...more };
+      if (await mine()) await write("replace");
+    },
+    async release() {
+      if (await mine()) await rm(path, { force: true });
+    },
+  };
 }
 
 /// The page's files, which `tet studio` serves at `/admin/`.

@@ -122,9 +122,17 @@ async function main() {
     output({ ok: true, deployment: await install(values.port, game) });
     return;
   }
-  const result = await runProject((await workspace.read()).project, {
-    simulate: command === "test",
-  });
+  // What cannot be built or played is a result too, in JSON (docs/tet.md#tet-test-folder).
+  let result;
+  try {
+    result = await runProject((await workspace.read()).project, {
+      simulate: command === "test",
+    });
+  } catch (e) {
+    output({ ok: false, error: String(e.message ?? e) });
+    process.exitCode = 1;
+    return;
+  }
   if (result.packageBytes) {
     const out = join(root, ".tet");
     try {

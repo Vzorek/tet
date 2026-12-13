@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { join, resolve, sep, extname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { runProject } from "./operations.mjs";
-import { AdminStore, RootHost, adminWeb } from "./admin.mjs";
+import { AdminStore, RootHost, adminWeb, holdFolder } from "./admin.mjs";
 import { PageChannel, announce, withdraw } from "./agent.mjs";
 const web = fileURLToPath(new URL("../dist/web", import.meta.url));
 const admin = fileURLToPath(adminWeb).replace(/[\\/]$/, "");
@@ -25,11 +25,19 @@ const mime = {
 export async function serve(workspace, { port = 0, serial, studio = true, address = "127.0.0.1" } = {}) {
   const token = randomBytes(24).toString("hex");
   const folder = join(workspace.root, ".tet", "admin");
+  // One process at a time has the folder's root, workspace and studio.json (docs/tet.md#one-tet-a-folder).
+  const hold = await holdFolder(folder, { command: studio ? "tet studio" : "tet root" });
   const store = new AdminStore(folder);
   const root = new RootHost(folder, typeof serial === "function" ? serial : serial && (async () => serial));
-  await root.start();
+  try {
+    await root.start();
+  } catch (e) {
+    await hold.release();
+    throw e;
+  }
   const channel = new PageChannel();
   let origin,
+    stopped,
     operation = false,
     closing = false;
   const server = createServer(async (req, res) => {
@@ -169,11 +177,18 @@ export async function serve(workspace, { port = 0, serial, studio = true, addres
       else res.end();
     }
   });
-  await new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(port, address, resolve);
-  });
+  try {
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(port, address, resolve);
+    });
+  } catch (e) {
+    await root.close();
+    await hold.release();
+    throw e;
+  }
   origin = "http://" + (address.includes(":") ? `[${address}]` : address) + ":" + server.address().port;
+  await hold.say({ origin });
   await announce(workspace.root, { origin, token, studio });
   return {
     server,
@@ -182,7 +197,8 @@ export async function serve(workspace, { port = 0, serial, studio = true, addres
     token,
     origin,
     root,
-    close: async () => {
+    // Once, however often it is asked.
+    close: () => (stopped ??= (async () => {
       closing = true;
       channel.close();
       await withdraw(workspace.root);
@@ -191,7 +207,8 @@ export async function serve(workspace, { port = 0, serial, studio = true, addres
         server.closeIdleConnections();
       });
       await root.close();
-    },
+      await hold.release();
+    })()),
   };
 }
 

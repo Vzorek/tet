@@ -45,3 +45,18 @@ export function checkExpectations(frame, actions, value) {
   }
   return failures;
 }
+/**
+ * The devices' errors and problems that `expected` has no assertion about: those still fail the test. An assertion about a
+ * device's `error` or `problem` takes it as expected, and checks it itself.
+ */
+export function expectedFaults(faults, expected) {
+  const about = (device, field) =>
+    expected.some((e) => e.device === device && e.field === field);
+  return faults
+    .map((f) => ({
+      ...f,
+      error: about(f.device, "error") ? null : f.error,
+      problem: about(f.device, "problem") ? "" : f.problem,
+    }))
+    .filter((f) => f.error || f.problem);
+}

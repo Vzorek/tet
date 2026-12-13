@@ -1,10 +1,11 @@
 const MOST_CHANGES = 200;
 /** What a person or an agent reads of a scenario that was played; the whole, with its radio messages, is megabytes. */
-export function report({ ok, diagnostics, failures, frame, changes, actions }) {
-  if (!frame) return { ok, diagnostics };
+export function report({ ok, error, diagnostics, failures, frame, changes, actions }) {
+  if (!frame) return { ok, ...(error ? { error } : {}), diagnostics };
   const lines = changes
-    .filter(({ shown }) => shown !== null)
-    .map(({ time, device, shown }) => `${time / 1000} s, ${device}: ${shown}`);
+    .filter(({ shown, on }) => on !== undefined || shown !== null)
+    .map(({ time, device, shown, on }) =>
+      `${time / 1000} s, ${device}: ${on === undefined ? shown : on ? "joins" : "leaves"}`);
   if (lines.length > MOST_CHANGES)
     lines.splice(
       MOST_CHANGES,
@@ -13,6 +14,7 @@ export function report({ ok, diagnostics, failures, frame, changes, actions }) {
     );
   return {
     ok,
+    ...(error ? { error } : {}),
     diagnostics,
     failures,
     actions,

@@ -156,6 +156,7 @@ Scenario parse_scenario(const std::string& json) {
         config.name = string_or(device, "name", "");
         config.class_name = string_or(device, "className", "");
         config.device_type = string_or(device, "deviceType", "generic");
+        // False: the device starts switched off. Not a field of scenario.json, which says `joinsAt`: Studio and `tet test` set it from that.
         config.on = !has(device, "on") || device["on"].as<bool>();
         config.device = !has(device, "device") || device["device"].as<bool>();
         config.x = number_or(device, "x", 0);

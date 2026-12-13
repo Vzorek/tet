@@ -81,6 +81,79 @@ test("the new game pauses, and starts a new session after a pause", async (t) =>
   );
   assert.equal(run.frame.devices[1].shown, "Playing · Discoveries: 1");
 });
+test("tet test switches a device on at its joinsAt and off at its leavesAt, counted from the start", async (t) => {
+  const ws = await fixture(t),
+    { project } = await ws.read();
+  const scenario = JSON.parse(project.files["scenario.json"]);
+  scenario.devices[1].leavesAt = 6;
+  scenario.devices[2].joinsAt = 4;
+  scenario.actions = [
+    { time: 3000, type: "command", name: "start" },
+    { time: 4000, type: "input", device: 1, name: "discover" },
+    { time: 8000, type: "input", device: 2, name: "discover" },
+  ];
+  project.files["scenario.json"] = JSON.stringify(scenario);
+  project.files["expectations.json"] = "[]";
+  const run = await runProject(project, { simulate: true });
+  assert.equal(run.ok, true, JSON.stringify(run.failures ?? run.error));
+  assert.deepEqual(
+    run.changes.filter((c) => c.on !== undefined),
+    [
+      { time: 7000, device: "Blue player", on: true },
+      { time: 9000, device: "Red player", on: false },
+    ],
+  );
+  assert.deepEqual(run.actions.map((a) => a.accepted), [undefined, true, true]);
+  assert.equal(run.frame.devices[1].on, false);
+  assert.equal(run.frame.devices[2].on, true);
+  assert.equal(run.frame.devices[2].shown, "Playing · Discoveries: 1");
+  // An input to a device before it joins is a mistake of the scenario, said in the result.
+  scenario.actions[2].time = 5000;
+  project.files["scenario.json"] = JSON.stringify(scenario);
+  const early = await runProject(project, { simulate: true });
+  assert.equal(early.ok, false);
+  assert.match(early.error, /^Action 2 \(input at 5000 ms\): Blue player is switched off$/);
+  assert.ok(early.trace);
+  // `on` is the engine's own: a scenario says joinsAt.
+  scenario.devices[2].on = false;
+  project.files["scenario.json"] = JSON.stringify(scenario);
+  const own = await runProject(project, { simulate: true });
+  assert.match(own.error, /^scenario.json: on is not a scenario field/);
+});
+test("an error or a problem that expectations.json is about passes; one it is not about fails", async (t) => {
+  const ws = await fixture(t),
+    { project } = await ws.read();
+  // Each player's screen fails: each is a device with an error, and a problem that says what failed.
+  project.files["player-generic.ts"] = project.files["player-generic.ts"].replace(
+    "render(paused) {",
+    "render(paused) {\n    throw new Error(\"Deliberate render failure\");",
+  );
+  project.files["expectations.json"] = "[]";
+  const unexpected = await runProject(project, { simulate: true });
+  assert.equal(unexpected.ok, false);
+  assert.deepEqual(unexpected.failures, [1, 2].map((device) => ({
+    device, error: "Internal", problem: "Error: Deliberate render failure",
+  })));
+  const about = (device, field) => ({ device, field, equals: unexpected.frame.devices[device][field] });
+  const expect = (assertions) => {
+    project.files["expectations.json"] = JSON.stringify(assertions);
+    return runProject(project, { simulate: true });
+  };
+  // Each is expected on its own: device 1's problem, but not its error.
+  const one = await expect([about(1, "problem")]);
+  assert.equal(one.ok, false);
+  assert.deepEqual(one.failures, [
+    { device: 1, error: "Internal", problem: "" },
+    { device: 2, error: "Internal", problem: "Error: Deliberate render failure" },
+  ]);
+  const all = [1, 2].flatMap((device) => [about(device, "error"), about(device, "problem")]);
+  const both = await expect(all);
+  assert.equal(both.ok, true, JSON.stringify(both.failures));
+  // Expected, but not as it is: the assertion fails.
+  const other = await expect([...all.slice(0, 3), { device: 2, field: "problem", equals: "" }]);
+  assert.equal(other.ok, false);
+  assert.deepEqual(other.failures.map((f) => f.assertion), [3]);
+});
 test("a game of the root alone ticks and shows its screen on the root", async (t) => {
   const ws = await fixture(t),
     { project } = await ws.read();
@@ -410,6 +483,36 @@ test("CLI returns failing exit status and writes successful artifacts", async (t
   );
 });
 
+test("tet test says in JSON what is wrong with the scenario or the expectations", async (t) => {
+  const ws = await fixture(t);
+  const cli = resolve("src/cli.mjs");
+  const scenario = JSON.parse(await readFile(join(ws.root, "scenario.json"), "utf8"));
+  const wrong = async (files) => {
+    for (const [name, value] of Object.entries(files))
+      await writeFile(join(ws.root, name), typeof value === "string" ? value : JSON.stringify(value));
+    await rm(join(ws.root, ".tet/trace.json"), { force: true });
+    const failed = await exec(process.execPath, [cli, "test", ws.root, "--json"]).then(
+      () => assert.fail("tet test passed"),
+      (e) => e,
+    );
+    assert.equal(failed.code, 1);
+    const result = JSON.parse(failed.stdout);
+    assert.equal(result.ok, false);
+    // What was played before is in the trace.
+    assert.equal(JSON.parse(await readFile(join(ws.root, ".tet/trace.json"), "utf8")).error, result.error);
+    return result.error;
+  };
+  assert.match(await wrong({ "expectations.json": [{ device: 9, field: "shown", equals: "" }] }),
+    /^expectations.json: Invalid device assertion 0$/);
+  assert.match(await wrong({ "expectations.json": "[" }), /^expectations.json: /);
+  await writeFile(join(ws.root, "expectations.json"), "[]");
+  assert.match(await wrong({ "scenario.json": { ...scenario, duration: 0 } }), /^scenario.json: Duration must be/);
+  // A player who carries no device has nothing to press.
+  const carrier = structuredClone(scenario);
+  carrier.devices[2] = { name: "Walker", device: false, x: 1, y: 1 };
+  assert.match(await wrong({ "scenario.json": carrier }),
+    /^Action 2 \(input at 5500 ms\): Walker carries no device$/);
+});
 test("tet bundle writes the game with its setups, or alone", async (t) => {
   const ws = await fixture(t);
   const cli = resolve("src/cli.mjs");

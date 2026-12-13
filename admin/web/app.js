@@ -993,8 +993,9 @@ async function hostAsk(fields) {
   if (!response.ok) throw new Error(body.error);
   return body;
 }
+/// Asked in Play too: the host takes up the root that was unplugged only once it is asked, at whatever port it comes back.
 async function listRoots() {
-  if (host === null || !preparing() || busy || Date.now() - hostAt < 3000) return;
+  if (host === null || busy || Date.now() - hostAt < 3000) return;
   hostAt = Date.now();
   try { const slot = await hostAsk({ op: 'device' }); if (slot) host = slot; } catch (error) { notice(error.message, true); }
   showRoots();
@@ -1007,7 +1008,10 @@ function showRoots() {
   // Where the host does not say, the page serves one kind of root: the board's, or this computer's.
   const offered = host ? ['root', 'gateway'] : seen ? [seen.computer ? 'gateway' : 'root'] : [];
   const detail = d => [t(d.gateway ? 'isGateway' : d.root ? 'isRoot' : 'isOrdinary'), d.capability === 'full' ? t('fullRoot') : '', d.port ?? ''].filter(Boolean).join(' · ');
-  $('root-device').replaceChildren(...(device ? [make('span', '', { innerHTML: icons.plug }), make('strong', device.mac ?? ''), make('small', detail(device))] : []));
+  // The root with a game made ready, unplugged: the host waits for it, and takes no other.
+  const gone = host?.missing;
+  $('root-device').replaceChildren(...(device ? [make('span', '', { innerHTML: icons.plug }), make('strong', device.mac ?? ''), make('small', detail(device))]
+    : gone ? [make('span', '', { innerHTML: icons.plug }), make('strong', gone.mac ?? ''), make('small', [t('rootMissing'), gone.port].join(' · '))] : []));
   $('root-use').replaceChildren(...(device ? ['root', 'gateway'] : []).map(as => {
     const item = make('button', '', { type: 'button', className: 'plain row', innerHTML: icons[as === 'root' ? 'plug' : 'laptop'] });
     item.setAttribute('role', 'radio'); item.setAttribute('aria-checked', use === as);
@@ -1017,7 +1021,7 @@ function showRoots() {
     return item;
   }));
   $('root-why').hidden = !!device && changeable;
-  say('root-why', t(device ? 'rootFixed' : 'noDevice'));
+  say('root-why', t(gone ? 'rootAwaited' : device ? 'rootFixed' : 'noDevice'));
 }
 /// Uses the device at the USB as the root or as the gateway, once the organizer agrees to what it loses if its role changes.
 async function useAs(anchor, as, device) {

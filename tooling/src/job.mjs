@@ -1,5 +1,13 @@
-import { checkExpectations } from "./expectations.mjs";
+import { checkExpectations, expectedFaults } from "./expectations.mjs";
 import { compile, simulate } from "./engine.mjs";
+/** What a file of the project holds, read as JSON; a mistake in it names the file. */
+function parsed(project, name, value) {
+  try {
+    return value ?? JSON.parse(project.files[name]);
+  } catch (e) {
+    throw Error(`${name}: ${e.message ?? e}`);
+  }
+}
 async function run({ project, simulate: simulated, scenario }) {
   const built = await compile(project);
   const result = {
@@ -9,22 +17,33 @@ async function run({ project, simulate: simulated, scenario }) {
     setups: built.setups,
   };
   if (!result.ok || !simulated) return result;
-  Object.assign(
-    result,
-    await simulate(
-      built.packageBytes,
-      scenario ?? JSON.parse(project.files["scenario.json"]),
-    ),
-  );
-  if (project.files["expectations.json"]) {
-    result.failures.push(
-      ...checkExpectations(
-        result.frame,
-        result.actions,
-        JSON.parse(project.files["expectations.json"]),
-      ),
-    );
+  // A scenario or expectations that cannot be played or checked is a result too: it says why (docs/tet.md#tet-test-folder).
+  try {
+    const value = parsed(project, "scenario.json", scenario);
+    let played;
+    try {
+      played = await simulate(built.packageBytes, value);
+    } catch (e) {
+      throw Error(`scenario.json: ${e.message ?? e}`);
+    }
+    Object.assign(result, played);
+    if (played.error) return { ...result, ok: false };
+    if (project.files["expectations.json"]) {
+      const expected = parsed(project, "expectations.json");
+      let failures;
+      try {
+        failures = checkExpectations(result.frame, result.actions, expected);
+      } catch (e) {
+        throw Error(`expectations.json: ${e.message ?? e}`);
+      }
+      // An error or a problem that an assertion is about is what the test expects (docs/tet.md#expectationsjson).
+      result.failures = expectedFaults(result.failures, expected);
+      result.failures.push(...failures);
+    }
     result.ok = result.failures.length === 0;
+  } catch (e) {
+    result.ok = false;
+    result.error = String(e.message ?? e);
   }
   return result;
 }

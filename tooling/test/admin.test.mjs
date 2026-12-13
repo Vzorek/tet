@@ -2,7 +2,9 @@
 // workspace in the project, and the root the organizer picks, on simulated boards at simulated serial ports.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace, initProject } from "../src/workspace.mjs";
@@ -91,7 +93,9 @@ test("the device at the USB is used as the root, then as this computer's gateway
   const asRoot = (await post("/api/host", { op: "device" })).body;
   assert.equal(asRoot.use, "root");
   assert.equal(asRoot.device.root, true);
-  assert.deepEqual(JSON.parse(await readFile(join(root, ".tet/admin/root.json"), "utf8")), { kind: "board", port: "/simulated/a" });
+  assert.deepEqual(JSON.parse(await readFile(join(root, ".tet/admin/root.json"), "utf8")), {
+    kind: "board", port: "/simulated/a", mac: "0a0000000001", serial: null, ready: false,
+  });
 
   // As the gateway: this computer is the root, once the organizer agrees.
   boards["/simulated/a"].root = 0;
@@ -145,6 +149,47 @@ test("the root changes only before a game is made ready", async (t) => {
   assert.equal((await post("/api/host", { op: "use", as: "phone" })).status, 400);
 });
 
+test("a root unplugged with a game made ready is waited for: another device is not taken, the same one is", async (t) => {
+  const boards = { "/simulated/a": new Board("0a0000000001", { root: 1, session: "00000007" }) };
+  const { root, post } = await studio(t, boards);
+  assert.equal((await post("/api/host", { op: "device" })).body.use, "root");
+  assert.equal((await post("/api/root", { op: "status" })).body.observed.loaded, true);
+  const kept = () => readFile(join(root, ".tet/admin/root.json"), "utf8").then(JSON.parse);
+  assert.equal((await kept()).ready, true);
+
+  // Unplugged, and another root plugged in, at its port or another: it is not taken, and the host says which device it
+  // waits for.
+  boards["/simulated/a"].port?.close();
+  const board = boards["/simulated/a"];
+  boards["/simulated/a"] = new Board("0a0000000003", { root: 1, session: "00000009" });
+  assert.equal((await post("/api/root", { op: "status" })).status, 503);
+  assert.equal((await post("/api/host", { op: "device" })).body.missing.mac, "0a0000000001");
+  delete boards["/simulated/a"];
+  boards["/simulated/b"] = new Board("0a0000000002", { root: 1, capability: "full" });
+  const waiting = (await post("/api/host", { op: "device" })).body;
+  assert.deepEqual(waiting, {
+    device: null,
+    use: null,
+    changeable: false,
+    missing: { kind: "board", port: "/simulated/a", mac: "0a0000000001", serial: null },
+  });
+  assert.deepEqual(boards["/simulated/b"].heard, ["status"]);
+  assert.equal((await post("/api/root", { op: "status" })).status, 503);
+  assert.equal((await post("/api/host", { op: "use", as: "root" })).status, 409);
+  assert.equal((await kept()).port, "/simulated/a");
+
+  // The same board, back at another port: it is the root again.
+  boards["/simulated/c"] = board;
+  const back = (await post("/api/host", { op: "device" })).body;
+  assert.equal(back.device.mac, "0a0000000001");
+  assert.equal(back.device.port, "/simulated/c");
+  assert.equal(back.use, "root");
+  assert.equal(back.missing, undefined);
+  assert.equal((await post("/api/root", { op: "status" })).body.observed.mac, "0a0000000001");
+  assert.deepEqual(await kept(), { kind: "board", port: "/simulated/c", mac: "0a0000000001", serial: null, ready: true });
+  assert.ok(!boards["/simulated/b"].heard.some((line) => line !== "status"));
+});
+
 test("tet root serves the admin page and the root without Studio", async (t) => {
   const { host, post } = await studio(t, { "/simulated/a": new Board("0a0000000001", { root: 1 }) }, { studio: false });
   assert.equal((await fetch(host.origin + "/", { redirect: "manual" })).headers.get("location"), "/admin/");
@@ -168,4 +213,37 @@ test("without the native serial port, the pages are served and only USB says wha
     assert.equal(refused.status, 409);
     assert.match(refused.body.error, /native part of the serialport package.*No native build/);
   }
+});
+
+test("one tet at a time serves a folder: a second refuses, naming the first, and studio.json stays the first's", async (t) => {
+  const { host, root, post } = await studio(t, {});
+  const where = () => readFile(join(root, ".tet/studio.json"), "utf8").then(JSON.parse);
+  for (const studio of [true, false])
+    await assert.rejects(
+      serve(new Workspace(root), { serial: serial({}), studio }),
+      new RegExp(`^Error: tet studio \\(process ${process.pid}, at ${host.origin.replaceAll(".", "\\.")}\\) uses this folder already`),
+    );
+  assert.equal((await where()).origin, host.origin);
+  assert.equal((await post("/api/workspace", { op: "list" })).status, 200);
+  await host.close();
+  await assert.rejects(stat(join(root, ".tet/admin/tet.lock")), { code: "ENOENT" });
+  await assert.rejects(stat(join(root, ".tet/studio.json")), { code: "ENOENT" });
+
+  // One whose process is gone holds it no more.
+  const gone = spawn(process.execPath, ["-e", ""]);
+  await once(gone, "exit");
+  await writeFile(join(root, ".tet/admin/tet.lock"), JSON.stringify({ pid: gone.pid, command: "tet root" }));
+  const next = await serve(new Workspace(root), { serial: serial({}), studio: false });
+  assert.equal((await where()).origin, next.origin);
+  assert.equal(JSON.parse(await readFile(join(root, ".tet/admin/tet.lock"), "utf8")).command, "tet root");
+
+  // Another process: tet studio on the folder that tet root serves.
+  const cli = new URL("../src/cli.mjs", import.meta.url).pathname;
+  const second = await new Promise((resolve) =>
+    execFile(process.execPath, [cli, "studio", root, "--no-open"], (error, stdout, stderr) => resolve({ error, stderr })),
+  );
+  assert.equal(second.error?.code, 1);
+  assert.match(second.stderr, new RegExp(`^tet root \\(process ${process.pid}, at ${next.origin.replaceAll(".", "\\.")}\\) uses this folder already\\.`));
+  assert.equal((await where()).origin, next.origin);
+  await next.close();
 });

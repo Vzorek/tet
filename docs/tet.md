@@ -43,6 +43,14 @@ The admin page and the root of `tet studio` without Studio, for a computer witho
 - **`--listen <port>`**: at this port; 8787 if not given.
 - **`--address <ip>`**: at this address of the computer; `127.0.0.1` if not given. Anyone who reaches the page controls the root.
 
+#### One `tet` a folder
+
+One `tet studio` or `tet root` at a time serves a folder: two would share its root, its workspace and the journal of its root
+on this computer. The one that serves it holds `.tet/admin/tet.lock`, which says which command it is, its process and its
+address (`holdFolder` in `tooling/src/admin.mjs`), as the admin service holds its workspace with `workspace.lock`. A second
+refuses to start and names the first: `tet studio (process 4242, at http://127.0.0.1:41234) uses this folder already`. The lock
+goes when the first stops; one left by a process that no longer runs is taken over.
+
 ### `tet build [folder]`
 
 [Checks](errors.md) the game and its [setups](setups.md), and writes `.tet/game.tet`, the file to [install](admin.md#prepare), and each setup to `.tet/setups/<number>.json`, for the admin page. Only Studio checks that the game fits in a device's memory.
@@ -65,7 +73,9 @@ Builds the game, plays the `actions` of `scenario.json`, and checks `expectation
 ]
 ```
 
-The time is in ms; `pause`, `create`, which makes a new session after a pause, and `move` with `x` and `y`, work too. A card is held to a station's reader and taken away again with `{ "type": "present", "card": "Truck 1", "device": 1, "input": "load" }` and `{ "type": "withdraw", "card": "Truck 1" }` ([cards](cards.md#in-the-simulator)); a visit is accepted once it is on the card. It says which actions were accepted, what changed on the screens, and how the devices are at the end. All that happened, with the radio messages, is in `.tet/trace.json`.
+The time is in ms; `pause`, `create`, which makes a new session after a pause, and `move` with `x` and `y`, work too. A card is held to a station's reader and taken away again with `{ "type": "present", "card": "Truck 1", "device": 1, "input": "load" }` and `{ "type": "withdraw", "card": "Truck 1" }` ([cards](cards.md#in-the-simulator)); a visit is accepted once it is on the card. A device with `joinsAt` or `leavesAt` is switched on or off that many seconds after the first `start`, as in Studio ([`scenario.json`](tutorial.md#scenariojson)). It says which actions were accepted, what changed on the screens, who joined and left, and how the devices are at the end. All that happened, with the radio messages, is in `.tet/trace.json`.
+
+A `scenario.json` or `expectations.json` that cannot be played or checked ends the test, as does an action the engine refuses, such as an input to a device that is off or carries no device (`"device": false`). The result says why in `error`, with what was played before, and so does `.tet/trace.json`. So does a build or a test that cannot run at all, such as one whose `game.build.json` is wrong or that takes longer than two minutes.
 
 ### `tet docs [<page>]`
 
@@ -113,6 +123,8 @@ The result is JSON; with `--json`, on one line. A build or test that fails ends 
 - **`device`**, **`field`**, **`equals`**: how a device is at the end. Devices are counted from 0, as in the scenario. `field` is `shown`, what its screen shows; `status`, `Loaded` when it plays; `error`, `null` for none; `problem`, `""` for none; or `state`, its bytes in a list.
 - **`action`**, **`accepted`**: whether the press of a button was taken. Actions are counted from 0, in order of time.
 
+A device that ends with an error or a problem fails the test, unless an assertion is about it: one about the device's `error` expects its error, one about its `problem` its problem, and checks it as any assertion does (`expectedFaults` in `tooling/src/expectations.mjs`). An error or a problem no assertion is about still fails it.
+
 ## AI agents
 
 Start the agent in the folder of the game. Its `AGENTS.md` tells it how to make a game; add your own wishes there. The agent edits the files and runs `tet`.
@@ -125,7 +137,8 @@ While `tet studio` runs for the project, with the app open, the MCP server's oth
 the root of `tet studio`, as the person sees them.
 
 `tet studio` writes where it listens, and the app's access token, to `.tet/studio.json`, readable by its owner alone, and removes it
-when it stops; `tet root` writes it without the token. The MCP server reads it, and asks `tet studio` (`studioOf` in
+when it stops; `tet root` writes it without the token. It is the file of the `tet` that holds the folder
+([one `tet` a folder](#one-tet-a-folder)): a second one that refuses to start neither writes it nor removes it. The MCP server reads it, and asks `tet studio` (`studioOf` in
 `tooling/src/agent.mjs`):
 
 - **The root**: as the admin page does, at `/api/root`.
