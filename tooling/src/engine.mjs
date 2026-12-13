@@ -58,6 +58,10 @@ export async function compile(project) {
     },
   );
 }
+/**
+ * Plays `scenario.json` as `tet test` does (docs/tet.md#tet-test-folder). A device with `joinsAt` is off until that many seconds
+ * after the game first starts, and one with `leavesAt` is switched off then, as in Studio (`step` in studio/simulator/game.js).
+ */
 export async function simulate(bytes, value) {
   const scenario = validateScenario(value);
   const { default: factory } =
@@ -67,7 +71,13 @@ export async function simulate(bytes, value) {
     printErr: (s) => process.stderr.write(s + "\n"),
   });
   const hex = Buffer.from(bytes).toString("hex");
-  const engine = new module.TetSimulator(hex, JSON.stringify(scenario));
+  const engine = new module.TetSimulator(
+    hex,
+    JSON.stringify({
+      ...scenario,
+      devices: scenario.devices.map((device) => ({ ...device, on: !device.joinsAt })),
+    }),
+  );
   const actions = [],
     changes = [],
     shown = [];
@@ -85,14 +95,26 @@ export async function simulate(bytes, value) {
       }
     }
   };
+  // Who joins and leaves, in time, once the game has started: before an action at the same time.
+  let powers = [];
+  const power = (end) => {
+    for (const p of powers.filter((p) => p.time <= end)) {
+      advance(p.time);
+      engine.power(p.device, p.on);
+      changes.push({ time: p.time, device: scenario.devices[p.device].name, on: p.on });
+    }
+    powers = powers.filter((p) => p.time > end);
+  };
   // Cards by name, as the engine lists them.
   const cards = new Map(
     JSON.parse(engine.readFrame()).cards.map((c) => [c.name, c.index]),
   );
   try {
+    let started = false;
     for (const a of [...(scenario.actions ?? [])].sort(
       (a, b) => a.time - b.time,
     )) {
+      power(a.time);
       advance(a.time);
       let accepted, visit;
       if (a.type === "input") accepted = engine.dispatch(a.device, a.name);
@@ -108,7 +130,16 @@ export async function simulate(bytes, value) {
         ...(accepted === undefined ? {} : { accepted }),
         ...(visit ? { outcome: visit.outcome, refused: visit.refused } : {}),
       });
+      if (a.type === "command" && a.name === "start" && !started) {
+        started = true;
+        scenario.devices.forEach((device, i) => {
+          for (const [key, on] of [["joinsAt", true], ["leavesAt", false]])
+            if (device[key] > 0) powers.push({ time: a.time + device[key] * 1000, device: i, on });
+        });
+        powers.sort((a, b) => a.time - b.time);
+      }
     }
+    power(scenario.duration);
     advance(scenario.duration);
     const frame = JSON.parse(engine.readFrame());
     const failures = frame.devices

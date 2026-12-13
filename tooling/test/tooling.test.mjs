@@ -81,6 +81,37 @@ test("the new game pauses, and starts a new session after a pause", async (t) =>
   );
   assert.equal(run.frame.devices[1].shown, "Playing · Discoveries: 1");
 });
+test("tet test switches a device on at its joinsAt and off at its leavesAt, counted from the start", async (t) => {
+  const ws = await fixture(t),
+    { project } = await ws.read();
+  const scenario = JSON.parse(project.files["scenario.json"]);
+  scenario.devices[1].leavesAt = 6;
+  scenario.devices[2].joinsAt = 4;
+  scenario.actions = [
+    { time: 3000, type: "command", name: "start" },
+    { time: 4000, type: "input", device: 1, name: "discover" },
+    { time: 8000, type: "input", device: 2, name: "discover" },
+  ];
+  project.files["scenario.json"] = JSON.stringify(scenario);
+  project.files["expectations.json"] = "[]";
+  const run = await runProject(project, { simulate: true });
+  assert.equal(run.ok, true, JSON.stringify(run.failures ?? run.error));
+  assert.deepEqual(
+    run.changes.filter((c) => c.on !== undefined),
+    [
+      { time: 7000, device: "Blue player", on: true },
+      { time: 9000, device: "Red player", on: false },
+    ],
+  );
+  assert.deepEqual(run.actions.map((a) => a.accepted), [undefined, true, true]);
+  assert.equal(run.frame.devices[1].on, false);
+  assert.equal(run.frame.devices[2].on, true);
+  assert.equal(run.frame.devices[2].shown, "Playing · Discoveries: 1");
+  // `on` is the engine's own: a scenario says joinsAt.
+  scenario.devices[2].on = false;
+  project.files["scenario.json"] = JSON.stringify(scenario);
+  await assert.rejects(runProject(project, { simulate: true }), /on is not a scenario field/);
+});
 test("a game of the root alone ticks and shows its screen on the root", async (t) => {
   const ws = await fixture(t),
     { project } = await ws.read();

@@ -3,8 +3,9 @@ const MOST_CHANGES = 200;
 export function report({ ok, diagnostics, failures, frame, changes, actions }) {
   if (!frame) return { ok, diagnostics };
   const lines = changes
-    .filter(({ shown }) => shown !== null)
-    .map(({ time, device, shown }) => `${time / 1000} s, ${device}: ${shown}`);
+    .filter(({ shown, on }) => on !== undefined || shown !== null)
+    .map(({ time, device, shown, on }) =>
+      `${time / 1000} s, ${device}: ${on === undefined ? shown : on ? "joins" : "leaves"}`);
   if (lines.length > MOST_CHANGES)
     lines.splice(
       MOST_CHANGES,

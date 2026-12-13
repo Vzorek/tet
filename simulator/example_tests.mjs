@@ -84,6 +84,18 @@ game.takeOver(game.frame.devices.indexOf(of(game, "Ann")), false);
 game.play(10);
 assert.ok(of(game, "Petr").on, "Petr came");
 
+// One who goes home is switched off at their leavesAt, as tet test does it: seconds after the start.
+{
+  const scenario = JSON.parse(example("scenario.json"));
+  scenario.devices.find(device => device.name === "Ann").leavesAt = 30;
+  const leaving = begin(7, scenario);
+  leaving.play(29);
+  assert.ok(of(leaving, "Ann").on, "Ann plays");
+  leaving.play(2);
+  assert.equal(of(leaving, "Ann").on, false, "Ann went home");
+  leaving.dispose();
+}
+
 // The players win when every artefact is green at the same time, which the organizer judges by eye: the game keeps
 // no win, and the root shows nothing of it.
 const artefacts = ["Crown", "Idol", "Mask"];

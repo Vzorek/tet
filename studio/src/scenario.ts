@@ -158,6 +158,11 @@ export function validateScenario(value: unknown): Scenario {
         throw new Error(`${key} must be text`);
     optional(d, "x", -1000000, 1000000);
     optional(d, "y", -1000000, 1000000);
+    // Seconds after the game first starts (docs/tutorial.md#scenariojson).
+    optional(d, "joinsAt", 0, 86400);
+    optional(d, "leavesAt", 0, 86400);
+    if (d.on != null)
+      throw new Error("on is not a scenario field: a device that comes late has joinsAt");
     let mac = (0x020000000000 + i).toString(16);
     if (d.mac != null) {
       if (
