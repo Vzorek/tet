@@ -41,8 +41,8 @@ type Key = keyof typeof en;
 const cs: Record<Key, string> = {
   editor: "Editor",
   editorTitle: "Editor: soubory hry a její sestavení",
-  prepare: "Chystání",
-  prepareTitle: "Chystání: ústředna, hra, její příprava, zařízení a mapa",
+  prepare: "Příprava",
+  prepareTitle: "Příprava: ústředna, hra, nastavení hry, zařízení a mapa",
   play: "Hra",
   playTitle: "Hra: spustit, pozastavit a sledovat hru",
   mode: "Režim",

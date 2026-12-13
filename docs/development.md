@@ -118,7 +118,7 @@ then build `tet.tgz` from the tag (`node scripts/package.mjs`) and make the rele
 
 ## Licences
 
-Tet is under the GNU General Public License, version 3 or later: [LICENSE](../LICENSE). What is published carries the notices
+Tet is under the GNU General Public License, version 3 only: [LICENSE](../LICENSE). What is published carries the notices
 of the third-party software built into it:
 
 - **`tet.tgz`**: `LICENSE` and `THIRD-PARTY-NOTICES.txt`, which `tooling/scripts/assemble.mjs` copies into the package: Studio's

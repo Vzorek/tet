@@ -108,7 +108,7 @@ first on the root (`openBundle` in `admin/web/app.js`, `tetPage.openBundle`).
 
 The bar, the target's menu and the Editor's menus follow the language that the admin page shows, English or Czech, and change
 with it (`studio/src/words.ts`; `bricks-language` in the browser). The Editor itself, its files and its build messages are in
-English. In Czech the mode Prepare is *Chystání*, and a setup *příprava*.
+English. In Czech the mode Prepare is *Příprava*; a setup is a *příprava* too.
 
 ## God view and root view
 

@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "description": "TET local game development, simulation and agent tools",
-  "license": "GPL-3.0-or-later",
+  "license": "GPL-3.0-only",
   "bin": {
     "tet": "src/cli.mjs"
   },
