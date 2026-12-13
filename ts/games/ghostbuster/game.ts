@@ -110,10 +110,11 @@ export default definePackage({
   classes: [artefact, charger, ghost, pack],
   // A change is advertised at once; a device that goes silent still counts for 3 s.
   neighborhood: { advertiseEvery: seconds(1), leaveAfter: seconds(3) },
+  // Semaphores first (README.md, "On semaphores"); `generic` for host tests.
   adapters: {
-    artefact: { generic: "./artefact-generic.ts" },
-    charger: { generic: "./charger-generic.ts" },
-    ghost: { generic: "./ghost-generic.ts" },
-    pack: { generic: "./pack-generic.ts" },
+    artefact: { semaphore: "./artefact-semaphore.ts", generic: "./artefact-generic.ts" },
+    charger: { semaphore: "./charger-semaphore.ts", generic: "./charger-generic.ts" },
+    ghost: { semaphore: "./ghost-semaphore.ts", generic: "./ghost-generic.ts" },
+    pack: { semaphore: "./pack-semaphore.ts", generic: "./pack-generic.ts" },
   },
 });

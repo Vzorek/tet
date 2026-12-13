@@ -1,1 +1,5 @@
-{"extends":"../../tsconfig.json","compilerOptions":{"noEmit":true},"include":["game.ts"],"exclude":[]}
+{
+  "compilerOptions": { "target": "ES2022", "module": "NodeNext", "moduleResolution": "NodeNext", "strict": true, "noEmit": true,
+    "types": [], "lib": ["ES2022"] },
+  "include": ["game.ts"]
+}

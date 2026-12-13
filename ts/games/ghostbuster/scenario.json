@@ -1,0 +1,41 @@
+{
+  "seed": 7,
+  "duration": 30000,
+  "field": {
+    "width": 80,
+    "height": 60
+  },
+  "touch": 4,
+  "near": 10,
+  "actions": [
+    {"time": 1000, "type": "command", "name": "start"},
+    {"time": 3000, "type": "input", "device": 4, "name": "sw1_clicked"},
+    {"time": 4000, "type": "input", "device": 4, "name": "sw2_double_clicked"},
+    {"time": 5000, "type": "input", "device": 6, "name": "sw1_double_clicked"},
+    {"time": 6000, "type": "input", "device": 6, "name": "sw2_clicked"},
+    {"time": 7000, "type": "input", "device": 5, "name": "chord"},
+    {"time": 8000, "type": "input", "device": 7, "name": "sw1_clicked"},
+    {"time": 9000, "type": "move", "device": 7, "x": 15, "y": 22}
+  ],
+  "devices": [
+    {"name": "Base", "className": "game", "x": 40, "y": 57},
+    {"name": "West", "deviceType": "semaphore", "className": "charger", "x": 14, "y": 22},
+    {"name": "Middle", "deviceType": "semaphore", "className": "charger", "x": 42, "y": 34},
+    {"name": "East", "deviceType": "semaphore", "className": "charger", "x": 66, "y": 26},
+    {"name": "Crown", "deviceType": "semaphore", "className": "artefact", "x": 22, "y": 16, "values": {"chargeRate": 18, "drainRate": 20}},
+    {"name": "Idol", "deviceType": "semaphore", "className": "artefact", "x": 36, "y": 42, "values": {"chargeRate": 18, "drainRate": 20}},
+    {"name": "Mask", "deviceType": "semaphore", "className": "artefact", "x": 58, "y": 20, "values": {"chargeRate": 18, "drainRate": 20}},
+    {"name": "Ann", "deviceType": "semaphore", "className": "pack", "player": "hunter", "x": 27, "y": 54},
+    {"name": "Ben", "deviceType": "semaphore", "className": "pack", "player": "hunter", "x": 30, "y": 54},
+    {"name": "Cat", "deviceType": "semaphore", "className": "pack", "player": "hunter", "x": 33, "y": 54},
+    {"name": "Dan", "deviceType": "semaphore", "className": "pack", "player": "hunter", "x": 36, "y": 54},
+    {"name": "Eve", "deviceType": "semaphore", "className": "pack", "player": "hunter", "x": 39, "y": 54},
+    {"name": "Filip", "deviceType": "semaphore", "className": "pack", "player": "crownKeeper", "x": 42, "y": 54},
+    {"name": "Gus", "deviceType": "semaphore", "className": "pack", "player": "crownKeeper", "x": 45, "y": 54},
+    {"name": "Hana", "deviceType": "semaphore", "className": "pack", "player": "idolKeeper", "x": 48, "y": 54},
+    {"name": "Olga", "deviceType": "semaphore", "className": "pack", "player": "idolKeeper", "x": 51, "y": 54},
+    {"name": "Petr", "deviceType": "semaphore", "className": "pack", "player": "novice", "x": 54, "y": 54, "joinsAt": 60},
+    {"name": "Ivo", "deviceType": "semaphore", "className": "ghost", "player": "ghost", "x": 68, "y": 8},
+    {"name": "Jana", "deviceType": "semaphore", "className": "ghost", "player": "ghost", "x": 72, "y": 8}
+  ]
+}

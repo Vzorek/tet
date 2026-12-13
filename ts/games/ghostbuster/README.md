@@ -6,8 +6,11 @@ artefact is green at the same time.
 The game keeps no win. An organizer placed to see every artefact judges it. The game has no values of the game and the
 root decides nothing, so it needs only a partial root (`root: "partial"`) and plays the same under a full one.
 
-The rules are in `game.ts`, the screens in the `*-generic.ts` adapters. Studio's example plays it with simulated players
-(`studio/examples/ghostbuster/`, [the tutorial](../../../docs/tutorial.md#examples)).
+The rules are in `game.ts`. Every piece plays on a semaphore, its `*-semaphore.ts` adapter ([below](#on-semaphores));
+the `*-generic.ts` adapters are for host tests. Studio's example plays this folder on semaphores, with the simulated
+players of `players.ts` in `scenario.json` ([the tutorial](../../../docs/tutorial.md#examples)); `tet test` plays the
+scenario's `actions` instead: the organizer's gestures on two artefacts, and a pack carried to a charger, which
+`expectations.json` checks.
 
 ## Pieces
 
@@ -76,3 +79,24 @@ gives each artefact its rates.
 | `artefact.goal` | runtime | 90 % of capacity |
 | `artefact.haunted` | runtime | 100 a step |
 | `chargeRate`, `drainRate` of an artefact | setup, then its buttons | none |
+
+## On semaphores
+
+A semaphore ([devices](../../../docs/devices.md#semaphore)) has two buttons, SW1 and SW2, with their gestures, and
+prints what a game shows as text; its 12 lamps are not the game's. Each piece is one:
+
+| Piece | Buttons | Screen |
+|---|---|---|
+| **Pack** | SW1 held fires the beam (its reading `sw1`) | `charge=… beam=…` |
+| **Ghost** | SW1 held makes it angry | `angry=…` |
+| **Charger** | none | `charger` |
+| **Artefact** | SW1: a click raises the charge rate, a double click lowers it. SW2: a click raises the fade, a double click lowers it. Both clicked at once (`chord`) empties it | `green` or `red`, then the charge, the rates and the beams |
+
+**Decisions to revisit:**
+
+- **One button for the beam and the anger.** The rules give a pack and a ghost one button each, so SW1 is it and SW2
+  does nothing. Either button could do it instead.
+- **The organizer's five buttons on two.** The rules' left and right become SW1's double click and click, up and down
+  SW2's click and double click, and enter the chord, which is harder to press by mistake than a click.
+- **The screens are text.** A semaphore cannot show the artefact's green or red panel, or the pack's charge bar of the
+  original, while its lamps are not the game's: it prints the words of the screens above, as the generic adapters do.

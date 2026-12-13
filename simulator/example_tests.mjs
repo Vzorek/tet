@@ -1,4 +1,4 @@
-// Plays Studio's GhostBuster example (docs/tutorial.md) without its page:
+// Plays Studio's GhostBuster example (docs/tutorial.md), on semaphores, without its page:
 // node example_tests.mjs <tet_simulator.js> <folder of the built game>
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
@@ -8,13 +8,14 @@ import ts from "../ts/node_modules/typescript/lib/typescript.js";
 import { SimulatedGame, buttonsOf } from "../studio/simulator/game.js";
 
 const [wasm, built] = process.argv.slice(2).map(path => resolve(path));
-const example = name => readFileSync(new URL("../studio/examples/ghostbuster/" + name, import.meta.url), "utf8");
+const example = name => readFileSync(new URL("../ts/games/ghostbuster/" + name, import.meta.url), "utf8");
 const module = await (await import(pathToFileURL(wasm).href)).default();
 const { outputText } = ts.transpileModule(example("players.ts"), { compilerOptions: { target: "es2022", module: "esnext" } });
 const players = (await import("data:text/javascript," + encodeURIComponent(outputText))).default;
 
 const adapters = new URL("../ts/games/ghostbuster/", import.meta.url);
-const buttons = buttonsOf(Object.fromEntries(readdirSync(adapters).map(name => [name, readFileSync(new URL(name, adapters), "utf8")])));
+const buttons = buttonsOf(Object.fromEntries(readdirSync(adapters).filter(name => name.endsWith(".ts"))
+  .map(name => [name, readFileSync(new URL(name, adapters), "utf8")])));
 
 function begin(seed = 7, scenario = JSON.parse(example("scenario.json"))) {
   const game = new SimulatedGame(module, {
@@ -69,7 +70,7 @@ assert.notEqual(after(7, 60), after(8, 60));
 {
   const game = begin(), { hands } = game.person(game.devices.findIndex(device => device.name === "Ann"));
   assert.throws(() => hands.state.chrage, /a pack has no "chrage"; it has .*charge/);
-  assert.throws(() => hands.hold("trigger"), /no button "trigger" to hold; a pack has button/);
+  assert.throws(() => hands.hold("trigger"), /no button "trigger" to hold; a pack has sw1/);
   game.dispose();
 }
 
