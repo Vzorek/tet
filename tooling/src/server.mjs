@@ -3,9 +3,10 @@ import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve, sep, extname } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
+import { hostname } from "node:os";
 import { runProject } from "./operations.mjs";
 import { AdminStore, RootHost, adminWeb, holdFolder } from "./admin.mjs";
-import { PageChannel, announce, withdraw, sessionFolder } from "./agent.mjs";
+import { PageChannel, announce, withdraw, sessionFolder, projectId } from "./agent.mjs";
 import { SimulatedSession } from "./session.mjs";
 const web = fileURLToPath(new URL("../dist/web", import.meta.url));
 const admin = fileURLToPath(adminWeb).replace(/[\\/]$/, "");
@@ -60,6 +61,7 @@ export async function serve(workspace, { port = 0, serial, studio = true, addres
     throw e;
   }
   const simulated = session ? new SimulatedSession(workspace, folder) : null;
+  const project = await projectId(workspace.root);
   // The person's page, which takes an agent's requests when the agent acts on the person's session (docs/tet.md#agents-in-the-app).
   const channel = session ? null : new PageChannel();
   let origin,
@@ -79,11 +81,11 @@ export async function serve(workspace, { port = 0, serial, studio = true, addres
       res.end(JSON.stringify(value));
     };
     try {
-      if (
-        req.headers.host !== new URL(origin).host ||
-        (req.headers.origin && req.headers.origin !== origin)
-      )
-        return json(403, { error: "Untrusted origin" });
+      if (!trusted(req, address, server.address().port)) return json(403, { error: "Untrusted origin" });
+      // The MCP server of a project says which: one whose studio.json is left from before, at a port that this one took since, acts
+      // on nothing here (docs/tet.md#agents-in-the-app).
+      if (req.headers["x-tet-project"] !== undefined && req.headers["x-tet-project"] !== project)
+        return json(409, { error: "This tet serves another project at that address: start tet studio or tet root in this one" });
       const path = new URL(req.url, origin).pathname;
       // An agent session has simulated devices alone: no admin page, no root.
       if (simulated && (Object.hasOwn(adminLimits, path) || path === "/admin" || path.startsWith("/admin/")))
@@ -250,7 +252,9 @@ export async function serve(workspace, { port = 0, serial, studio = true, addres
         throw e;
       }
     }
-  origin = "http://" + (address.includes(":") ? `[${address}]` : address) + ":" + server.address().port;
+  // Bound to every address, it says the one of this computer to itself.
+  const said = address === "0.0.0.0" ? "127.0.0.1" : address === "::" ? "::1" : address;
+  origin = "http://" + (said.includes(":") ? `[${said}]` : said) + ":" + server.address().port;
   await hold.say({ origin });
   await announce(workspace.root, { origin, token, studio, session });
   return {
@@ -274,6 +278,31 @@ export async function serve(workspace, { port = 0, serial, studio = true, addres
       await hold.release();
     })()),
   };
+}
+
+/// Whether `req` is for this server and from a page of its own, against DNS rebinding and other sites (docs/tet.md#tet-root-folder):
+/// its Host names `port` at the address the server is bound to, at the address of this computer that the request came to, at
+/// `localhost` if that is a loopback one, or at this computer's name (also with `.local`); an Origin, if it says one, is that Host's.
+function trusted(req, address, port) {
+  let host;
+  try {
+    host = new URL("http://" + req.headers.host);
+  } catch {
+    return false;
+  }
+  if (host.username || host.password || host.pathname !== "/" || host.search || host.hash || Number(host.port || 80) !== port) return false;
+  const bracket = (ip) => (ip.includes(":") ? `[${ip}]` : ip);
+  const local = (req.socket.localAddress ?? "").replace(/^::ffff:(?=\d+\.)/, "");
+  const machine = hostname().toLowerCase();
+  const names = [bracket(address), bracket(local), machine, machine + ".local"];
+  if (/^127\.|^::1$/.test(local)) names.push("localhost");
+  if (!names.includes(host.hostname)) return false;
+  if (req.headers.origin === undefined) return true;
+  try {
+    return new URL(req.headers.origin).origin === host.origin;
+  } catch {
+    return false;
+  }
 }
 
 /// A workspace's answer, as the admin service gives it.

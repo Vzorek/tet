@@ -3,7 +3,7 @@
 // watches a session is played here by its requests.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, writeFile } from "node:fs/promises";
 import ts from "typescript";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -12,7 +12,8 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { Workspace, initProject } from "../src/workspace.mjs";
 import { runProject } from "../src/operations.mjs";
 import { serve } from "../src/server.mjs";
-import { sessionName } from "../src/agent.mjs";
+import { PageChannel, sessionName, sessionsOf, studioOf } from "../src/agent.mjs";
+import { SimulatedSession } from "../src/session.mjs";
 import { Board, serial } from "./boards.mjs";
 import { SimulatedGame, buttonsOf } from "../../studio/simulator/game.js";
 import { simulatorAgent } from "../../studio/simulator/agent.js";
@@ -167,6 +168,11 @@ test("an agent plays the game of its own session, which a page of the app watche
   assert.equal(await readFile(join(root, ".tet/studio.json"), "utf8"), person);
   const lock = JSON.parse(await readFile(join(root, ".tet/sessions/agent/tet.lock"), "utf8"));
   assert.deepEqual([lock.command, lock.pid, lock.origin], ["tet studio --session agent", found.pid, found.origin]);
+  // What it says goes to its log, which outlives the MCP server, not to a pipe that would end with it.
+  const log = await realpath(join(root, ".tet/sessions/agent/log"));
+  assert.match(await readFile(log, "utf8"), /^http:\S+$/m);
+  if (process.platform === "linux")
+    for (const fd of [1, 2]) assert.equal(await readlink(`/proc/${found.pid}/fd/${fd}`), log);
 
   const ran = await call("simulator_run");
   assert.equal(ran.isError, false, JSON.stringify(ran.value));
@@ -373,6 +379,9 @@ test("an agent's simulation leaves the person's tet studio on real devices alone
 
   // Sessions by name or port: the agent's own by its port, another by its name; never the person's.
   assert.equal((await call("simulator_state", { session: Number(new URL(found.origin).port) })).value.time, stepped.value.time);
+  // Its port as digits in a text is the same, never a new session's name.
+  assert.equal((await call("simulator_state", { session: new URL(found.origin).port })).value.time, stepped.value.time);
+  assert.equal(sessionName(new URL(found.origin).port), false);
   // The person's port is the person's session, whose page is not open here.
   assert.match((await call("simulator_state", { session: Number(new URL(host.origin).port) })).value, /No page of the app is open/);
   assert.match((await call("simulator_state", { session: "person" })).value, /No page of the app is open/);
@@ -437,4 +446,139 @@ test("of two pages of the person's session, the first takes an agent's requests 
   assert.equal(ran.isError, false, JSON.stringify(ran.value));
   assert.equal((await call("simulator_state", { session: "person" })).value.devices.length, 3);
   assert.deepEqual([first.served(), second.served()], [6, 2]);
+});
+
+test("a page that reloads while it holds an agent's request gives it back at once", async () => {
+  const channel = new PageChannel();
+  const early = () => new Promise((done) => setTimeout(done, 20));
+  // The page takes the request, and reloads: the app asks again under a new name, and gets it.
+  const first = channel.next(null, 1000, "a");
+  const asked = channel.ask("state", {}, 5000);
+  assert.equal((await first).method, "state");
+  const again = await channel.next(null, 1000, "b");
+  assert.equal(again.method, "state");
+  assert.equal(channel.answer(again.id, { result: 7 }), true);
+  assert.equal(await asked, 7);
+
+  // Under the same name, as a page that keeps it: what it took and did not answer, it gets again.
+  const taken = channel.next(null, 1000, "b");
+  const second = channel.ask("run", {}, 5000);
+  const request = await taken;
+  assert.equal((await channel.next(null, 1000, "b")).id, request.id);
+  channel.answer(request.id, { result: "ran" });
+  assert.equal(await second, "ran");
+
+  // A second page that was open all along waits, while the first works on a request: it takes nothing of it.
+  const busy = channel.next(null, 1000, "b");
+  const open = channel.next(null, 100, "c");
+  const third = channel.ask("build", {}, 5000);
+  const working = await busy;
+  assert.equal(working.method, "build");
+  assert.equal(await open, null);
+  await early();
+  assert.equal(await channel.next(null, 50, "c"), null);
+  channel.answer(working.id, { result: "built" });
+  assert.equal(await third, "built");
+  channel.close();
+});
+
+/// A new project in a folder of its own, which goes after `t`, with `players` as its players.ts if given.
+async function project(t, players = null) {
+  const base = await mkdtemp(join(tmpdir(), "tet-agent-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const root = join(base, "game");
+  await initProject(root);
+  if (players) await writeFile(join(root, "players.ts"), players((await readFile(join(root, "players.ts"), "utf8"))));
+  return root;
+}
+
+test("a studio.json left from before acts on no other project's tet at its port", async (t) => {
+  const mine = await project(t), other = await project(t);
+  const board = new Board("0a0000000009", { root: 1, capability: "full", session: "0000beef" });
+  const host = await serve(new Workspace(other), { serial: serial({ "/simulated/r": board }), studio: false });
+  t.after(() => host.close());
+  await fetch(host.origin + "/api/host", {
+    method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "X-Bricks-Admin": "1" }, body: "op=device",
+  });
+  assert.equal((await studioOf(other).root("op=status")).observed.mac, "0a0000000009");
+  // This project's tet root stopped without a word, and the other project's took its port.
+  await mkdir(join(mine, ".tet"), { recursive: true });
+  await writeFile(join(mine, ".tet/studio.json"), JSON.stringify({ origin: host.origin, token: null, pid: process.pid }));
+  await assert.rejects(studioOf(mine).root("op=status"), /another project/);
+  const heard = board.heard.length;
+  await assert.rejects(studioOf(mine).root("op=correct&device=0a0000000001&values=3-7"), /another project/);
+  assert.equal(board.heard.length, heard);
+  // One whose process is gone says that it does not run.
+  const gone = (await import("node:child_process")).spawn(process.execPath, ["-e", ""]);
+  await new Promise((done) => gone.once("exit", done));
+  await writeFile(join(mine, ".tet/studio.json"), JSON.stringify({ origin: host.origin, token: null, pid: gone.pid }));
+  await assert.rejects(studioOf(mine).root("op=status"), /tet studio does not run for this project/);
+});
+
+test("two MCP servers that start the same agent session at once share it", async (t) => {
+  const root = await project(t);
+  const first = sessionsOf(root), second = sessionsOf(root);
+  t.after(async () => {
+    const found = await sessionOf(root).catch(() => null);
+    first.close();
+    second.close();
+    if (found) process.kill(found.pid);
+    for (let i = 0; i < 100 && found && running(found.pid); ++i) await new Promise((done) => setTimeout(done, 100));
+  });
+  const [one, two] = await Promise.all([first.session("both"), second.session("both")]);
+  assert.equal(one.pid, two.pid);
+  assert.equal(one.origin, two.origin);
+});
+
+test("an agent session keeps what Prepare made across games and restarts, and plays the same build again", async (t) => {
+  const root = await project(t);
+  const workspace = new Workspace(root);
+  const folder = join(root, ".tet/sessions/kept");
+  const kept = () => readFile(join(folder, "kept.json"), "utf8").then(JSON.parse);
+  const host = await serve(workspace, { session: "kept" });
+  t.after(() => host.close());
+  const found = { origin: host.origin, token: host.token };
+  assert.match((await pageAsks(found, "/api/tet/session/run", { again: true })).body.error, /No simulation ran yet/);
+  const ran = await pageAsks(found, "/api/tet/agent", { method: "run" });
+  assert.equal(ran.status, 200, JSON.stringify(ran.body));
+  const first = await kept();
+  assert.ok(first.setup && first.session, JSON.stringify(first).slice(0, 200));
+
+  // Play it again from the start: the same build, a new simulation, which takes up the same setup.
+  const again = await pageAsks(found, "/api/tet/session/run", { again: true });
+  assert.equal(again.status, 200, JSON.stringify(again.body));
+  assert.equal(again.body.run, 2);
+  assert.equal(again.body.game.name, "game");
+  const second = await kept();
+  assert.equal(second.setup, first.setup);
+  assert.notEqual(second.session, first.session);
+
+  // The session stops, and starts again: its next game takes up what the folder kept.
+  await host.close();
+  const next = new SimulatedSession(workspace, folder);
+  t.after(() => next.close());
+  await next.answer("run");
+  assert.equal((await kept()).setup, first.setup);
+});
+
+test("an agent session stops a step that takes over 10 seconds, and says why", async (t) => {
+  // A player that, once at a place, loops without an end.
+  const root = await project(t, (text) => text.replace('player.press("discover");', 'while (Date.now()); player.press("discover");'));
+  const session = new SimulatedSession(new Workspace(root), join(root, ".tet/sessions/endless"));
+  t.after(() => session.close());
+  await session.answer("run");
+  await session.answer("speed", { speed: 20 });
+  let why = null;
+  for (const end = Date.now() + 90000; !why && Date.now() < end; await new Promise((done) => setTimeout(done, 500)))
+    why = await session.answer("state").then(() => null, (e) => e.message);
+  assert.match(why, /The simulation was stopped: for 10 seconds it did not answer/);
+  assert.equal(session.watch().ended, why);
+});
+
+test("an engine that stops while a session's game loads says so", async (t) => {
+  // Its process ends as it takes up players.ts; the build's, which reads it too, goes on.
+  const root = await project(t, (text) => 'if ((globalThis as any).process.argv[1].endsWith("session-engine.mjs")) (globalThis as any).process.exit(3);\n' + text);
+  const session = new SimulatedSession(new Workspace(root), join(root, ".tet/sessions/crash"));
+  t.after(() => session.close());
+  await assert.rejects(session.answer("run"), /The simulation's engine stopped while it loaded the game/);
 });

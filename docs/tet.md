@@ -37,7 +37,9 @@ It serves the [admin page](admin.md) alone too, at the address it prints after `
 - **`--listen <port>`**: at this port, and no other; 0 for any free one.
 - **`--port <port>`**: the root's board or gateway is the device at this serial port, as `tet root --port` says.
 - **`--session <name>`**: an [agent session](#agents-in-the-app) of the project instead, with this name: Studio, and a game on
-  simulated devices of its own, without the admin page or a root. The MCP server starts these by itself.
+  simulated devices of its own, without the admin page or a root. The MCP server starts these by itself. A name is small letters,
+  digits and `-`, up to 32 of them, not digits alone, which are a port, and not `person`. As a session has no root, `--session` and
+  `--port` exclude each other, and `tet root` takes no `--session`; `tet` refuses either before it opens anything.
 
 Without `--listen`, each project has a port of its own, so that its address stays the same from one run to the next: the browser
 keeps what the app remembers by the address (the target, the test sessions and **Don't ask again**, the game's setups, the
@@ -51,7 +53,16 @@ folder's path and the session's name, and kept in `.tet/sessions/<name>/port`.
 The admin page and the root of `tet studio` without Studio, for a computer without a screen, such as a Raspberry Pi. It prints the page's address.
 
 - **`--listen <port>`**: at this port; 8787 if not given.
-- **`--address <ip>`**: at this address of the computer; `127.0.0.1` if not given. Anyone who reaches the page controls the root.
+- **`--address <ip>`**: at this address of the computer; `127.0.0.1` if not given, `0.0.0.0` (or `::`) for all of them. Anyone who
+  reaches the page controls the root. Bound to all, it prints its address on this computer; from another, open it at this computer's
+  address or name, such as `http://192.168.1.20:8787/admin/` or `http://raspberrypi.local:8787/admin/`.
+
+It answers only a request whose `Host` names its port at an address or a name of this computer: the address it is bound to, the
+address of this computer that the request came to, `localhost` when that is a loopback one, or the computer's name, also with
+`.local`. A request whose page says another `Origin` than that `Host` is refused as well (`trusted` in `tooling/src/server.mjs`).
+This keeps other sites out: a page elsewhere can neither ask it, nor reach it by a name of its own that it makes lead to this
+computer (DNS rebinding). A name of the computer that the network knows by other means, such as a DNS entry of a router, is not
+known to it: open it by the computer's address or its own name then.
 - **`--port <port>`**: the device at the USB, the root's board or this computer's gateway, is the one at this serial port, such as
   `/dev/ttyACM0`, and no other is looked for. Unsaid, it is the first of the USB serial ports that the system lists that answers;
   a port the system does not list, such as one that a program passes on from a board elsewhere, is found only so. A root with a
@@ -64,7 +75,9 @@ on this computer. The one that serves it holds `.tet/admin/tet.lock`, which says
 address (`holdFolder` in `tooling/src/admin.mjs`), as the admin service holds its workspace with `workspace.lock`. A second
 refuses to start and names the first: `tet studio (process 4242, at http://127.0.0.1:41234) uses this folder already`. It refuses
 before it listens, so it neither takes another port nor changes the one kept in `.tet/studio-port`. The lock
-goes when the first stops; one left by a process that no longer runs is taken over.
+goes when the first stops, also when its terminal is closed; one left by a process that no longer runs is taken over. It is taken
+over by moving it aside and checking that what was moved is the lock that was read: of two that take over the same one at once, the
+one that moved the other's new lock puts it back and gives way, so that one alone holds the folder.
 
 An agent session is held the same way, by its own folder, `.tet/sessions/<name>/`, with its own `tet.lock`: one process a session,
 one session a port, beside the person's `tet studio` and other sessions of the folder.
@@ -121,11 +134,17 @@ Lists the serial ports; devices connected by USB are among them.
 
 Builds the game and installs it on the root at this port, if no game runs there. Preparing and starting it is for the [admin page](admin.md).
 A build that the root would not play, as it holds another build of the game of its revision or a newer one, takes the revision one
-above the newest there, as **▶** does in [the app](app.md#build-and-run): `tet deploy` writes it to `game.build.json`, builds again,
-and says it as `raised` in its result.
+above the newest there, as **▶** does in [the app](app.md#build-and-run): `tet deploy` builds again with it, says it as `raised` in its
+result, and, once the root has taken the game, writes it to `game.build.json`, which a project without one gets then. A deploy that
+the root refuses, such as while a game runs there, leaves `game.build.json` as it was, so that the revision is not raised for nothing.
 
 Given a [bundle](setups.md#bundles) in place of the folder, such as `tet deploy game.tet-bundle --port /dev/ttyACM0`, it installs the
 bundle's game without building, of the revision it has. Its setups are for the admin page.
+
+After installing, it reads the root's games: if the root then plays another build of the game, of a newer revision, the deploy is
+refused, as the admin page refuses such a bundle: `The root plays another build of trail: revision 2 of the bundle is not the newest
+there.` The game stays installed on the root. A refusal is a result, `ok: false` with the `error`, and ends with a code other than 0
+(`install` in `tooling/src/cli.mjs`).
 
 ### `tet monitor --port <port>`
 
@@ -180,8 +199,8 @@ Each game that runs, on real devices or simulated ones, runs in a session of its
 An agent session edits the project's own files, the ones that the person's Studio edits, but its game is its own: its time, its
 players, its simulated root and what Prepare made there (`.tet/sessions/<name>/kept.json`, as the app keeps it for a simulation).
 
-**Choosing a session.** Each simulator tool takes `session`, the name of a session, or the port of one that runs. Without it, the
-tool acts on the agent's own, `agent`. A name that does not run is started, so an agent can play two games side by side. `person`, or
+**Choosing a session.** Each simulator tool takes `session`, the name of a session, or the port of one that runs, as a number or
+as digits in a text (`"24567"`), which no session's name is. Without it, the tool acts on the agent's own, `agent`. A name that does not run is started, so an agent can play two games side by side. `person`, or
 the port of the person's `tet studio`, is the person's own session; no agent session takes that name. `real_state` and `real_correct`
 take no session: they act on the root of the person's `tet studio` or `tet root`.
 
@@ -192,7 +211,12 @@ request to the page, which takes it from `/api/tet/agent/next`, waiting for one,
 what changed there first, and runs as the hammer and **▶** do; the rest is the simulator's `tetSimulator.agent`, as in a session
 (`agentAnswer` in `studio/src/main.ts`). If two pages are open, the first that asked takes every request, for as long as it stays
 open: each names itself (`page` in what it sends to `/api/tet/agent/next`), and one that has not asked again for 3 seconds, and
-answers nothing, is gone. Without a page, a tool says to open the app. An agent's build there gives the real root's page none of its
+answers nothing, is gone. A page asks again only once it has answered what it took, and each load of the app names itself anew: so a
+page that asks for the first time while the one that takes the requests holds one it has not answered, and has not asked since, is
+that page reloaded, and a page that asks under its own name while it holds one lost it. Either way the request goes back to the queue
+at once, and the page that takes the requests now gets it, rather than the agent waiting out the 180 seconds that a request has for an
+answer. A page that is opened while another works on a long request, such as a build, is taken for it reloaded too, and gets that
+request again: the agent gets the first answer of the two. Without a page, a tool says to open the app. An agent's build there gives the real root's page none of its
 setups.
 
 `simulator_run` there plays on simulated devices. While the page shows real devices, it is refused, unless the call says
@@ -228,6 +252,18 @@ The session's requests, with the session's access token:
 The session writes where it listens, and its access token, to `.tet/sessions/<name>/session.json`, readable by its owner alone, and
 removes it when it stops, as `tet studio` does with `.tet/studio.json`. The MCP server finds a session by it, and the person's
 `tet studio` or `tet root` by `.tet/studio.json` (`studioOf`), whose root it asks as the admin page does, at `/api/root`.
+
+A `studio.json` can outlive its `tet`, such as one killed outright, and another project's `tet root` can take the same port since:
+8787 is every project's. So the MCP server takes up a `studio.json` only while the process that wrote it runs, and names its project
+in each request, by a hash of the project folder's path, in the header `X-Tet-Project` (`projectId` in `tooling/src/agent.mjs`).
+A `tet` that serves another project refuses such a request before it acts on it, with `This tet serves another project`. The admin
+page sends no such header, and is asked nothing.
+
+What a session started by the MCP server says, such as its address or a crash of its engine, goes to `.tet/sessions/<name>/log`,
+appended to, and not to the MCP server: a pipe there would end when the MCP server stops reading, and the session with its next
+line. Two MCP servers that start the same session at once share it: the one whose session finds the folder held waits for the
+other's to listen, and takes it up. An engine that stops while the session loads a game says so, as `The simulation's engine stopped
+while it loaded the game`.
 
 A device is its number, counted from 0 as in `scenario.json`, or its name; places are in metres. A simulated player's device that a
 tool presses or moves is taken over first, as in the app: the player stops playing it.

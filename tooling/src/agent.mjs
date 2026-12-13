@@ -3,7 +3,8 @@
 // the person's own page, which `tet studio` passes their requests to; its real tools ask the root of the person's `tet studio` or
 // `tet root`.
 import { spawn } from "node:child_process";
-import { readFile, readdir, rm, writeFile, mkdir } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { open, readFile, readdir, realpath, rm, writeFile, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -13,8 +14,14 @@ export const agentSession = "agent";
 /// What the simulator tools call the person's own `tet studio`, which they act on only when told to.
 export const personSession = "person";
 
-/// Whether `name` can name an agent session: a folder of `.tet/sessions/`; not the person's.
-export const sessionName = (name) => typeof name === "string" && name !== personSession && /^[a-z0-9][a-z0-9-]{0,31}$/.test(name);
+/// Whether `name` can name an agent session: a folder of `.tet/sessions/`; not the person's, nor digits alone, which are a port.
+export const sessionName = (name) => typeof name === "string" && name !== personSession && /^(?!\d+$)[a-z0-9][a-z0-9-]{0,31}$/.test(name);
+
+/// What `tet studio`, `tet root` and an agent session of `project` know their project by, and the MCP server of the same project asks
+/// for (`X-Tet-Project`), so that what it finds at a port that another project's `tet` took since does not act there: its folder's
+/// path, hashed.
+export const projectId = async (project) =>
+  createHash("sha256").update(await realpath(project).catch(() => project)).digest("hex").slice(0, 32);
 
 /// The folder of agent session `name` of `project`: its lock, its port, `session.json` and what its game keeps.
 export const sessionFolder = (project, name) => join(project, ".tet", "sessions", name);
@@ -33,7 +40,8 @@ export const withdraw = (project, session) => rm(studioFile(project, session), {
 
 /// The page's side of the person's `tet studio`, for an agent that acts on the person's session: the page asks for what to do and gets one request at a time, long-polled; what an agent asks
 /// waits for the page's answer. Of several pages, one takes the requests, the first that asked, for as long as it stays: it asks again
-/// within 3 seconds, or answers a request. Then the next that asks takes them.
+/// within 3 seconds, or answers a request. Then the next that asks takes them. A request that a page took is never lost with it: a page
+/// that reloads asks again, under a new name, and what it had yet to answer goes back to the queue, at once (`#lost`).
 export class PageChannel {
   #waiting = [];  // Pages that asked, each `{ page, take }`, `take` a function that takes a request.
   #queue = [];    // Requests that no page took yet.
@@ -65,7 +73,14 @@ export class PageChannel {
   /// Page `page` asks for its next request; null after `ms` without one, or once `signal` says the page went.
   next(signal, ms = 20000, page = "") {
     if (this.#closed) return Promise.resolve(null);
+    // A page asks again only once it has answered what it took: what it has yet to answer, it lost, as a page that reloads does.
+    if ((this.#busy.get(page) ?? 0) > 0) this.#lost(page);
+    // A page that asks for the first time while the one that takes the requests holds some it has not answered, and has not asked
+    // since, is that one reloaded, under a new name (each load of the app names itself anew): what it held goes to the next.
+    else if (!this.#seen.has(page) && this.#holder !== null && this.#holder !== page && (this.#busy.get(this.#holder) ?? 0) > 0)
+      this.#lost(this.#holder, true);
     this.#seen.set(page, Date.now());
+    this.#serve();
     if (this.#taker() === page && this.#queue.length) {
       const request = this.#queue.shift();
       this.#give(page, request);
@@ -90,11 +105,21 @@ export class PageChannel {
     });
   }
 
+  /// The requests that `page` took and has yet to answer go back to the front of the queue, for the page that takes the requests now;
+  /// with `gone`, the page is gone too.
+  #lost(page, gone = false) {
+    const requests = [...this.#pending.values()].filter((one) => one.page === page).map((one) => ((one.page = undefined), one.request));
+    this.#queue.unshift(...requests.sort((a, b) => a.id - b.id));
+    this.#busy.delete(page);
+    if (gone) this.#seen.delete(page);
+  }
+
   /// A page's answer to request `id`: `{ result }` or `{ error }`.
   answer(id, { result, error }) {
     const waiting = this.#pending.get(id);
     if (!waiting) return false;
     this.#pending.delete(id);
+    this.#queue = this.#queue.filter((one) => one.id !== id);
     clearTimeout(waiting.timer);
     this.#done(waiting.page);
     if (error !== undefined) waiting.reject(Error(String(error)));
@@ -128,8 +153,8 @@ export class PageChannel {
         this.#queue = this.#queue.filter((one) => one.id !== id);
         reject(Error("The app did not answer in time"));
       }, ms);
-      this.#pending.set(id, { resolve, reject, timer, page: undefined });
       const request = { id, method, args }, taker = this.#taker(), waiting = this.#waiting.find((one) => one.page === taker);
+      this.#pending.set(id, { resolve, reject, timer, page: undefined, request });
       if (waiting) waiting.take(request);
       else {
         this.#queue.push(request);
@@ -179,25 +204,30 @@ export async function rootView(ask, { since = 0, log = false } = {}) {
 
 /// The MCP server's way to the root of the person's `tet studio` or `tet root` of `project`.
 export function studioOf(project) {
-  /// What `.tet/studio.json` says.
+  const stopped = "tet studio does not run for this project: start it (tet studio, in the project's folder)";
+  /// What `.tet/studio.json` says, while the process that wrote it runs. Each request names the project too, as a `tet` that serves
+  /// another one now at that port refuses it (`X-Tet-Project`).
   async function where() {
+    let found;
     try {
-      return JSON.parse(await readFile(studioFile(project), "utf8"));
+      found = JSON.parse(await readFile(studioFile(project), "utf8"));
     } catch {
-      throw Error("tet studio does not run for this project: start it (tet studio, in the project's folder)");
+      throw Error(stopped);
     }
+    if (!running(found.pid)) throw Error(stopped);
+    return { ...found, project: await projectId(project) };
   }
   return {
     where,
     /// Asks the person's page of the app `method`: its answer, or an error.
     async page(method, args = {}) {
-      const { origin, token } = await where();
+      const { origin, token, project: id } = await where();
       if (!token) throw Error("This is tet root, without the app: the person's session has no simulated devices");
       let response;
       try {
         response = await fetch(origin + "/api/tet/agent", {
           method: "POST",
-          headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+          headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", "X-Tet-Project": id },
           body: JSON.stringify({ method, args }),
         });
       } catch {
@@ -209,12 +239,12 @@ export function studioOf(project) {
     },
     /// A form of the admin page's `/api/root`, to the root of `tet studio`: the parsed answer, or an error with what it said.
     async root(form) {
-      const { origin } = await where();
+      const { origin, project: id } = await where();
       let response;
       try {
         response = await fetch(origin + "/api/root", {
           method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded", "X-Bricks-Admin": "1" },
+          headers: { "Content-Type": "application/x-www-form-urlencoded", "X-Bricks-Admin": "1", "X-Tet-Project": id },
           body: form,
         });
       } catch {
@@ -257,38 +287,34 @@ export function sessionsOf(project) {
     }
   }
 
-  /// Starts `tet studio --session name`, and gives what its `session.json` says once it listens.
+  /// Starts `tet studio --session name`, and gives what its `session.json` says once it listens. What it says goes to `log` in its
+  /// folder, which outlives this server: a pipe to this one would end with it, or once read no more, and the session with its next
+  /// line. If another server started the same session meanwhile, which then holds its folder, that one is it.
   async function start(name) {
-    const child = spawn(process.execPath, [cli, "studio", project, "--session", name, "--no-open"], { stdio: ["ignore", "pipe", "pipe"] });
-    let err = "";
-    child.stderr.on("data", (data) => (err += data));
-    const listening = await new Promise((resolve) => {
-      let out = "";
-      const timer = setTimeout(() => resolve(false), 60000);
-      child.stdout.on("data", (data) => {
-        out += data;
-        if (/^http:\S+$/m.test(out)) {
-          clearTimeout(timer);
-          resolve(true);
-        }
-      });
-      child.once("exit", () => {
-        clearTimeout(timer);
-        resolve(false);
-      });
-    });
-    if (!listening) {
-      child.kill();
-      throw Error(`The agent session ${name} did not start: ${err.trim() || "it said nothing"}`);
+    const folder = sessionFolder(project, name), path = join(folder, "log");
+    await mkdir(folder, { recursive: true });
+    // Appended to, as a session that another server started may write to it still.
+    const log = await open(path, "a", 0o600), from = (await log.stat()).size;
+    let child, exited = false;
+    try {
+      child = spawn(process.execPath, [cli, "studio", project, "--session", name, "--no-open"], { stdio: ["ignore", log.fd, log.fd] });
+    } finally {
+      await log.close();
     }
-    // It says nothing more; what it would say goes nowhere, and the MCP server may end without waiting for it.
-    child.stdout.destroy();
-    child.stderr.destroy();
-    child.unref();
-    started.set(name, child);
-    const found = await alive(name);
-    if (!found) throw Error(`The agent session ${name} did not say where it listens`);
-    return found;
+    child.once("exit", () => (exited = true));
+    for (const end = Date.now() + 60000; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 100))) {
+      const found = await alive(name);
+      if (found && found.pid === child.pid) {
+        child.unref();
+        started.set(name, child);
+        return found;
+      }
+      if (found && exited) return found;
+      if (exited && !running(await readFile(join(folder, "tet.lock"), "utf8").then((text) => JSON.parse(text).pid, () => 0))) break;
+    }
+    child.kill();
+    const said = (await readFile(path).catch(() => Buffer.alloc(0))).subarray(from).toString("utf8").trim();
+    throw Error(`The agent session ${name} did not start: ${said || "it said nothing"}`);
   }
 
   return {
@@ -300,6 +326,8 @@ export function sessionsOf(project) {
         return { ...found, name: personSession, person: true, url: found.origin + "/#tet=" + found.token };
       };
       if (which === personSession) return personal();
+      // A port, also as digits in a text, as a name is never digits alone.
+      if (typeof which === "string" && /^\d{1,5}$/.test(which)) which = Number(which);
       if (typeof which === "number") {
         const names = await readdir(join(project, ".tet", "sessions")).catch(() => []);
         for (const name of names) {
@@ -311,7 +339,7 @@ export function sessionsOf(project) {
         throw Error(`No agent session of this project listens at port ${which}`);
       }
       if (!sessionName(which))
-        throw Error(`A session is named with small letters, digits and -, up to 32 of them, or given by its port; "${personSession}" is the person's own`);
+        throw Error(`A session is named with small letters, digits and -, up to 32 of them, not digits alone, or given by its port; "${personSession}" is the person's own`);
       const found = await alive(which);
       if (found) return found;
       if (!starting.has(which)) starting.set(which, start(which).finally(() => starting.delete(which)));
@@ -324,7 +352,7 @@ export function sessionsOf(project) {
       try {
         response = await fetch(found.origin + "/api/tet/agent", {
           method: "POST",
-          headers: { Authorization: "Bearer " + found.token, "Content-Type": "application/json" },
+          headers: { Authorization: "Bearer " + found.token, "Content-Type": "application/json", "X-Tet-Project": await projectId(project) },
           body: JSON.stringify({ method, args }),
         });
       } catch {

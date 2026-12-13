@@ -3,7 +3,7 @@ import { parseArgs } from "node:util";
 import { resolve, join } from "node:path";
 import { mkdir, readFile, writeFile, lstat, readdir, unlink, stat, access } from "node:fs/promises";
 import { spawn } from "node:child_process";
-import { Workspace, initProject } from "./workspace.mjs";
+import { Workspace, initProject, defaultBuildFile } from "./workspace.mjs";
 import { runProject } from "./operations.mjs";
 import { report } from "./report.mjs";
 const { version } = JSON.parse(
@@ -98,7 +98,7 @@ async function main() {
     if (session !== null) {
       if (!studio) throw Error("--session is for tet studio");
       if (!(await import("./agent.mjs")).sessionName(session))
-        throw Error("A session is named with small letters, digits and -, up to 32 of them");
+        throw Error("A session is named with small letters, digits and -, up to 32 of them, not digits alone");
       if (values.port) throw Error("An agent session has no root: --port is for the person's tet studio");
     }
     const server = await import("./server.mjs");
@@ -124,36 +124,40 @@ async function main() {
       );
       child.unref();
     }
+    // Closing the terminal stops it too, and it takes back what it said in .tet/ (docs/tet.md#agents-in-the-app).
     const stop = () => void host.close();
-    process.once("SIGINT", stop);
-    process.once("SIGTERM", stop);
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, stop);
     return;
   }
   if (!["build", "test", "deploy", "bundle"].includes(command))
     throw Error("Unknown command: " + command);
   if (command === "deploy" && !values.port) throw Error("--port is required");
   // A bundle is deployed as it is: its game goes on the root, and its setups are for the admin page (docs/setups.md#bundles).
+  // It is refused, as on the admin page, if the root then plays another build of the game (`bundleNotPlayed` there).
   if (command === "deploy" && (await stat(root)).isFile()) {
     const { game } = (await bundles()).readBundle(await readFile(root, "utf8"));
-    output({ ok: true, deployment: await install(values.port, game) });
+    const installed = await install(values.port, game, "of the bundle ");
+    output(installed);
+    if (!installed.ok) process.exitCode = 1;
     return;
   }
   // What cannot be built or played is a result too, in JSON (docs/tet.md#tet-test-folder).
-  const build = async () =>
-    runProject((await workspace.read()).project, {
+  const build = (project) =>
+    runProject(project, {
       simulate: command === "test",
       // Unsaid, a long scenario keeps no trace (docs/tet.md#tet-test-folder).
       trace: values.trace ? true : values["no-trace"] ? false : undefined,
     });
-  let result;
+  let result, raisedFile = null;
   try {
-    result = await build();
-    // A build that the root would not play takes the revision it needs, in game.build.json too (docs/tet.md#tet-deploy-folder---port-port).
+    const { project } = await workspace.read();
+    result = await build(project);
+    // A build that the root would not play takes the revision it needs (docs/tet.md#tet-deploy-folder---port-port). It is built so
+    // here; game.build.json says it once the root has taken the game, and a deploy that is refused leaves it as it was.
     const needed = command === "deploy" && result.ok && (await neededRevision(values.port, result.packageBytes));
     if (needed) {
-      const file = join(root, "game.build.json");
-      await writeFile(file, (await bundles()).withRevision(await readFile(file, "utf8"), needed));
-      result = { ...(await build()), raised: needed };
+      raisedFile = (await bundles()).withRevision(project.files["game.build.json"] ?? defaultBuildFile, needed);
+      result = { ...(await build({ ...project, files: { ...project.files, "game.build.json": raisedFile } })), raised: needed };
     }
   } catch (e) {
     output({ ok: false, error: String(e.message ?? e) });
@@ -210,8 +214,11 @@ async function main() {
       );
     }
   }
-  if (command === "deploy" && result.ok)
-    result.deployment = await install(values.port, result.packageBytes);
+  if (command === "deploy" && result.ok) {
+    const { ok, error, deployment } = await install(values.port, result.packageBytes);
+    result = { ...result, ok, ...(error && { error }), ...(deployment && { deployment }) };
+    if (ok && raisedFile) await writeFile(join(root, "game.build.json"), raisedFile);
+  }
   output(
     command === "test"
       ? { ...report(result), ...(result.traced === false ? { traced: false } : {}) }
@@ -230,12 +237,22 @@ async function neededRevision(port, packageBytes) {
     await controller.close();
   }
 }
-/** Installs a game's package on the root at `port`. */
-async function install(port, packageBytes) {
+/**
+ * Installs a game's package on the root at `port`: `{ ok, deployment }`, or `{ ok: false, error }` if the root refuses it, or then plays
+ * another build of the game, as the admin page refuses a bundle (`bundleNotPlayed`). `of` names where the revision comes from.
+ */
+async function install(port, packageBytes, of = "") {
   const controller = await (await import("./devices.mjs")).openDevice(port);
   try {
+    const build = await controller.inspect(packageBytes);
     await controller.request("status");
-    return await controller.request("install-package", packageBytes);
+    const deployment = await controller.request("install-package", packageBytes);
+    const playing = (await controller.request("catalog")).games.find((game) => game.selected && game.name === build.name);
+    if (playing?.id !== build.id)
+      return { ok: false, error: `The root plays another build of ${build.name}: revision ${build.revision} ${of}is not the newest there.`, deployment };
+    return { ok: true, deployment };
+  } catch (e) {
+    return { ok: false, error: String(e.message ?? e) };
   } finally {
     await controller.close();
   }

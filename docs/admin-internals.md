@@ -54,7 +54,7 @@ Only one program may hold the root's console.
 
 The `serialport` package is loaded only when a USB device is first listed or opened: without its native part, the pages and the workspace still work, and the list of devices and the pick say what is missing.
 
-The root runs in the `tet` process, not in the page, so that every client of that process reaches the same root, and the `tet` package needs nothing but Node.js: no native admin service. `tet root` listens at `127.0.0.1:8787`; `--address` and `--listen` change that. Anyone who reaches it at another address controls the root: it asks for no password.
+The root runs in the `tet` process, not in the page, so that every client of that process reaches the same root, and the `tet` package needs nothing but Node.js: no native admin service. `tet root` listens at `127.0.0.1:8787`; `--address` and `--listen` change that. Anyone who reaches it at another address controls the root: it asks for no password. Which `Host` and `Origin` it answers is in [`tet root`](tet.md#tet-root-folder).
 
 ## Talking to the root
 
