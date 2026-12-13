@@ -325,6 +325,69 @@ void cards_in_provisioning(Field& field) {
     field.run(field._now + 3000);
 }
 
+/**
+ * Under a partial root no device says that a correction arrived (docs/sessions.md#provisioning): the root sends a
+ * device's pending corrections of the phase folded into one, so a second correction reaches a device that applied the
+ * first, the later value winning, and `corrections` lists them as sent once the phase ends. Folded, they set at most 16
+ * values.
+ */
+void corrections_fold_under_a_partial_root(Field& field) {
+    using Write = tet::partial::Correction::Write;
+    using CorrectionStatus = tet::partial::Corrections::Status;
+    field.root().device().pause(field._now);
+    field.run(field._now + 2000);
+    field.root().provision(true, field._now);
+    field.run(field._now + 2000);
+    require(field.a().provisioning());
+
+    const auto& game = *field.a().game();
+    const auto served = box(field.a(), 0), wares = box(field.a(), 1);
+    const std::vector<Write> first{{.code = game.field(0).code, .value = served + 1},
+                                   {.code = game.field(1).code, .value = wares + 1}};
+    const auto one = field.root().correct(a_mac, first, field._now);
+    field.run(field._now + 3000);
+    require(field.a().partial()->local()->corrected() == one && box(field.a(), 0) == served + 1);
+
+    const Write back{.code = game.field(0).code, .value = served};
+    const auto two = field.root().correct(a_mac, {&back, 1}, field._now);
+    field.run(field._now + 3000);
+    require(field.a().partial()->local()->corrected() == two && box(field.a(), 0) == served &&
+            box(field.a(), 1) == wares + 1);
+
+    std::vector<Write> many;
+
+    for (std::uint32_t code = 1; code <= 15; ++code)
+        many.push_back({.code = code, .value = 1});
+
+    std::string refused;
+
+    try {
+        field.root().correct(a_mac, many, field._now);
+    } catch (const std::invalid_argument& error) {
+        refused = error.what();
+    }
+
+    require(refused == "a device takes at most 16 values in one phase under a partial root");
+
+    const Write restore{.code = game.field(1).code, .value = wares};
+    const auto three = field.root().correct(a_mac, {&restore, 1}, field._now);
+    field.run(field._now + 3000);
+    require(field.a().partial()->local()->corrected() == three && box(field.a(), 0) == served &&
+            box(field.a(), 1) == wares);
+
+    field.root().provision(false, field._now);
+    field.root().start(field._now);
+    field.run(field._now + 2000);
+    const auto& corrections = field.root().partial()->root()->corrections();
+
+    for (const auto& entry : corrections.entries()) {
+        const auto number = entry.correction.number;
+
+        if (number == one || number == two || number == three)
+            require(corrections.status(entry) == CorrectionStatus::Sent);
+    }
+}
+
 /// The build's card layout for the example truck, and the reasons a package is refused.
 void package_carries_the_card_layout(const std::string& packages) {
     const auto bytes = tet::test::read_package(packages, "trucks");
@@ -1705,6 +1768,7 @@ int main(int argc, char** argv) {
     Field field(packages, "trucks-partial", tet::RootType::Partial);
     guest_requests_under_a_partial_root(field);
     cards_in_provisioning(field);
+    corrections_fold_under_a_partial_root(field);
     guest_buys_under_a_partial_root(field);
     host_requests_first_after_a_cut(field);
     visits_in_halves(field);

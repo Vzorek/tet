@@ -242,13 +242,13 @@ on one line. All but the mac is decimal.
 - **Under a full root**: while paused, after the first start; with `corrections: "liveCorrections"`, at any time.
 - **In provisioning**, under either root: also before the first start. `<mac>` may also be a card on a host's reader.
 
-A partial root does not check the codes; the device skips those it does not have.
+A partial root does not check the codes; the device skips those it does not have. It sends a device's corrections of one phase together, so together they set at most 16 values: one more is refused ([provisioning](sessions.md#provisioning)).
 
 NOTE: `fields` prints codes in hexadecimal without `0x`. A value that is no number, and all after it, is ignored.
 
 ### `corrections`
 
-*Root.* Prints `TET CORRECTION <number> <mac> pending|delivered|undelivered|sent` for each, the number decimal. Result: how many. `sent`: under a partial root, a device does not say that one arrived.
+*Root.* Prints `TET CORRECTION <number> <mac> pending|delivered|undelivered|sent` for each, the number decimal. Result: how many. `pending`: still sent, in its phase or live. `delivered`: the device's record of it came back, or a host said that it wrote it to a card. `undelivered`: its phase ended first. `sent`: under a partial root, whose devices do not say what arrived, its phase ended while it was sent, folded with the device's later corrections of that phase.
 
 ## For tests
 

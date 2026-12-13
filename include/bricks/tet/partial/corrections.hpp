@@ -211,10 +211,13 @@ struct CorrectionFrame {
 
 /**
  * @brief A root's corrections in a session: each one issued, and whether it arrived: a device's `X` record, or a host's
- * word that it wrote a card's. It sends each device's oldest pending one, many devices' in one frame, one frame a second
- * at most, each frame from where the last stopped: one of a phase while the session stays in it, as another phase ends
- * it undelivered; a `live` one until it arrives. Under a partial root no `X` record comes back: a device's are then only
- * sent. Rebuilt from the root's journal at boot.
+ * word that it wrote a card's. It sends one correction a device, many devices' in one frame, one frame a second at most,
+ * each frame from where the last stopped: one of a phase while the session stays in it, as another phase ends it
+ * undelivered; a `live` one until it arrives. A device takes only a correction newer than the last it applied, so under
+ * a full root, whose devices' `X` records come back, the one sent is the device's oldest pending one. Under a partial
+ * root none comes back, so the one sent is all the device's pending ones folded together (`folded`): the newest's
+ * number, and the writes of all, in order, a later write of a value replacing an earlier one. Rebuilt from the root's
+ * journal at boot.
  */
 class Corrections final : public Airtime::Source {
   public:
@@ -262,10 +265,36 @@ class Corrections final : public Airtime::Source {
         m_entries.push_back({.correction = std::move(correction)});
     }
 
-    /// Device `device`'s `X` record of correction `number` arrived.
+    /// Whether `correction` may be issued: under a partial root, folded with its device's pending ones, it still sets at
+    /// most `Correction::max_writes` values.
+    bool fits(const Correction& correction) const {
+        if (confirmed)
+            return correction.writes.size() <= Correction::max_writes;
+
+        auto out = folded(correction.device, correction.pause);
+
+        if (!out)
+            return correction.writes.size() <= Correction::max_writes;
+
+        fold(*out, correction);
+        return out->writes.size() <= Correction::max_writes;
+    }
+
+    /// Device `device`'s `X` record of correction `number` arrived; under a partial root, a host's word that it wrote
+    /// it to a card, which also brings the older pending ones of its phase that were folded into it.
     void delivered(DeviceId device, std::uint32_t number) {
+        const auto found = std::ranges::find_if(m_entries, [&](const Entry& entry) {
+            return entry.correction.device == device && entry.correction.number == number;
+        });
+
+        if (found == m_entries.end())
+            return;
+
         for (auto& entry : m_entries) {
-            if (entry.correction.device == device && entry.correction.number == number)
+            const auto& c = entry.correction;
+
+            if (c.device == device && (c.number == number || (!confirmed && c.number < number &&
+                                                               c.pause == found->correction.pause && c.event == 0)))
                 entry.delivered = true;
         }
     }
@@ -288,29 +317,31 @@ class Corrections final : public Airtime::Source {
         if (m_sent && local_ms < *m_sent + resend_ms)
             return std::nullopt;
 
-        // Each device's oldest: a device takes only corrections newer than the last it applied.
-        std::vector<const Correction*> due;
+        // One a device: its oldest pending one, or under a partial root all of them folded together.
+        std::vector<Correction> due;
 
         for (const auto& entry : m_entries) {
             const auto device = entry.correction.device;
 
-            if (status(entry) == Status::Pending &&
-                std::ranges::none_of(due, [&](const Correction* known) { return known->device == device; }))
-                due.push_back(&entry.correction);
+            if (status(entry) != Status::Pending ||
+                std::ranges::any_of(due, [&](const Correction& known) { return known.device == device; }))
+                continue;
+
+            due.push_back(confirmed ? entry.correction : *folded(device, entry.correction.pause));
         }
 
         // By device, from the one after the last frame's last.
         std::ranges::sort(due, {}, &Correction::device);
-        std::ranges::rotate(due, std::ranges::find_if(due, [&](const Correction* c) { return c->device > m_last; }));
+        std::ranges::rotate(due, std::ranges::find_if(due, [&](const Correction& c) { return c.device > m_last; }));
         CorrectionFrame frame{.session = m_session};
         std::size_t size = CorrectionFrame::header_bytes;
 
-        for (const auto* correction : due) {
-            if (!frame.corrections.empty() && size + correction->size() > packed_bytes)
+        for (auto& correction : due) {
+            if (!frame.corrections.empty() && size + correction.size() > packed_bytes)
                 break;
 
-            frame.corrections.push_back(*correction);
-            size += correction->size();
+            size += correction.size();
+            frame.corrections.push_back(std::move(correction));
         }
 
         const auto bytes = frame.corrections.empty() ? std::nullopt : frame.write(output);
@@ -332,6 +363,42 @@ class Corrections final : public Airtime::Source {
 
     std::uint32_t now() const {
         return phase ? phase() : 0;
+    }
+
+    /// Device `device`'s pending corrections of phase `pause` folded into one, in order (`fold`); nothing if it has
+    /// none. A merge is not folded: the first pending one stands alone.
+    std::optional<Correction> folded(DeviceId device, std::uint32_t pause) const {
+        std::optional<Correction> out;
+
+        for (const auto& entry : m_entries) {
+            const auto& c = entry.correction;
+
+            if (c.device != device || c.pause != pause || status(entry) != Status::Pending)
+                continue;
+
+            if (!out)
+                out = c;
+            else if (out->event == 0 && c.event == 0)
+                fold(*out, c);
+        }
+
+        return out;
+    }
+
+    /// Folds the newer correction `later` into `into`: its number, and its writes over `into`'s.
+    static void fold(Correction& into, const Correction& later) {
+        into.number = later.number;
+
+        for (const auto& write : later.writes) {
+            const auto same = std::ranges::find_if(into.writes, [&](const Correction::Write& known) {
+                return known.code == write.code && known.key == write.key;
+            });
+
+            if (same == into.writes.end())
+                into.writes.push_back(write);
+            else
+                same->value = write.value;
+        }
     }
 };
 
