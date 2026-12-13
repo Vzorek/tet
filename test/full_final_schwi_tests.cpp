@@ -554,6 +554,37 @@ void live_corrections(const std::vector<std::uint8_t>& package) {
 }
 
 /**
+ * Provisioning under "liveCorrections" (docs/sessions.md#provisioning): the organizer sets a device's values there too;
+ * such a correction belongs to provisioning's phase, as under the default mode, and one made after it is live again.
+ */
+void live_corrections_in_provisioning(const std::vector<std::uint8_t>& package) {
+    Field field(package);
+    field.open();
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.pause(local); });
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.provision(true, local); });
+    require(field.settle([&] { return field.node(Ann).provisioning(); }), "Ann hears of provisioning");
+
+    const auto set = correct(field, Ann, {write(field, LiveEcto, 4)});
+    const auto entry = [&](std::uint32_t number) {
+        for (const auto& known : field.run(Root).root()->corrections().entries()) {
+            if (known.correction.number == number)
+                return known.correction;
+        }
+
+        throw std::runtime_error("no such correction");
+    };
+    require(entry(set).pause == field.node(Root).device().state().timeline.phase(), "it belongs to provisioning");
+    require(field.settle([&] { return status(field, set) == Status::Delivered && field.agreed(Ann); }, 20'000ms),
+            "delivered in provisioning");
+    require(field.value(Ann, LiveEcto) == 4 && field.root(Ann, LiveEcto) == 4, "set on her device and in the root's view");
+
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.provision(false, local); });
+    const auto paused = correct(field, Ann, {write(field, LiveEcto, 2)});
+    require(entry(paused).pause == tet::partial::Correction::live, "after provisioning a correction is live");
+    std::cout << "live corrections in provisioning: tied to its phase\n";
+}
+
+/**
  * Provisioning (docs/sessions.md): from a pause, also before the first start, the organizer sets a device's values; a
  * correction belongs to its phase, so one made in the plain pause ends when provisioning begins, and the game starts
  * only once provisioning is left. The device shows its provisioning screen.
@@ -920,6 +951,7 @@ int main(int argc, char** argv) {
     corrections(read_package(argv[1], "lights-score"));
     live_corrections(read_package(argv[1], "lights-score-live"));
     provisioning(read_package(argv[1], "lights-score"));
+    live_corrections_in_provisioning(read_package(argv[1], "lights-score-live"));
     expected_hours(read_package(argv[1], "lights-score"));
     invariants(read_package(argv[1], "full-invariants"));
     relaying(read_package(argv[1], "lights-score"), true);

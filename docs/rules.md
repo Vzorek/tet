@@ -243,6 +243,8 @@ NOTE: a session has room for some hundred of them. Use them for what matters: a 
 
 A question to the root, with either kind of root. A device sends it with `.send({ ... })`; the root's `on` decides, as requests arrive. There is no answer: the root can send a timeline event.
 
+Under a partial root a device keeps its requests until the root acknowledges them, at most 64 (`Outbox::capacity`). With 64 unacknowledged, as when the root is long out of reach, an event that would send one more is refused, without a word, until the root acknowledges some: its button does nothing (`LocalPlay::room`). A device makes at most 65,535 requests in a session; then it stops with `Requests` ([troubleshooting](troubleshooting.md#a-device-shows-an-error)).
+
 ```
 const claim = game.request("claim", { team: event.u32(0, 1) });
 player.on("claim", claim.send({ team: player.params.team }));

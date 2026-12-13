@@ -248,7 +248,7 @@ NOTE: `fields` prints codes in hexadecimal without `0x`. A value that is no numb
 
 ### `corrections`
 
-*Root.* Prints `TET CORRECTION <number> <mac> pending|delivered|undelivered|sent` for each, the number decimal. Result: how many. `pending`: still sent, in its phase or live. `delivered`: the device's record of it came back, or a host said that it wrote it to a card. `undelivered`: its phase ended first. `sent`: under a partial root, whose devices do not say what arrived, its phase ended while it was sent, folded with the device's later corrections of that phase.
+*Root.* Prints `TET CORRECTION <number> <mac> pending|delivered|undelivered|sent` for each, the number decimal. Result: how many. `pending`: still sent, in its phase or live. `delivered`: the device's record of it came back, or a host said that it wrote it to a card. `undelivered`: its phase ended first; under a full root it may still turn `delivered`, when the device's record of it, applied in its phase, comes late. `sent`: under a partial root, whose devices do not say what arrived, its phase ended while it was sent, folded with the device's later corrections of that phase.
 
 ## For tests
 

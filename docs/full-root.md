@@ -56,7 +56,7 @@ At most once a second the root checks the game's [invariants](rules.md#invariant
 
 ## Corrections
 
-While the game is paused, after its first start, `correct` on the console sets values of a device. The root floods the correction each second until the device's record of it (`X`) comes back. What has not arrived when the game goes on, or when [provisioning](sessions.md#provisioning) begins or ends, is dropped.
+While the game is paused, after its first start, `correct` on the console sets values of a device. The root floods the correction each second until the device's record of it (`X`) comes back. What has not arrived when the game goes on, or when [provisioning](sessions.md#provisioning) begins or ends, is no longer sent, and is listed as undelivered. A device that applied it in time and whose record comes later makes it delivered still.
 
 This is the only way to change a device's own state but by the game's rules. With [live corrections](#live-corrections) the organizer corrects at any time, and a merge may change it too.
 

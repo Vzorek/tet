@@ -39,7 +39,7 @@ A message goes to the neighbors, to everyone (*flooded*), or toward the root, wh
 | `'r'` summary | the register's counter, session and root, the sender's clock, the latest clock it knows of, how many devices from the root's clock it is | to neighbors, 0.1 to 2 s apart (Trickle), once the register is 10 s old; to ask a neighbor that is ahead |
 | `0xc3` join | session, id, class, setup row, whether a class is stored on it, whether it started over, device type, name | to the root |
 | `0xcb` link | session, what, then for a class, none or blink the device's id (and the class); for joined each device's id, class and owner number, up to 130 | joined: flooded by the root, gathered for half a second; the rest to neighbors |
-| `0xcc` card | session, the card's id, class and label, the last correction written to it | to the root, by its host |
+| `0xcc` card | session, the card's id, class and label, the last correction written to it | to the root, by its host: once a card has lain on its reader for 2 s, then each minute while it stays; twice, 10 s apart, once it is gone |
 
 Only the root gives out games and setups, to devices that hear it straight (`replicator.hpp`). Devices pass none on. A setup is fetched again when its hash is not the register's.
 
@@ -65,9 +65,11 @@ Only the root gives out games and setups, to devices that hear it straight (`rep
 
 ## Getting to the root
 
-A device numbers its events and sends those the root has not acknowledged: at once, after 1 second, after 2, 4, and then every 8 (`radio/uplink.hpp`). It never gives up. In a running game with shared values they give way to those: they wait up to a minute, and are sent again after 5 seconds, then up to every 5 minutes.
+A device numbers its events and sends those the root has not acknowledged: at once, after 1 second, after 2, 4, and then every 8 (`radio/uplink.hpp`). It never gives up. In a running game with shared values they give way to those: a frame waits up to a minute to fill, one not acknowledged is sent again after 5 seconds, then ever more rarely, up to every 5 minutes, and after an acknowledgement the next frame waits 10 times as long as the acknowledgement took to come, at most 5 minutes, and at least 15 seconds or, if shorter, as long as that frame waited for it.
 
-With a full root, a device that does not hear the root also keeps other devices' events for up to ten minutes, and passes them on when it hears the root again (`bayou/relay.hpp`). It keeps them by each device's id and owner number, and drops them once the root's acknowledgement for that number covers them.
+Under a partial root, a device's requests that the root has not acknowledged are at most 64: then the device refuses events that would send more ([`game.request`](rules.md#gamerequestname---)).
+
+With a full root, a device that does not hear the root streams its own events: a frame each second, each going on after the last event it sent, back to the oldest after the newest, so that a device passing by carries the whole backlog (`Uplink::stream`). It also keeps other devices' events, and passes them on when it hears the root again (`bayou/relay.hpp`), and the root's acknowledgements to those devices. It keeps them in a ring of 4 KB of RAM, where a new one pushes out those worth least, of equal ones the oldest, and none older than ten minutes; the root's acknowledgements only for the last 16 devices it carried for (`Relay::ring_bytes`, `Relay::max_clients`). That is a few dozen frames, not ten minutes of a crowd's events. It keeps them by each device's id and owner number, and drops them once the root's acknowledgement for that number covers them.
 
 ## Neighbors
 
