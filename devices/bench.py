@@ -227,10 +227,13 @@ def string(text):
     return struct.pack('<H', len(raw)) + raw
 
 
+format_version = 4  # tet::format_version (include/bricks/tet/format.hpp): a setup of another is refused
+
+
 def setup(name, number, game, entries):
     """A setup with the number the organizer chose, as `tet::encode(const Setup&)`: rows of (mac, {key code: value},
     class), without the class for a board that declares its own."""
-    out = b'S' + struct.pack('<H', number) + string(name) + string(game) + struct.pack('<BBH', 0, 0, len(entries))
+    out = b'S' + struct.pack('<HH', format_version, number) + string(name) + string(game) + struct.pack('<BBH', 0, 0, len(entries))
     for mac, values, *name in entries:
         row_class = name[0].encode() if name else b''
         out += struct.pack('<B', 1) + struct.pack('<Q', mac)[:6]
