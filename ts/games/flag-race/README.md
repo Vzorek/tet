@@ -24,9 +24,8 @@ the team, below it a flag while carrying, then the whole panel the winner's colo
 ([screens](../../../docs/screens.md#the-logic-boards)), so that `tet test` and `tet studio` open this folder on its own.
 
 `scenario.json` plays setup 1's teams: A, a Logic board, picks up the flag; B, beside it, scores 10 times and claims, and
-the foxes win; then the organizer awards the owls. `expectations.json` checks the end. C, an owl, is a `generic` device:
-in the simulator a `robodeck` device fails as it loads, with `InternalError: out of memory` (not yet fixed), so the scenario
-does not play the RoboDeck adapter.
+the foxes win; then the organizer awards the owls. C, an owl, is a RoboDeck, whose panel ends in the foxes' red.
+`expectations.json` checks the end.
 
 `test/flag-race.test.ts` checks the build; `flag_race_schwi_tests` plays it over Schwi
 (`scenarios`, six devices; `congestion`, twenty). Results are in the spec's

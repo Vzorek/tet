@@ -5,7 +5,7 @@
     { "name": "Root", "className": "game", "x": 10, "y": 10 },
     { "name": "A", "className": "player", "x": 12, "y": 10, "values": { "team": 0 }, "deviceType": "logic-v2.1" },
     { "name": "B", "className": "player", "x": 13, "y": 10, "values": { "team": 0 } },
-    { "name": "C", "className": "player", "x": 14, "y": 11, "values": { "team": 1 } }
+    { "name": "C", "className": "player", "x": 14, "y": 11, "values": { "team": 1 }, "deviceType": "robodeck" }
   ],
   "actions": [
     { "time": 1000, "type": "command", "name": "start" },
