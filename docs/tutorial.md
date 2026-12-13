@@ -153,7 +153,7 @@ Press **▶**, then **1×** until it says 10×. Press the fire's dot: it goes ou
 Help them:
 
 1. Open the panel on the right. Under *Game values*, set `warmth` to 30 and press Enter. Now the fire lasts.
-2. Press Ann's dot, then the hand in her box. She is yours: pull her dot, and press her button. Press the hand again, and she goes on alone.
+2. Press Ann's dot, then the hand in her box. She is yours: pull her dot, and press her button. Press the hand again, and she goes on alone. A player who carries cards has a card icon for each: at a station with a reader, press it twice to hold the card there, and once more to take it away.
 3. Press the pen. In `players.ts`, let them chop five times. In `game.ts`, let them give five pieces at once, with `atLeast(5)` and `subtract(5)`, and make `warmth` 25.
 
 Like this you find the numbers that make a game fun, before anybody goes outdoors.
@@ -162,9 +162,11 @@ Like this you find the numbers that make a game fun, before anybody goes outdoor
 
 ### `scenario.json`
 
-- **`devices`**: each with its `name`, `className`, and place in metres. `player` is a kind from `players.ts`. `values` are its setup values. `joinsAt` and `leavesAt`, in seconds, are for one who comes late or goes home.
+- **`devices`**: each with its `name`, `className`, and place in metres. `player` is a kind from `players.ts`. `values` are its setup values. `joinsAt` and `leavesAt`, in seconds, are for one who comes late or goes home. `deviceType` picks its [device adapter](screens.md), `generic` if left out. `identifier` is its [persistent name](console.md), which its setup row then matches, for `setup.fromIdentifier`. `cards` are the [cards](cards.md#in-the-simulator) a player carries. `"device": false` is a player who carries no device, only cards: it has no class and nothing on the radio.
+- **`cards`**: loose cards, which every player may hold to a reader.
 - **`values`**: the game's setup values.
 - **`touch`**, **`near`**: in metres. With them, the radio reaches everyone.
+- **`tickMs`**: every device's hardware posts the input `tick` this often, as an [`rg_box`](screens.md) does each second.
 - **`field`**: `{ "width": 80, "height": 60 }`.
 - **`seed`**: the same number plays the same game.
 
@@ -175,7 +177,7 @@ Each kind of player has `objectives`, a `speed` in metres a second, and:
 - **`onObjectiveReached(player, place)`**: what to do there.
 - **`strategy(player, place)`**: where to go next, by weight: `{ fire: 3, west: 1 }`. Without it, the objective's `transitions`, or anywhere.
 
-A `player` can `press(<button>)`, `hold(<button>)` and `release(<button>)`. It knows its `state`, what its screen has `shown`, the `time`, what it last `saw(<device>)` show, and a `random()` number.
+A `player` can `press(<button>)`, `hold(<button>)` and `release(<button>)`, and `present(<card>, <station>, <input>)`: hold one of its `cards` to a station at touch distance, for a visit ([cards](cards.md#in-the-simulator)). It knows its `state`, what its screen has `shown`, the `time`, what it last `saw(<device>)` show, and a `random()` number.
 
 NOTE: keep the full root, the default. With `root: "partial"` the simulator shows the dots, but not their state.
 

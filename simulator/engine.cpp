@@ -2,8 +2,10 @@
 
 #include "bricks/tet/node.hpp"
 #include "bricks/schwi/visualization.hpp"
+#include "support/fake_card.hpp"
 #include "support/recording_hardware.hpp"
 #include "../computer/root_console.hpp"
+#include "bricks/tet/device_identifier.hpp"
 #include "support/schwi_common.hpp"
 
 #include <algorithm>
@@ -99,6 +101,9 @@ struct Resident {
     std::function<std::uint64_t(std::size_t)> mac_of; ///< A device's MAC by its index.
     std::optional<schwi::Context> context;            ///< Of the event being handled.
     std::size_t frames = 0;
+    // What the firmware's loop watches to read the card on the reader once more (`Node::started_session`, `revisits`).
+    std::uint32_t started_session = 0;
+    std::uint32_t revisits = 0;
 
     Resident(DeviceConfig device, std::size_t index, std::uint32_t seed)
         : config(std::move(device)), index(index), random((std::uint64_t{seed} << 32) + index) {}
@@ -123,6 +128,10 @@ struct Resident {
             config.device_type, config.class_name, MeshNetwork::payload_bytes, index == 0, [this] { return random(); },
             RootType::Full);
         auto& node = *powered->node;
+        started_session = revisits = 0;
+
+        if (!config.identifier.empty())
+            node.set_identifier(config.identifier);
 
         node.send = [this](const bricks::disnet::mesh::SendOptions& options, std::span<const std::uint8_t> payload) {
             ++frames;
@@ -168,6 +177,41 @@ struct State {
     std::unique_ptr<Resident> resident;
 };
 
+/// A card and where it lies: an NTAG in memory, which keeps what visits wrote on it.
+struct Card {
+    CardConfig config;
+    tet::test::FakeCard tag;
+    std::optional<std::size_t> host; ///< The device whose reader it lies on.
+    std::string input;               ///< What it was held there for, for a visit once more.
+    std::string fields = "[]";       ///< Its values as its last committed visit left them, as `fields_json` gives them.
+    std::string class_index = "null";
+
+    Card(CardConfig card, std::uint16_t serial) : config(std::move(card)), tag(serial, config.pages) {
+        tag._present = false;
+    }
+};
+
+const char* outcome_name(bayou::Host::Visit::Outcome outcome) {
+    using Outcome = bayou::Host::Visit::Outcome;
+
+    switch (outcome) {
+    case Outcome::Committed:
+        return "Committed";
+    case Outcome::NoEvent:
+        return "NoEvent";
+    case Outcome::NotCommitted:
+        return "NotCommitted";
+    case Outcome::Ambiguous:
+        return "Ambiguous";
+    case Outcome::Rejected:
+        return "Rejected";
+    case Outcome::NotHosted:
+        return "NotHosted";
+    }
+
+    return "NotHosted";
+}
+
 schwi::Config radio_config(const Scenario& scenario) {
     if (!std::isfinite(scenario.range) || scenario.range <= 0 || scenario.range > 1'000'000)
         throw std::invalid_argument("range must be in (0,1000000]");
@@ -206,6 +250,8 @@ struct Engine::Impl {
             std::declval<std::function<void(schwi::Context&, State&, const schwi::ObjectiveReached&)>>())));
 
     static constexpr std::size_t max_devices = 64;
+    /// As many as a setup has card rows.
+    static constexpr std::size_t max_cards = 32;
     /// The longest a game is simulated: a day.
     static constexpr std::uint64_t max_ms = 24 * 3600 * 1000;
 
@@ -215,6 +261,7 @@ struct Engine::Impl {
     schwi::Simulation sim;
     std::vector<schwi::TypedDeviceHandle<State>> devices;
     std::vector<std::uint64_t> macs;
+    std::vector<std::unique_ptr<Card>> cards;
     tet::computer::RootConsole<tet::test::Node> console{[this](auto run) { act(0, std::move(run)); }};
     std::uint16_t setup = 1;
     std::uint64_t now = 0;
@@ -233,8 +280,14 @@ struct Engine::Impl {
 
         next_poll = scenario.poll_ms;
 
+        if (scenario.tick_ms && (scenario.tick_ms < scenario.poll_ms || scenario.tick_ms > 3'600'000))
+            throw std::invalid_argument("tickMs must be between pollMs and an hour");
+
         for (const auto& device : scenario.devices)
             add_device(device);
+
+        for (const auto& card : scenario.cards)
+            add_card(card);
 
         if (scenario.session)
             create_session();
@@ -291,12 +344,22 @@ struct Engine::Impl {
         if (device.name.empty())
             device.name = i == 0 ? "Root" : "Device " + std::to_string(i);
 
+        if (!device.identifier.empty() && !valid_device_identifier(device.identifier))
+            throw std::invalid_argument("an identifier is 1 to 12 ASCII letters, digits, '-' or '_'");
+
         added = std::make_unique<Resident>(device, i, scenario.seed);
         macs.push_back(device.mac);
         devices.push_back(sim.add_device(type));
         sim.set_position(devices.back(), {.x = device.x, .y = device.y});
         auto& resident = this->resident(i);
         resident.now = now;
+
+        if (!device.device) {
+            if (!device.class_name.empty() || !device.values.empty() || !device.identifier.empty())
+                throw std::invalid_argument(device.name + " carries no device, so it has no class, values or identifier");
+
+            return i;
+        }
 
         // Every device has the game from the start: its transfer over the radio is not simulated.
         resident.switch_on([this](std::size_t from) { return macs.at(from); });
@@ -306,6 +369,136 @@ struct Engine::Impl {
             resident.switch_off();
 
         return i;
+    }
+
+    void add_card(CardConfig card) {
+        const auto i = cards.size();
+
+        if (i == max_cards)
+            throw std::invalid_argument("a scenario has at most 32 cards");
+
+        if (card.name.empty())
+            card.name = "Card " + std::to_string(i + 1);
+
+        if (std::ranges::any_of(cards, [&](const auto& other) { return other->config.name == card.name; }))
+            throw std::invalid_argument("two cards are called " + card.name);
+
+        if (std::ranges::find(bayou::device_limits::card_model_pages, card.pages) ==
+            bayou::device_limits::card_model_pages.end())
+            throw std::invalid_argument("a card is an NTAG213, NTAG215 or NTAG216");
+
+        if (card.class_name.empty() && !card.values.empty())
+            throw std::invalid_argument(card.name + " has values, so it needs a className");
+
+        if (card.carrier && *card.carrier >= devices.size())
+            throw std::invalid_argument(card.name + " is carried by a device that is not there");
+
+        cards.push_back(std::make_unique<Card>(std::move(card), static_cast<std::uint16_t>(i + 1)));
+        auto& added = *cards.back();
+
+        if (added.config.colour || added.config.marking) {
+            added.tag._present = true;
+            bayou::CardStore::write_label(added.tag, {.colour = added.config.colour, .marking = added.config.marking});
+            added.tag._present = false;
+        }
+    }
+
+    Card& card(std::size_t i) {
+        if (i >= cards.size())
+            throw std::out_of_range("there is no such card");
+
+        return *cards[i];
+    }
+
+    /// The setup row of card `card`, if it has a class: by the colour and marking on it, else by its id.
+    std::optional<Setup::Row> card_row(const Card& card) const {
+        using Row = Setup::Row;
+
+        if (card.config.class_name.empty())
+            return std::nullopt;
+
+        Row row{.class_name = card.config.class_name};
+
+        if (card.config.colour || card.config.marking) {
+            row.match = (card.config.colour ? Row::colour_match : 0) | (card.config.marking ? Row::marking_match : 0);
+            row.colour = card.config.colour;
+            row.marking = card.config.marking;
+        } else {
+            row.match = Row::uid_match;
+            row.id = card.tag.id();
+        }
+
+        for (const auto& [name, number] : card.config.values)
+            row.values.push_back(value(name, number));
+
+        return row;
+    }
+
+    /// Whether device `i` has a card reader: its class hosts a guest class.
+    bool reader(std::size_t i) const {
+        const auto& device = resident(i);
+        std::optional<std::size_t> played;
+
+        if (const auto* node = device.node(); node && node->partial() && node->partial()->game())
+            played = node->partial()->class_index();
+        else if (const auto found = std::ranges::find(index.classes, device.config.class_name, [](const auto& type) {
+                     return type.name;
+                 });
+                 found != index.classes.end())
+            played = static_cast<std::size_t>(found - index.classes.begin());
+
+        return played && *played < 32 && std::ranges::any_of(index.classes, [&](const auto& type) {
+                   return type.guest && ((type.guest->hosts >> *played) & 1);
+               });
+    }
+
+    /// One visit of `held` to the device it lies on, as its firmware makes one: the visit, then a poll that settles it.
+    Presented visit(Card& held, Node& node, std::uint64_t local) {
+        bayou::Host::Visit result;
+        result = node.visit(held.tag, held.input, local);
+        node.poll(local);
+
+        if (result.outcome == bayou::Host::Visit::Outcome::Committed && result.game) {
+            held.fields = fields_json(*result.game, result.slot.state);
+            held.class_index = std::to_string(result.class_id - 1);
+        }
+
+        return {.outcome = outcome_name(result.outcome),
+                .applied = result.event_applied,
+                .refused = std::string(result.refused())};
+    }
+
+    /**
+     * As the firmware's loop does after a poll: a session's first start, or provisioning, initializes cards, and the
+     * organizer's new values for the card on the reader are written, so the card that lies there is visited once more.
+     */
+    void again(std::size_t i, Node& node, std::uint64_t local) {
+        auto& device = resident(i);
+        const auto session = node.started_session(), count = node.revisits();
+
+        if (session == device.started_session && count == device.revisits)
+            return;
+
+        device.started_session = session;
+        device.revisits = count;
+
+        for (auto& held : cards)
+            if (held->host == i)
+                visit(*held, node, local);
+    }
+
+    /// Card `i` leaves the reader it lies on.
+    void take_away(std::size_t i) {
+        auto& held = card(i);
+
+        if (!held.host)
+            return;
+
+        if (auto* node = resident(*held.host).node())
+            node->hardware()._guest.reset();
+
+        held.host.reset();
+        held.tag._present = false;
     }
 
     Setup::Value value(const std::string& name, std::uint32_t value) const {
@@ -335,16 +528,28 @@ struct Engine::Impl {
         }
 
         // A device declares its class itself (`DeviceConfig::class_name`, given to its node); its row holds its values.
+        // One with a persistent name has its row by that name, whose values may come from it (`setup.fromIdentifier`).
         for (std::size_t i = 0; i < devices.size(); ++i) {
             const auto& device = resident(i).config;
             Setup::Row entry{.match = Setup::Row::mac_match, .id = device.mac};
 
+            if (!device.device)
+                continue;
+
+            if (!device.identifier.empty())
+                entry = {.match = Setup::Row::name_match, .name = device.identifier};
+
             for (const auto& [name, number] : device.values)
                 entry.values.push_back(value(name, number));
 
-            if (!entry.values.empty())
+            if (!entry.values.empty() || !device.identifier.empty())
                 plan.rows.push_back(std::move(entry));
         }
+
+        // Then the cards' rows, in their order, which a host tries them in.
+        for (const auto& card : cards)
+            if (auto row = card_row(*card))
+                plan.rows.push_back(std::move(*row));
 
         node(0).library().put(encode(plan));
         act(0, [&](Node& root, std::uint64_t local) { root.create_session(setup, local); });
@@ -366,7 +571,8 @@ struct Engine::Impl {
         auto* node = resident(i).node();
 
         if (!node)
-            throw std::runtime_error(resident(i).config.name + " is switched off");
+            throw std::runtime_error(resident(i).config.name +
+                                     (resident(i).config.device ? " is switched off" : " carries no device"));
 
         return *node;
     }
@@ -379,13 +585,21 @@ struct Engine::Impl {
     }
 
     void schedule_poll() {
+        // The hardware's `tick`, at each multiple of `tick_ms`.
+        const auto tick = scenario.tick_ms && next_poll / scenario.tick_ms != (next_poll - scenario.poll_ms) / scenario.tick_ms;
+
         // Queue one group ahead, so external advanceTo chunk sizes cannot change trace IDs.
         for (std::size_t i = 0; i < devices.size(); ++i)
-            sim.at(std::chrono::milliseconds{next_poll}, devices[i], Act{[this, i](auto&) {
+            sim.at(std::chrono::milliseconds{next_poll}, devices[i], Act{[this, i, tick](auto&) {
                        auto& device = resident(i);
 
-                       if (auto* node = device.node())
+                       if (auto* node = device.node()) {
                            node->poll(device.local());
+                           again(i, *node, device.local());
+
+                           if (tick)
+                               node->input("tick", device.local());
+                       }
                    }});
     }
 
@@ -426,7 +640,7 @@ void Engine::power(std::size_t device, bool on) {
     auto& engine = *m_impl;
     auto& resident = engine.resident(device);
 
-    if (on == static_cast<bool>(resident.powered))
+    if (on == static_cast<bool>(resident.powered) || !resident.config.device)
         return;
 
     resident.now = engine.now;
@@ -434,6 +648,10 @@ void Engine::power(std::size_t device, bool on) {
     if (on) {
         resident.switch_on([&engine](std::size_t from) { return engine.macs.at(from); });
     } else {
+        for (std::size_t card = 0; card < engine.cards.size(); ++card)
+            if (engine.cards[card]->host == device)
+                engine.take_away(card);
+
         resident.switch_off();
 
         if (resident.movement)
@@ -479,6 +697,39 @@ void Engine::take_over(std::size_t device, bool taken) {
         taken ? movement->pause() : movement->resume();
 }
 
+Presented Engine::present(std::size_t card, std::size_t device, const std::string& input) {
+    auto& engine = *m_impl;
+    auto& held = engine.card(card);
+    engine.node(device);
+
+    if (input.size() > 256)
+        throw std::invalid_argument("input names need at most 256 bytes");
+
+    if (!engine.reader(device))
+        throw std::invalid_argument(engine.resident(device).config.name + " has no card reader");
+
+    if (held.host != device)
+        withdraw(card);
+
+    for (std::size_t other = 0; other < engine.cards.size(); ++other)
+        if (other != card && engine.cards[other]->host == device)
+            withdraw(other);
+
+    held.host = device;
+    held.input = input;
+    held.tag.present();
+    engine.node(device).hardware()._guest = GuestType::Card;
+    Presented out;
+    engine.act(device, [&](Node& node, std::uint64_t local) { out = engine.visit(held, node, local); });
+    engine.tick();
+    return out;
+}
+
+void Engine::withdraw(std::size_t card) {
+    m_impl->take_away(card);
+    m_impl->tick();
+}
+
 void Engine::command(const std::string& name) {
     if (name != "create" && name != "start" && name != "pause")
         throw std::invalid_argument("command must be create, start or pause");
@@ -513,7 +764,8 @@ std::string Engine::read_frame() const {
         out << "{\"index\":" << i << ",\"mac\":" << quote(mac_string(resident.config.mac))
             << ",\"name\":" << quote(resident.config.name) << ",\"className\":" << quote(resident.config.class_name)
             << ",\"deviceType\":" << quote(resident.config.device_type) << ",\"x\":" << at.x << ",\"y\":" << at.y
-            << ",\"on\":" << (resident.powered ? "true" : "false");
+            << ",\"on\":" << (resident.powered || !resident.config.device ? "true" : "false")
+            << ",\"device\":" << (resident.config.device ? "true" : "false") << ",\"reader\":" << (engine.reader(i) ? "true" : "false");
 
         if (resident.movement) {
             const auto& status = resident.movement->status();
@@ -524,7 +776,7 @@ std::string Engine::read_frame() const {
         auto* const powered = resident.node();
 
         if (!powered) {
-            out << ",\"status\":\"Off\",\"problem\":\"\",\"active\":false,\"provisioning\":false,\"error\":null,\"shown\":null,\"renders\":0,"
+            out << ",\"status\":" << (resident.config.device ? "\"Off\"" : "\"None\"") << ",\"problem\":\"\",\"active\":false,\"provisioning\":false,\"error\":null,\"shown\":null,\"renders\":0,"
                    "\"inputsAccepted\":0,\"framesSent\":"
                 << resident.frames << ",\"state\":[],\"fields\":[],\"classIndex\":null}";
             continue;
@@ -566,6 +818,17 @@ std::string Engine::read_frame() const {
             }
 
         out << "]}";
+    }
+
+    out << "],\"cards\":[";
+    for (std::size_t i = 0; i < engine.cards.size(); ++i) {
+        const auto& card = *engine.cards[i];
+        const auto place = [](const std::optional<std::size_t>& at) { return at ? std::to_string(*at) : "null"; };
+        out << (i ? "," : "") << "{\"index\":" << i << ",\"name\":" << quote(card.config.name) << ",\"id\":\""
+            << mac_string(card.tag.id()) << "\",\"className\":" << quote(card.config.class_name)
+            << ",\"colour\":" << unsigned{card.config.colour} << ",\"marking\":" << card.config.marking
+            << ",\"carrier\":" << place(card.config.carrier) << ",\"host\":" << place(card.host)
+            << ",\"fields\":" << card.fields << ",\"classIndex\":" << card.class_index << '}';
     }
 
     const auto& log = engine.sim.log();

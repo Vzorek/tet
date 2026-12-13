@@ -8,6 +8,10 @@ export interface ScenarioDevice {
   x?: number;
   y?: number;
   values?: Record<string, number>;
+  identifier?: string;
+  /** False: a player who carries no device, only cards. */
+  device?: boolean;
+  cards?: ScenarioCard[];
 }
 export interface ScenarioAction {
   [key: string]: unknown;
@@ -18,11 +22,22 @@ export interface ScenarioAction {
   x?: number;
   y?: number;
 }
+/** An NFC card (docs/cards.md): loose, in `Scenario.cards`, or carried, in a device's `cards`. */
+export interface ScenarioCard {
+  [key: string]: unknown;
+  name?: string;
+  model?: "NTAG213" | "NTAG215" | "NTAG216";
+  colour?: number;
+  marking?: number;
+  className?: string;
+  values?: Record<string, number>;
+}
 export interface Scenario {
   [key: string]: unknown;
   devices: ScenarioDevice[];
   duration: number;
   actions?: ScenarioAction[];
+  cards?: ScenarioCard[];
 }
 function object(v: unknown): v is Record<string, any> {
   return !!v && typeof v === "object" && !Array.isArray(v);
@@ -54,9 +69,56 @@ function optional(
 ) {
   if (v[key] != null) number(v[key], min, max, key, integer);
 }
-export function validateAction(a: any, count: number): void {
+function values(v: unknown) {
+  if (v == null) return;
+  if (!object(v) || Object.keys(v).length > 64)
+    throw new Error("Setup values must be an object of at most 64 keys");
+  Object.entries(v).forEach(([key, n]) =>
+    number(n, 0, 4294967295, `Setup ${key}`, true),
+  );
+}
+/** The names of a scenario's cards, in the engine's order: the loose ones, then each device's. */
+export function scenarioCards(s: any): string[] {
+  const all = [
+    ...(s.cards ?? []),
+    ...(s.devices ?? []).flatMap((d: any) => d?.cards ?? []),
+  ];
+  return all.map((c: any, i: number) => c?.name ?? `Card ${i + 1}`);
+}
+function validateCards(list: unknown) {
+  if (list == null) return;
+  if (!Array.isArray(list)) throw new Error("cards must be an array");
+  for (const c of list) {
+    if (!object(c)) throw new Error("A card must be an object");
+    for (const key of ["name", "className"])
+      if (c[key] != null && typeof c[key] !== "string")
+        throw new Error(`A card's ${key} must be text`);
+    if (c.model != null && !["NTAG213", "NTAG215", "NTAG216"].includes(c.model))
+      throw new Error("A card's model is NTAG213, NTAG215 or NTAG216");
+    optional(c, "colour", 0, 255, true);
+    optional(c, "marking", 0, 65535, true);
+    values(c.values);
+    if (c.values != null && !c.className)
+      throw new Error("A card with values needs a className");
+  }
+}
+export function validateAction(
+  a: any,
+  count: number,
+  cards: readonly string[] = [],
+): void {
   if (!object(a)) throw new Error("Action must be an object");
-  if (a.type === "command") {
+  const card = () => {
+    if (!cards.includes(a.card))
+      throw new Error(`There is no card called ${JSON.stringify(a.card)}`);
+  };
+  if (a.type === "present") {
+    number(a.device, 0, count - 1, "Action device", true);
+    card();
+    if (a.input != null && (typeof a.input !== "string" || a.input.length > 128))
+      throw new Error("Invalid input name");
+  } else if (a.type === "withdraw") card();
+  else if (a.type === "command") {
     if (!["create", "start", "pause"].includes(a.name))
       throw new Error("Unknown game command");
   } else if (a.type === "input" || a.type === "move") {
@@ -108,19 +170,27 @@ export function validateScenario(value: unknown): Scenario {
     }
     if (macs.has(mac)) throw new Error("Device MACs must be unique");
     macs.add(mac);
-    if (d.values != null) {
-      if (!object(d.values) || Object.keys(d.values).length > 64)
-        throw new Error("Setup values must be an object of at most 64 keys");
-      Object.entries(d.values).forEach(([key, v]) =>
-        number(v, 0, 4294967295, `Setup ${key}`, true),
-      );
-    }
+    values(d.values);
+    if (
+      d.identifier != null &&
+      (typeof d.identifier !== "string" || !/^[-\w]{1,12}$/.test(d.identifier))
+    )
+      throw new Error("An identifier is 1 to 12 letters, digits, '-' or '_'");
+    if (d.device != null && typeof d.device !== "boolean")
+      throw new Error("device must be true or false");
+    validateCards(d.cards);
   });
+  optional(s, "tickMs", 10, 3600000, true);
+  validateCards(s.cards);
+  const cards = scenarioCards(s);
+  if (cards.length > 32) throw new Error("Scenario supports at most 32 cards");
+  if (new Set(cards).size !== cards.length)
+    throw new Error("Two cards have the same name");
   const actions = s.actions ?? [];
   if (!Array.isArray(actions) || actions.length > 2048)
     throw new Error("Scenario supports at most 2048 actions");
   for (const a of actions) {
-    validateAction(a, s.devices.length);
+    validateAction(a, s.devices.length, cards);
     number(a.time, 0, s.duration, "Action time", true);
   }
   return structuredClone(s) as Scenario;

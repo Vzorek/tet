@@ -30,6 +30,14 @@ export interface Player {
   release(button: string): void;
   /** Presses a button of their device once. */
   press(button: string): void;
+  /** The cards they may hold to a reader, by name: their own, then the loose ones, as scenario.json gives them. */
+  readonly cards: readonly string[];
+  /**
+   * Holds a card to `station`, a device with a card reader at touch distance; without it, the nearest such device they
+   * touch. One visit runs, with the card's `input` (`"tap"` if left out); the card stays there until they walk away,
+   * or hold it elsewhere. Holding it there again is one more visit. See docs/cards.md.
+   */
+  present(card: string, station?: string, input?: string): void;
   /** What a device showed when they were last near it; undefined if they never were. */
   saw(device: string): string | undefined;
 }

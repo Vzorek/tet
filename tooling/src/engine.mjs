@@ -85,16 +85,29 @@ export async function simulate(bytes, value) {
       }
     }
   };
+  // Cards by name, as the engine lists them.
+  const cards = new Map(
+    JSON.parse(engine.readFrame()).cards.map((c) => [c.name, c.index]),
+  );
   try {
     for (const a of [...(scenario.actions ?? [])].sort(
       (a, b) => a.time - b.time,
     )) {
       advance(a.time);
-      let accepted;
+      let accepted, visit;
       if (a.type === "input") accepted = engine.dispatch(a.device, a.name);
       else if (a.type === "move") engine.move(a.device, a.x, a.y);
+      else if (a.type === "present") {
+        // A visit is accepted once it is on the card (docs/cards.md).
+        visit = engine.present(cards.get(a.card), a.device, a.input ?? "tap");
+        accepted = visit.outcome === "Committed";
+      } else if (a.type === "withdraw") engine.withdraw(cards.get(a.card));
       else engine.command(a.name);
-      actions.push({ ...a, ...(accepted === undefined ? {} : { accepted }) });
+      actions.push({
+        ...a,
+        ...(accepted === undefined ? {} : { accepted }),
+        ...(visit ? { outcome: visit.outcome, refused: visit.refused } : {}),
+      });
     }
     advance(scenario.duration);
     const frame = JSON.parse(engine.readFrame());

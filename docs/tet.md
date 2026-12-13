@@ -58,7 +58,7 @@ Builds the game, plays the `actions` of `scenario.json`, and checks `expectation
 ]
 ```
 
-The time is in ms; `pause`, `create`, which makes a new session after a pause, and `move` with `x` and `y`, work too. It says which actions were accepted, what changed on the screens, and how the devices are at the end. All that happened, with the radio messages, is in `.tet/trace.json`.
+The time is in ms; `pause`, `create`, which makes a new session after a pause, and `move` with `x` and `y`, work too. A card is held to a station's reader and taken away again with `{ "type": "present", "card": "Truck 1", "device": 1, "input": "load" }` and `{ "type": "withdraw", "card": "Truck 1" }` ([cards](cards.md#in-the-simulator)); a visit is accepted once it is on the card. It says which actions were accepted, what changed on the screens, and how the devices are at the end. All that happened, with the radio messages, is in `.tet/trace.json`.
 
 ### `tet docs [<page>]`
 

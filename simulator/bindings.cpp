@@ -12,6 +12,7 @@
 
 namespace {
 namespace schwi = bricks::schwi;
+using bricks::tet::simulator::CardConfig;
 using bricks::tet::simulator::DeviceConfig;
 using bricks::tet::simulator::Engine;
 using bricks::tet::simulator::Scenario;
@@ -86,6 +87,43 @@ std::uint64_t mac_value(const std::string& text) {
     return out;
 }
 
+/// A card of scenario.json: on its own, or among those of the device `carrier`.
+CardConfig card_value(const val& card, std::optional<std::size_t> carrier) {
+    CardConfig config;
+    config.name = string_or(card, "name", "");
+    config.class_name = string_or(card, "className", "");
+    const auto model = string_or(card, "model", "NTAG215");
+
+    if (model != "NTAG213" && model != "NTAG215" && model != "NTAG216")
+        throw std::invalid_argument("a card's model is NTAG213, NTAG215 or NTAG216");
+
+    config.pages = model == "NTAG213" ? 45 : model == "NTAG215" ? 135 : 231;
+    const auto colour = integer_or(card, "colour", 0), marking = integer_or(card, "marking", 0);
+
+    if (colour > 255 || marking > 65535)
+        throw std::invalid_argument("a card's colour is 0 to 255, and its marking 0 to 65535");
+
+    config.colour = static_cast<std::uint8_t>(colour);
+    config.marking = static_cast<std::uint16_t>(marking);
+    config.values = values_or_none(card);
+    config.carrier = carrier;
+    return config;
+}
+
+/// The cards in `object["cards"]`, if any, to `out`.
+void cards_of(const val& object, std::optional<std::size_t> carrier, std::vector<CardConfig>& out) {
+    if (!has(object, "cards"))
+        return;
+
+    const auto cards = object["cards"];
+
+    if (!val::global("Array").call<bool>("isArray", cards))
+        throw std::invalid_argument("cards must be an array");
+
+    for (unsigned i = 0; i < cards["length"].as<unsigned>(); ++i)
+        out.push_back(card_value(cards[i], carrier));
+}
+
 Scenario parse_scenario(const std::string& json) {
     if (json.size() > 1'000'000)
         throw std::invalid_argument("scenario JSON is too large");
@@ -97,6 +135,7 @@ Scenario parse_scenario(const std::string& json) {
     scenario.touch = number_or(object, "touch", 0);
     scenario.near = number_or(object, "near", 0);
     scenario.poll_ms = integer_or(object, "pollMs", 20);
+    scenario.tick_ms = integer_or(object, "tickMs", 0);
     scenario.session = scenario.record = !has(object, "admin") || !object["admin"].as<bool>();
     scenario.delivery_delay_ms = integer_or(object, "deliveryDelayMs", 2);
     if (number_or(object, "loss", 0) != 0)
@@ -118,14 +157,22 @@ Scenario parse_scenario(const std::string& json) {
         config.class_name = string_or(device, "className", "");
         config.device_type = string_or(device, "deviceType", "generic");
         config.on = !has(device, "on") || device["on"].as<bool>();
+        config.device = !has(device, "device") || device["device"].as<bool>();
         config.x = number_or(device, "x", 0);
         config.y = number_or(device, "y", 0);
+        config.identifier = string_or(device, "identifier", "");
         if (has(device, "mac"))
             config.mac = mac_value(device["mac"].as<std::string>());
 
         config.values = values_or_none(device);
         scenario.devices.push_back(std::move(config));
     }
+
+    // The loose cards first, then each device's in their order: as `readFrame` lists them.
+    cards_of(object, std::nullopt, scenario.cards);
+
+    for (unsigned i = 0; i < count; ++i)
+        cards_of(devices[i], i, scenario.cards);
 
     return scenario;
 }
@@ -255,6 +302,22 @@ class TetSimulator {
         browser_call([&] { engine->take_over(device, taken); });
     }
 
+    /// `{outcome, applied, refused}` of card `card` held to `device` (`Engine::present`).
+    val present(unsigned card, unsigned device, const std::string& input) {
+        return browser_call([&] {
+            const auto presented = engine->present(card, device, input);
+            auto out = val::object();
+            out.set("outcome", presented.outcome);
+            out.set("applied", presented.applied);
+            out.set("refused", presented.refused);
+            return out;
+        });
+    }
+
+    void withdraw(unsigned card) {
+        browser_call([&] { engine->withdraw(card); });
+    }
+
     void command(const std::string& name) {
         browser_call([&] { engine->command(name); });
     }
@@ -313,6 +376,8 @@ EMSCRIPTEN_BINDINGS(tet_simulator) {
         .function("reading", &TetSimulator::reading)
         .function("startObjectiveMovement", &TetSimulator::startObjectiveMovement)
         .function("takeOver", &TetSimulator::takeOver)
+        .function("present", &TetSimulator::present)
+        .function("withdraw", &TetSimulator::withdraw)
         .function("command", &TetSimulator::command)
         .function("readFrame", &TetSimulator::readFrame)
         .function("exportTrace", &TetSimulator::exportTrace);

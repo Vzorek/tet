@@ -40,6 +40,9 @@ const methods = {
   },
   hold(i, button, on) { game.hold(i, button, on); },
   press(i, button) { return game.press(i, button); },
+  /// Player `i`, taken over, holds card `card` to the station they touch, or takes it away again.
+  present(i, card) { game.present(i, game.frame.cards[card].name); return game.view(); },
+  withdraw(card) { game.withdraw(card); return game.view(); },
 };
 
 self.onmessage = async ({ data: { id, method, args } }) => {

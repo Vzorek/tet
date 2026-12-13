@@ -110,6 +110,27 @@ NTAG213, NTAG215 and NTAG216 cards work. The largest class may need an NTAG216; 
 
 To say that a device type of your own reads cards: `definePackage({ deviceTypes: { reader: { hosts: ["nfc"] } } })`.
 
+## In the simulator
+
+Simulated players carry cards and hold them to stations. A card is an NTAG in the simulator's memory, which keeps what visits write on it; each visit runs through its host's own `Node::visit`, as on a device (`simulator/engine.cpp`). In `scenario.json` a player carries its cards; loose cards, at the top, are everyone's:
+
+```json
+"cards": [{ "name": "Spare" }],
+"devices": [
+  { "name": "North", "className": "box", "deviceType": "reader", "x": 20, "y": 20 },
+  { "name": "Ann", "device": false, "player": "trucker", "x": 25, "y": 25,
+    "cards": [{ "name": "Truck 1", "model": "NTAG213", "colour": 2, "className": "truck", "values": {} }] }
+]
+```
+
+Ann carries no device, only the card (`"device": false`): she walks on the map, but has nothing on the radio. Of a card only `name` is needed. `model` is `NTAG213`, `NTAG215`, the default, or `NTAG216`. `colour` and `marking` are written on the card. With a `className`, the card has a setup row with its `values`, which matches its colour and marking, or else its number; without one, it becomes what its host [provisions](#which-card-is-what).
+
+A station has a reader if its class hosts a guest class. In `players.ts`, `player.present("Truck 1", "North", "load")` holds the card to North, at touch distance, for one visit with the card's input `load` (`tap` if left out). The card stays there until the player walks away, or holds it elsewhere; holding it there again is one more visit. As on a device, a card that lies there is visited once more when the session first starts, and when the organizer has new values for it in provisioning.
+
+In Studio, take a player over with the hand: each of its cards, and each loose one, has a card icon. At a station with a reader, press one twice to hold that card there, and once more to take it away.
+
+`tet test` holds cards to stations with the actions `present` and `withdraw` ([tet test](tet.md#tet-test-folder)), from wherever the stations are.
+
 ## See
 
 - [Rules](rules.md): `onEnter`, transactions.

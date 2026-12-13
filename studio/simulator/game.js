@@ -108,6 +108,9 @@ export class SimulatedGame {
     this.valuesOf = valuesOf(game.names);
     this.due = [];       // What simulated players do, done between steps: the engine is busy while it calls them.
     this.players = new Map();
+    // The cards as the engine lists them: the loose ones, then each device's.
+    this.cardsOf = [...(game.scenario.cards ?? []), ...this.devices.flatMap(device => device.cards ?? [])];
+    this.holders = new Map(); // By card, the player who holds it to a reader.
     this.problem = "";
     this.startedAt = null;
     this.read();
@@ -115,8 +118,16 @@ export class SimulatedGame {
 
   /** The admin's own way from a setup to a paused game on the root, then the time devices take to join. */
   prepare() {
-    const rows = this.devices.map((device, i) => [this.frame.devices[i].id,
-      ...Object.entries(device.values ?? {}).map(([key, value]) => `${key}=${value}`)].join(" "));
+    const pairs = values => Object.entries(values ?? {}).map(([key, value]) => `${key}=${value}`);
+    // A device with a persistent name has its row by that name, whose values may come from it (docs/setups.md).
+    const rows = this.devices.filter(device => device.device !== false).map(device =>
+      [device.identifier ? `name=${device.identifier}` : this.frame.devices[this.devices.indexOf(device)].id,
+        ...pairs(device.values)].join(" "));
+    // A card with a class has its row: by the colour and marking on it, else by its id (docs/cards.md).
+    const cards = this.frame.cards.filter(card => card.className).map(card => [
+      ...(card.colour || card.marking ? [card.colour && `colour=${card.colour}`, card.marking && `marking=${card.marking}`]
+        .filter(Boolean) : [`uid=${card.id.replaceAll(":", "")}`]),
+      card.className, ...pairs(this.cardsOf[card.index].values)].join(" "));
     const name = this.game.name;
     const list = JSON.parse(this.module.inspectPackage(this.game.hex));
     const must = (result, what) => {
@@ -141,7 +152,7 @@ export class SimulatedGame {
 
     ({ state } = workspace({ op: "save-setup", revision: state.revision, id: "", name, game: list.name,
       info: Object.entries(this.scenario.values ?? {}).map(([key, value]) => `${key}=${value}`).join(" "),
-      assignments: rows.filter(row => row.includes("=")).join("\n"), cards: "" }));
+      assignments: rows.filter(row => row.includes("=")).join("\n"), cards: cards.join("\n") }));
     ({ state } = workspace({ op: "create-session", revision: state.revision, name, seed: 1, setup: state.setups[0].id }));
     const { artifact } = workspace({ op: "export-session-setup", id: state.sessions[0].id, revision: state.revision });
     const { object } = root({ op: "upload", ...observed(), artifact });
@@ -152,7 +163,7 @@ export class SimulatedGame {
     const { mac, session } = observed();
     this.session = `${mac}/${session}`;
 
-    for (let waited = 0; waited < 20000 && this.frame.devices.some(d => d.on && d.status !== "Loaded"); waited += stepMs)
+    for (let waited = 0; waited < 20000 && this.frame.devices.some(d => d.on && d.device && d.status !== "Loaded"); waited += stepMs)
       this.step();
 
     const failed = this.frame.devices.find(device => device.problem);
@@ -204,7 +215,70 @@ export class SimulatedGame {
       if (now(device.leavesAt))
         this.engine.power(i, false);
     });
+    this.keep();
     this.look();
+  }
+
+  /** How far one reaches to hold a card to a reader, in metres. */
+  get reach() { return this.scenario.touch || 3; }
+
+  /** The station with a reader that player `i` touches, the nearest; undefined if none. */
+  touching(i) {
+    const me = this.frame.devices[i];
+    const far = device => Math.hypot(device.x - me.x, device.y - me.y);
+    return this.frame.devices.filter(device => device.index !== i && device.on && device.reader && far(device) <= this.reach)
+      .sort((a, b) => far(a) - far(b))[0];
+  }
+
+  /** The cards player `i` may hold to a reader: their own, and the loose ones. */
+  cardsFor(i) {
+    return this.frame.cards.filter(card => card.carrier === null || card.carrier === i);
+  }
+
+  /** Player `i` holds card `name` to `station`, the one they touch if not given, for `input`: a visit (docs/cards.md). */
+  present(i, name, station, input = "tap") {
+    const card = this.cardsFor(i).find(card => card.name === name);
+    const who = this.devices[i].name;
+
+    if (!card)
+      throw new Error(`${who} has no card called "${name}"; they have ${this.cardsFor(i).map(card => card.name).join(", ") || "none"}`);
+
+    const near = this.touching(i), host = station === undefined ? near
+      : this.frame.devices.find(device => device.name === station);
+
+    if (station !== undefined && !host)
+      throw new Error(`scenario.json has no device called "${station}"`);
+
+    if (!host || !host.reader)
+      throw new Error(station === undefined ? `${who} touches no station with a card reader` : `${station} has no card reader`);
+
+    const me = this.frame.devices[i];
+
+    if (Math.hypot(host.x - me.x, host.y - me.y) > this.reach)
+      throw new Error(`${who} is not at touch distance of ${host.name}`);
+
+    const result = this.engine.present(card.index, host.index, input);
+    this.holders.set(card.index, i);
+    this.read();
+    return result;
+  }
+
+  /** Card `index` leaves the reader it lies on. */
+  withdraw(index) {
+    this.engine.withdraw(index);
+    this.holders.delete(index);
+    this.read();
+  }
+
+  /** A card stays on its reader while whoever holds it there is at touch distance. */
+  keep() {
+    for (const [index, i] of this.holders) {
+      const card = this.frame.cards[index], host = card.host === null ? undefined : this.frame.devices[card.host];
+      const me = this.frame.devices[i];
+
+      if (!host || !me.on || Math.hypot(host.x - me.x, host.y - me.y) > this.reach)
+        this.withdraw(index);
+    }
   }
 
   read() {
@@ -345,6 +419,19 @@ export class SimulatedGame {
         hold: button => { one(button, "hold", buttons?.held); set(button, true); },
         release: button => { one(button, "release", buttons?.held); set(button, false); },
         press: button => { one(button, "press", buttons?.pressed); act(() => game.engine.dispatch(i, button)); },
+        get cards() { return game.cardsFor(i).map(card => card.name); },
+        present: (card, station, input) => {
+          if (!game.cardsFor(i).some(its => its.name === card))
+            throw new Error(`${game.devices[i].name} has no card called "${card}"; they have ${game.cardsFor(i).map(its => its.name).join(", ") || "none"}`);
+
+          act(() => {
+            try {
+              game.present(i, card, station, input);
+            } catch (error) {
+              game.problem ||= `${game.devices[i].name}: ${error.message}`;
+            }
+          });
+        },
         saw: name => seen.get(name),
       },
     };
@@ -429,9 +516,13 @@ export class SimulatedGame {
       time: this.time, running: !!this.running, problem: this.problem, session: this.session,
       devices: this.frame.devices.map((device, i) => ({
         id: device.id, index: i, name: device.name, className: device.className, on: device.on, shown: device.shown,
+        device: device.device,
         x: device.x / field.width, y: device.y / field.height, mobile: !!this.devices[i].player,
         player: this.devices[i].player ?? "", taken: !!device.taken, held: [...(this.players.get(i)?.held ?? [])],
         going: device.travelling ? this.objectives?.get(i)?.[device.objective] ?? "" : "",
+        reader: device.reader, touching: this.devices[i].player ? this.touching(i)?.index ?? null : null,
+        cards: this.devices[i].player ? this.cardsFor(i).map(card => ({ index: card.index, name: card.name,
+          held: card.host !== null, host: card.host, state: this.stateOf(card) })) : [],
       })),
     };
   }

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -21,8 +22,28 @@ struct DeviceConfig {
     std::string device_type = "generic";
     double x = 0;
     double y = 0;
-    Values values; ///< Its setup values, in a row of its MAC.
+    Values values; ///< Its setup values, in a row of its MAC, or of its persistent name if it has one.
     bool on = true; ///< Switched on from the start.
+    std::string identifier; ///< Its persistent name (docs/console.md); empty: none.
+    bool device = true; ///< False: a player who carries no device, only cards. It walks, but has no node and no radio.
+};
+
+/// An NFC card, a guest (docs/cards.md): its state lives on the card, and it acts only while held to a host.
+struct CardConfig {
+    std::string name;
+    std::size_t pages = 135;  ///< The tag's model by its pages: 45 an NTAG213, 135 an NTAG215, 231 an NTAG216.
+    std::uint8_t colour = 0;  ///< Written on the card's persistent page with `marking`; 0 and 0: nothing written.
+    std::uint16_t marking = 0;
+    std::string class_name;   ///< Its setup row's class; empty: no row, it becomes what its host provisions.
+    Values values;            ///< Its setup row's values.
+    std::optional<std::size_t> carrier; ///< The device of the player who carries it; none: a loose card.
+};
+
+/// What holding a card to a host did: the visit's outcome, whether the card's event applied, and why it was refused.
+struct Presented {
+    std::string outcome; ///< `Committed`, `NoEvent`, `NotCommitted`, `Ambiguous`, `Rejected` or `NotHosted`.
+    bool applied = false;
+    std::string refused;
 };
 
 struct Scenario {
@@ -32,7 +53,9 @@ struct Scenario {
     double near = 0;   ///< ...and `near`. If not 0, the radio reaches everyone.
     std::uint32_t poll_ms = 20;
     std::uint32_t delivery_delay_ms = 2;
+    std::uint32_t tick_ms = 0; ///< Every device's hardware posts the input `tick` this often, as an rg_box does; 0: never.
     std::vector<DeviceConfig> devices;
+    std::vector<CardConfig> cards;
     Values values; ///< The game's setup values.
     bool session = true; ///< Has a paused session from the start; else the console makes one.
     bool record = true; ///< Keeps schwi's log and trace, which grow without end, and shows them and state bytes in the frame.
@@ -66,6 +89,16 @@ class Engine {
 
     /// Somebody else moves the device (`move`) until it is given back; then its movement goes on from there.
     void take_over(std::size_t device, bool taken);
+
+    /**
+     * @brief Card `card` is held to `device`, a host with a reader, and stays there until `withdraw`: one visit of it
+     * with `input`, through the host's `Node::visit`, as on its firmware. Held there already, it is visited again.
+     * Another card on that reader is taken away first, and so is this card from another reader.
+     */
+    Presented present(std::size_t card, std::size_t device, const std::string& input);
+
+    /// Card `card` is taken away from the reader it lies on, if any: the visit ends, and its host's `onLeave` runs.
+    void withdraw(std::size_t card);
 
     void command(const std::string& name);
 

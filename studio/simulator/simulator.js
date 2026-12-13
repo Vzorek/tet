@@ -6,9 +6,10 @@ const $ = id => document.getElementById(id);
 const make = (tag, text = "", props = {}) => Object.assign(document.createElement(tag), { textContent: text, ...props });
 const texts = {
   en: { speed: "Speed", step: "A second further", back: "Back to the game's code", code: "Code", again: "Play it again from the start", take: "Take this player over", give: "Let the player play again", time: "Time of the game", root: "What the organizer's device shows",
-    dragMe: "Drag the dot to walk", going: "goes to", hold: "Hold" },
+    dragMe: "Drag the dot to walk", going: "goes to", hold: "Hold",
+    card: "Hold it to the station", sure: "Once more to hold it there", away: "Take it away" },
   cs: { speed: "Rychlost", step: "O sekundu dál", back: "Zpět ke kódu hry", code: "Kód", again: "Hrát znovu od začátku", take: "Převzít hráče", give: "Vrátit hráče", time: "Čas hry", root: "Co ukazuje zařízení organizátora", dragMe: "Táhni tečku a jdi", going: "jde k",
-    hold: "Drž" },
+    hold: "Drž", card: "Přilož ke stanovišti", sure: "Ještě jednou a přiložíš", away: "Odeber" },
 };
 
 /// The page keeps what it remembers here, so that a simulated game leaves nothing in the admin's own memory.
@@ -117,6 +118,8 @@ const deviceOf = id => view.devices.find(device => device.id === id);
 window.tetSimulator = {
   refreshMs: 1000,
   placements: () => view.devices.filter(d => d.on).map(d => ({ device: d.id, x: d.x * 10000, y: d.y * 10000, kind: d.mobile ? "mobile" : "static" })),
+  // Players who carry no device, only cards: the root knows nothing of them.
+  people: () => view.devices.filter(d => !d.device).map(d => ({ id: d.id, kind: "member", class: "", name: d.name, heard: 0, values: [], broken: false })),
   fill,
   bar: () => bar(),
 };
@@ -161,9 +164,36 @@ function fill({ id }, box) {
       box.take = make("button", "", { className: "icon", innerHTML: hand });
       box.take.onclick = async () => { show(await call("takeOver", device.index, !deviceOf(id).taken)); fill({ id }, box); };
       box.controls.prepend(box.take);
+      // Their cards, and the loose ones: each held to the station they touch, confirmed by a second press.
+      box.cards = device.cards.map(card => {
+        const button = make("button", "", { className: "icon card", innerHTML: cardIcon });
+        button.dataset.card = card.index;
+        button.onclick = async () => {
+          const now = deviceOf(id), its = now.cards.find(one => one.index === card.index);
+
+          if (its.held && its.host === now.touching) {
+            show(await call("withdraw", card.index));
+          } else if (button.classList.contains("armed")) {
+            disarm(button);
+            show(await call("present", now.index, card.index));
+          } else {
+            button.classList.add("armed");
+            button.innerHTML = sureIcon;
+            button.title = `${card.name}: ${say("sure")}`;
+            button.setAttribute("aria-label", button.title);
+            button.timer = setTimeout(() => { disarm(button); fill({ id }, box); }, 3000);
+          }
+
+          fill({ id }, box);
+        };
+        box.controls.append(button);
+        return button;
+      });
     }
   }
 
+  // Somebody who carries no device has no screen.
+  box.screen.hidden = !device.device;
   const text = device.on ? readable(device.shown ?? "") : "";
   const light = lightOf(device);
   box.screen.firstElementChild.hidden = !light;
@@ -179,8 +209,35 @@ function fill({ id }, box) {
     // A simulated player's buttons are theirs until taken over.
     for (const button of box.controls.querySelectorAll(".secondary"))
       button.disabled = !device.taken;
+
+    for (const button of box.cards) {
+      const card = device.cards.find(one => one.index === Number(button.dataset.card));
+      const here = card.held && card.host === device.touching;
+      button.disabled = !device.taken || device.touching === null || (card.held && !here);
+      button.setAttribute("aria-pressed", here);
+
+      if (button.disabled)
+        disarm(button);
+
+      if (!button.classList.contains("armed")) {
+        const values = Object.entries(card.state).map(([key, value]) => `${key} ${value}`).join(", ");
+        button.title = `${card.name}${values ? ` (${values})` : ""}: ${say(here ? "away" : "card")}`;
+        button.setAttribute("aria-label", button.title);
+      }
+    }
   }
 }
+/// A card button back from asking to be pressed once more.
+function disarm(button) {
+  clearTimeout(button.timer);
+
+  if (button.classList.contains("armed")) {
+    button.classList.remove("armed");
+    button.innerHTML = cardIcon;
+  }
+}
+const cardIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="14" height="12" rx="2"/><path d="M19.500 9a5 5 0 010 6M21.500 7a8 8 0 010 10"/></svg>';
+const sureIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.500l4.500 4.500L19 7.500"/></svg>';
 const hand = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 13V5a1.500 1.500 0 013 0v6M11 11V4a1.500 1.500 0 013 0v7M14 11V5a1.500 1.500 0 013 0v8M8 13l-2-2a1.600 1.600 0 00-2.500 2l4 6c1 1.500 2 2 4 2h1c3 0 5-2 5-5v-3"/></svg>';
 /// The light of a device whose screen names a colour.
 const lights = { red: "#d6402f", green: "#2fa84f", blue: "#2f6fd0", yellow: "#e3b81f", orange: "#e0761f", white: "#ffffff", purple: "#8a4fd0" };
