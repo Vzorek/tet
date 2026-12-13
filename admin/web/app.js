@@ -1017,7 +1017,8 @@ function showRoots() {
   // The root with a game made ready, unplugged: the host waits for it, and takes no other.
   const gone = host?.missing;
   $('root-device').replaceChildren(...(device ? [make('span', '', { innerHTML: icons.plug }), make('strong', device.mac ?? ''), make('small', detail(device))]
-    : gone ? [make('span', '', { innerHTML: icons.plug }), make('strong', gone.mac ?? ''), make('small', [t('rootMissing'), gone.port].join(' · '))] : []));
+    : gone ? [make('span', '', { innerHTML: icons.plug }), make('strong', gone.mac ?? ''), make('small', [t('rootMissing'), gone.port].join(' · ')),
+      Object.assign(iconButton('close', t('forgetRoot'), event => forgetRoot(event.currentTarget, gone)), { id: 'root-forget', disabled: busy })] : []));
   $('root-use').replaceChildren(...(device ? ['root', 'gateway'] : []).map(as => {
     const item = make('button', '', { type: 'button', className: 'plain row', innerHTML: icons[as === 'root' ? 'plug' : 'laptop'] });
     item.setAttribute('role', 'radio'); item.setAttribute('aria-checked', use === as);
@@ -1028,6 +1029,14 @@ function showRoots() {
   }));
   $('root-why').hidden = !!device && changeable;
   say('root-why', t(gone ? 'rootAwaited' : device ? 'rootFixed' : 'noDevice'));
+}
+/// Stops waiting for the root that is unplugged, once the organizer agrees: its game stays where it was made ready, and the next
+/// root or gateway at the USB is taken up as usual.
+async function forgetRoot(anchor, gone) {
+  if (!await ask(anchor, t('forgetRootQ', { mac: gone.mac ?? '' }), t('forgetRoot'), t(gone.kind === 'computer' ? 'forgetGatewayLoss' : 'forgetRootLoss'))) return;
+  lock(true);
+  try { await hostAsk({ op: 'forget' }); } catch (error) { notice(error.message, true); } finally { lock(false); }
+  hostAt = 0; await listRoots();
 }
 /// Uses the device at the USB as the root or as the gateway, once the organizer agrees to what it loses if its role changes.
 async function useAs(anchor, as, device) {

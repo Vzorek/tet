@@ -386,6 +386,20 @@ export class RootHost {
     });
   }
 
+  /// Stops waiting for the root with a game made ready that does not answer (docs/admin.md#the-root): the host forgets it,
+  /// root.json included, and the next root or gateway at the USB is taken up as usual. The game stays where it was made
+  /// ready. `{ status, body }`.
+  forget() {
+    return this.#queue(async () => {
+      if (!this.pick?.ready) return adminRefusal(409, "No root is waited for");
+      if (await this.#observed().catch(() => null)) return adminRefusal(409, "The root answers: it is not waited for");
+      await this.#close();
+      this.pick = null;
+      await rm(join(this.folder, "root.json"), { force: true });
+      return { status: 200, body: { use: null } };
+    });
+  }
+
   async #close() {
     await this.root?.close();
     this.root = null;

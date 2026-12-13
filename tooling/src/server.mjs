@@ -105,6 +105,10 @@ export async function serve(workspace, { port = 0, serial, studio = true, addres
           const { status, body } = await root.use(fields.as);
           return json(status, body);
         }
+        if (fields.op === "forget") {
+          const { status, body } = await root.forget();
+          return json(status, body);
+        }
         return json(404, { error: "Unknown operation" });
       }
       if (!studio && (path === "/" || path.startsWith("/api/tet/"))) {

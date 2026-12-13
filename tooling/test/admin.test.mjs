@@ -190,6 +190,40 @@ test("a root unplugged with a game made ready is waited for: another device is n
   assert.ok(!boards["/simulated/b"].heard.some((line) => line !== "status"));
 });
 
+test("a root waited for is given up: the host forgets it, and takes up another root", async (t) => {
+  const boards = { "/simulated/a": new Board("0a0000000001", { root: 1, session: "00000007" }) };
+  const { root, post } = await studio(t, boards);
+  assert.equal((await post("/api/host", { op: "device" })).body.use, "root");
+  assert.equal((await post("/api/root", { op: "status" })).body.observed.loaded, true);
+  // While the root answers, there is nothing to give up.
+  assert.equal((await post("/api/host", { op: "forget" })).status, 409);
+  const path = join(root, ".tet/admin/root.json");
+  assert.equal(JSON.parse(await readFile(path, "utf8")).ready, true);
+
+  // Unplugged, with another root plugged in: that one is not taken until the host stops waiting.
+  const board = boards["/simulated/a"];
+  board.port?.close();
+  delete boards["/simulated/a"];
+  boards["/simulated/b"] = new Board("0a0000000002", { root: 1 });
+  assert.equal((await post("/api/host", { op: "device" })).body.missing.mac, "0a0000000001");
+  assert.deepEqual(await post("/api/host", { op: "forget" }), { status: 200, body: { use: null } });
+  await assert.rejects(readFile(path, "utf8"), { code: "ENOENT" });
+  assert.equal((await post("/api/host", { op: "forget" })).status, 409);
+
+  // The next root at the USB is taken up as usual, and can be changed: its root has no game made ready.
+  const next = (await post("/api/host", { op: "device" })).body;
+  assert.equal(next.missing, undefined);
+  assert.equal(next.device.mac, "0a0000000002");
+  assert.equal(next.use, "root");
+  assert.equal(next.changeable, true);
+  assert.equal((await post("/api/root", { op: "status" })).body.observed.mac, "0a0000000002");
+  assert.deepEqual(JSON.parse(await readFile(path, "utf8")), {
+    kind: "board", port: "/simulated/b", mac: "0a0000000002", serial: null, ready: false,
+  });
+  // The board given up keeps its game.
+  assert.equal(board.session, "00000007");
+});
+
 test("tet root serves the admin page and the root without Studio", async (t) => {
   const { host, post } = await studio(t, { "/simulated/a": new Board("0a0000000001", { root: 1 }) }, { studio: false });
   assert.equal((await fetch(host.origin + "/", { redirect: "manual" })).headers.get("location"), "/admin/");

@@ -1,6 +1,6 @@
 // The root of the admin page that `tet studio` serves (docs/admin.md#the-root), in Chromium, on simulated boards: the
 // device at the USB with its switch, nothing asked as the page opens, its role changed only once the organizer has
-// agreed, and the next device plugged in in its place. Then Build and run, 40 times, each with a changed setup, on this computer as
+// agreed, the next device plugged in in its place, and a root that is unplugged waited for, or given up. Then Build and run, 40 times, each with a changed setup, on this computer as
 // the root: the workspace does not fill up (docs/app.md#build-and-run).
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -88,8 +88,29 @@ try {
   boards["/simulated/d"] = second;
   await until(() => host.root.pick?.port === "/simulated/d", 20000);
   assert.equal(host.root.root !== null, true);
+
+  // Unplugged again, and given up once the organizer agrees: the root plugged in beside it is taken then.
+  await page.evaluate(() => (location.hash = "#prepare"));
+  second.port?.close();
+  delete boards["/simulated/d"];
+  await page.locator("#root-again").click();
+  const forget = page.locator("#root-forget");
+  await forget.waitFor({ timeout: 15000 });
+  await forget.click();
+  await asking.waitFor();
+  assert.match(await asking.textContent(), /Stop waiting for 0a0000000002\?/);
+  assert.match(await asking.textContent(), /stays on that board\. A new root starts without it\./);
+  await asking.getByRole("button", { name: "Cancel" }).click();
+  assert.equal(host.root.pick?.ready, true);
+  await forget.click();
+  await asking.getByRole("button", { name: "Stop waiting" }).click();
+  await device.locator("strong", { hasText: "0a0000000003" }).waitFor({ timeout: 15000 });
+  await page.locator('#root-use [aria-checked=true]:has-text("Use as root")').waitFor({ timeout: 15000 });
+  assert.equal(host.root.pick?.port, "/simulated/c");
+  assert.equal(host.root.pick?.ready, false);
+  assert.equal(second.session, "00000007");
   assert.deepEqual(errors, []);
-  console.log("Admin page: the root at the USB, its switch, the next device, and the root waited for passed");
+  console.log("Admin page: the root at the USB, its switch, the next device, the root waited for, and giving it up passed");
 } finally {
   await browser.close();
   await host.close();
