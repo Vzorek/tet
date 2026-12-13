@@ -78,8 +78,10 @@ try {
   await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(target.x, target.y, { steps: 8 }); await page.mouse.up();
   await until(now => Math.abs(now.x - target.x) < 12 && Math.abs(now.y - target.y) < 12, "a pull moves them");
   const pulled = await at("Ann");
-  assert.equal(await box.locator(".hold").isDisabled(), false);
-  const hold = await box.locator(".hold").boundingBox();
+  // Either button fires the beam (SW1 and SW2 each have a hold); SW1's is pressed.
+  assert.equal(await box.locator(".hold").count(), 2);
+  assert.equal(await box.locator(".hold").first().isDisabled(), false);
+  const hold = await box.locator(".hold").first().boundingBox();
   await page.mouse.move(hold.x + 10, hold.y + 10); await page.mouse.down();
   await box.locator("pre", { hasText: /"beam": 1|"charge": 0/ }).first().waitFor({ timeout: 8000 });
   await shot("4-taken-over");

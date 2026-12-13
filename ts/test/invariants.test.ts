@@ -70,8 +70,8 @@ test("a full root's package carries its invariants, which check per device and g
   const { errors, warnings, bundle, bytes } = await build(declared);
   assert.equal(errors, "");
   assert.equal(warnings, "");
-  // The package ends with the bundle as a str32.
-  assert.equal(bytes!.subarray(bytes!.length - Buffer.byteLength(bundle!)).toString("utf8"), bundle);
+  // The package ends with the bundle as a str32, then an empty schedule.
+  assert.equal(bytes!.subarray(bytes!.length - 1 - Buffer.byteLength(bundle!), -1).toString("utf8"), bundle);
 
   // Two players, the token held once, a score: everything holds.
   assert.deepEqual(check(bundle!, [[7, 10, 1, 0, 1], [8, 10, 0, 0, 0]]), []);

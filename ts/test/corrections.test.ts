@@ -79,8 +79,8 @@ test("liveCorrections builds as the default does, and a merge may change the dev
 });
 
 test("a merge marked auto applies two minutes after its event, or as long as autoMergeAfter says", async () => {
-  // The package ends with the u32 delay and an empty str32 of invariants.
-  const delay = (bytes: Buffer) => bytes.readUInt32LE(bytes.length - 8);
+  // The package ends with the u32 delay, an empty str32 of invariants and an empty schedule.
+  const delay = (bytes: Buffer) => bytes.readUInt32LE(bytes.length - 9);
   const plain = await build(`export default definePackage({ root: "full", classes: [player] });`);
   assert.equal(plain.errors, "");
   assert.equal(delay(plain.bytes!), 120_000);

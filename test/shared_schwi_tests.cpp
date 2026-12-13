@@ -568,17 +568,20 @@ void organizer(Field& field) {
     require(!shown(), "and the warning goes");
 }
 
-/// `package`, which has no invariants, with one over the shared value.
+/// `package`, which has no invariants and no schedule, with an invariant over the shared value.
 std::vector<std::uint8_t> with_invariant(std::vector<std::uint8_t> package) {
     const std::string code = R"(({ names: ["a hundred left"], shared: ["hp"],
         classes: [{ name: "altar", fields: [] }, { name: "shrine", fields: [] }, { name: "game", fields: [] }],
         check: function (game) { return game.game[0].state.hp >= 100 ? [] : [[0, false]]; } }))";
-    package.resize(package.size() - 4);
+    // The package ends with the invariants' empty str32 and the schedule's step count, 0.
+    require(package.size() >= 5 && package.back() == 0, "the package has no schedule");
+    package.resize(package.size() - 5);
 
     for (unsigned i = 0; i < 4; ++i)
         package.push_back(static_cast<std::uint8_t>(code.size() >> 8 * i));
 
     package.insert(package.end(), code.begin(), code.end());
+    package.push_back(0);
     return package;
 }
 

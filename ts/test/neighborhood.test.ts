@@ -71,8 +71,8 @@ test("by default a class that reads its own neighborhood values advertises every
   assert.deepEqual(neighborhoodOf(bytes!, "player"),
     { advertise: { periodMs: 5000, values: 1 }, listens: [{ classIndex: 0, leaveMs: 20_000 }] });
   assert.deepEqual(neighborhoodOf(bytes!, "game"), { advertise: undefined, listens: [] });
-  assert.deepEqual([...bytes!.subarray(-11)], [0, 0, 8, 0xc0, 0xd4, 0x01, 0x00, 0, 0, 0, 0],
-    "no device types, the runtime's defaults; no publications; a session is expected to last 8 hours; an auto merge after two minutes; no invariants");
+  assert.deepEqual([...bytes!.subarray(-12)], [0, 0, 8, 0xc0, 0xd4, 0x01, 0x00, 0, 0, 0, 0, 0],
+    "no device types, the runtime's defaults; no publications; a session is expected to last 8 hours; an auto merge after two minutes; no invariants; no schedule");
 });
 
 test("timing per pair, distance per device type, and warnings for doubtful timing", async () => {
@@ -90,8 +90,8 @@ export default definePackage({ classes: [player, scout],
   assert.deepEqual(neighborhoodOf(bytes!, "player"),
     { advertise: { periodMs: 2000, values: 1 }, listens: [{ classIndex: 0, leaveMs: 5000 }] });
   // Device types sorted: badge, then generic; touch and near as signed bytes, then the default budgets.
-  // After them: no publications, the expected hours, the auto merge delay and no invariants.
-  const tail = bytes!.subarray(bytes!.length - (1 + 1 + 5 + 6 + 1 + 7 + 6) - 10, -10);
+  // After them: no publications, the expected hours, the auto merge delay, no invariants and no schedule.
+  const tail = bytes!.subarray(bytes!.length - (1 + 1 + 5 + 6 + 1 + 7 + 6) - 11, -11);
   const budgets = [0x00, 0x20, 0x00, 0x08];
   assert.deepEqual([...tail],
     [2, 5, ...Buffer.from("badge"), 0xd8, 0xc4, ...budgets, 7, ...Buffer.from("generic"), 0xd3, 0xbf, ...budgets]);
@@ -102,7 +102,7 @@ test("table budgets per device type: the build prints what they hold and refuses
   deviceTypes: { generic: { neighborhoodBytes: 4096 } } });`));
   assert.deepEqual(errors, []);
   // A player's entry is 26 B and its one-byte beacon: 151 in 4 KiB, 303 in the default 8 KiB.
-  assert.deepEqual([...bytes!.subarray(bytes!.length - (1 + 1 + 7 + 6) - 10, -10)],
+  assert.deepEqual([...bytes!.subarray(bytes!.length - (1 + 1 + 7 + 6) - 11, -11)],
     [1, 7, ...Buffer.from("generic"), 0xce, 0xba, 0x00, 0x10, 0x00, 0x08]);
   assert.match(layouts, /^device type generic \(4096 B neighbors, 2048 B transactions\): player 151 neighbors \(1 B beacons\)$/m);
   assert.match(layouts, /^other device types \(8192 B neighbors, 2048 B transactions\): player 303 neighbors \(1 B beacons\)$/m);
@@ -127,7 +127,7 @@ test("the neighborhood option is checked", async () => {
 test("a game declares how many hours a session lasts, which a full root checks its journal against", async () => {
   const { errors, bytes } = await build(game("export default definePackage({ classes: [player], expectedHours: 12 });"));
   assert.deepEqual(errors, []);
-  assert.equal(bytes!.at(-9), 12, "the expected hours, before the auto merge delay and the invariants");
+  assert.equal(bytes!.at(-10), 12, "the expected hours, before the auto merge delay, the invariants and the schedule");
   const refused = async (hours: string) => (await build(game(
     `export default definePackage({ classes: [player], expectedHours: ${hours} });`))).errors.join("\n");
   for (const hours of ["0", "256", "1.5"]) {
