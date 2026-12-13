@@ -113,6 +113,8 @@ The result is JSON; with `--json`, on one line. A build or test that fails ends 
 - **`device`**, **`field`**, **`equals`**: how a device is at the end. Devices are counted from 0, as in the scenario. `field` is `shown`, what its screen shows; `status`, `Loaded` when it plays; `error`, `null` for none; `problem`, `""` for none; or `state`, its bytes in a list.
 - **`action`**, **`accepted`**: whether the press of a button was taken. Actions are counted from 0, in order of time.
 
+A device that ends with an error or a problem fails the test, unless an assertion is about it: one about the device's `error` expects its error, one about its `problem` its problem, and checks it as any assertion does (`expectedFaults` in `tooling/src/expectations.mjs`). An error or a problem no assertion is about still fails it.
+
 ## AI agents
 
 Start the agent in the folder of the game. Its `AGENTS.md` tells it how to make a game; add your own wishes there. The agent edits the files and runs `tet`.

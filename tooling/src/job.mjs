@@ -1,4 +1,4 @@
-import { checkExpectations } from "./expectations.mjs";
+import { checkExpectations, expectedFaults } from "./expectations.mjs";
 import { compile, simulate } from "./engine.mjs";
 async function run({ project, simulate: simulated, scenario }) {
   const built = await compile(project);
@@ -17,13 +17,11 @@ async function run({ project, simulate: simulated, scenario }) {
     ),
   );
   if (project.files["expectations.json"]) {
-    result.failures.push(
-      ...checkExpectations(
-        result.frame,
-        result.actions,
-        JSON.parse(project.files["expectations.json"]),
-      ),
-    );
+    const expected = JSON.parse(project.files["expectations.json"]);
+    const failures = checkExpectations(result.frame, result.actions, expected);
+    // An error or a problem that an assertion is about is what the test expects (docs/tet.md#expectationsjson).
+    result.failures = expectedFaults(result.failures, expected);
+    result.failures.push(...failures);
     result.ok = result.failures.length === 0;
   }
   return result;

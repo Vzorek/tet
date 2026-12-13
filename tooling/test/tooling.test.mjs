@@ -112,6 +112,40 @@ test("tet test switches a device on at its joinsAt and off at its leavesAt, coun
   project.files["scenario.json"] = JSON.stringify(scenario);
   await assert.rejects(runProject(project, { simulate: true }), /on is not a scenario field/);
 });
+test("an error or a problem that expectations.json is about passes; one it is not about fails", async (t) => {
+  const ws = await fixture(t),
+    { project } = await ws.read();
+  // Each player's screen fails: each is a device with an error, and a problem that says what failed.
+  project.files["player-generic.ts"] = project.files["player-generic.ts"].replace(
+    "render(paused) {",
+    "render(paused) {\n    throw new Error(\"Deliberate render failure\");",
+  );
+  project.files["expectations.json"] = "[]";
+  const unexpected = await runProject(project, { simulate: true });
+  assert.equal(unexpected.ok, false);
+  assert.deepEqual(unexpected.failures, [1, 2].map((device) => ({
+    device, error: "Internal", problem: "Error: Deliberate render failure",
+  })));
+  const about = (device, field) => ({ device, field, equals: unexpected.frame.devices[device][field] });
+  const expect = (assertions) => {
+    project.files["expectations.json"] = JSON.stringify(assertions);
+    return runProject(project, { simulate: true });
+  };
+  // Each is expected on its own: device 1's problem, but not its error.
+  const one = await expect([about(1, "problem")]);
+  assert.equal(one.ok, false);
+  assert.deepEqual(one.failures, [
+    { device: 1, error: "Internal", problem: "" },
+    { device: 2, error: "Internal", problem: "Error: Deliberate render failure" },
+  ]);
+  const all = [1, 2].flatMap((device) => [about(device, "error"), about(device, "problem")]);
+  const both = await expect(all);
+  assert.equal(both.ok, true, JSON.stringify(both.failures));
+  // Expected, but not as it is: the assertion fails.
+  const other = await expect([...all.slice(0, 3), { device: 2, field: "problem", equals: "" }]);
+  assert.equal(other.ok, false);
+  assert.deepEqual(other.failures.map((f) => f.assertion), [3]);
+});
 test("a game of the root alone ticks and shows its screen on the root", async (t) => {
   const ws = await fixture(t),
     { project } = await ws.read();
