@@ -338,6 +338,45 @@ test("local HTTP token, origin checks, disk persistence and isolation headers", 
     403,
   );
 });
+test("tet studio keeps the project's port from one run to the next", async (t) => {
+  const ws = await fixture(t);
+  // The port that tet studio prints, once it listens; then it stops.
+  const studio = (...args) =>
+    new Promise((done, fail) => {
+      const child = spawn(process.execPath, [resolve("src/cli.mjs"), "studio", ws.root, "--no-open", ...args], { stdio: ["ignore", "pipe", "pipe"] });
+      let out = "", err = "";
+      child.stdout.on("data", (data) => {
+        out += data;
+        const url = /^(http:\S+)$/m.exec(out)?.[1];
+        if (url) {
+          child.once("exit", () => done(Number(new URL(url).port)));
+          child.kill("SIGINT");
+        }
+      });
+      child.stderr.on("data", (data) => (err += data));
+      child.once("exit", (code) => code && fail(Error(err)));
+    });
+  const first = await studio();
+  assert.ok(first >= 20000 && first < 30100, String(first));
+  assert.equal(await studio(), first);
+  // Taken by another program: the next free one, kept from then on.
+  const other = createServer();
+  await new Promise((done) => other.listen(first, "127.0.0.1", done));
+  const next = await studio();
+  assert.ok(next > first && next <= first + 100, String(next));
+  await new Promise((done) => other.close(done));
+  assert.equal(await studio(), next);
+  assert.equal((await readFile(join(ws.root, ".tet/studio-port"), "utf8")).trim(), String(next));
+  // --listen is that port alone, and changes what is kept by nothing.
+  const free = await new Promise((done) => {
+    const probe = createServer().listen(0, "127.0.0.1", () => {
+      const { port } = probe.address();
+      probe.close(() => done(port));
+    });
+  });
+  assert.equal(await studio("--listen", String(free)), free);
+  assert.equal(await studio(), next);
+});
 test("MCP SDK client can initialize, edit and test a bound project", async (t) => {
   const ws = await fixture(t);
   const transport = new StdioClientTransport({

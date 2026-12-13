@@ -122,7 +122,7 @@ function simulatorTools(tool, studio) {
   );
   tool(
     "simulator_run",
-    `${simulated} Build and run (▶): builds the files on disk and plays a new simulation of the game, with its simulated players, as the person sees it. Returns its state.`,
+    `${simulated} Build and run (▶): builds the files on disk and plays a new simulation of the game, with its simulated players, as the person sees it once simulated devices are the app's target; the target stays as the person chose it. Returns its state.`,
     {},
     page("run"),
   );

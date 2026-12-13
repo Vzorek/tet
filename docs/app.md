@@ -41,6 +41,13 @@ and pressing it shows its game state in its box. Only the root renders a view of
   session, `<setup> · test`, and starts it (`tetPage.run` in `admin/web/app.js`). Without a root, it opens Prepare and asks to
   connect one. A test session that runs is paused first.
 
+Test sessions do not fill the workspace, which holds at most 16 setups and 32 sessions. **▶** takes the setup's test session again while
+the setup is the same and it has fewer than 16 runs. Otherwise it makes a new one, and deletes the setup's test sessions before it, with
+their runs, the one that was on the root once the new one is there (`dropTests` in `admin/web/app.js`; `delete-session` with `runs=1`
+in `admin/src/core.cpp`). A test session is one named `<setup> · test` after the name its setup had when it was made: a session given
+that name by hand is taken for one. A setup of the game that a build no longer has is deleted as the build's setups come in, if Prepare
+did not change it and no session was made from it (`gameSetups`, `delete-setup`).
+
 A session on the root is thrown away only after a question. One that the app started as a test session (`tet-test-sessions` in the
 browser) asks only once it was played, and its question has **Don't ask again** (`tet-discard-tests`); any other asks each time,
 without that box. Cancelled, nothing changes.
@@ -48,7 +55,8 @@ without that box. Cancelled, nothing changes.
 The root plays the newest revision of a game. A build of the same revision as the one on the root may not be the one it plays: the
 page then says so, and asks to raise `revision` in `game.build.json`.
 
-**Build** (Ctrl+B), the hammer, builds only. With real devices, its setups reach the page as they do on **▶**.
+**Build** (Ctrl+B), the hammer, builds only. With real devices, its setups reach the page as they do on **▶**; with simulated devices,
+the newest build's setups reach it once real devices are picked (`built` in `studio/src/app.ts`).
 
 ## Setups changed in Prepare
 
@@ -61,8 +69,9 @@ Map icons are not part of the patch: they stay with the workspace's setup over b
 ([map icons](admin.md#map-icons)).
 
 The page keeps the game's setups as it last saw them (`tet-game-setups-<mode>` in the browser). The simulated root keeps its
-workspace and what Prepare made of the setup with the project, for the next simulation (`tet-simulated-<project>`, `keep` in
-`studio/simulator/game.js`).
+workspace, what Prepare made of the setup, and the session it made with the project, for the next simulation (`tet-simulated-<project>`,
+`keep` in `studio/simulator/game.js`, which the worker gives the page). The next simulation takes up the same setup, and deletes that
+session, with its runs on a root that is gone, before it makes its own: the kept workspace does not fill up.
 
 ## Bundles
 
@@ -102,8 +111,11 @@ with the messages between the app and the simulator's page (`tet-simulator-ready
 (`studio/simulator/agent.js`).
 
 The tet MCP server reaches the app through them while `tet studio` runs: the page that `tet studio` opened takes an agent's requests
-from it, builds and runs as the hammer and **▶** do, and passes the rest to `tetSimulator.agent` (`studio/src/agent.ts`). The tools,
-and how they reach the page, are in [agents in the app](tet.md#agents-in-the-app).
+from it, builds and runs as the hammer and **▶** do, and passes the rest to `tetSimulator.agent` (`studio/src/agent.ts`). Of several
+such pages, the first that asked takes them while it stays open. An agent's run is always on simulated devices and leaves the target
+as it is: with real devices, the simulation plays hidden behind the real root's page, and a simulation that fails does not switch to
+the Editor. An agent's build gives the real root's page nothing (`play` and `agentAnswer` in `studio/src/main.ts`). The tools, and how
+they reach the page, are in [agents in the app](tet.md#agents-in-the-app).
 
 ## Not yet
 

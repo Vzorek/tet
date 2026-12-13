@@ -41,6 +41,50 @@ int main() {
         assert(execute(marked.snapshot, std::string("op=save-icons&revision=4&id=setup-1&") + invalid).status == 400);
     assert(execute(marked.snapshot, "op=save-icons&revision=4&id=missing&icons=").status == 400);
 
+    // The app's test sessions do not fill the workspace: a played session goes with `runs=1`, and a setup no session was made
+    // from goes too. The limits stay: 16 setups, 32 sessions.
+    {
+        const auto at = [](const Result& r) {
+            const auto from = r.body.find("\"revision\":") + 11;
+            return std::to_string(std::stoul(r.body.substr(from)));
+        };
+        auto full = execute("", "op=save-setup&revision=0&id=&name=Test&game=demo&assignments=");
+        for (int i = 0; i < 32; ++i) {
+            auto made = execute(full.snapshot, "op=create-session&revision=" + at(full) + "&name=Run&seed=1&setup=setup-1");
+            assert(made.status == 200);
+            full = made;
+        }
+        assert(execute(full.snapshot, "op=create-session&revision=" + at(full) + "&name=Run&seed=1&setup=setup-1").status == 400);
+        auto exported = execute(full.snapshot, "op=export-session-setup&revision=" + at(full) + "&id=session-2");
+        auto played = execute(full.snapshot, "op=record-session&revision=" + at(full) + "&id=session-2&root=020000000001&"
+                                             "session=00000001&game=0000000000000001&content=" + exported.artifact);
+        assert(played.status == 200);
+        const auto revision = at(played);
+        assert(execute(played.snapshot, "op=delete-session&revision=" + revision + "&id=session-2").status == 400);
+        assert(execute(played.snapshot, "op=delete-session&revision=" + revision + "&id=session-2&runs=0").status == 400);
+        assert(execute(played.snapshot, "op=delete-session&revision=" + revision + "&id=missing&runs=1").status == 400);
+        auto dropped = execute(played.snapshot, "op=delete-session&revision=" + revision + "&id=session-2&runs=1");
+        assert(dropped.status == 200 && dropped.body.find("\"session-2\"") == std::string::npos);
+        auto room = execute(dropped.snapshot, "op=create-session&revision=" + at(dropped) + "&name=Run&seed=1&setup=setup-1");
+        assert(room.status == 200);
+
+        // Setups: a 17th is refused; one that a session was made from stays, one that none was goes.
+        auto setups = room;
+        for (int i = 2; i <= 16; ++i) {
+            setups = execute(setups.snapshot, "op=save-setup&revision=" + at(setups) + "&id=&name=S&game=demo&assignments=");
+            assert(setups.status == 200);
+        }
+        assert(execute(setups.snapshot, "op=save-setup&revision=" + at(setups) + "&id=&name=S&game=demo&assignments=").status == 400);
+        assert(execute(setups.snapshot, "op=delete-setup&revision=" + at(setups) + "&id=setup-1").status == 400);
+        assert(execute(setups.snapshot, "op=delete-setup&revision=" + at(setups) + "&id=missing").status == 400);
+        const auto list = setups.body.substr(0, setups.body.find("\"sessions\""));
+        const auto last = list.rfind("\"id\":\"setup-");
+        const auto unused = list.substr(last + 6, list.find('"', last + 6) - last - 6);
+        auto gone = execute(setups.snapshot, "op=delete-setup&revision=" + at(setups) + "&id=" + unused);
+        assert(gone.status == 200 && gone.body.find("\"" + unused + "\"") == std::string::npos);
+        assert(execute(gone.snapshot, "op=save-setup&revision=" + at(gone) + "&id=&name=S&game=demo&assignments=").status == 200);
+    }
+
     auto corrupt = edited.snapshot;
     corrupt[30] = corrupt[30] == '0' ? '1' : '0';
     assert(execute(corrupt, "op=list").status == 500);

@@ -34,7 +34,13 @@ Opens [the app](app.md) on the project: Studio as its Editor, and the admin page
 It serves the [admin page](admin.md) alone too, at the address it prints after `Admin:`, and runs the root that the organizer chooses there: the device at the USB, or this computer with that device as its gateway ([the root](admin.md#the-root)). The folder is the admin's workspace: what is prepared is in `.tet/admin/`, and so is the journal of a root on this computer.
 
 - **`--no-open`**: prints the address instead of opening a browser.
-- **`--listen <port>`**: at this port.
+- **`--listen <port>`**: at this port, and no other; 0 for any free one.
+
+Without `--listen`, each project has a port of its own, so that its address stays the same from one run to the next: the browser
+keeps what the app remembers by the address (the target, the test sessions and **Don't ask again**, the game's setups, the
+simulated root's workspace), and loses it at another. The first time it is one from 20000 to 29999, chosen by the folder's path; if
+another program has it, the next free one. The port it listens at is kept in `.tet/studio-port` and taken again the next time
+(`projectPort` and `keepPort` in `tooling/src/server.mjs`).
 
 ### `tet root [folder]`
 
@@ -146,7 +152,14 @@ when it stops; `tet root` writes it without the token. It is the file of the `te
   which takes it from `/api/tet/agent/next`, waiting for one, and answers at `/api/tet/agent/answer` (`PageChannel`;
   `connectAgent` in `studio/src/agent.ts`). The page builds and runs as the hammer and **▶** do, and the rest is the simulator's
   `tetSimulator.agent` (`studio/simulator/agent.js`), which asks the simulated game as the simulator's own buttons do. If two pages
-  are open, the one that asks first takes it. Without a page, a tool says to open the app.
+  are open, the first that asked takes every request, for as long as it stays open: each page names itself (`page` in what it sends
+  to `/api/tet/agent/next`), and one that has not asked again for 3 seconds, and answers nothing, is gone. Then the next that asks
+  takes them. Without a page, a tool says to open the app.
+
+The tools leave a game on real devices alone. `simulator_run` runs on simulated devices whatever the target, without changing it:
+with real devices, the simulation plays out of sight, and the person keeps seeing the real root, in the mode they chose, until they
+pick simulated devices themselves. A build of an agent, by `simulator_build` or `simulator_run`, gives the admin page none of its
+setups; the person's own build gives them, once real devices are the target ([build and run](app.md#build-and-run)).
 
 Simulated devices, as in [the app](app.md#the-target). A device is its number, counted from 0 as in `scenario.json`, or its name;
 places are in metres. A simulated player's device that a tool presses or moves is taken over first, as in the app: the player stops
@@ -176,8 +189,8 @@ Real games: the root of `tet studio`, the device at its USB or this computer ([t
 | `real_state` | What the root knows: its status, its devices, and with a full root its live view, shared values and parameters; what the root refuses is listed under `refused`. With `log`, its encounters after number `since`. Changes nothing. |
 | `real_correct` | Changes the live game, with one of the root's corrections, as on the admin page: `values` of a `device` (its MAC; codes, or `code.key`, to numbers; [corrections](full-root.md#corrections)), a `shared` value (`change` `set` or `add`, `slot`, `amount`, `after`), or a `conflict` (`answer` `apply` or `dismiss`, `device`, `time`). It needs `confirm: true`, and its description tells the agent to use it only when the person asks. |
 
-The simulation is the app's own, not a second one in Node: what the agent does, the person sees, and the tools need no other copy of
-the simulator.
+The simulation is the app's own, not a second one in Node: what the agent does, the person sees once simulated devices are the
+target, and the tools need no other copy of the simulator.
 
 ## What a game's code can do
 

@@ -87,13 +87,15 @@ async function main() {
   if (command === "studio" || command === "root") {
     await workspace.read();
     const studio = command === "studio";
-    const port = Number(values.listen ?? (studio ? 0 : 8787));
+    const server = await import("./server.mjs");
+    // Without --listen, tet studio keeps the project's own port, by which the browser keeps the app's choices.
+    const own = studio && values.listen === undefined;
+    const port = Number(values.listen ?? (studio ? await server.projectPort(root) : 8787));
     if (!Number.isInteger(port) || port < 0 || port > 65535)
       throw Error("Invalid --listen port");
     if (studio && values.address) throw Error("--address is for tet root");
-    const host = await (
-      await import("./server.mjs")
-    ).serve(workspace, { port, studio, address: values.address });
+    const host = await server.serve(workspace, { port, studio, address: values.address, fallback: own });
+    if (own) await server.keepPort(root, Number(new URL(host.origin).port));
     process.stdout.write(studio ? host.url + "\n" + "Admin: " + host.admin + "\n" : host.admin + "\n");
     if (studio && !values["no-open"]) {
       const args =

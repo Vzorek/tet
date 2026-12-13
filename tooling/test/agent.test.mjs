@@ -45,10 +45,12 @@ async function studio(t, boards = {}, from = null) {
   return { host, root, workspace, call };
 }
 
-/// The app's page: takes what tet studio passes on, and answers it from a simulated game, until `stop`.
+/// The app's page: takes what tet studio passes on, and answers it from a simulated game, until `stop`, which closes it. `served` counts
+/// the requests it answered.
 function page(host, workspace) {
   const headers = { Authorization: "Bearer " + host.token, "Content-Type": "application/json" };
-  let game, view, speed = 1, agent, stopped = false;
+  const id = Math.random().toString(36).slice(2), closed = new AbortController();
+  let game, view, speed = 1, agent, stopped = false, served = 0;
   // As studio/simulator/worker.js.
   const methods = {
     play: (seconds) => { if (!game.frozen) game.play(seconds); return game.view(); },
@@ -96,7 +98,9 @@ function page(host, workspace) {
   };
   (async () => {
     while (!stopped) {
-      const reply = await fetch(host.origin + "/api/tet/agent/next", { method: "POST", headers, body: "{}" }).catch(() => null);
+      const reply = await fetch(host.origin + "/api/tet/agent/next", { method: "POST", headers, body: JSON.stringify({ page: id }), signal: closed.signal })
+        .catch(() => null);
+      if (stopped) break;
       if (!reply) await new Promise((done) => setTimeout(done, 200));
       const request = await reply?.json().catch(() => null);
       if (!request?.id) continue;
@@ -106,12 +110,14 @@ function page(host, workspace) {
       } catch (e) {
         body = { id: request.id, error: e.message };
       }
+      ++served;
       // tet studio may have stopped meanwhile, at the end of a test.
       await fetch(host.origin + "/api/tet/agent/answer", { method: "POST", headers, body: JSON.stringify(body) }).catch(() => null);
     }
   })();
   return {
-    stop: () => { stopped = true; game?.dispose(); game = null; },
+    stop: () => { stopped = true; closed.abort(); game?.dispose(); game = null; },
+    served: () => served,
   };
 }
 
@@ -237,4 +243,59 @@ test("an agent holds a player's card to a station in card-trucks", async (t) => 
   const god = await call("simulator_log", { limit: 2000 });
   assert.ok(god.value.entries.some((e) => e.device === "Ann" && e.did === "holds card Truck 1 to North"), JSON.stringify(god.value).slice(0, 2000));
   assert.ok(god.value.entries.some((e) => e.device === "Ann" && e.did === "takes card Truck 1 away"));
+});
+
+test("the simulated root keeps its workspace and what Prepare made for the next game of the project", async (t) => {
+  const base = await mkdtemp(join(tmpdir(), "tet-kept-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const root = join(base, "game");
+  await initProject(root);
+  const { project } = await new Workspace(root).read();
+  const built = await runProject(project);
+  assert.ok(built.ok, JSON.stringify(built.diagnostics));
+  const { default: create } = await import("../dist/web/wasm/tet_simulator.js");
+  const module = await create({ print: () => {}, printErr: () => {} });
+  const scenario = JSON.parse(project.files["scenario.json"]);
+  const play = (kept) => {
+    const game = new SimulatedGame(module, { hex: Buffer.from(built.packageBytes).toString("hex"), names: "", name: "game", scenario,
+      players: {}, buttons: buttonsOf(project.files), kept });
+    try {
+      game.prepare();
+      return { kept: game.keep(), state: game.execute("op=list").state };
+    } finally {
+      game.dispose();
+    }
+  };
+  // As the worker gives it to the page: what the next game takes up.
+  let { kept, state } = play(null);
+  assert.ok(kept.workspace && kept.setup && kept.base && kept.session, JSON.stringify(kept).slice(0, 200));
+  assert.deepEqual(state.sessions.map((s) => s.id), [kept.session]);
+  const setup = kept.setup;
+  // The next games take up the same setup, and the session before goes: the workspace does not fill up.
+  for (let i = 0; i < 3; ++i) {
+    const before = kept.session;
+    ({ kept, state } = play(kept));
+    assert.equal(kept.setup, setup);
+    assert.notEqual(kept.session, before);
+    assert.deepEqual(state.sessions.map((s) => s.id), [kept.session]);
+    assert.deepEqual(state.setups.map((s) => s.id), [setup]);
+  }
+});
+
+test("of two pages of the app, the first takes an agent's requests until it closes", async (t) => {
+  const { host, workspace, call } = await studio(t);
+  const first = page(host, workspace);
+  await new Promise((done) => setTimeout(done, 200));
+  const second = page(host, workspace);
+  t.after(() => { first.stop(); second.stop(); });
+  await new Promise((done) => setTimeout(done, 200));
+  // Each asks without a simulation: the first answers every one, the second none.
+  for (let i = 0; i < 6; ++i) assert.match((await call("simulator_state")).value, /No simulation runs/);
+  assert.deepEqual([first.served(), second.served()], [6, 0]);
+  // Closed, the first gives way to the second, which keeps them.
+  first.stop();
+  const ran = await call("simulator_run");
+  assert.equal(ran.isError, false, JSON.stringify(ran.value));
+  assert.equal((await call("simulator_state")).value.devices.length, 3);
+  assert.deepEqual([first.served(), second.served()], [6, 2]);
 });
