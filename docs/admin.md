@@ -44,6 +44,8 @@ A device gets the setup, the game and its class only from the root, close by. To
 
 A device that is the root or a gateway already is used as such when it is plugged in, without a question. The root can be changed only until a game is made ready.
 
+That holds when the root is unplugged too. Once its game is made ready, `tet studio` and `tet root` wait for the same board, known by its USB serial number or its MAC, at whatever port it comes back: the panel shows it as unplugged, and takes no other device, not even one that is a root already. The page asks for it in Play too, so the board is the root again soon after it is plugged in. Once the root says it has no game made ready, it can be changed again. To give up on a board that does not come back, stop `tet` and delete `.tet/admin/root.json`.
+
 **Use as gateway** needs `tet studio` or `tet root`, or the admin service started with `--full-root`. The page without a service and the admin service show the device at the plug, and offer only the use they serve.
 
 ### Setups

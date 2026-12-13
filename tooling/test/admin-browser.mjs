@@ -9,6 +9,11 @@ import { Workspace, initProject } from "../src/workspace.mjs";
 import { serve } from "../src/server.mjs";
 import { Board, serial } from "./boards.mjs";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
+/// Waits until `done` holds, for up to `ms`.
+async function until(done, ms = 10000) {
+  for (const end = Date.now() + ms; !done(); await new Promise((resolve) => setTimeout(resolve, 100)))
+    if (Date.now() > end) assert.fail("Not in time");
+}
 const base = await mkdtemp(join(tmpdir(), "tet-admin-browser-"));
 const root = join(base, "game");
 await initProject(root);
@@ -61,8 +66,28 @@ try {
   boards["/simulated/b"] = new Board("0a0000000002", { root: 1, capability: "full" });
   await page.locator("#root-again").click();
   await device.locator("strong", { hasText: "0a0000000002" }).waitFor({ timeout: 15000 });
+
+  // With a game made ready on it, unplugged: no other root is taken, and the panel shows the one it waits for.
+  const second = boards["/simulated/b"];
+  second.session = "00000007";
+  await page.locator("#root-again").click();
+  await until(() => host.root.pick?.ready);
+  second.port?.close();
+  delete boards["/simulated/b"];
+  boards["/simulated/c"] = new Board("0a0000000003", { root: 1 });
+  await page.locator("#root-again").click();
+  await device.locator("small", { hasText: "unplugged · /simulated/b" }).waitFor({ timeout: 15000 });
+  assert.match(await device.locator("strong").textContent(), /0a0000000002/);
+  assert.match(await page.locator("#root-why").textContent(), /plug the same one in again/);
+  assert.deepEqual(boards["/simulated/c"].heard.filter((line) => line !== "status"), []);
+
+  // In Play, the same board plugged in at another port is the root again, without a click.
+  await page.evaluate(() => (location.hash = "#map"));
+  boards["/simulated/d"] = second;
+  await until(() => host.root.pick?.port === "/simulated/d", 20000);
+  assert.equal(host.root.root !== null, true);
   assert.deepEqual(errors, []);
-  console.log("Admin page: the root at the USB, its switch, and the next device passed");
+  console.log("Admin page: the root at the USB, its switch, the next device, and the root waited for passed");
 } finally {
   await browser.close();
   await host.close();

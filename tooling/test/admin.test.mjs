@@ -91,7 +91,9 @@ test("the device at the USB is used as the root, then as this computer's gateway
   const asRoot = (await post("/api/host", { op: "device" })).body;
   assert.equal(asRoot.use, "root");
   assert.equal(asRoot.device.root, true);
-  assert.deepEqual(JSON.parse(await readFile(join(root, ".tet/admin/root.json"), "utf8")), { kind: "board", port: "/simulated/a" });
+  assert.deepEqual(JSON.parse(await readFile(join(root, ".tet/admin/root.json"), "utf8")), {
+    kind: "board", port: "/simulated/a", mac: "0a0000000001", serial: null, ready: false,
+  });
 
   // As the gateway: this computer is the root, once the organizer agrees.
   boards["/simulated/a"].root = 0;
@@ -143,6 +145,47 @@ test("the root changes only before a game is made ready", async (t) => {
   assert.equal(refused.status, 409);
   assert.equal(refused.body.error, "The root changes only before a game is made ready");
   assert.equal((await post("/api/host", { op: "use", as: "phone" })).status, 400);
+});
+
+test("a root unplugged with a game made ready is waited for: another device is not taken, the same one is", async (t) => {
+  const boards = { "/simulated/a": new Board("0a0000000001", { root: 1, session: "00000007" }) };
+  const { root, post } = await studio(t, boards);
+  assert.equal((await post("/api/host", { op: "device" })).body.use, "root");
+  assert.equal((await post("/api/root", { op: "status" })).body.observed.loaded, true);
+  const kept = () => readFile(join(root, ".tet/admin/root.json"), "utf8").then(JSON.parse);
+  assert.equal((await kept()).ready, true);
+
+  // Unplugged, and another root plugged in, at its port or another: it is not taken, and the host says which device it
+  // waits for.
+  boards["/simulated/a"].port?.close();
+  const board = boards["/simulated/a"];
+  boards["/simulated/a"] = new Board("0a0000000003", { root: 1, session: "00000009" });
+  assert.equal((await post("/api/root", { op: "status" })).status, 503);
+  assert.equal((await post("/api/host", { op: "device" })).body.missing.mac, "0a0000000001");
+  delete boards["/simulated/a"];
+  boards["/simulated/b"] = new Board("0a0000000002", { root: 1, capability: "full" });
+  const waiting = (await post("/api/host", { op: "device" })).body;
+  assert.deepEqual(waiting, {
+    device: null,
+    use: null,
+    changeable: false,
+    missing: { kind: "board", port: "/simulated/a", mac: "0a0000000001", serial: null },
+  });
+  assert.deepEqual(boards["/simulated/b"].heard, ["status"]);
+  assert.equal((await post("/api/root", { op: "status" })).status, 503);
+  assert.equal((await post("/api/host", { op: "use", as: "root" })).status, 409);
+  assert.equal((await kept()).port, "/simulated/a");
+
+  // The same board, back at another port: it is the root again.
+  boards["/simulated/c"] = board;
+  const back = (await post("/api/host", { op: "device" })).body;
+  assert.equal(back.device.mac, "0a0000000001");
+  assert.equal(back.device.port, "/simulated/c");
+  assert.equal(back.use, "root");
+  assert.equal(back.missing, undefined);
+  assert.equal((await post("/api/root", { op: "status" })).body.observed.mac, "0a0000000001");
+  assert.deepEqual(await kept(), { kind: "board", port: "/simulated/c", mac: "0a0000000001", serial: null, ready: true });
+  assert.ok(!boards["/simulated/b"].heard.some((line) => line !== "status"));
 });
 
 test("tet root serves the admin page and the root without Studio", async (t) => {
