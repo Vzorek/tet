@@ -756,6 +756,11 @@ class Node {
         follow_register();
         tell_again(local_ms);
         m_replicator.update(local_ms);
+
+        // A library with no room for the setup or the game the register names: this device cannot play the session.
+        if (const auto& full = m_replicator.full(); !full.empty() && !m_error)
+            fail(Error::StorageFull, "library full: " + full);
+
         m_device.poll(local_ms);
         load();
         follow_schedule(local_ms);
