@@ -30,8 +30,8 @@ Prints one line, `TET STATUS <field>=<value> ...`, and no `TET OK`. Numbers are 
 - **`format`**: the [format version](storage.md#format-version) of its firmware: the games, setups and sessions it reads.
 - **`seq`**: the number of the root's last command that it knows, 0 before the first.
 - **`session`**, **`setup`**, **`game`**: the session's number, its setup's number and its game's id, hexadecimal; 0 for nothing.
-- **`running`**: 0 while paused.
-- **`started`**: 1 once the session was first started; 0 before, and without a session.
+- **`running`**: 0 while paused, by the timeline and this device's clock: a [scheduled](sessions.md#scheduled-starts-and-pauses) start or pause counts once its time came.
+- **`started`**: 1 once a start is in the timeline, also one scheduled for later; 0 before, and without a session.
 - **`provisioning`**: 1 in [provisioning](sessions.md#provisioning).
 - **`timeline`**: entries/bytes.
 - **`clock`**, **`time`**: 1 if it knows the session's clock; that clock, in ms.
@@ -114,6 +114,28 @@ Restarts. The only answer is `TET RESTARTING`.
 
 *Root.* Starts or continues the session; pauses it. Not in provisioning.
 
+- **`start <at>`**, **`pause <at>`**: [scheduled](sessions.md#scheduled-starts-and-pauses) for session time `<at>`, in decimal seconds (`time` in `status` is ms), later than now; **`start +<s>`**, **`pause +<s>`**: that many seconds (decimal) from now, as `start +600` for in ten minutes. Every device applies it at that time by its own clock. Result: its number in the timeline. It leaves the room that game events leave.
+
+### `cancel <n>`
+
+*Root.* Cancels the scheduled start or pause numbered `<n>`, before it takes effect. It stays in the timeline, and no longer counts. Not in provisioning. One of the [game's schedule](sessions.md#the-games-schedule) is then skipped.
+
+### `schedule`
+
+*Root.* Prints `TET STEP <n> <action> <clock> <ms> <prepared> <state>` for each step of the [game's schedule](rules.md#schedule): its number; `start`, `pause`, `provision`, `provisioned` or `send`; `game`, `after` or `sinceStart`, and how many seconds; 1 if prepared; `done <time>`, `prepared <at>` or `waiting`, session times in ms as `timeline` gives them. The step's number hexadecimal, times decimal. Result: how many steps there are.
+
+### `next`
+
+*Root.* Does the next prepared step of the schedule now, and cancels its scheduled entry; the steps after it count from now. Result: the step's number. Not in provisioning.
+
+### `skip <n>`
+
+*Root.* Skips step `<n>` (hexadecimal) of the schedule: it is as done now, without doing it. Not in provisioning.
+
+### `timeline`
+
+*Root.* Prints `TET ENTRY <n> <kind> <time> [<at> [step <s>]|<target>] [cancelled]` for each start, pause, cancel, mark of the schedule and begin or end of provisioning: its number; `start`, `pause`, `cancel`, `done`, `provision` or `provisioned`; the session time it was pushed at, in decimal ms; for a scheduled one the time it takes effect at, and the step of the schedule it is, if any; for a cancel the number it cancels, for a mark the step done; numbers of entries and steps hexadecimal. Game events are not listed. Result: how many entries the timeline has.
+
 ### `provision on|off`
 
 *Root.* From a pause, into [provisioning](sessions.md#provisioning); out of it, back to the pause.
@@ -173,7 +195,7 @@ Result: 1 if the object is in the library.
 
 ### `drop`, `data <bytes>`, `put`
 
-Upload an object of up to 64 KiB: `drop` clears the buffer, each `data` adds hexadecimal digits to it, `put` stores it. Result of `data`: bytes in the buffer; of `put`: the object's id. One of another [format version](storage.md#format-version) is refused and not stored: `TET ERROR put: this game needs Tet format 5; this device has format 4: reflash this device with a newer Tet`.
+Upload an object of up to 64 KiB: `drop` clears the buffer, each `data` adds hexadecimal digits to it, `put` stores it. Result of `data`: bytes in the buffer; of `put`: the object's id. One of another [format version](storage.md#format-version) is refused and not stored: `TET ERROR put: this game needs Tet format 6; this device has format 5: reflash this device with a newer Tet`.
 
 ## Looking at a game
 

@@ -276,6 +276,20 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         return event_record(m_game.change(param, value, m_values));
     }
 
+    /// Step `step` of the game's schedule sends its timeline event, as a rule of the root would (docs/rules.md#schedule).
+    Result step(std::size_t step, bayou::DeviceTime time) {
+        if (m_full)
+            return Result::Full;
+
+        const auto call = m_game.step(step);
+
+        if (!call)
+            return Result::Ignored;
+
+        m_session_time = std::max(m_session_time, time.session);
+        return event_record(*call);
+    }
+
     /**
      * The root class's ticks whose period came by this game time (`ticks`), then its scheduled event due now whose
      * turn it is (`ScheduledEvents`), if any.

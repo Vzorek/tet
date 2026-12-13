@@ -233,6 +233,11 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
         return m_root ? m_game->params() : std::span<const bayou::RuntimeParam>{};
     }
 
+    bool step(std::size_t step, std::uint64_t local_ms) override {
+        m_now = local_ms;
+        return m_root && m_root->step(step, time(local_ms)) == RootPlay::Result::Applied;
+    }
+
     bool change(const bayou::RuntimeParam& param, std::uint32_t value, std::uint64_t local_ms) override {
         m_now = local_ms;
         return m_root && m_root->change(param, value, time(local_ms)) == RootPlay::Result::Applied;
@@ -778,7 +783,10 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
     }
 
     bayou::DeviceTime time(std::uint64_t local_ms) const {
-        return {.now = local_ms, .game = m_device.game_time(local_ms), .session = m_device.session_time(local_ms)};
+        return {.now = local_ms,
+                .game = m_device.game_time(local_ms),
+                .session = m_device.session_time(local_ms),
+                .left = m_device.left(local_ms)};
     }
 
     /**

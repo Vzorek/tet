@@ -119,12 +119,14 @@ export function tableText(tables: AdapterTables): string {
 
 /**
  * The `game` the runtime makes of `text` (`tableText`), for a bundle loaded outside it; `native` has the `read`, `lvar`
- * and `gameTime` it uses. It names nothing of this module: the browser's probe sends its source to a worker.
+ * and `gameTime` it uses, and `gameLeft` if it knows of a scheduled pause. It names nothing of this module: the browser's probe sends its source to a worker.
  */
 export function adapterGame(text: string,
-  native: { read(...at: number[]): any; lvar?(index: number, slot: number): number; gameTime(): number }): any {
+  native: { read(...at: number[]): any; lvar?(index: number, slot: number): number; gameTime(): number;
+    gameLeft?(): number | undefined }): any {
   const due: Record<string, number> = {};
   const game: any = { events: {}, state: {}, params: {}, global: {}, time: { get: () => native.gameTime() },
+    left: { get: () => native.gameLeft?.() },
     scheduled: (name: string) => {
       if (!(name in due)) throw new Error("No timer " + name);
       return { get: () => native.read(due[name]) || undefined };

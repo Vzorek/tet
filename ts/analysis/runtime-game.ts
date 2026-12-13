@@ -161,6 +161,7 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     // The stable form (an unguarded Flag raise or Sum add) is an ordinary contribution here: there is no ledger.
     const contribution: Action[] = operation.contribution
       ? [{ code: operation.contribution.code, kind: "contribute", value: operation.contribution.value }] : [];
+    if (operation.schedule !== undefined) lines.push(`  api.step(${entry}, ${operation.schedule});`);
     if (operation.param) {
       lines.push(`  api.param(${entry}, ${operation.param.timelineEvent}, [${JSON.stringify(operation.param.name)}, ${operation.param.value}]);`);
     }

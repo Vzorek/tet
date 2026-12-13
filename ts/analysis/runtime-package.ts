@@ -1,7 +1,7 @@
 import type { CardLayout } from "./card-layout.js";
 import { formatVersion } from "./format.js";
 import type { AdvertisedValue } from "./neighborhood.js";
-import type { DistanceThreshold, EnvironmentInitializer, SetupKey } from "./game-model.js";
+import type { DistanceThreshold, EnvironmentInitializer, ScheduleStep, SetupKey } from "./game-model.js";
 import { compareUtf8, fnv1a32 } from "./setup-keys.js";
 
 /** What a package sets for one device type. */
@@ -56,6 +56,8 @@ export interface RuntimePackage {
   expectedHours?: number;
   /** How long after its event a merge marked "auto" applies by itself, in ms (definePackage's `autoMergeAfter`). */
   autoMergeAfter?: number;
+  /** The game's schedule (definePackage's `schedule`; docs/rules.md#schedule). */
+  schedule?: readonly ScheduleStep[];
   keys: readonly SetupKey[];
   environment: readonly EnvironmentInitializer[];
   classes: readonly {
@@ -156,6 +158,10 @@ function keyTable(keys: readonly SetupKey[]): Uint8Array {
   }
   return out.bytes();
 }
+
+/** A schedule step's action and clock as the package numbers them (`ScheduleStep` in include/bricks/tet/schedule.hpp). */
+export const scheduleActions = ["start", "pause", "provision", "endProvision", "send"] as const;
+export const scheduleClocks = ["gameTime", "after", "sinceStart"] as const;
 
 export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
   const problems = capacityProblems(game);
@@ -258,6 +264,16 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
   out.integer(game.expectedHours ?? 8, 1, "expected hours");
   out.integer(game.autoMergeAfter ?? defaultAutoMergeAfter, 4, "auto merge delay");
   out.string(game.invariants ?? "", 4, "invariants");
+  // The schedule: per step its action, clock, flags (b0 prepared, b1 the time is a setup key's game-wide value) and time
+  // in seconds.
+  const schedule = game.schedule ?? [];
+  out.integer(schedule.length, 1, "schedule steps");
+  for (const step of schedule) {
+    out.integer(scheduleActions.indexOf(step.action), 1, "schedule action");
+    out.integer(scheduleClocks.indexOf(step.clock), 1, "schedule clock");
+    out.integer(Number(step.prepared) | Number(step.key !== undefined) << 1, 1, "schedule flags");
+    out.integer(step.key ?? step.seconds, 4, "schedule time");
+  }
 
   const result = out.bytes();
   if (result.length > maxPackageSize) {

@@ -6,6 +6,7 @@ import {
   buildBrowserGame,
   probeAdapter,
   validateScenario,
+  commandLine,
 } from "../dist/shared.mjs";
 const require = createRequire(import.meta.url);
 // esbuild itself would be another process; as Wasm it is made for browsers.
@@ -124,7 +125,7 @@ export async function simulate(bytes, value, { trace } = {}) {
       .entries()) {
       power(a.time);
       advance(a.time);
-      let accepted, visit;
+      let accepted, visit, scheduled;
       try {
         if (a.type === "input") accepted = engine.dispatch(a.device, a.name);
         else if (a.type === "move") engine.move(a.device, a.x, a.y);
@@ -133,7 +134,11 @@ export async function simulate(bytes, value, { trace } = {}) {
           visit = engine.present(cards.get(a.card), a.device, a.input ?? "tap");
           accepted = visit.outcome === "Committed";
         } else if (a.type === "withdraw") engine.withdraw(cards.get(a.card));
-        else engine.command(a.name);
+        else {
+          // A scheduled start or pause says its number in the timeline, which a `cancel` names.
+          const entry = engine.command(commandLine(a));
+          if (a.in != null) scheduled = entry;
+        }
       } catch (e) {
         error = `Action ${index} (${a.type} at ${a.time} ms): ${e.message ?? e}`;
         break;
@@ -142,12 +147,13 @@ export async function simulate(bytes, value, { trace } = {}) {
         ...a,
         ...(accepted === undefined ? {} : { accepted }),
         ...(visit ? { outcome: visit.outcome, refused: visit.refused } : {}),
+        ...(scheduled === undefined ? {} : { entry: scheduled }),
       });
       if (a.type === "command" && a.name === "start" && !started) {
         started = true;
         scenario.devices.forEach((device, i) => {
           for (const [key, on] of [["joinsAt", true], ["leavesAt", false]])
-            if (device[key] > 0) powers.push({ time: a.time + device[key] * 1000, device: i, on });
+            if (device[key] > 0) powers.push({ time: a.time + (a.in ?? 0) * 1000 + device[key] * 1000, device: i, on });
         });
         powers.sort((a, b) => a.time - b.time);
       }

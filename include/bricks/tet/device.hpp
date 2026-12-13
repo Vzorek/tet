@@ -5,6 +5,8 @@
 #include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/game_clock.hpp"
 #include "bricks/tet/hardware.hpp"
+#include "bricks/tet/schedule.hpp"
+#include <functional>
 #include "bricks/tet/session_control.hpp"
 #include "bricks/tet/trickle.hpp"
 
@@ -161,15 +163,18 @@ class BasicDevice {
         if (m_register.seq == 0)
             throw std::runtime_error("no session is loaded");
 
-        if (m_register.timeline.running())
+        if (m_register.timeline.running(now_session()))
             throw std::runtime_error("provisioning begins only while the session is paused");
 
         if (m_register.timeline.provisioning() == on)
             return;
 
+        if (on && scheduled_start())
+            throw std::runtime_error("a start is scheduled: cancel it first");
+
         auto next = m_register;
         const auto after = Timeline::boundary_bytes + Timeline::restart_reserve;
-        next.timeline.provision(on, m_clock.now(now), on ? Timeline::provisioning_bytes + after : after);
+        next.timeline.provision(on, now_session(), on ? Timeline::provisioning_bytes + after : after);
 
         // Not a start or pause: a restart pause before it stays the last pause.
         if (!command(std::move(next), now, m_restart_paused))
@@ -179,6 +184,177 @@ class BasicDevice {
     /// Whether the organizer prepares the game: a kind of pause.
     bool provisioning() const {
         return m_register.timeline.provisioning();
+    }
+
+    /**
+     * @brief Root: a start or a pause that takes effect at session time `at`, later than now, on every device that has
+     * it by its own clock, also out of the root's reach (docs/sessions.md). It leaves the room a game event leaves.
+     * @return Its index in the timeline, which `cancel` takes.
+     * @throws std::runtime_error If no session is loaded, it is in provisioning, `at` has passed, or the timeline has no
+     * room.
+     */
+    std::size_t schedule(bool start, std::uint64_t at, std::uint64_t local_ms) {
+        if (start && m_register.seq != 0 && m_authorize_root_session)
+            m_authorize_root_session(m_register);
+
+        organizer_command(local_ms);
+        auto next = m_register;
+        next.timeline.schedule(start, now_session(), at, reserve());
+        const auto index = next.timeline._entries.size() - 1;
+
+        if (!command(std::move(next), local_ms, m_restart_paused))
+            throw std::runtime_error(_error);
+
+        return index;
+    }
+
+    /**
+     * @brief Root: cancels the scheduled start or pause at index `target` of the timeline, before it takes effect; it
+     * stays in the timeline, and no longer counts (docs/sessions.md). It leaves the room a game event leaves.
+     * @throws std::runtime_error If no session is loaded, it is in provisioning, there is no such scheduled entry, it was
+     * cancelled or took effect already, or the timeline has no room.
+     */
+    void cancel(std::size_t target, std::uint64_t local_ms) {
+        organizer_command(local_ms);
+        const auto& entries = m_register.timeline._entries;
+
+        if (target < entries.size() && entries[target].scheduled() && entries[target].effective() <= now_session())
+            throw std::runtime_error("that entry took effect already");
+
+        auto next = m_register;
+        next.timeline.cancel(target, now_session(), reserve());
+
+        // A step of the game's schedule that the organizer cancels is skipped, not prepared again.
+        if (const auto step = entries.at(target).step; step != 0)
+            next.timeline.done(step - 1, now_session(), reserve());
+
+        if (!command(std::move(next), local_ms, m_restart_paused))
+            throw std::runtime_error(_error);
+    }
+
+    /// The game's schedule, its times resolved (`Node` resolves those of setup values); the root follows it
+    /// (`follow_schedule`). docs/rules.md#schedule.
+    void schedule_steps(std::vector<ScheduleStep> steps) {
+        m_steps = std::move(steps);
+    }
+
+    const std::vector<ScheduleStep>& schedule_steps() const {
+        return m_steps;
+    }
+
+    /**
+     * @brief Root: follows the game's schedule at `local_ms` (`plan`): cancels and prepares its scheduled entries, or
+     * does the step that came due; `send(step)` sends a step's timeline event, after the step is marked done, so that a
+     * restart never sends it twice. Does nothing before the clock is defined, after a restart until its pause, or with
+     * a full journal; a step that does not fit the timeline waits.
+     * @return Whether it changed the register.
+     */
+    bool follow_schedule(std::uint64_t local_ms, const std::function<void(std::size_t step)>& send = {}) {
+        m_local_ms = std::max(m_local_ms, local_ms);
+
+        if (m_steps.empty() || !commands_session() || !m_clock._synchronized || m_restarted || m_full)
+            return false;
+
+        const auto now = now_session();
+        const auto planned = plan(m_register.timeline, m_steps, now, m_register.timeline.provisioning());
+
+        if (planned.due)
+            return do_step(*planned.due, planned.due_entry, local_ms, send);
+
+        if (planned.empty())
+            return false;
+
+        auto next = m_register;
+
+        try {
+            for (const auto index : planned.cancel)
+                next.timeline.cancel(index, now, reserve());
+
+            for (const auto& item : planned.prepare)
+                next.timeline.schedule(item.start, now, item.at, reserve(), static_cast<std::uint32_t>(item.step + 1));
+        } catch (const std::runtime_error&) {
+            // What does not fit waits; a step not prepared is done when it comes due.
+        }
+
+        if (next.timeline == m_register.timeline)
+            return false;
+
+        return command(std::move(next), local_ms, m_restart_paused);
+    }
+
+    /**
+     * @brief Root: the next prepared step of the schedule, now: it is done at once, and its scheduled entry cancelled
+     * (docs/rules.md#schedule).
+     * @return The step.
+     * @throws std::runtime_error If no prepared step waits, or the timeline has no room.
+     */
+    std::size_t expedite(std::uint64_t local_ms, const std::function<void(std::size_t step)>& send = {}) {
+        organizer_command(local_ms);
+        const auto now = now_session();
+        const ScheduleProgress progress(m_register.timeline, m_steps.size(), now);
+        std::optional<std::size_t> next;
+
+        for (std::size_t step = 0; step < m_steps.size(); ++step) {
+            const auto& pending = progress.pending[step];
+            const auto& entries = m_register.timeline._entries;
+
+            if (pending && (!next || entries[*pending].effective() < entries[*progress.pending[*next]].effective()))
+                next = step;
+        }
+
+        if (!next)
+            throw std::runtime_error("no prepared step of the schedule waits");
+
+        if (!do_step(*next, progress.pending[*next], local_ms, send))
+            throw std::runtime_error(_error.empty() ? "the timeline is full: too many pauses in one session" : _error);
+
+        return *next;
+    }
+
+    /**
+     * @brief Root: skips step `step` of the schedule, which is then as if done now; its scheduled entry is cancelled.
+     * @throws std::runtime_error If there is no such step, it was done, or the timeline has no room.
+     */
+    void skip(std::size_t step, std::uint64_t local_ms) {
+        organizer_command(local_ms);
+        const ScheduleProgress progress(m_register.timeline, m_steps.size(), now_session());
+
+        if (step >= m_steps.size())
+            throw std::runtime_error("the schedule has no such step");
+
+        if (progress.done[step])
+            throw std::runtime_error("that step was done already");
+
+        auto next = m_register;
+
+        if (const auto pending = progress.pending[step])
+            next.timeline.cancel(*pending, now_session(), reserve());
+
+        next.timeline.done(step, now_session(), reserve());
+
+        if (!command(std::move(next), local_ms, m_restart_paused))
+            throw std::runtime_error(_error);
+    }
+
+    /// Whether the timeline says the session runs now, by this device's clock (`Timeline::running`); unlike `active`,
+    /// whether or not a root restart or a full journal stopped input.
+    bool timeline_running() const {
+        return m_register.timeline.running(now_session());
+    }
+
+    /**
+     * @brief Game time left at `local_ms` until a scheduled pause stops the session (`Timeline::next_stop`), or nothing
+     * if none is scheduled; adapters read it as `game.left` (docs/screens.md).
+     */
+    std::optional<std::uint32_t> left(std::uint64_t local_ms) const {
+        const auto time = std::max(m_event_floor, m_clock.now(local_ms));
+        const auto stop = m_register.timeline.next_stop(time);
+
+        if (!stop)
+            return std::nullopt;
+
+        const auto elapsed = m_register.timeline.elapsed(time);
+        return static_cast<std::uint32_t>(std::min<std::uint64_t>(*stop - std::min(*stop, elapsed), UINT32_MAX));
     }
 
     /**
@@ -520,7 +696,8 @@ class BasicDevice {
     bool m_resumed = false; ///< The root took up this session at boot, rather than began it.
     std::optional<std::uint64_t> m_boot_ms;
     std::optional<std::uint64_t> m_last_alive;
-    std::uint64_t m_now = 0;
+    std::uint64_t m_local_ms = 0; ///< The latest local time this device was polled or commanded at.
+    std::vector<ScheduleStep> m_steps; ///< The game's schedule (`schedule_steps`).
     std::uint64_t m_saved_time = 0;
     std::uint64_t m_floor = 0; ///< See `floor()`.
     std::uint64_t m_next_save_ms = 0;
@@ -595,7 +772,7 @@ class BasicDevice {
         if (m_register.seq == 0)
             throw std::runtime_error("no session is loaded");
 
-        if (m_register.timeline.running() == running)
+        if (m_register.timeline.running(now_session()) == running)
             return;
 
         if (m_register.timeline.provisioning())
@@ -612,9 +789,10 @@ class BasicDevice {
     /// restart's pause; a start right after a restart pause leaves room for the last of these only. See
     /// docs/sessions.md.
     void organizer_toggle(Timeline& timeline, std::uint64_t local_ms) {
-        const bool after_restart = m_restart_paused && !timeline.running();
+        const auto now = std::max(m_clock.now(local_ms), m_event_floor);
+        const bool after_restart = m_restart_paused && !timeline.running(now);
         const auto reserve = after_restart ? Timeline::boundary_bytes : Timeline::restart_reserve;
-        timeline.toggle(m_clock.now(local_ms), reserve);
+        timeline.toggle(now, reserve);
     }
 
     /// A restarted root first asks its neighbours, so that it resumes the clock it defined before.
@@ -633,7 +811,7 @@ class BasicDevice {
 
         slew(local_ms);
         save_clock(local_ms);
-        m_now = std::max(m_now, m_clock.now(local_ms));
+        m_local_ms = std::max(m_local_ms, local_ms);
     }
 
     void note_boot(std::uint64_t local_ms) {
@@ -675,7 +853,7 @@ class BasicDevice {
 
         auto next = m_register;
 
-        if (next.timeline.running() &&
+        if (next.timeline.running(now) &&
             next.timeline.bytes() + 2 * Timeline::boundary_bytes + reserve() <= Timeline::capacity) {
             next.timeline.toggle(now);
             next.timeline.toggle(time);
@@ -833,13 +1011,23 @@ class BasicDevice {
         if (!m_restarted || m_full)
             return;
 
-        if (!m_register.timeline.running()) {
+        if (!m_register.timeline.running(m_clock.now(local_ms))) {
             m_restarted = false;
             return;
         }
 
+        // As of the last save; or now, if a scheduled start took effect since.
+        const auto now = m_clock.now(local_ms);
+        const auto saved = std::max(m_last_alive.value_or(m_clock.now(*m_boot_ms)), m_register.timeline.last_time());
         auto next = m_register;
-        next.timeline.toggle(m_last_alive.value_or(m_clock.now(*m_boot_ms)));
+
+        if (next.timeline.running(saved))
+            next.timeline.set(false, saved);
+
+        if (next.timeline.running(now)) {
+            next = m_register;
+            next.timeline.set(false, now);
+        }
 
         if (command(std::move(next), local_ms, true))
             m_restarted = false;
@@ -849,6 +1037,7 @@ class BasicDevice {
         if (!m_is_root)
             throw std::runtime_error("only the root issues commands");
 
+        m_local_ms = std::max(m_local_ms, local_ms);
         note_boot(local_ms);
         define_clock(local_ms);
         pause_after_restart(local_ms);
@@ -856,7 +1045,93 @@ class BasicDevice {
 
     /// A full journal stops input: an event could not be told apart from one made after a command it missed.
     bool running() const {
-        return m_register.timeline.running() && !m_restarted && !m_full;
+        return m_register.timeline.running(now_session()) && !m_restarted && !m_full;
+    }
+
+    /// The session clock as of the latest local time this device saw, as `time` would stamp it: what `running` judges
+    /// a scheduled start or pause by.
+    std::uint64_t now_session() const {
+        return std::max(m_event_floor, m_clock.now(m_local_ms));
+    }
+
+    /// Whether a start is scheduled that has not taken effect yet.
+    bool scheduled_start() const {
+        const auto& entries = m_register.timeline._entries;
+        const auto gone = m_register.timeline.cancelled();
+        const auto now = now_session();
+
+        for (std::size_t i = 0; i < entries.size(); ++i) {
+            if (entries[i].type == TimelineEntry::scheduled_start && !gone[i] && entries[i].effective() > now)
+                return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Does step `step` of the schedule now, cancelling its scheduled entry `entry` if it has one not in effect yet: a
+     * start or pause, as the organizer's, unless the session is so already; provisioning begins, from a pause into which
+     * a running session goes first, or ends; and a `step_done` after it. A step's timeline event is sent after. A start
+     * waits for provisioning to end.
+     * @return Whether it was done; false if it did not fit or the journal refused it.
+     */
+    bool do_step(std::size_t step, std::optional<std::size_t> entry, std::uint64_t local_ms,
+                 const std::function<void(std::size_t step)>& send) {
+        using Action = ScheduleStep::Action;
+        const auto action = m_steps.at(step).action;
+        const auto now = now_session();
+        auto next = m_register;
+        auto& timeline = next.timeline;
+
+        // A start waits for provisioning to end, and provisioning for a scheduled start to take effect.
+        if ((action == Action::Start && timeline.provisioning()) || (action == Action::Provision && scheduled_start()))
+            return false;
+
+        try {
+            if (entry)
+                timeline.cancel(*entry, now);
+
+            const bool runs = timeline.running(std::max(now, timeline.last_time()));
+            const auto toggle_reserve = m_restart_paused && !runs ? Timeline::boundary_bytes : Timeline::restart_reserve;
+
+            if ((action == Action::Start && !runs) ||
+                ((action == Action::Pause || action == Action::Provision) && runs))
+                timeline.set(action == Action::Start, now, toggle_reserve);
+
+            if (action == Action::Provision && !timeline.provisioning())
+                timeline.provision(true, now, Timeline::provisioning_bytes + Timeline::boundary_bytes + Timeline::restart_reserve);
+
+            if (action == Action::Provisioned && timeline.provisioning())
+                timeline.provision(false, now, Timeline::boundary_bytes + Timeline::restart_reserve);
+
+            timeline.done(step, now);
+        } catch (const std::runtime_error&) {
+            return false;
+        }
+
+        const bool restart_pause = m_restart_paused && !next.timeline.running(now);
+
+        if (!command(std::move(next), local_ms, restart_pause))
+            return false;
+
+        if (action == Action::Send && send)
+            send(step);
+
+        return true;
+    }
+
+    /// Before an organizer's scheduled start or pause, or cancel: as `set_running`, and not in provisioning.
+    void organizer_command(std::uint64_t local_ms) {
+        if (m_register.seq != 0)
+            require_binding();
+
+        begin_command(local_ms);
+
+        if (m_register.seq == 0)
+            throw std::runtime_error("no session is loaded");
+
+        if (m_register.timeline.provisioning())
+            throw std::runtime_error("leave provisioning first");
     }
 
     /// The latest time this device knows to have passed.
@@ -870,7 +1145,7 @@ class BasicDevice {
     /// clock that start is all there is: the event counts, and times measured from it run early.
     std::uint64_t event_time(std::uint64_t local_ms) const {
         const auto time = m_clock.stamp(local_ms);
-        return std::max(time, m_register.timeline.last_boundary());
+        return std::max(time, m_register.timeline.last_boundary(time));
     }
 
     /**
@@ -890,6 +1165,7 @@ class BasicDevice {
 
     Receive receive_register(std::span<const std::uint8_t> bytes, std::uint64_t local_ms,
                              std::optional<std::uint64_t> sender) {
+        m_local_ms = std::max(m_local_ms, local_ms);
         RegisterPacket packet;
 
         try {
@@ -1208,8 +1484,6 @@ class BasicDevice {
             refused("session control");
             return false;
         }
-
-        m_now = 0;
 
         if (m_register.root != m_writer)
             m_restarted = false;

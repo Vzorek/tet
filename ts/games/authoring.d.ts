@@ -12,6 +12,7 @@ declare const setupValueBrand: unique symbol;
 declare const observedBrand: unique symbol;
 declare const fieldScopeBrand: unique symbol;
 declare const timelineEventBrand: unique symbol;
+declare const scheduleTimeBrand: unique symbol;
 declare const requestBrand: unique symbol;
 declare const deviceIdBrand: unique symbol;
 
@@ -378,6 +379,24 @@ export declare function all<C extends (...args: any[]) => boolean = LooseCallbac
  * `seconds(n)` and `minutes(n)` spell it in larger units.
  */
 export declare function elapsed(ms: number): Predicate;
+/**
+ * When a step of the game's schedule comes: by one clock, after whole seconds, a literal or a setup param of the game
+ * read as seconds; not `seconds()` or `minutes()`, which give ms (docs/rules.md#schedule).
+ */
+export interface ScheduleTime { readonly [scheduleTimeBrand]: true }
+/** At this game time, in seconds: how long the session has run, its pauses left out. */
+export declare function gameTime(seconds: number | ReadableU32Field): ScheduleTime;
+/** This many seconds on the session clock after the previous step of the schedule came; the first step's, after the first start. */
+export declare function after(seconds: number | ReadableU32Field): ScheduleTime;
+/** This many seconds on the session clock after the first start. */
+export declare function sinceStart(seconds: number | ReadableU32Field): ScheduleTime;
+/**
+ * A step of the game's schedule: a start, a pause, or provisioning's begin or end, which may be `prepared`, written into
+ * the timeline ahead, if a start or a pause; or one of the game's timeline events, sent as a rule of the game sends it.
+ */
+export type ScheduleStep =
+  | { readonly do: "start" | "pause" | "provision" | "endProvision"; readonly at: ScheduleTime; readonly prepared?: boolean }
+  | { readonly send: Action; readonly at: ScheduleTime };
 /** `n` seconds in milliseconds, for timer arguments. `n` must be a literal. */
 export declare function seconds(n: number): number;
 /** `n` minutes in milliseconds, for timer arguments. `n` must be a literal. */
@@ -987,12 +1006,14 @@ export declare function definePackage<const C extends readonly unknown[]>(defini
   readonly autoMergeAfter?: number;
   /** Game-wide invariants, each named once in the package. */
   readonly invariants?: readonly GameInvariant[];
+  /** What the root does, and when, by itself: starts, pauses, provisioning and timeline events (docs/rules.md#schedule). */
+  readonly schedule?: readonly ScheduleStep[];
 }): {
   readonly root?: RootRequirement;
   readonly corrections?: Corrections;
   readonly classes: C; readonly adapters?: AdapterPaths; readonly neighborhood?: NeighborhoodOptions;
   readonly deviceTypes?: Readonly<Record<string, DeviceTypeBudget>>; readonly expectedHours?: number;
-  readonly autoMergeAfter?: number; readonly invariants?: readonly GameInvariant[];
+  readonly autoMergeAfter?: number; readonly invariants?: readonly GameInvariant[]; readonly schedule?: readonly ScheduleStep[];
 };
 
 // Device adapter authoring. Device adapters run on the device, outside replay: they turn
@@ -1040,6 +1061,11 @@ export interface AdapterGame<C> {
    * Read-only and not replicated; rules see only the game time their event recorded.
    */
   readonly time: AdapterValue<number>;
+  /**
+   * Game time in ms left until a pause the organizer scheduled stops the run, by the timeline this device knows; undefined
+   * while none is scheduled (docs/screens.md). For a countdown on the screen; not replicated.
+   */
+  readonly left: AdapterValue<number | undefined>;
   /** The values of the game, by name, as this device shows them: a Flag is 1 once raised, else 0. Untyped. */
   readonly global: AdapterShared;
   /**

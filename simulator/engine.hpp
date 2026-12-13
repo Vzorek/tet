@@ -101,7 +101,13 @@ class Engine {
     /// Card `card` is taken away from the reader it lies on, if any: the visit ends, and its host's `onLeave` runs.
     void withdraw(std::size_t card);
 
-    void command(const std::string& name);
+    /**
+     * The organizer's command at the root: `create`, `start`, `pause`, `start +<s>` or `pause +<s>`, scheduled that
+     * many seconds after now on the session clock, `cancel <n>` of the scheduled entry numbered `n`, or `next`, the schedule's
+     * next prepared step now, as the console takes them (docs/console.md). Returns a scheduled entry's number in the
+     * timeline, or the step `next` did, else 0.
+     */
+    std::size_t command(const std::string& line);
 
     /// The root's answer to a console line, as its firmware gives it.
     std::string console(const std::string& line);
