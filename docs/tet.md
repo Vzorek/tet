@@ -54,7 +54,8 @@ The admin page and the root of `tet studio` without Studio, for a computer witho
 One `tet studio` or `tet root` at a time serves a folder: two would share its root, its workspace and the journal of its root
 on this computer. The one that serves it holds `.tet/admin/tet.lock`, which says which command it is, its process and its
 address (`holdFolder` in `tooling/src/admin.mjs`), as the admin service holds its workspace with `workspace.lock`. A second
-refuses to start and names the first: `tet studio (process 4242, at http://127.0.0.1:41234) uses this folder already`. The lock
+refuses to start and names the first: `tet studio (process 4242, at http://127.0.0.1:41234) uses this folder already`. It refuses
+before it listens, so it neither takes another port nor changes the one kept in `.tet/studio-port`. The lock
 goes when the first stops; one left by a process that no longer runs is taken over.
 
 ### `tet build [folder]`
