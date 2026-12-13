@@ -46,8 +46,9 @@ export class Board {
   }
 }
 
-/// `SerialPort` of the `serialport` package, for the boards in `boards`, by path.
-export function serial(boards) {
+/// `SerialPort` of the `serialport` package, for the boards in `boards`, by path. Those at a path in `unlisted` can be opened, but the
+/// list of ports leaves them out, as a system does with a port that is not a USB device of its own, such as a lease of a remote one.
+export function serial(boards, { unlisted = [] } = {}) {
   class Port extends Duplex {
     constructor({ path }) {
       super();
@@ -56,7 +57,7 @@ export function serial(boards) {
       this.pending = "";
     }
     static list = async () => [
-      ...Object.keys(boards).map((path) => ({ path, vendorId: "303a" })),
+      ...Object.keys(boards).filter((path) => !unlisted.includes(path)).map((path) => ({ path, vendorId: "303a" })),
       { path: "/simulated/ttyS0" },
     ];
     open(done) {

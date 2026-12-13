@@ -234,10 +234,12 @@ export const loadSerialPort = serialLoader(() => import("serialport"));
 /// says it is, `serial` the USB serial number of its port, and `ready` whether its root has a game made ready. One request
 /// to the root at a time.
 export class RootHost {
-  /// `serial` gives `{ SerialPort, list }`, as the `serialport` package does, once asked; by default that package.
-  constructor(folder, serial = loadSerialPort) {
+  /// `serial` gives `{ SerialPort, list }`, as the `serialport` package does, once asked; by default that package. With `port`, the
+  /// device at the USB is the one at that serial port alone, which is not looked for among the ports the system lists.
+  constructor(folder, serial = loadSerialPort, { port = null } = {}) {
     this.folder = folder;
     this.serial = serial;
+    this.port = port;
     this.pick = null;
     this.root = null;
     this.last = Promise.resolve();
@@ -248,6 +250,11 @@ export class RootHost {
     let pick;
     try {
       pick = JSON.parse(await readFile(join(this.folder, "root.json"), "utf8"));
+      // At another port than the one given, only a root with a game made ready is waited for, at that one.
+      if (this.port && pick.port !== this.port) {
+        if (pick.ready) this.pick = RootHost.#picked(pick);
+        return;
+      }
       await this.#use(pick);
     } catch (e) {
       if (pick?.ready) this.pick = RootHost.#picked(pick);
@@ -301,7 +308,7 @@ export class RootHost {
   }
 
   /// The device at the USB, one at a time (docs/admin.md#the-root): the one the root uses while it is there, else the
-  /// first that answers `status`. One that is the root or a gateway already is taken up as such; an ordinary one waits
+  /// first that answers `status`, of the port given alone if one was. One that is the root or a gateway already is taken up as such; an ordinary one waits
   /// for `use`. Once the root has a game made ready, only the same device is: while it is gone, `missing` says which.
   /// `{ device: { port, mac, root, gateway, capability } | null, use: "root" | "gateway" | null, changeable, missing? }`.
   device() {
@@ -310,8 +317,8 @@ export class RootHost {
 
   async #device() {
     const { SerialPort, list = () => SerialPort.list() } = await this.serial();
-    const listed = (await list()).filter((port) => port.vendorId);
-    const ports = listed.map(({ path }) => path);
+    const listed = await list();
+    const ports = this.port ? [this.port] : listed.filter((port) => port.vendorId).map(({ path }) => path);
     const observed = await this.#observed().catch(() => null);
     const answer = (device) => ({
       device,

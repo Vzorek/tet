@@ -35,6 +35,7 @@ It serves the [admin page](admin.md) alone too, at the address it prints after `
 
 - **`--no-open`**: prints the address instead of opening a browser.
 - **`--listen <port>`**: at this port, and no other; 0 for any free one.
+- **`--port <port>`**: the root's board or gateway is the device at this serial port, as `tet root --port` says.
 
 Without `--listen`, each project has a port of its own, so that its address stays the same from one run to the next: the browser
 keeps what the app remembers by the address (the target, the test sessions and **Don't ask again**, the game's setups, the
@@ -48,6 +49,10 @@ The admin page and the root of `tet studio` without Studio, for a computer witho
 
 - **`--listen <port>`**: at this port; 8787 if not given.
 - **`--address <ip>`**: at this address of the computer; `127.0.0.1` if not given. Anyone who reaches the page controls the root.
+- **`--port <port>`**: the device at the USB, the root's board or this computer's gateway, is the one at this serial port, such as
+  `/dev/ttyACM0`, and no other is looked for. Unsaid, it is the first of the USB serial ports that the system lists that answers;
+  a port the system does not list, such as one that a program passes on from a board elsewhere, is found only so. A root with a
+  game made ready is waited for at this port alone (`port` of `RootHost` in `tooling/src/admin.mjs`).
 
 #### One `tet` a folder
 

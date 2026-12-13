@@ -39,14 +39,15 @@ export async function keepPort(project, port) {
 
 /// Studio at `/`, and the admin page at `/admin/` with its workspace and the root (docs/admin-internals.md#tet-studio-and-tet-root). `serial` gives the
 /// serial ports, `{ SerialPort, list }` as the `serialport` package does, or a function that loads them; by default that package, loaded once USB is used. Without `studio`, only the admin page and
-/// the root, at `address`. With `fallback`, a port that is taken gives way to the next free one.
-export async function serve(workspace, { port = 0, serial, studio = true, address = "127.0.0.1", fallback = false } = {}) {
+/// the root, at `address`. With `fallback`, a port that is taken gives way to the next free one. With `serialPort`, the root's board or
+/// gateway is the device at that serial port, which is not looked for among the ports the system lists (docs/tet.md#tet-root-folder).
+export async function serve(workspace, { port = 0, serial, studio = true, address = "127.0.0.1", fallback = false, serialPort = null } = {}) {
   const token = randomBytes(24).toString("hex");
   const folder = join(workspace.root, ".tet", "admin");
   // One process at a time has the folder's root, workspace and studio.json (docs/tet.md#one-tet-a-folder).
   const hold = await holdFolder(folder, { command: studio ? "tet studio" : "tet root" });
   const store = new AdminStore(folder);
-  const root = new RootHost(folder, typeof serial === "function" ? serial : serial && (async () => serial));
+  const root = new RootHost(folder, typeof serial === "function" ? serial : serial && (async () => serial), { port: serialPort });
   try {
     await root.start();
   } catch (e) {

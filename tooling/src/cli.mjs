@@ -13,8 +13,8 @@ const usage = `TET ${version} — local game development
 Usage: tet <command> [directory] [options]
   init <directory>       Create an example game in a new or empty directory
   docs [page]            Print a page of the manual, or the list of them
-  studio [directory]     Serve Studio and the admin page, open a browser (--no-open)
-  root [directory]       Serve the admin page and the root only (--listen, --address)
+  studio [directory]     Serve Studio and the admin page, open a browser (--no-open, --port)
+  root [directory]       Serve the admin page and the root only (--listen, --address, --port)
   build [directory]      Verify and write .tet/game.tet and .tet/setups/
   bundle [directory]     Build, and write .tet/game.tet-bundle: the game and its setups (--game-only: without them)
   test [directory]       Build and run scenario.json; write .tet/trace.json (--trace, --no-trace)
@@ -22,7 +22,8 @@ Usage: tet <command> [directory] [options]
   devices                List serial devices as JSON
   deploy [directory|bundle] --port <device>  Build, or take a bundle's game, and install it through RootProxy
   monitor --port <device>            Stream serial output
-Options: --json, --listen <port> (studio, root), --address <ip> (root), --no-open, --help, --version
+Options: --json, --listen <port> (studio, root), --address <ip> (root), --port <device> (studio, root: the root's board or
+  gateway at this serial port, without looking for one), --no-open, --help, --version
 Node.js 24+ is required. No hosted service or agent credentials are needed.\n`;
 async function main() {
   const { values, positionals } = parseArgs({
@@ -97,7 +98,7 @@ async function main() {
     if (!Number.isInteger(port) || port < 0 || port > 65535)
       throw Error("Invalid --listen port");
     if (studio && values.address) throw Error("--address is for tet root");
-    const host = await server.serve(workspace, { port, studio, address: values.address, fallback: own });
+    const host = await server.serve(workspace, { port, studio, address: values.address, fallback: own, serialPort: values.port ?? null });
     if (own) await server.keepPort(root, Number(new URL(host.origin).port));
     process.stdout.write(studio ? host.url + "\n" + "Admin: " + host.admin + "\n" : host.admin + "\n");
     if (studio && !values["no-open"]) {
