@@ -5,10 +5,10 @@
   { "action": 4, "accepted": true },
   { "action": 5, "accepted": false },
   { "action": 6, "accepted": false },
-  { "device": 1, "field": "shown", "equals": "charger" },
-  { "device": 4, "field": "shown", "equals": "red charge=0 chargeRate=19 beams=0 drainRate=19" },
-  { "device": 5, "field": "shown", "equals": "red charge=0 chargeRate=18 beams=0 drainRate=20" },
-  { "device": 6, "field": "shown", "equals": "red charge=0 chargeRate=17 beams=0 drainRate=21" },
-  { "device": 7, "field": "shown", "equals": "charge=360 beam=0" },
-  { "device": 17, "field": "shown", "equals": "angry=0" }
+  { "device": 1, "field": "shown", "equals": "[\"#00ff00\",\"#00ff00\",\"#00ff00\",\"#00ff00\",\"#00ff00\",\"#00ff00\",\"#00ff00\",\"#00ff00\",\"#00ff00\",\"#00ff00\",\"#00ff00\",\"#00ff00\"]" },
+  { "device": 4, "field": "shown", "equals": "[\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\"]" },
+  { "device": 5, "field": "shown", "equals": "[\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\"]" },
+  { "device": 6, "field": "shown", "equals": "[\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\"]" },
+  { "device": 7, "field": "shown", "equals": "[\"#ff0000\",\"#ff0000\",\"#ff0000\",\"#ff0000\",\"#ff0000\",\"#ff0000\",\"#ff0000\",\"#ff0000\",\"#ff0000\",\"#ff0000\",\"#ff0000\",\"#ff0000\"]" },
+  { "device": 17, "field": "shown", "equals": "[\"#0000ff\",\"#000000\",\"#0000ff\",\"#000000\",\"#0000ff\",\"#000000\",\"#0000ff\",\"#000000\",\"#0000ff\",\"#000000\",\"#0000ff\",\"#000000\"]" }
 ]

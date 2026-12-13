@@ -65,6 +65,9 @@ try {
   // The god view shows a player's own state; only the root renders a screen.
   await box.locator("pre", { hasText: '"charge"' }).first().waitFor();
   assert.equal(await box.locator(".rendered").isVisible(), false);
+  // Her semaphore's render is its 12 LEDs, drawn as dots, not as text.
+  await box.locator(".leds").waitFor();
+  assert.equal(await box.locator(".leds span").count(), 12);
   await box.getByRole("button", { name: "Take this player over" }).click();
   await game.locator(".dot.taken").waitFor();
   await page.waitForTimeout(500);

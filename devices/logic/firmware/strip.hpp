@@ -13,7 +13,7 @@
 namespace bricks::tet::logic {
 
 /// A chain of WS2812 LEDs (colours in G, R, B order). Sent by the RMT, as
-/// devices/common/blink_leds.hpp sends the semaphore's.
+/// devices/common/blink_leds.hpp sends the s3-root's.
 class Strip {
   public:
     /// With `dma`, the RMT reads the frame by DMA, for chains too long to refill from interrupts.

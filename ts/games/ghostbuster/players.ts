@@ -1,6 +1,10 @@
 import type { Players, Player } from "./schwi.js";
 
 const artefacts = ["Crown", "Idol", "Mask"];
+const packs = ["Ann", "Ben", "Cat", "Dan", "Eve", "Filip", "Gus", "Hana", "Olga", "Petr"];
+// What the semaphores' LEDs show (*-semaphore.ts): an artefact's bar is green from its goal on, a pack's while it fires.
+const green = "#00ff00";
+const beaming = "#4b6432";
 
 // Each stays as long as it says, then goes on.
 const chargers = {
@@ -21,7 +25,7 @@ function beam(player: Player, place: string) {
 
 // The first artefact this player did not see green.
 function unfinished(player: Player) {
-  return artefacts.find(place => !player.saw(place)?.startsWith("green"));
+  return artefacts.find(place => !player.saw(place)?.includes(green));
 }
 
 // Somebody who keeps an artefact charged, and fetches charge when they need it.
@@ -69,7 +73,7 @@ export default {
     },
     speed: { min: 1.2, max: 1.8 },
     onObjectiveReached(player, place) {
-      if (player.saw(place)?.includes("beams=0")) player.hold("sw1");
+      if (!packs.some(pack => player.saw(pack)?.includes(beaming))) player.hold("sw1");
     },
   },
 } satisfies Players;

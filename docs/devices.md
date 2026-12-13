@@ -13,7 +13,7 @@ An ESP32-C3 board with lamps, which flash when the organizer looks for it, and t
 - **Root**: partial; full as the gateway of a root on a computer ([gateway mode](#gateway-mode)).
 - **Events**: for each button, by `sw1_` or `sw2_` and its gesture: `pressed`, `released`, `clicked`, `double_clicked`, `hold_started` and `hold_ended`; `chord`, a click of both at once, with the [parameter](screens.md#parameters) `buttons`, their mask: 1 SW1, 2 SW2, so always 3; `tap` and `light`, which come from the [console](console.md).
 - **Readings**: `sw1` and `sw2`, 0 released, 1 pressed, 2 held past half a second; `battery`, set from the console.
-- **Screen**: prints what it would show.
+- **Screen**: [a colour for each of its 12 LEDs](screens.md#the-semaphore), dimmed to an eighth; what it would show is also printed on the console, and plain text only printed. On the root, all 12 glow dim blue in place of the game's colours; a hard error turns them red, over the root's glow; when the organizer looks for it, they flash white over both. The firmware drives them with RoboticsBrno's SmartLeds library (`devices/semaphore/main/lamps.hpp`), the library of GhostBuster's original firmware for the same board.
 - **Console**: over USB.
 
 ### `s3-root`
@@ -21,7 +21,7 @@ An ESP32-C3 board with lamps, which flash when the organizer looks for it, and t
 An ESP32-S3 board with 16 MB of flash and 8 MB of PSRAM (N16R8).
 
 - **Root**: partial or full; full also as the gateway of a root on a computer ([gateway mode](#gateway-mode)).
-- Otherwise like `semaphore`, but without its two buttons. The console is at the board's UART connector.
+- Otherwise like `semaphore`, but without its two buttons, and its screen only printed: its one LED shows the root, and when the organizer looks for it. The console is at the board's UART connector.
 
 ### `rg_box`
 

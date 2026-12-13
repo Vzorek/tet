@@ -1,5 +1,9 @@
 dependencies:
   idf: ">=6.1"
+  # The 12 LEDs (lamps.hpp).
+  smartleds:
+    git: https://github.com/RoboticsBrno/SmartLeds.git
+    version: 4a0653d0b0749fd8730019c15dcf91079be7e0e6
   # bricks, at the commit in bricks.commit (scripts/bricks.py pin)
   chronicler:
     git: https://github.com/haberturdeur/bricks.git

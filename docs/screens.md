@@ -101,7 +101,7 @@ A text that is too long shows as `Display format error`. So does JSON over 4096 
 
 `devices/rg_box/screen.js` makes this JSON from a typed view (`screen.d.ts`): `screen({ title, body, buttons, ... })`.
 
-A game folder that `tet test` or `tet studio` opens holds all its code: `tet` reads only the folder's `.ts` and `.json` files. To use a helper of `devices/` there, copy it into the folder as a `.ts` file, with its types, and import the copy. The example games do so: `routing-game` with `rg-box-screen.ts`, `chords` and `flag-race` with `logic-screen.ts`, `flag-race` also with `robodeck-screen.ts`. A copy can drift from the original: `ts/test/routing-game.test.ts` checks that the routing game's encodes as the original does, and `ts/test/logic-screen.test.ts` and `ts/test/robodeck-screen.test.ts` run their tests on the original and on each copy, and check that a copy declares every type of the helper's `screen.d.ts`.
+A game folder that `tet test` or `tet studio` opens holds all its code: `tet` reads only the folder's `.ts` and `.json` files. To use a helper of `devices/` there, copy it into the folder as a `.ts` file, with its types, and import the copy. The example games do so: `routing-game` with `rg-box-screen.ts`, `chords` and `flag-race` with `logic-screen.ts`, `flag-race` also with `robodeck-screen.ts`, `ghostbuster` with `semaphore-screen.ts`. A copy can drift from the original: `ts/test/routing-game.test.ts` checks that the routing game's encodes as the original does, and `ts/test/logic-screen.test.ts`, `ts/test/robodeck-screen.test.ts` and `ts/test/semaphore-screen.test.ts` run their tests on the original and on each copy, and check that a copy declares every type of the helper's `screen.d.ts`.
 
 ### The Logic boards
 
@@ -172,6 +172,28 @@ What is drawn stays until it is changed, also between renders. A picture has at 
 `show()` returns `{"palette": ..., "pixels": ...}`. `palette` is 6 hex digits (`rrggbb`) for each of 1 to 16 colours. `pixels` is all 4096 pixels, row by row from the top left, as runs of one colour: a count, left out for 1, then the colour's letter, `a` for the palette's first to `p` for its sixteenth. `"4096a"` is the whole panel in the first colour. Without `pixels` the panel has the palette's first colour; without `palette`, it is black. Plain text is dark; so is anything else, such as a wrong count.
 
 The runs keep a render short: the deck prints each new one on its console, and a picture of a few shapes takes some hundred bytes. The helper keeps the picture as these runs too, so a picture of a few shapes takes little of the class's memory; one of many small shapes, or pixels set one by one in many colours, takes more, and the build's render runs only the first frame ([limits](errors.md#limits)).
+
+### The semaphore
+
+A `semaphore` has 12 LEDs. Return their colours with `devices/semaphore/screen.js`. In a game folder, import its copy (as above):
+
+```
+import { charge, fill, show } from "./semaphore-screen.js";
+
+render: () => show(charge(game.state.power.get(), 100, "#ff0000")),   // a red bar that grows
+```
+
+- **`charge(value, max, colour)`**: `value` of `max` as a bar from LED 0, as GhostBuster's original firmware drew a charge: LED `i` is lit while `value` is over `i` twelfths of `max`, in whole numbers; the rest are dark. Anything over 0 lights one LED.
+- **`fill(colour)`**: all 12 in one colour.
+- **`show(leds)`**: what `render` returns.
+
+A colour is `#rrggbb`. The helpers return a list of 12, which an adapter may change before `show`.
+
+`show()` returns a JSON array of 12 `"#rrggbb"`, LED 0 first, such as `["#ff0000","#000000",...]`. The board dims them to an eighth. Plain text is dark, and still printed on the console; so is anything else, such as 11 colours. Studio's simulator draws the 12 LEDs as a row of dots.
+
+The root's glow, a hard error and the organizer's blink go over the game's colours, on all 12 LEDs ([devices](devices.md#semaphore)).
+
+The format is a list of colours and nothing more, because the board has nothing else to show: no sound, no text. A bar is the one drawing the helper has, because it is what GhostBuster's original firmware drew on the same 12 LEDs.
 
 ## Readings
 

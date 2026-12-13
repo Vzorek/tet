@@ -16,3 +16,5 @@ CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=20
 # A main task that stops feeding the task watchdog for 30 s restarts the device (../common/recovery.hpp); the journal replays.
 CONFIG_ESP_TASK_WDT_PANIC=y
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=30
+# The LEDs' RMT interrupt in IRAM, so that a frame is not cut while the flash is written (SmartLeds asks for it).
+CONFIG_RMT_TX_ISR_CACHE_SAFE=y

@@ -82,15 +82,22 @@ gives each artefact its rates.
 
 ## On semaphores
 
-A semaphore ([devices](../../../docs/devices.md#semaphore)) has two buttons, SW1 and SW2, with their gestures, and
-prints what a game shows as text; its 12 lamps are not the game's. Each piece is one:
+A semaphore ([devices](../../../docs/devices.md#semaphore)) has two buttons, SW1 and SW2, with their gestures, and 12
+LEDs, which the adapters light as the original firmware lit the same board's, with the semaphore's screen helper
+([screens](../../../docs/screens.md#the-semaphore), copied here as `semaphore-screen.ts`). A bar is a charge of its
+capacity in twelfths: LED `i` is lit while the charge is over `i` twelfths. Each piece is one:
 
-| Piece | Buttons | Screen |
+| Piece | Buttons | LEDs |
 |---|---|---|
-| **Pack** | SW1 held fires the beam (its reading `sw1`) | `charge=… beam=…` |
-| **Ghost** | SW1 held makes it angry | `angry=…` |
-| **Charger** | none | `charger` |
-| **Artefact** | SW1: a click raises the charge rate, a double click lowers it. SW2: a click raises the fade, a double click lowers it. Both clicked at once (`chord`) empties it | `green` or `red`, then the charge, the rates and the beams |
+| **Pack** | SW1 held fires the beam (its reading `sw1`) | its charge as a bar: red, yellow-green (`#4b6432`) while the beam fires |
+| **Ghost** | SW1 held makes it angry | blue; every other one dark while it is calm |
+| **Charger** | none | green |
+| **Artefact** | SW1: a click raises the charge rate, a double click lowers it. SW2: a click raises the fade, a double click lowers it. Both clicked at once (`chord`) empties it | its charge as a bar, green at or above the goal, else red |
+
+The colours of the pack, the ghost and the charger are the original firmware's; the artefact's green and red are the
+panel's of the rules above. The rates and the beams in reach, which the artefact's screen of the rules also shows, are
+not on its LEDs. Studio's simulated players read the LEDs as a player would (`players.ts`): a hunter takes an artefact
+whose bar is green as done, and a ghost stays calm while it sees a pack fire.
 
 **Decisions to revisit:**
 
@@ -98,5 +105,8 @@ prints what a game shows as text; its 12 lamps are not the game's. Each piece is
   does nothing. Either button could do it instead.
 - **The organizer's five buttons on two.** The rules' left and right become SW1's double click and click, up and down
   SW2's click and double click, and enter the chord, which is harder to press by mistake than a click.
-- **The screens are text.** A semaphore cannot show the artefact's green or red panel, or the pack's charge bar of the
-  original, while its lamps are not the game's: it prints the words of the screens above, as the generic adapters do.
+- **The artefact's panel as a bar.** The original artefact filled its panel green or red and drew the charge as a
+  separate white bar. Twelve LEDs have no room for both, so the bar itself is green or red, which leaves an empty
+  artefact dark.
+- **The ghost's anger.** The original ghost was blue whatever it did. Here a calm ghost lights every other LED, so that
+  its own state shows; the pattern has no source in the rules or the original.

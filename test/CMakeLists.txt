@@ -776,6 +776,10 @@ add_test(NAME logic_screen_tests COMMAND logic_screen_tests)
 add_executable(robodeck_screen_tests robodeck_screen_tests.cpp)
 add_test(NAME robodeck_screen_tests COMMAND robodeck_screen_tests)
 
+# What a semaphore render shows on its 12 LEDs, under the root, blink and hard-error indications (docs/screens.md).
+add_executable(semaphore_screen_tests semaphore_screen_tests.cpp)
+add_test(NAME semaphore_screen_tests COMMAND semaphore_screen_tests)
+
 # A Logic board's event names, and its crosses' gestures through bricks buttons (docs/devices.md).
 add_executable(logic_inputs_tests logic_inputs_tests.cpp)
 target_include_directories(logic_inputs_tests PRIVATE ../include ${bricks_SOURCE_DIR}/buttons/include ${bricks_SOURCE_DIR}/events/include

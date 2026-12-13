@@ -100,7 +100,9 @@ assert.ok(of(game, "Petr").on, "Petr came");
 // The players win when every artefact is green at the same time, which the organizer judges by eye: the game keeps
 // no win, and the root shows nothing of it.
 const artefacts = ["Crown", "Idol", "Mask"];
-const allGreen = g => artefacts.every(name => of(g, name).shown.startsWith("green"));
+// An artefact's LEDs are a bar of its charge, green from the goal on.
+const lit = (g, name) => JSON.parse(of(g, name).shown).filter(led => led !== "#000000");
+const allGreen = g => artefacts.every(name => lit(g, name).includes("#00ff00"));
 
 while (game.time < 1200 && !allGreen(game))
   game.play(1);
@@ -130,6 +132,7 @@ for (const device of scenario.devices)
 
 const alone = begin(7, scenario);
 alone.play(600);
-assert.ok(["Crown", "Idol", "Mask"].every(name => Number(/charge=(\d+)/.exec(of(alone, name).shown)[1]) < 1000), "one alone charges nothing");
+// Under 1000 of 10,000, at most 2 of the 12 LEDs.
+assert.ok(artefacts.every(name => lit(alone, name).length <= 2), "one alone charges nothing");
 
 console.log(`The example works: every artefact green at once after ${game.time.toFixed()} s; with artefact.goal 50 after ${quick.time.toFixed()} s`);

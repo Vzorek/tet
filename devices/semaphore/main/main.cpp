@@ -15,11 +15,11 @@
 #include "bricks/tet/node.hpp"
 #include "bricks/tet/root_role.hpp"
 #include "bricks/tet/words.hpp"
-#include "../../common/blink_leds.hpp"
 #include "../../common/gateway_mode.hpp"
 #include "../../common/corrections_console.hpp"
 #include "../../common/radio_power.hpp"
 #include "../../common/recovery.hpp"
+#include "lamps.hpp"
 
 #include "driver/gpio.h"
 #include "driver/usb_serial_jtag.h"
@@ -69,7 +69,7 @@ using bricks::tet::Device;
 
 constexpr const char* device_type = "semaphore";
 /// The semaphore's 12 LEDs, on the pin of its earlier firmwares.
-using Leds = bricks::tet::BlinkLeds<12>;
+using Leds = bricks::tet::semaphore::Lamps;
 constexpr gpio_num_t leds_pin = GPIO_NUM_8;
 constexpr std::uint8_t radio_channel = 6;
 /// Radio, console and `Node::tick` each pass; the renderer runs only when `Node` says it is due.
@@ -334,7 +334,8 @@ using SwitchEvents = bricks::utility::type_list::type<
  * The serial console and the two buttons as the board's hardware. The buttons' gestures are events (`sw1_clicked`,
  * `chord` with its mask `buttons`, ...) and their statuses readings (`sw1`, `sw2`: 0 released, 1 pressed, 2 held past half
  * a second); `in <event> [<buttons>]` posts any event by its name, a chord with its mask in hex. Each render tick's result is printed as `TET OUTPUT <ms> <output>` when it
- * changes, and a hard error as `TET ERROR <Name>` when it starts or changes, instead of the output. A `battery`
+ * changes, and lights the LEDs if it is an array of 12 colours (`decode_leds`); a hard error is printed as `TET ERROR <Name>`
+ * when it starts or changes, instead of the output, and turns the LEDs red. A `battery`
  * percentage (from 100) is a placeholder a bench script sets with `set battery <value>`, until a board reads its battery.
  */
 class ConsoleHardware {
@@ -343,6 +344,8 @@ class ConsoleHardware {
                                                       SwitchEvents<1>,
                                                       bricks::utility::type_list::type<Chord>>;
     using State = std::optional<std::string>;
+
+    explicit ConsoleHardware(Leds& leds) : m_leds(leds) {}
 
     template <typename Event>
     void on(std::function<void(const Event&)> handler) {
@@ -392,6 +395,8 @@ class ConsoleHardware {
 
         m_error.reset();
         m_shown = output;
+        m_leds.error(false);
+        m_leds.game(bricks::tet::semaphore::decode_leds(state ? std::optional<std::string_view>(*state) : std::nullopt));
         printf("TET OUTPUT %llu %s\n", now_ms(), output.c_str());
         fflush(stdout);
     }
@@ -433,6 +438,7 @@ class ConsoleHardware {
             return;
 
         m_error = error;
+        m_leds.error(true);
         printf("TET ERROR %s\n", std::string(bricks::tet::name(error)).c_str());
         fflush(stdout);
     }
@@ -440,6 +446,7 @@ class ConsoleHardware {
   private:
     /// By the event's name; a chord's is given its mask.
     std::map<std::string_view, std::function<void(bricks::buttons::Mask)>, std::less<>> m_handlers;
+    Leds& m_leds;
     std::string m_shown = "?";
     std::optional<bricks::tet::Error> m_error;
     bricks::buttons::Statuses m_buttons{};
@@ -867,9 +874,9 @@ class Console {
         store_root_setting(bricks::tet::RootSetting::Root);
 
     bricks::tet::RootRole role(setting, now_ms());
-    // On the heap, off the 24 KiB main task; a loaded session (relay ring included) is a further heap allocation.
-    const auto console_hardware = std::make_unique<ConsoleHardware>();
     Leds leds(leds_pin);
+    // On the heap, off the 24 KiB main task; a loaded session (relay ring included) is a further heap allocation.
+    const auto console_hardware = std::make_unique<ConsoleHardware>(leds);
     Console console(*console_hardware);
     Switches switches(*console_hardware);
     PartialWatch watch;

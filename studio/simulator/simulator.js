@@ -148,6 +148,19 @@ const say = key => texts[live.language === "cs" ? "cs" : "en"][key];
 
 let speed = 1, playing = false;
 
+/// A semaphore's render, its 12 LEDs as `#rrggbb`, LED 0 first (docs/screens.md); undefined for anything else.
+function ledsOf(shown) {
+  if (!shown?.startsWith("["))
+    return undefined;
+
+  try {
+    const leds = JSON.parse(shown);
+    return Array.isArray(leds) && leds.length === 12 && leds.every(led => /^#[0-9a-f]{6}$/i.test(led)) ? leds : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /// The screen, lights and buttons of a device, in its box.
 function fill({ id }, box) {
   const device = deviceOf(id);
@@ -159,9 +172,13 @@ function fill({ id }, box) {
     box.simulated = make("div", "", { className: "simulated" });
     // Only the root renders a view of its own; of the others, their state shows.
     box.screen = make("pre", "", { className: "rendered" });
+    // A semaphore's LEDs, of every device that renders them.
+    box.leds = make("div", "", { className: "leds" });
+    for (let i = 0; i < 12; i++)
+      box.leds.append(make("span"));
     box.going = make("p", "", { className: "hint" });
     box.controls = make("div", "", { className: "controls" });
-    box.simulated.append(box.screen, box.going, box.controls);
+    box.simulated.append(box.leds, box.screen, box.going, box.controls);
     box.body.prepend(box.simulated);
     const { held, pressed } = buttonsFor(payload.game.buttons, device.className, device.deviceType);
 
@@ -211,7 +228,14 @@ function fill({ id }, box) {
     }
   }
 
-  box.screen.hidden = device.index !== 0 || !device.on;
+  const leds = device.on ? ledsOf(device.shown) : undefined;
+  box.leds.hidden = !leds;
+  box.leds.title = say("shows");
+  leds?.forEach((led, i) => {
+    const span = box.leds.children[i];
+    if (span.dataset.colour !== led) { span.dataset.colour = led; span.style.background = led; }
+  });
+  box.screen.hidden = device.index !== 0 || !device.on || Boolean(leds);
   box.screen.title = say("shows");
   write(box.screen, device.on ? device.shown ?? "" : "");
 
