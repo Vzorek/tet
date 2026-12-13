@@ -399,7 +399,8 @@ def app_page(builds, jobs, admin, studio=None):
         env = dict(os.environ, STUDIO_WASM_BUILD=str(builds / 'studio-wasm'), BUILD_JOBS=str(jobs))
         for script in ('scripts/build-wasm.mjs', 'scripts/build-deployment.mjs'):
             run('node', script, cwd=repo / 'studio', env=env)
-        run('npm', 'run', 'build', cwd=repo / 'studio')
+        # Its postbuild writes the notices of what the engine is built from, read from the same build folder.
+        run('npm', 'run', 'build', cwd=repo / 'studio', env=env)
         studio = repo / 'studio/dist'
     folder = builds / 'app'
     shutil.rmtree(folder, ignore_errors=True)

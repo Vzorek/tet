@@ -102,7 +102,7 @@ install_tooling() { npm ci --prefix tooling --no-audit --no-fund; }
 build_studio() {
     STUDIO_WASM_BUILD=$work/studio-wasm BUILD_JOBS=8 node studio/scripts/build-wasm.mjs &&
         node studio/scripts/build-deployment.mjs &&
-        npm --prefix studio run build
+        STUDIO_WASM_BUILD=$work/studio-wasm npm --prefix studio run build
 }
 build_tooling() { STUDIO_WASM_BUILD=$work/studio-wasm npm --prefix tooling run prepare:assets; }
 
