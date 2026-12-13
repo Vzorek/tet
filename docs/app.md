@@ -68,8 +68,9 @@ Map icons are not part of the patch: they stay with the workspace's setup over b
 ([map icons](admin.md#map-icons)).
 
 The page keeps the game's setups as it last saw them (`tet-game-setups-<mode>` in the browser). The simulated root keeps its
-workspace and what Prepare made of the setup with the project, for the next simulation (`tet-simulated-<project>`, `keep` in
-`studio/simulator/game.js`).
+workspace, what Prepare made of the setup, and the session it made with the project, for the next simulation (`tet-simulated-<project>`,
+`keep` in `studio/simulator/game.js`, which the worker gives the page). The next simulation takes up the same setup, and deletes that
+session, with its runs on a root that is gone, before it makes its own: the kept workspace does not fill up.
 
 ## Bundles
 

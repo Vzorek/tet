@@ -100,7 +100,7 @@ export class SimulatedGame {
   /**
    * `game` is `{hex, names, name, scenario, players, buttons?, lines?, kept?}`: `players` is the default export of players.ts,
    * `buttons` what `buttonsOf` gives, `lines` the line of players.ts of each of the lines that run, and `kept` what `keep` gave in the
-   * game played before: its workspace, and what Prepare made of the scenario's setup there.
+   * game played before: its workspace, what Prepare made of the scenario's setup there, and the session it made.
    */
   constructor(module, game) {
     this.module = module;
@@ -168,9 +168,14 @@ export class SimulatedGame {
       ({ state } = workspace({ op: "save-setup", revision: state.revision, id: there?.id ?? "", ...(there && { number: there.number }), ...save }));
 
     const setup = there ? state.setups.find(one => one.id === there.id) : state.setups.at(-1);
-    this.preparation = { setup: setup.id, base: own };
+
+    // The session that the game before made goes, with its runs on a root that is gone: the kept workspace does not fill up.
+    if (state.sessions.some(one => one.id === this.game.kept?.session))
+      ({ state } = workspace({ op: "delete-session", revision: state.revision, id: this.game.kept.session, runs: "1" }));
+
     ({ state } = workspace({ op: "create-session", revision: state.revision, name, seed: 1, setup: setup.id }));
     const prepared = state.sessions.at(-1);
+    this.preparation = { setup: setup.id, base: own, session: prepared.id };
     const { artifact } = workspace({ op: "export-session-setup", id: prepared.id, revision: state.revision });
     const { object } = root({ op: "upload", ...observed(), artifact });
     const { runtime } = root({ op: "create", ...observed(), setup: object.slice(-4) });
@@ -251,7 +256,7 @@ export class SimulatedGame {
       if (now(device.leavesAt))
         this.engine.power(i, false);
     });
-    this.keep();
+    this.dropFarCards();
     this.look();
   }
 
@@ -309,8 +314,8 @@ export class SimulatedGame {
     this.tell({ device: holder === undefined ? "" : this.devices[holder].name, did: `takes card ${this.frame.cards[index].name} away` });
   }
 
-  /** A card stays on its reader while whoever holds it there is at touch distance. */
-  keep() {
+  /** A card stays on its reader while whoever holds it there is at touch distance: the others leave theirs. */
+  dropFarCards() {
     for (const [index, i] of this.holders) {
       const card = this.frame.cards[index], host = card.host === null ? undefined : this.frame.devices[card.host];
       const me = this.frame.devices[i];

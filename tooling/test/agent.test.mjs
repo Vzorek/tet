@@ -238,3 +238,40 @@ test("an agent holds a player's card to a station in card-trucks", async (t) => 
   assert.ok(god.value.entries.some((e) => e.device === "Ann" && e.did === "holds card Truck 1 to North"), JSON.stringify(god.value).slice(0, 2000));
   assert.ok(god.value.entries.some((e) => e.device === "Ann" && e.did === "takes card Truck 1 away"));
 });
+
+test("the simulated root keeps its workspace and what Prepare made for the next game of the project", async (t) => {
+  const base = await mkdtemp(join(tmpdir(), "tet-kept-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const root = join(base, "game");
+  await initProject(root);
+  const { project } = await new Workspace(root).read();
+  const built = await runProject(project);
+  assert.ok(built.ok, JSON.stringify(built.diagnostics));
+  const { default: create } = await import("../dist/web/wasm/tet_simulator.js");
+  const module = await create({ print: () => {}, printErr: () => {} });
+  const scenario = JSON.parse(project.files["scenario.json"]);
+  const play = (kept) => {
+    const game = new SimulatedGame(module, { hex: Buffer.from(built.packageBytes).toString("hex"), names: "", name: "game", scenario,
+      players: {}, buttons: buttonsOf(project.files), kept });
+    try {
+      game.prepare();
+      return { kept: game.keep(), state: game.execute("op=list").state };
+    } finally {
+      game.dispose();
+    }
+  };
+  // As the worker gives it to the page: what the next game takes up.
+  let { kept, state } = play(null);
+  assert.ok(kept.workspace && kept.setup && kept.base && kept.session, JSON.stringify(kept).slice(0, 200));
+  assert.deepEqual(state.sessions.map((s) => s.id), [kept.session]);
+  const setup = kept.setup;
+  // The next games take up the same setup, and the session before goes: the workspace does not fill up.
+  for (let i = 0; i < 3; ++i) {
+    const before = kept.session;
+    ({ kept, state } = play(kept));
+    assert.equal(kept.setup, setup);
+    assert.notEqual(kept.session, before);
+    assert.deepEqual(state.sessions.map((s) => s.id), [kept.session]);
+    assert.deepEqual(state.setups.map((s) => s.id), [setup]);
+  }
+});
