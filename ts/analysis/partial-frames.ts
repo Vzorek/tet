@@ -85,6 +85,14 @@ export const timelineBudget = {
   organizerReserve: 2 * 6,
   /** A game event's type, time difference and argument count at their widest. */
   eventFixedBytes: 1 + 5 + 1,
+  /** A start or a pause: the type and the time difference. */
+  boundaryBytes: 1 + 5,
+  /** A scheduled start or pause: the type, the time difference, how much later it takes effect, and its step. */
+  scheduledBytes: 1 + 5 + 5 + 2,
+  /** A cancel: the type, the time difference and the entry it cancels. */
+  cancelBytes: 1 + 5 + 2,
+  /** A step's mark: the type, the time difference and the step. */
+  stepBytes: 1 + 5 + 2,
   /** Below this many worst-case events guaranteed to fit, the build warns. */
   fewEvents: 16,
 } as const;

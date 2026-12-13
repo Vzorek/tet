@@ -13,7 +13,7 @@ The build checks a game before it can run. What it says has a number, `GAME1005`
 - **`GAME1012`**: a timeline event is declared `once`, but may be sent twice. Let its rule remember that it was sent, and test that.
 - **`GAME1013`**: too long for one radio message. Give the numbers smaller ranges, or send fewer.
 - **`GAME1014`**: devices would seem to leave when one message is lost. Make `leaveAfter` at least three times `advertiseEvery`. Or `pairs` names two classes that have nothing to do with each other.
-- **`GAME1015`**: how many timeline events fit in a session. As a warning: the root may send more. Then the rest are refused, and the game goes on.
+- **`GAME1015`**: how many timeline events fit in a session, beside the most the game's schedule writes. As a warning: the root may send more, or the schedule alone may not fit. Then the rest are refused, and the game goes on; a schedule step that does not fit waits.
 - **`GAME1017`**: an invariant is wrong. A game with a partial root has none (`GAME1011`).
 - **`GAME1018`**: `onLeave` reads or trades with the device that left. It is gone: only its `id` is known. Do it in `onEnter`.
 - **`GAME1019`**: your [JavaScript](screens.md#javascript-in-rules) uses something it cannot, or is not wrapped in `run()`. As a warning: the build does not check what it does.
@@ -28,7 +28,7 @@ The build checks a game before it can run. What it says has a number, `GAME1005`
 A game:
 
 - 32 classes, the game among them
-- 1357 bytes of timeline events in a session: the timeline's 1397, less the first start and the room kept for pauses and a root restart ([the timeline](sessions.md#the-timeline)). One takes 7 and its values; a pause and resume take 12; the organizer's scheduled start or pause up to 13 and a cancel up to 8 come out of the same bytes, and so do the [schedule](rules.md#schedule)'s entries, a mark of 8 for each step done on demand; a change of a runtime param counts as an event, and is refused once fewer than 349 bytes would stay for the game's own.
+- 1357 bytes of timeline events in a session: the timeline's 1397, less the first start and the room kept for pauses and a root restart ([the timeline](sessions.md#the-timeline)). One takes 7 and its values; a pause and resume take 12; the organizer's scheduled start or pause up to 13 and a cancel up to 8 come out of the same bytes, and so do the [schedule](rules.md#schedule)'s entries: the build counts for each step a mark of 8, for a step on demand its start or pause of 6 (two for provisioning) or its timeline event, and for a prepared step its entry of 13, written twice with a cancel between, as when its time moves once; each further move takes 21 more, which the build does not count; a change of a runtime param counts as an event, and is refused once fewer than 349 bytes would stay for the game's own.
 - 64 setup values, counted over all classes
 - 64 steps of the [schedule](rules.md#schedule)
 - 255 [values of the game](state.md#values-of-the-game) and [counts of devices](state.md#other-devices) together, at most 177 of them values of the game. This is a known limitation: all values of the game travel in the first frame of the root's answer.
