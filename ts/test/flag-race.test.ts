@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { formatVersion } from "../analysis/format.js";
 import { buildGame } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
+import ts from "typescript";
 
 // The example of docs/rules.md (step 9; test/flag_race_schwi_tests.cpp plays it): a partial-root package of
 // the format version whose game the root plays, with `generic` device adapters for host tests, `semaphore`
@@ -72,4 +73,31 @@ test("flag-race builds as a partial-root package of the format version: a claim 
     assert.match(deck, /up_pressed: function/);
     assert.match(deck, /\{ palette: palette\.join\(""\), pixels: pixels \}/);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+// The RoboDeck's adapter has a colour for each of the setup's up to eight teams, the Logic board's: for every team and
+// winner, a render shows its colour.
+test("flag-race's RoboDeck adapter draws each of eight teams and winners in the Logic board's colour", async () => {
+  const games = fileURLToPath(new URL("../../games/flag-race/", import.meta.url));
+  const source = (name: string) => readFile(join(games, name), "utf8");
+  const colours = (text: string) => /const colours = (\[[^;]*\]);/.exec(text)![1];
+  const deckSource = await source("player-robodeck.ts");
+  assert.equal(colours(deckSource), colours(await source("player-logic.ts")));
+
+  const module = (text: string) => "data:text/javascript," + encodeURIComponent(
+    ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText);
+  const screen = module(await source("robodeck-screen.ts"));
+  const authoring = module("export const defineAdapter = make => { globalThis.flagRaceDeck = make; };");
+  await import(module(deckSource.replace('"../authoring.js"', JSON.stringify(authoring)).replace('"./robodeck-screen.js"', JSON.stringify(screen))));
+  const make = (globalThis as any).flagRaceDeck;
+  const list = JSON.parse(colours(deckSource).replace(/(\w+):/g, '"$1":')) as { r: number; g: number; b: number }[];
+  const hex = ({ r, g, b }: { r: number; g: number; b: number }) => [r, g, b].map(v => v.toString(16).padStart(2, "0")).join("");
+  const value = (n: number) => ({ get: () => n });
+
+  for (let team = 0; team < 8; team++) {
+    const playing = make({ params: { team: value(team) }, state: { finished: value(0), winner: value(0), carrying: value(1) } });
+    assert.equal(JSON.parse(playing.render(false)).palette, "000000" + hex(list[team]) + "ffffff", `team ${team}`);
+    const won = make({ params: { team: value(0) }, state: { finished: value(1), winner: value(team), carrying: value(0) } });
+    assert.deepEqual(JSON.parse(won.render(false)), { palette: "000000" + hex(list[team]), pixels: "4096b" }, `winner ${team}`);
+  }
 });

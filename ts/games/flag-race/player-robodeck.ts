@@ -6,7 +6,9 @@ import type { player } from "./game.js";
 // up scores.
 // A bar along the top of the panel shows the team; below it a flag in the team's colour while carrying it, then the
 // whole panel in the winner's colour.
-const colours = [{ r: 255, g: 0, b: 0 }, { r: 0, g: 0, b: 255 }];
+// One colour per team, up to the setup's eight, as on a Logic board (player-logic.ts).
+const colours = [{ r: 255, g: 0, b: 0 }, { r: 0, g: 0, b: 255 }, { r: 0, g: 255, b: 0 }, { r: 255, g: 255, b: 0 },
+  { r: 255, g: 0, b: 255 }, { r: 0, g: 255, b: 255 }, { r: 255, g: 128, b: 0 }, { r: 128, g: 0, b: 255 }];
 const white = { r: 255, g: 255, b: 255 };
 
 defineAdapter<typeof player>(game => ({
