@@ -67,6 +67,8 @@ Builds the game, plays the `actions` of `scenario.json`, and checks `expectation
 
 The time is in ms; `pause`, `create`, which makes a new session after a pause, and `move` with `x` and `y`, work too. A card is held to a station's reader and taken away again with `{ "type": "present", "card": "Truck 1", "device": 1, "input": "load" }` and `{ "type": "withdraw", "card": "Truck 1" }` ([cards](cards.md#in-the-simulator)); a visit is accepted once it is on the card. A device with `joinsAt` or `leavesAt` is switched on or off that many seconds after the first `start`, as in Studio ([`scenario.json`](tutorial.md#scenariojson)). It says which actions were accepted, what changed on the screens, who joined and left, and how the devices are at the end. All that happened, with the radio messages, is in `.tet/trace.json`.
 
+A `scenario.json` or `expectations.json` that cannot be played or checked ends the test, as does an action the engine refuses, such as an input to a device that is off or carries no device (`"device": false`). The result says why in `error`, with what was played before, and so does `.tet/trace.json`. So does a build or a test that cannot run at all, such as one whose `game.build.json` is wrong or that takes longer than two minutes.
+
 ### `tet docs [<page>]`
 
 Prints a page of this manual, such as `tet docs rules`, or the list of them.

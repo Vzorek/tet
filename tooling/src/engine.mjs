@@ -61,6 +61,7 @@ export async function compile(project) {
 /**
  * Plays `scenario.json` as `tet test` does (docs/tet.md#tet-test-folder). A device with `joinsAt` is off until that many seconds
  * after the game first starts, and one with `leavesAt` is switched off then, as in Studio (`step` in studio/simulator/game.js).
+ * An action the engine refuses, such as an input to a device that is off, ends the play: the result says why, with what was played.
  */
 export async function simulate(bytes, value) {
   const scenario = validateScenario(value);
@@ -109,22 +110,28 @@ export async function simulate(bytes, value) {
   const cards = new Map(
     JSON.parse(engine.readFrame()).cards.map((c) => [c.name, c.index]),
   );
+  let error;
   try {
     let started = false;
-    for (const a of [...(scenario.actions ?? [])].sort(
-      (a, b) => a.time - b.time,
-    )) {
+    for (const [index, a] of [...(scenario.actions ?? [])]
+      .sort((a, b) => a.time - b.time)
+      .entries()) {
       power(a.time);
       advance(a.time);
       let accepted, visit;
-      if (a.type === "input") accepted = engine.dispatch(a.device, a.name);
-      else if (a.type === "move") engine.move(a.device, a.x, a.y);
-      else if (a.type === "present") {
-        // A visit is accepted once it is on the card (docs/cards.md).
-        visit = engine.present(cards.get(a.card), a.device, a.input ?? "tap");
-        accepted = visit.outcome === "Committed";
-      } else if (a.type === "withdraw") engine.withdraw(cards.get(a.card));
-      else engine.command(a.name);
+      try {
+        if (a.type === "input") accepted = engine.dispatch(a.device, a.name);
+        else if (a.type === "move") engine.move(a.device, a.x, a.y);
+        else if (a.type === "present") {
+          // A visit is accepted once it is on the card (docs/cards.md).
+          visit = engine.present(cards.get(a.card), a.device, a.input ?? "tap");
+          accepted = visit.outcome === "Committed";
+        } else if (a.type === "withdraw") engine.withdraw(cards.get(a.card));
+        else engine.command(a.name);
+      } catch (e) {
+        error = `Action ${index} (${a.type} at ${a.time} ms): ${e.message ?? e}`;
+        break;
+      }
       actions.push({
         ...a,
         ...(accepted === undefined ? {} : { accepted }),
@@ -139,14 +146,17 @@ export async function simulate(bytes, value) {
         powers.sort((a, b) => a.time - b.time);
       }
     }
-    power(scenario.duration);
-    advance(scenario.duration);
+    if (!error) {
+      power(scenario.duration);
+      advance(scenario.duration);
+    }
     const frame = JSON.parse(engine.readFrame());
     const failures = frame.devices
       .filter((d) => d.error || d.problem)
       .map((d) => ({ device: d.index, error: d.error, problem: d.problem }));
     return {
-      ok: failures.length === 0,
+      ok: !error && failures.length === 0,
+      ...(error ? { error } : {}),
       failures,
       frame,
       actions,
