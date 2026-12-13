@@ -8,7 +8,7 @@ function parsed(project, name, value) {
     throw Error(`${name}: ${e.message ?? e}`);
   }
 }
-async function run({ project, simulate: simulated, scenario }) {
+async function run({ project, simulate: simulated, scenario, trace }) {
   const built = await compile(project);
   const result = {
     ok: !!built.packageBytes,
@@ -22,7 +22,7 @@ async function run({ project, simulate: simulated, scenario }) {
     const value = parsed(project, "scenario.json", scenario);
     let played;
     try {
-      played = await simulate(built.packageBytes, value);
+      played = await simulate(built.packageBytes, value, { trace });
     } catch (e) {
       throw Error(`scenario.json: ${e.message ?? e}`);
     }

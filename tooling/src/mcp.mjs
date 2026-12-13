@@ -71,8 +71,10 @@ export async function startMcp(workspace) {
     "Build the current source and run scenario.json through the real runtime. Simulated players do not play. Returns whether each action was accepted, what changed on the screens and when, and the devices at the end.",
     {},
     async () => {
+      // The report has no trace, so none is kept.
       const r = await runProject((await workspace.read()).project, {
         simulate: true,
+        trace: false,
       });
       return report(r);
     },

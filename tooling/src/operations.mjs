@@ -15,7 +15,7 @@ const readable = new Set([
 /** Builds a project, and simulates it, in a process of its own: a game's code runs there (docs/tet.md#what-a-games-code-can-do). */
 export function runProject(
   project,
-  { simulate = false, scenario, timeout = 120000 } = {},
+  { simulate = false, scenario, trace, timeout = 120000 } = {},
 ) {
   return new Promise((resolve, reject) => {
     const child = fork(own("job.mjs"), {
@@ -54,6 +54,6 @@ export function runProject(
     child.on("exit", (code) =>
       finish(Error("TET build exited before returning: " + code)),
     );
-    child.send({ project, simulate, scenario }, (e) => e && finish(e));
+    child.send({ project, simulate, scenario, trace }, (e) => e && finish(e));
   });
 }

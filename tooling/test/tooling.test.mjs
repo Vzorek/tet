@@ -186,6 +186,32 @@ export default defineSetup(rules, { number: 1, name: "Alone", devices: [] });
   // Seven seconds of game time: a firing at each whole second, from the first after the start.
   assert.equal(run.frame.devices[0].shown, "Ticks: 7");
 });
+test("a long tet test keeps no trace unless asked, and stays small without it", async (t) => {
+  const ws = await fixture(t),
+    { project } = await ws.read();
+  const scenario = JSON.parse(project.files["scenario.json"]);
+  scenario.duration = 10 * 60 * 1000;
+  project.files["scenario.json"] = JSON.stringify(scenario);
+  const long = await runProject(project, { simulate: true });
+  assert.equal(long.ok, true, JSON.stringify(long.failures ?? long.error));
+  assert.equal(long.traced, false);
+  assert.equal(long.trace, undefined);
+  // Screens are read at most a thousand times, so what is kept of them does not grow with the duration.
+  assert.ok(JSON.stringify(long).length < 1_000_000);
+  scenario.duration = 10000;
+  project.files["scenario.json"] = JSON.stringify(scenario);
+  assert.equal(typeof (await runProject(project, { simulate: true })).trace, "string");
+  assert.equal((await runProject(project, { simulate: true, trace: false })).trace, undefined);
+  // The CLI writes what it kept, a trace or not, as one JSON file.
+  await writeFile(join(ws.root, "scenario.json"), JSON.stringify(scenario));
+  const cli = resolve("src/cli.mjs");
+  for (const [flag, kept] of [["--trace", true], ["--no-trace", false]]) {
+    const { stdout } = await exec(process.execPath, [cli, "test", ws.root, "--json", flag]);
+    assert.equal(JSON.parse(stdout).traced, kept ? undefined : false);
+    const written = JSON.parse(await readFile(join(ws.root, ".tet/trace.json"), "utf8"));
+    assert.equal(typeof written.trace, kept ? "object" : "undefined");
+  }
+});
 test("verified build, deterministic real runtime, invalid source and deadline", async (t) => {
   const ws = await fixture(t),
     { project } = await ws.read();

@@ -137,6 +137,7 @@ Scenario parse_scenario(const std::string& json) {
     scenario.poll_ms = integer_or(object, "pollMs", 20);
     scenario.tick_ms = integer_or(object, "tickMs", 0);
     scenario.session = scenario.record = !has(object, "admin") || !object["admin"].as<bool>();
+    scenario.trace = scenario.record && (!has(object, "trace") || object["trace"].as<bool>());
     scenario.delivery_delay_ms = integer_or(object, "deliveryDelayMs", 2);
     if (number_or(object, "loss", 0) != 0)
         throw std::invalid_argument("the default Schwi radio has no loss parameter; use range and movement");

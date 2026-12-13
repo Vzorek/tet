@@ -236,7 +236,7 @@ schwi::Config radio_config(const Scenario& scenario) {
                       .reachability_threshold = -90.0,
                       .delivery_delay = std::chrono::milliseconds{scenario.delivery_delay_ms}},
             .seed = scenario.seed,
-            .record = scenario.record ? schwi::Config::Record::Ram : schwi::Config::Record::Off};
+            .record = scenario.trace ? schwi::Config::Record::Ram : schwi::Config::Record::Off};
 }
 } // namespace
 

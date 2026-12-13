@@ -58,7 +58,8 @@ struct Scenario {
     std::vector<CardConfig> cards;
     Values values; ///< The game's setup values.
     bool session = true; ///< Has a paused session from the start; else the console makes one.
-    bool record = true; ///< Keeps schwi's log and trace, which grow without end, and shows them and state bytes in the frame.
+    bool record = true; ///< Shows state bytes in the frame.
+    bool trace = true;  ///< Keeps schwi's log and trace in memory, which grow without end, for the frame and `export_trace`.
 };
 
 /// A whole game: real `tet::Node`s over schwi. Device zero is the root.

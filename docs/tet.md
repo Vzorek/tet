@@ -82,6 +82,20 @@ Builds the game, plays the `actions` of `scenario.json`, and checks `expectation
 
 The time is in ms; `pause`, `create`, which makes a new session after a pause, and `move` with `x` and `y`, work too. A card is held to a station's reader and taken away again with `{ "type": "present", "card": "Truck 1", "device": 1, "input": "load" }` and `{ "type": "withdraw", "card": "Truck 1" }` ([cards](cards.md#in-the-simulator)); a visit is accepted once it is on the card. A device with `joinsAt` or `leavesAt` is switched on or off that many seconds after the first `start`, as in Studio ([`scenario.json`](tutorial.md#scenariojson)). It says which actions were accepted, what changed on the screens, who joined and left, and how the devices are at the end. All that happened, with the radio messages, is in `.tet/trace.json`.
 
+- **`--trace`**, **`--no-trace`**: whether `.tet/trace.json` keeps the engine's trace, all that happened with the radio
+  messages. Unsaid, it does for a scenario of at most two minutes and not for a longer one, which then says
+  `"traced": false`; the rest of the result is in the file either way.
+
+The engine keeps its trace in its own memory for as long as the play runs, and that memory ends at 1 GiB: a trace grows
+by about 50 MB of `.tet/trace.json` a minute of a game of 18 devices, and filled it before 20 minutes (`std::bad_alloc`,
+which says to play it `--no-trace`). Without it a test's memory does not grow with its duration: the screens are read at
+most a thousand times, so a 20-minute scenario of that game takes the memory of a one-minute one, about 600 MB, and
+seconds to play. The two minutes keep the trace of the short scenarios that tests usually are, at about 1 GB of memory
+at most; a test that wants the trace of a longer one asks for it, within that 1 GiB. The trace stays the engine's JSON
+text all the way to the file, which is not parsed and written again (`simulate` in `tooling/src/engine.mjs`,
+`TRACE_LIMIT`; `trace` in a scenario as the engine reads it, `simulator/bindings.cpp`). `run_scenario` over MCP keeps no
+trace, as its result has none.
+
 A `scenario.json` or `expectations.json` that cannot be played or checked ends the test, as does an action the engine refuses, such as an input to a device that is off or carries no device (`"device": false`). The result says why in `error`, with what was played before, and so does `.tet/trace.json`. So does a build or a test that cannot run at all, such as one whose `game.build.json` is wrong or that takes longer than two minutes.
 
 ### `tet docs [<page>]`

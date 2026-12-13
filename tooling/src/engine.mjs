@@ -62,9 +62,14 @@ export async function compile(project) {
  * Plays `scenario.json` as `tet test` does (docs/tet.md#tet-test-folder). A device with `joinsAt` is off until that many seconds
  * after the game first starts, and one with `leavesAt` is switched off then, as in Studio (`step` in studio/simulator/game.js).
  * An action the engine refuses, such as an input to a device that is off, ends the play: the result says why, with what was played.
+ * The engine's trace, all that happened with the radio messages, is kept in its memory for as long as the play runs, so it is
+ * kept by default only for a scenario of at most `TRACE_LIMIT` ms (docs/tet.md#tet-test-folder); `trace` says otherwise. It
+ * comes back as the engine's JSON text, which is written to disk as it is rather than parsed.
  */
-export async function simulate(bytes, value) {
+export const TRACE_LIMIT = 120000;
+export async function simulate(bytes, value, { trace } = {}) {
   const scenario = validateScenario(value);
+  const traced = trace ?? scenario.duration <= TRACE_LIMIT;
   const { default: factory } =
     await import("../dist/web/wasm/tet_simulator.js");
   const module = await factory({
@@ -76,6 +81,7 @@ export async function simulate(bytes, value) {
     hex,
     JSON.stringify({
       ...scenario,
+      trace: traced,
       devices: scenario.devices.map((device) => ({ ...device, on: !device.joinsAt })),
     }),
   );
@@ -161,8 +167,13 @@ export async function simulate(bytes, value) {
       frame,
       actions,
       changes,
-      trace: JSON.parse(engine.exportTrace()),
+      ...(traced ? { trace: engine.exportTrace() } : { traced: false }),
     };
+  } catch (e) {
+    // Wasm's memory ends at 1 GiB (simulator/CMakeLists.txt); a trace is what fills it.
+    if (traced && /bad_alloc/.test(e.message ?? e))
+      throw Error(`${e.message ?? e}: the trace outgrew the engine's memory; play it without (--no-trace)`);
+    throw e;
   } finally {
     engine.delete();
   }

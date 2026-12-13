@@ -17,7 +17,7 @@ Usage: tet <command> [directory] [options]
   root [directory]       Serve the admin page and the root only (--listen, --address)
   build [directory]      Verify and write .tet/game.tet and .tet/setups/
   bundle [directory]     Build, and write .tet/game.tet-bundle: the game and its setups (--game-only: without them)
-  test [directory]       Build and run scenario.json; write .tet/trace.json
+  test [directory]       Build and run scenario.json; write .tet/trace.json (--trace, --no-trace)
   mcp [directory]        MCP server over stdio, bound to this directory
   devices                List serial devices as JSON
   deploy [directory|bundle] --port <device>  Build, or take a bundle's game, and install it through RootProxy
@@ -36,6 +36,8 @@ async function main() {
       address: { type: "string" },
       port: { type: "string" },
       "game-only": { type: "boolean" },
+      trace: { type: "boolean" },
+      "no-trace": { type: "boolean" },
     },
   });
   const [command, directory, ...extra] = positionals;
@@ -52,6 +54,7 @@ async function main() {
     return;
   }
   if (extra.length) throw Error("Too many arguments");
+  if (values.trace && values["no-trace"]) throw Error("Give --trace or --no-trace, not both");
   const root = resolve(directory ?? "."),
     workspace = new Workspace(root);
   const output = (value) =>
@@ -129,6 +132,8 @@ async function main() {
   try {
     result = await runProject((await workspace.read()).project, {
       simulate: command === "test",
+      // Unsaid, a long scenario keeps no trace (docs/tet.md#tet-test-folder).
+      trace: values.trace ? true : values["no-trace"] ? false : undefined,
     });
   } catch (e) {
     output({ ok: false, error: String(e.message ?? e) });
@@ -178,17 +183,20 @@ async function main() {
           setups: values["game-only"] ? [] : (result.setups ?? []).map(({ file, ...setup }) => setup),
         }),
       );
-    if (command === "test")
+    // The engine's trace is JSON text already, hundreds of megabytes in a long scenario: it is written as it is, uncopied.
+    if (command === "test") {
+      const rest = JSON.stringify({ ...result, packageBytes: undefined, trace: undefined }, null, 2);
       await save(
         "trace.json",
-        JSON.stringify({ ...result, packageBytes: undefined }, null, 2),
+        result.trace ? [rest.slice(0, -2) + ',\n  "trace": ', result.trace, "\n}"] : rest,
       );
+    }
   }
   if (command === "deploy" && result.ok)
     result.deployment = await install(values.port, result.packageBytes);
   output(
     command === "test"
-      ? report(result)
+      ? { ...report(result), ...(result.traced === false ? { traced: false } : {}) }
       : { ...result, packageBytes: undefined },
   );
   if (!result.ok) process.exitCode = 1;
