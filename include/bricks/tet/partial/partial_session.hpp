@@ -238,6 +238,13 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
         return m_root && m_root->step(step, time(local_ms)) == RootPlay::Result::Applied;
     }
 
+    std::size_t step_bytes(std::size_t step) const override {
+        if (!m_root || !m_game || !m_game->step(step))
+            return 0;
+
+        return Timeline::event_fixed_bytes + m_game->widest_timeline_event();
+    }
+
     bool change(const bayou::RuntimeParam& param, std::uint32_t value, std::uint64_t local_ms) override {
         m_now = local_ms;
         return m_root && m_root->change(param, value, time(local_ms)) == RootPlay::Result::Applied;

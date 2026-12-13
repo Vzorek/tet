@@ -587,6 +587,18 @@ class JsGame final {
         return entry == Entry::Event ? std::nullopt : message_bytes(entry, type);
     }
 
+    /// Bytes of the data of the widest timeline event this class registered, 0 if none.
+    std::size_t widest_timeline_event() const {
+        std::size_t widest = 0;
+
+        for (std::size_t i = 0; i < m_layout_count; ++i) {
+            if (m_layouts[i].entry == Entry::Reaction)
+                widest = std::max(widest, message_bytes(Entry::Reaction, m_layouts[i].type).value_or(0));
+        }
+
+        return widest;
+    }
+
     /**
      * Bytes of the values a record of entry `entry` and `code` holds after its code (`Call::values`): its recorded
      * inputs and reads, then its game time if timed (docs/storage.md); for an entry the class does

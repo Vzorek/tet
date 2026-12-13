@@ -232,6 +232,10 @@ class BasicDevice {
             throw std::runtime_error(_error);
     }
 
+    /// The most timeline bytes a step's timeline event takes, the time difference at its widest (`fits`); 0 for a step
+    /// that sends none.
+    using StepBytes = std::function<std::size_t(std::size_t step)>;
+
     /// The game's schedule, its times resolved (`Node` resolves those of setup values); the root follows it
     /// (`follow_schedule`). docs/rules.md#schedule.
     void schedule_steps(std::vector<ScheduleStep> steps) {
@@ -245,11 +249,13 @@ class BasicDevice {
     /**
      * @brief Root: follows the game's schedule at `local_ms` (`plan`): cancels and prepares its scheduled entries, or
      * does the step that came due; `send(step)` sends a step's timeline event, after the step is marked done, so that a
-     * restart never sends it twice. Does nothing before the clock is defined, after a restart until its pause, or with
-     * a full journal; a step that does not fit the timeline waits.
+     * restart never sends it twice, and only if the `bytes(step)` it takes fit (`do_step`). Does nothing before the
+     * clock is defined, after a restart until its pause, or with a full journal; a step that does not fit the timeline
+     * waits.
      * @return Whether it changed the register.
      */
-    bool follow_schedule(std::uint64_t local_ms, const std::function<void(std::size_t step)>& send = {}) {
+    bool follow_schedule(std::uint64_t local_ms, const std::function<void(std::size_t step)>& send = {},
+                         const StepBytes& bytes = {}) {
         m_local_ms = std::max(m_local_ms, local_ms);
 
         if (m_steps.empty() || !commands_session() || !m_clock._synchronized || m_restarted || m_full)
@@ -259,7 +265,7 @@ class BasicDevice {
         const auto planned = plan(m_register.timeline, m_steps, now, m_register.timeline.provisioning());
 
         if (planned.due)
-            return do_step(*planned.due, planned.due_entry, local_ms, send);
+            return do_step(*planned.due, planned.due_entry, local_ms, send, bytes);
 
         if (planned.empty())
             return false;
@@ -288,7 +294,8 @@ class BasicDevice {
      * @return The step.
      * @throws std::runtime_error If no prepared step waits, or the timeline has no room.
      */
-    std::size_t expedite(std::uint64_t local_ms, const std::function<void(std::size_t step)>& send = {}) {
+    std::size_t expedite(std::uint64_t local_ms, const std::function<void(std::size_t step)>& send = {},
+                         const StepBytes& bytes = {}) {
         organizer_command(local_ms);
         const auto now = now_session();
         const ScheduleProgress progress(m_register.timeline, m_steps.size(), now);
@@ -305,7 +312,7 @@ class BasicDevice {
         if (!next)
             throw std::runtime_error("no prepared step of the schedule waits");
 
-        if (!do_step(*next, progress.pending[*next], local_ms, send))
+        if (!do_step(*next, progress.pending[*next], local_ms, send, bytes))
             throw std::runtime_error(_error.empty() ? "the timeline is full: too many pauses in one session" : _error);
 
         return *next;
@@ -706,7 +713,8 @@ class BasicDevice {
     Trickle m_trickle;
     bool m_restart_paused = false; ///< The register's last pause was a root restart's; stored with it.
     std::optional<std::string> m_relinked; ///< See `relinked`; stored with the register.
-    bool m_full = false;           ///< The journal refused a control or clock record in this session.
+    /// The journal refused a control or clock record in this session, or the timeline a restart's pause.
+    bool m_full = false;
     bool m_push_due = false;       ///< A command not pushed yet.
     bool m_register_due = false;   ///< The Trickle timer's turn came and found too few agreeing neighbours.
     std::optional<std::uint64_t> m_held_ms; ///< Since when it keeps a clock of its own that ran further than the root's.
@@ -1006,7 +1014,8 @@ class BasicDevice {
     }
 
     /// A game never runs on across a restart of the root. The pause takes effect at the boot or, if the
-    /// clock was lost, when it was last saved. Should the journal refuse it, input stays stopped.
+    /// clock was lost, when it was last saved. Should the journal or the timeline refuse it, input stays stopped, and
+    /// `full` says so.
     void pause_after_restart(std::uint64_t local_ms) {
         if (!m_restarted || m_full)
             return;
@@ -1021,12 +1030,20 @@ class BasicDevice {
         const auto saved = std::max(m_last_alive.value_or(m_clock.now(*m_boot_ms)), m_register.timeline.last_time());
         auto next = m_register;
 
-        if (next.timeline.running(saved))
-            next.timeline.set(false, saved);
+        // The schedule and the organizer leave room for it; should a timeline still have none, it is full, as a
+        // journal that refuses the pause is.
+        try {
+            if (next.timeline.running(saved))
+                next.timeline.set(false, saved);
 
-        if (next.timeline.running(now)) {
-            next = m_register;
-            next.timeline.set(false, now);
+            if (next.timeline.running(now)) {
+                next = m_register;
+                next.timeline.set(false, now);
+            }
+        } catch (const std::runtime_error&) {
+            m_full = true;
+            _error = "the timeline is full: a root restart's pause not stored; input stops until a new session";
+            return;
         }
 
         if (command(std::move(next), local_ms, true))
@@ -1072,11 +1089,12 @@ class BasicDevice {
      * Does step `step` of the schedule now, cancelling its scheduled entry `entry` if it has one not in effect yet: a
      * start or pause, as the organizer's, unless the session is so already; provisioning begins, from a pause into which
      * a running session goes first, or ends; and a `step_done` after it. A step's timeline event is sent after. A start
-     * waits for provisioning to end.
+     * waits for provisioning to end. All of it, and for a `send` step `bytes(step)`, the most its timeline event takes,
+     * leaves the room that game events leave, so that the event is never refused after the mark; else the step waits.
      * @return Whether it was done; false if it did not fit or the journal refused it.
      */
     bool do_step(std::size_t step, std::optional<std::size_t> entry, std::uint64_t local_ms,
-                 const std::function<void(std::size_t step)>& send) {
+                 const std::function<void(std::size_t step)>& send, const StepBytes& bytes) {
         using Action = ScheduleStep::Action;
         const auto action = m_steps.at(step).action;
         const auto now = now_session();
@@ -1087,16 +1105,17 @@ class BasicDevice {
         if ((action == Action::Start && timeline.provisioning()) || (action == Action::Provision && scheduled_start()))
             return false;
 
+        bool runs = false;
+
         try {
             if (entry)
                 timeline.cancel(*entry, now);
 
-            const bool runs = timeline.running(std::max(now, timeline.last_time()));
-            const auto toggle_reserve = m_restart_paused && !runs ? Timeline::boundary_bytes : Timeline::restart_reserve;
+            runs = timeline.running(std::max(now, timeline.last_time()));
 
             if ((action == Action::Start && !runs) ||
                 ((action == Action::Pause || action == Action::Provision) && runs))
-                timeline.set(action == Action::Start, now, toggle_reserve);
+                timeline.set(action == Action::Start, now);
 
             if (action == Action::Provision && !timeline.provisioning())
                 timeline.provision(true, now, Timeline::provisioning_bytes + Timeline::boundary_bytes + Timeline::restart_reserve);
@@ -1108,6 +1127,14 @@ class BasicDevice {
         } catch (const std::runtime_error&) {
             return false;
         }
+
+        // Everything the step writes, and the timeline event it sends, leaves the room that game events leave; a start
+        // right after a restart's pause, as the organizer's, leaves room for one more restart's pause only.
+        const auto room = action == Action::Start && m_restart_paused && !runs ? Timeline::boundary_bytes : reserve();
+        const auto event = action == Action::Send && bytes ? bytes(step) : 0;
+
+        if (timeline.bytes() + room + event > Timeline::capacity)
+            return false;
 
         const bool restart_pause = m_restart_paused && !next.timeline.running(now);
 

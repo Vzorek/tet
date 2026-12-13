@@ -52,6 +52,11 @@ class Session {
         return false;
     }
 
+    /// Root: the most timeline bytes the event of step `step` takes (`Device::StepBytes`); 0 if it sends none.
+    virtual std::size_t step_bytes(std::size_t) const {
+        return 0;
+    }
+
     /// A frame that is neither session control nor cache traffic. Sender is the original transport sender; `rssi` its
     /// signal strength in dBm, if measured on a frame straight from the sender.
     virtual void receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms,

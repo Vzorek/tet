@@ -481,7 +481,7 @@ class Node {
      * @throws std::runtime_error If no prepared step waits, or the timeline has no room.
      */
     std::size_t expedite(std::uint64_t local_ms) {
-        const auto step = m_device.expedite(local_ms, [&](std::size_t step) { send_step(step, local_ms); });
+        const auto step = m_device.expedite(local_ms, [&](std::size_t step) { send_step(step, local_ms); }, step_bytes());
         push(local_ms);
         return step;
     }
@@ -1875,8 +1875,13 @@ class Node {
         if (!m_is_root || !m_session || m_error)
             return;
 
-        if (m_device.follow_schedule(local_ms, [&](std::size_t step) { send_step(step, local_ms); }))
+        if (m_device.follow_schedule(local_ms, [&](std::size_t step) { send_step(step, local_ms); }, step_bytes()))
             push(local_ms);
+    }
+
+    /// Root: what a step's timeline event takes of the timeline at most (`Device::StepBytes`).
+    typename Device::StepBytes step_bytes() const {
+        return [this](std::size_t step) { return m_session ? m_session->step_bytes(step) : std::size_t{0}; };
     }
 
     /// Root: a step's timeline event, as a rule of the root sends one.
