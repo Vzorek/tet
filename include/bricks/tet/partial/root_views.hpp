@@ -36,6 +36,11 @@ namespace bricks::tet::partial {
  *
  * Each applied `onEnter` or `onLeave` record and each `V` also goes into `encounters()`, the newest 64, for the
  * organizer's live view (docs/admin-internals.md).
+ *
+ * A device's `U` rebuilds its view as the device rebuilt its state, from the device's records since its last `U`
+ * (`DeviceView::rebuild`; docs/sessions.md#late-entries): live, read again from the root's journal (`history`); at boot,
+ * from those kept as they are admitted, for the devices boot named as having one (`keep`), since the journal is not
+ * read within a read.
  */
 class RootViews {
   public:
@@ -99,6 +104,20 @@ class RootViews {
         std::string broken{};             ///< Why a record of it no longer applied; its later records are not applied.
     };
 
+    /// Calls `visit` with each record of device `id` archived under owner number `owner`, in order, after its first
+    /// `skip`: what a live `U` rebuilds from. Set by the root.
+    std::function<void(DeviceId id, std::uint32_t owner, std::uint32_t skip,
+                       const std::function<void(std::span<const std::uint8_t>)>& visit)>
+        history{};
+
+    /// At boot: the devices whose records to keep in RAM from their last `U` on, as they have a later one.
+    void keep(std::vector<DeviceId> devices) {
+        m_kept.clear();
+
+        for (const auto id : devices)
+            m_kept[id];
+    }
+
     /// The views of a session.
     RootViews(std::uint32_t session, Load load, std::vector<bayou::SetupEntry> external)
         : m_session(session), m_load(std::move(load)), m_external(std::move(external)) {}
@@ -157,7 +176,17 @@ class RootViews {
         if (!found->broken.empty())
             return;
 
+        const auto kept = m_kept.find(record.device);
+
         try {
+            if (LateRecord::is(record.record)) {
+                rebuild(*found, record, kept == m_kept.end() ? nullptr : &kept->second);
+                return;
+            }
+
+            if (kept != m_kept.end())
+                kept->second.emplace_back(record.record.begin(), record.record.end());
+
             if (!record.record.empty() && record.record[0] == LocalRecords::visit_kind)
                 visited(record.record);
             else
@@ -212,6 +241,32 @@ class RootViews {
     PerDevice<std::size_t> m_index; ///< Per device, its place in `m_devices` plus one.
     std::uint64_t m_admissions = 0;
     EncounterLog m_encounters;
+    std::map<DeviceId, std::vector<std::vector<std::uint8_t>>> m_kept; ///< At boot: records since a device's last `U`.
+
+    /// A device's `U`: its view rebuilt from its records since its last one, `kept` or else read from the journal.
+    void rebuild(Device& device, const DeviceRecord& record, std::vector<std::vector<std::uint8_t>>* kept) {
+        std::vector<std::vector<std::uint8_t>> read;
+
+        if (!kept) {
+            if (!history)
+                throw std::runtime_error("a late record with no journal to rebuild from");
+
+            history(device.id, device.owner, device.view->checkpoint(),
+                    [&](std::span<const std::uint8_t> bytes) { read.emplace_back(bytes.begin(), bytes.end()); });
+
+            // The `U` itself is archived already.
+            if (!read.empty() && LateRecord::is(read.back()))
+                read.pop_back();
+        }
+
+        const auto& since = kept ? *kept : read;
+        std::vector<std::span<const std::uint8_t>> records(since.begin(), since.end());
+        device.view->rebuild(records, record.record);
+        device.view->checkpointed(device.admitted);
+
+        if (kept)
+            kept->clear();
+    }
 
     /// Logs an applied record that is an encounter: an `onEnter` or `onLeave` event, whose first value is the
     /// neighbor's 6-byte id, little endian, or a visit, the card meeting its host. Notes what it wrote.

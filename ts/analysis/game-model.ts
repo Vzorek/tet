@@ -292,6 +292,8 @@ export type PhysicalField = { name: string; codecKind: "number" | "flag"; min: n
 /** A timeline event type of the root class. Codes are package-wide, by name. */
 export type RootTimelineEvent = {
   name: string; code: number; data: Capture[]; once: boolean; sourceNode?: ts.Node;
+  /** What a device that hears it late does: absent means "now" (docs/sessions.md#late-entries). */
+  late?: Late;
   /** The organizer's change of a runtime param, not the game's. */
   param?: boolean;
 };
@@ -394,6 +396,8 @@ export interface PackageMetadata {
    * Absent means `"pausedCorrectionsOnly"`, the only setting of a game with a partial root.
    */
   corrections?: Corrections;
+  /** What a device that hears a pause late does: definePackage's `late.pause`; absent means "now". */
+  latePause?: Late;
   /**
    * Partial or full, derived from the constructs the package uses unless definePackage declares `root`
    * (docs/rules.md). Until the partial-root runtime replaces solo mode, the package's root byte
@@ -412,6 +416,9 @@ export interface GuestClass {
   node: ts.Node;
 }
 export type Corrections = "pausedCorrectionsOnly" | "liveCorrections";
+/** What a device that hears a timeline entry late does with it (docs/sessions.md#late-entries). */
+export type Late = "now" | "atItsTimeIfAlone" | "atItsTime";
+export const lates: readonly Late[] = ["now", "atItsTimeIfAlone", "atItsTime"];
 export interface GameModel {
   requiredRoot?: "partial" | "full";
   guest?: GuestClass;

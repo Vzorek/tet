@@ -8,7 +8,7 @@ import {
   InvalidDefinition, applications, callbackPartNames, containerActions, ruleArms, type CallbackEffect, type CallbackPart, type Action, type AdapterDeclaration, type Application, type Callback, type Capture, type Container, type RecordPart, type DeviceTypeBudget, type EnvironmentInitializer, type FieldScope,
   type Initializer, type GameModel, type NeighborCondition, type NeighborhoodDeclaration, type ObservationKind, type Operand,
   type Operation, type PackageMetadata, type PhysicalField, type ScheduleStep, type Predicate, type TransactionRole,
-  type Corrections, type RuleArm, type RootTimelineEvent, type SetupKey, type SetupSource, type SharedValue, type DeviceValues, type NamesList, type Nested, sharedKinds, sharedOperations, type Target,
+  type Corrections, type Late, lates, type RuleArm, type RootTimelineEvent, type SetupKey, type SetupSource, type SharedValue, type DeviceValues, type NamesList, type Nested, sharedKinds, sharedOperations, type Target,
 } from "./game-model.js";
 import { deviceLimits } from "./device-limits.js";
 import { familyMembers, interfaceNames } from "./device-types.js";
@@ -163,6 +163,7 @@ export function readDeviceClasses(
   const fullOnly: Construct[] = [];
   let declaredRoot: "partial" | "full" = "full";
   let reconciliation: Corrections | undefined;
+  let latePause: Late | undefined;
   let reconciliationNode: Expr | undefined;
   let adaptersNode: Expr | undefined;
   let neighborhoodNode: Expr | undefined;
@@ -178,7 +179,7 @@ export function readDeviceClasses(
   if (wrapper) {
     if (wrapper.args.length !== 1) fail(wrapper, "definePackage requires one static object.");
     const options = properties(argOf(wrapper, 0),
-      ["root", "corrections", "classes", "adapters", "neighborhood", "deviceTypes",
+      ["root", "corrections", "late", "classes", "adapters", "neighborhood", "deviceTypes",
         "expectedHours", "autoMergeAfter", "invariants", "schedule"], "package");
     invariantsNode = options.get("invariants");
     scheduleNode = options.get("schedule");
@@ -194,6 +195,8 @@ export function readDeviceClasses(
       fail(reconciliationNode, 'Package corrections must be "pausedCorrectionsOnly" or "liveCorrections".');
     }
     reconciliation = remote as Corrections | undefined;
+    const lateNode = options.get("late");
+    if (lateNode) latePause = lateOf(properties(lateNode, ["pause"], "late").get("pause"));
     const hoursNode = options.get("expectedHours");
     const hours = hoursNode && literalOf(hoursNode);
     if (hoursNode && !(Number.isInteger(hours) && (hours as number) >= 1 && (hours as number) <= 255)) {
@@ -230,6 +233,13 @@ export function readDeviceClasses(
   function fail(where: Where, message: string, code?: number): never {
     const related = !where || !("site" in where || "at" in where) ? [] : definition.callers("at" in where ? where.at : where);
     throw new InvalidDefinition(nodeOf(where), message, code, related);
+  }
+
+  /** A `late` setting: "now", "atItsTimeIfAlone" or "atItsTime" (docs/sessions.md#late-entries). */
+  function lateOf(node: Expr | undefined): Late | undefined {
+    const value = node && literalOf(node);
+    if (node && !lates.includes(value as Late)) fail(node, 'Use late "now", "atItsTimeIfAlone" or "atItsTime".');
+    return value as Late | undefined;
   }
 
   function nameOf(node: Expr | undefined, label: string): string {
@@ -1378,6 +1388,7 @@ export function readDeviceClasses(
   const metadata: PackageMetadata = {
     keys, environment, shared: sharedValues, ...nestedValues.size ? { nested: [...nestedValues.values()] } : {}, adapters: adapterDeclarations(), neighborhood: neighborhoodDeclaration(), deviceTypes: budgets(), hostInterfaces: declaredInterfaces,
     ...(reconciliation ? { corrections: reconciliation } : {}),
+    ...(latePause && latePause !== "now" ? { latePause } : {}),
     ...(expectedHours !== undefined ? { expectedHours } : {}),
     ...(autoMergeAfter !== undefined ? { autoMergeAfter } : {}),
   };
@@ -1618,13 +1629,17 @@ export function readDeviceClasses(
     const name = nameOf(argOf(call, 0), "timeline event name");
     const captures = dataCaptures(argOf(call, 1), "timeline event data");
     let once = false;
+    let late: Late | undefined;
     if (argOf(call, 2)) {
-      const value = properties(argOf(call, 2), ["once"], "timeline event options").get("once");
+      const options = properties(argOf(call, 2), ["once", "late"], "timeline event options");
+      const value = options.get("once");
       const literal = value && literalOf(value);
       if (value && typeof literal !== "boolean") fail(value, "Use a literal boolean once option.");
       once = literal === true;
+      late = lateOf(options.get("late"));
     }
-    return { call, timelineEvent: { name, code: 0, data: captures, once, sourceNode: nodeOf(call) } as RootTimelineEvent };
+    return { call, timelineEvent: { name, code: 0, data: captures, once, sourceNode: nodeOf(call),
+      ...(late && late !== "now" ? { late } : {}) } as RootTimelineEvent };
   })].sort((a, b) => a.timelineEvent.name < b.timelineEvent.name ? -1 : 1);
   timelineEvents.forEach((item, index) => {
     if (index && timelineEvents[index - 1].timelineEvent.name === item.timelineEvent.name) {

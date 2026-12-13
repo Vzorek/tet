@@ -1099,6 +1099,37 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     void recover() {
         std::optional<std::size_t> from;
 
+        // The devices with a `U`, whose records the views keep as boot admits them: a rebuild cannot read the journal
+        // within this read (docs/sessions.md#late-entries).
+        if (views) {
+            std::vector<DeviceId> late;
+            m_journal.records([&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
+                if (DeviceRecord::is(bytes)) {
+                    const auto record = DeviceRecord::decode(bytes);
+
+                    if (LateRecord::is(record.record) && std::ranges::find(late, record.device) == late.end())
+                        late.push_back(record.device);
+                }
+
+                return true;
+            });
+            views->keep(std::move(late));
+            views->history = [this](DeviceId id, std::uint32_t owner, std::uint32_t skip,
+                                    const std::function<void(std::span<const std::uint8_t>)>& visit) {
+                std::uint32_t seen = 0;
+                m_journal.records([&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
+                    if (DeviceRecord::is(bytes)) {
+                        const auto record = DeviceRecord::decode(bytes);
+
+                        if (record.device == id && record.owner == owner && ++seen > skip)
+                            visit(record.record);
+                    }
+
+                    return true;
+                });
+            };
+        }
+
         m_journal.records(
             [&](const DeviceJournal::Entry& entry, std::span<const std::uint8_t> bytes, std::size_t index) {
                 if (bytes[0] != RootSnapshot::kind) {
@@ -1172,6 +1203,9 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
 
         // Power was cut before the last event's write.
         share();
+
+        if (views)
+            views->keep({});
     }
 
     void restore(const RootSnapshot& snapshot) {

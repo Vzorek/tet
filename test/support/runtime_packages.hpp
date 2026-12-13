@@ -38,6 +38,7 @@ struct PackageSpec {
     std::string name;
     std::uint32_t revision = 1;
     Reconciliation reconciliation = Reconciliation::Never;
+    Late late_pause = Late::Now;
     RootType required_root = RootType::Partial;
     std::uint16_t format = format_version; ///< Another number is refused.
     std::uint32_t setup_schema_hash = 0;
@@ -51,6 +52,7 @@ struct PackageSpec {
     std::uint32_t auto_merge_ms = 120'000;
     std::string invariants{};
     std::vector<PackageIndex::Step> schedule{};
+    std::vector<std::pair<std::uint8_t, Late>> late_events{};
 };
 
 /// Package bytes, as documented in package.hpp. An independent test encoder: the TypeScript build is the real one.
@@ -59,7 +61,10 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
     detail::put(out, spec.format, 2);
     detail::put_string(out, spec.name, 2);
     detail::put(out, spec.revision, 4);
-    detail::put(out, static_cast<std::uint8_t>(static_cast<unsigned>(spec.reconciliation) << 1), 1);
+    detail::put(out,
+                static_cast<std::uint8_t>(static_cast<unsigned>(spec.reconciliation) << 1 |
+                                          static_cast<unsigned>(spec.late_pause) << 3),
+                1);
     detail::put(out, static_cast<std::uint8_t>(spec.required_root), 1);
 
     detail::put(out, spec.setup_schema_hash, 4);
@@ -188,6 +193,13 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
         detail::put(out, step.time, 4);
     }
 
+    detail::put(out, spec.late_events.size(), 1);
+
+    for (const auto& [type, late] : spec.late_events) {
+        detail::put(out, type, 1);
+        detail::put(out, static_cast<std::uint8_t>(late), 1);
+    }
+
     return out;
 }
 
@@ -200,6 +212,7 @@ inline PackageSpec decode_spec(std::span<const std::uint8_t> bytes) {
     PackageSpec out{.name = index.name,
                     .revision = index.revision,
                     .reconciliation = index.reconciliation,
+                    .late_pause = index.late_pause,
                     .required_root = index.required_root,
                     .setup_schema_hash = index.setup_schema_hash,
                     .keys = index.keys,
@@ -209,7 +222,8 @@ inline PackageSpec decode_spec(std::span<const std::uint8_t> bytes) {
                     .expected_hours = index.expected_hours,
                     .auto_merge_ms = index.auto_merge_ms,
                     .invariants = text(index.invariants),
-                    .schedule = index.schedule};
+                    .schedule = index.schedule,
+                    .late_events = index.late_events};
 
     for (const auto& type : index.classes)
         out.classes.push_back({.name = type.name,

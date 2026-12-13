@@ -5,6 +5,7 @@
 #include "bricks/tet/hardware.hpp"
 #include "bricks/tet/partial/corrections.hpp"
 #include "bricks/tet/partial/interactions.hpp"
+#include "bricks/tet/partial/late_entries.hpp"
 #include "bricks/tet/partial/local_records.hpp"
 #include "bricks/tet/partial/outbox.hpp"
 #include "bricks/tet/partial/record_uplink.hpp"
@@ -109,6 +110,14 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     /// Under a full root, where every record but a `P` goes: told of each, opened before `open`. Null otherwise.
     BasicRecordUplink<Log>* uploads = nullptr;
 
+    /// What this device does with a pause it hears late, and with a timeline event of each type (`late`;
+    /// docs/sessions.md#late-entries). Set before `open`.
+    Late late_pause = Late::Now;
+    std::function<Late(std::uint8_t type)> late_event{};
+
+    /// A late entry is placed only if the records from the play before it take at most this many bytes of RAM.
+    static constexpr std::size_t late_bytes = 64 * 1024;
+
     BasicLocalPlay(Game& game, DeviceJournal& journal, StateCarrier& carrier, Outbox& outbox)
         : m_game(game), m_journal(journal), m_carrier(carrier), m_outbox(outbox), m_interactions(game, carrier) {
         if (game.abi() != format_version ||
@@ -128,6 +137,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         m_owner = owner;
         m_carrier.open(session, owner);
         m_state = m_game.initial(setup, external);
+        m_initial = m_state;
         m_sequence = 1;
         m_timeline_events = 0;
         m_since = 0;
@@ -147,6 +157,67 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         m_event_waits = false;
         recover();
         publish();
+        m_late.reset();
+    }
+
+    /**
+     * Places at their time the timeline entries this device heard late, as its game says (docs/sessions.md#late-entries):
+     * when `timeline` or the timeline events applied changed since the last call, it judges the pauses in which its own
+     * records since then were made and the timeline events applied since then (`LateEntries::judge`). What it places it
+     * journals as a `U` record and rebuilds its state with, then writes a `P`. It waits while a transaction is open or the
+     * journal is full. Entries heard before `open` are not judged.
+     */
+    void late(const Timeline& timeline, bayou::DeviceTime time) {
+        const Seen seen{.entries = timeline._entries.size(), .events = m_timeline_events};
+
+        if (!m_late) {
+            m_late = Judging{.seen = seen, .judged = newest_entry()};
+            return;
+        }
+
+        if (m_late->seen == seen || (late_pause == Late::Now && !late_event) || m_full || !m_book.escrows().empty())
+            return;
+
+        close();
+        const auto previous = std::exchange(*m_late, Judging{.seen = seen, .judged = newest_entry()});
+        auto gathered = gather(timeline, previous);
+
+        if (!gathered)
+            return;
+
+        std::vector<std::span<const std::uint8_t>> records(gathered->records.begin(), gathered->records.end());
+        std::vector<std::uint32_t> events;
+
+        for (auto number = previous.seen.events + 1; number <= m_timeline_events; ++number)
+            events.push_back(number);
+
+        const std::function<Late(std::uint8_t)> now = [](std::uint8_t) { return Late::Now; };
+        std::optional<LateEntries::Judged> judged;
+
+        try {
+            judged = LateEntries::judge(m_game, m_session, m_owner, m_values, timeline, late_pause,
+                                        late_event ? late_event : now, gathered->base, records, gathered->fresh, events,
+                                        gathered->floor, time.session);
+        } catch (const HardError&) {
+            throw;
+        } catch (const std::runtime_error&) {
+            return; // The records do not replay from there: the journal lost some.
+        }
+
+        if (!judged || judged->played.sequence != m_sequence || judged->played.timeline_events != m_timeline_events)
+            return;
+
+        std::array<std::uint8_t, LocalRecords::max_record_bytes> bytes{};
+        const auto encoded = judged->record.encode(bytes);
+
+        if (!encoded || !journal(*encoded))
+            return;
+
+        m_state = judged->played.state;
+        ++m_sequence;
+        m_late->judged = newest_entry();
+        publish();
+        snapshot();
     }
 
     /// Hardware input through the class's device adapter: of a branched event's arms, the first whose guard holds.
@@ -275,7 +346,10 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         m_sent.pass(m_staged);
         send();
 
-        if (m_full || (uploads && !journal(LocalRecords::encode(record, bytes))))
+        // Also a device that may place a late entry at its time keeps it: a visit involves another (`LateEntries`).
+        const auto kept = uploads || late_pause != Late::Now || late_event;
+
+        if (m_full || (kept && !journal(LocalRecords::encode(record, bytes))))
             return false;
 
         commit(m_state);
@@ -890,6 +964,27 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         shared::Write unwritten{};                        ///< The write replay made whose `W` is not seen yet, if any.
     };
 
+    /// What `late` last saw: the timeline's entries and the timeline events applied.
+    struct Seen {
+        std::size_t entries = 0;
+        std::uint32_t events = 0;
+
+        bool operator==(const Seen&) const = default;
+    };
+
+    struct Judging {
+        Seen seen{};
+        std::uint32_t judged = 0; ///< The id of the newest record judged: those after it are new.
+    };
+
+    /// Records for `LateEntries::judge`: from a play before the first that may change, after the newest `U`.
+    struct Gathered {
+        Replay::Played base{};
+        std::vector<std::vector<std::uint8_t>> records{};
+        std::size_t fresh = 0;   ///< The first record not judged before, in `records`.
+        std::uint32_t floor = 0; ///< The newest `U`'s time.
+    };
+
     Game& m_game;
     DeviceJournal& m_journal;
     StateCarrier& m_carrier;
@@ -897,6 +992,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     std::uint32_t m_session = 0;
     DeviceId m_owner = 0;
     State m_state{};
+    State m_initial{}; ///< The class's initial state in this session.
+    std::optional<Judging> m_late; ///< Late entries judged so far; none before the first `late` after `open`.
     std::uint32_t m_sequence = 1;
     std::uint32_t m_timeline_events = 0;
     std::size_t m_since = 0;    ///< Game records since the newest snapshot.
@@ -2285,6 +2382,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         m_sequence = played.sequence;
         m_timeline_events = played.timeline_events;
         m_corrected = played.corrected;
+        relate(from);
 
         for (const auto& escrow : held) {
             m_book.resolve({.initiator = escrow.initiator, .sequence = escrow.sequence, .accepted = true});
@@ -2353,6 +2451,209 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         m_corrected = snapshot.corrected;
         m_written_at = snapshot.written_at;
         boot.made = snapshot.made;
+    }
+
+    /// The id of the session's newest record, or 0.
+    std::uint32_t newest_entry() const {
+        std::uint32_t out = 0;
+        m_journal.records(
+            [&](const DeviceJournal::Entry& entry, std::span<const std::uint8_t>, std::size_t) {
+                out = entry.handle.entry_id;
+                return false;
+            },
+            DeviceJournal::Order::NewestFirst);
+        return out;
+    }
+
+    /// The play a `P` record holds.
+    Replay::Played played(const LocalRecords::Snapshot& snapshot) const {
+        Replay::Played out{.sequence = snapshot.next_sequence,
+                           .timeline_events = snapshot.timeline_events,
+                           .corrected = snapshot.corrected};
+        std::copy(snapshot.state.begin(), snapshot.state.end(), out.state.begin());
+        return out;
+    }
+
+    /// The session clock of each event or firing of an `E` or a `C` record.
+    std::vector<std::uint32_t> made_of(std::span<const std::uint8_t> bytes) const {
+        if (bytes[0] == LocalRecords::event_kind)
+            return {LocalRecords::event(bytes, m_game).made};
+
+        const auto ticks = m_game.ticks();
+        std::vector<LocalRecords::Firing> firings(std::max<std::size_t>(ticks.size(), 1));
+        const auto run = LocalRecords::run(bytes, m_game, firings);
+        const auto tick = std::ranges::find(ticks, run.firings.front().code, &Game::Tick::code);
+        const auto period = tick == ticks.end() ? 0 : tick->period;
+        return {run.made, run.made + (run.count - 1) * period};
+    }
+
+    /**
+     * The records `late` judges: from the newest `P` before the first event or firing that may change (one made in a
+     * pause since `previous`, or at or after a timeline event applied since then that the game places at its time), after
+     * the newest `U`; or from the session's start if it has no `U` and no such `P`. Nothing if none may change, or if
+     * they would take more than `late_bytes`.
+     */
+    std::optional<Gathered> gather(const Timeline& timeline, const Judging& previous) const {
+        std::optional<std::uint32_t> since;
+        std::uint32_t number = 0;
+
+        for (const auto& entry : timeline._entries) {
+            if (!entry.game() || ++number <= previous.seen.events || number > m_timeline_events)
+                continue;
+
+            if (late_event && late_event(entry.type) != Late::Now)
+                since = std::min(since.value_or(0xffffffffu), static_cast<std::uint32_t>(entry.time));
+        }
+
+        std::optional<std::size_t> first;
+        std::optional<std::size_t> undo;
+        std::uint32_t floor = 0;
+        std::vector<std::pair<std::size_t, Replay::Played>> snapshots; // Newest first.
+
+        m_journal.records(
+            [&](const DeviceJournal::Entry& entry, std::span<const std::uint8_t> bytes, std::size_t index) {
+                if (bytes[0] == LateRecord::kind) {
+                    undo = index;
+                    floor = LateRecord::decode(bytes).value_or(LateRecord{}).made;
+                    return false;
+                }
+
+                if (bytes[0] == LocalRecords::snapshot_kind) {
+                    snapshots.emplace_back(index, played(LocalRecords::snapshot(bytes)));
+                    return true;
+                }
+
+                if (bytes[0] != LocalRecords::event_kind && bytes[0] != LocalRecords::run_kind)
+                    return true;
+
+                for (const auto made : made_of(bytes)) {
+                    const auto paused = late_pause != Late::Now && entry.handle.entry_id > previous.judged &&
+                                        LateEntries::stopped(timeline, made);
+
+                    if (paused || (since && made >= *since))
+                        first = index;
+                }
+
+                return true;
+            },
+            DeviceJournal::Order::NewestFirst);
+
+        if (!first)
+            return std::nullopt;
+
+        Gathered out{.floor = floor};
+        std::optional<std::size_t> from;
+        const auto base = std::ranges::find_if(snapshots, [&](const auto& snapshot) { return snapshot.first < *first; });
+
+        if (base != snapshots.end()) {
+            from = base->first;
+            out.base = base->second;
+        } else if (undo) {
+            return std::nullopt;
+        } else {
+            out.base = {.state = m_initial};
+        }
+
+        std::size_t bytes_held = 0;
+        bool fits = true;
+        std::optional<std::size_t> fresh;
+
+        m_journal.records([&](const DeviceJournal::Entry& entry, std::span<const std::uint8_t> bytes, std::size_t index) {
+            if ((from && index <= *from) || bytes[0] == LocalRecords::answer_kind)
+                return true;
+
+            bytes_held += bytes.size();
+            fits = bytes_held <= late_bytes;
+
+            if (!fresh && entry.handle.entry_id > previous.judged)
+                fresh = out.records.size();
+
+            out.records.emplace_back(bytes.begin(), bytes.end());
+            return fits;
+        });
+
+        if (!fits)
+            return std::nullopt;
+
+        out.fresh = fresh.value_or(out.records.size());
+        return out;
+    }
+
+    /**
+     * After boot replayed from the newest `P`: if a `U` came after it, the state is rebuilt from the newest `P` before
+     * the first record its entries may change, after the `U` before it, or from the session's start, through every `U`
+     * since (`LateEntries::Sequence`).
+     */
+    void relate(std::optional<std::size_t> newest) {
+        std::vector<std::pair<std::size_t, LateRecord>> undos; // Newest first.
+        std::vector<std::pair<std::size_t, Replay::Played>> snapshots;
+        std::vector<std::pair<std::size_t, std::uint32_t>> made; // The first session clock of each `E` and `C`.
+
+        m_journal.records(
+            [&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t index) {
+                if (bytes[0] == LateRecord::kind) {
+                    if (const auto record = LateRecord::decode(bytes))
+                        undos.emplace_back(index, *record);
+                    else
+                        throw std::runtime_error("a malformed late record");
+                } else if (bytes[0] == LocalRecords::snapshot_kind) {
+                    snapshots.emplace_back(index, played(LocalRecords::snapshot(bytes)));
+                } else if (bytes[0] == LocalRecords::event_kind || bytes[0] == LocalRecords::run_kind) {
+                    made.emplace_back(index, made_of(bytes).front());
+                }
+
+                return true;
+            },
+            DeviceJournal::Order::NewestFirst);
+
+        // The oldest `U` after the newest `P`, and the `U` before it.
+        std::optional<std::size_t> target;
+        std::size_t previous = 0;
+
+        for (std::size_t i = 0; i < undos.size(); ++i) {
+            if (newest && undos[i].first < *newest)
+                break;
+
+            target = i;
+        }
+
+        if (!target)
+            return;
+
+        if (*target + 1 < undos.size())
+            previous = undos[*target + 1].first + 1;
+
+        const auto& record = undos[*target].second;
+        const auto earliest = std::ranges::min(record.entries, {}, &LateRecord::Entry::at).at;
+        std::size_t limit = undos[*target].first;
+
+        for (const auto& [index, at] : made) {
+            if (index >= previous && index < limit && at >= earliest)
+                limit = index;
+        }
+
+        const auto base = std::ranges::find_if(snapshots, [&](const auto& snapshot) {
+            return snapshot.first < limit && snapshot.first >= previous;
+        });
+
+        if (base == snapshots.end() && previous != 0)
+            throw std::runtime_error("no snapshot before a late record");
+
+        LateEntries::Sequence sequence(m_game, m_session, m_owner, m_values,
+                                       base == snapshots.end() ? Replay::Played{.state = m_initial} : base->second);
+        const auto from = base == snapshots.end() ? std::optional<std::size_t>{} : std::optional(base->first);
+
+        m_journal.records([&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t index) {
+            if ((!from || index > *from) && bytes[0] != LocalRecords::answer_kind)
+                sequence.apply(bytes);
+
+            return true;
+        });
+
+        if (sequence.played().sequence != m_sequence)
+            throw std::runtime_error("a late record's rebuild lost records");
+
+        m_state = sequence.played().state;
     }
 
     /// Replay sends no request again: it numbers each one and keeps it until its `R` record is seen.

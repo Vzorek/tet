@@ -51,6 +51,10 @@ export interface RuntimePackage {
   revision: number;
   /** Whether the full root may reconcile local state; absent means "pausedCorrectionsOnly" (docs/rules.md). */
   corrections?: "pausedCorrectionsOnly" | "liveCorrections";
+  /** What a device that hears a pause late does; absent means "now" (docs/sessions.md#late-entries). */
+  latePause?: "now" | "atItsTimeIfAlone" | "atItsTime";
+  /** The timeline event types, by code, that a device does not take "now" when it hears them late. */
+  lateEvents?: readonly { type: number; late: "now" | "atItsTimeIfAlone" | "atItsTime" }[];
   requiredRoot: "partial" | "full";
   /** How many hours a session is expected to last, 1 to 255; absent means 8 (definePackage's `expectedHours`). */
   expectedHours?: number;
@@ -163,6 +167,9 @@ function keyTable(keys: readonly SetupKey[]): Uint8Array {
 export const scheduleActions = ["start", "pause", "provision", "endProvision", "send"] as const;
 export const scheduleClocks = ["gameTime", "after", "sinceStart"] as const;
 
+/** How a late timeline entry is taken, as the package numbers it (`Late` in include/bricks/tet/root_type.hpp). */
+const lateCodes = { now: 0, atItsTimeIfAlone: 1, atItsTime: 2 } as const;
+
 export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
   const problems = capacityProblems(game);
   if (problems.length) throw Error(problems.join("; "));
@@ -171,9 +178,10 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
   // The format version, first: a device of another refuses the package before reading the rest (docs/storage.md).
   out.integer(formatVersion, 2, "format version");
   out.string(game.name, 2, "name"); out.integer(game.revision, 4, "revision");
-  // b1–b2: corrections, 0 "pausedCorrectionsOnly", 2 "liveCorrections"; b0 is 0. Every game may be paused.
+  // b1–b2: corrections, 0 "pausedCorrectionsOnly", 2 "liveCorrections"; b3–b4: a pause heard late, as `lateCodes`;
+  // b0 is 0. Every game may be paused.
   const reconciliation = { pausedCorrectionsOnly: 0, liveCorrections: 2 }[game.corrections ?? "pausedCorrectionsOnly"];
-  out.integer(reconciliation << 1, 1, "pause");
+  out.integer(reconciliation << 1 | lateCodes[game.latePause ?? "now"] << 3, 1, "pause");
   out.integer(game.requiredRoot === "full" ? 1 : 0, 1, "root");
 
   const keys = [...game.keys].sort((a, b) => a.key - b.key);
@@ -273,6 +281,13 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
     out.integer(scheduleClocks.indexOf(step.clock), 1, "schedule clock");
     out.integer(Number(step.prepared) | Number(step.key !== undefined) << 1, 1, "schedule flags");
     out.integer(step.key ?? step.seconds, 4, "schedule time");
+  }
+  // The timeline event types not taken "now" when heard late: per type its code and how.
+  const late = game.lateEvents ?? [];
+  out.integer(late.length, 1, "late timeline events");
+  for (const item of late) {
+    out.integer(item.type, 1, "late type");
+    out.integer(lateCodes[item.late], 1, "late");
   }
 
   const result = out.bytes();

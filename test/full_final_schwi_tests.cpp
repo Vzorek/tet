@@ -101,11 +101,11 @@ struct Field {
     std::uint16_t setup = 1;
 
     explicit Field(const std::vector<std::uint8_t>& package, const std::string& ben = "player",
-                   std::size_t count = 3) {
+                   std::size_t count = 3, const std::string& plays = "player") {
         const auto type = sim.add_device_class(
-            [ben, index = std::size_t{0}]() mutable {
+            [ben, plays, index = std::size_t{0}]() mutable {
                 const auto i = index++;
-                return State{.resident = std::make_unique<Resident>(i, i == Ben ? ben : "player")};
+                return State{.resident = std::make_unique<Resident>(i, i == Ben ? ben : plays)};
             },
             schwi::on<Act>([](schwi::Context& ctx, State& state, const Act& act) {
                 bind(ctx, *state.resident);
@@ -356,6 +356,174 @@ void unheard_pause(const std::vector<std::uint8_t>& package) {
     require(field.value(Ann, Ecto) == 2, "the player's state stays its own");
 
     std::cout << "a bust in an unheard pause is kept; the root writes no device's state\n";
+}
+
+/// `package` with what a device does with a pause it hears late (docs/sessions.md#late-entries): the package's pause
+/// byte, after its kind, format version, name and revision, holds it in bits 3 and 4.
+std::vector<std::uint8_t> late_pause(std::vector<std::uint8_t> package, tet::Late late) {
+    const auto name = std::size_t{package[3]} | std::size_t{package[4]} << 8;
+    auto& pause = package.at(1 + 2 + 2 + name + 4);
+    pause = static_cast<std::uint8_t>((pause & 0xe7) | static_cast<std::uint8_t>(late) << 3);
+    return package;
+}
+
+/// Whether `i` has heard that the session is paused.
+bool heard_pause(Field& field, std::size_t i) {
+    return !field.node(i).device().state().timeline.running();
+}
+
+/**
+ * A pause heard late, placed at its time (docs/sessions.md#late-entries): a bust made in a pause the player did not hear
+ * is undone once she hears it, on her device and in the root's view of her, also after either restarts.
+ */
+void late_pause_undone(const std::vector<std::uint8_t>& package) {
+    Field field(late_pause(package, tet::Late::AtItsTime));
+    field.open();
+    require(field.settle([&] { return lights(field, Ann) == 1; }), "Ann heard the lights");
+    require(field.input(Ann, "bust"), "a bust");
+    require(field.settle([&] { return field.agreed(Ann); }), "the root holds it");
+
+    field.away(Ann);
+    field.pass(2000ms);
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.pause(local); });
+    field.pass(3000ms);
+    require(field.input(Ann, "bust"), "Ann has not heard the pause and busts");
+    require(field.value(Ann, Ecto) == 2, "on her device the bust counts until she hears");
+
+    field.near(Ann);
+    require(field.settle([&] { return heard_pause(field, Ann) && field.agreed(Ann) && field.value(Ann, Ecto) == 1; }),
+            "once she hears the pause, the bust made in it is undone, and the root agrees");
+    require(field.value(Ann, Score) == 1 && field.root(Ann, Score) == 1, "her score too");
+
+    field.restart(Ann);
+    field.pass(2000ms);
+    require(field.value(Ann, Ecto) == 1, "her journal rebuilds the same after a power cut");
+    field.restart(Root);
+    field.pass(3000ms);
+    require(field.root(Ann, Ecto) == 1 && field.root(Ann, Score) == 1, "the restarted root rebuilds the same");
+    require(field.settle([&] { return field.agreed(Ann); }), "and still agrees with her");
+    std::cout << "a bust in a pause heard late is undone\n";
+}
+
+/**
+ * Under "atItsTimeIfAlone" a pause heard late is placed at its time only if nothing in it involved another: a bust alone
+ * is undone; a bust and a call to the root in it both count.
+ */
+void late_pause_if_alone(const std::vector<std::uint8_t>& package) {
+    Field field(late_pause(package, tet::Late::AtItsTimeIfAlone));
+    field.open();
+    const auto calls = [&] { return field.run(Root).root()->value(0); };
+    require(field.settle([&] { return lights(field, Ann) == 1 && lights(field, Ben) == 1; }), "both heard the lights");
+
+    field.away(Ann);
+    field.away(Ben);
+    field.place(Ben, 2000.0);
+    field.pass(2000ms);
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.pause(local); });
+    field.pass(3000ms);
+    require(field.input(Ann, "bust"), "Ann busts alone in the pause");
+    require(field.input(Ben, "bust") && field.input(Ben, "call"), "Ben busts and calls the root in it");
+
+    field.near(Ann);
+    field.near(Ben);
+    require(field.settle([&] {
+        return heard_pause(field, Ann) && heard_pause(field, Ben) && field.agreed(Ann) && field.agreed(Ben) &&
+               field.value(Ann, Ecto) == 0;
+    }),
+            "both hear the pause, and Ann's bust alone is undone");
+    require(field.value(Ben, Ecto) == 1 && field.root(Ben, Ecto) == 1, "Ben's call involved the root: all of it counts");
+    field.pass(2000ms);
+    require(calls() == 1, "the root counted the call");
+    std::cout << "under atItsTimeIfAlone a pause with a call counts whole\n";
+}
+
+/**
+ * Under "atItsTime" a pause heard late undoes the device's own events in it, and what involved another stays, replayed
+ * in place: a call to the root between two busts.
+ */
+void late_pause_keeps_interactions(const std::vector<std::uint8_t>& package) {
+    Field field(late_pause(package, tet::Late::AtItsTime));
+    field.open();
+    const auto calls = [&] { return field.run(Root).root()->value(0); };
+    require(field.settle([&] { return lights(field, Ann) == 1; }), "Ann heard the lights");
+
+    field.away(Ann);
+    field.pass(2000ms);
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.pause(local); });
+    field.pass(3000ms);
+    require(field.input(Ann, "bust") && field.input(Ann, "call") && field.input(Ann, "bust"), "Ann busts, calls, busts");
+    require(field.value(Ann, Ecto) == 2, "both busts count until she hears");
+
+    field.near(Ann);
+    require(field.settle([&] { return heard_pause(field, Ann) && field.agreed(Ann) && field.value(Ann, Ecto) == 0; }),
+            "her busts are undone, and the root agrees");
+    field.pass(2000ms);
+    require(calls() == 1, "her call stays");
+    std::cout << "under atItsTime the busts are undone and the call stays\n";
+}
+
+/// The late-storm farm's state words, its fields in name order.
+enum : std::size_t { Grain, Stormy };
+
+/**
+ * A timeline event heard late, placed at its time, under a partial root (docs/sessions.md#late-entries): a farm out of
+ * reach grows grain through a storm it has not heard of; once it hears, its ticks after the storm's time no longer
+ * apply, and its grain is what it was then.
+ */
+void late_storm(const std::vector<std::uint8_t>& package) {
+    Field field(package, "farm", 3, "farm");
+    field.open();
+    field.pass(3000ms);
+    require(field.value(Ann, Grain) >= 2, "the farm grows");
+
+    field.away(Ann);
+    field.pass(2000ms);
+    std::uint64_t then = 0;
+    require(field.input(Root, "storm"), "the organizer starts a storm");
+    then = field.value(Ann, Grain);
+    field.pass(5000ms);
+    require(field.value(Ann, Grain) >= then + 4, "Ann, out of reach, grows on");
+
+    field.near(Ann);
+    require(field.settle([&] { return field.value(Ann, Stormy) == 1; }), "Ann hears of the storm");
+    const auto grain = field.value(Ann, Grain);
+    require(grain + 1 >= then && grain <= then + 1, "her ticks since the storm's time are undone");
+    field.pass(3000ms);
+    require(field.value(Ann, Grain) == grain, "and she grows nothing in the storm");
+
+    field.restart(Ann);
+    field.pass(2000ms);
+    require(field.value(Ann, Grain) == grain && field.value(Ann, Stormy) == 1, "her journal rebuilds the same");
+    std::cout << "a storm heard late: grain " << grain << " of " << then << " when it began\n";
+}
+
+/**
+ * A pause and a timeline event heard late together, in one rebuild by their time: a harvest before the storm counts;
+ * ticks after it no longer apply; a harvest in the pause after it is undone.
+ */
+void late_storm_and_pause(const std::vector<std::uint8_t>& package) {
+    Field field(package, "farm", 3, "farm");
+    field.open();
+    field.pass(2000ms);
+
+    field.away(Ann);
+    field.pass(2000ms);
+    require(field.input(Ann, "harvest"), "Ann harvests before the storm");
+    field.pass(1000ms);
+    require(field.input(Root, "storm"), "the organizer starts a storm");
+    const auto then = field.value(Ann, Grain);
+    field.pass(3000ms);
+    field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.pause(local); });
+    field.pass(3000ms);
+    require(field.input(Ann, "harvest"), "Ann harvests in the pause she has not heard of");
+
+    field.near(Ann);
+    require(field.settle([&] { return heard_pause(field, Ann) && field.value(Ann, Stormy) == 1; }),
+            "Ann hears of both");
+    field.pass(2000ms);
+    const auto grain = field.value(Ann, Grain);
+    require(grain + 1 >= then && grain <= then + 1, "only what came before the storm counts");
+    std::cout << "a storm and a pause heard late: grain " << grain << " of " << then << "\n";
 }
 
 using Status = tet::partial::Corrections::Status;
@@ -948,6 +1116,11 @@ int main(int argc, char** argv) {
     require(argc == 2, "usage: full_final_schwi_tests <bayou-js-dir>");
     final_effects(read_package(argv[1], "lights-score"));
     unheard_pause(read_package(argv[1], "lights-score"));
+    late_pause_undone(read_package(argv[1], "lights-score"));
+    late_pause_if_alone(read_package(argv[1], "lights-score"));
+    late_pause_keeps_interactions(read_package(argv[1], "lights-score"));
+    late_storm(read_package(argv[1], "late-storm"));
+    late_storm_and_pause(read_package(argv[1], "late-storm"));
     requests(read_package(argv[1], "lights-score"));
     corrections(read_package(argv[1], "lights-score"));
     live_corrections(read_package(argv[1], "lights-score-live"));

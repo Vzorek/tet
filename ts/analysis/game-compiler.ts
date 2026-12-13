@@ -15,10 +15,11 @@ import { arenaBytes, deviceLimitProblems, deviceLimits, tableBudgets } from "./d
 import { cardLayout, provisionProblems } from "./card-layout.js";
 import { neighborhoodPlan, neighborhoodTimingCode } from "./neighborhood.js";
 import { tickCostCode, tickCostWarnings } from "./tick-cost.js";
+import { lateAloneCode, lateAloneWarnings } from "./late-alone.js";
 import { interfaceProblems } from "./device-types.js";
 import { timelineDiagnostics } from "./timeline-budget.js";
 import { verifyScopedPackage, applyScopedVerification, applyRootVerification, type ScopedOperationVerification, type ScopedRootVerification } from "./scoped-verification.js";
-import { InvalidDefinition, operationPredicates, ruleArms, type GameModel as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type SetupKey, type DeviceTypeBudget, type DistanceThreshold, type DeviceValues } from "./game-model.js";
+import { InvalidDefinition, operationPredicates, ruleArms, type GameModel as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type SetupKey, type DeviceTypeBudget, type DistanceThreshold, type DeviceValues, type Late, type RootTimelineEvent } from "./game-model.js";
 
 const maxU32 = 0xffff_ffff;
 const maxTableSize = 32;
@@ -226,8 +227,14 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
   diagnostics.push(...tickCostWarnings(games, shared?.expectedHours ?? 8).map(warning => warning.node
     ? diagnostic(warning.node, tickCostCode, warning.message, false)
     : { ...packageDiagnostic(warning.message), code: tickCostCode, category: ts.DiagnosticCategory.Warning }));
+  // A late entry placed only if nothing in between involved another, where the class's own events always do.
+  diagnostics.push(...lateAloneWarnings(games, shared?.latePause, shared?.timelineEvents ?? []).map(warning => warning.node
+    ? diagnostic(warning.node, lateAloneCode, warning.message, false)
+    : { ...packageDiagnostic(warning.message), code: lateAloneCode, category: ts.DiagnosticCategory.Warning }));
   const runtimePackage: RuntimePackage = { name: metadata.name, revision: metadata.revision,
     ...(shared?.corrections && shared.corrections !== "pausedCorrectionsOnly" ? { corrections: shared.corrections } : {}),
+    ...(shared?.latePause ? { latePause: shared.latePause } : {}),
+    ...lateEvents(shared?.timelineEvents ?? []),
     requiredRoot: requiredRoot(games),
     ...(shared?.expectedHours !== undefined ? { expectedHours: shared.expectedHours } : {}),
     ...(shared?.autoMergeAfter !== undefined ? { autoMergeAfter: shared.autoMergeAfter } : {}),
@@ -403,4 +410,10 @@ function publishedValues(games: readonly Game[]): { code: number; width: number 
     });
   }
   return [...values].map(([code, width]) => ({ code, width })).sort((a, b) => a.code - b.code);
+}
+
+/** The timeline event types a device places at their time when it hears them late (docs/sessions.md#late-entries). */
+function lateEvents(events: readonly RootTimelineEvent[]): { lateEvents?: { type: number; late: Late }[] } {
+  const late = events.filter(item => item.late && item.late !== "now").map(item => ({ type: item.code, late: item.late! }));
+  return late.length ? { lateEvents: late } : {};
 }

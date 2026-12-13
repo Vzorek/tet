@@ -86,8 +86,10 @@ function decodeSetup(bytes: Uint8Array) {
   const autoMergeAfter = u(4);
   const invariants = str(4);
   const schedule = Array.from({ length: u(1) }, () => ({ action: u(1), clock: u(1), flags: u(1), time: u(4) }));
+  const lateEvents = Array.from({ length: u(1) }, () => ({ type: u(1), late: u(1) }));
   assert.equal(at, view.length);
-  return { header, keys, environment, classes, adapters, deviceTypes, published, expectedHours, autoMergeAfter, invariants, schedule };
+  return { header, keys, environment, classes, adapters, deviceTypes, published, expectedHours, autoMergeAfter, invariants, schedule,
+    lateEvents };
 }
 
 const twoClasses = `

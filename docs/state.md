@@ -114,6 +114,8 @@ A game runs the same under either kind of root as far as a partial root goes. Th
 - **`corrections: "pausedCorrectionsOnly"`**: a device's own state is final at once, but for the organizer's corrections in a pause and values set in provisioning. The default.
 - **`corrections: "liveCorrections"`**: a [merge](#merge) may change the device's own state too, and the organizer may correct a device at any time. With a full root. Otherwise as the default; see [live corrections](full-root.md#live-corrections).
 
+- **`late: { pause }`**, and `late` of each timeline event: whether a device that hears a pause or a timeline event late plays its records again as if it had heard it at its time ([late entries](sessions.md#late-entries)). Under either root.
+
 On one rule: the [merge](#merge) and [who applies it](#application).
 
 ## Values of the game

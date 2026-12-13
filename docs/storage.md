@@ -93,7 +93,7 @@ u16 devices × { 6 B MAC, u8 which follow (bit 0 class, 1 place, 2 nickname),
 A *package*, at most 64 KB. `runtime-package.ts` writes it, and `package.hpp` reads it.
 
 ```
-'G'  u16 format version  str16 name  u32 revision  u8 corrections and pause  u8 full root
+'G'  u16 format version  str16 name  u32 revision  u8 corrections and late pause  u8 full root
 u32 hash of the setup's values
 u16 values   × { u32 key, str8 name, u8 kind, u32 min, u32 max, u8 labels × { str8, u32 } }
 u8  environment × { u32 code, u8 kind, u32, u32 }
@@ -105,7 +105,10 @@ u8  published values × { u32 code, u8 width }
 u8  hours  u32 ms before a merge marked auto applies
 str32 invariants, as JavaScript
 u8  schedule steps × { u8 action, u8 clock, u8 flags (prepared, time from a setup value), u32 seconds or setup key }
+u8  late timeline events × { u8 type, u8 late (1 atItsTimeIfAlone, 2 atItsTime) }
 ```
+
+The byte of corrections and late pause: b1–b2 corrections, b3–b4 the late pause (0 now, 1 atItsTimeIfAlone, 2 atItsTime). A timeline event not listed is taken now.
 
 A device reads only its own class and screen, and those of the cards it hosts, as a board has no room for all of it.
 The JavaScript of each class declares the format version too (`configure`), and a device runs none of another.
@@ -149,6 +152,7 @@ A tick costs a record each time it fires, unless its firings merge into a `C`: w
 - **`V`**: what a card did here.
 - **`W`**: a change of a value of the game. **`A`**: a page of the root's last answer, one record each.
 - **`X`**: a correction: values the organizer set, or with `"liveCorrections"` a merge the root sent, to run on the device's own state.
+- **`U`**: the [late entries](sessions.md#late-entries) the device placed at their time: when, then each pause (from, until, its game time) or timeline event (its time, number, game time). A replay plays the records before it again with them.
 - **`P`**: a snapshot of the state, so that a restart need not replay what is older.
 
 The root's own (`partial/root_records.hpp`): **`Q`** a request it took, also from a device's record with a full root, **`E`** its own event, an organizer's input, a timer or one firing of the game's `every`, **`D`** a record of another device with its owner number (boot gives it only to the view of that number), **`J`** what the organizer decided about a conflict, and **`W`**, **`X`**, **`P`**.

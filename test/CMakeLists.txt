@@ -277,6 +277,14 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/games/lights-score/game.ts ../ts/games/lights-score/game-generic.ts
             ../ts/games/lights-score/player-generic.ts ../ts/games/lights-score-live/game.ts
         VERBATIM)
+    # Timeline entries heard late, placed at their time (docs/sessions.md#late-entries).
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/late-storm/package.bin
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
+            --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/late-storm/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/late-storm
+        DEPENDS game_build ${game_build_sources}
+            ../ts/games/late-storm/game.ts ../ts/games/late-storm/game-generic.ts ../ts/games/late-storm/farm-generic.ts
+        VERBATIM)
     # Shared values under a full root (docs/full-root.md).
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/raid-boss/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
@@ -355,7 +363,7 @@ if (TET_BUILD_RUNTIME_TESTS)
         ${BAYOU_JS_DIR}/charging/package.bin ${BAYOU_JS_DIR}/partial-packs/package.bin
         ${BAYOU_JS_DIR}/ghostbuster/package.bin ${BAYOU_JS_DIR}/fast-tick/package.bin
         ${BAYOU_JS_DIR}/barter/package.bin ${BAYOU_JS_DIR}/teammates/package.bin ${BAYOU_JS_DIR}/widths/package.bin ${BAYOU_JS_DIR}/callbacks/package.bin
-        ${BAYOU_JS_DIR}/partial-callbacks/package.bin)
+        ${BAYOU_JS_DIR}/partial-callbacks/package.bin ${BAYOU_JS_DIR}/late-storm/package.bin)
 
     # The partial-root runtime's JsGame (of the format version) on the golden package shared with the TypeScript build.
     add_executable(partial_js_tests partial_js_tests.cpp)

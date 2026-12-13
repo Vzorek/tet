@@ -334,6 +334,10 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
         meet(local_ms);
         m_timeline.poll(m_device.state().timeline);
 
+        // Timeline entries heard late, placed at their time if the game says so (docs/sessions.md#late-entries).
+        if (m_local)
+            m_local->late(m_device.state().timeline, time(local_ms));
+
         // Not while paused, when the organizer corrects and ends the game by what the root has.
         m_records.give_way(m_gossip && m_device.active());
 
@@ -933,6 +937,17 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
             } else {
                 m_local = std::make_unique<LocalPlay>(*m_game, m_device.journal(), *m_carrier, m_outbox);
                 m_local->initiators = transaction_initiators(index, own, m_resident.device_type);
+                m_local->late_pause = index.late_pause;
+
+                if (!index.late_events.empty())
+                    m_local->late_event = [late = index.late_events](std::uint8_t type) {
+                        for (const auto& [listed, how] : late) {
+                            if (listed == type)
+                                return how;
+                        }
+
+                        return Late::Now;
+                    };
                 m_local->interactions().game_time = [this](std::uint64_t local_ms) {
                     return m_device.game_time_at(local_ms);
                 };

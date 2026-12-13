@@ -68,7 +68,7 @@ std::vector<std::uint8_t> from_hex(std::string_view text) {
  * existed. It still checks byte offsets and the test encoder independently; its schema hash is arbitrary.
  */
 constexpr std::string_view golden_hex = R"(
-    47  0600  0600 676f6c64656e  07000000  04 01  44332211
+    47  0700  0600 676f6c64656e  07000000  0c 01  44332211
     0200
       01000080 04 7465616d 00 00000000 01000000 02  03 726564 00000000  04 626c7565 01000000
       02000080 05 61726d6564 01 00000000 01000000 00
@@ -89,12 +89,15 @@ constexpr std::string_view golden_hex = R"(
     02
       01 00 01 84030000
       04 01 02 02000080
+    01
+      01 02
 )";
 
 PackageSpec golden_spec() {
     return {.name = "golden",
             .revision = 7,
             .reconciliation = Reconciliation::Always,
+            .late_pause = Late::AtItsTimeIfAlone,
             .required_root = RootType::Full,
             .setup_schema_hash = 0x11223344,
             .keys = {{.key = 0x80000001,
@@ -117,7 +120,8 @@ PackageSpec golden_spec() {
                          {.class_index = 0, .device_type = "button", .code = "A"}},
             .invariants = "I",
             .schedule = {{.action = 1, .clock = 0, .prepared = true, .time = 900},
-                         {.action = 4, .clock = 1, .keyed = true, .time = 0x80000002}}};
+                         {.action = 4, .clock = 1, .keyed = true, .time = 0x80000002}},
+            .late_events = {{1, Late::AtItsTime}}};
 }
 
 std::string text(std::span<const std::uint8_t> bytes, PackageIndex::Range range) {
@@ -126,7 +130,7 @@ std::string text(std::span<const std::uint8_t> bytes, PackageIndex::Range range)
 
 void golden_package() {
     const auto bytes = from_hex(golden_hex);
-    require(bytes.size() == 201, "the golden package is 201 bytes");
+    require(bytes.size() == 204, "the golden package is 204 bytes");
     require(test::encode_package(golden_spec()) == bytes, "the test encoder agrees with the hand-assembled bytes");
 
     const auto index = decode_package_index(bytes);
@@ -148,6 +152,9 @@ void golden_package() {
     require(!index.adapter_range(1, "button") && !index.adapter_range(0, "laptop"), "no device adapter");
     require(text(bytes, index.invariants) == "I", "the invariants' code");
     require(index.schedule == golden_spec().schedule, "the schedule, last: a prepared pause, a step on a setup value");
+    require(index.late_pause == Late::AtItsTimeIfAlone && index.late_event(1) == Late::AtItsTime &&
+                index.late_event(2) == Late::Now,
+            "late entries: the pause's in the pause byte, the timeline events' last");
     require(index.find_class("root") == 1 && !index.find_class("ghost"), "class lookup");
     require(test::encode_package(test::decode_spec(bytes)) == bytes, "round trip");
 }
@@ -164,16 +171,18 @@ void malformed_packages() {
     require(refusal([&] { decode_package_index(longer); }) == "trailing bytes in Tet package", "trailing bytes");
 
     // The pause byte follows the format version, the name and revision: b1–b2 corrections (0 "pausedCorrectionsOnly", 2
-    // "liveCorrections"), b0 0; other values are invalid. Every game may be paused.
+    // "liveCorrections"), b3–b4 a late pause (0 to 2), b0 0; other values are invalid. Every game may be paused.
     auto pause = bytes;
     pause[1 + 2 + 2 + 6 + 4] = 0;
     require(decode_package_index(pause).reconciliation == Reconciliation::Never, "paused corrections only");
-    for (const std::uint8_t invalid : {1, 3, 5, 6}) {
+    for (const std::uint8_t invalid : {1, 3, 5, 6, 0x18, 0x20}) {
         pause[1 + 2 + 2 + 6 + 4] = invalid;
         require(refusal([&] { decode_package_index(pause); }) == "invalid package pause flag", "pause byte");
     }
     pause[1 + 2 + 2 + 6 + 4] = 4;
     require(decode_package_index(pause).reconciliation == Reconciliation::Always, "live corrections");
+    pause[1 + 2 + 2 + 6 + 4] = 4 | 2 << 3;
+    require(decode_package_index(pause).late_pause == Late::AtItsTime, "a late pause at its time");
 
     const auto rejects = [&](const std::function<void(PackageSpec&)>& change, const std::string& message) {
         auto spec = golden_spec();
@@ -186,6 +195,11 @@ void malformed_packages() {
     require(rejects([](PackageSpec& spec) { spec.schedule[1].prepared = true; }, "invalid schedule step"),
             "only a start or a pause is prepared");
     require(rejects([](PackageSpec& spec) { spec.schedule[0].clock = 3; }, "invalid schedule step"), "three clocks");
+    require(rejects([](PackageSpec& spec) { spec.late_events[0].second = Late::Now; }, "invalid late timeline event"),
+            "a timeline event listed late is not taken now");
+    require(rejects([](PackageSpec& spec) { spec.late_events[0].second = static_cast<Late>(3); },
+                    "invalid late timeline event"),
+            "three ways to take a late entry");
     require(rejects([](PackageSpec& spec) { spec.schedule.resize(PackageIndex::Step::max + 1); }, "too many schedule steps"),
             "at most 64 steps");
 

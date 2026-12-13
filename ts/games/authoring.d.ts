@@ -955,6 +955,14 @@ export type RootRequirement = "partial" | "full";
  */
 export type Corrections = "pausedCorrectionsOnly" | "liveCorrections";
 /**
+ * What a device that hears a timeline entry late, a pause or a timeline event, does with it
+ * (docs/sessions.md#late-entries). `"now"`: it takes it when it hears it; what it did meanwhile counts. The default.
+ * `"atItsTime"`: it plays its own events again as if it had heard the entry at its time: those in a pause, and those
+ * that no longer apply, are undone; what involved another device, a card or the root stays. `"atItsTimeIfAlone"`: so,
+ * unless something in between involved another; then `"now"`.
+ */
+export type Late = "now" | "atItsTimeIfAlone" | "atItsTime";
+/**
  * Device adapter entry files by class name, then device type, relative to this file:
  * `{ player: { "esp32-badge": "./badge.ts" } }`. One package holds every pair.
  */
@@ -1062,6 +1070,8 @@ export declare function invariant(name: string, check: InvariantCheck | ((game: 
 export declare function definePackage<const C extends readonly unknown[]>(definition: {
   readonly root?: RootRequirement;
   readonly corrections?: Corrections;
+  /** What a device that hears a pause late does: `{ pause: "now" }` unless said (docs/sessions.md#late-entries). */
+  readonly late?: { readonly pause?: Late };
   readonly classes: C;
   readonly adapters?: AdapterPaths;
   readonly neighborhood?: NeighborhoodOptions;
@@ -1076,7 +1086,7 @@ export declare function definePackage<const C extends readonly unknown[]>(defini
   readonly schedule?: readonly ScheduleStep[];
 }): {
   readonly root?: RootRequirement;
-  readonly corrections?: Corrections;
+  readonly corrections?: Corrections; readonly late?: { readonly pause?: Late };
   readonly classes: C; readonly adapters?: AdapterPaths; readonly neighborhood?: NeighborhoodOptions;
   readonly deviceTypes?: Readonly<Record<string, DeviceTypeBudget>>; readonly expectedHours?: number;
   readonly autoMergeAfter?: number; readonly invariants?: readonly GameInvariant[]; readonly schedule?: readonly ScheduleStep[];
@@ -1373,6 +1383,8 @@ export type DataArgument<T> = T extends readonly number[] ? readonly U32Operand[
 export interface TimelineEventOptions {
   /** Ask the verifier to prove that the root emits this timeline event at most once in a run. */
   readonly once?: boolean;
+  /** What a device that hears it late does: `"now"` unless said (docs/sessions.md#late-entries). */
+  readonly late?: Late;
 }
 export interface TimelineEventHandle { readonly [timelineEventBrand]: true }
 /**

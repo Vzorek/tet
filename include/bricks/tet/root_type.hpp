@@ -20,6 +20,13 @@ constexpr bool supports_root(RootType capability, RootType requirement) {
  */
 enum class Reconciliation : std::uint8_t { Never = 0, Always = 2 };
 
+/**
+ * What a device that hears a timeline entry late does with it (`late`; docs/sessions.md#late-entries): Now (`"now"`) it
+ * takes it when it hears it; AtItsTimeIfAlone (`"atItsTimeIfAlone"`) it plays its own records again as if it had heard
+ * it at its time, unless one in between involved another; AtItsTime (`"atItsTime"`) so, whatever came in between.
+ */
+enum class Late : std::uint8_t { Now = 0, AtItsTimeIfAlone = 1, AtItsTime = 2 };
+
 /// Hard features depend on the package, even when running on a full root.
 constexpr bool root_hard_features(RootType requirement) {
     return requirement == RootType::Full;

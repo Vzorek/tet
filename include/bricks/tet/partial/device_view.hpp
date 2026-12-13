@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bricks/tet/game/js_game.hpp"
+#include "bricks/tet/partial/late_entries.hpp"
 #include "bricks/tet/partial/replay.hpp"
 
 #include <array>
@@ -41,7 +42,8 @@ class DeviceView {
     /// The view of a device that starts at `start`: a guest, whose card the root first sees in a visit, after its
     /// setup row (which the root does not resolve for cards) gave its first values.
     DeviceView(Game& game, std::uint32_t session, DeviceId owner, const State& start)
-        : m_replay(game, session, owner, m_ignored, m_values), m_played{.state = start} {
+        : m_game(game), m_session(session), m_owner(owner), m_replay(game, session, owner, m_ignored, m_values),
+          m_played{.state = start}, m_checkpoint(m_played) {
         if (game.abi() != format_version)
             throw std::invalid_argument("not a partial-root runtime class");
     }
@@ -58,6 +60,46 @@ class DeviceView {
         m_ignored.tests.clear();
         m_replay.apply(played, record);
         m_played = played;
+    }
+
+    /**
+     * Rebuilds the view as its device did with timeline entries it heard late (docs/sessions.md#late-entries): from the
+     * play after its last `U`, or its start, through `since`, the device's records after that, with what `record`, its
+     * new `U`, names (`LateEntries::rebuild`). Then the `U` takes its number.
+     * @throws std::runtime_error If they do not rebuild; the view is unchanged.
+     */
+    void rebuild(std::span<const std::span<const std::uint8_t>> since, std::span<const std::uint8_t> record) {
+        const auto late = LateRecord::decode(record);
+
+        if (!late)
+            throw std::runtime_error("a malformed late record");
+
+        const auto ran = LateEntries::classify(m_game, m_session, m_owner, m_values, m_checkpoint, since);
+        auto played = LateEntries::rebuild(m_game, m_session, m_owner, m_values, m_checkpoint, since, ran, late->entries);
+
+        if (played.sequence != m_played.sequence)
+            throw std::runtime_error("a late record's rebuild lost records");
+
+        // Its global values changed: news to publish.
+        if (Replay::global_changed(m_game, m_played.state, played.state))
+            played.covered = played.sequence;
+        else
+            played.covered = m_played.covered;
+
+        ++played.sequence;
+        m_ignored.tests.clear();
+        m_played = played;
+        m_checkpoint = played;
+    }
+
+    /// The device's records since its last `U`, or its start, that a rebuild needs: how many it admitted then.
+    std::uint32_t checkpoint() const {
+        return m_checkpointed;
+    }
+
+    /// Notes how many records of the device were admitted when its last `U` was.
+    void checkpointed(std::uint32_t admitted) {
+        m_checkpointed = admitted;
     }
 
     /// What the merge of the event in `record` would change of shared values, which does not depend on the device's state;
@@ -127,10 +169,15 @@ class DeviceView {
         void read(std::uint32_t, std::uint32_t, std::uint32_t) override {}
     };
 
+    Game& m_game;
+    std::uint32_t m_session;
+    DeviceId m_owner;
     Ignored m_ignored{};
     std::array<std::uint8_t, Game::max_record_bytes> m_values{};
     Replay m_replay;
     Replay::Played m_played;
+    Replay::Played m_checkpoint;     ///< The play after the device's last `U`, or its start.
+    std::uint32_t m_checkpointed = 0; ///< Records of the device admitted by then.
 };
 
 } // namespace bricks::tet::partial

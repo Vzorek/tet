@@ -38,8 +38,9 @@ struct PackageSource {
  * @brief Everything in a package except its code, which stays in storage as ranges.
  *
  * Wire format, little endian; strN is a uN length followed by that many bytes:
- * 'G', u16 format version (`format_version`), str16 name, u32 revision, u8 pause and corrections (b0 pausable, b1-b2
- * 0 "pausedCorrectionsOnly" or 2 "liveCorrections"), u8 root requirement,
+ * 'G', u16 format version (`format_version`), str16 name, u32 revision, u8 pause and corrections (b0 0, b1-b2
+ * 0 "pausedCorrectionsOnly" or 2 "liveCorrections", b3-b4 a pause heard late: `Late`),
+ * u8 root requirement,
  * u32 setup schema hash,
  * u16 keys x {u32 key, str8 name, u8 kind (b0 flag, b1-b2 source), u32 min, u32 max, u8 labels x {str8 label,
  * u32 value}},
@@ -55,7 +56,8 @@ struct PackageSource {
  * for none (docs/full-root.md). u8 schedule steps x {u8 action (0 start, 1 pause, 2 provisioning begins, 3 it ends, 4 a
  * timeline event the root's step event sends), u8 clock (0 game time, 1 after the previous step, 2 since the first start),
  * u8 flags (b0 prepared, b1 the time is the game-wide setup value of the key that follows), u32 seconds or setup key}: the
- * game's schedule (docs/rules.md#schedule). Class flags: b0 the game itself, which the root plays, b1 owner scoped, b2
+ * game's schedule (docs/rules.md#schedule). u8 late x {u8 timeline event type, u8 `Late`}: the types a device that
+ * hears one late does not take now (docs/sessions.md#late-entries). Class flags: b0 the game itself, which the root plays, b1 owner scoped, b2
  * guest, b3 advertises, b4 hears, b5 responds, b6 provisions. A guest class has its card layout after the flags: u32
  * host class mask, u8 state pages. See docs/storage.md. A class another class hears (b3) then has u32
  * advertisement period ms, u8 values x {u32 field code, u8 width, u32 min} in beacon order; a class that hears others
@@ -242,6 +244,20 @@ struct PackageIndex {
     /// Whether the full root may change a device's own state while the game runs (`corrections: "liveCorrections"`); a
     /// game with a partial root has only `Never`. See docs/full-root.md.
     Reconciliation reconciliation = Reconciliation::Never;
+    /// What a device that hears a pause late does (`late.pause`; docs/sessions.md#late-entries).
+    Late late_pause = Late::Now;
+    /// What a device that hears a timeline event late does, by type; a type not listed is taken `Now`.
+    std::vector<std::pair<std::uint8_t, Late>> late_events;
+
+    /// What a device that hears a timeline event of `type` late does.
+    Late late_event(std::uint8_t type) const {
+        for (const auto& [listed, late] : late_events) {
+            if (listed == type)
+                return late;
+        }
+
+        return Late::Now;
+    }
     RootType required_root = RootType::Partial;
     std::uint32_t setup_schema_hash = 0; ///< Diagnostics only.
     std::vector<Key> keys;
@@ -764,11 +780,16 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
 
     const auto pause = in.get(1);
 
-    // b1–b2 corrections (0 "pausedCorrectionsOnly", 2 "liveCorrections"); b0 is 0. Every game may be paused.
-    if (pause != 0 && pause != 4)
+    // b1–b2 corrections (0 "pausedCorrectionsOnly", 2 "liveCorrections"), b3–b4 a pause heard late (`Late`); b0 is 0.
+    // Every game may be paused.
+    if ((pause & 0xe7) != 0 && (pause & 0xe7) != 4)
         throw std::runtime_error("invalid package pause flag");
 
-    out.reconciliation = static_cast<Reconciliation>(pause >> 1);
+    if ((pause >> 3) > static_cast<std::uint8_t>(Late::AtItsTime))
+        throw std::runtime_error("invalid package pause flag");
+
+    out.reconciliation = static_cast<Reconciliation>((pause >> 1) & 3);
+    out.late_pause = static_cast<Late>(pause >> 3);
 
     const auto root = in.get(1);
 
@@ -815,6 +836,18 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
         // Only a start or a pause is prepared: it is the one entry a device applies by its own clock.
         if (step.action > 4 || step.clock > 2 || flags > 3 || (step.prepared && step.action > 1))
             throw std::runtime_error("invalid schedule step");
+    }
+
+    out.late_events.resize(in.get(1));
+
+    for (auto& [type, late] : out.late_events) {
+        type = static_cast<std::uint8_t>(in.get(1));
+        const auto how = in.get(1);
+
+        if (type == 0 || how == 0 || how > static_cast<std::uint8_t>(Late::AtItsTime))
+            throw std::runtime_error("invalid late timeline event");
+
+        late = static_cast<Late>(how);
     }
 
     if (in.remaining() != 0)

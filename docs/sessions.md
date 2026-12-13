@@ -71,7 +71,7 @@ A game may say what the root does by itself, and when: `definePackage({ schedule
 - **Steps in order.** A step is done once, and not before the step before it. Its time counts from what is known: by game time, when the timeline, with the steps before as planned, reaches that game time (`Timeline::reach`); by `after`, the previous step's time, the first step's the first start's; by `sinceStart`, the first start's, also of a start scheduled for later. A step by game time has no time while the game is paused with no start ahead; it waits, and so does a step `after` it.
 - **Prepared or on demand.** A prepared step, a start or a pause with `prepared: true`, is a scheduled start or pause in the timeline, carrying the step's number (`TimelineEntry::step`), from the moment its time is known; every device applies it by its own clock, also one that is out of reach then, and its being in effect is the step being done. A step on demand is done by the root when it comes: a start or pause as the organizer's, provisioning, or the timeline event, which reaches the classes as the root class's event sends it (`Session::step`, `RootPlay::step`, `api.step` in the generated logic); a mark after it (`TimelineEntry::step_done`) says it was done, and comes before the timeline event, so a restart of the root never sends it twice. On demand is the default: it costs the timeline only the mark and what the step does, 8 bytes more, where a prepared step costs 13 bytes each time it is written, and 8 for each cancel when its time moves. A device out of reach then misses an on-demand step, as it would the organizer's.
 - **Moving.** When a prepared step's time moves, because the organizer paused a game whose step is by game time, the root cancels its entry and writes it anew once the time is known again; one whose time is unknown is cancelled until then. An `after` or `sinceStart` step does not move with pauses: it is of the session clock.
-- **Only starts and pauses are prepared.** Provisioning, timeline events and param changes take effect in the order they were pushed, so one written ahead would count from where it is in the timeline, not from when. Making them take effect by time would change how every device replays the timeline; it is not built. Nothing after a step that begins provisioning is prepared, as it would take effect in provisioning.
+- **Only starts and pauses are prepared.** Provisioning, timeline events and param changes take effect in the order they were pushed, so one written ahead would count from where it is in the timeline, not from when. The timeline keeps that order on every device and on the root; only a device that heard a timeline event late may place it at its time in its own records ([late entries](#late-entries)). Nothing after a step that begins provisioning is prepared, as it would take effect in provisioning.
 - **The organizer.** Starts and pauses of the organizer mix in, and the schedule goes on. `next` on the root's [console](console.md#next) does the next prepared step now and cancels its entry (`Device::expedite`); the steps after it count from then. `skip <n>` marks a step done without doing it (`Device::skip`); a cancel of a step's prepared entry skips it too. `schedule` lists the steps and their state. The first start is the organizer's, now or scheduled from now (`start +600`, in ten minutes).
 - **Room.** Everything a step writes, its cancel, its start or pause, its mark, and the timeline event a `send` step sends, leaves the room that game events leave, as the organizer's scheduled entries do (`Device::do_step`); only a start right after a root restart's pause may take the organizer's room, as the organizer's start does. A step that does not fit waits, unmarked: a `send` step waits unless its event fits at its widest beside its mark (`Session::step_bytes`), so that the root never marks a step done whose event it then refuses. A prepared entry that does not fit is done on demand when it comes.
 - **Restart.** A root restart pauses a running game, as always. Steps by game time wait for a start; steps by the session clock come all the same, a scheduled start among them.
@@ -83,9 +83,34 @@ The admin page shows the steps with their clocks, times and state, and has the n
 
 A new session is paused. While paused a device takes no input, no timers or ticks run, and meetings and cards do nothing. The root's own buttons work, and messages go round.
 
-Every game can be paused. A device that has not heard of the pause plays on, and what it does counts. One that has not heard of the start ignores its buttons.
+Every game can be paused. A device that has not heard of the pause plays on, and what it does counts, unless the game places a pause heard late at its time ([late entries](#late-entries)). One that has not heard of the start ignores its buttons.
 
 With `corrections: "liveCorrections"` the root drops such an event, judged by when the device made it, except one that only raises a `Flag` or adds to a `Sum` of the game: that counts.
+
+## Late entries
+
+A device out of reach hears of a pause, or of a timeline event, only when it is back. By default what it did meanwhile counts, and the entry takes effect when it arrives: `"now"`. A game may instead have the device play its records again as if it had heard the entry at its time, the session time the root pushed it at (`TimelineEntry::time`):
+
+- the pause: `definePackage({ late: { pause } })` ([rules](rules.md#definepackage-classes-adapters--)); the begin of provisioning is a pause too.
+- each timeline event: `game.timelineEvent("storm", { ... }, { late })` ([rules](rules.md#gametimelineeventname---)).
+
+Each takes one of three values (`Late`, `root_type.hpp`):
+
+- **`"now"`**: the default. What the device did counts; the entry counts from when it arrives.
+- **`"atItsTimeIfAlone"`**: placed at its time only if nothing the device did since involved another device or the root; otherwise as `"now"`.
+- **`"atItsTime"`**: placed at its time. What the device did alone and no longer may, it never did; what involved others stays.
+
+*Involving others* (`LateEntries::classify`): a request; starting a transaction or ending a part of one; any change of a value of the game (a `W`), as a device sends its own at once whether anyone is in reach or not; a change of a neighborhood field or of the device's part of an LVar; an `onEnter` or `onLeave`; a card's visit. A timeline event the device applied and a correction never count as its own: they stay.
+
+Placing (`LateEntries::rebuild`): the device replays its records since the last placing, from the snapshot before them, in their order. Within a placed pause, its own events and ticks made in it, give or take a second (`LateEntries::margin_ms`), are left out. A placed timeline event goes before the first event or tick made at or after its time, with that game time, and a merged run of ticks (`C`) is split around it. Its own events made after the earliest entry's time are tried again, and dropped where they no longer apply; the rest must apply as before, a transaction's giving part too. If one does not, the device takes the latest entry `"now"` and tries again with the others. Several entries heard together are placed in one pass, by time.
+
+- **When.** The device judges each time it learns of new entries of the timeline (`LocalPlay::late`), not at boot. While a transaction of its own is open it waits until the transaction ends.
+- **The record.** It journals what it placed in one `U` record ([storage](storage.md#the-journal)), sets its state to the replay's, and snapshots. A restart replays the records again with the `U` where it is (`LateEntries::Sequence`), as does a full root, which has the same records: both reach the same state (`DeviceView::rebuild`, `RootViews`). A partial root hears no records: placing is the device's alone.
+- **What players saw** on screen meanwhile stays seen; only the state changes.
+- **Taken now**: an entry older than the device's first record of the session that is still in its journal, as when the journal is reused under a full root; one heard while its journal is full; one heard before a power cut that came before its `U`.
+- **Memory.** The records a device replays come into RAM, at most 64 KB (`LocalPlay::late_bytes`); beyond that it takes the entries `"now"`.
+
+The build warns of `"atItsTimeIfAlone"` where a class's own events always involve others (`GAME1026`, `late-alone.ts`): a tick or a timer that does so makes almost every stretch count whole; a button, every stretch in which it is pressed; a class whose only events are `onEnter` and `onLeave` is named too.
 
 ## Provisioning
 

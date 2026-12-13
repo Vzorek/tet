@@ -96,6 +96,18 @@ class Changes {
         }
     }
 
+    /// Whether a change that leaves a value takes more than `state` holds above its minimum.
+    template <class Game> bool clamps(const Game& game, const typename Game::State& state) const {
+        for (const auto& change : list()) {
+            const std::uint64_t min = change.value < game.field_count() ? game.field(change.value).min : 0;
+
+            if (change.gives && game.value(state, change.value) < min + change.units)
+                return true;
+        }
+
+        return false;
+    }
+
     /// Those that leave a value, or those that arrive.
     Changes only(bool gives) const {
         Changes out;

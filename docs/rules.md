@@ -54,7 +54,7 @@ NOTE: two setup values with one name are one value, also in different classes.
 
 ### `definePackage({ classes, adapters, ... })`
 
-What the game consists of: `export default definePackage(...)`. Other settings: [`root`](state.md#settings), `"full"` unless it says `"partial"`, [`corrections`](state.md#settings), [`neighborhood`](#distance), `deviceTypes`, `invariants`, `expectedHours` (how long you expect a session to last; 8 if not given), [`autoMergeAfter`](state.md#application), [`schedule`](#schedule).
+What the game consists of: `export default definePackage(...)`. Other settings: [`root`](state.md#settings), `"full"` unless it says `"partial"`, [`corrections`](state.md#settings), [`neighborhood`](#distance), `deviceTypes`, `invariants`, `expectedHours` (how long you expect a session to last; 8 if not given), [`autoMergeAfter`](state.md#application), [`schedule`](#schedule), `late: { pause }` (what a device that hears a pause late does: `"now"`, `"atItsTimeIfAlone"` or `"atItsTime"`; [late entries](sessions.md#late-entries)).
 
 ## When
 
@@ -240,6 +240,14 @@ player.on(alarm, player.state.neighborhood.power.set(100)).precondition(player.p
 ```
 
 `{ once: true }` as a third argument: the build proves that it is sent at most once.
+
+`{ late }` as a third argument: what a device that hears it late does, `"now"` (the default), `"atItsTimeIfAlone"` or `"atItsTime"` ([late entries](sessions.md#late-entries)). A storm that stops a tick may so stop it from when it began, also on a device that was out of reach then:
+
+```ts
+export const storm = game.timelineEvent("storm", { on: event.u32(0, 1) }, { late: "atItsTime" });
+farm.on(storm, farm.state.local.stormy.set(storm.data.on));
+farm.every(1000, farm.state.local.grain.add(1)).precondition(farm.state.local.stormy.atMost(0));
+```
 
 NOTE: a session has room for some hundred of them. Use them for what matters: a winner, a new round.
 

@@ -22,6 +22,7 @@ The build checks a game before it can run. What it says has a number, `GAME1005`
 - **`GAME1023`**: two setup values have one name and different ranges. Rename one, or make them alike.
 - **`GAME1024`**: a [setup file](setups.md) does not fit the game: a value it does not have, or out of its range, a class that is not there, a value missing. The message says which.
 - **`GAME1025`**: a [tick](rules.md#classeveryperiod-action) fires more often than once a second. Each firing takes a journal record of its own; the message says how many bytes an hour, and how many hours of them a device's smallest journal (576 KB) holds, against `expectedHours`. A tick that changes a value other devices hear also sends each firing by radio. Make the period longer.
+- **`GAME1026`**: a class's own events always involve others, so `late: "atItsTimeIfAlone"`, of the pause or of a timeline event, will rarely place it at its time ([late entries](sessions.md#late-entries)). The message names the class and the rule: a tick or a timer that changes a value of the game, a neighborhood field, or starts or sends something, makes almost every stretch count whole; a button that does, every stretch in which it is pressed; a class whose only events are `onEnter` and `onLeave` is named too. Make the rule change only the class's local fields, or use `"atItsTime"`.
 
 ## Limits
 

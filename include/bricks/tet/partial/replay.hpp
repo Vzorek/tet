@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -20,8 +21,9 @@ namespace bricks::tet::partial {
  *
  * Every record runs as it ran, guard and action, with no reservations,
  * every read from the record (an LVar threshold that held stays true). These
- * take the next number: `E`, each firing of a `C`, `L`, a part's ending (an `R` of type 0) and an `X`, which sets the
- * values a correction names or runs the merge it names; other `R` records, an `H`, a `V` and a `P` change nothing. It holds no play of its
+ * take the next number: `E`, each firing of a `C`, `L`, a part's ending (an `R` of type 0), an `X`, which sets the
+ * values a correction names or runs the merge it names, and a `U`; other `R` records, an `H`, a `V` and a `P` change
+ * nothing. A `U` changes nothing here: who replays rebuilds the state it names (`LateEntries`). It holds no play of its
  * own: `apply` advances the `Played` it is given.
  */
 class Replay {
@@ -29,6 +31,9 @@ class Replay {
     using Game = bayou::SessionGame;
     using State = Game::State;
     using Side = bayou::TransactionSide;
+
+    /// A `U` record's kind (`LateRecord`): a device rebuilt its state with timeline entries it heard late.
+    static constexpr std::uint8_t undo_kind = 'U';
 
     /// What records build: the device's state, the next record's number and the counters that come back with it.
     struct Played {
@@ -58,6 +63,17 @@ class Replay {
     Replay(const Replay&) = delete;
     Replay& operator=(const Replay&) = delete;
 
+    /// What becomes of an event or a firing in a rebuild (docs/sessions.md#late-entries): it runs, and must apply; it
+    /// is skipped, keeping its number; or it is tried, and one that no longer applies keeps its number and changes nothing.
+    enum class Turn : std::uint8_t { Run, Skip, Try };
+
+    /// In a rebuild: the turn of the record's `firing`-th event or firing (0 for an `E`), made at session clock `made`.
+    std::function<Turn(std::size_t firing, std::uint32_t made)> turn{};
+
+    /// Strict: a part's ending that would give more than its field holds no longer applies, as when what came before it
+    /// changed in a rebuild. Live, nothing is clamped there, as the device reserved it.
+    bool strict = false;
+
     /**
      * Applies `record` to `played`.
      * @throws std::runtime_error If it is malformed or no longer applies.
@@ -69,7 +85,7 @@ class Replay {
             const auto event = LocalRecords::event(record, m_game);
 
             m_effects.made(event.made, event.code);
-            step(played, {.entry = Game::Entry::Event, .code = event.code, .values = event.values});
+            take(played, {.entry = Game::Entry::Event, .code = event.code, .values = event.values}, 0, event.made);
         } else if (kind == LocalRecords::run_kind) {
             run(played, record);
         } else if (kind == LocalRecords::timeline_event_kind) {
@@ -90,6 +106,8 @@ class Replay {
 
             played.corrected = correction->number;
             number(played, after);
+        } else if (kind == undo_kind) {
+            ++played.sequence;
         } else if (kind != LocalRecords::snapshot_kind && kind != LocalRecords::held_kind &&
                    kind != LocalRecords::visit_kind) {
             throw std::runtime_error("an unknown record of a device");
@@ -220,6 +238,27 @@ class Replay {
         number(played, state);
     }
 
+    /// An event or a firing, by its turn (`turn`).
+    void take(Played& played, const Game::Call& call, std::size_t firing, std::uint32_t made) const {
+        const auto how = turn ? turn(firing, made) : Turn::Run;
+
+        if (how == Turn::Skip) {
+            ++played.sequence;
+            return;
+        }
+
+        if (how == Turn::Run)
+            return step(played, call);
+
+        try {
+            step(played, call);
+        } catch (const HardError&) {
+            throw;
+        } catch (const std::runtime_error&) {
+            ++played.sequence;
+        }
+    }
+
     /// The record that turned `played`'s state into `after` takes the next number.
     void number(Played& played, const State& after) const {
         if (global_changed(m_game, played.state, after))
@@ -238,10 +277,13 @@ class Replay {
         const auto tick = std::ranges::find(ticks, merged.firings.front().code, &Game::Tick::code);
         const auto period = tick == ticks.end() ? 0 : tick->period;
 
+        std::size_t at = 0;
+
         for (std::uint32_t i = 0; i < merged.count; ++i) {
             for (const auto& firing : merged.firings) {
                 m_effects.made(merged.made + i * period, firing.code);
-                step(played, {.entry = Game::Entry::Event, .code = firing.code, .values = firing.values});
+                take(played, {.entry = Game::Entry::Event, .code = firing.code, .values = firing.values}, at++,
+                     merged.made + i * period);
             }
         }
     }
@@ -290,7 +332,12 @@ class Replay {
         const auto rest = data.subspan(Report::bytes);
 
         if (holds(*side)) {
-            Changes::decode(m_game, rest).apply(m_game, moved);
+            const auto changes = Changes::decode(m_game, rest);
+
+            if (strict && changes.clamps(m_game, moved))
+                throw std::runtime_error("a device's transaction gives more than it holds");
+
+            changes.apply(m_game, moved);
         } else if (report->ending != Ending::Refused) {
             move(m_game, moved, *side, report->data, false, true);
 
