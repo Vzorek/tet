@@ -1213,6 +1213,7 @@ class Node {
 
     /// Before every command naming a session.
     void authorize_root_session(const Register& control) const {
+        require_objects(control);
         const auto index = decode_package_index(m_library.package_source(control.game));
         check_root_session(control, index, decode_setup(m_library.read(setup_id(control.setup))));
     }
@@ -1271,6 +1272,21 @@ class Node {
         return m_session->runtime_params();
     }
 
+    /// Whether the library holds the setup and the game of `control`'s session.
+    bool has_objects(const Register& control) const {
+        return m_library.contains(setup_id(control.setup)) && m_library.contains(control.game);
+    }
+
+    /// @throws std::runtime_error Naming the setup or the game of `control`'s session that the library lacks, as after
+    /// `wipelib` on a root with a session.
+    void require_objects(const Register& control) const {
+        if (!m_library.contains(setup_id(control.setup)))
+            throw std::runtime_error("setup " + std::to_string(control.setup) + " is not in the library");
+
+        if (!m_library.contains(control.game))
+            throw std::runtime_error("game " + detail::hex_number(control.game, 16) + " is not in the library");
+    }
+
     /// Root: worked out once, until the session or the library changes, as the organizer's list asks at every line.
     const Current& current() const {
         require_session();
@@ -1280,6 +1296,7 @@ class Node {
             return *m_current;
 
         m_current.reset();
+        require_objects(control);
         Current out{.session = control.session,
                     .version = m_library._version,
                     .setup = decode_setup(m_library.read(setup_id(control.setup))),
@@ -1335,7 +1352,8 @@ class Node {
     void tell_again(std::uint64_t local_ms) {
         const auto& control = m_device.state();
 
-        if (!m_is_root || !control.seq || control.root != m_mac || local_ms < m_tell_again_at)
+        // Without its session's setup and game, it knows no classes to tell; it waits for them (`attempt`).
+        if (!m_is_root || !control.seq || control.root != m_mac || local_ms < m_tell_again_at || !has_objects(control))
             return;
 
         m_tell_again_at = local_ms + tell_again_ms;
@@ -1879,7 +1897,8 @@ class Node {
     void join(const JoinFrame& frame, std::uint64_t local_ms) {
         const auto& control = m_device.state();
 
-        if (!m_is_root || control.seq == 0 || control.root != m_mac || frame.session != control.session)
+        if (!m_is_root || control.seq == 0 || control.root != m_mac || frame.session != control.session ||
+            !has_objects(control))
             return;
 
         const auto waits = frame.class_index == JoinFrame::no_class ? control.session : 0;

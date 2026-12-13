@@ -348,6 +348,9 @@ with the runtime `partial` and `timers` packages:
 - Legacy control storage, including older firmware's `tet_control` journal at the
   start of the merged `tet_journal` partition, is refused at boot and cleared only by
   `Node::clear_legacy_session_control`, which keeps the library and refuses current storage.
+- A root whose library lost its session's setup and game, as `wipelib` leaves it, polls
+  and hears joins without throwing, says which one it waits for, refuses the organizer's
+  list with the missing one, and loads once both are stored again.
 
 `node_loading_schwi_tests` runs a root, two player devices and an unassigned resident in a
 Schwi line, where the far player device reaches the root only through the unassigned

@@ -796,6 +796,42 @@ void a_device_made_the_root_numbers_above_what_it_knew(const Packages& packages,
     require(pair.player_flash.journal.bytes == journal, "the device's own journal is left as it was");
 }
 
+/// A root whose library lost its session's setup and game, as `wipelib` leaves it, plays on in its main loop: it says
+/// what it waits for, answers the organizer's commands with what is missing, and loads once both are stored again.
+void a_root_without_its_sessions_objects_waits_for_them(const Packages& packages, bool full) {
+    Pair pair(packages, full);
+    pair.create();
+    pair.run(15'000);
+    require(pair.player->status() == Status::Loaded, "the player device plays");
+
+    pair.root.reset();
+    pair.root_flash.first = esp_partition_t{32 * 4096};
+    pair.root_flash.second = esp_partition_t{32 * 4096};
+    pair.root = std::make_unique<Node>(
+        pair.root_flash.storage(), root_mac, "generic", "game", tet::bayou::link_datagram_bytes, true, [] { return 7; },
+        full ? tet::RootType::Full : tet::RootType::Partial);
+    wire(*pair.root, [&](const std::vector<std::uint8_t>& bytes) {
+        pair.deliver([&] { pair.player->receive(root_mac, bytes, pair.now - pair.booted); });
+    });
+
+    // Polls past two rounds of telling devices their classes, and hears the player device join, without throwing.
+    pair.run(13'000);
+    require(pair.root->status() == Status::Waiting && pair.root->problem() == "waiting for setup 1",
+            "the root says that it waits for its setup");
+    require(refusal([&] { pair.root->listed_devices(); }) == "setup 1 is not in the library",
+            "the organizer's list says what is missing");
+
+    pair.root->library().put(tet::encode(lineup(pair.game_name, 1, {})));
+    pair.run(1000);
+    require(pair.root->problem().starts_with("waiting for game "), "then that it waits for its game");
+    require(refusal([&] { pair.root->listed_devices(); }).starts_with("game "), "and the list says so");
+
+    pair.root->library().put(pair.game);
+    pair.run(15'000);
+    require(pair.root->status() == Status::Loaded && pair.root->problem().empty(), "with both, the root loads");
+    require(!pair.root->listed_devices().empty(), "and lists its devices");
+}
+
 /// A root that becomes an ordinary device leaves its journal unused; once the root again, without its journal being
 /// cleared, it commands the same session. Cleared, it holds none.
 void a_root_that_falls_back_keeps_its_journal(const Packages& packages, bool full) {
@@ -978,6 +1014,8 @@ int main(int argc, char** argv) {
     a_device_made_the_root_numbers_above_what_it_knew(packages, true);
     a_root_that_falls_back_keeps_its_journal(packages, false);
     a_root_that_falls_back_keeps_its_journal(packages, true);
+    a_root_without_its_sessions_objects_waits_for_them(packages, false);
+    a_root_without_its_sessions_objects_waits_for_them(packages, true);
     listening_and_holding_decide_the_root();
     std::cout << "Node loading, retry, validation and restart tests passed\n";
 }

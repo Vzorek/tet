@@ -260,7 +260,7 @@ NOTE: `fields` prints codes in hexadecimal without `0x`. A value that is no numb
 ## Erasing
 
 - **`wipe`**: erases the session, both journals and the library, and restarts.
-- **`wipelib`**: erases the library, and restarts.
+- **`wipelib`**: erases the library, and restarts. A root keeps its session: until that session's setup and game are stored again, its `problem` says `waiting for setup <n>` or `waiting for game <id>`, it answers no join, and `devices`, `classes` and `link` answer which of them the library lacks.
 
 Both keep whether it is the root, its class, name and failure log.
 
