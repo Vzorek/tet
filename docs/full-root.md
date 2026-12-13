@@ -107,10 +107,11 @@ has the board's MAC, and its messages are sent and heard by the board's radio.
   heartbeat as an ordinary device is asked its `status`, for its MAC, and the root's `status` says `root=0` with it: the
   admin page makes it the gateway only once the organizer has picked it and agreed ([the root](admin.md#the-root)). Agreed
   (`root 1 now`), the board is told `gateway 1`, which restarts it as a gateway. The organizer decides; the root never takes a board by itself.
-- **Storage.** The root's journal and library are files in the workspace, in `full-root/`: `journal` (32 MB) and
-  `library-a`, `library-b` (1 MB each), kept as Chronicler keeps partitions, every write written through and flushed each
-  pass (`FilePartition`, with the partition API of `computer/flash/`). Its hard errors go to `failures`. A restarted service
-  replays the journal, as a board does at boot.
+- **Storage.** The root's journal and library are in the workspace, in `full-root/`. The journal is the file `journal`
+  (32 MB), kept as Chronicler keeps a partition, every write written through and flushed each pass (`FilePartition`, with
+  the partition API of `computer/flash/`). The library is the folder `library`, a file per object as on a board
+  ([the library's files](storage.md#files)), counted as 2 MB of 4 KB blocks (`DirectoryFileStore`). Its hard errors go to
+  `failures`. A restarted service replays the journal, as a board does at boot.
 - **Unplugged.** Without an answer from the board for 2 s, the radio is lost. The root goes on, as a root out of everyone's
   reach: it says nothing and hears nothing, devices keep their records and pass them on when they hear it again, and the
   admin page still shows what it has. `status` says `link=down`, and the warning says that the radio is unplugged. The

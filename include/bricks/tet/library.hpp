@@ -1,35 +1,38 @@
 #pragma once
 
-#include "bricks/tet/journal.hpp"
+#include "bricks/tet/file_store.hpp"
 #include "bricks/tet/objects.hpp"
 #include "bricks/tet/sha256.hpp"
 
 #include <algorithm>
-#include <array>
+#include <charconv>
 #include <cstdint>
 #include <map>
-#include <memory>
 #include <optional>
 #include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace bricks::tet {
 
 /**
- * @brief Persistent store of games, setups and the root's notes.
+ * @brief Persistent store of games, setups and the root's notes, one file each (docs/storage.md#the-library).
  *
  * Games are a cache: the least recently used one that is not pinned is dropped when space runs out. Setups and notes
- * are kept. A setup or notes put under a number that holds others replace them. Objects are appended to one of two
- * partitions; when it is full, the live ones are copied to the other, which takes over once its commit record is
- * written.
+ * are kept. A setup or notes put under a number that holds others replace them. An object is written to a temporary
+ * file and renamed into place, so a power cut leaves the old one or the new one whole. The order in which the games
+ * were used is kept in the file `lru`.
  */
 class Library {
   public:
     static constexpr std::size_t max_object_size = 64 * 1024;
+
+    /// Blocks kept free beyond what an object takes: room for LittleFS to split its metadata, and for the use order.
+    static constexpr std::size_t reserve_blocks = 3;
 
     /**
      * @brief A stored object.
@@ -38,33 +41,13 @@ class Library {
         std::uint64_t id;
         ObjectKind kind;
         std::size_t size;
-        std::vector<std::size_t> records; ///< Journal indices of its parts, in order.
     };
 
     std::uint64_t _version = 0; ///< Increases with every change of the contents.
 
-    Library(chronicler::PartitionHandle first, chronicler::PartitionHandle second) : m_halves{first, second} {
-        std::optional<std::uint64_t> epoch;
-
-        for (std::size_t i = 0; i < m_halves.size(); ++i) {
-            const auto found = committed_epoch(m_halves[i]);
-
-            if (found && (!epoch || *found > *epoch)) {
-                epoch = found;
-                m_active = i;
-            }
-        }
-
-        if (!epoch) {
-            begin_half(0, 1);
-            m_journal->append({commit_record});
-            update_free();
-            return;
-        }
-
-        m_epoch = *epoch;
-        open_half(m_active);
-        rebuild_index();
+    /// Reads what `store` holds. It must outlive the library.
+    explicit Library(FileStore& store) : m_store(store) {
+        load();
     }
 
     Library(const Library&) = delete;
@@ -155,7 +138,8 @@ class Library {
     }
 
     /**
-     * @brief Note that a game is being used.
+     * @brief Note that a game is being used. The order is saved as far as it can be: a library too full to save it
+     * keeps it until the next restart.
      */
     void touch(std::uint64_t id) {
         const auto* item = find(id);
@@ -163,22 +147,16 @@ class Library {
         if (!item || item->kind != ObjectKind::Game || (!m_used.empty() && m_used.back() == id))
             return;
 
-        check_fault();
-        const auto record = use_record(id);
-
-        if (!m_journal->can_append(record.size()))
-            compact(0);
-
-        m_journal->append(record);
         mark_used(id);
-        update_free();
+        save_use();
     }
 
     /**
      * @brief Store an object, in place of a setup or notes of its number. Games that are not pinned may be dropped to
-     * make space.
+     * make space, least recently used first.
      * @return Its id (`stored_id`).
-     * @throws std::runtime_error If it is malformed or does not fit.
+     * @throws std::runtime_error If it is malformed or does not fit. Nothing is dropped then, unless the files took
+     * more space than counted.
      */
     std::uint64_t put(std::span<const std::uint8_t> bytes) {
         if (bytes.size() > max_object_size)
@@ -186,20 +164,35 @@ class Library {
 
         validate_object(bytes);
         const auto id = stored_id(bytes);
+        const auto kind = object_kind(bytes);
 
         if (const auto* item = find(id); item && (item->kind == ObjectKind::Game || std::ranges::equal(read(id), bytes)))
             return id;
 
-        // The use record lets a new game count as recently used.
-        const auto added = stored_size(bytes.size());
+        make_room(cost(bytes.size()));
+        const auto name = file_name(id, kind);
+        const auto partial = name + std::string(temporary);
 
-        check_fault();
+        try {
+            m_store.write(partial, bytes);
+            m_store.rename(partial, name);
+        } catch (...) {
+            // The store may be part way through; what it holds is the truth.
+            try {
+                m_store.remove(partial);
+                load();
+            } catch (...) {
+            }
 
-        // Never more than compaction can rewrite, however well it is packed now.
-        if (m_free < added || live_size() + added > live_capacity(m_items.size() + 1))
-            compact(added);
+            throw;
+        }
 
-        write(id, bytes);
+        add({.id = id, .kind = kind, .size = bytes.size()});
+
+        // A new game counts as used.
+        if (kind == ObjectKind::Game)
+            save_use();
+
         return id;
     }
 
@@ -229,156 +222,134 @@ class Library {
     }
 
   private:
-    static constexpr std::uint8_t epoch_record = 'E';
-    static constexpr std::uint8_t commit_record = 'C';
-    static constexpr std::uint8_t part_record = 'P';
-    static constexpr std::uint8_t used_record = 'U';
-    static constexpr std::size_t s_part_size = 1000;
-    static constexpr std::size_t s_part_header = 1 + 8 + 4 + 4;
+    static constexpr std::string_view temporary = ".new";
+    static constexpr std::string_view use_file = "lru";
 
-    std::array<chronicler::PartitionHandle, 2> m_halves;
-    std::size_t m_active = 0;
-    std::uint64_t m_epoch = 0;
-    std::unique_ptr<chronicler::Chronicler> m_log;
-    std::unique_ptr<Journal> m_journal;
+    FileStore& m_store;
     std::vector<Item> m_items;
     std::vector<std::uint64_t> m_used; ///< Games, least recently used first.
     std::set<std::uint64_t> m_pinned;
-    std::size_t m_free = 0; ///< Bytes certain to fit.
     mutable std::map<std::uint64_t, std::uint64_t> m_hashes; ///< `content_hash` of objects read since they were stored.
-    bool m_faulted = false; ///< A compaction failed; the old half takes over at the next boot.
 
-    void check_fault() const {
-        if (m_faulted)
-            throw std::runtime_error("library requires a restart after a storage failure");
+    /// `g-<the id in 16 hex digits>`, `s-<number>`, `n-<number>`.
+    static std::string file_name(std::uint64_t id, ObjectKind kind) {
+        if (kind == ObjectKind::Game)
+            return "g-" + detail::hex_number(id, 16);
+
+        return std::string(kind == ObjectKind::Setup ? "s-" : "n-") + std::to_string(id & 0xffff);
     }
 
-    void update_free() {
-        m_free = m_journal->free_bytes(s_part_size + s_part_header);
+    /// The object a file holds, or nothing for another file.
+    static std::optional<Item> parse_name(const FileStore::Entry& entry) {
+        const std::string_view name = entry.name;
+
+        if (name.size() < 3 || name[1] != '-' || (name[0] != 'g' && name[0] != 's' && name[0] != 'n'))
+            return std::nullopt;
+
+        const auto digits = name.substr(2);
+        const bool game = name[0] == 'g';
+        std::uint64_t value = 0;
+        const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), value, game ? 16 : 10);
+
+        if (error != std::errc{} || end != digits.data() + digits.size() || (!game && (value == 0 || value > 0xffff)))
+            return std::nullopt;
+
+        const auto number = static_cast<std::uint16_t>(value);
+        const Item item{.id = game ? value : name[0] == 's' ? setup_id(number) : notes_id(number),
+                        .kind = game ? ObjectKind::Game : name[0] == 's' ? ObjectKind::Setup : ObjectKind::Notes,
+                        .size = entry.size};
+
+        // Only the one spelling the library writes.
+        if (name != file_name(item.id, item.kind))
+            return std::nullopt;
+
+        return item;
     }
 
-    std::size_t live_size() const {
-        std::size_t out = 0;
+    /// Index the files, and remove what a power cut left half written. Games the use order lacks count as the oldest.
+    void load() {
+        m_items.clear();
+        m_hashes.clear();
+        m_used.clear();
+        ++_version;
 
-        for (const auto& item : m_items)
-            out += stored_size(item.size);
+        for (const auto& entry : m_store.list()) {
+            if (entry.name.ends_with(temporary)) {
+                m_store.remove(entry.name);
+                continue;
+            }
+
+            if (const auto item = parse_name(entry); item && item->size > 0 && item->size <= max_object_size)
+                m_items.push_back(*item);
+        }
+
+        std::ranges::sort(m_items, {}, &Item::id);
+
+        for (const auto& item : m_items) {
+            if (item.kind == ObjectKind::Game)
+                m_used.push_back(item.id);
+        }
+
+        for (const auto id : saved_use()) {
+            if (std::ranges::find(m_used, id) != m_used.end())
+                mark_used(id);
+        }
+    }
+
+    /// The use order as saved: ids of 8 bytes, least recently used first.
+    std::vector<std::uint64_t> saved_use() const {
+        std::vector<std::uint8_t> bytes(8 * 512);
+        std::vector<std::uint64_t> out;
+
+        try {
+            bytes.resize(m_store.read(std::string(use_file), 0, bytes));
+        } catch (const std::runtime_error&) {
+            return out;
+        }
+
+        for (std::size_t at = 0; at + 8 <= bytes.size(); at += 8)
+            out.push_back(detail::Reader{.bytes = bytes, .offset = at}.get(8));
 
         return out;
     }
 
-    /// What fits after a compaction, beside the small records.
-    std::size_t live_capacity(std::size_t item_count) const {
-        const auto reserve = 64 + item_count * 16;
-        const auto total = Journal::capacity(m_halves[1 - m_active], s_part_size + s_part_header);
-        return total > reserve ? total - reserve : 0;
-    }
+    void save_use() {
+        std::vector<std::uint8_t> bytes;
 
-    /// The epoch of a half that was completed, or nothing if it is empty or was abandoned.
-    static std::optional<std::uint64_t> committed_epoch(chronicler::PartitionHandle half) {
-        auto log = chronicler::Chronicler::load(half, 1, false);
+        for (const auto id : m_used)
+            detail::put(bytes, id, 8);
 
-        if (!log)
-            return std::nullopt;
+        const auto name = std::string(use_file);
+        const auto partial = name + std::string(temporary);
 
-        const Journal journal(*log, half);
-        std::optional<std::uint64_t> epoch;
-
-        for (std::size_t i = 0; i < journal.size(); ++i) {
-            const auto record = journal.at(i);
-
-            if (i == 0 && (record.size() != 9 || record[0] != epoch_record))
-                return std::nullopt;
-
-            if (i == 0)
-                epoch = detail::Reader{.bytes = record, .offset = 1}.get(8);
-
-            if (record[0] == commit_record)
-                return epoch;
-        }
-
-        return std::nullopt;
-    }
-
-    void open_half(std::size_t half) {
-        m_journal.reset();
-        m_log.reset();
-        m_log =
-            std::make_unique<chronicler::Chronicler>(chronicler::Chronicler::load_or_create(m_halves[half], 1, false));
-        m_journal = std::make_unique<Journal>(*m_log, m_halves[half]);
-        update_free();
-    }
-
-    /// Start writing a half from scratch. It is not valid before its commit record.
-    void begin_half(std::size_t half, std::uint64_t epoch) {
-        m_journal.reset();
-        m_log.reset();
-        m_log = std::make_unique<chronicler::Chronicler>(chronicler::Chronicler::create(m_halves[half], 1, false));
-        m_journal = std::make_unique<Journal>(*m_log, m_halves[half]);
-        m_active = half;
-        m_epoch = epoch;
-
-        std::vector<std::uint8_t> record{epoch_record};
-        detail::put(record, epoch, 8);
-        m_journal->append(record);
-        update_free();
-    }
-
-    void rebuild_index() {
-        struct Partial {
-            std::uint64_t id;
-            std::size_t size;
-            std::size_t received = 0;
-            std::vector<std::size_t> records;
-        };
-        std::optional<Partial> partial;
-
-        for (std::size_t i = 0; i < m_journal->size(); ++i) {
-            const auto record = m_journal->at(i);
-            detail::Reader in{.bytes = record};
-            const auto type = in.get(1);
-
-            if (type == used_record)
-                mark_used(in.get(8));
-
-            if (type != part_record)
-                continue;
-
-            const auto id = in.get(8);
-            const auto size = in.get(4);
-            const auto offset = in.get(4);
-
-            // A write interrupted by a restart leaves an incomplete object, which is ignored.
-            if (offset == 0)
-                partial = Partial{.id = id, .size = static_cast<std::size_t>(size), .received = 0, .records = {}};
-
-            if (!partial || partial->id != id || offset != partial->received)
-                continue;
-
-            partial->received += in.remaining();
-            partial->records.push_back(i);
-
-            if (partial->received == partial->size) {
-                const auto first = m_journal->at(partial->records.front());
-                add(id, object_kind(std::span(first).subspan(s_part_header)), partial->size,
-                    std::move(partial->records));
-                partial.reset();
-            }
+        try {
+            m_store.write(partial, bytes);
+            m_store.rename(partial, name);
+        } catch (const std::runtime_error&) {
         }
     }
 
-    /// A later copy of an id takes the place of an earlier one.
-    void add(std::uint64_t id, ObjectKind kind, std::size_t size, std::vector<std::size_t> records) {
-        const auto it = std::ranges::find(m_items, id, &Item::id);
-        m_hashes.erase(id);
+    void add(Item item) {
+        const auto it = std::ranges::find(m_items, item.id, &Item::id);
+        m_hashes.erase(item.id);
 
         if (it == m_items.end())
-            m_items.push_back({.id = id, .kind = kind, .size = size, .records = std::move(records)});
+            m_items.push_back(item);
         else
-            *it = {.id = id, .kind = kind, .size = size, .records = std::move(records)};
+            *it = item;
 
-        if (kind == ObjectKind::Game)
-            mark_used(id);
+        if (item.kind == ObjectKind::Game)
+            mark_used(item.id);
 
+        ++_version;
+    }
+
+    void drop(std::uint64_t id) {
+        const auto it = std::ranges::find(m_items, id, &Item::id);
+        m_store.remove(file_name(id, it->kind));
+        m_items.erase(it);
+        m_hashes.erase(id);
+        std::erase(m_used, id);
         ++_version;
     }
 
@@ -387,120 +358,50 @@ class Library {
         m_used.push_back(id);
     }
 
-    static std::vector<std::uint8_t> use_record(std::uint64_t id) {
-        std::vector<std::uint8_t> record{used_record};
-        detail::put(record, id, 8);
-        return record;
+    /// Bytes an object of `size` takes: whole blocks, less the skip-list pointers each holds (`BlockModel`).
+    std::size_t cost(std::size_t size) const {
+        return BlockModel{.capacity = 0, .block = m_store.block_size()}.blocks(size) * m_store.block_size();
     }
 
-    static std::size_t stored_size(std::size_t size) {
-        const auto parts = (size + s_part_size - 1) / s_part_size;
-        return size + parts * (s_part_header + chronicler::detail::Geometry::record_overhead);
+    std::size_t needed(std::size_t bytes) const {
+        return bytes + reserve_blocks * m_store.block_size();
     }
 
-    void write(std::uint64_t id, std::span<const std::uint8_t> bytes) {
-        std::vector<std::size_t> records;
+    /// Drop games that are not pinned, least recently used first, until `bytes` fit beside the reserve.
+    /// @throws std::runtime_error If, by the blocks they take, they would not; nothing is dropped then.
+    void make_room(std::size_t bytes) {
+        auto free = m_store.free_bytes();
 
-        for (std::size_t offset = 0; offset < bytes.size(); offset += s_part_size) {
-            const auto part = bytes.subspan(offset, std::min(s_part_size, bytes.size() - offset));
-            std::vector<std::uint8_t> record{part_record};
-            detail::put(record, id, 8);
-            detail::put(record, bytes.size(), 4);
-            detail::put(record, offset, 4);
-            record.insert(record.end(), part.begin(), part.end());
+        if (free >= needed(bytes))
+            return;
 
-            m_journal->append(record);
-            records.push_back(m_journal->size() - 1);
-        }
-
-        add(id, object_kind(bytes), bytes.size(), std::move(records));
-        update_free();
-    }
-
-    /// What must be kept: what is pinned, and every setup and notes.
-    std::set<std::uint64_t> needed() const {
-        std::set<std::uint64_t> out = m_pinned;
-
-        for (const auto& item : m_items) {
-            if (item.kind != ObjectKind::Game)
-                out.insert(item.id);
-        }
-
-        return out;
-    }
-
-    /// Choose what to keep so that `added` more bytes fit, dropping what nothing needs, then games by last use.
-    /// @throws std::runtime_error If that is impossible. Nothing is changed then.
-    std::vector<Item> choose_kept(std::size_t added, std::size_t capacity) const {
-        const auto needs = needed();
-        auto kept = m_items;
-        auto total = live_size() + added;
-
-        std::erase_if(kept, [&](const Item& item) {
-            if (item.kind == ObjectKind::Game || needs.contains(item.id))
-                return false;
-
-            total -= stored_size(item.size);
-            return true;
-        });
+        std::vector<std::uint64_t> victims;
 
         for (const auto id : m_used) {
-            if (total <= capacity)
+            if (free >= needed(bytes))
                 break;
 
-            const auto it = std::find_if(kept.begin(), kept.end(), [&](const Item& i) { return i.id == id; });
-
-            if (it == kept.end() || it->kind != ObjectKind::Game || m_pinned.contains(id))
+            if (m_pinned.contains(id))
                 continue;
 
-            total -= stored_size(it->size);
-            kept.erase(it);
+            victims.push_back(id);
+            free += cost(find(id)->size);
         }
 
-        if (total > capacity)
+        if (free < needed(bytes))
             throw std::runtime_error("library is full");
 
-        return kept;
-    }
+        for (const auto id : victims) {
+            drop(id);
 
-    /// Copy what is kept to the other half. The old half stays valid until the commit record.
-    void compact(std::size_t added) {
-        const auto kept = choose_kept(added, live_capacity(m_items.size() + (added == 0 ? 0 : 1)));
-        m_faulted = true;
-
-        // Declared in this order, so that the journal is destroyed before its log.
-        const auto old_log = std::move(m_log);
-        const auto old_journal = std::move(m_journal);
-        const auto old_used = std::move(m_used);
-
-        m_items.clear();
-        m_hashes.clear();
-        m_used.clear();
-        begin_half(1 - m_active, m_epoch + 1);
-
-        for (const auto& item : kept) {
-            std::vector<std::uint8_t> bytes;
-
-            for (const auto index : item.records) {
-                const auto record = old_journal->at(index);
-                bytes.insert(bytes.end(), record.begin() + s_part_header, record.end());
-            }
-
-            write(item.id, bytes);
+            if (m_store.free_bytes() >= needed(bytes))
+                break;
         }
 
-        for (const auto id : old_used) {
-            if (!contains(id))
-                continue;
+        save_use();
 
-            m_journal->append(use_record(id));
-            mark_used(id);
-        }
-
-        m_journal->append({commit_record});
-        m_faulted = false;
-        update_free();
-        ++_version;
+        if (m_store.free_bytes() < needed(bytes))
+            throw std::runtime_error("library is full");
     }
 
     template <typename Container> Container read_as(std::uint64_t id, std::size_t offset, std::size_t size) const {
@@ -512,18 +413,14 @@ class Library {
         Container out;
         const auto end = std::min(item->size, offset + size);
 
-        if (end > offset)
-            out.reserve(end - offset);
+        if (end <= offset)
+            return out;
 
-        for (std::size_t part = offset / s_part_size; offset < end; ++part) {
-            const auto record = m_journal->at(item->records[part]);
-            const auto begin = offset - part * s_part_size;
-            const auto count = std::min(end - offset, s_part_size - begin);
+        out.resize(end - offset);
+        const auto bytes = std::span(reinterpret_cast<std::uint8_t*>(out.data()), out.size());
 
-            out.insert(out.end(), record.begin() + s_part_header + begin,
-                       record.begin() + s_part_header + begin + count);
-            offset += count;
-        }
+        if (m_store.read(file_name(id, item->kind), offset, bytes) != out.size())
+            throw std::runtime_error("object is cut short in the library");
 
         return out;
     }

@@ -39,7 +39,8 @@ struct Resident {
     std::uint64_t skew;
     std::chrono::milliseconds booted{0};
     std::chrono::milliseconds now{0};
-    esp_partition_t journal{16 * 4096}, first, second;
+    esp_partition_t journal{16 * 4096};
+    bricks::tet::MemoryFileStore library_files;
     std::mt19937_64 random;
     std::unique_ptr<MeshNetwork> network;
     std::unique_ptr<Node> node;
@@ -47,9 +48,9 @@ struct Resident {
     std::size_t chunks_sent = 0;
     std::size_t frames_sent = 0;
 
-    Resident(std::size_t i, std::size_t library_sectors)
+    Resident(std::size_t i, std::size_t library_blocks)
         : index(i), class_name(i == Near || i == Far ? "player" : ""), skew(1000 + 333'333 * i),
-          first(library_sectors * 4096), second(library_sectors * 4096), random(i) {
+          library_files(library_blocks * 4096), random(i) {
         boot();
     }
 
@@ -61,7 +62,7 @@ struct Resident {
         node.reset();
         network = std::make_unique<MeshNetwork>(mac(index), [this] { return local(); });
         node = std::make_unique<Node>(
-            Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
+            Node::Storage{.journal = &journal, .library = &library_files}, mac(index),
             "generic", class_name, MeshNetwork::payload_bytes, index == Root, [this] { return random(); });
         node->send = [this](const bricks::disnet::mesh::SendOptions& options, std::span<const std::uint8_t> payload) {
             require(payload.size() <= MeshNetwork::payload_bytes, "every packet must fit the transport");
@@ -77,8 +78,7 @@ struct Resident {
     }
 
     void erase_library() {
-        first.bytes.assign(first.size, 0xFF);
-        second.bytes.assign(second.size, 0xFF);
+        library_files._files.clear();
     }
 };
 
@@ -95,11 +95,11 @@ struct Field {
     std::mt19937_64 random{42};
 
     /// Far may get a small library, to put its cache under pressure.
-    explicit Field(std::size_t far_library_sectors = 32) {
+    explicit Field(std::size_t far_library_blocks = 64) {
         const auto type = sim.add_device_class(
-            [index = std::size_t{0}, far_library_sectors]() mutable {
+            [index = std::size_t{0}, far_library_blocks]() mutable {
                 const auto i = index++;
-                return State{.resident = std::make_unique<Resident>(i, i == Far ? far_library_sectors : 32)};
+                return State{.resident = std::make_unique<Resident>(i, i == Far ? far_library_blocks : 64)};
             },
             schwi::on<Act>([](schwi::Context& ctx, State& state, const Act& act) {
                 bind(ctx, *state.resident);
@@ -340,7 +340,7 @@ void late_join(const Games& games) {
 }
 
 void cache_pressure_drops_unused_games(const Games& games) {
-    Field field(8);
+    Field field(14);
     std::vector<std::uint64_t> ids, setups, sessions;
     // About 6.7 KiB per game, its two classes padded alike: Far's small library holds two of them, not three.
     const auto padding = (6700 - games.partial.size()) / 2;

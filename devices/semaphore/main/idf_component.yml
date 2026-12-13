@@ -2,6 +2,8 @@ dependencies:
   idf: ">=6.1"
   # The 12 LEDs (lamps.hpp).
   espressif/led_strip: "==3.1.1"
+  # The library's files (common/library_files.hpp).
+  joltwallet/littlefs: "==1.23.4"
   # bricks, at the commit in bricks.commit (scripts/bricks.py pin)
   chronicler:
     git: https://github.com/haberturdeur/bricks.git

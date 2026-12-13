@@ -91,10 +91,11 @@ std::string refusal(const std::function<void()>& action) {
 }
 
 struct Flash {
-    esp_partition_t journal{16 * 4096}, first{32 * 4096}, second{32 * 4096};
+    esp_partition_t journal{16 * 4096};
+    bricks::tet::MemoryFileStore library_files{64 * 4096};
 
     Node::Storage storage() {
-        return {.journal = &journal, .first_library = &first, .second_library = &second};
+        return {.journal = &journal, .library = &library_files};
     }
 };
 
@@ -768,8 +769,7 @@ void a_device_made_the_root_numbers_above_what_it_knew(const Packages& packages,
     {
         Node root(
             Node::Storage{.journal = &root_journal,
-             .first_library = &pair.player_flash.first,
-             .second_library = &pair.player_flash.second,
+             .library = &pair.player_flash.library_files,
              .device_journal = &pair.player_flash.journal},
             player_mac, "generic", "player", tet::bayou::link_datagram_bytes, true, [] { return 3; },
             full ? tet::RootType::Full : tet::RootType::Partial);
@@ -805,8 +805,7 @@ void a_root_without_its_sessions_objects_waits_for_them(const Packages& packages
     require(pair.player->status() == Status::Loaded, "the player device plays");
 
     pair.root.reset();
-    pair.root_flash.first = esp_partition_t{32 * 4096};
-    pair.root_flash.second = esp_partition_t{32 * 4096};
+    pair.root_flash.library_files = bricks::tet::MemoryFileStore{64 * 4096};
     pair.root = std::make_unique<Node>(
         pair.root_flash.storage(), root_mac, "generic", "game", tet::bayou::link_datagram_bytes, true, [] { return 7; },
         full ? tet::RootType::Full : tet::RootType::Partial);
@@ -848,8 +847,7 @@ void a_root_that_falls_back_keeps_its_journal(const Packages& packages, bool ful
     esp_partition_t device_journal{16 * 4096};
     const auto storage = [&](bool root) {
         return Node::Storage{.journal = root ? &pair.root_flash.journal : &device_journal,
-                             .first_library = &pair.root_flash.first,
-                             .second_library = &pair.root_flash.second,
+                             .library = &pair.root_flash.library_files,
                              .device_journal = root ? std::optional<bricks::chronicler::PartitionHandle>(&device_journal)
                                                     : std::nullopt};
     };
@@ -872,7 +870,7 @@ void a_root_that_falls_back_keeps_its_journal(const Packages& packages, bool ful
     }
 
     Node::clear_root_journal(&pair.root_flash.journal);
-    Node root(Node::Storage{.journal = &pair.root_flash.journal, .first_library = &pair.root_flash.first, .second_library = &pair.root_flash.second,
+    Node root(Node::Storage{.journal = &pair.root_flash.journal, .library = &pair.root_flash.library_files,
                .device_journal = &device_journal},
               root_mac, "generic", "", tet::bayou::link_datagram_bytes, true, [] { return 3; });
     require(root.device().state().seq == 0 && root.status() == Status::Idle, "with its journal cleared, it has none");
@@ -958,7 +956,7 @@ void legacy_control_storage_is_cleared_explicitly(const Packages& packages) {
     std::uint64_t game = 0;
     {
         // The library is independent of session control.
-        tet::Library library(&flash.first, &flash.second);
+        tet::Library library(flash.library_files);
         game = library.put(packages.partial);
     }
 

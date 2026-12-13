@@ -40,7 +40,8 @@ struct Resident {
     std::uint64_t skew; ///< Local clock at the first boot; a restart loses it.
     std::chrono::milliseconds booted{0};
     std::chrono::milliseconds now{0};
-    esp_partition_t journal{64 * 4096}, first{32 * 4096}, second{32 * 4096};
+    esp_partition_t journal{64 * 4096};
+    bricks::tet::MemoryFileStore library_files{64 * 4096};
     std::mt19937_64 random;
     std::unique_ptr<MeshNetwork> network;
     std::unique_ptr<tet::test::Node> node;
@@ -60,7 +61,7 @@ struct Resident {
         network = std::make_unique<MeshNetwork>(mac(index), [this] { return local(); });
         // The player devices play the class `player`; the root plays the game's own object.
         node = std::make_unique<tet::test::Node>(
-            tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
+            tet::test::Node::Storage{.journal = &journal, .library = &library_files},
             mac(index), "generic", "player", MeshNetwork::payload_bytes, index == Root, [this] { return random(); },
             tet::RootType::Full);
         node->send = [this](const bricks::disnet::mesh::SendOptions& options, std::span<const std::uint8_t> payload) {

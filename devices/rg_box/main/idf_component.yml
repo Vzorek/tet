@@ -3,6 +3,8 @@ dependencies:
   lvgl/lvgl: "9.4.0"
   atanisoft/esp_lcd_touch_xpt2046: "^1.0.5"
   espressif/cjson: "^1.7.19"
+  # The library's files (common/library_files.hpp).
+  joltwallet/littlefs: "==1.23.4"
   # bricks, at the commit in bricks.commit (scripts/bricks.py pin)
   chronicler:
     git: https://github.com/haberturdeur/bricks.git

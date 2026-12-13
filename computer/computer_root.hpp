@@ -113,7 +113,7 @@ class ComputerHardware {
  * @brief The full root, run on a computer, with a board's radio (`gateway::Computer`).
  *
  * The root takes the identity of the first board that is its radio: its MAC and device type, kept in the folder's
- * `root` file, beside the journal (`journal`) and the library (`library-a`, `library-b`). It refuses any other board
+ * `root` file, beside the journal (`journal`) and the library (the folder `library`). It refuses any other board
  * later, as devices know their root by its MAC. Until a board was its radio once, there is no root.
  *
  * A board that answers the gateway's heartbeat as an ordinary device is asked its `status`, for its MAC. The root's
@@ -131,9 +131,10 @@ class ComputerRoot {
 
     struct Config {
         std::filesystem::path directory;
-        /// The journal and each half of the library; multiples of 4096.
+        /// The journal, a multiple of 4096.
         std::size_t journal_bytes = 32 * 1024 * 1024;
-        std::size_t library_bytes = 1024 * 1024;
+        /// The library's files, counted in blocks of 4096 as on a board.
+        std::size_t library_bytes = 2 * 1024 * 1024;
         /// The class the root declares, as `class` on a board's console; empty: none.
         std::string class_name;
         std::function<std::uint64_t()> random;
@@ -149,8 +150,8 @@ class ComputerRoot {
 
         std::filesystem::create_directories(m_config.directory);
         m_journal = std::make_unique<FilePartition>(m_config.directory / "journal", m_config.journal_bytes);
-        m_first = std::make_unique<FilePartition>(m_config.directory / "library-a", m_config.library_bytes);
-        m_second = std::make_unique<FilePartition>(m_config.directory / "library-b", m_config.library_bytes);
+        std::filesystem::create_directories(m_config.directory / "library");
+        m_library = std::make_unique<DirectoryFileStore>((m_config.directory / "library").string(), m_config.library_bytes);
 
         if (std::ifstream in(m_config.directory / "root"); in) {
             std::string mac, type;
@@ -231,8 +232,6 @@ class ComputerRoot {
         }
 
         m_journal->flush();
-        m_first->flush();
-        m_second->flush();
     }
 
     /// A console line's answer: lines a command prints before its answer come first, one a line.
@@ -317,7 +316,8 @@ class ComputerRoot {
     gateway::Computer::Write m_write;
     gateway::Computer m_gateway;
     RootConsole<Node> m_console;
-    std::unique_ptr<FilePartition> m_journal, m_first, m_second;
+    std::unique_ptr<FilePartition> m_journal;
+    std::unique_ptr<DirectoryFileStore> m_library;
     ComputerHardware m_hardware;
     std::unique_ptr<Node> m_node;
     std::uint64_t m_mac = 0;
@@ -339,9 +339,7 @@ class ComputerRoot {
     void make(std::uint64_t mac, const std::string& type) {
         m_mac = mac;
         m_node = std::make_unique<Node>(m_hardware,
-                                        Node::Storage{.journal = m_journal->get(),
-                                                      .first_library = m_first->get(),
-                                                      .second_library = m_second->get()},
+                                        Node::Storage{.journal = m_journal->get(), .library = m_library.get()},
                                         mac, type, m_config.class_name, disnet::mesh::payload_bytes, true, m_config.random,
                                         RootType::Full);
         m_node->send = [this](const disnet::mesh::SendOptions& options, std::span<const std::uint8_t> bytes) {

@@ -69,7 +69,8 @@ struct Resident {
     std::uint64_t skew;
     std::chrono::milliseconds booted{0};
     std::chrono::milliseconds now{0};
-    esp_partition_t journal, first{32 * 4096}, second{32 * 4096};
+    esp_partition_t journal;
+    bricks::tet::MemoryFileStore library_files{64 * 4096};
     std::mt19937_64 random;
     std::unique_ptr<MeshNetwork> network;
     std::unique_ptr<Node> node;
@@ -88,7 +89,7 @@ struct Resident {
         node.reset();
         network = std::make_unique<MeshNetwork>(mac(index), [this] { return local(); });
         node = std::make_unique<Node>(
-            Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
+            Node::Storage{.journal = &journal, .library = &library_files}, mac(index),
             "generic", index == Root ? "game" : "player", MeshNetwork::payload_bytes, index == Root,
             [this] { return random(); });
         node->send = [this](const bricks::disnet::mesh::SendOptions& options, std::span<const std::uint8_t> payload) {

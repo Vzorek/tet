@@ -476,8 +476,8 @@ int main(int argc, char** argv) {
 
     std::ifstream input(argv[1], std::ios::binary);
     const Bytes bytes{std::istreambuf_iterator<char>(input), {}};
-    esp_partition_t cache_a(32 * 4096), cache_b(32 * 4096);
-    tet::Library library(&cache_a, &cache_b);
+    bricks::tet::MemoryFileStore library_files(64 * 4096);
+    tet::Library library(library_files);
     const auto id = library.put(bytes);
     const auto index = tet::decode_package_index(library.package_source(id));
     const auto load = [&] {
