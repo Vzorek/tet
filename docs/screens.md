@@ -101,7 +101,7 @@ A text that is too long shows as `Display format error`. So does JSON over 4096 
 
 `devices/rg_box/screen.js` makes this JSON from a typed view (`screen.d.ts`): `screen({ title, body, buttons, ... })`.
 
-A game folder that `tet test` or `tet studio` opens holds all its code: `tet` reads only the folder's `.ts` and `.json` files. To use a helper of `devices/` there, copy it into the folder as a `.ts` file, with its types, as the routing game does with `ts/games/routing-game/rg-box-screen.ts`; `ts/test/routing-game.test.ts` checks that this copy encodes as the original does.
+A game folder that `tet test` or `tet studio` opens holds all its code: `tet` reads only the folder's `.ts` and `.json` files. To use a helper of `devices/` there, copy it into the folder as a `.ts` file, with its types, and import the copy. The example games do so: `routing-game` with `rg-box-screen.ts`, `chords` and `flag-race` with `logic-screen.ts`, `flag-race` also with `robodeck-screen.ts`. A copy can drift from the original: `ts/test/routing-game.test.ts` checks that the routing game's encodes as the original does, and `ts/test/logic-screen.test.ts` and `ts/test/robodeck-screen.test.ts` run their tests on the original and on each copy, and check that a copy declares every type of the helper's `screen.d.ts`.
 
 ### The Logic boards
 
@@ -113,10 +113,10 @@ adapters: { player: { logic: "./player-logic.ts", generic: "./player-generic.ts"
 
 The build makes the adapter once for each type, `adapter-player-logic-v2.0.js` and `adapter-player-logic-v2.1.js`; the package holds both. Naming one type, such as `"logic-v2.0"`, serves that board only; naming it beside `logic` is a duplicate, and refused. A family is a name of the build's (`ts/analysis/device-types.ts`), not a device type: no board says it is a `logic`.
 
-Draw on the strips and choose the sound with `devices/logic/screen.js`, and return `show()`:
+Draw on the strips and choose the sound with `devices/logic/screen.js`, and return `show()`. In a game folder, import its copy (as above):
 
 ```
-import { buzzer, display, status, show } from "../../../devices/logic/screen.js";
+import { buzzer, display, status, show } from "./logic-screen.js";
 
 const green = { r: 0, g: 255, b: 0 };
 
@@ -147,10 +147,10 @@ The board plays each cue as a few short tones from 3 to 4.8 kHz, around the 4 kH
 
 ### The RoboDeck
 
-A `robodeck` has a 64×64 LED panel. Draw on it with `devices/robodeck/screen.js`, and return `show()`:
+A `robodeck` has a 64×64 LED panel. Draw on it with `devices/robodeck/screen.js`, and return `show()`. In a game folder, import its copy (as above):
 
 ```
-import { display, show } from "../../../devices/robodeck/screen.js";
+import { display, show } from "./robodeck-screen.js";
 
 const green = { r: 0, g: 255, b: 0 };
 

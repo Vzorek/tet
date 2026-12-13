@@ -1,0 +1,15 @@
+{
+  "seed": 7,
+  "duration": 8000,
+  "devices": [
+    { "name": "Root", "className": "game", "x": 10, "y": 10 },
+    { "name": "Ann", "className": "player", "x": 12, "y": 10 },
+    { "name": "Ben", "className": "player", "deviceType": "logic-v2.0", "x": 14, "y": 10 }
+  ],
+  "actions": [
+    { "time": 1000, "type": "command", "name": "start" },
+    { "time": 2000, "type": "input", "device": 1, "name": "strum" },
+    { "time": 2500, "type": "input", "device": 1, "name": "strum" },
+    { "time": 3000, "type": "input", "device": 2, "name": "right_enter_clicked" }
+  ]
+}

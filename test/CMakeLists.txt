@@ -187,7 +187,7 @@ if (TET_BUILD_RUNTIME_TESTS)
             --out-dir ${BAYOU_JS_DIR}/chords
         DEPENDS game_build ${game_build_sources}
             ../ts/games/chords/game.ts ../ts/games/chords/player-generic.ts
-            ../ts/games/chords/player-logic.ts ../ts/games/chords/game-generic.ts
+            ../ts/games/chords/player-logic.ts ../ts/games/chords/game-generic.ts ../ts/games/chords/logic-screen.ts
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/claims/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
@@ -259,8 +259,8 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/games/flag-race/game.ts ../ts/games/flag-race/player-generic.ts
             ../ts/games/flag-race/game-generic.ts ../ts/games/flag-race/player-console.ts
             ../ts/games/flag-race/game-console.ts ../ts/games/flag-race/player-logic.ts
-            ../devices/logic/screen.js ../devices/logic/screen.d.ts ../ts/games/flag-race/player-robodeck.ts
-            ../devices/robodeck/screen.js ../devices/robodeck/screen.d.ts
+            ../ts/games/flag-race/logic-screen.ts ../ts/games/flag-race/player-robodeck.ts
+            ../ts/games/flag-race/robodeck-screen.ts
         VERBATIM)
     # A full root whose local effects are final (corrections "pausedCorrectionsOnly"), and one under corrections
     # "liveCorrections".

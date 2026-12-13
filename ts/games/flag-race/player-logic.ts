@@ -1,5 +1,5 @@
 import { defineAdapter } from "../authoring.js";
-import { display, show, status } from "../../../devices/logic/screen.js";
+import { display, show, status } from "./logic-screen.js";
 import type { player } from "./game.js";
 
 // A Logic board of either version (`logic` in game.ts; devices/logic): a press of the left cross's middle button picks

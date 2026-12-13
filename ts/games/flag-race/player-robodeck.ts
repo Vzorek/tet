@@ -1,5 +1,5 @@
 import { defineAdapter } from "../authoring.js";
-import { display, show } from "../../../devices/robodeck/screen.js";
+import { display, show } from "./robodeck-screen.js";
 import type { player } from "./game.js";
 
 // A RoboDeck (devices/robodeck): BOOT picks up the flag and, once carrying it, claims the win; a press of the D-pad's

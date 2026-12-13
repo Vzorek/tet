@@ -1,0 +1,6 @@
+[
+  { "action": 1, "accepted": true },
+  { "action": 3, "accepted": true },
+  { "device": 0, "field": "shown", "equals": "plays=3" },
+  { "device": 1, "field": "shown", "equals": "buttons=0 chords=0 strums=2" }
+]
