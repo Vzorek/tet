@@ -203,18 +203,33 @@ class Bench:
         out['output'] = output
         return out
 
-    def restart(self, board, text='restart'):
-        """Restart a board and wait until it runs again."""
+    def restart(self, board, text='restart', hear=None):
+        """Restart a board and wait until it runs again. With `hear`, a list of MACs, the board hears only those from
+        the moment it is ready: `hear` lasts until a restart, and a former root that hears another bench's root while
+        it listens at boot stays an ordinary device (docs/devices.md#falling-back)."""
         start = len(board.lines)
         self.log(f'{board.name}> {text}')
         board.write(text)
-        ready = lambda: any(line.startswith('TET READY') for line in board.lines[start:])
+
+        def ready():
+            if not any(line.startswith('TET READY') for line in board.lines[start:]):
+                return False
+
+            if hear is not None:
+                self.log(f'{board.name}> hear {" ".join(f"{mac:x}" for mac in hear)}')
+                board.write('hear ' + ' '.join(f'{mac:x}' for mac in hear))
+
+            return True
+
         # A wipe erases the whole journal, 11 MiB on an s3-root.
         if not self.wait(until=ready, limit=180 if text == 'wipe' else 30):
             # The greeting may be lost while USB comes back.
             board.open()
             if self.status(board)['uptime'] > 35000:
                 raise BoardError(f'{board.name}: did not restart')
+
+            if hear is not None:
+                self.command(board, 'hear ' + ' '.join(f'{mac:x}' for mac in hear))
 
     def put(self, board, data):
         for i in range(0, len(data), 64):
@@ -227,10 +242,13 @@ def string(text):
     return struct.pack('<H', len(raw)) + raw
 
 
+format_version = 4  # tet::format_version (include/bricks/tet/format.hpp): a setup of another is refused
+
+
 def setup(name, number, game, entries):
     """A setup with the number the organizer chose, as `tet::encode(const Setup&)`: rows of (mac, {key code: value},
     class), without the class for a board that declares its own."""
-    out = b'S' + struct.pack('<H', number) + string(name) + string(game) + struct.pack('<BBH', 0, 0, len(entries))
+    out = b'S' + struct.pack('<HH', format_version, number) + string(name) + string(game) + struct.pack('<BBH', 0, 0, len(entries))
     for mac, values, *name in entries:
         row_class = name[0].encode() if name else b''
         out += struct.pack('<B', 1) + struct.pack('<Q', mac)[:6]

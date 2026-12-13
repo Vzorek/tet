@@ -72,7 +72,10 @@ benchd lease soc=esp32s3 psram=octal --ttl 20m \
 
 `root_bench_test.py` is the one-board run of an s3-root as a full root
 ([devices](../docs/devices.md)); the package dir is the output of
-`game-build-cli.js --project games/<game>/tsconfig.json`.
+`game-build-cli.js --project games/<game>/tsconfig.json`. After its restart and its crash the root
+first listens for another root ([falling back](../docs/devices.md#falling-back)); the script makes it hear only itself
+from boot on, since `hear` ends with a restart and another bench's root would keep it an ordinary device, and reads its
+state and journal once it is the root again.
 
 ## Four boards
 
