@@ -163,6 +163,10 @@ Like this you find the numbers that make a game fun, before anybody goes outdoor
 ### `scenario.json`
 
 - **`devices`**: each with its `name`, `className`, and place in metres. `player` is a kind from `players.ts`. `values` are its setup values. `joinsAt` and `leavesAt` are for one who comes late or goes home: in seconds after the game first starts, its device is switched on, or off. One with `joinsAt` is off until then. Studio and [`tet test`](tet.md#tet-test-folder) play them alike (`step` in `studio/simulator/game.js`, `simulate` in `tooling/src/engine.mjs`); an input to a device while it is off is a mistake of the scenario. `deviceType` picks its [device adapter](screens.md), `generic` if left out. `identifier` is its [persistent name](console.md), which its setup row then matches, for `setup.fromIdentifier`. `cards` are the [cards](cards.md#in-the-simulator) a player carries. `"device": false` is a player who carries no device, only cards: it has no class and nothing on the radio.
+
+  **Known limitation, to change:** a simulated player either is a device, with the cards it carries, or, with `"device": false`,
+  carries only cards; no player carries two devices. The planned model separates players from the devices and cards they carry: each
+  player has an inventory, which holds any number of devices and cards.
 - **`cards`**: loose cards, which every player may hold to a reader.
 - **`values`**: the game's setup values.
 - **`touch`**, **`near`**: in metres. With them, the radio reaches everyone.
