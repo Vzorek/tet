@@ -105,6 +105,10 @@ Both ask first. Every [card](cards.md) begins anew too.
 
 A device that is switched on later joins by itself, if it has a class. One that is switched off and on again goes on where it was.
 
+When the root loses its power or restarts while the game runs, the game pauses, as of the last time the root saved, up to 10 seconds before. It stays paused: press **Start** to go on ([troubleshooting](troubleshooting.md#the-game-paused-by-itself)).
+
+Keep one root switched on where the game is played. Devices follow any root they hear, so another game's root in reach, or a board left on as a root, takes them ([troubleshooting](troubleshooting.md#devices-follow-another-game)).
+
 ## Provisioning
 
 **Provisioning**, the card with a pencil, is for preparing devices and cards while the game is paused: before it starts, or between its parts. No rules run, and devices show their provisioning screen. Press it again to go back to the pause. Both ask first. **Start** waits until then.

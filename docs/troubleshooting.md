@@ -22,7 +22,7 @@ The game on that device has stopped. The others go on. A new session brings it b
 - **`StorageFull`**: its memory for the game's record is full. Ask the designer for a game with fewer events.
 - **`Journal`**: that record is damaged.
 - **`Clock`**: the session lasts too long.
-- **`Requests`**: it asked the root too often.
+- **`Requests`**: it asked the root too often, or changed values of the game, or its own values that `all` reads, too often: 65,535 of either in a session.
 - **`Setup`**: its class or values do not fit: give it another class, or correct the setup.
 - **`Package`**: the game does not load here. Install it again, or update the device.
 - **`Memory`**: the game is too big for this device.
@@ -42,6 +42,14 @@ The game goes on. The bell of the admin page shows:
 On a device, `warning` in its [`status`](console.md#status), or `TET WARNING` on its console:
 
 - *setup N differs from the root's*: the root holds another copy of the setup than the device plays. The device plays on with its own. Bring it beside the root: it fetches the root's copy and goes on with it.
+
+## The game paused by itself
+
+The root lost its power, or restarted, while the game ran. A game never goes on by itself after that: the root pauses it as of the last time it saved, up to 10 seconds before the power went ([the clock](sessions.md#the-clock)). Press **Start** on the [admin page](admin.md#play) when you want it to go on.
+
+## Devices follow another game
+
+There is another root in reach: a game run next door, or a board on the bench left on as a root. Devices follow any root they hear, so the two take them back and forth ([the register](sessions.md#the-register)). Switch the other root off, or make it an ordinary device ([the root](devices.md#one-of-them-is-the-root)). One root in an area at a time.
 
 ## A device does not start
 

@@ -26,7 +26,7 @@ journal 832 KB on a `semaphore`, a Logic board and a `robodeck`, 576 KB on an `r
 
 ## The library
 
-Games, setups and the root's notes are *objects* (`objects.hpp`). Its first byte is its kind, and the next two its [format version](#format-version). A game never changes; its id is the first 8 bytes of its SHA-256, so every device can check what it got. A setup's id is its number (`setup_id`), and notes have the number of their setup (`notes_id`): one stored under a number already used replaces the old one (`stored_id`, `Library::put`). What the current session needs is never thrown away.
+Games, setups and the root's notes are *objects* (`objects.hpp`). Its first byte is its kind, and the next two its [format version](#format-version). A game never changes; its id is the first 8 bytes of its SHA-256, so every device can check what it got. A setup's id is its number (`setup_id`), and notes have the number of their setup (`notes_id`): one stored under a number already used replaces the old one (`stored_id`, `Library::put`). What the current session needs is never thrown away: its setup and game are pinned (`Library::pin`). When a new object does not fit, the library drops the game used least recently that is not pinned, then the next, until it fits; setups and notes are never dropped, so a library full of them refuses the new object (`Library::put`).
 
 Numbers are little endian. `strN` is a length in N bits and then UTF-8 text. `values` is a byte with their count, and for each its key and value, 4 bytes each; a key is made of its name (`setup-keys.ts`).
 

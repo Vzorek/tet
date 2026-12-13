@@ -23,7 +23,9 @@ A setup stored under a number that is already used replaces the old one on the r
 
 `RegisterPacket` (`session_control.hpp`): the session's number, the root, the game, the setup's number and the hash of its contents (`Library::content_hash`), the kind of root, the *timeline*, and a counter. Only the root changes it, and each time the counter goes up. The highest wins.
 
-A setup stored on the root anew under the session's number changes the hash in the register (`Device::rehash`). A device whose copy has another hash plays on with it and shows a warning (`Node::warning`, and `warning()` of the hardware when it has one) until it is beside the root again. Then it fetches the root's copy (`Replicator::Required`: a setup is stored only with the hash asked for), and the session loads again from its journal. If the new copy gives it another class, it starts that class over. A device whose copy under the number is of another game does not play it: it waits for the root's copy. One root per area is assumed: a device takes pieces from any root it hears. A root takes no other root's register or summary: it only numbers its next session above them ([what it keeps](devices.md#what-it-keeps)).
+A setup stored on the root anew under the session's number changes the hash in the register (`Device::rehash`). A device whose copy has another hash plays on with it and shows a warning (`Node::warning`, and `warning()` of the hardware when it has one) until it is beside the root again. Then it fetches the root's copy (`Replicator::Required`: a setup is stored only with the hash asked for), and the session loads again from its journal. If the new copy gives it another class, it starts that class over. A device whose copy under the number is of another game does not play it: it waits for the root's copy.
+
+One root per area is assumed, and nothing settles two. A device follows the highest register it hears, whichever root sent it, and takes pieces from any root it hears. A root takes no other root's register or summary: it only numbers its next session above them ([what it keeps](devices.md#what-it-keeps)). So a second root in reach, of another game or a board on the bench left on as a root, takes every device that hears its next command, and the two roots take them back and forth. A device that was the root when it was switched off listens as it boots, and stays an ordinary device if it hears any root ([the root](devices.md#one-of-them-is-the-root)). Keep one root switched on where a game is played.
 
 `Device` (`device.hpp`) holds it, writes it to the journal before anything else, and spreads it:
 
@@ -39,7 +41,7 @@ The root also keeps the devices it admitted (`Register::admitted`) in its journa
 
 The list of all starts and pauses, of the begins and ends of [provisioning](#provisioning), and of the game's timeline events, in order, with their times (`Timeline`, `TimelineEntry`). It is sent whole, so a device that was away learns all it missed.
 
-It has room for 1397 bytes. When it is full the root refuses more of the game's events, and the game goes on; some room is kept for the organizer's pauses. Provisioning begins only if there is room for its end and a start after it.
+It has room for 1397 bytes, the first start among them (up to 10). The game's events may fill it up to 30 bytes short of that, which stay for one more pause and start of the organizer's and for a root restart's pause, start and pause (`Device::fits`, `Timeline::restart_reserve`, `Timeline::organizer_reserve`): at least 1357 bytes for the game's events, as the build counts ([limits](errors.md#limits)). When it is full the root refuses more of the game's events, and the game goes on. A change of a runtime param counts as a game's event, and is refused unless a quarter of the timeline, 349 bytes, stays beside it for the game's own events (`Node::param_reserve`). Provisioning begins only if there is room for its end and a start after it.
 
 Each start, pause, begin and end of provisioning begins a new *phase* (`Timeline::phase`). A correction belongs to the phase it was made in.
 
@@ -56,11 +58,11 @@ With `corrections: "liveCorrections"` the root drops such an event, judged by wh
 A kind of pause, in which the organizer prepares the game: before it starts, or between its parts. Any game can go into it from a pause (`provision on`, `Device::provision`), and leaving it goes back to the pause (`provision off`). Both are entries of the timeline (`TimelineEntry::provision`, `TimelineEntry::provisioned`), so every device learns of them in order. It does not start from there: `start` is refused until provisioning ends.
 
 - **No rules run**, as in a pause. The time stands too. A device takes no input, and makes no events.
-- **The organizer sets values** freely, of a device, or of a card held to a host (`correct`, `Node::correct`). Under either root; under a full root also of devices in a plain pause. The root keeps each in its journal (`X`) and sends it until it arrives. One that has not arrived when its phase ends is dropped.
+- **The organizer sets values** freely, of a device, or of a card held to a host (`correct`, `Node::correct`). Under either root; under a full root also of devices in a plain pause. The root keeps each in its journal (`X`) and sends it, at most once a second, until it arrives. One that has not arrived when its phase ends is dropped. A device applies only a correction newer than the last it applied (`LocalPlay::correct`). So a full root sends a device's oldest pending correction until the device's record of it (`X`) comes back, then the next. A partial root hears no device's records: it sends all of a device's corrections of the phase folded into one (`Corrections`), with the newest one's number and the values of all, a later correction's value of a field replacing an earlier one's. Folded so, a device's corrections of one phase set at most 16 values under a partial root; one that would set more is refused.
 - **A card held to a host** gets its class and first values, also before the first start. The host writes the organizer's values to it at once, and tells the root (`GuestFrame`). Nothing else happens in the visit.
 - **Devices show another screen**: the device adapter's [`provisioning`](screens.md#provisioningnow-reason), else the word *Provisioning* and the card on the reader.
 
-Under `corrections: "liveCorrections"` there is the screen only: the root sets no values.
+Under `corrections: "liveCorrections"` it is the same: a correction made in provisioning belongs to provisioning's phase, as under the default mode, and one made outside it is live ([corrections](full-root.md#corrections)).
 
 ## The clock
 
@@ -70,7 +72,7 @@ A device takes the clock from the first register or summary it hears after each 
 
 Every device saves the time each 10 seconds. One that lost its power goes on from there, until it hears better.
 
-A root that lost its power pauses the game and asks its neighbors for the time. If nobody answers, it goes on 10 seconds after the latest time it knows, and moves ahead if it hears a later clock within a minute of its boot. Later, no other clock moves the root's.
+A root that lost its power while the game ran pauses it (`Device::pause_after_restart`), as of the last time it saved, up to 10 seconds before the power went, and the game stays paused until the organizer starts it again ([troubleshooting](troubleshooting.md#the-game-paused-by-itself)). It asks its neighbors for the time. If nobody answers, it goes on 10 seconds after the latest time it knows, and moves ahead if it hears a later clock within a minute of its boot. Later, no other clock moves the root's.
 
 A session can last 49 days: the clock counts milliseconds in 32 bits. A clock further ahead than that is wrong.
 
@@ -99,6 +101,8 @@ The organizer may store a class on a device at any time, also while the game run
 1. The device has the setup and the game, and picks its class.
 2. It checks that it can play it: that the class has a screen for its type, and that the values it needs are there.
 3. It plays. Meanwhile it sends a join (`JoinFrame`) until the root answers: the first within 4 seconds, at random, so that devices that hear of a session together do not join together; then after 2 seconds, 4, 8 and so on up to every 60 seconds, each up to half as long again, at random.
+
+A device without a class sends the same join, saying that it has none, so that the root lists it as waiting: the first within 4 seconds of its waiting, at random, then after 10 seconds, 20, 40 and every 60, each up to 4 seconds later, at random (`Node::Joiner`). It goes on so until the organizer gives it a class.
 4. The root admits it (`Device::admit`) and answers (`LinkFrame::What::Joined`) with its class and, under a full root, its *owner number*: the place of its admission plus 2. The root gathers its answers for half a second and sends them together, up to 130 in one message. A device that the root admits again, with another class, gets a new number.
 5. The device keeps the answer with its register (`Register::admitted`). After a reboot it plays at once with the same class, without asking again. After a class change it asks again, and takes only an answer with a higher owner number than the one it had.
 

@@ -57,6 +57,8 @@ NOTE: a card taken away too early keeps what it had, and nothing happened. Only 
 
 While the game is paused, a card can be read but nothing happens. In [provisioning](sessions.md#provisioning) the organizer can set its values while it is held to a host.
 
+A host tells the root which card lies on its reader (`GuestFrame`, `GuestSender`): once it has lain there for 2 seconds, so that a tap costs nothing, then once a minute while it stays, and twice, 10 seconds apart, once it is gone. The root takes the organizer's values for the card while it has heard of it in the last 150 seconds (`Node::correct`).
+
 ## Which card is what
 
 The first visit in a session makes a card part of the game. What it becomes, the first that fits:

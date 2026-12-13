@@ -10,6 +10,7 @@
 #include "support/runtime_packages.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <iostream>
 #include <iterator>
@@ -323,6 +324,112 @@ void cards_in_provisioning(Field& field) {
     require(visit.outcome == Outcome::Committed && visit.slot.events != 0);
     reader._guest.reset();
     field.run(field._now + 3000);
+}
+
+/**
+ * Under a partial root no device says that a correction arrived (docs/sessions.md#provisioning): the root sends a
+ * device's pending corrections of the phase folded into one, so a second correction reaches a device that applied the
+ * first, the later value winning, and `corrections` lists them as sent once the phase ends. Folded, they set at most 16
+ * values.
+ */
+void corrections_fold_under_a_partial_root(Field& field) {
+    using Write = tet::partial::Correction::Write;
+    using CorrectionStatus = tet::partial::Corrections::Status;
+    field.root().device().pause(field._now);
+    field.run(field._now + 2000);
+    field.root().provision(true, field._now);
+    field.run(field._now + 2000);
+    require(field.a().provisioning());
+
+    const auto& game = *field.a().game();
+    const auto served = box(field.a(), 0), wares = box(field.a(), 1);
+    const std::vector<Write> first{{.code = game.field(0).code, .value = served + 1},
+                                   {.code = game.field(1).code, .value = wares + 1}};
+    const auto one = field.root().correct(a_mac, first, field._now);
+    field.run(field._now + 3000);
+    require(field.a().partial()->local()->corrected() == one && box(field.a(), 0) == served + 1);
+
+    const Write back{.code = game.field(0).code, .value = served};
+    const auto two = field.root().correct(a_mac, {&back, 1}, field._now);
+    field.run(field._now + 3000);
+    require(field.a().partial()->local()->corrected() == two && box(field.a(), 0) == served &&
+            box(field.a(), 1) == wares + 1);
+
+    std::vector<Write> many;
+
+    for (std::uint32_t code = 1; code <= 15; ++code)
+        many.push_back({.code = code, .value = 1});
+
+    std::string refused;
+
+    try {
+        field.root().correct(a_mac, many, field._now);
+    } catch (const std::invalid_argument& error) {
+        refused = error.what();
+    }
+
+    require(refused == "a device takes at most 16 values in one phase under a partial root");
+
+    const Write restore{.code = game.field(1).code, .value = wares};
+    const auto three = field.root().correct(a_mac, {&restore, 1}, field._now);
+    field.run(field._now + 3000);
+    require(field.a().partial()->local()->corrected() == three && box(field.a(), 0) == served &&
+            box(field.a(), 1) == wares);
+
+    field.root().provision(false, field._now);
+    field.root().start(field._now);
+    field.run(field._now + 2000);
+    const auto& corrections = field.root().partial()->root()->corrections();
+
+    for (const auto& entry : corrections.entries()) {
+        const auto number = entry.correction.number;
+
+        if (number == one || number == two || number == three)
+            require(corrections.status(entry) == CorrectionStatus::Sent);
+    }
+}
+
+/**
+ * A device whose records name an older owner number than its latest admission's missed the answer to its latest join:
+ * the root answers it again, at most once every 6 s (docs/sessions.md#changing-a-class).
+ */
+void stale_records_answered_again(Field& field) {
+    const auto& control = field.root().device().state();
+    const auto* admission = control.admission(a_mac);
+    require(admission && admission->owner > 1);
+
+    std::array<std::uint8_t, 32> buffer{};
+    bayou::detail::PacketWriter writer(buffer);
+    require(writer.byte(tet::UplinkFrame::tag) && writer.number(control.session) &&
+            writer.value(a_mac, tet::device_id_bytes) && writer.number(admission->owner - 1) && writer.number(1) &&
+            writer.byte(0));
+    const std::vector<std::uint8_t> stale(buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(writer.size()));
+    int answers = 0;
+    const auto wire = [&](bool count) {
+        tet::test::wire(field.root(), [&field, &answers, count](const auto& packet) {
+            if (const auto link = tet::LinkFrame::read(packet); count && link && link->answer(a_mac))
+                ++answers;
+
+            field.a().receive(root_mac, packet, field._now);
+
+            if (!field._b_deaf)
+                field.b().receive(root_mac, packet, field._now);
+        });
+    };
+    const auto hear = [&] {
+        field.root().receive(a_mac, stale, field._now);
+        field.run(field._now + 1000);
+    };
+
+    wire(true);
+    hear();
+    require(answers == 1);
+    hear();
+    require(answers == 1);
+    field.run(field._now + 4500);
+    hear();
+    require(answers == 2);
+    wire(false);
 }
 
 /// The build's card layout for the example truck, and the reasons a package is refused.
@@ -1175,6 +1282,18 @@ void card_view_starts_at_its_first_visit(const std::string& packages) {
     require(views.device(a_mac)->broken.empty());
     const auto* card = views.device(visit.card);
     require(card && card->class_index == truck && card->admitted == 1 && card->view->actual() == state);
+
+    // A record that does not apply marks its device broken: the root still counts its later records, and applies none.
+    views.add(b_mac, 3, organizer, entries);
+    auto torn = visit;
+    torn.card = 0x0123'4567'89ac;
+    torn.state = torn.state.first(torn.state.size() - 1);
+    views.admit({.device = b_mac, .record = tet::partial::LocalRecords::encode(torn, buffer)});
+    require(!views.device(b_mac)->broken.empty() && views.device(b_mac)->admitted == 1);
+    auto later = visit;
+    later.card = 0x0123'4567'89ad;
+    views.admit({.device = b_mac, .record = tet::partial::LocalRecords::encode(later, buffer)});
+    require(views.device(b_mac)->admitted == 2 && views.device(later.card) == nullptr);
 }
 
 /// What a host holds for guest classes besides its own session, measured on the build machine.
@@ -1671,6 +1790,7 @@ int main(int argc, char** argv) {
         labelling(field);
         guest_on_a_host(field);
         cards_in_provisioning(field);
+        stale_records_answered_again(field);
         rendering_a_visit(field);
         done_ends_with_a_hard_error(field);
         missed_timeline_events(field);
@@ -1705,6 +1825,7 @@ int main(int argc, char** argv) {
     Field field(packages, "trucks-partial", tet::RootType::Partial);
     guest_requests_under_a_partial_root(field);
     cards_in_provisioning(field);
+    corrections_fold_under_a_partial_root(field);
     guest_buys_under_a_partial_root(field);
     host_requests_first_after_a_cut(field);
     visits_in_halves(field);

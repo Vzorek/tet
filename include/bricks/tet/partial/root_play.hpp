@@ -419,7 +419,9 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
      * to it, journaled as one `X` record before it is sent. Returns its number. A shared value is set by `change`.
      * @param game Its class, to check the writes against; null where the root does not run it (a partial root), and
      * the device ignores what it does not have.
-     * @throws std::invalid_argument If a write names no such value of its class, or a value is out of its range.
+     * @throws std::invalid_argument If a write names no such value of its class, a value is out of its range, or under a
+     * partial root the device's pending corrections of the phase would set more than 16 values together
+     * (`Corrections::fits`).
      * @throws std::runtime_error If the journal is full.
      */
     std::uint32_t correct(DeviceId device, const Game* game, std::span<const Correction::Write> writes,
@@ -445,6 +447,9 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
 
             correction.writes.push_back(write);
         }
+
+        if (!m_corrections.fits(correction))
+            throw std::invalid_argument("a device takes at most 16 values in one phase under a partial root");
 
         const auto bytes = correction.encode(m_buffer);
 
