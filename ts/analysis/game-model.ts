@@ -73,7 +73,11 @@ export type SharedValue = {
 export type Container = {
   name: string; kind: "ring" | "stack" | "array"; capacity: number; bits: number; device: boolean; min: number; max: number;
   fill: number; node: ts.Node;
+  /** A `log`'s record: its fields, each in its bits of the element from bit `shift` up (docs/state.md#log). */
+  record?: RecordPart[];
 };
+/** A field of a `log`'s record: a number up to `max` in `bits` bits from bit `shift`; a `time` one is stamped. */
+export type RecordPart = { name: string; shift: number; bits: number; max: number; time?: boolean };
 /**
  * A value an action or predicate uses: a literal `value`, or a capture element, or a scalar field; or a device id that
  * is not recorded: the device's own (`self`) or, in a transaction's rules, the other side's (`counterpart`); or element
@@ -82,6 +86,8 @@ export type Container = {
 export type Operand = {
   value: number; capture?: number; element?: number; valueField?: number; self?: boolean; counterpart?: boolean;
   container?: number; position?: number;
+  /** Of a `log` element: one field of its record. */
+  part?: RecordPart;
 };
 /**
  * `field`: scalar field `code` is at least the operand. `target`: a ledger threshold (legacy).
@@ -115,6 +121,8 @@ export type Predicate = {
   self?: boolean;
   counterpart?: boolean;
   slot?: Operand;
+  /** Of a `log` element: the field of its record it tests. */
+  part?: RecordPart;
   /** Of a shared value's: whether it is of the rule's conditions, not a branch's test. */
   condition?: boolean;
 };
@@ -174,6 +182,8 @@ export type Action = {
   counterpart?: boolean;
   slot?: Operand;
   args?: Operand[];
+  /** An append to a `log`: its record's fields, `args` in order, the `time` one's the event's game time. */
+  record?: RecordPart[];
 };
 export type Contribution = { code: number; value: number };
 /**
@@ -313,6 +323,13 @@ export type SetupKey = {
   names?: string;
   /** Absent: from the row. */
   source?: Exclude<SetupSource, "row">;
+  /**
+   * A row key that the setup tool works out for each row, which the setup does not give (docs/setups.md): the position
+   * of the row's name in the list `names` (`setup.fromIdentifier(name, list)`), or the bits of the nodes linked to the
+   * row's node, the value of key `node`, in the graph the setup gives as `graph` (`<graph>.neighbours`). The package
+   * holds it as any row key.
+   */
+  derived?: { from: "name"; names: string } | { graph: string; nodes: string; edges: number; node: string };
 };
 /** Environment start value, resolved once by the root when it creates a session. */
 export type EnvironmentInitializer =

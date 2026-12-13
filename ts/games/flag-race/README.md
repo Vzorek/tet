@@ -9,7 +9,7 @@ made while a carrier is anywhere in reach (`player.far`, [devices near each othe
 the scorer itself not counted, adds a point to its team's entry of `teams`, a `keyed` value of the game. Once its
 team has 10 points a player's `claim` sends the request `claim`; the root
 applies the first one to arrive while the race is `open`, closes it and pushes a timeline event `won`
-(`once`, proven by `open`), and every player's reaction records the winner. The organizer's
+(`once`, proven by `open`), and every player's reaction records the winner (`winner`, `oneOf(teamNames)`). The organizer's
 `award` button is a root event: it gives a team 5 points and pushes a timeline event `bonus` with its
 number, which every player counts; it works while paused too.
 

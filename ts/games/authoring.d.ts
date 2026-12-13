@@ -237,6 +237,8 @@ export declare function guards<C = LooseCallback>(): Arms<Guard, C>;
  */
 export declare function match<C = LooseCallback>(
   subject: ReadableU32Field | DeviceField | ElementValue | NeighborAggregate): Arms<U32Operand | DeviceIdOperand, C>;
+/** A case-of on a `oneOf` field: each arm's value is one of its names. */
+export declare function match<L, C = LooseCallback>(subject: OneOfField<L>): Arms<KeyOperand<L>, C>;
 /** Holds when none is there: `absent(charger.near)`. The rule may then not act on the neighbor. */
 export declare function absent(reach: Reach<any>): Predicate;
 
@@ -330,17 +332,39 @@ export declare namespace setup {
    */
   function fromIdentifier(name: string, options: { readonly values: Readonly<Record<string, number>> }):
     SetupValue<number>;
+  /**
+   * The position of the device's persistent name in a list the setup gives, from 0: `setup.fromIdentifier("router",
+   * routers)` gives 1 to the device named `B` when the setup's `routers` are `["A", "B"]`. The setup tool writes it in
+   * the device's row, which must match by a name of the list (docs/setups.md).
+   */
+  function fromIdentifier(name: string, names: SetupNames): SetupValue<number>;
   namespace random {
     /** Draw a u32 at setup time with inclusive bounds. */
     function u32(min: number, max: number): SetupValue<number>;
   }
   /**
-   * Names the setup gives, `min` to `max` of them, at most 16: `const teamNames = setup.names({ min: 2, max: 8 })`. The
+   * Names the setup gives, `min` to `max` of them, at most 32 (a `keyed` value takes a list of at most 16): `const teamNames = setup.names({ min: 2, max: 8 })`. The
    * setup knows the list by the variable's name. `teamNames[i]` is a name the build checks there is.
    */
   function names(range: NumberRange): SetupNames;
   /** Which of `names` a device has: `team: setup.key(teamNames)`. */
   function key<const L extends Names>(names: L): SetupValue<Key<L>>;
+  /**
+   * A fixed network: links between the names of `nodes`, each both ways, at most `edges.max` of them, which the setup
+   * gives as pairs: `network: ["A-B", "B-C"]` (docs/setups.md). The setup knows it by the variable's name:
+   * `const network = setup.graph(routers, { edges: { max: 64 } })`. The setup tool checks it and expands it into each
+   * node's row; the devices see only that.
+   */
+  function graph(nodes: SetupNames, options: { readonly edges: { readonly max: number } }): SetupGraph;
+}
+/** A fixed network the setup gives (`setup.graph`). */
+export interface SetupGraph {
+  /**
+   * The nodes linked to `node`, a bit each: bit `i` for the `i`-th name of the graph's nodes. `node` is the device's own
+   * place among them, `setup.fromIdentifier(name, nodes)`. A field it starts holds the device's neighbours for a rule to
+   * test with `inBits`: `last.inBits(router.state.links)` holds when `last` is linked to the router.
+   */
+  neighbours(node: SetupValue<number>): SetupValue<number>;
 }
 
 declare const keyBrand: unique symbol;
@@ -358,6 +382,10 @@ export type Key<L> = number & { readonly [keyBrand]: L };
 export interface KeyField<L> extends ReadableField<Key<L>> {
   is(value: KeyOperand<L>): Predicate;
   isNot(value: KeyOperand<L>): Predicate;
+}
+/** A `oneOf` field: one of names `L`, tested and set by name. */
+export interface OneOfField<L, S extends FieldScope = FieldScope> extends KeyField<L>, Scoped<S> {
+  set(value: KeyOperand<L>): Action;
 }
 /** What picks one of names `L`: a literal name, a `setup.names` entry, a `setup.key` param or an `event.key` value. */
 export type KeyOperand<L> = (L extends readonly (infer N)[] ? N : never) | Key<L> | KeyField<L> | Captured<Key<L>>;
@@ -486,6 +514,20 @@ export interface ListField<T> extends ContainerField<T> {
   pop(): Action;
   clear(): Action;
 }
+/** A `log` (docs/state.md#log): records, each field of its record tested as a container element is. */
+export interface LogField<F> extends Scoped<"local"> {
+  size(): ReadableU32Field & Captured<number>;
+  /** Record `index`, a literal below the capacity. */
+  at(index: number): RecordElement<F>;
+  last(): RecordElement<F>;
+  /** Appends a record, every field but its time, which is the event's game time; a full log drops its oldest. */
+  append(record: { readonly [K in keyof F as F[K] extends TimeCodec ? never : K]:
+    F[K] extends OneOfCodec<infer L> ? KeyOperand<L> : U32Operand }): Action;
+  pop(): Action;
+  clear(): Action;
+}
+/** A record of a log: its fields, each an element value. A read past the log's size fails the condition. */
+export type RecordElement<F> = { readonly [K in keyof F]: ElementValue };
 export interface ArrayField<T> extends ContainerField<T> {
   set(index: number, value: ElementOperand<T>): Action;
 }
@@ -542,6 +584,8 @@ export interface IndexedCodec<F extends EntryCodecs> extends Codec<number> { rea
 /** The fields of an entry: values of the game. */
 export type EntryCodecs = Readonly<Record<string, FlagCodec | SumCodec | SharedValueCodec<any>>>;
 export interface NumberCodec extends Codec<number> { readonly kind: "number" }
+/** One of names `L`: its place among them, from 0, which the build names (docs/state.md). */
+export interface OneOfCodec<L extends Names> extends Codec<Key<L>> { readonly kind: "oneOf"; readonly names: L }
 export interface DeviceCodec extends Codec<DeviceId> { readonly kind: "device" }
 /** A container (docs/state.md) of elements of type `T`. */
 export interface ContainerCodec<K extends "ring" | "stack" | "array", T> extends Codec<readonly T[]> { readonly kind: K }
@@ -559,11 +603,11 @@ export interface FlagCodec extends Codec<boolean> { readonly kind: "flag" }
 export interface SumCodec extends Codec<number> { readonly kind: "sum" }
 export type CodecMap = Readonly<Record<string, Codec<unknown>>>;
 /** What any device's group may hold. */
-type OwnCodec = NumberCodec | FlagCodec | SumCodec | DeviceCodec;
+type OwnCodec = NumberCodec | OneOfCodec<any> | FlagCodec | SumCodec | DeviceCodec;
 /** A class's state, in groups by who sees it (docs/state.md). One name is in one group. */
 export interface StateGroups {
   /** Its device. */
-  readonly local?: Readonly<Record<string, OwnCodec | ContainerCodec<any, any>>>;
+  readonly local?: Readonly<Record<string, OwnCodec | ContainerCodec<any, any> | LogCodec<any>>>;
   /** Devices near it too. */
   readonly neighborhood?: Readonly<Record<string, OwnCodec>>;
   /** The whole game. With a full root. */
@@ -572,7 +616,7 @@ export interface StateGroups {
 /** The state of the game (docs/state.md). */
 export interface GameStateGroups {
   /** The root. */
-  readonly local?: Readonly<Record<string, OwnCodec | ContainerCodec<any, any>>>;
+  readonly local?: Readonly<Record<string, OwnCodec | ContainerCodec<any, any> | LogCodec<any>>>;
   /** The whole game; any device changes it. */
   readonly global?: Readonly<Record<string, FlagCodec | SumCodec | SharedValueCodec<any> | KeyedCodec<any, any> | IndexedCodec<any>>>;
 }
@@ -586,6 +630,8 @@ type Handle<C, G extends FieldScope> =
   C extends FlagCodec ? FlagField<G>
   : C extends SumCodec ? CounterField<G>
   : C extends DeviceCodec ? DeviceField<G>
+  : C extends OneOfCodec<infer L> ? OneOfField<L, G>
+  : C extends LogCodec<infer F> ? LogField<F>
   : C extends ContainerCodec<"ring" | "stack", infer T> ? ListField<T>
   : C extends ContainerCodec<"array", infer T> ? ArrayField<T> : U32Field<G>;
 /** A class's fields in their groups: `player.state.local.hp`. */
@@ -641,11 +687,12 @@ export declare function defineGame<const S extends GameStateGroups = Record<neve
  * Containers keep their methods. A callback must not keep anything between calls: every device runs it alike.
  */
 export type StateValues<S extends CodecMap> = {
-  -readonly [K in keyof S as S[K] extends ContainerCodec<any, any> | SharedValueCodec<any> ? never : K]:
+  -readonly [K in keyof S as S[K] extends ContainerCodec<any, any> | LogCodec<any> | SharedValueCodec<any> ? never : K]:
     S[K] extends FlagCodec ? boolean : S[K] extends DeviceCodec ? DeviceId | 0 : number;
 } & {
-  readonly [K in keyof S as S[K] extends ContainerCodec<any, any> ? K : never]:
-    S[K] extends ContainerCodec<"ring" | "stack", infer T> ? ListValues<T>
+  readonly [K in keyof S as S[K] extends ContainerCodec<any, any> | LogCodec<any> ? K : never]:
+    S[K] extends LogCodec<any> ? ListValues<number>
+    : S[K] extends ContainerCodec<"ring" | "stack", infer T> ? ListValues<T>
     : S[K] extends ContainerCodec<"array", infer T> ? ArrayValues<T> : never;
 };
 /**
@@ -806,6 +853,13 @@ export declare function number(range: NumberRange, initial: Initializer<number>)
 /** Starting from a setup value, the field's own name keys it: `number(setup.number({ min: 0, max: 9 }))`. */
 export declare function number(initial?: Initializer<number>): NumberCodec;
 export declare function Flag(initial?: Initializer<boolean>): FlagCodec;
+/**
+ * One of a list of names, a named state: `heading: oneOf(["up", "right", "down", "left"] as const, "right")`, or of a
+ * list the setup gives, `winner: oneOf(teamNames)`. It starts at `initial`, else the first name. It holds the name's
+ * place from 0 in as few bytes as a number of that range; the names stay in the build. Tested and set by name, not
+ * computed with.
+ */
+export declare function oneOf<const L extends Names>(names: L, initial?: KeyOperand<L>): OneOfCodec<L>;
 /** Only grows. */
 export declare function Sum(initial?: Initializer<number>): SumCodec;
 /** A device id, none at first. */
@@ -824,6 +878,18 @@ export declare function stack(capacity: number, element: DeviceCodec): Container
  * in `local`.
  */
 export declare function array(size: number, element: ElementRange, fill?: number): ContainerCodec<"array", number>;
+/**
+ * Up to `capacity` records (1 to 255), a ring of them: appending to a full log drops its oldest. Each field is a number
+ * up to its `max`, one of names (`oneOf(names)`) or a `time()`; together at most 32 bits. Only in `local`.
+ * `visits: log(8, { where: oneOf(routers), when: time(), load: { max: 6 } })` (docs/state.md#log).
+ */
+export declare function log<const F extends RecordFields>(capacity: number, fields: F): LogCodec<F>;
+/** A record's game time in whole seconds, up to 65,535 (18 h); the event that appends the record stamps it. */
+export declare function time(): TimeCodec;
+export interface TimeCodec { readonly kind: "time" }
+/** The fields of a log's record. */
+export type RecordFields = Readonly<Record<string, { readonly max: number } | OneOfCodec<any> | TimeCodec>>;
+export interface LogCodec<F extends RecordFields> extends Codec<readonly number[]> { readonly kind: "log"; readonly fields: F }
 export declare function array(size: number, element: DeviceCodec): ContainerCodec<"array", DeviceId>;
 // Only in the game's `global`: many devices change one.
 export declare function Bounded(range: NumberRange, initial?: number): SharedValueCodec<BoundedField>;
@@ -1550,7 +1616,7 @@ export interface SetupDeclaration<M> {
   readonly number: number;
   /** Shown on the admin page; the file's name without it. */
   readonly name?: string;
-  /** The game's values, and the lists of names of `setup.names`: `{ rounds: 3, teamNames: ["Foxes", "Owls"] }`. */
+  /** The game's values, the lists of names of `setup.names` and the links of `setup.graph`: `{ rounds: 3, teamNames: ["Foxes", "Owls"] }`. */
   readonly values?: SetupValues<[SetupGameParams<M>] extends [never] ? Record<never, never> : SetupGameParams<M>, readonly string[]>;
   /** Devices with values of their own; the first row that matches a device counts. */
   readonly devices?: readonly SetupDevice<M>[];

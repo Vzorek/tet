@@ -46,9 +46,9 @@ fade, so the players must beam together.
 
 ## Ghost
 
-- **Angry:** while its button is held (`angry`, which neighbors hear). Otherwise calm.
+- **Angry:** while its button is held (`angry`, `oneOf(["calm", "angry"])`, which neighbors hear). Otherwise calm.
 - **Nothing affects it.** A beam repels a ghost only by the players' rule: no device changes a ghost.
-- **Screen:** `angry=…`.
+- **Screen:** `angry=…`, 1 when angry.
 
 ## Charger
 

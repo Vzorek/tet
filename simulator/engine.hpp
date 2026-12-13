@@ -57,6 +57,8 @@ struct Scenario {
     std::vector<DeviceConfig> devices;
     std::vector<CardConfig> cards;
     Values values; ///< The game's setup values.
+    /// Lists of names for the game's `setup.names`, by name; a list it does not give is the fewest the game takes, numbered.
+    std::vector<std::pair<std::string, std::vector<std::string>>> names;
     bool session = true; ///< Has a paused session from the start; else the console makes one.
     bool record = true; ///< Shows state bytes in the frame.
     bool trace = true;  ///< Keeps schwi's log and trace in memory, which grow without end, for the frame and `export_trace`.

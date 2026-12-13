@@ -1,4 +1,4 @@
-import { located, type Capture, type GameModel, type Operand, type Operation, type Predicate, type SetupKey } from "./game-model.js";
+import { located, type Capture, type GameModel, type Operand, type Operation, type Predicate, type RecordPart, type SetupKey } from "./game-model.js";
 
 /**
  * Warning: an arm of a `guards` or `match` that can never run, as the arms before it hold whenever it does
@@ -110,17 +110,18 @@ function search(games: readonly GameModel[], game: GameModel, keys: readonly Set
       if (operand.counterpart) return { value: counterpartId };
       if (operand.capture !== undefined) return { variable: capture(descriptors, operand.capture) };
       if (operand.valueField !== undefined) return { variable: field(operand.valueField) };
-      if (operand.container !== undefined) return { variable: container(operand.container, operand.position) };
+      if (operand.container !== undefined) return { variable: container(operand.container, operand.position, operand.part) };
       return { value: operand.value };
     };
-    const container = (code: number, position?: number) => {
+    const container = (code: number, position?: number, part?: RecordPart) => {
       const item = game.containers![code - 1];
       const size = variable({ key: `size:${code}`, label: `${item.name}.size()`, min: 0, max: item.capacity });
       if (position === undefined) return size;
       // An element past the size makes the guard false: the element exists only if the size reaches it.
       constraints.push({ kind: "compare", left: size, op: "ge", right: { value: position < 0 ? 1 : position + 1 } });
-      const label = position < 0 ? `${item.name}.last()` : `${item.name}.at(${position})`;
-      return variable({ key: `element:${code}:${position}`, label, min: item.min, max: item.max });
+      const label = `${position < 0 ? `${item.name}.last()` : `${item.name}.at(${position})`}${part ? `.${part.name}` : ""}`;
+      return variable({ key: `element:${code}:${position}${part ? `:${part.name}` : ""}`, label, min: part ? 0 : item.min,
+        max: part ? part.max : item.max });
     };
 
     const codes = rule.predicates ?? (rule.predicate ? [rule.predicate] : []);
@@ -143,7 +144,7 @@ function search(games: readonly GameModel[], game: GameModel, keys: readonly Set
             bounded = false;
             break;
           }
-          const subject = container(predicate.code, predicate.index);
+          const subject = container(predicate.code, predicate.index, predicate.part);
           if (predicate.test === "inBits" || predicate.test === "notInBits") {
             const mask = term(predicate);
             if ("variable" in mask) variables.get(mask.variable)!.mask = true;

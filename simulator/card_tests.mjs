@@ -63,9 +63,10 @@ const card = (game, name) => game.frame.cards.find(its => its.name === name);
   game.dispose();
 }
 
-// The routing game: drivers shuttle the blue truck from A to B and the red one from B to C, until the sink wins.
+// The routing game: drivers shuttle the blue truck from A to B and the red one from B to C, until the sink wins. The
+// scenario's round of 30 s is for its scripted actions; the drivers get the round of the setup, 900 s.
 {
-  const game = await begin("routing-game", routing);
+  const game = await begin("routing-game", routing, scenario => ({ ...scenario, values: { ...scenario.values, round: 900 } }));
   game.play(3);
   assert.deepEqual(["A", "B", "C"].map(name => of(game, name).shown.split(" ")[0]), ["A", "B", "C"],
     "each router has its letter from its persistent name");

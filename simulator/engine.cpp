@@ -517,14 +517,18 @@ struct Engine::Impl {
         for (const auto& [name, number] : scenario.values)
             plan.info.push_back(value(name, number));
 
-        // A list of names for setup.names: the fewest it takes, numbered.
+        // A list of names for setup.names: the scenario's, else the fewest it takes, numbered.
         for (const auto& key : index.keys) {
             if (key.kind != PackageIndex::KeyKind::Names)
                 continue;
 
             auto& list = plan.names.emplace_back(Setup::Names{.key = key.key});
+            const auto given = std::ranges::find(scenario.names, key.name, [](const auto& item) { return item.first; });
 
-            for (std::uint32_t name = 1; name <= key.min; ++name)
+            if (given != scenario.names.end())
+                list.names = given->second;
+
+            for (std::uint32_t name = 1; given == scenario.names.end() && name <= key.min; ++name)
                 list.names.push_back(std::to_string(name));
         }
 

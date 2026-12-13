@@ -37,7 +37,7 @@ The state (`game.state.local`):
 | Field | What |
 | --- | --- |
 | `body` | `ring(100, { min: 0, max: 99 })`: the snake's cells, `y * 10 + x`, tail first, head last (`last()`) |
-| `heading` | the way of the last step: 0 up, 1 right, 2 down, 3 left |
+| `heading` | the way of the last step, `oneOf(["up", "right", "down", "left"])`: 0 up, 1 right, 2 down, 3 left to snake.ts |
 | `next` | the way of the next step, as the arrows set it |
 | `food` | the food's cell |
 | `draw` | the round's last random number, from which the next food is placed |

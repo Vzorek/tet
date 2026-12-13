@@ -1,6 +1,6 @@
 import { layoutOf, targetWidth, type Layout } from "./layout.js";
 import { formatVersion } from "./format.js";
-import { callbackEffects, statePartNames, sharedKinds, containerActions, operationPredicates, ruleArms, tableLine, type GameModel, type Action, type CallbackEffect, type Capture, type Operand, type Operation, type Predicate, type Field, type RootRequest, type RuleArm, type Target } from "./game-model.js";
+import { callbackEffects, statePartNames, sharedKinds, containerActions, operationPredicates, ruleArms, tableLine, type GameModel, type Action, type CallbackEffect, type Capture, type Operand, type Operation, type Predicate, type RecordPart, type Field, type RootRequest, type RuleArm, type Target } from "./game-model.js";
 
 /**
  * Containers after the scalar fields: capacity, element bits, range, an array's fill and offset, then the kind (0 ring,
@@ -283,7 +283,7 @@ function partialGuard(predicate: Predicate, game: GameModel, mode = 0): string {
     // A read past the container's size makes the native side refuse the guard, whatever the comparison gives.
     case "container": return predicate.test === "has" ? `n.read(${predicate.code - 1}, 3, ${operand(predicate)})`
       : predicate.test === "inBits" || predicate.test === "notInBits" ? bitTest(predicate)
-      : `${containerRead(predicate.code, predicate.index)} ${comparisons[predicate.test as keyof typeof comparisons]} ${operand(predicate)}`;
+      : `${containerRead(predicate.code, predicate.index, predicate.part)} ${comparisons[predicate.test as keyof typeof comparisons]} ${operand(predicate)}`;
     default: return guard(predicate, game, mode);
   }
 }
@@ -297,7 +297,7 @@ function partialStatement(action: Action, game: GameModel, mode = 0): string {
     case "send": return `n.request(${action.code}, ${data()});`;
     case "push": return `n.pushTimelineEvent(${action.code}, ${data()});`;
     // set(container, value, op, at): append (0), pop (1), clear (2), set element `at` (3).
-    case "append": return `n.set(${action.code - 1}, ${operand(action)}, 0);`;
+    case "append": return `n.set(${action.code - 1}, ${action.record ? packed(action) : operand(action)}, 0);`;
     case "pop": case "clear": return `n.set(${action.code - 1}, 0, ${action.kind === "pop" ? 1 : 2});`;
     case "put": return `n.set(${action.code - 1}, ${operand(action)}, 3, ${action.index});`;
     default: return statement(action, game, mode);
@@ -322,18 +322,35 @@ function bitFunction(game: GameModel): string[] {
 
 /** Whether bit `element` of the operand is 1 (`inBits`) or 0; no bit from 32 up is 1. */
 function bitTest(predicate: Predicate): string {
-  const element = containerRead(predicate.code, predicate.index);
+  const element = containerRead(predicate.code, predicate.index, predicate.part);
   const set = `bit(${element}, ${operand(predicate)})`;
   return predicate.test === "inBits" ? set : `!${set}`;
 }
 
-/** Container `code` (1-based): element `position`, -1 its last, none its size; read(container, op, at). */
-function containerRead(code: number, position: number | undefined): string {
-  return `n.read(${code - 1}, ${position === undefined ? "0, 0" : position < 0 ? "2, 0" : `1, ${position}`})`;
+/**
+ * Container `code` (1-based): element `position`, -1 its last, none its size; read(container, op, at). Of a `log`, one
+ * field of the element's record, by shift and mask.
+ */
+function containerRead(code: number, position: number | undefined, part?: RecordPart): string {
+  const read = `n.read(${code - 1}, ${position === undefined ? "0, 0" : position < 0 ? "2, 0" : `1, ${position}`})`;
+  return part ? `((${read} >>> ${part.shift}) & ${2 ** part.bits - 1})` : read;
+}
+
+/**
+ * A `log` record as its element: each field's value times 2 to its shift, which the build bounded to its bits; a `time`
+ * field the event's game time in seconds, at most its max.
+ */
+function packed(action: Action): string {
+  let given = 0;
+  const terms = action.record!.map(part => {
+    const value = part.time ? `Math.min(${part.max}, Math.floor(n.eventTime() / 1000))` : operand(action.args![given++]);
+    return value === "0" ? "" : part.shift ? `${value} * ${2 ** part.shift}` : value;
+  }).filter(Boolean);
+  return terms.join(" + ") || "0";
 }
 
 function operand(item: Operand): string {
-  if (item.container) return containerRead(item.container, item.position);
+  if (item.container) return containerRead(item.container, item.position, item.part);
   if (item.valueField) return `n.read(${item.valueField - 1})`;
   if (item.capture) return `n.capture(${item.capture}, ${item.element ?? 0})`;
   if (item.self) return "n.self()";

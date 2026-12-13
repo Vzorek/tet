@@ -1,4 +1,4 @@
-import { definePackage, deviceClass, event, setup, all, keyed, number, Sum, defineGame } from "../authoring.js";
+import { definePackage, deviceClass, event, setup, all, keyed, number, oneOf, Sum, defineGame } from "../authoring.js";
 
 // An example game with a partial root (README.md): teams race for points. A player device picks up the flag, which its
 // neighbours see; a player device that scores with a carrier anywhere in reach (`far`) adds a point to its team. Once its team has 10
@@ -36,7 +36,7 @@ export const player = deviceClass({
   state: {
     local: {
       finished: number({ min: 0, max: 1 }, 0),
-      winner: number({ min: 0, max: 7 }, 0),
+      winner: oneOf(teamNames),                       // the team that won, once finished
       bonuses: number({ min: 0, max: 1000 }, 0),      // bonus timeline events applied
       last: number({ min: 0, max: 1000 }, 0),         // the awards before the last bonus applied
     },

@@ -27,7 +27,8 @@ export default defineSetup(rules, {
 
 - **`number`**: 1 to 65535. Two setups of one game have different numbers.
 - **`name`**: what the admin page shows. Without it, the name of the file.
-- **`values`**: the values of `defineGame`'s `params`, and each list of [`setup.names`](rules.md), by its name.
+- **`values`**: the values of `defineGame`'s `params`, each list of [`setup.names`](rules.md), and the links of each
+  [graph](#graphs), by its name.
 - **`devices`**: one row for each device that needs its own values or class.
   - **`name`**: the name the device was given ([devices](devices.md)), 1 to 12 letters, digits, `-` or `_`. Or **`mac`**: its MAC, 12 hexadecimal digits.
   - **`class`**: the class it plays. Without it, the device plays the class it has.
@@ -39,6 +40,27 @@ export default defineSetup(rules, {
 
 A value is a number, or one of the names its param gives: a label of `setup.number(range, { values })`, `true` or `false` for `setup.Flag()`, a name of the list of a `setup.key`. A name of a list has no spaces or commas.
 
+### Graphs
+
+A `setup.graph(<names>, { edges: { max } })` of the game ([rules](rules.md#params)) is a fixed network between the
+names of a list. The setup gives its links as pairs, each link working both ways:
+
+```ts
+values: { routers: ["A", "B", "C"], network: ["A-B", "B-C"] },
+devices: [{ name: "A", class: "router" }, { name: "B", class: "router" }, { name: "C", class: "router" }],
+```
+
+A row does not give the values that come from it; the setup tool works them out for the row (`derivedValues` in
+`ts/analysis/setup-file.ts`) and writes them in it, as the admin page takes them:
+
+- **`setup.fromIdentifier(<name>, <names>)`**: the position of the row's name in the list, from 0. The row must match by
+  a name of the list.
+- **`<graph>.neighbours(<node>)`**: a bit for each name linked to the row's node, bit `i` for the `i`-th name: `B` above
+  gets `5`, for `A` and `C`.
+
+The graph itself goes to no device: each device has only its own row. On the admin page these are values of the rows
+like any other, which the organizer may change by hand.
+
 ## What the build checks
 
 TypeScript checks the names of classes, and the values of params. `tet build` then checks that the setup fits the game, as the root does:
@@ -46,6 +68,8 @@ TypeScript checks the names of classes, and the values of params. `tet build` th
 - every value is one the game has, in its range;
 - the game gets all its values, and each class with a class in its row gets all of its own;
 - each list of names has as many names as `setup.names({ min, max })` allows, all different;
+- each graph's links are pairs of its names, none twice (either way round), none from a name to itself, at most its
+  `edges.max`;
 - a class that reads `setup.fromIdentifier` matches by a name or colour among its labels.
 
 A mistake is `GAME1024`, at the row and value that are wrong. A device row without a class can only be checked when the device joins.

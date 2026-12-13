@@ -1,5 +1,5 @@
 import {
-  all, definePackage, deviceClass, guards, match, setup, transaction, number, ring, Sum, Flag, defineGame,
+  all, definePackage, deviceClass, gameTime, guards, match, setup, transaction, number, log, time, Sum, Flag, defineGame,
 } from "../authoring.js";
 
 /*
@@ -8,7 +8,7 @@ import {
  * between linked routers. A router is a source (an output only), a factory (up to two inputs and an output) or the
  * sink, the goal (up to three inputs, no output), each its own class.
  * The round is won when the sink completes its process once, and
- * every router shows it. The rules are in ts/games/routing-game/RULES.md; the README maps them, and says where this
+ * every router shows it; it ends when its time runs out, a pause of the game's schedule. The rules are in ts/games/routing-game/RULES.md; the README maps them, and says where this
  * departs from them.
  *
  * A truck is a guest (docs/cards.md): a card whose cargo's colour is the colour of the setup row that matched it,
@@ -20,7 +20,11 @@ import {
  * resolved whole within the visit.
  */
 
-// A router's letter is its persistent name (docs/sessions.md), which its setup row matches.
+// The routers, by their persistent names (docs/sessions.md), which their setup rows match; their links, a fixed network
+// the setup gives, each link both ways (setup.graph). A router's letter, which it shows, is its name as a letter. At most
+// 31 routers, so that a truck's log holds a router's place in 5 bits beside the empty slot's all-ones.
+const routers = setup.names({ min: 2, max: 31 });
+const network = setup.graph(routers, { edges: { max: 64 } });
 const letters = { values: { A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6, H: 7, I: 8, J: 9, K: 10, L: 11, M: 12, N: 13, O: 14, P: 15, Q: 16, R: 17, S: 18, T: 19, U: 20, V: 21, W: 22, X: 23, Y: 24, Z: 25 } };
 // A router's colours, and a card's. An input a router does not have is none.
 const colours = { values: { gray: 1, blue: 2, purple: 3, pink: 4, red: 5, orange: 6, yellow: 7, green: 8, brown: 9 } };
@@ -31,19 +35,23 @@ const slots = { values: { none: 0, gray: 1, blue: 2, purple: 3, pink: 4, red: 5,
 const most = 1000;
 
 // The round's game-wide values: the duty of a hop, which every
-// truck reads; and the win, which the sink sets and every router shows, as the original's `GameWasWon` broadcast.
+// truck reads; the round's length in seconds, after which the schedule pauses the game; and the win, which the sink
+// sets and every router shows, as the original's `GameWasWon` broadcast.
 export const game = defineGame({
-  params: { duty: setup.number({ min: 0, max: 15 }) },
+  params: { duty: setup.number({ min: 0, max: 15 }), round: setup.number({ min: 1, max: 65_535 }) },
   state: { global: { won: Flag() } },
 });
 const won = game.state.global.won;
 
-// What every router has. Its letter, from its name, and its links, a bit per linked router (bit 0 for A; a link works
-// both ways, so both routers list it), are neighborhood state that only a visiting truck reads, so the build advertises
-// neither over the radio. Completed runs (`executions_complete`) only grow: an unbounded counter. It becomes
-// `monotonic.counter({}, 0)` once the monotonic scope is built.
-const id = number({ min: 0, max: 25 }, setup.fromIdentifier("letter", letters));
-const links = number(setup.number({ min: 0, max: 0x3ff_ffff }));
+// What every router has. Its place among the routers, from its name, and its links, a bit per linked router (bit `i`
+// for the `i`-th of `routers`), which the setup tool works out from the network, are neighborhood state that only a
+// visiting truck reads, so the build advertises neither over the radio. Its letter is only shown. Completed runs
+// (`executions_complete`) only grow: an unbounded counter. It becomes `monotonic.counter({}, 0)` once the monotonic
+// scope is built.
+const router = setup.fromIdentifier("router", routers);
+const id = number({ min: 0, max: 30 }, router);
+const links = number(network.neighbours(router));
+const letter = setup.number({ min: 0, max: 25 }, setup.fromIdentifier("letter", letters));
 const busy = number({ min: 0, max: 1 }, 0);
 const completed = Sum(0);
 // Crashes here, one per truck that crashed, which the box's crash cue reads: a visit's state shows the router only so.
@@ -56,7 +64,7 @@ const stock = number({ min: 0, max: most }, 0);
 
 export const source = deviceClass({
   name: "source",
-  params: { duration, capacity, outAmount: setup.number({ min: 0, max: most }) },
+  params: { letter, duration, capacity, outAmount: setup.number({ min: 0, max: most }) },
   state: {
     local: {
       busy,
@@ -73,7 +81,7 @@ export const source = deviceClass({
 });
 export const factory = deviceClass({
   name: "factory",
-  params: { duration, capacity, in1Amount: setup.number({ min: 0, max: most }),
+  params: { letter, duration, capacity, in1Amount: setup.number({ min: 0, max: most }),
     in2Amount: setup.number({ min: 0, max: most }),
     outAmount: setup.number({ min: 0, max: most }) },
   state: {
@@ -97,7 +105,7 @@ export const factory = deviceClass({
 // The goal.
 export const sink = deviceClass({
   name: "sink",
-  params: { duration, in1Amount: setup.number({ min: 0, max: most }),
+  params: { letter, duration, in1Amount: setup.number({ min: 0, max: most }),
     in2Amount: setup.number({ min: 0, max: most }),
     in3Amount: setup.number({ min: 0, max: most }) },
   state: {
@@ -151,7 +159,8 @@ sink.on("start", [s.local.busy.set(1),
 sink.on(sinkDone, [s.local.busy.set(0), s.global.completed.add(1), won.raise()]).precondition(s.local.busy.atLeast(1));
 
 /*
- * A truck: its colour, the one its setup row matched the card by (not read from the card itself), a load, whether it is intact and its last eight routers. The
+ * A truck: its colour, the one its setup row matched the card by (not read from the card itself), a load, whether it is
+ * intact and its last eight visits: where, when, its load on arrival and the duty charged (step 7). The
  * truck capacity is the declared max of
  * `load`, which caps what a visit loads.
  */
@@ -161,7 +170,7 @@ export const truck = deviceClass({
   state: { local: {
     load: number({ min: 0, max: 6 }, 0),
     intact: number({ min: 0, max: 1 }, 1),
-    visits: ring(8, { max: 25 }),
+    visits: log(8, { where: { max: 30 }, when: time(), load: { max: 6 }, duty: { max: 15 } }),  // where: a router id
   } },
 });
 
@@ -191,46 +200,49 @@ const crashSink = cargo().move(truck.state.local.intact, s.local.crashes, 1);
  * carries cargo (step 5), else load where it makes it (step 6), else nothing. An empty truck at a factory whose input
  * and output are its colour skips the unload's arm, whose guards then hold no arm, and loads.
  *
- * A first visit, whose log is empty, is neither a crash nor a tap again, as reading past an empty ring fails a
+ * A first visit, whose log is empty, is neither a crash nor a tap again, as reading past an empty log fails a
  * condition. The hop does not test the links: the crash before it already did.
  */
 const fresh = truck.state.local.intact.atLeast(1);
-const last = truck.state.local.visits.last();
+const last = truck.state.local.visits.last().where;
 const pay = truck.state.local.load.subtractClamped(game.params.duty);
 const carries = truck.state.local.load.atLeast(1);
 
 truck.onEnter(source, (self, router) => guards()
   .when(all(fresh, last.isNot(router.state.id), last.notInBits(router.state.links)), crashSource)
-  .when(all(fresh, last.is(router.state.id)), [self.state.local.visits.append(router.state.id),
+  .when(all(fresh, last.is(router.state.id)), [self.state.local.visits.append({ where: router.state.id, load: aboard, duty: 0 }),
     match(self.params.colour).when(router.state.out, loadSource).else([])])
-  .when(fresh, [self.state.local.visits.append(router.state.id), pay,
+  .when(fresh, [self.state.local.visits.append({ where: router.state.id, load: aboard, duty: game.params.duty }), pay,
     match(self.params.colour).when(router.state.out, loadSource).else([])]));
 
 truck.onEnter(factory, (self, router) => guards()
   .when(all(fresh, last.isNot(router.state.id), last.notInBits(router.state.links)), crashFactory)
-  .when(all(fresh, last.is(router.state.id)), [self.state.local.visits.append(router.state.id), match(self.params.colour)
+  .when(all(fresh, last.is(router.state.id)), [self.state.local.visits.append({ where: router.state.id, load: aboard, duty: 0 }), match(self.params.colour)
     .when(router.state.in1, guards().when(carries, unload1Factory))
     .when(router.state.in2, guards().when(carries, unload2Factory))
     .when(router.state.out, loadFactory).else([])])
-  .when(fresh, [self.state.local.visits.append(router.state.id), pay, match(self.params.colour)
+  .when(fresh, [self.state.local.visits.append({ where: router.state.id, load: aboard, duty: game.params.duty }), pay, match(self.params.colour)
     .when(router.state.in1, guards().when(carries, unload1Factory))
     .when(router.state.in2, guards().when(carries, unload2Factory))
     .when(router.state.out, loadFactory).else([])]));
 
 truck.onEnter(sink, (self, router) => guards()
   .when(all(fresh, last.isNot(router.state.id), last.notInBits(router.state.links)), crashSink)
-  .when(all(fresh, last.is(router.state.id)), [self.state.local.visits.append(router.state.id), match(self.params.colour)
+  .when(all(fresh, last.is(router.state.id)), [self.state.local.visits.append({ where: router.state.id, load: aboard, duty: 0 }), match(self.params.colour)
     .when(router.state.in1, unload1Sink)
     .when(router.state.in2, unload2Sink)
     .when(router.state.in3, unload3Sink).else([])])
-  .when(fresh, [self.state.local.visits.append(router.state.id), pay, match(self.params.colour)
+  .when(fresh, [self.state.local.visits.append({ where: router.state.id, load: aboard, duty: game.params.duty }), pay, match(self.params.colour)
     .when(router.state.in1, unload1Sink)
     .when(router.state.in2, unload2Sink)
     .when(router.state.in3, unload3Sink).else([])]));
 
-// The round ends when the root pauses the run.
+// The round ends when its time runs out: the schedule's pause at game time `round`. It is prepared, so every router
+// takes it by its own clock, also one out of the root's reach, and counts down to it (`game.left`). A paused run refuses
+// every visit.
 export default definePackage({
   root: "full",
+  schedule: [{ do: "pause", at: gameTime(game.params.round), prepared: true }],
   classes: [source, factory, sink, truck],
   adapters: {
     game: { generic: "./game-generic.ts" },

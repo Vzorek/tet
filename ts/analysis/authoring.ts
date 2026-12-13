@@ -85,7 +85,7 @@ const sharedMethods: Record<string, Methods> = {
   Max: { max: "SharedValue.max" }, Min: { min: "SharedValue.min" }, Latest: { set: "SharedValue.set" },
 };
 /** The types of state, as docs/state.md names them. */
-export const stateTypes = ["number", "device", "ring", "stack", "array", ...Object.keys(sharedMethods), "keyed", "indexed"];
+export const stateTypes = ["number", "oneOf", "device", "ring", "stack", "array", "log", "time", ...Object.keys(sharedMethods), "keyed", "indexed"];
 const sharedReads: Methods = { atLeast: "SharedValue.atLeast", atMost: "SharedValue.atMost" };
 const elementMethods: Methods = {
   atLeast: "ReadableU32Field.atLeast", atMost: "ReadableU32Field.atMost", is: "ElementValue.is", isNot: "ElementValue.isNot",
@@ -165,6 +165,20 @@ export function createAuthoring(): Authoring {
     return target;
   }
 
+  /** The names of each `oneOf` field's handle. */
+  const oneOfNames = new WeakMap<object, unknown>();
+
+  /** A name of a `oneOf`'s literal list as its place in it; anything else as it is, which the build checks. */
+  function placeOf(names: unknown, value: unknown): unknown {
+    if (typeof value !== "string") return value;
+    const place = Array.isArray(names) ? names.indexOf(value) : -1;
+    if (place < 0) {
+      trace.problems.push({ site: here(), arg: 0, message: Array.isArray(names)
+        ? `"${value}" is none of ${names.join(", ")}.` : `"${value}" names no name of a list the setup gives: use the list's names[i].` });
+    }
+    return place < 0 ? value : place;
+  }
+
   function withMethods<T extends object>(target: T, methods: Methods): T {
     for (const [name, kind] of Object.entries(methods)) {
       Object.defineProperty(target, name, { value: (...args: unknown[]) => record(kind, args, target), enumerable: false });
@@ -181,9 +195,10 @@ export function createAuthoring(): Authoring {
    * A chain of `guards` or `match`, with the methods that make it longer: each is a new chain, whose call's receiver is
    * the one before. One after `else`, which its type lacks, is recorded for the reader to refuse.
    */
-  function arms(chain: object): object {
+  function arms(chain: object, names?: unknown): object {
     for (const name of ["when", "else"]) {
-      Object.defineProperty(chain, name, { value: (...args: unknown[]) => arms(record(`Arms.${name}`, args, chain)) });
+      Object.defineProperty(chain, name, { value: (...args: unknown[]) =>
+        arms(record(`Arms.${name}`, name === "when" && names !== undefined ? [placeOf(names, args[0]), ...args.slice(1)] : args, chain), names) });
     }
     return chain;
   }
@@ -249,6 +264,18 @@ export function createAuthoring(): Authoring {
       if (factory === "keyed" || factory === "indexed") return nested(cls, name, codec);
     }
     switch (factory) {
+      case "oneOf": {
+        // A name of its literal list stands for its place in it, which the build sees; a key of its list is one already.
+        const target = handle(ref, Object.fromEntries(Object.entries({ ...u32Reads, ...u32Writes, ...heard })
+          .filter(([method]) => !["is", "isNot", "set"].includes(method))));
+        const names = callOf(codec)!.args[0];
+        oneOfNames.set(target, names);
+        for (const [method, kind] of [["is", "ReadableU32Field.is"], ["isNot", "ReadableU32Field.isNot"], ["set", "U32Field.set"]]) {
+          Object.defineProperty(target, method, { value: (...args: unknown[]) =>
+            record(kind, [placeOf(names, args[0]), ...args.slice(1)], target), enumerable: false });
+        }
+        return target;
+      }
       case "device": return own(ref, deviceMethods);
       case "Flag": return own(ref, { raise: "FlagField.raise" });
       case "Sum": return own(ref, { add: "CounterField.add" });
@@ -261,6 +288,28 @@ export function createAuthoring(): Authoring {
           at: { value: (...args: unknown[]) => element("ContainerField.at", args, target, device) },
           last: { value: (...args: unknown[]) => element("ContainerField.last", args, target, device) },
           has: { value: (...args: unknown[]) => record("ContainerField.has", args, target) },
+        });
+      }
+      case "log": {
+        // A record element's fields are element values of their own (`visits.last().where`).
+        const fields = Object.keys(plain(callOf(codec)!.args[1]) ? callOf(codec)!.args[1] as object : {});
+        const target = own(ref, { pop: "ListField.pop", clear: "ListField.clear" });
+        // A oneOf field of the record takes a name of its literal list as its place.
+        const given = callOf(codec)!.args[1] as Record<string, unknown>;
+        Object.defineProperty(target, "append", { enumerable: false, value: (value: unknown) => record("ListField.append",
+          [plain(value) ? Object.fromEntries(Object.entries(value).map(([name, item]) => [name,
+            kindOf(given?.[name]) === "state.oneOf" ? placeOf(callOf(given[name])!.args[0], item) : item])) : value], target) });
+        const recordOf = (kind: string, args: unknown[]) => {
+          const item = record(kind, args, target);
+          for (const name of fields) {
+            Object.defineProperty(item, name, { value: record("RecordElement.field", [name], item, elementMethods), enumerable: false });
+          }
+          return item;
+        };
+        return Object.defineProperties(target, {
+          size: { value: (...args: unknown[]) => record("ContainerField.size", args, target, u32Reads) },
+          at: { value: (...args: unknown[]) => recordOf("ContainerField.at", args) },
+          last: { value: (...args: unknown[]) => recordOf("ContainerField.last", args) },
         });
       }
       default: return own(ref, { ...u32Reads, ...u32Writes });
@@ -464,7 +513,8 @@ export function createAuthoring(): Authoring {
     definePackage: declaration("definePackage"),
     // A setup file's (setup-file.ts): its rows are plain data, read after the game is built.
     defineSetup: (...args: unknown[]) => record("defineSetup", args, undefined, {}, {}, true),
-    run: plainCall("run"), sequence: plainCall("sequence"), guards: (...args: unknown[]) => arms(record("guards", args)), match: (...args: unknown[]) => arms(record("match", args)),
+    run: plainCall("run"), sequence: plainCall("sequence"), guards: (...args: unknown[]) => arms(record("guards", args)),
+    match: (...args: unknown[]) => arms(record("match", args), typeof args[0] === "object" && args[0] ? oneOfNames.get(args[0]) : undefined),
     all: plainCall("all"), elapsed: plainCall("elapsed"),
     gameTime: plainCall("gameTime"), after: plainCall("after"), sinceStart: plainCall("sinceStart"),
     seconds: duration("seconds", 1000), minutes: duration("minutes", 60_000),
@@ -477,6 +527,7 @@ export function createAuthoring(): Authoring {
     setup: {
       number: plainCall("setup.number"), Flag: plainCall("setup.Flag"), fromIdentifier: plainCall("setup.fromIdentifier"),
       names, key: plainCall("setup.key"),
+      graph: (...args: unknown[]) => record("setup.graph", args, undefined, { neighbours: "SetupGraph.neighbours" }),
       random: codec("setup.random", ["u32"]),
     },
     literal: { number: literalNumber },

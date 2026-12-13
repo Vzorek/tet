@@ -168,7 +168,7 @@ Like this you find the numbers that make a game fun, before anybody goes outdoor
   carries only cards; no player carries two devices. The planned model separates players from the devices and cards they carry: each
   player has an inventory, which holds any number of devices and cards.
 - **`cards`**: loose cards, which every player may hold to a reader.
-- **`values`**: the game's setup values.
+- **`values`**: the game's setup values, and a list of names for a `setup.names` as a list: `"routers": ["A", "B", "C"]`. A list the scenario does not give is `"1"`, `"2"` and so on, as few as the game takes.
 - **`touch`**, **`near`**: in metres. With them, the radio reaches everyone.
 - **`tickMs`**: every device's hardware posts the input `tick` this often, as an [`rg_box`](screens.md) does each second.
 - **`field`**: `{ "width": 80, "height": 60 }`.

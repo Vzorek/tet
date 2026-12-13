@@ -3,6 +3,6 @@
   { "action": 3, "accepted": true },
   { "action": 5, "accepted": true },
   { "action": 7, "accepted": true },
-  { "device": 1, "field": "shown", "equals": "A source blue=12/20 busy done=7 WON" },
-  { "device": 3, "field": "shown", "equals": "C sink red=0/1 idle done=1 WON" }
+  { "device": 1, "field": "shown", "equals": "paused A source blue=8/20 busy done=5 WON" },
+  { "device": 3, "field": "shown", "equals": "paused C sink red=0/1 idle done=1 WON" }
 ]

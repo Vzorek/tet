@@ -111,10 +111,10 @@ full-ticks/adapter-pack-generic.js b199b0a7e97d78ce0134b9de9c0eeccc822a52e1bb6d1
 full-ticks/package.bin 8a24a941712a21edc3d0fe84d2c6e050938831538e62551bf50d3a4ae12fe6be
 ghostbuster warning GAME1019 ts/games/ghostbuster/game.ts:62:28 Class pack's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 ghostbuster warning GAME1019 ts/games/ghostbuster/game.ts:96:32 Class artefact's JS callbacks (2) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
-ghostbuster/class-1.js 0f4ad3dd548a86c8c682531e4dfb2fcc47cf36b00e59935d55bee21811f40422
+ghostbuster/class-1.js f1235b61625fb7dd5049954a4576419a71391e30cca966e00c07a88d2fcf13fc
 ghostbuster/class-2.js 438c9041654880a9b76b0afcc00d34c47d5f77fe93a7fa0938a42c8ac70ceba2
-ghostbuster/class-3.js f209205aa7a32628662759fa67ec1e1a48867d8da1a35ac6144e1bfb670ad6e8
-ghostbuster/class-4.js 2e4887e99a6c8daa926e19a4821234a54f124278b250c352fc003d2f35ff57d0
+ghostbuster/class-3.js b47cb2de3722bd7209b2e09da26e1322639d7ea6fd762ae19f7b311ac9d10e4a
+ghostbuster/class-4.js 2cafeb11cff803cedaa290a6e5f1227fb1b689ad90845b9496c27814d561657b
 ghostbuster/class-5.js 1f402ccc1ddc30255dbbc5c4c1b8c58a718d90661818a3c29fcfac88ba5e9b41
 ghostbuster/adapter-artefact-semaphore.js c53e040cd7662688fd44ab799c73db0818bd348d78d6120ad6783b59ec8723b0
 ghostbuster/adapter-artefact-generic.js 1dded1169f6ebee281cd59cba0e9459fac0e377aed79cefd6af5e8554e8364ce
@@ -124,7 +124,7 @@ ghostbuster/adapter-ghost-semaphore.js 71e5c19f1b94a2cec14bc72b461ac03f8450f8e57
 ghostbuster/adapter-ghost-generic.js c97aaa23bf86e49efdf97f70f2c9a2e9f6467334700f8269af49893c30eb8c33
 ghostbuster/adapter-pack-semaphore.js aa1298e594db2215afa58669fdefea5681b06867924210ad804507065c2cc0c2
 ghostbuster/adapter-pack-generic.js 895a4248e345473387e019133cb81559d0c9b85d07fd3e00a6dc746f88962d86
-ghostbuster/package.bin fe4a9c7e3a1551d196eab88b7e2b3a9b8a62a51dd3e6138451a2e4c7e187379a
+ghostbuster/package.bin aa93d5f303927a1936d2f1c75190779b80b6461b358f5e3430eda4d6ea4d3af5
 lights-score-live/class-1.js fde6deb8295f1aa3be221ded4822c757dcfda679ee3084c4d5774c44916be072
 lights-score-live/class-2.js 58abce485c6651246748978af8e2a90d92a69ab112c459ca704d8999417c110f
 lights-score-live/adapter-game-generic.js 28565dad89ab35a388d8b925d8292bed28e15ae654c84fa6c88bf24e81e93acb
@@ -191,21 +191,21 @@ roll-call/class-1.js 673f7b9c50266ca70b74beb8bf3e2530da14979d94b11d582edce846172
 roll-call/class-2.js e8485e36220c2fa0875501a3ad9492430e0c8463efeb90078ee36a3b96560b47
 roll-call/adapter-member-generic.js 9c941a708bfc2f770146aeb7d3a8af255b258fc2b1ca9676bcf5024dc7af583d
 roll-call/package.bin a207484537515a2dc72afc9a2e534e6ea528b15a1f621a9345544fde1e9960b5
-routing-game message GAME1022 ts/games/routing-game/game.ts:159:25 Guest class "truck" is hosted by "factory", "sink", "source".
-routing-game/class-1.js fac3f72845cccddf4397e5f873b627536c52afb0c06fc26fe735529736ca85d9
-routing-game/class-2.js 0662a3b91bce3314a070acf67bfd339f809f1c68b36d6ed21c7c8e5a64fc4540
-routing-game/class-3.js 1063ccbe444716cb9d114efa1c010e61ceda05a06bbc7d523f6ec93f0e94b16c
-routing-game/class-4.js 3b39031c6e7177cb19045e1929d03f604f2446818e7c374dba8b752e691b71c2
-routing-game/class-5.js 8990cf467fd6be79e36fce043142da13b834bbf74a821e65a8f6f3eae02208d4
-routing-game/adapter-game-generic.js 22e7990070967d5be3cff7d44ccd6a7bca4e87ac6a681b2a7e637d146904aee0
-routing-game/adapter-source-generic.js b2918ce85d435d540c0473291aa28292f60c475087651d1eef695a94175b7b6c
-routing-game/adapter-source-rg_box.js 631f1e2558b38021d7b0b0ece890eb78f8243ec2f14812a3a8c757fdf410c7db
-routing-game/adapter-factory-generic.js e780709a334645ce10a090c150908bef1de5142c3a54132683910242991099f0
-routing-game/adapter-factory-rg_box.js f87d8f18e00ced41aa9bb24537feaccad9b33f376860c45f4a6c8088fe5aff26
-routing-game/adapter-sink-generic.js 35af22334d3619274ccbf3eb856142d557451f620f2b4692c051df50c7e3394d
-routing-game/adapter-sink-rg_box.js ccec419dfe49d18efc3d232f9a1c9c8cc305415204d7c980cb0710c0a9cc5675
-routing-game/package.bin a6e3e8b129c81a10c6bc7e0a1f93541c2526f8f80d0987d11dd7c8829738b355
-routing-game/setup-1.json a95553f3443caad94205bc70e5888b5d6ab7a73358de2b54f8ce66b9909ff9b8
+routing-game message GAME1022 ts/games/routing-game/game.ts:168:25 Guest class "truck" is hosted by "factory", "sink", "source".
+routing-game/class-1.js f9303ad7b4957f454b46ab9a456210cd6c6811fde28fcff2be97a381a36587bf
+routing-game/class-2.js 2496bd0f9a4a976c1a0ff6e4b10365f2e438edbde274b3f310f7d0a1fb2f41c9
+routing-game/class-3.js 8781001cb3c598bf261fb92cb6416d6e6adb6d8e5944b2770da764f3fda271b7
+routing-game/class-4.js 55e0afcf61de3b1676336a1dcc88b6c92b6116c1320dc924db134b339903c90f
+routing-game/class-5.js 70851dee4bce5b6c3229fcd94308da7fc9faa50bd645e235e0ec42c26ec7d35c
+routing-game/adapter-game-generic.js 197cd2debdf482b37ccccf3d51a9f0568c2ffe4b1ac6a92a75010f623b736d80
+routing-game/adapter-source-generic.js c7f3f21a93bb69501562f732ba784d46d9073f862a58b57f81501f125d83d83e
+routing-game/adapter-source-rg_box.js b93b84df87e2d58bf606f6cac036aafbefa9f62041ad40c5ff29b3b1fdede6c1
+routing-game/adapter-factory-generic.js cc2dfc0cf8bfdeead6f449d706d003adb0042380b87a1c799f913ec44afa6c1c
+routing-game/adapter-factory-rg_box.js eb5e2eac8dd2442bbade302214213ed68f12074aa48a05a26aa87a4c726f996e
+routing-game/adapter-sink-generic.js 8b22b9761e01a9da2fd330affd76b91ee83233e7b8841ff80c4e7115a515d21e
+routing-game/adapter-sink-rg_box.js 512175904323a2358326eefaccd1b55503e3eb68299104b381d2bb8ebca19f0e
+routing-game/package.bin b94543c34db4387b8e46e64c9dfa51bf34492090a85ee5e1353e66738647f682
+routing-game/setup-1.json 387c54cbcab10403ac2820421b0a455dbe46fe3c04c2d8cc3ad7e7525b0610dc
 schedule/class-1.js b651c63a89062ee22495ff0c598406c6d420382de1f15cbe511f82d189811fff
 schedule/class-2.js 4ee77e19da99e37e1a78755f30c7ef504ae69ca0372d17904853422ba0362500
 schedule/adapter-player-generic.js 896641c31ad69720917dc3a995399bcb4994953cfaf812fdc859951a54a5105b
@@ -214,7 +214,7 @@ scoped-setup/class-1.js 854365a0e6014bba64924d723eebd5ed2e0e4f208e414e14724a091e
 scoped-setup/class-2.js 1b3dea4266c67fb32171e72a3d1f47aeaedf22f400b2a4acde4dc974fb1922c0
 scoped-setup/adapter-player-generic.js 3f21b19432fc8fa37ff801189751bc3b7c49806a600a4af560dcdf4dd01df2e8
 scoped-setup/package.bin d25b40b76999c620a08296b14ae930b0560be472fc1289d8859f7cf0f6c14094
-snake warning GAME1019 ts/games/snake/game.ts:41:28 Class game's JS callbacks (2) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
+snake warning GAME1019 ts/games/snake/game.ts:42:28 Class game's JS callbacks (2) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 snake/class-1.js d8f2c6c2759d5ba75a5b224e44c7d9efcdbabb7961e4bf60eb9a8c7da3dcacce
 snake/adapter-game-generic.js 3d90cce38e4dd0659aa34220b81a4587e8aa80f485c24711119a103c257291f0
 snake/adapter-game-logic-v2.0.js 988a8aad7cf30eb708dfe0e448179d5011ea0efdbeb9c2f2ae215681e8b35d0c

@@ -103,10 +103,50 @@ function readSetup(call: Call, definition: Definition, game: RuntimePackage, pro
     lists.set(name, value);
     words.push(`${name}=${value.join(",")}`);
   }
+  // The graphs (`setup.graph`), which the setup tool expands into the rows of their nodes, and the devices never see.
+  const graphs = new Map<string, { nodes: string; edges: number; links?: Set<string>[] }>();
+  for (const key of game.keys) {
+    if (key.derived && "graph" in key.derived) graphs.set(key.derived.graph, { nodes: key.derived.nodes, edges: key.derived.edges });
+  }
+  for (const [name, graph] of graphs) {
+    const at: Step[] = [{ key: "values" }, { key: name }];
+    const value = plain(values) ? values[name] : undefined;
+    const nodes = lists.get(graph.nodes);
+    if (value === undefined) {
+      problem([{ key: "values" }], `The setup needs the game's ${name}, its links as pairs of ${graph.nodes}: ["A-B", "B-C"].`);
+      continue;
+    }
+    if (!Array.isArray(value) || !value.every(item => typeof item === "string")) {
+      problem(at, `${name} is a list of links, each two names of ${graph.nodes}: ["A-B", "B-C"].`);
+      continue;
+    }
+    if (value.length > graph.edges) problem(at, `${name} has ${value.length} links; the game takes at most ${graph.edges}.`);
+    if (!nodes) continue;
+    const links = nodes.map(() => new Set<string>());
+    value.forEach((item: string, index) => {
+      const ends = item.split("-");
+      const [a, b] = ends.map(end => nodes.indexOf(end));
+      if (ends.length !== 2 || a < 0 || b < 0) {
+        problem([...at, { index }], `A link of ${name} is two names of ${graph.nodes} with a '-' between: ${nodes.join(", ")}.`);
+      } else if (a === b) problem([...at, { index }], `${item} links ${ends[0]} to itself.`);
+      else if (links[a].has(ends[1])) problem([...at, { index }], `${name} links ${ends[0]} and ${ends[1]} twice: a link works both ways.`);
+      else {
+        links[a].add(ends[1]);
+        links[b].add(ends[0]);
+      }
+    });
+    // Each link is in the rows of both its ends.
+    nodes.forEach((node, i) => {
+      for (const other of links[i]) {
+        if (!links[nodes.indexOf(other)].has(node)) throw new Error(`setup.graph ${name}: ${node}-${other} is one-sided`);
+      }
+    });
+    graph.links = links;
+  }
   for (const [name, value] of given) {
     const key = keys.get(name);
     const at: Step[] = [{ key: "values" }, { key: name }];
-    if (key?.kind === "names") continue;
+    if (key?.kind === "names" || graphs.has(name)) continue;
     if (!key) problem(at, `The game has no setup value ${name}.`);
     else if (key.source !== "game") problem(at, `${name} is not the whole game's: ${whose(key)}.`);
     else {
@@ -123,6 +163,38 @@ function readSetup(call: Call, definition: Definition, game: RuntimePackage, pro
   const classes = new Map(game.classes.filter(item => !item.root).map(item => [item.name, item]));
   const rowKeys = (className: string) => (classes.get(className)?.requiredKeys ?? [])
     .map(key => byKey.get(key)!).filter(key => key && !key.source);
+  /**
+   * The values the setup tool works out for a row (`SetupKey.derived`): a name's position in its list, from the row's
+   * name, and a node's neighbours, from the graph; as `key=value` words.
+   */
+  const derivedValues = (row: Record<string, unknown>, className: string, at: Step[]): string[] => {
+    const derived = rowKeys(className).filter(key => key.derived);
+    const positions = new Map<string, number>();
+    const out: string[] = [];
+    for (const key of derived) {
+      if (!key.derived || !("from" in key.derived)) continue;
+      const list = lists.get(key.derived.names);
+      const position = typeof row.name === "string" ? list?.indexOf(row.name) ?? -1 : -1;
+      if (!list) continue;
+      if (position < 0) {
+        problem(at, `Class ${className} reads ${key.name} from the device's name, which must be one of ${key.derived.names}: ${list.join(", ")}.`);
+        continue;
+      }
+      positions.set(key.name, position);
+      out.push(`${key.name}=${position}`);
+    }
+    for (const key of derived) {
+      if (!key.derived || !("graph" in key.derived)) continue;
+      const node = positions.get(key.derived.node);
+      const links = graphs.get(key.derived.graph)?.links;
+      const nodes = lists.get(key.derived.nodes);
+      if (node === undefined || !links || !nodes) continue;
+      let bits = 0;
+      for (const other of links[node]) bits |= 1 << nodes.indexOf(other);
+      out.push(`${key.name}=${bits >>> 0}`);
+    }
+    return out;
+  };
   /** The row's values against its class's (none: any resident class's), as `key=value` words. */
   const rowValues = (row: Record<string, unknown>, className: string | undefined, at: Step[]): string[] => {
     const out: string[] = [];
@@ -132,6 +204,11 @@ function readSetup(call: Call, definition: Definition, game: RuntimePackage, pro
     for (const [name, value] of rowGiven) {
       const key = taken.find(item => item.name === name);
       const where: Step[] = [...at, { key: "values" }, { key: name }];
+      if (key?.derived) {
+        problem(where, "from" in key.derived ? `${name} comes from the device's name: the row does not give it.`
+          : `${name} comes from the setup's ${key.derived.graph}: the row does not give it.`);
+        continue;
+      }
       if (!key) {
         const known = keys.get(name);
         problem(where, known ? `${name} is not this row's: ${whose(known)}${className ? `; class ${className} does not take it` : ""}.`
@@ -142,8 +219,9 @@ function readSetup(call: Call, definition: Definition, game: RuntimePackage, pro
       if (n !== undefined) out.push(`${name}=${n}`);
     }
     for (const key of className ? rowKeys(className) : []) {
-      if (!rowGiven.some(([name]) => name === key.name)) problem(at, `Class ${className} needs ${key.name} in its row.`);
+      if (!key.derived && !rowGiven.some(([name]) => name === key.name)) problem(at, `Class ${className} needs ${key.name} in its row.`);
     }
+    if (className) out.push(...derivedValues(row, className, at));
     return out;
   };
   /** The labels of the identifier keys of the class, which the row must match by. */
