@@ -9,7 +9,7 @@ import { buildGame } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 import ts from "typescript";
 
-// The example of docs/rules.md (step 9; test/flag_race_schwi_tests.cpp plays it): a partial-root package of
+// An example game with a partial root (ts/games/flag-race/README.md; test/flag_race_schwi_tests.cpp plays it): a partial-root package of
 // the format version whose game the root plays, with `generic` device adapters for host tests, `semaphore`
 // device adapters for the bench, a `logic` one for the player, built for both Logic boards,
 // and a `robodeck` one.

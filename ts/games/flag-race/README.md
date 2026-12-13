@@ -1,10 +1,12 @@
 # Flag race
 
-The example game of [games with a partial root](../../../docs/rules.md), a
-partial-root package (of the format version). Two to eight teams, named by the setup's `teamNames`
+An example game with a partial root (`root: "partial"`), of the format version: its values of the game are
+[merged](../../../docs/state.md#who-decides), and its win is [asked](../../../docs/state.md#who-decides) of the root by a
+request. Two to eight teams, named by the setup's `teamNames`
 and picked per device by its `team` key. A
 `player` picks up the flag (`carrying`, a neighborhood field its neighbours see); a score
-made next to a carrier adds a point to its team's entry of `teams`, a `keyed` value of the game. Once its
+made while a carrier is anywhere in reach (`player.far`, [devices near each other](../../../docs/rules.md#classtouch-classnear-classfar)),
+the scorer itself not counted, adds a point to its team's entry of `teams`, a `keyed` value of the game. Once its
 team has 10 points a player's `claim` sends the request `claim`; the root
 applies the first one to arrive while the race is `open`, closes it and pushes a timeline event `won`
 (`once`, proven by `open`), and every player's reaction records the winner. The organizer's
@@ -28,6 +30,5 @@ teams a setup may name, the same on both. These two draw with `logic-screen.ts` 
 the foxes win; then the organizer awards the owls. C, an owl, is a RoboDeck, whose panel ends in the foxes' red.
 `expectations.json` checks the end.
 
-`test/flag-race.test.ts` checks the build; `flag_race_schwi_tests` plays it over Schwi
-(`scenarios`, six devices; `congestion`, twenty). Results are in the spec's
-[rules](../../../docs/rules.md).
+`ts/test/flag-race.test.ts` checks the build and the RoboDeck adapter's colours; `test/flag_race_schwi_tests.cpp`
+plays it over Schwi (`scenarios`, six devices; `congestion`, twenty).

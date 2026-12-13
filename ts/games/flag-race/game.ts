@@ -1,7 +1,7 @@
 import { definePackage, deviceClass, event, setup, all, keyed, number, Sum, defineGame } from "../authoring.js";
 
-// The example of docs/rules.md (step 9): teams race for points. A player device picks up the flag, which its
-// neighbours see; a player device that scores next to a flag carrier adds a point to its team. Once its team has 10
+// An example game with a partial root (README.md): teams race for points. A player device picks up the flag, which its
+// neighbours see; a player device that scores with a carrier anywhere in reach (`far`) adds a point to its team. Once its team has 10
 // points a player device claims the win with a request; the game's rule lets the first claim to arrive win, and every
 // device reacts to the one `won`. The organizer's `award`, an event of the game, gives a team 5 points and announces it.
 // The setup names the teams, 2 to 8 of them.
