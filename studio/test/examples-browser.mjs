@@ -23,7 +23,7 @@ const page = await browser.newPage({ acceptDownloads: true });
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 try {
-  await page.goto(process.env.STUDIO_URL || "http://127.0.0.1:5187");
+  await page.goto(new URL("?open=editor", process.env.STUDIO_URL || "http://127.0.0.1:5187").href);
   await page.locator("#files [role=treeitem]").first().waitFor();
   assert.deepEqual(
     await page

@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Builds the firmware of every device in devices/ and publishes it with the flasher's page and the admin page (docs/flasher.md).
+"""Builds the firmware of every device in devices/ and publishes it with the flasher's page, the app and the admin page (docs/flasher.md).
 
     scripts/firmware.py build STAGE [--bench] [--dirty]     builds every firmware into STAGE: its parts, photos, entries.json
-    scripts/firmware.py site SITE STAGE...                  adds the builds in STAGE to the site in SITE: the flasher's page,
-                                                            the admin page at admin/, firmware/index.json, firmware/files/;
-                                                            drops old builds
+    scripts/firmware.py site SITE STAGE... [--studio DIR]   adds the builds in STAGE to the site in SITE: the flasher's page,
+                                                            the app at app/, the admin page at admin/, firmware/index.json,
+                                                            firmware/files/; drops old builds. DIR: a built Studio to use
+                                                            (studio/dist), else it is built
     scripts/firmware.py publish [STAGE]                     builds (unless STAGE is given), adds it to the `firmware` branch
                                                             of origin, and pushes that branch: GitHub Pages serves it
 
 A firmware is a folder of devices/ with CMakeLists.txt and main/; its device.json names it (devices/README.md). build needs
-ESP-IDF's environment; site and publish need npm, cmake and Emscripten (emcmake). Builds are for games, at full radio power, as a plain idf.py build is;
+ESP-IDF's environment; site and publish need Node.js 24, npm, cmake and Emscripten (emcmake). Builds are for games, at full radio power, as a plain idf.py build is;
 --bench builds with the bench's low power (-DTET_BENCH=ON), which site and publish refuse unless --bench is given to them too.
 """
 import argparse
@@ -262,13 +263,15 @@ def site(options):
         if f'files/{path.name}' not in used:
             path.unlink()
 
-    # The pages anew, both built before anything is replaced: nothing of earlier ones stays.
+    # The pages anew, all built before anything is replaced: nothing of earlier ones stays.
     flasher, admin = page(options.builds.resolve()), admin_page(options.builds.resolve(), options.j)
+    app = app_page(options.builds.resolve(), options.j, admin, options.studio)
     for path in out.iterdir():
         if path.name != 'firmware':
             shutil.rmtree(path) if path.is_dir() else path.unlink()
     shutil.copytree(flasher, out, dirs_exist_ok=True)
     shutil.copytree(admin, out / 'admin')
+    shutil.copytree(app, out / 'app')
     (out / '.nojekyll').write_text('')
     print(f'{len(index["builds"])} firmwares in {index_path}')
 
@@ -306,6 +309,34 @@ def admin_page(builds, jobs):
     return folder / 'static'
 
 
+def app_page(builds, jobs, admin, studio=None):
+    """The app (docs/app.md): Studio's build, the Editor with the simulator, and the admin page that needs no service at admin/ in it,
+    for real devices. Its own service worker keeps all of it, and isolates it, which the compiler needs; the admin page in it has none
+    of its own, and its link to the flasher leads to ../../. `studio` is a built Studio to take; else it is built here."""
+    if studio is None:
+        for part in ('ts', 'studio'):
+            run('npm', 'ci', '--no-audit', '--no-fund', cwd=repo / part)
+        env = dict(os.environ, STUDIO_WASM_BUILD=str(builds / 'studio-wasm'), BUILD_JOBS=str(jobs))
+        for script in ('scripts/build-wasm.mjs', 'scripts/build-deployment.mjs'):
+            run('node', script, cwd=repo / 'studio', env=env)
+        run('npm', 'run', 'build', cwd=repo / 'studio')
+        studio = repo / 'studio/dist'
+    folder = builds / 'app'
+    shutil.rmtree(folder, ignore_errors=True)
+    shutil.copytree(studio, folder)
+    (folder / 'hosted-files.txt').unlink(missing_ok=True)
+    shutil.copytree(admin, folder / 'admin')
+    (folder / 'admin/sw.js').unlink()
+    for path, before, after in ((folder / 'index.html', '<html lang="en">', '<html lang="en" data-keep>'),
+                                (folder / 'admin/index.html', 'data-flasher="../"', 'data-flasher="../../"')):
+        html = path.read_text()
+        if before not in html:
+            raise Refused(f'{path.relative_to(folder)} no longer has {before}')
+        path.write_text(html.replace(before, after))
+    run('cmake', f'-DOUT={folder}', '-DNAME=tet-app', '-DISOLATED=ON', '-P', repo / 'admin/offline/keep.cmake')
+    return folder
+
+
 # Publishing.
 
 def publish(options):
@@ -330,7 +361,7 @@ def publish(options):
                 archive = subprocess.run(['git', '-C', repo, 'archive', 'refs/firmware-publish/old'], check=True, capture_output=True).stdout
                 run('tar', '-x', '-C', out, input=archive)
             site(argparse.Namespace(site=out, stages=[stage], keep=options.keep, main=options.main, branches=branches,
-                                    bench=False, builds=options.builds, j=options.j))
+                                    bench=False, builds=options.builds, j=options.j, studio=None))
 
             # A tree of the folder, by an index of its own: the checkout is not touched.
             work = dict(os.environ, GIT_INDEX_FILE=str(pathlib.Path(scratch) / 'index'), GIT_DIR=git('rev-parse', '--absolute-git-dir'),
@@ -368,6 +399,7 @@ def main():
             one.add_argument('stages', type=pathlib.Path, nargs='+')
             one.add_argument('--bench', action='store_true', help='let bench and uncommitted builds in, for trying the page')
             one.add_argument('--branches', help='comma-separated: builds of other branches are dropped')
+            one.add_argument('--studio', type=lambda path: pathlib.Path(path).resolve(), help='a built Studio (studio/dist) for the app, rather than building it')
         else:
             one.add_argument('stages', type=pathlib.Path, nargs='*', help='a build\'s STAGE; by default it builds')
             one.add_argument('--remote', default='origin')

@@ -67,8 +67,65 @@ A mistake is `GAME1024`, at the row and value that are wrong. A device row witho
 
 These are the rows of the setup form on the admin page. Values that have names are numbers here.
 
+## Bundles
+
+A *bundle* is one file, `<name>.tet-bundle`, that passes a game on: its package, and, if it likes, setups of it. The organizer opens it
+in [the app](app.md#bundles) or on the [admin page](admin.md#prepare), which installs the game on the root and takes its setups; the
+first setup is then made ready.
+
+It is JSON, and a person can read all but the game:
+
+```json
+{
+  "format": "tet-bundle",
+  "version": 1,
+  "game": "RwAB…",
+  "setups": [
+    {
+      "number": 1, "name": "Foxes and owls", "game": "flag-race",
+      "values": "rounds=3", "devices": "name=A player", "cards": "",
+      "prepared": { "name": "Foxes and owls", "values": "rounds=5", "devices": "name=A player", "cards": "" },
+      "icons": "020000000001 star #d32f2f"
+    }
+  ]
+}
+```
+
+- **`format`**, **`version`**: what the file is, and the version of this container, 1. It is not the game's
+  [format version](storage.md#format-version): the package keeps that, and the root checks it as it checks any package. A reader
+  refuses a bundle of a newer version than its own.
+- **`game`**: the package, as `tet build` writes it to `.tet/game.tet`, in base64. At most 64 KiB.
+- **`setups`**: none, one, or more, each as `tet build` writes it ([above](#what-the-build-writes)), with two fields more that only
+  Prepare writes:
+  - **`prepared`**: the setup as Prepare changed it, a patch on the game's own ([setups changed in
+    Prepare](app.md#setups-changed-in-prepare)). It comes in as such: *changed here*, with the arrow back to the game's setup.
+  - **`icons`**: its [map icons](admin.md#map-icons), a line for each device: its MAC, the icon, the colour.
+
+Opening one asks first. Then the game goes on the root, as installing its package does; each setup comes into the workspace over the
+setup of its number, if there is one; and the first is made ready, in a session named after it. A bundle without setups installs the
+game alone. A setup for another game than the bundle's is refused, before anything changes.
+
+Who writes them:
+
+- **The Editor**: **File → Export bundle**, the game alone or the game and its setups, as the build makes them.
+- **Prepare**: a setup's **More → Export bundle**, the game and this setup as Prepare left it, with its patch and its map icons. The
+  game is the package that this page last put on the root, by installing it, by **▶**, or by opening a bundle
+  (`tet-game-packages-<mode>` in the browser): the root cannot give a game back.
+- **`tet bundle`**, from a project ([the `tet` command](tet.md#tet-bundle-folder)).
+
+`writeBundle` and `readBundle` in `admin/web/setups.js` write and read them, for Studio, the admin page and `tet` alike; that file is
+served by every host of the admin page already. `openBundle` and `exportBundle` in `admin/web/app.js` open and export them on the
+page.
+
+Why so: the game and a setup are what an organizer needs to be handed, as one file. JSON with the package in base64 needs no zip
+library in the browser or in Node, and a setup in it stays readable. The setup inside is the same as the one
+`tet build` writes, so nothing else has to learn a new format. The map icons and Prepare's patch went in because they are the admin
+page's own, and cheap to carry; the map's picture and the places of devices did not. Making the first setup ready follows **▶**,
+which does the same; it is to revisit, as is one bundle holding several setups.
+
 ## See
 
 - [Admin page](admin.md#setups): loading a setup, and changing it.
 - [Sessions](sessions.md): how devices get a setup.
 - [Storage](storage.md#setup): a setup on a device.
+- [The app](app.md#bundles): opening and exporting bundles.

@@ -16,6 +16,9 @@ struct Setup {
     std::uint32_t revision = 0; ///< Counts its saves in this workspace; the root never sees it.
     std::string info{}; ///< The game's values, `key=value ...`, which every class reads (`defineGameParams`).
     std::uint16_t number = 0; ///< The number the root stores it under, which the organizer chooses (docs/sessions.md).
+    /// Map icons of its devices, one `MAC ICON #RRGGBB` per line: only the admin page reads them, the root never sees them
+    /// (docs/admin.md#map-icons).
+    std::string icons{};
 };
 /// A session played on a root: the root's MAC, the session's number there, its game's id and its setup's number, as hex.
 struct Association {

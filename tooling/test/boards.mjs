@@ -31,6 +31,8 @@ export class Board {
         `TET STATUS mac=${this.mac} root=${this.root} capability=${this.capability} seq=0 session=${this.session} ` +
           `setup=0000 game=0000000000000000 running=0 started=0 provisioning=0 error=none problem="" warning="" output=null`,
       );
+    // A correction of the root (docs/console.md): its number.
+    if (this.root && ["correct", "share", "conflicts"].includes(verb)) return this.say(`TET OK ${verb} 1`);
     if (line === "root 1 now") {
       this.root = 1;
       return this.say("TET ROLE root=1\nTET OK root 1");

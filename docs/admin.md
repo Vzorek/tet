@@ -6,6 +6,7 @@ Under **Prepare**, the organizer says how the device at the USB is used: as the 
 
 ## Open it
 
+- **In the app**: Prepare and Play of [the app](app.md) are this page, at `tet studio` and at `https://tet.vzorek.com/app/`, beside the game's Editor.
 - **In a browser**: the page that needs no service, at `https://tet.vzorek.com/admin/`, in Chrome, Edge or a new Firefox. Once opened, it works without internet. Press the plug and choose the device. Its chip in the bar leads to the [flasher](flasher.md), which puts firmware on devices; it asks first while a root is connected.
 - **With Studio**: `tet studio` on the game's folder serves the page too, at the address it prints after `Admin:` ([the `tet` command](tet.md#tet-studio-folder)). The folder is its workspace. On a computer without a screen, such as a Raspberry Pi, `tet root` serves the page and the root alone.
 - **On a laptop**: the admin service, at `http://127.0.0.1:8787/`. It connects by itself. It can also be the root itself, for a game with a full root, with any device at its USB as the root's radio ([on a computer](full-root.md#on-a-computer)).
@@ -13,17 +14,20 @@ Under **Prepare**, the organizer says how the device at the USB is used: as the 
 
 [How it works](admin-internals.md) says how to build each. What you prepare stays where you prepared it. To move it, use **Save everything to a file** under **More**, in the browser.
 
+The page opens in **Prepare**, unless the root is running a game or has paused one: then in **Play**, on the map. An address that ends in `#prepare` or `#map` opens there.
+
 The bar on top has the buttons for playing, the panel on the right those for preparing. Pointing at one says what it does.
 
 ## Prepare
 
 Press **Prepare**, the wrench.
 
-1. **Install the game**: the file icon, then the file that Studio exported, then the arrow beside its name. Once for each root, while no game runs. Its details show the [format version](storage.md#format-version) it was built for; a root of another refuses it, and the page says whether to reflash the root or rebuild the game.
+1. **Install the game**: the file icon, then the file that Studio exported, then the arrow beside its name. A [bundle](setups.md#bundles) opens instead: after a question the game is installed, its setups come in, and the first is made ready, which also does step 2. Once for each root, while no game runs. Its details show the [format version](storage.md#format-version) it was built for; a root of another refuses it, and the page says whether to reflash the root or rebuild the game.
 2. **Make it ready**: press the game. It loads on the root, paused.
 3. **Switch the devices on**, near the root. They join by themselves.
 4. **Give each a class**: in the list on the left, such as player or charger. Tick several to give all of them one. The lamp makes a device blink.
 5. **Place them**: drag what stays in one place from the list onto the map. The picture icon adds a picture of the place.
+6. **Give them map icons**, if you like: tick devices and press the pin ([map icons](#map-icons)).
 
 Before step 1, pick the root if it is not picked yet ([the root](#the-root)).
 
@@ -46,7 +50,7 @@ A device that is the root or a gateway already is used as such when it is plugge
 
 A *setup* holds what a game needs to know beforehand: its values, and which devices and cards get their own. Without values, you need none: press the game itself.
 
-**Load a setup file**, under **More**: a file from `.tet/setups/` that `tet build` made of the game's [setup files](setups.md), or one that Studio's **File → Export package** downloaded. It opens in the form below; change what you like, and save. One with the number of a setup that is there already takes its place.
+**Load a setup file**, under **More**: a file from `.tet/setups/` that `tet build` made of the game's [setup files](setups.md), or one that Studio's **File → Export package** downloaded. A bundle brings its setups by itself. It opens in the form below; change what you like, and save. One with the number of a setup that is there already takes its place.
 
 **New setup**, the plus, asks for a name, a number, the game, and:
 
@@ -69,13 +73,30 @@ A *setup* holds what a game needs to know beforehand: its values, and which devi
 
 `uid` is the card's number without the `04` at its start. The row with its number counts; else the first that fits. You can also add a card with the plus over the list of devices.
 
+A setup of the game that [the app](app.md#setups-changed-in-prepare) built, changed here, says *changed here*; the arrow beside it goes back to the game's setup.
+
+**Export bundle**, under a setup's **More**, downloads its game and this setup as one file, a [bundle](setups.md#bundles), with what was changed here and its map icons, to open on another computer. It needs the game's file as this page last installed it.
+
 NOTE: the root checks a setup only as it is made ready, and then says what is wrong.
 
 NOTE: a device that already has a setup does not notice when you change it under the same number. Change a setup before its devices get it, give it a new number, or wipe the devices.
 
+## Map icons
+
+On the map a device is a dot, or a square where it stays in one place. To tell them apart at a glance, give devices a *map icon*: tick them in the list, press the pin over it, pick an icon and a colour, and press the tick. The crossed-out picture takes their icons away, the cross leaves them as they were, and **Undo** in the note that follows puts back what they had.
+
+- **Icons**: sixteen plain shapes, of one colour each: flag, star, house, tree, cross, circle, triangle, square, diamond, heart, skull, shield, key, eye, bolt and crown. Pointing at one names it.
+- **Colours**: red, blue, green, yellow, orange, purple, black and white, for teams; or any other, with the last field.
+
+In Prepare and in Play, the device is then drawn as its icon in its colour, in place of the dot or the square, and its row in the list shows it too. An icon only marks a device on the map: it does not show what the device looks like.
+
+Map icons are kept in the workspace with the setup, and with every session made from it (`icons` of a setup, `save-icons` in `admin/src/core.cpp`; `pickIcon` and `mapIcons` in `admin/web/live.js`). A new session of the same setup starts with them; one of another setup starts without. Changing the setup's values in Prepare, or going back to the game's setup, keeps them. They are not a device's own, from one game to the next: the same device can have another icon in another setup.
+
+They belong to this page alone. The game and the setup do not have them, the root never gets them, and nothing about them goes over the radio. Every host keeps them the same way, with the rest of its workspace: the admin service, `tet studio` and `tet root`, the page without a service, and the simulated root of [the app](app.md).
+
 ## Play
 
-**Game**, the eye, goes back from preparing.
+**Play**, the eye, goes back from preparing.
 
 - **Start**: starts the game. Press it again to pause. Pausing reaches the devices one after another, as they hear of it.
 - **New session**: the same game from the beginning, once paused. What was played is lost, and it cannot be loaded again. Then press **Start**.
@@ -94,7 +115,7 @@ To set values, open the box of a device, or of a card held to a reader: each val
 
 The list on the left shows who plays. One not heard for a minute shows how long it has been.
 
-The map shows where devices are. A square stays in its place. A circle walks; it is drawn at the last square it met, and fades as time passes.
+The map shows where devices are. A square stays in its place. A circle walks; it is drawn at the last square it met, and fades as time passes. A device with a [map icon](#map-icons) is drawn as its icon instead.
 
 Press a dot to see its state. Without a file of names, added under **More**, its values are only numbered. The pencil gives it a nickname for this session.
 

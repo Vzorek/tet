@@ -26,9 +26,9 @@ for (const [source, target] of [
 const page = new URL("public/simulator/", root), admin = new URL("../admin/web/", root);
 await rm(page, { recursive: true, force: true });
 await mkdir(page, { recursive: true });
-for (const name of ["app.js", "live.js", "style.css"])
+for (const name of ["app.js", "live.js", "setups.js", "style.css"])
   await copyFile(new URL(name, admin), new URL(name, page));
-for (const name of ["isolated.js", "simulator.js", "simulator.css"])
+for (const name of ["agent.js", "isolated.js", "simulator.js", "simulator.css"])
   await copyFile(new URL("simulator/" + name, root), new URL(name, page));
 // What runs a project's code is one script each, as it runs where it can load nothing (simulator/isolated.js).
 for (const [entry, outDir, name] of [

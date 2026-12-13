@@ -43,7 +43,7 @@ await page.addInitScript(format=>{
   }}});
 }, format);
 try {
-  await page.goto(process.env.STUDIO_URL || 'http://127.0.0.1:5190');
+  await page.goto(new URL("?open=editor", process.env.STUDIO_URL || 'http://127.0.0.1:5190').href);
   await openStarter(page);
   await page.locator('#deployment-panel > summary').click();
   await page.locator('#connect-serial').click();

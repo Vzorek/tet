@@ -48,7 +48,7 @@ try {
       };
     });
   });
-  await page.goto(base);
+  await page.goto(`${base}/?open=editor`);
   await page.locator("#files [role=treeitem]").first().waitFor({ timeout: 60000 });
   assert.equal((await snapshot()).name, "Legacy project");
   assert.deepEqual((await snapshot()).directories, ["empty"]);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(bricks_admin VERSION 0.22.1 LANGUAGES CXX)
+project(bricks_admin VERSION 0.23.0 LANGUAGES CXX)
 if(EMSCRIPTEN AND NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()

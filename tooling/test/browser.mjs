@@ -24,12 +24,12 @@ const page = await context.newPage();
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 try {
-  await page.goto(host.url);
+  await page.goto(host.url.replace("/#", "/?open=editor#"));
   await page
     .locator("#files")
     .getByRole("treeitem", { name: "game.ts", exact: true })
     .waitFor();
-  assert.equal(await page.title(), "TET Studio · local workspace");
+  assert.equal(await page.title(), "Tet · local workspace");
   // One folder, no library: File has no Open project….
   assert.equal(await page.locator("#open-project").evaluate((e) => e.parentElement.hidden), true);
   const original = await readFile(join(root, "game.ts"), "utf8");

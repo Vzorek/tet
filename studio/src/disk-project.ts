@@ -2,7 +2,7 @@ import type { Project } from "./project";
 import type { ProjectLibrary, StoredProject } from "./project-library";
 /** The local host binds one folder; browser-only mode keeps its existing library. */
 export function diskProjectLibrary():
-  { library: ProjectLibrary; changed: () => Promise<boolean> } | undefined {
+  { library: ProjectLibrary; changed: () => Promise<boolean>; token: string } | undefined {
   const params = new URLSearchParams(location.hash.slice(1));
   const supplied = params.get("tet");
   if (supplied) sessionStorage.setItem("tet-local-token", supplied);
@@ -60,5 +60,6 @@ export function diskProjectLibrary():
   return {
     library,
     changed: async () => (await request()).revision !== revision,
+    token,
   };
 }

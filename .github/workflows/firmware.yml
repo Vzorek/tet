@@ -1,4 +1,4 @@
-# Builds every firmware in devices/ and publishes it with the flasher and the admin page on GitHub Pages: docs/flasher.md. scripts/firmware.py does the work.
+# Builds every firmware in devices/ and publishes it with the flasher, the app and the admin page on GitHub Pages: docs/flasher.md. scripts/firmware.py does the work.
 name: firmware
 on:
   # A build when something firmware is made of changes; a release, published to the flasher, for a version tag.
@@ -15,6 +15,9 @@ on:
       - 'admin/src/**'
       - 'admin/include/**'
       - 'admin/CMakeLists.txt'
+      - 'studio/**'  # The app at app/: Studio with its compiler and simulator.
+      - 'ts/**'
+      - 'simulator/**'
       - 'scripts/firmware.py'
       - '.github/workflows/firmware.yml'
   workflow_dispatch:
@@ -72,7 +75,11 @@ jobs:
         with:
           name: firmware
           path: stage
-      # The admin page, which site builds into admin/, is WebAssembly.
+      # The app, which site builds into app/, is built with Node.js.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # The admin page and the app's compiler and simulator are WebAssembly.
       - uses: mymindstorm/setup-emsdk@v14
         with:
           version: 7.0.5

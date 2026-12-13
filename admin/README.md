@@ -56,8 +56,8 @@ Install Playwright/Chromium in your test environment. `PLAYWRIGHT_MODULE` and
 Wasm/IndexedDB and HTTP/file modes, not mocked domain logic. The build copies web
 assets at CMake configure time: rerun configuration after editing web files.
 
-Admin 0.22.1, like 0.17.0, reads BADMIN01 through BADMIN07 workspaces and writes BADMIN08, which has the live view's maps without device placements (now in the setup on the root) and
-names tables, on the next save; older admin binaries cannot read it, so upgrade all writers together.
+Admin 0.23.0 reads BADMIN01 through BADMIN09 workspaces and writes BADMIN10, whose setups have their map icons
+([map icons](../docs/admin.md#map-icons)), on the next save; older admin binaries cannot read it, so upgrade all writers together.
 
 To connect a root, append the root's serial path to the service command:
 

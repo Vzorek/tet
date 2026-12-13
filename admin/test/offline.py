@@ -55,6 +55,7 @@ with tempfile.TemporaryDirectory() as directory:
     try:
         subprocess.run(['node', str(here / 'offline-browser.mjs')], env=env, check=True)
         assert root.objects[int(hashlib.sha256(golden).hexdigest()[:16], 16)] == golden
+        assert not any('skull' in c or '1f5fbf' in c for c in root.commands), root.commands  # Map icons stay in the page's workspace.
         assert sum(c.startswith('create ') for c in root.commands) == 2, root.commands  # One by each kind of USB, and no more as it was pulled out and reloaded.
     finally:
         root.stop = True

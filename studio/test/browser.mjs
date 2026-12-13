@@ -74,7 +74,7 @@ async function run() {
   await page.locator("#input-device").selectOption("1");
 }
 try {
-  await page.goto(url);
+  await page.goto(new URL("?open=editor", url).href);
   await page.locator("#files [role=treeitem]").first().waitFor();
   assert.equal(await page.evaluate(() => crossOriginIsolated), true);
   await openStarter(page);

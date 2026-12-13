@@ -1,7 +1,12 @@
 // One simulated game: the Wasm engine, the simulated players' movement, and what the admin's page asks of a service and
-// its root. It runs in a worker (worker.js) and in Node's tests. See docs/tutorial.md.
+// its root. It runs in a worker (worker.js) and in Node's tests. See docs/tutorial.md and docs/app.md.
+import { follow } from "../../admin/web/setups.js";
 
 const stepMs = 100;
+/// The most entries the god view's event log keeps: the oldest go first.
+const mostEvents = 5000;
+/// The map the scenario's devices that stay in one place are put on, as the admin's page names a first map.
+const fieldName = "Playing field";
 
 /** The buttons of each device class, from the game's device adapters: those held and those pressed. */
 export function buttonsOf(files) {
@@ -93,8 +98,9 @@ function randomNumbers(seed) {
 
 export class SimulatedGame {
   /**
-   * `game` is `{hex, names, name, scenario, players, buttons?, lines?}`: `players` is the default export of players.ts,
-   * `buttons` what `buttonsOf` gives, and `lines` the line of players.ts of each of the lines that run.
+   * `game` is `{hex, names, name, scenario, players, buttons?, lines?, kept?}`: `players` is the default export of players.ts,
+   * `buttons` what `buttonsOf` gives, `lines` the line of players.ts of each of the lines that run, and `kept` what `keep` gave in the
+   * game played before: its workspace, and what Prepare made of the scenario's setup there.
    */
   constructor(module, game) {
     this.module = module;
@@ -103,7 +109,8 @@ export class SimulatedGame {
     this.devices = game.scenario.devices;
     this.engine = new module.TetSimulator(game.hex, JSON.stringify({ ...game.scenario, admin: true,
       devices: this.devices.map(device => ({ ...device, on: !device.joinsAt })) }));
-    this.workspace = "";
+    this.workspace = game.kept?.workspace ?? "";
+    this.frozen = false;  // Paused by the page: time stands, though the root's game runs on.
     this.names = fieldNames(game.names);
     this.valuesOf = valuesOf(game.names);
     this.due = [];       // What simulated players do, done between steps: the engine is busy while it calls them.
@@ -113,6 +120,8 @@ export class SimulatedGame {
     this.holders = new Map(); // By card, the player who holds it to a reader.
     this.problem = "";
     this.startedAt = null;
+    this.events = [];    // The god view's event log (docs/tet.md#agents-in-the-app): what changed, and who did what.
+    this.told = new Map();
     this.read();
   }
 
@@ -150,14 +159,22 @@ export class SimulatedGame {
     if (this.game.names)
       ({ state } = workspace({ op: "save-names", revision: state.revision, names: this.game.names }));
 
-    ({ state } = workspace({ op: "save-setup", revision: state.revision, id: "", name, game: list.name,
-      info: Object.entries(this.scenario.values ?? {}).map(([key, value]) => `${key}=${value}`).join(" "),
-      assignments: rows.filter(row => row.includes("=")).join("\n"), cards: cards.join("\n") }));
-    ({ state } = workspace({ op: "create-session", revision: state.revision, name, seed: 1, setup: state.setups[0].id }));
-    const { artifact } = workspace({ op: "export-session-setup", id: state.sessions[0].id, revision: state.revision });
+    // The scenario's setup is the game's own here: what Prepare changed in it stays, until the scenario's changes (docs/app.md).
+    const own = { name, game: list.name, info: Object.entries(this.scenario.values ?? {}).map(([key, value]) => `${key}=${value}`).join(" "),
+      assignments: rows.filter(row => row.includes("=")).join("\n"), cards: cards.join("\n") };
+    const there = state.setups.find(setup => setup.id === this.game.kept?.setup), { save } = follow(there, this.game.kept?.base ?? null, own);
+
+    if (save)
+      ({ state } = workspace({ op: "save-setup", revision: state.revision, id: there?.id ?? "", ...(there && { number: there.number }), ...save }));
+
+    const setup = there ? state.setups.find(one => one.id === there.id) : state.setups.at(-1);
+    this.preparation = { setup: setup.id, base: own };
+    ({ state } = workspace({ op: "create-session", revision: state.revision, name, seed: 1, setup: setup.id }));
+    const prepared = state.sessions.at(-1);
+    const { artifact } = workspace({ op: "export-session-setup", id: prepared.id, revision: state.revision });
     const { object } = root({ op: "upload", ...observed(), artifact });
     const { runtime } = root({ op: "create", ...observed(), setup: object.slice(-4) });
-    workspace({ op: "record-session", revision: state.revision, id: state.sessions[0].id, session: runtime.id,
+    workspace({ op: "record-session", revision: state.revision, id: prepared.id, session: runtime.id,
       game: runtime.game, content: runtime.content, root: runtime.root });
 
     const { mac, session } = observed();
@@ -171,6 +188,14 @@ export class SimulatedGame {
     if (failed)
       throw new Error(`${failed.name}: ${failed.problem}`);
 
+    // What stays in one place is on the map where it stands, so that the root, and the root view, place the others by it.
+    const field = this.scenario.field ?? { width: 80, height: 60 }, at = (value, size) => Math.round(Math.min(1, Math.max(0, value / size)) * 10000);
+    const name16 = [...new TextEncoder().encode(fieldName)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+    const fixed = this.devices.map((device, i) => [device, this.frame.devices[i]]).filter(([device]) => !device.player).slice(0, 64);
+
+    if (fixed.length)
+      root({ op: "place", ...observed(), devices: fixed.map(([device, { id }]) => `${id}.${name16}.${at(device.x, field.width)}.${at(device.y, field.height)}`).join("_") });
+
     // The root has heard everyone once, so that the page shows them all.
     for (let i = 0; i < 30; ++i)
       this.step();
@@ -178,9 +203,19 @@ export class SimulatedGame {
 
   start() {
     this.engine.command("start");
+    this.rootRuns = "1";
+    this.begin();
+  }
+
+  /** The game begins: the players start to walk. */
+  begin() {
     this.startedAt = this.frame.timeMs;
     this.devices.forEach((device, i) => { if (!device.joinsAt) this.walk(i); });
-    this.running = true;
+  }
+
+  /** What `load` takes again as `kept`, in the next game of the same project. */
+  keep() {
+    return { workspace: this.workspace, ...this.preparation };
   }
 
   /** Seconds since the game began. */
@@ -204,6 +239,7 @@ export class SimulatedGame {
 
     this.engine.advanceTo(this.frame.timeMs + stepMs);
     this.read();
+    this.note();
     this.devices.forEach((device, i) => {
       const now = at => at !== undefined && this.startedAt !== null && before < at && this.time >= at;
 
@@ -260,14 +296,17 @@ export class SimulatedGame {
     const result = this.engine.present(card.index, host.index, input);
     this.holders.set(card.index, i);
     this.read();
+    this.tell({ device: who, did: `holds card ${card.name} to ${host.name}`, ...result });
     return result;
   }
 
   /** Card `index` leaves the reader it lies on. */
   withdraw(index) {
+    const holder = this.holders.get(index);
     this.engine.withdraw(index);
     this.holders.delete(index);
     this.read();
+    this.tell({ device: holder === undefined ? "" : this.devices[holder].name, did: `takes card ${this.frame.cards[index].name} away` });
   }
 
   /** A card stays on its reader while whoever holds it there is at touch distance. */
@@ -286,6 +325,62 @@ export class SimulatedGame {
 
     for (const device of this.frame.devices)
       device.id = device.mac.replaceAll(":", "");
+  }
+
+  /** Adds to the god view's event log. */
+  tell(entry) {
+    this.events.push({ time: Math.round(this.time * 10) / 10, ...entry });
+
+    if (this.events.length > mostEvents)
+      this.events.splice(0, this.events.length - mostEvents);
+  }
+
+  /** Notes in the event log what changed of each device: on or off, its screen, its state, its error or problem. */
+  note() {
+    for (const device of this.frame.devices) {
+      const now = { on: device.on, shown: device.shown ?? "", state: device.on && device.classIndex !== null ? JSON.stringify(this.stateOf(device)) : "",
+        status: device.status ?? "", error: device.error ?? "", problem: device.problem ?? "" };
+      const was = this.told.get(device.id) ?? { on: true, shown: "", state: "", status: "", error: "", problem: "" };
+      this.told.set(device.id, now);
+
+      for (const key of Object.keys(now))
+        if (now[key] !== was[key])
+          this.tell({ device: device.name, [key]: key === "state" && now.state ? JSON.parse(now.state) : now[key] });
+    }
+  }
+
+  /**
+   * The god view's event log from second `since` of the game, at most `limit` entries; with `trace`, also the engine's own log, of what
+   * the radio carried and who moved, by its handles of devices.
+   */
+  log(since = 0, limit = 200, trace = false) {
+    const entries = this.events.filter(entry => entry.time >= since);
+
+    if (trace) {
+      const seconds = ns => this.startedAt === null ? 0 : Math.round((ns / 1e6 - this.startedAt) / 100) / 10;
+
+      for (const item of JSON.parse(this.engine.exportTrace()).log ?? []) {
+        const time = seconds(item.time_ns);
+
+        if (time >= since)
+          entries.push({ time, kind: item.kind, source: item.source, target: item.target, bytes: item.payload_size });
+      }
+
+      entries.sort((a, b) => a.time - b.time);
+    }
+
+    return { entries: entries.slice(0, limit), more: Math.max(0, entries.length - limit) };
+  }
+
+  /** Device `i` is switched on, and its player walks, or off. */
+  power(i, on) {
+    this.engine.power(i, on);
+
+    if (on && this.startedAt !== null && !this.players.has(i))
+      this.walk(i);
+
+    this.read();
+    this.tell({ device: this.frame.devices[i].name, did: on ? "switched on" : "switched off" });
   }
 
   /** Everyone remembers what the devices near them show. */
@@ -397,7 +492,7 @@ export class SimulatedGame {
     const act = what => game.due.push(() => { if (!mine().taken && mine().on) what(); });
     const set = (button, on) => {
       held[on ? "add" : "delete"](button);
-      act(() => game.engine.reading(i, button, on ? 1 : 0));
+      act(() => game.hold(i, button, on));
     };
     return {
       seen, held,
@@ -418,7 +513,7 @@ export class SimulatedGame {
         random,
         hold: button => { one(button, "hold", buttons?.held); set(button, true); },
         release: button => { one(button, "release", buttons?.held); set(button, false); },
-        press: button => { one(button, "press", buttons?.pressed); act(() => game.engine.dispatch(i, button)); },
+        press: button => { one(button, "press", buttons?.pressed); act(() => game.press(i, button)); },
         get cards() { return game.cardsFor(i).map(card => card.name); },
         present: (card, station, input) => {
           if (!game.cardsFor(i).some(its => its.name === card))
@@ -454,8 +549,15 @@ export class SimulatedGame {
   }
 
   move(i, x, y) { this.engine.move(i, x, y); this.read(); }
-  hold(i, button, on) { this.engine.reading(i, button, on ? 1 : 0); }
-  press(i, button) { return this.engine.dispatch(i, button); }
+  hold(i, button, on) {
+    this.engine.reading(i, button, on ? 1 : 0);
+    this.tell({ device: this.frame.devices[i].name, did: (on ? "holds " : "releases ") + button });
+  }
+  press(i, button) {
+    const accepted = this.engine.dispatch(i, button);
+    this.tell({ device: this.frame.devices[i].name, did: "presses " + button, accepted });
+    return accepted;
+  }
 
   /** POST /api/workspace. */
   execute(command) {
@@ -469,33 +571,52 @@ export class SimulatedGame {
   }
 
   /**
-   * POST /api/root. Pausing and starting only stop and go on with simulated time, of which the game knows nothing, so
-   * neither changes it. While time stands the page is told that the game is paused.
+   * POST /api/root. Pausing a game that runs only stops simulated time, of which the game knows nothing, and starting it again lets time
+   * go on; while time stands the page is told that the game is paused. What needs the root paused, such as a new session from Prepare,
+   * pauses it first, and then time goes on, so that devices hear of it. A session that never ran starts for real.
    */
   ask(form) {
-    const fields = new URLSearchParams(form), op = fields.get("op");
-    const begun = this.startedAt !== null, starting = op === "start" || op === "pause";
+    const fields = new URLSearchParams(form), op = fields.get("op"), runs = this.rootRuns === "1";
+    const acknowledged = () => {
+      const { status, body } = this.engine.askRoot("op=status");
+      return this.seen(status, { ...JSON.parse(body), acknowledged: true });
+    };
 
-    if (begun && starting)
-      this.running = op === "start";
+    if (runs && op === "pause" && !this.frozen) {
+      this.frozen = true;
+      return acknowledged();
+    }
 
-    if (begun && !starting && fields.has("running"))
+    if (runs && op === "start" && this.frozen) {
+      this.frozen = false;
+      return acknowledged();
+    }
+
+    if (runs && this.frozen && ["create", "provision", "install-package"].includes(op)) {
+      const { observed } = JSON.parse(this.engine.askRoot("op=status").body);
+      this.engine.askRoot(new URLSearchParams({ op: "pause", mac: observed.mac, session: observed.session, running: observed.running }).toString());
+      this.rootRuns = "0";
+      this.frozen = false;
+    }
+
+    // The page knows the root's game as paused while time stands.
+    if (fields.has("running") && this.rootRuns !== undefined)
       fields.set("running", this.rootRuns);
 
-    const { status, body } = this.engine.askRoot(begun && starting ? "op=status" : fields.toString());
+    const { status, body } = this.engine.askRoot(fields.toString());
 
-    if (!begun)
-      return { status, body };
+    if (op === "start" && status === 200 && this.startedAt === null)
+      this.begin();
 
-    const reply = JSON.parse(body);
+    return this.seen(status, JSON.parse(body));
+  }
 
-    if (starting)
-      reply.acknowledged = true;
-
+  /** The root's answer as the page sees it. */
+  seen(status, reply) {
     if (reply.observed) {
       this.rootRuns = reply.observed.running;
 
-      if (!this.running)
+      if (this.frozen)
         reply.observed.running = "0";
     }
 
@@ -513,10 +634,11 @@ export class SimulatedGame {
   view() {
     const field = this.scenario.field ?? { width: 80, height: 60 };
     return {
-      time: this.time, running: !!this.running, problem: this.problem, session: this.session,
+      time: this.time, flowing: !this.frozen, problem: this.problem, session: this.session,
       devices: this.frame.devices.map((device, i) => ({
         id: device.id, index: i, name: device.name, className: device.className, on: device.on, shown: device.shown,
         device: device.device,
+        state: device.on && device.classIndex !== null ? this.stateOf(device) : null,
         x: device.x / field.width, y: device.y / field.height, mobile: !!this.devices[i].player,
         player: this.devices[i].player ?? "", taken: !!device.taken, held: [...(this.players.get(i)?.held ?? [])],
         going: device.travelling ? this.objectives?.get(i)?.[device.objective] ?? "" : "",

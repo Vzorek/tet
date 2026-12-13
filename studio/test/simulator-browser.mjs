@@ -1,5 +1,6 @@
-// The example plays with one click, in the admin's own page: its dots walk, time can be sped up, stopped and stepped,
-// and a player can be taken over. STUDIO_URL is Studio; SHOTS, if set, a folder for screenshots.
+// The example plays with one click from the Editor, in the admin's own page: its dots walk, time can be sped up, stopped and
+// stepped, a player can be taken over, and the god view and the root view switch (docs/app.md). STUDIO_URL is Studio; SHOTS, if
+// set, a folder for screenshots.
 import assert from "node:assert/strict";
 import { command } from "./menu.mjs";
 import { readFile } from "node:fs/promises";
@@ -12,13 +13,20 @@ page.on("dialog", dialog => dialog.accept());
 const shot = name => process.env.SHOTS ? page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }) : null;
 
 try {
+  // With no simulated devices yet, the app opens in Prepare, which says how to make them.
   await page.goto(process.env.STUDIO_URL || "http://127.0.0.1:5187");
+  await page.locator("#stage-empty").waitFor();
+  assert.equal(await page.locator("#mode-prepare").getAttribute("aria-checked"), "true");
+  assert.equal(await page.locator("#main").isVisible(), false);
+  await page.locator("#mode-editor").click();
   await page.locator("#files [role=treeitem]").first().waitFor();
   await shot("1-studio");
   await page.locator("#play").click();
-  const game = page.frameLocator("#played"), dot = name => game.locator(`#map-field .dot[aria-label^="${name}"]`);
+  const game = page.frameLocator("#played:not([data-old])"), dot = name => game.locator(`#map-field .dot[aria-label^="${name}"]`);
   await dot("Ann").waitFor({ timeout: 90000 });
   await game.locator("#bar.running").waitFor();
+  assert.equal(await page.locator("#mode-play").getAttribute("aria-checked"), "true");
+  assert.equal(await page.locator("#main").isVisible(), false);
   await page.waitForTimeout(3000);
   await shot("2-running");
   // The page draws its dots anew every second, so one is measured in a single step.
@@ -38,7 +46,15 @@ try {
   await page.waitForFunction(() => document.querySelector("#played").contentDocument.querySelector("#simulated-time").textContent >= "1:20", {}, { timeout: 30000 });
   await shot("3-later");
 
-  assert.ok(await game.locator("#map-field .dot.lit").count() > 0, "a screen's colour shows on the map");
+  // In the root view, the players are not on the map: the root knows of no place for them. The god view shows them again.
+  assert.equal(await game.locator("#tool-view").getAttribute("aria-pressed"), "true");
+  await game.locator("#tool-view").click();
+  await game.locator("#tool-view[aria-pressed=false]").waitFor();
+  await page.waitForFunction(() => [...document.querySelector("#played").contentDocument.querySelectorAll('#map-field .dot[aria-label^="Ann"]')]
+    .every(dot => !dot.checkVisibility()), {}, { timeout: 10000 });
+  await shot("3-root-view");
+  await game.locator("#tool-view").click();
+  await dot("Ann").waitFor();
   assert.equal(await game.locator("#live-count").innerText().then(text => text.includes("/")), false, "nobody is out of reach");
 
   // Somebody taken over stands still, walks as they are pulled, and goes on when given back.
@@ -46,7 +62,9 @@ try {
   // Another player's dot may lie over hers as they walk; the click is hers all the same.
   await dot("Ann").dispatchEvent("click");
   const box = game.locator(".box.pinned", { hasText: "Ann" });
-  await box.locator(".screen", { hasText: "charge=" }).waitFor();
+  // The god view shows a player's own state; only the root renders a screen.
+  await box.locator("pre", { hasText: '"charge"' }).first().waitFor();
+  assert.equal(await box.locator(".rendered").isVisible(), false);
   await box.getByRole("button", { name: "Take this player over" }).click();
   await game.locator(".dot.taken").waitFor();
   await page.waitForTimeout(500);
@@ -60,7 +78,7 @@ try {
   assert.equal(await box.locator(".hold").isDisabled(), false);
   const hold = await box.locator(".hold").boundingBox();
   await page.mouse.move(hold.x + 10, hold.y + 10); await page.mouse.down();
-  await box.locator(".screen", { hasText: /beam=1|charge=0/ }).waitFor({ timeout: 8000 });
+  await box.locator("pre", { hasText: /"beam": 1|"charge": 0/ }).first().waitFor({ timeout: 8000 });
   await shot("4-taken-over");
   await page.mouse.up();
   await box.getByRole("button", { name: "Let the player play again" }).click();
@@ -92,7 +110,12 @@ try {
   await shot("9-later");
   await game.locator("#tool-new").click();
   await page.waitForFunction(() => document.querySelector("#played").contentDocument?.querySelector("#simulated-time")?.textContent === "0:02", {}, { timeout: 30000 });
-  const back = async () => { await game.locator("#switch a").first().click(); await page.locator("#played").waitFor({ state: "detached" }); };
+  // Back to the Editor; the simulated game stays where it is until the next one replaces it.
+  const back = async () => {
+    await page.locator("#mode-editor").click(); await page.locator("#files").waitFor();
+    assert.equal(await page.locator("#stage").isVisible(), false);
+    await page.evaluate(() => { const frame = document.querySelector("#played"); if (frame) frame.dataset.old = ""; });
+  };
   await back();
   await page.waitForTimeout(500);
   await shot("7-back-in-studio");

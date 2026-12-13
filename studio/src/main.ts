@@ -10,7 +10,8 @@ import {
 } from "./diagnostics";
 import { mountDeployment } from "./deployment";
 import "./deployment.css";
-import { playGame } from "./play";
+import { mountApp } from "./app";
+import { connectAgent } from "./agent";
 import { createWorkbench } from "./workbench";
 import { Simulator } from "../../.bricks/schwi/web/src/core";
 import { mountVisualizer } from "../../.bricks/schwi/web/src/visualizer";
@@ -21,11 +22,22 @@ import { validateProject, type Project } from "./project";
 import { scenarioMistakes } from "./scenario";
 import { IsolatedWorker } from "../simulator/isolated.js";
 import { buttonsOf, valuesOf } from "../simulator/game.js";
+import { writeBundle } from "../../admin/web/setups.js";
 import "./style.css";
+// On the site, the app keeps itself for use offline, and its service worker isolates it, as the compiler needs; the first visit is
+// isolated once that worker is there (docs/flasher.md#the-site).
+if ("keep" in document.documentElement.dataset && navigator.serviceWorker) {
+  if (!crossOriginIsolated)
+    navigator.serviceWorker.addEventListener("controllerchange", () => location.reload(), { once: true });
+  void navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).catch(() => {});
+}
 const el = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 const button = (id: string) => el<HTMLButtonElement>(id);
+/** What the status line said last as an error, for an agent that asked for what failed. */
+let lastError = "";
 const status = (text: string, error = false) => {
+  if (error) lastError = text;
   el("status").textContent = text;
   el("status").classList.toggle("error", error);
 };
@@ -115,7 +127,7 @@ function sources() {
 }
 function controls() {
   deployment?.update();
-  for (const id of ["build", "play"]) button(id).disabled = busy || switching;
+  for (const id of ["build", "play", "stage-run"]) button(id).disabled = busy || switching;
   button("run").disabled = busy || !packageBytes || sources() !== builtSources;
   menu?.refresh();
 }
@@ -157,6 +169,18 @@ async function install(next: Project) {
   controls();
 }
 el("project-name").textContent = project.name;
+/** The app's modes and targets (docs/app.md). */
+const app = mountApp({
+  editor: el("main"),
+  stage: el("stage"),
+  empty: el("stage-empty"),
+  modes: el("modes"),
+  target: button("target"),
+  targetMenu: el("target-menu"),
+  status,
+  project: () => projectId ?? project.name,
+  onChange: () => menu?.refresh(),
+});
 function makeSimulator() {
   let worker: WorkerClient | undefined;
   const instance = new Simulator<any, any, any>({
@@ -327,7 +351,10 @@ function compilerAssets() {
     },
   ));
 }
+/** The problems shown last, for an agent whose game did not run. */
+let shownProblems: BuildDiagnostic[] = [];
 async function showProblems(diagnostics: BuildDiagnostic[]) {
+  shownProblems = diagnostics;
   if (diagnostics.length)
     el("diagnostics").textContent =
       `${diagnostics.length} problem(s). Select one to open its source.`;
@@ -340,7 +367,8 @@ async function showProblems(diagnostics: BuildDiagnostic[]) {
   );
   await workbench.setDiagnostics(diagnostics);
 }
-async function build() {
+/** Builds the project: whether it built, with the diagnostics; undefined while something else runs. */
+async function build(): Promise<{ ok: boolean; diagnostics: BuildDiagnostic[]; error?: string } | undefined> {
   if (busy) return;
   busy = true;
   controls();
@@ -372,6 +400,8 @@ async function build() {
       scenarioEditor?.setClasses(
         (r.metadata?.classes ?? []).map((c: any) => c.name),
       );
+      // A setup changed in the Editor drops what Prepare changed in it (docs/app.md).
+      void app.built(builtSetups).catch((e) => status(String(e), true));
       el("diagnostics").textContent +=
         `\nPackage: ${packageBytes.length} bytes. Ready to simulate or export.`;
       el("dirty").textContent =
@@ -380,24 +410,38 @@ async function build() {
       packageBytes = undefined;
       status("Build failed. See diagnostics.", true);
     }
+    return { ok: !!r.packageBytes, diagnostics };
   } catch (e) {
     packageBytes = undefined;
     el("diagnostics").textContent = String(e);
     status("Compiler failed. Fix the source or build again to restart.", true);
+    return { ok: false, diagnostics: [], error: String(e) };
   } finally {
     busy = false;
     controls();
   }
 }
-/** Plays the project with its simulated players, building it first if it changed. */
-async function play() {
-  if (busy || switching) return;
+/**
+ * Build and run: builds the project if it changed, and runs it on the target, the simulated devices with their simulated players, or the
+ * real root (docs/app.md#build-and-run).
+ */
+async function play(): Promise<boolean> {
+  if (busy || switching) return false;
   status("");
   el("diagnostics").textContent = "";
   await showProblems([]);
   project = await workbench.flush();
   if (!packageBytes || builtSources !== sources()) await build();
-  if (!packageBytes || builtSources !== sources()) return;
+  if (!packageBytes || builtSources !== sources()) return false;
+  if (app.target() === "real") {
+    try {
+      await app.run({ artifact: hexOf(packageBytes), setups: builtSetups });
+    } catch (e) {
+      status(String(e), true);
+      return false;
+    }
+    return true;
+  }
   try {
     await scenarioEditor?.flush();
     project = await workbench.flush();
@@ -425,7 +469,7 @@ async function play() {
     await showProblems(mistakes);
     if (mistakes.some((item) => item.severity === "error")) {
       status("The game cannot be played yet. See the problems.", true);
-      return;
+      return false;
     }
     const game = {
       name: project.name,
@@ -444,17 +488,16 @@ async function play() {
       players: players.code,
       lines: players.lines,
     };
-    const problem = await playGame(game);
-    if (problem) {
-      el("diagnostics").textContent = problem;
-      status(problem, true);
-    }
+    app.simulate(game);
+    return true;
   } catch (e) {
     el("diagnostics").textContent = String(e);
     status(String(e), true);
+    return false;
   }
 }
 button("play").onclick = () => void play();
+button("stage-run").onclick = () => void play();
 function hexOf(bytes: Uint8Array) {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
@@ -528,6 +571,33 @@ async function exportPackage() {
     status(String(e), true);
   }
 }
+/**
+ * The built game as a bundle, one file (docs/setups.md#bundles): the game alone, or with its setups, of which the first is made ready
+ * where it is opened.
+ */
+async function exportBundle(withSetups: boolean) {
+  try {
+    project = await workbench.flush();
+    if (!packageBytes || sources() !== builtSources)
+      throw new Error("Build the current source before exporting a bundle.");
+    const setups = withSetups ? (builtSetups as Parameters<typeof writeBundle>[0]["setups"]) : [];
+    download(builtName + ".tet-bundle", writeBundle({ game: packageBytes, setups }));
+  } catch (e) {
+    status(String(e), true);
+  }
+}
+/** Opens a bundle on the target: its root installs the game, takes its setups and makes the first ready (docs/setups.md#bundles). */
+el<HTMLInputElement>("open-bundle-file").onchange = async (e) => {
+  const input = e.target as HTMLInputElement, file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  try {
+    if (file.size > 4 * 1024 * 1024) throw new Error("This is not a Tet bundle.");
+    await app.openBundle(await file.text());
+  } catch (e) {
+    status(String(e), true);
+  }
+};
 async function exportProject() {
   try {
     project = await workbench.flush();
@@ -659,6 +729,7 @@ async function activateProject(record: StoredProject) {
     simulator = makeSimulator();
     attachSimulation();
     subscribeSimulation();
+    app.close();
     selected = 0;
     for (const id of ["start", "pause", "send-input", "trace"])
       button(id).disabled = true;
@@ -761,7 +832,7 @@ async function reloadFromDisk() {
   }
 }
 if (disk) {
-  document.title = "TET Studio · local workspace";
+  document.title = "Tet · local workspace";
   let checking = false;
   setInterval(async () => {
     if (checking || busy || switching) return;
@@ -778,6 +849,52 @@ if (disk) {
     }
   }, 2000);
 }
+
+/** Takes what changed on disk, as an agent edits the files there; edits of the Editor that are not on disk yet stop it. */
+async function fromDisk() {
+  if (!disk || !(await disk.changed())) return;
+  if (saveRevision !== savedRevision)
+    throw new Error("The Editor has edits that are not on disk yet: ask the person to save them (File → Save)");
+  await activateProject((await library.current())!);
+}
+/** The simulation's agent, once it has loaded; else why not. */
+async function loaded() {
+  const agent = await app.simulator(120000);
+  if (!agent) throw new Error(lastError || "The simulation did not load");
+  return agent;
+}
+/**
+ * What an agent asks through the tet MCP server (docs/tet.md#agents-in-the-app): builds, runs on simulated devices, and what the
+ * simulation's page does (`tetSimulator.agent`, studio/simulator/agent.js).
+ */
+async function agentAnswer(method: string, args: Record<string, unknown>): Promise<unknown> {
+  if (method === "build" || method === "run") {
+    await fromDisk();
+    lastError = "";
+    const built = await build();
+    if (!built) throw new Error("The app is busy: try again in a moment");
+    if (method === "build" || !built.ok) return built;
+    if (app.target() !== "simulated") await app.setTarget("simulated");
+    if (!(await play()))
+      throw new Error([lastError || "The game did not run", ...shownProblems.map((p) => `${p.file ?? ""}:${p.line ?? ""} ${p.message}`)].join("\n"));
+    return (await loaded()).state({});
+  }
+  // A device that the simulation does not have: a new simulation of the same game, with it.
+  if (method === "add" && args.className !== undefined) {
+    const game = app.game();
+    if (!game || !(await app.simulator())) throw new Error("No simulation runs: run one first (simulator_run)");
+    const scenario = game.scenario as { devices: unknown[] };
+    const { name, className, x, y, player, values } = args;
+    app.simulate({ ...game, scenario: { ...scenario, devices: [...scenario.devices,
+      { name, className, x, y, ...(player !== undefined && { player }), ...(values !== undefined && { values }) }] } });
+    return (await loaded()).state({});
+  }
+  const agent = await app.simulator();
+  if (!agent) throw new Error("No simulation runs: run one first (simulator_run)");
+  if (!Object.hasOwn(agent, method)) throw new Error("The simulator cannot " + method);
+  return agent[method](args);
+}
+if (disk) connectAgent(disk.token, agentAnswer);
 
 /** View's panels: shown, and in sight once shown. */
 function panel(id: string): MenuEntry {
@@ -878,7 +995,36 @@ menu = mountMenuBar(el("menu"), [
         enabled: idle,
         run: () => void reloadFromDisk(),
       },
+      {
+        label: "Open bundle…",
+        id: "open-bundle",
+        title: "Installs a bundle's game on the target, takes its setups and makes the first ready",
+        enabled: idle,
+        run: () => el("open-bundle-file").click(),
+      },
       "separator",
+      {
+        label: "Export bundle",
+        id: "export-bundle",
+        title: "Downloads the built game as one file, for Prepare to open",
+        enabled: built,
+        submenu: [
+          {
+            label: "Game alone",
+            id: "export-bundle-game",
+            title: "The built game, without setups",
+            enabled: built,
+            run: () => void exportBundle(false),
+          },
+          {
+            label: "Game and its setups",
+            id: "export-bundle-setups",
+            title: "The built game and its setups: where it is opened, the first is made ready",
+            enabled: () => built() && builtSetups.length > 0,
+            run: () => void exportBundle(true),
+          },
+        ],
+      },
       {
         label: "Export package",
         id: "export-package",
@@ -923,12 +1069,28 @@ menu = mountMenuBar(el("menu"), [
         run: () => void build(),
       },
       {
-        label: "Build and run (simulated devices)",
+        label: "Build and run",
         id: "build-and-run",
         shortcut: "F5",
-        title: "Plays the game on simulated devices, with simulated players, building it first if it changed",
+        title: "Runs the game on the target, building it first if it changed",
         enabled: idle,
         run: () => void play(),
+      },
+      "separator",
+      {
+        label: "Simulated devices",
+        id: "target-simulated",
+        title: "Build and run runs the game on simulated devices, with simulated players",
+        checked: () => app.target() === "simulated",
+        run: () => el<HTMLButtonElement>("target-menu").querySelector<HTMLButtonElement>("[data-target=simulated]")!.click(),
+      },
+      {
+        label: "Real devices",
+        id: "target-real",
+        title: "Build and run installs the game on the real root and starts a test session",
+        checked: () => app.target() === "real",
+        enabled: () => !el<HTMLButtonElement>("target-menu").querySelector<HTMLButtonElement>("[data-target=real]")!.disabled,
+        run: () => el<HTMLButtonElement>("target-menu").querySelector<HTMLButtonElement>("[data-target=real]")!.click(),
       },
     ],
   },

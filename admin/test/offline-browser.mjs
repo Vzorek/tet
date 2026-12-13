@@ -109,8 +109,8 @@ try {
     const asked = (await page.evaluate(() => fakeUsb.calls)).filter(([call]) => call === 'ask');
     assert.ok(asked.every(([, filters, active]) => active && (filters === undefined || filters === '[]')), JSON.stringify(asked));
 
-    // Preparing: the game is installed, and made ready with a click.
-    await page.locator('#switch a:not([aria-current])').click();
+    // Preparing, where the page opens while no game runs: the game is installed, and made ready with a click.
+    assert.equal(new URL(page.url()).hash, '#prepare');
     if (kind === 'serial') {
       await page.locator('#package-file').setInputFiles(game);
       await page.locator('#package').waitFor();
@@ -125,6 +125,26 @@ try {
     page.removeAllListeners('dialog'); page.once('dialog', dialog => dialog.accept('Forest'));
     await page.locator('#map-new').click();
     await page.locator('#map-choice option', { hasText: 'Forest' }).waitFor({ state: 'attached' });
+    // A map icon in a colour for a ticked device (docs/admin.md#map-icons): kept with the setup in the workspace; offline.py checks that the root never hears of it.
+    let marked = '';
+    if (kind === 'serial') {
+      marked = '020000000010';
+      await page.locator(`[data-at="tick ${marked}"]`).check();
+      await page.locator('[data-at="mark"]:not([disabled])').click();
+      await page.locator('.ask.icons [data-at="icon skull"]').click();
+      await page.locator('.ask.icons [data-at="colour #1f5fbf"]').click();
+      await shot(page, 'icons-picker');
+      await page.locator('.ask.icons [data-at="icon give"]').click();
+      await page.locator('#notice', { hasText: 'Map icon given to 1 device.' }).waitFor();
+      await page.locator(`#live-devices [data-at="pick ${marked}"] i.iconed svg.mark[style*="#1f5fbf"]`).waitFor({ state: 'attached' });
+      const setups = await page.evaluate(async () => (await (await import('./browser-store.js')).openBrowserStore()).execute('op=list'));
+      assert.ok(JSON.stringify(setups).includes(`${marked} skull #1f5fbf`), JSON.stringify(setups));
+      // Placed, it stands on the map as its icon.
+      await page.locator(`[data-at="pick ${marked}"]`).click();
+      await page.locator('#board').click();
+      await page.locator(`.dot.iconed[data-at="dot ${marked}"] svg.mark`).waitFor({ state: 'attached' });
+      await shot(page, 'icons-prepare');
+    }
 
     // Running.
     await page.locator('#switch a:not([aria-current])').click();
@@ -140,6 +160,7 @@ try {
       assert.equal(await page.locator('.ask').count(), 0);
       assert.equal(page.url().split('#')[0], url);
     }
+    if (marked) await page.locator(`.dot.iconed[data-at="dot ${marked}"] svg.mark`).waitFor({ state: 'attached' });
     await shot(page, kind + '-running');
     // A value, and a class for a device that waits.
     if (!await page.locator('#panel').isVisible()) await page.locator('#toggle-panel').click();
@@ -167,6 +188,8 @@ try {
     assert.equal(await page.evaluate(() => fakeUsb.asked), 0);
     await page.close(); page = await context.newPage(); await opened();
     await page.locator('#bar.running').waitFor();
+    await page.waitForURL(/#map$/); // A running game opens where it is played.
+    if (marked) await page.locator(`.dot.iconed[data-at="dot ${marked}"]`).waitFor({ state: 'attached' });
     await context.setOffline(false);
 
     // A version that arrives during the game waits, also over a reload, until the page is closed; one that is not whole is never taken.

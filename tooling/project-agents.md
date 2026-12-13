@@ -44,6 +44,17 @@ Leave `authoring.d.ts`, `schwi.d.ts` and `verification/` as they are.
 
 The MCP server `tet` can build, test and read the manual too. Edit the files directly.
 
+## Playing it with the person
+
+While `tet studio` runs with the app open, the MCP server's `simulator_*` tools play the simulation that the person sees: build and
+run it (`simulator_run`), press, hold and release buttons, move devices, add and remove them, pause, step and change the speed, and
+read the state and the event log, in the god view (everything) or the root view (what the organizer's device knows). Use them to
+playtest: run it, play a round as the players would, and read what happened before you say it works. A tool that says the app is
+not open means: ask the person to run `tet studio` and keep it open. `tet docs tet` lists the tools.
+
+`real_state` reads a real game. `real_correct` changes a real game that people are playing: never use it unless the person asks for
+that change.
+
 ## What to know
 
 - Rules run once, when the game is built, to describe it. So `if`, `&&` and `+` cannot look at state: use `.precondition()`, `guards()`, `all()` and `.add()`.

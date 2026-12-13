@@ -10,7 +10,7 @@ build-admin/admin-service workspace build-admin/web 8787 /dev/ttyACM0
 
 ## The parts
 
-- **The page** (`web/`): `app.js` the setups and commands, `live.js` the list and the map, and all texts, in English and Czech.
+- **The page** (`web/`): `app.js` the setups and commands, `live.js` the list and the map, and all texts, in English and Czech; `setups.js` how a workspace's setup follows the game's ([setups changed in Prepare](app.md#setups-changed-in-prepare)), and [bundles](setups.md#bundles).
 - **The workspace** (`src/core.cpp`): setups with their numbers, maps, and which session on which root was played from what. One command in, one new state out.
 - **The root's side** (`src/root.cpp`): `RootProxy` turns what the page asks into lines of the [console](console.md), one at a time, and checks the answers.
 - **A host**: gives both to the page.
@@ -73,7 +73,7 @@ Start and Pause are sent until the root's status shows them done (`retried` in `
 
 ## Where things are kept
 
-- **In the workspace**: setups, maps with their pictures, names of games' values.
+- **In the workspace**: setups with their [map icons](admin.md#map-icons), maps with their pictures, names of games' values.
 - **In the root's notes of the setup** (`Notes`, written by `say` in `src/root.cpp` and by `link`): classes given by hand, places, nicknames.
 - **In the browser**: nicknames for one session, unsaved edits, language, colours.
 
@@ -82,6 +82,18 @@ Every save in the workspace names the version it changes, so that two pages cann
 ## Seeing the game
 
 Every 5 seconds the page reads the root's copy of each device, and who met whom (`device` and `encounters` on the console). The list of devices, this view and the notes have no maximum of their own: the page reads as many devices as the root has, one line each. A read that takes longer than its time fails and asks for a refresh; the notes of a setup hold up to 65535 devices. A device is drawn at the last placed one it met, as told by the game's `onEnter` and `onLeave` and by cards: a game without them shows no one walking. Only a [full root](full-root.md) has these copies.
+
+## In the app
+
+[The app](app.md) holds the page in a frame, with `?app` on its address: the page hides its own switch and name, posts
+`tet-page-mode` to the app each time it shows Prepare or the map, and its link to the flasher leaves the app. The app asks it through
+`window.tetPage`: `run({artifact, setups})` installs a build, takes its setups, and starts a test session (Build and run);
+`gameSetups(setups)` takes the setups of a build. In Studio's simulator the page is the same, run against `SimulatedGame`
+(`studio/simulator`), which `window.tetSimulator` lets add its speed, its step and the god view's places and states
+(`placements`, `fill`, `bar`).
+
+The page opens in Prepare unless the root's first answer shows a game that has begun (`loaded` and `started`): then on the map
+(`opening` in `web/app.js`).
 
 ## Tests
 

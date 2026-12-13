@@ -280,7 +280,26 @@ test("MCP SDK client can initialize, edit and test a bound project", async (t) =
     "build",
     "docs",
     "read_project",
+    "real_correct",
+    "real_state",
     "run_scenario",
+    "simulator_add_device",
+    "simulator_build",
+    "simulator_hold",
+    "simulator_log",
+    "simulator_move",
+    "simulator_pause",
+    "simulator_present_card",
+    "simulator_press",
+    "simulator_release",
+    "simulator_remove_device",
+    "simulator_resume",
+    "simulator_run",
+    "simulator_speed",
+    "simulator_state",
+    "simulator_step",
+    "simulator_take_over",
+    "simulator_withdraw_card",
     "write_project",
   ]);
   const read = await client.callTool({ name: "read_project", arguments: {} });
@@ -388,6 +407,24 @@ test("CLI returns failing exit status and writes successful artifacts", async (t
   await assert.rejects(
     exec(process.execPath, [cli, "build", ws.root, "--json"]),
     (e) => e.code === 1 && JSON.parse(e.stdout).ok === false,
+  );
+});
+
+test("tet bundle writes the game with its setups, or alone", async (t) => {
+  const ws = await fixture(t);
+  const cli = resolve("src/cli.mjs");
+  const { readBundle } = await import("../../admin/web/setups.js");
+  await exec(process.execPath, [cli, "bundle", ws.root, "--json"]);
+  const bundle = readBundle(await readFile(join(ws.root, ".tet/game.tet-bundle"), "utf8"));
+  // The same game as the package beside it, and the setup as `tet build` writes it.
+  assert.deepEqual(Buffer.from(bundle.game), await readFile(join(ws.root, ".tet/game.tet")));
+  assert.deepEqual(bundle.setups, [
+    JSON.parse(await readFile(join(ws.root, ".tet/setups/1.json"), "utf8")),
+  ]);
+  await exec(process.execPath, [cli, "bundle", ws.root, "--json", "--game-only"]);
+  assert.deepEqual(
+    readBundle(await readFile(join(ws.root, ".tet/game.tet-bundle"), "utf8")).setups,
+    [],
   );
 });
 

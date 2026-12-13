@@ -265,6 +265,82 @@ try {
     assert.equal(creates, 1); await off('#tool-ready');
     assert.equal(await runs(), 4);
     await page.unrouteAll({behavior:'ignoreErrors'});
+    if (mode === 'service') {
+      // Build and run, as the app asks it (docs/app.md#build-and-run). The page in the app has no switch of its own, and opens in Prepare
+      // while nothing on the root has begun.
+      const app = await context.newPage(); app.on('pageerror', e => errors.push(e.message));
+      await app.goto(process.env.ADMIN_URL + '/?app'); await app.locator('body[data-ready]').waitFor();
+      assert.equal(new URL(app.url()).hash, '#prepare');
+      assert.equal(await app.locator('#switch').isVisible(), false);
+      const built = values => ({ artifact: packageBytes.toString('hex'), setups: [{ number: 7, name: 'Golden test', game: 'golden', values, devices: '', cards: '' }] });
+      const run = (values = '') => app.evaluate(built => tetPage.run(built), built(values));
+      const asking = app.locator('.ask[role=alertdialog]'), tick = asking.locator('input[type=checkbox]');
+      // A real game goes only once agreed, each time; cancelled, nothing changes.
+      let ran = run();
+      await asking.filter({hasText:'Throw away Golden round?'}).waitFor();
+      assert.equal(await tick.count(), 0);
+      await asking.getByRole('button', {name:'Cancel'}).click();
+      assert.equal(await ran, false);
+      ran = run();
+      await asking.getByRole('button', {name:'Throw away'}).click();
+      assert.equal(await ran, true);
+      // The game's setup is in the workspace, and its test session runs, in Play.
+      await app.locator('#bar.running', {hasText:'Golden test · test'}).waitFor();
+      assert.equal(new URL(app.url()).hash, '#map');
+      // A test session that was played is thrown away after asking, unless told not to ask again.
+      ran = run();
+      await asking.filter({hasText:'Throw away the test session?'}).waitFor();
+      await tick.check();
+      await asking.getByRole('button', {name:'Throw away'}).click();
+      assert.equal(await ran, true);
+      assert.equal(await run(), true);
+      assert.equal(await asking.count(), 0);
+      // A setup changed in Prepare is a patch on the game's, marked, kept over a build with the same setup, and dropped when the game's changes.
+      const changed = () => app.locator('#setup-list .row', {hasText:'7 · Golden test'}).locator('small.changed');
+      await app.locator('#tool-play').click(); await app.locator('.ask button').first().click();
+      await app.locator('#bar.paused').waitFor();
+      const patch = async () => {
+        await app.goto(process.env.ADMIN_URL + '/?app#prepare'); await app.locator('body[data-ready]').waitFor();
+        await app.locator('#setup-list').getByRole('button', {name:/^More: .*Golden test/}).first().click();
+        await app.locator('.menu').getByRole('button', {name:'Edit setup',exact:true}).click();
+        await app.locator('#setup-form [name=info]').fill('hit=5');
+        await app.getByRole('button', {name:'Save setup',exact:true}).click();
+        await changed().waitFor();
+      };
+      await patch();
+      await app.evaluate(built => tetPage.gameSetups(built.setups), built(''));
+      await changed().waitFor();
+      await app.evaluate(built => tetPage.gameSetups(built.setups), built('hit=9'));
+      await app.locator('#notice', {hasText:'The game’s setup Golden test changed, so what was changed here was dropped.'}).waitFor();
+      await changed().waitFor({state:'detached'});
+      // And the way back by hand.
+      await patch();
+      await app.locator('#setup-list .row', {hasText:'7 · Golden test'}).getByRole('button', {name:'Back to the game’s setup'}).click();
+      await asking.filter({hasText:'Back to the game’s setup Golden test?'}).getByRole('button', {name:'Back',exact:true}).click();
+      await changed().waitFor({state:'detached'});
+      // A game that has begun opens in Play.
+      await app.goto(process.env.ADMIN_URL + '/?app'); await app.locator('body[data-ready]').waitFor();
+      await app.waitForURL(/#map$/);
+      // A bundle opens from Prepare's file icon (docs/setups.md#bundles): after a question its game is installed, and its setup comes in
+      // with what Prepare had changed in it and its map icons, and is made ready. Prepare exports it the same way.
+      const { readBundle, writeBundle } = await import('../web/setups.js');
+      const bundled = { number: 9, name: 'Golden bundle', game: 'golden', values: '', devices: '', cards: '',
+        prepared: { name: 'Golden bundle here', values: '', devices: '', cards: '' }, icons: '020000000001 star #d32f2f' };
+      await app.goto(process.env.ADMIN_URL + '/?app#prepare'); await app.locator('body[data-ready]').waitFor();
+      await app.locator('#package-file').setInputFiles({ name: 'golden.tet-bundle', mimeType: 'application/json', buffer: Buffer.from(writeBundle({ game: packageBytes, setups: [bundled] })) });
+      await asking.filter({ hasText: 'Install golden, revision 7, and make Golden bundle here ready?' }).getByRole('button', { name: 'Install', exact: true }).click();
+      await app.locator('#notice', { hasText: /^Ready: golden/ }).waitFor();
+      await app.locator('#setup-list .row', { hasText: '9 · Golden bundle here' }).locator('small.changed').waitFor();
+      await app.locator('#setup-list').getByRole('button', { name: /^More: .*Golden bundle here/ }).first().click();
+      const [file] = await Promise.all([app.waitForEvent('download'), app.locator('.menu').getByRole('button', { name: 'Export bundle: the game and this setup', exact: true }).click()]);
+      const exported = readBundle(await readFile(await file.path(), 'utf8'));
+      assert.deepEqual([Buffer.from(exported.game), exported.setups], [packageBytes, [bundled]]);
+      // What is no bundle says so, and changes nothing.
+      await app.locator('#package-file').setInputFiles({ name: 'other.tet-bundle', mimeType: 'application/json', buffer: Buffer.from('{"format":"other"}') });
+      await app.locator('#notice', { hasText: 'This is not a Tet bundle.' }).waitFor();
+      await app.close();
+      await page.reload(); await page.locator('body[data-ready]').waitFor();
+    }
     // Without an answer it knows nothing, and offers nothing that changes the root.
     await page.route('**/api/root', route => route.abort());
     await page.reload();

@@ -21,7 +21,7 @@ const focused = () =>
   );
 const expanded = (id) => page.locator(id).getAttribute("aria-expanded");
 try {
-  await page.goto(process.env.STUDIO_URL || "http://127.0.0.1:5187");
+  await page.goto(new URL("?open=editor", process.env.STUDIO_URL || "http://127.0.0.1:5187").href);
   await page.locator("#files [role=treeitem]").first().waitFor({ timeout: 60000 });
   assert.deepEqual(
     await page.locator("#studio-menubar > li > button").allTextContents(),

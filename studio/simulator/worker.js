@@ -20,11 +20,13 @@ const methods = {
   },
   /// Lets time pass, unless it stands.
   play(seconds) {
-    if (game.running)
+    if (!game.frozen)
       game.play(seconds);
 
     return game.view();
   },
+  /// What the next game of the project takes up again (docs/app.md).
+  keep: () => game.keep(),
   /// A second, while time stands.
   step() {
     game.play(1);
@@ -40,9 +42,14 @@ const methods = {
   },
   hold(i, button, on) { game.hold(i, button, on); },
   press(i, button) { return game.press(i, button); },
-  /// Player `i`, taken over, holds card `card` to the station they touch, or takes it away again.
-  present(i, card) { game.present(i, game.frame.cards[card].name); return game.view(); },
+  /// Player `i`, taken over, holds card `card` to `station`, by default the one they touch, for `input`, or takes it away again.
+  present(i, card, station, input) {
+    const presented = game.present(i, game.frame.cards[card].name, station, input);
+    return { ...game.view(), presented };
+  },
   withdraw(card) { game.withdraw(card); return game.view(); },
+  power(i, on) { game.power(i, on); return game.view(); },
+  log: (since, limit, trace) => game.log(since, limit, trace),
 };
 
 self.onmessage = async ({ data: { id, method, args } }) => {
