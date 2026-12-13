@@ -58,6 +58,9 @@ A row does not give the values that come from it; the setup tool works them out 
 - **`<graph>.neighbours(<node>)`**: a bit for each name linked to the row's node, bit `i` for the `i`-th name: `B` above
   gets `5`, for `A` and `C`.
 
+A row without a class gets the values of every class a device may play that reads them, for whichever it plays; a
+name that is in none of their lists gets none.
+
 The graph itself goes to no device: each device has only its own row. On the admin page these are values of the rows
 like any other, which the organizer may change by hand.
 
