@@ -1,7 +1,7 @@
 # Flasher
 
 A web page that puts Tet's firmware on a device over USB, in Chrome, Edge or a recent Firefox. It is served by GitHub Pages
-together with the firmware and the [admin page](admin.md): a version tag (`v*`) builds the firmware of every device type and adds it
+together with the firmware, [the app](app.md) and the [admin page](admin.md): a version tag (`v*`) builds the firmware of every device type and adds it
 there as a release.
 
 ## The site
@@ -9,15 +9,23 @@ there as a release.
 `https://tet.vzorek.com/` has:
 
 - `/`: the flasher;
+- `/app/`: [the app](app.md), Studio with its compiler and simulator, and the admin page that needs no service at `/app/admin/` in
+  it, for real devices;
 - `/admin/`: the [admin page](admin.md) that needs no service, with a board at the browser's USB as the root
-  ([how it works](admin-internals.md#the-hosts));
+  ([how it works](admin-internals.md#the-hosts)): the app without its Editor;
 - `/firmware/`: `index.json` and the firmware's files.
 
-Each page links to the other from its bar: the flasher by the eye (**Admin page**), the admin page by the chip (**Flasher**). The
-flasher asks first when leaving loses its list of devices done or its console, and offers no link while it writes; the admin page
-asks first while a root is connected, as leaving lets go of it. Each page has its own service worker, beside it, which keeps that
-page's files only (`keep.cmake`): the flasher's in `/`, under the name `tet-flasher`, the admin page's in `/admin/`, under
-`tet-admin`. A browser keeps them apart by scope, the nearer one serving `/admin/`.
+The flasher links to the app by the eye (**Tet**), and the admin page, also in the app, to the flasher by the chip (**Flasher**).
+The flasher asks first when leaving loses its list of devices done or its console, and offers no link while it writes; the admin
+page asks first while a root is connected, as leaving lets go of it. Each page has its own service worker, beside it, which keeps
+that page's files only (`keep.cmake`): the flasher's in `/`, under the name `tet-flasher`, the admin page's in `/admin/`, under
+`tet-admin`, the app's in `/app/`, under `tet-app`, with the admin page in it, which has none of its own. A browser keeps them apart
+by scope, the nearest one serving a page. The app and `/admin/` are of one origin, and share what the browser keeps: the workspace
+of the admin page that needs no service is the same in both.
+
+The app's compiler needs a page isolated from other sites (`crossOriginIsolated`), which GitHub Pages cannot say in its headers. The
+app's service worker adds them (`Cross-Origin-Opener-Policy`, `Cross-Origin-Embedder-Policy`; `ISOLATED` of `keep.cmake`), and the
+app loads once more on its first visit, when that worker first serves it (`studio/src/main.ts`).
 
 ## Using it
 
@@ -52,20 +60,22 @@ prefix>`, `lang=en|cs`, `speed=921600|460800|115200`, `erase=1`, `log`.
   `flash_files`, and the photos, under their hashes into `STAGE/files/`, and one entry for each device into
   `STAGE/entries.json`. A new device folder needs no change to the script.
 - **`site SITE STAGE…`** adds the entries to `SITE/firmware/index.json`, copies their files into `SITE/firmware/files/`, drops old
-  builds and the files that only they used, and puts the flasher's page at `SITE/` and the admin page at `SITE/admin/`. Both are
-  built anew each time, before anything of the old ones is removed, so a page that does not build leaves the site's pages as they
+  builds and the files that only they used, and puts the flasher's page at `SITE/`, the admin page at `SITE/admin/` and the app at
+  `SITE/app/`. All are built anew each time, before anything of the old ones is removed, so a page that does not build leaves the site's pages as they
   were. The flasher's page needs npm (esptool-js); the admin page is the WebAssembly build of `admin/` with Emscripten (`emcmake`),
   configured with `-DADMIN_FLASHER=../`, which gives it its link to the flasher (`admin_page`); without `emcmake` on `PATH`,
-  `site` refuses.
+  `site` refuses. The app is Studio's build (`npm run build` in `studio/`, after its WebAssembly, so Node.js 24 and Emscripten
+  too), with a copy of the admin page at `app/admin/` whose link to the flasher is `../../` and whose service worker is dropped
+  (`app_page`); `--studio DIR` takes a Studio built already, such as `studio/dist`.
 - **`publish [STAGE]`** builds unless given a stage, takes the `firmware` branch of `origin`, runs `site` on it, and pushes it back
   as a single commit without parents. It pushes with `--force-with-lease`; if another publish came in between, it starts again
   from the new tip, up to five times.
 
 The Action has three jobs: `build` in the `espressif/idf:v6.1` container, on a push to any branch but `firmware` that changes
 what firmware or the pages are made of (`devices/`, `include/`, `bricks.commit`, the flasher's page, the admin page's `admin/web/`,
-`admin/offline/`, `admin/src/`, `admin/include/` and `admin/CMakeLists.txt`, `scripts/firmware.py`, the workflow), on every `v*`
-tag and on `workflow_dispatch`; `publish`, only for a tag or `workflow_dispatch`, which installs Emscripten (`setup-emsdk`, a
-pinned version, cached) and runs `publish stage` with the build's artifact; `deploy`, which deploys the tip of the
+`admin/offline/`, `admin/src/`, `admin/include/` and `admin/CMakeLists.txt`, the app's `studio/`, `ts/` and `simulator/`,
+`scripts/firmware.py`, the workflow), on every `v*` tag and on `workflow_dispatch`; `publish`, only for a tag or
+`workflow_dispatch`, which installs Node.js 24 (`setup-node`) and Emscripten (`setup-emsdk`, a pinned version, cached) and runs `publish stage` with the build's artifact; `deploy`, which deploys the tip of the
 `firmware` branch to GitHub Pages. `workflow_dispatch` with `deploy_only` runs `deploy` alone. Builds of one branch cancel the older ones still running, except on `main`, whose every commit
 is kept. Deploys are in one concurrency group: a waiting deploy is replaced by a newer one, which deploys a tip that has
 everything. The build caches ccache and the component manager's downloads, keyed by `bricks.commit` and the locks.

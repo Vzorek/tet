@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Tests of firmware.py without ESP-IDF: which folders are firmware, what device.json must hold, photos, index.json's pruning,
-and what the site holds: the flasher's page, the admin page at admin/, the firmware."""
+and what the site holds: the flasher's page, the app at app/, the admin page at admin/, the firmware."""
 import argparse
 import copy
 import json
 import pathlib
+import shutil
 import sys
 import tempfile
 import unittest
@@ -129,7 +130,7 @@ class Index(unittest.TestCase):
 
 
 class Site(unittest.TestCase):
-    """site with stand-ins for the pages, which need npm and Emscripten: page/admin_page are checked by flasher/test/page.mjs."""
+    """site with stand-ins for the pages, which need npm and Emscripten: page, admin_page and app_page are checked by flasher/test/page.mjs."""
     def setUp(self):
         self.scratch = tempfile.TemporaryDirectory()
         self.root = pathlib.Path(self.scratch.name)
@@ -152,15 +153,18 @@ class Site(unittest.TestCase):
     def site(self, admin=None):
         flasher = self.folder('page', {'index.html': 'flasher', 'sw.js': "'index.html'"})
         admin = admin or (lambda builds, jobs: self.folder('admin-wasm/static', {'index.html': 'admin', 'core.wasm': '', 'sw.js': "'index.html'"}))
-        with mock.patch.object(firmware, 'page', lambda builds: flasher), mock.patch.object(firmware, 'admin_page', admin):
+        app = lambda builds, jobs, admin, studio: self.folder('app', {'index.html': 'app', 'sw.js': "'index.html'"})
+        with mock.patch.object(firmware, 'page', lambda builds: flasher), mock.patch.object(firmware, 'admin_page', admin), \
+                mock.patch.object(firmware, 'app_page', app):
             firmware.site(argparse.Namespace(site=self.out, stages=[self.stage], keep=20, main='main', branches=None, bench=False,
-                                             builds=self.root / 'builds', j='2'))
+                                             builds=self.root / 'builds', j='2', studio=None))
 
     def test_the_site_has_the_flasher_the_admin_page_and_the_firmware(self):
         self.site()
         self.assertEqual((self.out / 'index.html').read_text(), 'flasher')
         self.assertEqual((self.out / 'admin/index.html').read_text(), 'admin')
         self.assertTrue((self.out / 'admin/core.wasm').is_file() and (self.out / 'admin/sw.js').is_file())
+        self.assertEqual((self.out / 'app/index.html').read_text(), 'app')
         self.assertEqual([b['device'] for b in json.loads((self.out / 'firmware/index.json').read_text())['builds']], ['a'])
         self.assertTrue((self.out / 'firmware/files/a.bin').is_file() and (self.out / '.nojekyll').is_file())
 
@@ -177,6 +181,21 @@ class Site(unittest.TestCase):
         with self.assertRaisesRegex(firmware.Refused, 'emcmake'):
             self.site(broken)
         self.assertEqual((self.out / 'admin/index.html').read_text(), 'admin')
+
+    @unittest.skipUnless(shutil.which('cmake'), 'needs cmake')
+    def test_the_app_is_studio_with_the_admin_page_in_it_kept_and_isolated(self):
+        studio = self.folder('studio', {'index.html': '<html lang="en"><body>', 'hosted-files.txt': ''})
+        (studio / 'assets').mkdir()
+        (studio / 'assets/main.js').write_text('')
+        admin = self.folder('admin-wasm/static', {'index.html': '<html lang="en" data-offline data-flasher="../">', 'core.wasm': '', 'sw.js': ''})
+        app = firmware.app_page(self.root / 'builds', '2', admin, studio)
+        self.assertIn('data-keep', (app / 'index.html').read_text())
+        self.assertIn('data-flasher="../../"', (app / 'admin/index.html').read_text())
+        self.assertFalse((app / 'admin/sw.js').exists() or (app / 'hosted-files.txt').exists())
+        worker = (app / 'sw.js').read_text()
+        self.assertIn('isolated = true', worker)
+        for name in ('index.html', 'assets/main.js', 'admin/core.wasm', 'admin/index.html'):
+            self.assertIn(f"'{name}': '", worker)
 
     def test_without_emscripten_the_admin_page_is_refused(self):
         with mock.patch.object(firmware.shutil, 'which', lambda name: None):
