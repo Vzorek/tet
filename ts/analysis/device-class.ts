@@ -7,7 +7,7 @@ import {
 import {
   InvalidDefinition, applications, callbackPartNames, containerActions, ruleArms, type CallbackEffect, type CallbackPart, type Action, type AdapterDeclaration, type Application, type Callback, type Capture, type Container, type DeviceTypeBudget, type EnvironmentInitializer, type FieldScope,
   type Initializer, type GameModel, type NeighborCondition, type NeighborhoodDeclaration, type ObservationKind, type Operand,
-  type Operation, type PackageMetadata, type PhysicalField, type Predicate, type TransactionRole,
+  type Operation, type PackageMetadata, type PhysicalField, type ScheduleStep, type Predicate, type TransactionRole,
   type Corrections, type RuleArm, type RootTimelineEvent, type SetupKey, type SetupSource, type SharedValue, type DeviceValues, type NamesList, type Nested, sharedKinds, sharedOperations, type Target,
 } from "./game-model.js";
 import { deviceLimits } from "./device-limits.js";
@@ -17,8 +17,11 @@ import { frameProblems, partialFrames } from "./partial-frames.js";
 import { maxId } from "./layout.js";
 import { compareUtf8, stableSetupKey, utf8Length, type SetupKeyHash } from "./setup-keys.js";
 import { invariantBundle, invariantCode } from "./invariants.js";
+import { scheduleClocks } from "./runtime-package.js";
 
 const maxEntries = 32;
+/** Steps of a game's schedule at most (`PackageIndex::Step::max`). */
+const maxScheduleSteps = 64;
 const maxElements = 64;
 // Games with a full root only: the owner link's bound on one operation's recorded words, set when its datagram held
 // 184 bytes (9 of link envelope and 48 of worst-case codec overhead left 25 u32 words with the opcode). The runtime's
@@ -166,6 +169,7 @@ export function readDeviceClasses(
   let expectedHours: number | undefined;
   let autoMergeAfter: number | undefined;
   let invariantsNode: Expr | undefined;
+  let scheduleNode: Expr | undefined;
   for (const problem of definition.trace.problems) {
     fail({ value: undefined, at: locAt(problem.site, problem.arg < 0 ? [] : [{ arg: problem.arg }]) }, problem.message);
   }
@@ -173,8 +177,9 @@ export function readDeviceClasses(
     if (wrapper.args.length !== 1) fail(wrapper, "definePackage requires one static object.");
     const options = properties(argOf(wrapper, 0),
       ["root", "corrections", "classes", "adapters", "neighborhood", "deviceTypes",
-        "expectedHours", "autoMergeAfter", "invariants"], "package");
+        "expectedHours", "autoMergeAfter", "invariants", "schedule"], "package");
     invariantsNode = options.get("invariants");
+    scheduleNode = options.get("schedule");
     neighborhoodNode = options.get("neighborhood");
     deviceTypesNode = options.get("deviceTypes");
     const root = options.get("root");
@@ -3274,6 +3279,61 @@ export function readDeviceClasses(
       });
       (game.requests ??= []).push({
         name: request.name, code: request.code, captures: request.captures, ...rule, sourceNode: nodeOf(request.call),
+      });
+    }
+
+    // The game's schedule (docs/rules.md#schedule): each step's action, clock and time, and for a step that sends a
+    // timeline event, the root's event that sends it as one of its rules would.
+    if (definition === gameClass && scheduleNode) {
+      const items = itemsOf(scheduleNode);
+      if (!items) fail(scheduleNode, "Give the schedule as an array of steps.");
+      if (items.length > maxScheduleSteps) fail(scheduleNode, `A schedule has at most ${maxScheduleSteps} steps.`);
+      metadata.schedule = items.map((item, index): ScheduleStep => {
+        const step = properties(item, ["do", "send", "at", "prepared"], "schedule step");
+        const what = step.get("do");
+        const send = step.get("send");
+        if (!what === !send) fail(item, 'A schedule step either does "start", "pause", "provision" or "endProvision", or sends a timeline event.');
+        const action = what ? literalOf(what) : "send";
+        if (what && !["start", "pause", "provision", "endProvision"].includes(action as string)) {
+          fail(what, 'A schedule step does "start", "pause", "provision" or "endProvision".');
+        }
+        const preparedNode = step.get("prepared");
+        const prepared = preparedNode ? literalOf(preparedNode) : false;
+        if (typeof prepared !== "boolean") fail(preparedNode, "Use a literal boolean prepared option.");
+        if (prepared && action !== "start" && action !== "pause") {
+          fail(preparedNode, "Only a start or a pause is prepared: it is the one entry a device applies by its own clock.");
+        }
+        const at = step.get("at");
+        const timing = at && callOf(at.value);
+        if (!timing || !scheduleClocks.includes(timing.kind as typeof scheduleClocks[number])) {
+          fail(at ?? item, "A schedule step's time is gameTime(ms), after(ms) or sinceStart(ms).");
+        }
+        const amount = argOf(timing, 0);
+        const field = scalarCode(amount?.value);
+        let key: number | undefined;
+        if (field !== undefined) {
+          const param = game.fields[field - 1];
+          if (param.section !== "params" || param.initializer?.kind !== "bundle") {
+            fail(amount, "A schedule time is a literal or a setup param of the game, not a runtime one.");
+          }
+          key = param.initializer.key;
+        }
+        const ms = key === undefined ? milliseconds(amount) : 0;
+        if (send) {
+          const call = callOf(send.value);
+          if (!call || call.kind !== "TimelineEvent.send") fail(send, "A schedule step sends a timeline event of the game: alarm.send({ ... }).");
+          const note = declared(timelineEvents, ownerOf(call), "timeline event").timelineEvent;
+          if (note.once) {
+            fail(send, `Timeline event "${note.name}" is declared once, so the schedule does not send it: the build proves ` +
+              "once only of the game's rules. Drop once, or send it from a rule.");
+          }
+          game.operations.push({
+            name: `schedule ${index}`, key: `schedule ${index}`, predicate: 0, sourceNode: nodeOf(send), captures: [],
+            reconcile: [], rejectOnSubmit: true, apply: [readAction(call, undefined, "root")], schedule: index,
+          });
+        }
+        return { action: action as ScheduleStep["action"], clock: timing.kind as ScheduleStep["clock"], ms,
+          ...(key !== undefined ? { key } : {}), prepared };
       });
     }
 

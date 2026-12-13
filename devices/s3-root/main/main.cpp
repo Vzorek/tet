@@ -676,6 +676,12 @@ class Console {
             session_console::cancel(*m_node, in, now_ms());
         } else if (name == "timeline") {
             result = session_console::list(*m_node);
+        } else if (name == "schedule") {
+            result = session_console::steps(*m_node, now_ms());
+        } else if (name == "next") {
+            result = session_console::expedite(*m_node, now_ms());
+        } else if (name == "skip") {
+            session_console::skip(*m_node, in, now_ms());
         } else if (name == "provision") {
             corrections_console::provision(*m_node, in, now_ms());
         } else if (name == "correct") {

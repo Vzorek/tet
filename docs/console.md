@@ -118,11 +118,23 @@ Restarts. The only answer is `TET RESTARTING`.
 
 ### `cancel <n>`
 
-*Root.* Cancels the scheduled start or pause numbered `<n>`, before it takes effect. It stays in the timeline, and no longer counts. Not in provisioning.
+*Root.* Cancels the scheduled start or pause numbered `<n>`, before it takes effect. It stays in the timeline, and no longer counts. Not in provisioning. One of the [game's schedule](sessions.md#the-games-schedule) is then skipped.
+
+### `schedule`
+
+*Root.* Prints `TET STEP <n> <action> <clock> <ms> <prepared> <state>` for each step of the [game's schedule](rules.md#schedule): its number; `start`, `pause`, `provision`, `provisioned` or `send`; `game`, `after` or `sinceStart`, and how many ms; 1 if prepared; `done <time>`, `prepared <at>` or `waiting`. The step's number hexadecimal, times decimal. Result: how many steps there are.
+
+### `next`
+
+*Root.* Does the next prepared step of the schedule now, and cancels its scheduled entry; the steps after it count from now. Result: the step's number. Not in provisioning.
+
+### `skip <n>`
+
+*Root.* Skips step `<n>` (hexadecimal) of the schedule: it is as done now, without doing it. Not in provisioning.
 
 ### `timeline`
 
-*Root.* Prints `TET ENTRY <n> <kind> <time> [<at>] [cancelled]` for each start, pause, cancel and begin or end of provisioning: its number; `start`, `pause`, `cancel`, `provision` or `provisioned`; the session time it was pushed at, in decimal ms; for a scheduled one the time it takes effect at, for a cancel the number it cancels. Game events are not listed. Result: how many entries the timeline has.
+*Root.* Prints `TET ENTRY <n> <kind> <time> [<at> [step <s>]|<target>] [cancelled]` for each start, pause, cancel, mark of the schedule and begin or end of provisioning: its number; `start`, `pause`, `cancel`, `done`, `provision` or `provisioned`; the session time it was pushed at, in decimal ms; for a scheduled one the time it takes effect at, and the step of the schedule it is, if any; for a cancel the number it cancels, for a mark the step done; numbers of entries and steps hexadecimal. Game events are not listed. Result: how many entries the timeline has.
 
 ### `provision on|off`
 
@@ -183,7 +195,7 @@ Result: 1 if the object is in the library.
 
 ### `drop`, `data <bytes>`, `put`
 
-Upload an object of up to 64 KiB: `drop` clears the buffer, each `data` adds hexadecimal digits to it, `put` stores it. Result of `data`: bytes in the buffer; of `put`: the object's id. One of another [format version](storage.md#format-version) is refused and not stored: `TET ERROR put: this game needs Tet format 5; this device has format 4: reflash this device with a newer Tet`.
+Upload an object of up to 64 KiB: `drop` clears the buffer, each `data` adds hexadecimal digits to it, `put` stores it. Result of `data`: bytes in the buffer; of `put`: the object's id. One of another [format version](storage.md#format-version) is refused and not stored: `TET ERROR put: this game needs Tet format 6; this device has format 5: reflash this device with a newer Tet`.
 
 ## Looking at a game
 

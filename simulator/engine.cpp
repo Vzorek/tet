@@ -735,8 +735,8 @@ std::size_t Engine::command(const std::string& line) {
     std::string name;
     in >> name;
 
-    if (name != "create" && name != "start" && name != "pause" && name != "cancel")
-        throw std::invalid_argument("command must be create, start, pause or cancel");
+    if (name != "create" && name != "start" && name != "pause" && name != "cancel" && name != "next")
+        throw std::invalid_argument("command must be create, start, pause, cancel or next");
 
     std::size_t out = 0;
     m_impl->act(0, [&](Node& root, std::uint64_t local) {
@@ -744,6 +744,8 @@ std::size_t Engine::command(const std::string& line) {
             root.create_session(m_impl->setup, local);
         else if (name == "cancel")
             session_console::cancel(root, in, local);
+        else if (name == "next")
+            out = root.expedite(local);
         else
             out = session_console::boundary(root, name == "start", in, local);
     });

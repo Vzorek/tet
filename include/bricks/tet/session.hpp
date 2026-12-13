@@ -47,6 +47,11 @@ class Session {
         return false;
     }
 
+    /// Root: step `step` of the game's schedule sends its timeline event (docs/rules.md#schedule); whether it was made.
+    virtual bool step(std::size_t, std::uint64_t) {
+        return false;
+    }
+
     /// A frame that is neither session control nor cache traffic. Sender is the original transport sender; `rssi` its
     /// signal strength in dBm, if measured on a frame straight from the sender.
     virtual void receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms,

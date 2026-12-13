@@ -83,15 +83,21 @@ struct TimelineEntry {
     static constexpr std::uint8_t scheduled_start = 0xfa;
     /// A pause that takes effect at `at`, by each device's own clock.
     static constexpr std::uint8_t scheduled_pause = 0xf9;
+    /// Step `target` of the game's schedule was done, or skipped, at `time` (docs/rules.md#schedule); only the root
+    /// reads it.
+    static constexpr std::uint8_t step_done = 0xf8;
     /// Game types are 1 to this; the build numbers them by name from 1.
-    static constexpr std::uint8_t last_game_type = 0xf8;
+    static constexpr std::uint8_t last_game_type = 0xf7;
     /// Argument bytes of one game event: one byte counts them, a transport length.
     static constexpr std::size_t max_args = 255;
 
     std::uint8_t type = 0;
     std::uint64_t time = 0;
     std::uint64_t at = 0;     ///< A scheduled start's or pause's session time; 0 for any other entry.
-    std::uint32_t target = 0; ///< A cancel's: the index of the entry it cancels.
+    std::uint32_t target = 0; ///< A cancel's: the index of the entry it cancels; a `step_done`'s: the step.
+    /// A scheduled start's or pause's: 0 if the organizer scheduled it, else 1 + the step of the game's schedule that
+    /// prepared it.
+    std::uint32_t step = 0;
     /// A game event's data at the widths its package declares, which a device decodes with the package and a relay
     /// passes on without it: docs/storage.md.
     std::vector<std::uint8_t> args{};
@@ -134,9 +140,9 @@ struct TimelineEntry {
         std::size_t out = 1 + detail::varint_size(previous ? time - *previous : time);
 
         if (scheduled())
-            out += detail::varint_size(at - time);
+            out += detail::varint_size(at - time) + detail::varint_size(step);
 
-        if (type == cancel)
+        if (type == cancel || type == step_done)
             out += detail::varint_size(target);
 
         if (!game())
@@ -168,8 +174,11 @@ struct Timeline {
     static constexpr std::size_t capacity = bayou::max_datagram_bytes - (register_header_bytes + 2 + 8);
     /// Bytes of a start or pause after another entry, at its widest: the type and a difference of up to a u32.
     static constexpr std::size_t boundary_bytes = 1 + 5;
-    /// Bytes of a scheduled start or pause at its widest: a start's, and how much later it takes effect, up to a u32.
-    static constexpr std::size_t scheduled_bytes = 1 + 5 + 5;
+    /// Bytes of a scheduled start or pause at its widest: a start's, how much later it takes effect, up to a u32, and
+    /// the step of the game's schedule that prepared it, of at most 255.
+    static constexpr std::size_t scheduled_bytes = 1 + 5 + 5 + 2;
+    /// Bytes of a `step_done` at its widest: the type, a difference of up to a u32, and the step.
+    static constexpr std::size_t step_bytes = 1 + 5 + 2;
     /// Bytes of a cancel at its widest: the type, a difference of up to a u32, and the index of an entry: fewer than
     /// 16,384 fit (`capacity`), two varint bytes.
     static constexpr std::size_t cancel_bytes = 1 + 5 + 2;
@@ -211,13 +220,16 @@ struct Timeline {
         for (std::size_t i = 0; i < _entries.size(); ++i) {
             const auto& event = _entries[i];
 
-            if (!event.game() && !event.boundary() && !event.provisioning() && event.type != TimelineEntry::cancel)
+            if (!event.game() && !event.boundary() && !event.provisioning() && event.type != TimelineEntry::cancel &&
+                event.type != TimelineEntry::step_done)
                 return false;
 
             if ((!event.game() && !event.args.empty()) || event.args.size() > TimelineEntry::max_args)
                 return false;
 
-            if ((!event.scheduled() && event.at != 0) || (event.type != TimelineEntry::cancel && event.target != 0))
+            if ((!event.scheduled() && (event.at != 0 || event.step != 0)) ||
+                (event.type != TimelineEntry::cancel && event.type != TimelineEntry::step_done && event.target != 0) ||
+                event.step > 256 || (event.type == TimelineEntry::step_done && event.target > 255))
                 return false;
 
             if (previous && (event.time < *previous || event.time - *previous > std::numeric_limits<std::uint32_t>::max()))
@@ -236,7 +248,7 @@ struct Timeline {
                 return false;
 
             if (event.type == TimelineEntry::cancel) {
-                if (provisioning || event.target >= i || !_entries[event.target].scheduled() || cancelled[event.target])
+                if (event.target >= i || !_entries[event.target].scheduled() || cancelled[event.target])
                     return false;
 
                 cancelled[event.target] = true;
@@ -322,9 +334,11 @@ struct Timeline {
     }
 
     /// The phase the session is in: its starts, pauses, cancels, and begins and ends of provisioning pushed so far, a
-    /// scheduled start or pause counted when pushed. A correction belongs to one (`partial::Correction`).
+    /// scheduled start or pause counted when pushed; not the schedule's marks. A correction belongs to one
+    /// (`partial::Correction`).
     std::uint32_t phase() const {
-        return static_cast<std::uint32_t>(_entries.size() - game_events());
+        const auto marks = std::ranges::count(_entries, TimelineEntry::step_done, &TimelineEntry::type);
+        return static_cast<std::uint32_t>(_entries.size() - game_events() - marks);
     }
 
     /// The latest time a start or pause took effect, among those in effect on a device whose clock says `now`
@@ -443,7 +457,7 @@ struct Timeline {
      * @throws std::runtime_error If `at` is not later, it is more than a u32 of ms later, it does not fit with
      * `reserve` bytes left, or the session lasted too long.
      */
-    void schedule(bool start, std::uint64_t time, std::uint64_t at, std::size_t reserve = 0) {
+    void schedule(bool start, std::uint64_t time, std::uint64_t at, std::size_t reserve = 0, std::uint32_t step = 0) {
         time = std::max(time, last_time());
 
         if (at <= time)
@@ -452,8 +466,47 @@ struct Timeline {
         if (at - time > std::numeric_limits<std::uint32_t>::max())
             throw std::runtime_error("that time is too far ahead");
 
-        append({.type = start ? TimelineEntry::scheduled_start : TimelineEntry::scheduled_pause, .time = time, .at = at},
+        append({.type = start ? TimelineEntry::scheduled_start : TimelineEntry::scheduled_pause, .time = time, .at = at,
+                .step = step},
                reserve);
+    }
+
+    /**
+     * @brief Appends, at `time`, that step `step` of the game's schedule was done or skipped.
+     * @throws std::runtime_error If it does not fit with `reserve` bytes left, or the session lasted too long.
+     */
+    void done(std::size_t step, std::uint64_t time, std::size_t reserve = 0) {
+        append({.type = TimelineEntry::step_done, .time = std::max(time, last_time()),
+                .target = static_cast<std::uint32_t>(step)},
+               reserve);
+    }
+
+    /**
+     * @brief The session time at which game time reaches `game_time`, by the starts and pauses in effect; nothing if the
+     * session is paused before it, with no start after.
+     */
+    std::optional<std::uint64_t> reach(std::uint64_t game_time) const {
+        std::uint64_t elapsed = 0;
+        std::optional<std::uint64_t> started;
+
+        for (const auto i : in_effect()) {
+            const auto& event = _entries[i];
+
+            if (event.starts() && !started) {
+                started = event.effective();
+            } else if (event.pauses() && started) {
+                if (elapsed + (event.effective() - *started) >= game_time)
+                    return *started + (game_time - elapsed);
+
+                elapsed += event.effective() - *started;
+                started.reset();
+            }
+        }
+
+        if (started)
+            return *started + (game_time - std::min(game_time, elapsed));
+
+        return std::nullopt;
     }
 
     /**
@@ -532,8 +585,8 @@ struct Admission {
  * Format, little endian: 'R', u64 seq, u32 session, the root's 6-byte id, u64 game, u16 setup, u64 setup hash, u8 root
  * type, then a varint count of timeline entries, each: u8 type, the time as a varint (the first absolute, the others the
  * difference from the one before), for a scheduled start or pause the varint ms from that time to when it takes
- * effect, for a cancel the varint index of the entry it cancels, and for a game event a u8 argument count and the
- * arguments. The admissions are not in
+ * effect and the varint step of the game's schedule that prepared it (0: none), for a cancel the varint index of the
+ * entry it cancels, for a `step_done` the varint step, and for a game event a u8 argument count and the arguments. The admissions are not in
  * it: the journal keeps each in a record of its own (`encode(const Admission&)`), and they do not travel.
  */
 struct Register {
@@ -594,7 +647,8 @@ constexpr std::string_view register_remedy = "reflash the root with the Tet of t
 /**
  * Timeline entries as the register encodes them, without their count: each a u8 type, its time as a varint (the
  * difference from `previous`, absolute when there is none), for a scheduled start or pause how much later it takes
- * effect as a varint, for a cancel the index of the entry it cancels as a varint, and for a game event a u8 count of
+ * effect and its schedule step as varints, for a cancel the index of the entry it cancels and for a `step_done` its
+ * step as a varint, and for a game event a u8 count of
  * argument bytes and the bytes.
  */
 inline void put_entries(std::vector<std::uint8_t>& out, std::span<const TimelineEntry> events,
@@ -604,10 +658,12 @@ inline void put_entries(std::vector<std::uint8_t>& out, std::span<const Timeline
         put_varint(out, previous ? event.time - *previous : event.time);
         previous = event.time;
 
-        if (event.scheduled())
+        if (event.scheduled()) {
             put_varint(out, event.at - event.time);
+            put_varint(out, event.step);
+        }
 
-        if (event.type == TimelineEntry::cancel)
+        if (event.type == TimelineEntry::cancel || event.type == TimelineEntry::step_done)
             put_varint(out, event.target);
 
         if (!event.game())
@@ -625,10 +681,12 @@ inline void get_entries(Reader& in, std::uint64_t count, std::vector<TimelineEnt
         const auto time = get_varint(in, events.empty() ? 61 : 32);
         event.time = events.empty() ? time : events.back().time + time;
 
-        if (event.scheduled())
+        if (event.scheduled()) {
             event.at = event.time + get_varint(in, 32);
+            event.step = static_cast<std::uint32_t>(get_varint(in, 14));
+        }
 
-        if (event.type == TimelineEntry::cancel)
+        if (event.type == TimelineEntry::cancel || event.type == TimelineEntry::step_done)
             event.target = static_cast<std::uint32_t>(get_varint(in, 14));
 
         if (event.game()) {

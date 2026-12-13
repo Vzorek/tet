@@ -104,7 +104,8 @@ function validateCards(list: unknown) {
 }
 /**
  * A command action as the engine takes it (`Engine::command`): `start`, or `start +<in>` scheduled `in` ms of the
- * session clock later, or `cancel <entry>` of a scheduled entry by its number in the timeline (docs/tet.md).
+ * session clock later, `cancel <entry>` of a scheduled entry by its number in the timeline, or `next`, the schedule's
+ * next prepared step now (docs/tet.md).
  */
 export function commandLine(a: { name: string; in?: number; entry?: number }): string {
   if (a.name === "cancel") return `cancel ${(a.entry ?? 0).toString(16)}`;
@@ -127,7 +128,7 @@ export function validateAction(
       throw new Error("Invalid input name");
   } else if (a.type === "withdraw") card();
   else if (a.type === "command") {
-    if (!["create", "start", "pause", "cancel"].includes(a.name))
+    if (!["create", "start", "pause", "cancel", "next"].includes(a.name))
       throw new Error("Unknown game command");
     if (a.in != null) {
       if (a.name !== "start" && a.name !== "pause")

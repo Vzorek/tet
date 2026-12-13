@@ -118,6 +118,14 @@ template <class Node> class RootConsole {
                     out = done(0);
                 } else if (verb == "timeline") {
                     out = done(session_console::list(node, print));
+                } else if (verb == "schedule") {
+                    out = done(session_console::steps(node, at, print));
+                } else if (verb == "next") {
+                    out = done(session_console::expedite(node, at));
+                } else if (verb == "skip") {
+                    Words in(rest);
+                    session_console::skip(node, in, at);
+                    out = done(0);
                 } else if (verb == "provision") {
                     Words in(rest);
                     corrections_console::provision(node, in, at);

@@ -50,6 +50,7 @@ struct PackageSpec {
     std::uint8_t expected_hours = 8;
     std::uint32_t auto_merge_ms = 120'000;
     std::string invariants{};
+    std::vector<PackageIndex::Step> schedule{};
 };
 
 /// Package bytes, as documented in package.hpp. An independent test encoder: the TypeScript build is the real one.
@@ -178,6 +179,15 @@ inline std::vector<std::uint8_t> encode_package(const PackageSpec& spec) {
     detail::put(out, spec.expected_hours, 1);
     detail::put(out, spec.auto_merge_ms, 4);
     detail::put_string(out, spec.invariants, 4);
+    detail::put(out, spec.schedule.size(), 1);
+
+    for (const auto& step : spec.schedule) {
+        detail::put(out, step.action, 1);
+        detail::put(out, step.clock, 1);
+        detail::put(out, static_cast<std::uint8_t>(step.prepared | step.keyed << 1), 1);
+        detail::put(out, step.time, 4);
+    }
+
     return out;
 }
 
@@ -198,7 +208,8 @@ inline PackageSpec decode_spec(std::span<const std::uint8_t> bytes) {
                     .published = index.published,
                     .expected_hours = index.expected_hours,
                     .auto_merge_ms = index.auto_merge_ms,
-                    .invariants = text(index.invariants)};
+                    .invariants = text(index.invariants),
+                    .schedule = index.schedule};
 
     for (const auto& type : index.classes)
         out.classes.push_back({.name = type.name,

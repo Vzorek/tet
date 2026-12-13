@@ -3,4 +3,4 @@
  * include/bricks/tet/format.hpp, which test/format.test.ts checks. Every package says it, after its magic, and the
  * logic of each class declares it; a device refuses another (docs/storage.md#format-version).
  */
-export const formatVersion = 5;
+export const formatVersion = 6;

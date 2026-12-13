@@ -28,8 +28,9 @@ The build checks a game before it can run. What it says has a number, `GAME1005`
 A game:
 
 - 32 classes, the game among them
-- 1357 bytes of timeline events in a session: the timeline's 1397, less the first start and the room kept for pauses and a root restart ([the timeline](sessions.md#the-timeline)). One takes 7 and its values; a pause and resume take 12; the organizer's scheduled start or pause up to 11 and a cancel up to 8 come out of the same bytes; a change of a runtime param counts as an event, and is refused once fewer than 349 bytes would stay for the game's own.
+- 1357 bytes of timeline events in a session: the timeline's 1397, less the first start and the room kept for pauses and a root restart ([the timeline](sessions.md#the-timeline)). One takes 7 and its values; a pause and resume take 12; the organizer's scheduled start or pause up to 13 and a cancel up to 8 come out of the same bytes, and so do the [schedule](rules.md#schedule)'s entries, a mark of 8 for each step done on demand; a change of a runtime param counts as an event, and is refused once fewer than 349 bytes would stay for the game's own.
 - 64 setup values, counted over all classes
+- 64 steps of the [schedule](rules.md#schedule)
 - 255 [values of the game](state.md#values-of-the-game) and [counts of devices](state.md#other-devices) together, at most 177 of them values of the game. This is a known limitation: all values of the game travel in the first frame of the root's answer.
 - 64 KB, once built
 

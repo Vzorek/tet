@@ -52,7 +52,10 @@ struct PackageSource {
  * (docs/radio.md). u8 expected hours, 1 to 255 (definePackage's `expectedHours`;
  * docs/storage.md). u32 ms after which a merge marked "auto" applies by itself (`autoMergeAfter`; docs/state.md).
  * str32 invariants: the code a full root checks its game invariants with, empty
- * for none (docs/full-root.md). Class flags: b0 the game itself, which the root plays, b1 owner scoped, b2
+ * for none (docs/full-root.md). u8 schedule steps x {u8 action (0 start, 1 pause, 2 provisioning begins, 3 it ends, 4 a
+ * timeline event the root's step event sends), u8 clock (0 game time, 1 after the previous step, 2 since the first start),
+ * u8 flags (b0 prepared, b1 the time is the game-wide setup value of the key that follows), u32 ms or setup key}: the
+ * game's schedule (docs/rules.md#schedule). Class flags: b0 the game itself, which the root plays, b1 owner scoped, b2
  * guest, b3 advertises, b4 hears, b5 responds, b6 provisions. A guest class has its card layout after the flags: u32
  * host class mask, u8 state pages. See docs/storage.md. A class another class hears (b3) then has u32
  * advertisement period ms, u8 values x {u32 field code, u8 width, u32 min} in beacon order; a class that hears others
@@ -259,6 +262,21 @@ struct PackageIndex {
     std::uint8_t expected_hours = 8; ///< How long a session is expected to last; a full root checks its journal against it.
     std::uint32_t auto_merge_ms = 120'000; ///< How long after its event a merge marked "auto" applies by itself.
     Range invariants{}; ///< The game invariants' code, empty for none; only a full root runs it.
+
+    /// A step of the game's schedule as the package holds it: its time a number of ms, or a game-wide setup key's value.
+    struct Step {
+        static constexpr std::size_t max = 64;
+
+        std::uint8_t action = 0; ///< `ScheduleStep::Action`.
+        std::uint8_t clock = 0;  ///< `ScheduleStep::Clock`.
+        bool prepared = false;
+        bool keyed = false;      ///< `time` is a setup key.
+        std::uint32_t time = 0;
+
+        bool operator==(const Step&) const = default;
+    };
+
+    std::vector<Step> schedule{}; ///< The game's schedule, in order (docs/rules.md#schedule).
 
     /// What the game sets for `device_type`, or the defaults.
     DeviceType device_type(std::string_view device_type) const {
@@ -780,6 +798,23 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
         throw std::runtime_error("invalid package auto merge delay");
 
     out.invariants = in.skip_string(4);
+    out.schedule.resize(in.get(1));
+
+    if (out.schedule.size() > PackageIndex::Step::max)
+        throw std::runtime_error("too many schedule steps");
+
+    for (auto& step : out.schedule) {
+        step.action = static_cast<std::uint8_t>(in.get(1));
+        step.clock = static_cast<std::uint8_t>(in.get(1));
+        const auto flags = in.get(1);
+        step.prepared = (flags & 1) != 0;
+        step.keyed = (flags & 2) != 0;
+        step.time = static_cast<std::uint32_t>(in.get(4));
+
+        // Only a start or a pause is prepared: it is the one entry a device applies by its own clock.
+        if (step.action > 4 || step.clock > 2 || flags > 3 || (step.prepared && step.action > 1))
+            throw std::runtime_error("invalid schedule step");
+    }
 
     if (in.remaining() != 0)
         throw std::runtime_error("trailing bytes in Tet package");

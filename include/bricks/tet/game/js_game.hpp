@@ -946,6 +946,13 @@ class JsGame final {
         return Call{.code = param.event, .values = out.first(width)};
     }
 
+    /// The root's event of step `step` of the game's schedule that sends a timeline event, if it has one
+    /// (docs/rules.md#schedule).
+    std::optional<Call> step(std::size_t step) const {
+        const auto found = std::ranges::find(m_steps, step, &std::pair<std::size_t, std::uint8_t>::first);
+        return found == m_steps.end() ? std::nullopt : std::optional(Call{.code = found->second});
+    }
+
     /// The first scheduled event after `after` that is due at this game time.
     std::optional<Due> due(const State& state, std::uint32_t game_time, Due after = {}) const {
         std::optional<Due> out;
@@ -1684,6 +1691,7 @@ class JsGame final {
     std::optional<jac::Value> m_renderer_self; ///< The `this` of the device adapter's functions.
     std::optional<jac::Value> m_hardware; ///< What the poll function reads.
     std::vector<RuntimeParam> m_params;
+    std::vector<std::pair<std::size_t, std::uint8_t>> m_steps; ///< Schedule steps by the root's event that sends them.
     std::vector<std::pair<std::string, std::uint32_t>> m_scheduled; ///< Scheduled events by name: their due field.
     std::vector<std::string> m_physical_names; ///< The physical fields it gives, in index order.
     std::optional<jac::Function> m_poller; ///< The device adapter's poll function, if it has one.
@@ -2410,6 +2418,15 @@ class JsGame final {
                                 .type = static_cast<std::uint8_t>(word(type)),
                                 .start = word(values.get<double>(1)),
                                 .bounds = {.min = inputs[0].min, .max = word(static_cast<double>(inputs[0].max))}});
+        }));
+        // step(event, step): the root class's event `event` sends the timeline event of step `step` of the schedule.
+        module.addExport("step", ff.newFunction([this](double event, double step) {
+            registration(Phase::Logic);
+
+            if (m_abi != partial_abi || word(event) == 0 || word(event) > m_entry_count || word(step) >= 256)
+                throw std::runtime_error("invalid schedule step");
+
+            m_steps.emplace_back(word(step), static_cast<std::uint8_t>(word(event)));
         }));
         // install(handler, callbacks): the table of the class's JS callbacks, if it has any (`m_callbacks`).
         module.addExport("install", ff.newFunction([this](jac::Function handler, jac::Value callbacks) {

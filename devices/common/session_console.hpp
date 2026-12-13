@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bricks/tet/console_linking.hpp"
+#include "bricks/tet/schedule.hpp"
 #include "bricks/tet/session_control.hpp"
 #include "bricks/tet/words.hpp"
 
@@ -63,17 +64,22 @@ std::uint64_t list(Node& node, Print&& print = printf) {
         if (entry.game())
             continue;
 
-        const char* kind = entry.starts()                                        ? "start"
-                           : entry.pauses()                                      ? "pause"
-                           : entry.type == bricks::tet::TimelineEntry::cancel    ? "cancel"
-                           : entry.type == bricks::tet::TimelineEntry::provision ? "provision"
-                                                                                 : "provisioned";
+        using Entry = bricks::tet::TimelineEntry;
+        const char* kind = entry.starts()                     ? "start"
+                           : entry.pauses()                   ? "pause"
+                           : entry.type == Entry::cancel      ? "cancel"
+                           : entry.type == Entry::step_done   ? "done"
+                           : entry.type == Entry::provision   ? "provision"
+                                                              : "provisioned";
         std::string more;
 
-        if (entry.scheduled())
-            more = " " + std::to_string(entry.at);
+        if (entry.scheduled()) {
+            char step[24];
+            std::snprintf(step, sizeof step, " step %lx", static_cast<unsigned long>(entry.step - 1));
+            more = " " + std::to_string(entry.at) + (entry.step ? step : "");
+        }
 
-        if (entry.type == bricks::tet::TimelineEntry::cancel) {
+        if (entry.type == Entry::cancel || entry.type == Entry::step_done) {
             char target[24];
             std::snprintf(target, sizeof target, " %lx", static_cast<unsigned long>(entry.target));
             more = target;
@@ -84,6 +90,53 @@ std::uint64_t list(Node& node, Print&& print = printf) {
     }
 
     return timeline._entries.size();
+}
+
+/**
+ * `schedule`: one line per step of the game's schedule, `TET STEP <n> <action> <clock> <ms> <prepared> <state> [<time>]`:
+ * its number and what it does (`start`, `pause`, `provision`, `provisioned`, `send`), by which clock (`game`, `after`,
+ * `sinceStart`) and how many ms, 1 if prepared, and `done` with when, `prepared` with when it takes effect, or
+ * `waiting`. The step's number hexadecimal, times decimal. Answers how many steps there are.
+ */
+template <class Node, class Print = decltype(&printf)>
+std::uint64_t steps(Node& node, std::uint64_t now, Print&& print = printf) {
+    const auto& device = node.device();
+    const auto& steps = device.schedule_steps();
+    const auto& timeline = device.state().timeline;
+    const bricks::tet::ScheduleProgress progress(timeline, steps.size(), device.session_time(now));
+    constexpr const char* actions[] = {"start", "pause", "provision", "provisioned", "send"};
+    constexpr const char* clocks[] = {"game", "after", "sinceStart"};
+
+    for (std::size_t i = 0; i < steps.size(); ++i) {
+        const auto& step = steps[i];
+        std::string state = "waiting";
+
+        if (progress.done[i])
+            state = "done " + std::to_string(*progress.done[i]);
+        else if (progress.pending[i])
+            state = "prepared " + std::to_string(timeline._entries[*progress.pending[i]].at);
+
+        print("TET STEP %lx %s %s %lu %d %s\n", static_cast<unsigned long>(i), actions[static_cast<int>(step.action)],
+              clocks[static_cast<int>(step.clock)], static_cast<unsigned long>(step.ms), step.prepared ? 1 : 0,
+              state.c_str());
+    }
+
+    return steps.size();
+}
+
+/// `next`: the next prepared step of the schedule now (`Node::expedite`); answers its number.
+template <class Node> std::uint64_t expedite(Node& node, std::uint64_t now) {
+    return node.expedite(now);
+}
+
+/// `skip <n>`: skips step `<n>` (hexadecimal) of the schedule (`Node::skip`).
+template <class Node> void skip(Node& node, bricks::tet::Words& in, std::uint64_t now) {
+    std::string word;
+
+    if (!(in >> word))
+        throw std::runtime_error("skip takes the number of a step of the schedule");
+
+    node.skip(static_cast<std::size_t>(bricks::tet::detail::read_hex_number(word)), now);
 }
 
 } // namespace session_console

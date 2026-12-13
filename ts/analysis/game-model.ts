@@ -229,6 +229,8 @@ export type Operation = {
   contribution?: Contribution;
   captures?: Capture[];
   rejectOnSubmit?: boolean;
+  /** The root's event that sends the timeline event of this step of the game's schedule (docs/rules.md#schedule). */
+  schedule?: number;
   /** The event records its device's game time as a u32 after its recorded inputs. */
   timed?: boolean;
   /** A scheduled event: the scalar field holding its pending due game time; its apply starts by clearing it. */
@@ -336,6 +338,18 @@ export interface NeighborhoodDeclaration {
   node?: ts.Node;
 }
 /** Package-wide metadata, shared by every class of one build. */
+/**
+ * A step of the game's schedule (docs/rules.md#schedule): what the root does, by which clock and after how long, a
+ * literal in ms or the game-wide value of setup key `key`, and whether it is written into the timeline ahead. A step
+ * that sends a timeline event does so by the root's event whose `schedule` is the step's index.
+ */
+export interface ScheduleStep {
+  action: "start" | "pause" | "provision" | "endProvision" | "send";
+  clock: "gameTime" | "after" | "sinceStart";
+  ms: number;
+  key?: number;
+  prepared: boolean;
+}
 export interface PackageMetadata {
   keys: SetupKey[];
   environment: EnvironmentInitializer[];
@@ -356,6 +370,8 @@ export interface PackageMetadata {
   expectedHours?: number;
   /** How long after its event a merge marked "auto" applies by itself, in ms, from definePackage's `autoMergeAfter`. */
   autoMergeAfter?: number;
+  /** The game's schedule, from definePackage's `schedule` (docs/rules.md#schedule). */
+  schedule?: ScheduleStep[];
   /**
    * Who may change a device's own state (games with a full root; docs/full-root.md).
    * Absent means `"pausedCorrectionsOnly"`, the only setting of a game with a partial root.

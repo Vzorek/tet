@@ -972,7 +972,7 @@ void scheduled_out_of_order() {
     bricks::tet::Register state{.seq = 1, .session = 1, .root = 0x100, .game = game, .timeline = out_of_order};
     const auto back = bricks::tet::decode_register_packet(bricks::tet::encode(bricks::tet::RegisterPacket{.state = state}));
     require(back.state.timeline == out_of_order, "scheduled entries round-trip");
-    require(out_of_order._entries[1].bytes(1'000) == 1 + 2 + 3, "type, push difference and delay");
+    require(out_of_order._entries[1].bytes(1'000) == 1 + 2 + 3 + 1, "type, push difference, delay and step");
 
     const auto refused = [&](auto change) {
         auto copy = state;
@@ -1122,6 +1122,182 @@ void scheduled_budget() {
     std::cout << "scheduled budget: " << scheduled << " scheduled entries, " << left << " B left\n";
 }
 
+using bricks::tet::ScheduleStep;
+using Action = ScheduleStep::Action;
+using Clock = ScheduleStep::Clock;
+
+/// A root that follows `steps`, its session begun and started at session time 1,000 unless `start` is false.
+struct ScheduledRoot : Root {
+    std::vector<std::size_t> sent{};
+
+    explicit ScheduledRoot(std::vector<ScheduleStep> steps, bool start = true) {
+        boot();
+        device->begin_session(game, 1, 0, bricks::tet::RootType::Partial, now);
+        device->schedule_steps(std::move(steps));
+        now += 1'000;
+
+        if (start)
+            device->start(now);
+
+        follow();
+    }
+
+    /// Polls and follows the schedule every `poll_ms` until local time `to`.
+    void run(std::uint64_t to) {
+        for (; now < to; now += poll_ms) {
+            device->poll(now);
+            follow();
+        }
+    }
+
+    void follow() {
+        device->follow_schedule(now, [this](std::size_t step) { sent.push_back(step); });
+    }
+
+    const std::vector<bricks::tet::TimelineEntry>& entries() const {
+        return device->state().timeline._entries;
+    }
+
+    /// The scheduled entries of the schedule's steps that no cancel cancelled, as (step, when).
+    std::vector<std::pair<std::uint32_t, std::uint64_t>> prepared() const {
+        const auto gone = device->state().timeline.cancelled();
+        std::vector<std::pair<std::uint32_t, std::uint64_t>> out;
+
+        for (std::size_t i = 0; i < entries().size(); ++i) {
+            if (entries()[i].scheduled() && entries()[i].step != 0 && !gone[i])
+                out.emplace_back(entries()[i].step - 1, entries()[i].at);
+        }
+
+        return out;
+    }
+};
+
+/// A prepared step is in the timeline ahead and a device that hears the root once applies it by its own clock; a step
+/// on demand reaches it only when the root does it (docs/rules.md#schedule).
+void schedule_prepared_and_on_demand() {
+    ScheduledRoot root({{.action = Action::Pause, .clock = Clock::Game, .ms = 60'000, .prepared = true},
+                        {.action = Action::Start, .clock = Clock::After, .ms = 30'000}});
+    const auto started = root.time();
+    require(root.prepared() == std::vector<std::pair<std::uint32_t, std::uint64_t>>{{0, started + 60'000}},
+            "the prepared pause is in the timeline at once; the start on demand is not");
+    require(root.device->left(root.now) == 60'000, "game.left counts down to it");
+
+    Player away;
+    away.hear(root.packet(), 1'000);
+    away.run(1'000, 61'100);
+    require(!away.device.active(), "a device out of reach pauses on time");
+    away.run(61'100, 200'000);
+    require(!away.device.active(), "and stays paused: the start is not in its timeline");
+
+    root.run(root.now + 89'000);
+    require(!root.device->active(), "the root pauses too, and waits");
+    root.run(root.now + 1'200);
+    require(root.device->active(), "then it starts the game, 30 s after the pause");
+    require(root.entries().back().type == bricks::tet::TimelineEntry::step_done && root.entries().back().target == 1,
+            "marking the step done");
+    away.hear(root.packet(), 200'000);
+    require(away.device.active(), "a device starts when it hears that");
+}
+
+/// A manual pause moves a step by game time: the root cancels its prepared entry and writes it anew once a start makes
+/// its time known again.
+void schedule_moves_after_manual_pause() {
+    ScheduledRoot root({{.action = Action::Pause, .clock = Clock::Game, .ms = 60'000, .prepared = true}});
+    const auto started = root.time();
+    root.run(root.now + 10'000);
+    root.device->pause(root.now);
+    root.follow();
+    require(root.prepared().empty(), "paused with no start ahead, its time is unknown: the entry is cancelled");
+    require(root.entries().back().type == bricks::tet::TimelineEntry::cancel, "by a cancel");
+
+    root.now += 20'000;
+    root.device->start(root.now);
+    root.follow();
+    require(root.prepared() == std::vector<std::pair<std::uint32_t, std::uint64_t>>{{0, started + 80'000}},
+            "the start makes it known again, 20 s later");
+    root.run(root.now + 60'000);
+    require(!root.device->active() && root.device->game_time(root.now) == 60'000, "the round is 60 s of game time");
+}
+
+/// `after` counts from the previous step, and the organizer's pauses and starts between do not move it.
+void schedule_after_chains() {
+    ScheduledRoot root({{.action = Action::Pause, .clock = Clock::After, .ms = 10'000, .prepared = true},
+                        {.action = Action::Start, .clock = Clock::After, .ms = 5'000, .prepared = true},
+                        {.action = Action::Pause, .clock = Clock::SinceStart, .ms = 40'000, .prepared = true}});
+    const auto started = root.time();
+    const std::vector<std::pair<std::uint32_t, std::uint64_t>> chained{
+        {0, started + 10'000}, {1, started + 15'000}, {2, started + 40'000}};
+    require(root.prepared() == chained, "each step after the one before, the last since the first start");
+
+    root.run(root.now + 3'000);
+    root.device->pause(root.now);
+    root.now += 1'000;
+    root.device->start(root.now);
+    root.follow();
+    require(root.prepared() == chained, "a manual pause and start between move none of them");
+
+    root.run(root.now + 50'000);
+    require(!root.device->active() && root.device->game_time(root.now) == 10'000 + 25'000 - 1'000,
+            "they took effect: 10 s, a break of 5 s, then to 40 s, less the manual 1 s");
+}
+
+/// Expediting does the next prepared step now and cancels its entry; the steps after it count from now.
+void schedule_expedites() {
+    ScheduledRoot root({{.action = Action::Pause, .clock = Clock::Game, .ms = 60'000, .prepared = true},
+                        {.action = Action::Start, .clock = Clock::After, .ms = 30'000, .prepared = true}});
+    const auto started = root.time();
+    require(root.prepared().size() == 2 && root.prepared()[1].second == started + 90'000, "both prepared");
+
+    root.run(root.now + 5'000);
+    require(root.device->expedite(root.now) == 0, "the pause is the next");
+    require(!root.device->active(), "the game pauses now");
+    root.follow();
+    require(root.prepared() == std::vector<std::pair<std::uint32_t, std::uint64_t>>{{1, root.time() + 30'000}},
+            "its entry is cancelled, and the start is 30 s from now");
+    require(root.device->expedite(root.now) == 1 && root.device->active(), "the start can come now too");
+    require(throws([&] { root.device->expedite(root.now); }), "then no prepared step is left");
+}
+
+/// The organizer schedules the first start from now; a pause since the first start is then prepared at once, and a
+/// device that hears the root once before the start plays the whole round by itself.
+void schedule_start_from_now() {
+    ScheduledRoot root({{.action = Action::Pause, .clock = Clock::SinceStart, .ms = 60'000, .prepared = true}}, false);
+    const auto start = root.device->schedule(true, root.time() + 600'000, root.now);
+    root.follow();
+    require(root.prepared() ==
+                std::vector<std::pair<std::uint32_t, std::uint64_t>>{{0, root.entries()[start].at + 60'000}},
+            "the pause is prepared from the scheduled start");
+
+    Player away;
+    away.hear(root.packet(), 1'000);
+    away.run(1'000, 600'500);
+    require(!away.device.active(), "not before the start");
+    away.run(600'500, 601'500);
+    require(away.device.active(), "it starts in ten minutes");
+    away.run(601'500, 661'500);
+    require(!away.device.active() && away.device.game_time(661'500) == 60'000, "and pauses a minute later");
+}
+
+/// A step that sends a timeline event sends it once, when it comes due; its mark comes first, so that a restart of the
+/// root after it never sends it again. The organizer can skip a step.
+void schedule_sends_once() {
+    ScheduledRoot root({{.action = Action::Send, .clock = Clock::After, .ms = 10'000},
+                        {.action = Action::Send, .clock = Clock::After, .ms = 10'000}});
+    root.run(root.now + 9'000);
+    require(root.sent.empty(), "not before its time");
+    root.run(root.now + 1'200);
+    require(root.sent == std::vector<std::size_t>{0}, "sent when due");
+    root.device->skip(1, root.now);
+    root.run(root.now + 20'000);
+    require(root.sent == std::vector<std::size_t>{0}, "a skipped step sends nothing");
+
+    root.boot();
+    root.device->schedule_steps({{.action = Action::Send, .clock = Clock::After, .ms = 10'000},
+                                 {.action = Action::Send, .clock = Clock::After, .ms = 10'000}});
+    root.run(root.now + 30'000);
+    require(root.sent == std::vector<std::size_t>{0}, "nor again after a restart");
+}
+
 // Bounds are against the previous fixed broadcast every 2 s from every resident, measured with this file:
 // 2 and 10 packets/s agreeing; line worst 6.6 s (23.7 s at 30 % loss); grid worst 4.7 s (11.1 s);
 // rejoin worst 0.7 s; restart clock worst 0.9 s; newcomer worst 0.6 s (1.3 s).
@@ -1138,12 +1314,18 @@ int main() {
     scheduled_pause_offline();
     scheduled_across_restart();
     scheduled_budget();
+    schedule_prepared_and_on_demand();
+    schedule_moves_after_manual_pause();
+    schedule_after_chains();
+    schedule_expedites();
+    schedule_start_from_now();
+    schedule_sends_once();
 
     // The Trickle state, clock forwarding and following, and the device journal's bookkeeping (its newest control and
     // clock) are a few fixed fields; nothing grows with neighbours or time.
     std::cout << "sizeof(Device) " << sizeof(Device) << " bytes\n";
-    // The relinked class and the admissions found at boot (identity, capacity) take 80 bytes more.
-    require(sizeof(Device) <= 1192 + 4 * 128 + 80,
+    // The relinked class and the admissions found at boot (identity, capacity) take 80 bytes more, the game's schedule 24.
+    require(sizeof(Device) <= 1192 + 4 * 128 + 80 + 24,
             "session control state stays fixed (1192 bytes before Trickle, the clock and the device journal)");
 
     // The root speaks at least every 4 s or so, as every clock follows its own.

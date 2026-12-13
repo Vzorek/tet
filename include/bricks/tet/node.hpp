@@ -477,6 +477,26 @@ class Node {
     }
 
     /**
+     * @brief Root: the next prepared step of the game's schedule now, its scheduled entry cancelled (`Device::expedite`).
+     * Returns the step. See docs/rules.md#schedule.
+     * @throws std::runtime_error If no prepared step waits, or the timeline has no room.
+     */
+    std::size_t expedite(std::uint64_t local_ms) {
+        const auto step = m_device.expedite(local_ms, [&](std::size_t step) { send_step(step, local_ms); });
+        push(local_ms);
+        return step;
+    }
+
+    /**
+     * @brief Root: skips step `step` of the game's schedule (`Device::skip`). See docs/rules.md#schedule.
+     * @throws std::runtime_error If there is no such step, it was done, or the timeline has no room.
+     */
+    void skip(std::size_t step, std::uint64_t local_ms) {
+        m_device.skip(step, local_ms);
+        push(local_ms);
+    }
+
+    /**
      * @brief Root: into provisioning, from a pause, or out of it back to the pause. See docs/sessions.md.
      * @throws std::runtime_error If no session is loaded, or it runs.
      */
@@ -739,6 +759,7 @@ class Node {
         m_replicator.update(local_ms);
         m_device.poll(local_ms);
         load();
+        follow_schedule(local_ms);
 
         if (m_device.full() && !m_error && m_session)
             fail(Error::StorageFull, m_device._error);
@@ -1850,6 +1871,45 @@ class Node {
         m_airtime.poll(local_ms, Airtime::Priority::Command);
     }
 
+    /// Root: follows the game's schedule (`Device::follow_schedule`), once its session plays here.
+    void follow_schedule(std::uint64_t local_ms) {
+        if (!m_is_root || !m_session || m_error)
+            return;
+
+        if (m_device.follow_schedule(local_ms, [&](std::size_t step) { send_step(step, local_ms); }))
+            push(local_ms);
+    }
+
+    /// Root: a step's timeline event, as a rule of the root sends one.
+    void send_step(std::size_t step, std::uint64_t local_ms) {
+        guard([&] { m_session->step(step, local_ms); });
+    }
+
+    /// The game's schedule with each time resolved: a setup key's game-wide value, or the step is left out.
+    static std::vector<ScheduleStep> schedule_steps(const PackageIndex& index, const Setup& setup) {
+        std::vector<ScheduleStep> out;
+
+        for (const auto& step : index.schedule) {
+            auto ms = step.time;
+
+            if (step.keyed) {
+                const auto found = std::ranges::find(setup.info, step.time, &Setup::Value::key);
+
+                if (found == setup.info.end())
+                    continue;
+
+                ms = found->value;
+            }
+
+            out.push_back({.action = static_cast<ScheduleStep::Action>(step.action),
+                           .clock = static_cast<ScheduleStep::Clock>(step.clock),
+                           .ms = ms,
+                           .prepared = step.prepared});
+        }
+
+        return out;
+    }
+
     /// What the radio heard since the last poll, for the flood TTL to judge the channel. A count that went back is a
     /// new link's, and starts over.
     void hear_air(std::uint64_t local_ms) {
@@ -2066,6 +2126,7 @@ class Node {
                                  .random = m_random,
                                  .own = own,
                                  .owner = m_is_root ? 0 : m_owner};
+        m_device.schedule_steps(index ? schedule_steps(*index, setup) : std::vector<ScheduleStep>{});
         auto session = std::make_unique<PartialSession>(std::move(resident), m_device, m_airtime, m_library, control,
                                                         setup, index, m_sensors);
         m_partial = session.get();

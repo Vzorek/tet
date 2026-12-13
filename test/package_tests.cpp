@@ -68,7 +68,7 @@ std::vector<std::uint8_t> from_hex(std::string_view text) {
  * existed. It still checks byte offsets and the test encoder independently; its schema hash is arbitrary.
  */
 constexpr std::string_view golden_hex = R"(
-    47  0500  0600 676f6c64656e  07000000  04 01  44332211
+    47  0600  0600 676f6c64656e  07000000  04 01  44332211
     0200
       01000080 04 7465616d 00 00000000 01000000 02  03 726564 00000000  04 626c7565 01000000
       02000080 05 61726d6564 01 00000000 01000000 00
@@ -86,6 +86,9 @@ constexpr std::string_view golden_hex = R"(
     08
     c0d40100
     01000000 49
+    02
+      01 00 01 a0bb0d00
+      04 01 02 02000080
 )";
 
 PackageSpec golden_spec() {
@@ -112,7 +115,9 @@ PackageSpec golden_spec() {
                         {.name = "root", .root = true, .owner_scoped = true, .required = {1}, .logic = "L2!"}},
             .adapters = {{.class_index = 0, .device_type = "screen", .code = "BB"},
                          {.class_index = 0, .device_type = "button", .code = "A"}},
-            .invariants = "I"};
+            .invariants = "I",
+            .schedule = {{.action = 1, .clock = 0, .prepared = true, .time = 900'000},
+                         {.action = 4, .clock = 1, .keyed = true, .time = 0x80000002}}};
 }
 
 std::string text(std::span<const std::uint8_t> bytes, PackageIndex::Range range) {
@@ -121,7 +126,7 @@ std::string text(std::span<const std::uint8_t> bytes, PackageIndex::Range range)
 
 void golden_package() {
     const auto bytes = from_hex(golden_hex);
-    require(bytes.size() == 186, "the golden package is 186 bytes");
+    require(bytes.size() == 201, "the golden package is 201 bytes");
     require(test::encode_package(golden_spec()) == bytes, "the test encoder agrees with the hand-assembled bytes");
 
     const auto index = decode_package_index(bytes);
@@ -141,7 +146,8 @@ void golden_package() {
     require(text(bytes, index.logic_range(1)) == "L2!" && text(bytes, *index.adapter_range(0, "screen")) == "BB",
             "ranges point at the code");
     require(!index.adapter_range(1, "button") && !index.adapter_range(0, "laptop"), "no device adapter");
-    require(text(bytes, index.invariants) == "I", "the invariants' code, last");
+    require(text(bytes, index.invariants) == "I", "the invariants' code");
+    require(index.schedule == golden_spec().schedule, "the schedule, last: a prepared pause, a step on a setup value");
     require(index.find_class("root") == 1 && !index.find_class("ghost"), "class lookup");
     require(test::encode_package(test::decode_spec(bytes)) == bytes, "round trip");
 }
@@ -177,6 +183,11 @@ void malformed_packages() {
     require(rejects([](PackageSpec& spec) { spec.required_root = RootType::Partial; },
                     "live corrections need a full root"),
             "a game with a partial root has paused corrections only");
+    require(rejects([](PackageSpec& spec) { spec.schedule[1].prepared = true; }, "invalid schedule step"),
+            "only a start or a pause is prepared");
+    require(rejects([](PackageSpec& spec) { spec.schedule[0].clock = 3; }, "invalid schedule step"), "three clocks");
+    require(rejects([](PackageSpec& spec) { spec.schedule.resize(PackageIndex::Step::max + 1); }, "too many schedule steps"),
+            "at most 64 steps");
 
     require(rejects([](auto& s) { s.expected_hours = 0; }, "invalid package expected hours"), "a session of no hours");
     require(decode_package_index(from_hex(golden_hex)).expected_hours == 8, "the golden game expects 8 hours");

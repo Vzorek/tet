@@ -66,8 +66,9 @@ u16 classes  × { str16 name, u8 flags, what it hears and hosts,
 u16 screens  × { u16 class, str8 device type, str32 JavaScript }
 u8  device types × { str8, i8 touch, i8 near, u16 and u16 bytes for tables }
 u8  published values × { u32 code, u8 width }
-u8  hours
+u8  hours  u32 ms before a merge marked auto applies
 str32 invariants, as JavaScript
+u8  schedule steps × { u8 action, u8 clock, u8 flags (prepared, time from a setup value), u32 ms or setup key }
 ```
 
 A device reads only its own class and screen, and those of the cards it hosts, as a board has no room for all of it.
@@ -84,8 +85,8 @@ number for the build (`ts/test/format.test.ts` checks it), which writes it into 
 Whoever changes one of these formats bumps the number in the same change, in both files. Nothing reads another version:
 a device refuses the bytes whole, before reading anything else of them, and keeps what it had.
 
-- **A game** of another version is refused by `put`: `TET ERROR put: this game needs Tet format 6; this device has
-  format 5: reflash this device with a newer Tet`, or for an older game `rebuild it with this Tet`. The admin page reads
+- **A game** of another version is refused by `put`: `TET ERROR put: this game needs Tet format 7; this device has
+  format 6: reflash this device with a newer Tet`, or for an older game `rebuild it with this Tet`. The admin page reads
   the root's version from `status` (`format=`) and refuses such a game before it sends it ([admin](admin.md)).
 - **A setup** or **notes** of another version are refused by `put`; one stored by older firmware is not loaded.
 - **A register** of another version is not taken: the device keeps its own session and warns, in `status`

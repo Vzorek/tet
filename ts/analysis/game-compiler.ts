@@ -231,6 +231,7 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
     requiredRoot: requiredRoot(games),
     ...(shared?.expectedHours !== undefined ? { expectedHours: shared.expectedHours } : {}),
     ...(shared?.autoMergeAfter !== undefined ? { autoMergeAfter: shared.autoMergeAfter } : {}),
+    ...(shared?.schedule?.length ? { schedule: shared.schedule } : {}),
     keys: shared?.keys ?? [], environment: shared?.environment ?? [],
     classes: games.map((g, i) => ({
       name: g.classInfo?.name ?? "game", root: g.classInfo?.root ?? false, ownerScoped: !!g.classInfo,
