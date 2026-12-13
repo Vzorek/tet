@@ -101,6 +101,12 @@ A text that is too long shows as `Display format error`. So does JSON over 4096 
 
 `devices/rg_box/screen.js` makes this JSON from a typed view (`screen.d.ts`): `screen({ title, body, buttons, ... })`.
 
+### Screen helpers
+
+Each device type with a screen format has a helper in `devices/<type>/screen.js`, typed by its `screen.d.ts`: `screen(view)` for the RG box, `canvas()` for the [Logic boards](#the-logic-boards) and the [RoboDeck](#the-robodeck), `fill`, `charge` and `show(leds)` for the [semaphore](#the-semaphore). They follow one rule: **`render` returns the screen, and a helper keeps nothing between renders.** Each render builds its screen from the game's state, from nothing: a view, a list of colours, or a canvas made in that render. What a render does not draw is dark, and what it does not play is silent.
+
+A board shows only the last render, and a render runs whenever something changed and once a second. A picture kept from one render to the next would leave the pixels of an earlier render that the next forgot to clear, and would hold a part of the class's small memory ([what it may do](#what-it-may-do)) for the whole game. A canvas lives only during its render.
+
 A game folder that `tet test` or `tet studio` opens holds all its code: `tet` reads only the folder's `.ts` and `.json` files. To use a helper of `devices/` there, copy it into the folder as a `.ts` file, with its types, and import the copy. The example games do so: `routing-game` with `rg-box-screen.ts`, `chords` and `flag-race` with `logic-screen.ts`, `flag-race` also with `robodeck-screen.ts`, `ghostbuster` with `semaphore-screen.ts`. A copy can drift from the original: `ts/test/routing-game.test.ts` checks that the routing game's encodes as the original does, and `ts/test/logic-screen.test.ts`, `ts/test/robodeck-screen.test.ts` and `ts/test/semaphore-screen.test.ts` run their tests on the original and on each copy, and check that a copy declares every type of the helper's `screen.d.ts`.
 
 ### The Logic boards
@@ -113,33 +119,32 @@ adapters: { player: { logic: "./player-logic.ts", generic: "./player-generic.ts"
 
 The build makes the adapter once for each type, `adapter-player-logic-v2.0.js` and `adapter-player-logic-v2.1.js`; the package holds both. Naming one type, such as `"logic-v2.0"`, serves that board only; naming it beside `logic` is a duplicate, and refused. A family is a name of the build's (`ts/analysis/device-types.ts`), not a device type: no board says it is a `logic`.
 
-Draw on the strips and choose the sound with `devices/logic/screen.js`, and return `show()`. In a game folder, import its copy (as above):
+Draw on the strips and choose the sound on a canvas of `devices/logic/screen.js`, made in the render, and return its `show()`. In a game folder, import its copy (as above):
 
 ```
-import { buzzer, display, status, show } from "./logic-screen.js";
+import { canvas } from "./logic-screen.js";
 
 const green = { r: 0, g: 255, b: 0 };
 
 render: paused => {
-  display.clear();
-  for (let x = 0; x < game.state.power.get() / 10; x++) display.set(x, 9, green);  // a bar that grows
-  status.set(0, paused ? { r: 255, g: 0, b: 0 } : { r: 0, g: 0, b: 0 });
-  if (game.state.power.get() === 100) buzzer.play("points", "full"); else buzzer.clear();
-  return show();
+  const c = canvas();
+  for (let x = 0; x < game.state.power.get() / 10; x++) c.set(x, 9, green);  // a bar that grows
+  if (paused) c.status(0, { r: 255, g: 0, b: 0 });
+  if (game.state.power.get() === 100) c.play("points", "full");
+  return c.show();
 }
 ```
 
-- **`display.set(x, y, { r, g, b })`**: an LED of the 10×10, column `x` from the left and row `y` from the top, 0 to 9. Values 0 to 255.
-- **`status.set(i, { r, g, b })`**: one of the 5 LEDs on top, `i` from the left, 0 to 4.
-- **`display.clear()`**, **`status.clear()`**: all dark.
-- **`buzzer.play(cue, id)`**: one of the RG box's cues, `accept`, `beep`, `drop`, `error`, `points`, played once, until the cue or the id changes. The same as the RG box's `sound`, so an adapter of either can be ported to the other.
-- **`buzzer.play([[hz, ms], ...], id)`**: tones of your own, the same way: up to 16, each 50 to 10000 Hz, or 0 for a rest, and up to 5000 ms. Values past these are cut to them.
-- **`buzzer.clear()`**: no sound. The next `play` of the same sound and id plays again.
-- **`show()`**: what `render` returns.
+- **`canvas()`**: a new frame, both strips dark and no sound.
+- **`c.set(x, y, { r, g, b })`**: an LED of the 10×10, column `x` from the left and row `y` from the top, 0 to 9. Values 0 to 255.
+- **`c.status(i, { r, g, b })`**: one of the 5 LEDs on top, `i` from the left, 0 to 4.
+- **`c.play(cue, id)`**: one of the RG box's cues, `accept`, `beep`, `drop`, `error`, `points`. The same as the RG box's `sound`, so an adapter of either can be ported to the other.
+- **`c.play([[hz, ms], ...], id)`**: tones of your own, the same way: up to 16, each 50 to 10000 Hz, or 0 for a rest, and up to 5000 ms. Values past these are cut to them.
+- **`c.show()`**: what `render` returns.
 
-What is drawn, and the sound, stay until they are changed, also between renders. An unknown cue, or an empty id, is no sound. The id keeps only printable ASCII without `"` or `\`, at most 64 bytes.
+A canvas keeps nothing from another ([screen helpers](#screen-helpers)): each render draws all it shows. A later `play` on the same canvas takes the place of an earlier one; an unknown cue, or an empty id, is no sound. The id keeps only printable ASCII without `"` or `\`, at most 64 bytes.
 
-The sound is a part of what `render` returns, not a command, because a render runs whenever something changed and once a second, and the board shows only the last one: a tone queued by one render would be played again by the next, or lost. A sound with an id, as on the RG box, plays exactly once.
+The board plays a sound once, until the sound or the id changes: renders that return the same sound and id play it once, and a render without it rearms the pair, so that the next one with it plays again. The sound is a part of what `render` returns, not a command, because a render runs whenever something changed and once a second, and the board shows only the last one: a tone queued by one render would be played again by the next, or lost. A sound with an id, as on the RG box, plays exactly once.
 
 `show()` returns `{"status": ..., "display": ..., "sound": ...}`. Each strip is 6 hex digits (`rrggbb`) for each LED in its wiring order: the 10×10 row by row from the top left, LED `y * 10 + x`. Instead of the digits, `#rrggbb` sets a whole strip. A strip left out is dark. `sound` is `{"cue": ..., "id": ...}` or `{"tones": [[hz, ms], ...], "id": ...}`, left out for none. Plain text is dark and silent. Anything else, such as a text of another length, an unknown cue or a tone out of range, is refused whole: both strips dark, no sound.
 
@@ -147,31 +152,31 @@ The board plays each cue as a few short tones from 3 to 4.8 kHz, around the 4 kH
 
 ### The RoboDeck
 
-A `robodeck` has a 64×64 LED panel. Draw on it with `devices/robodeck/screen.js`, and return `show()`. In a game folder, import its copy (as above):
+A `robodeck` has a 64×64 LED panel. Draw on it on a canvas of `devices/robodeck/screen.js`, made in the render, and return its `show()`. In a game folder, import its copy (as above):
 
 ```
-import { display, show } from "./robodeck-screen.js";
+import { canvas } from "./robodeck-screen.js";
 
 const green = { r: 0, g: 255, b: 0 };
 
 render: paused => {
-  display.clear();
-  display.rect(0, 60, game.state.power.get() * 64 / 100, 4, green);  // a bar that grows
-  if (paused) display.set(32, 32, { r: 255, g: 0, b: 0 });
-  return show();
+  const c = canvas();
+  c.rect(0, 60, game.state.power.get() * 64 / 100, 4, green);  // a bar that grows
+  if (paused) c.set(32, 32, { r: 255, g: 0, b: 0 });
+  return c.show();
 }
 ```
 
-- **`display.set(x, y, { r, g, b })`**: a pixel, column `x` from the left and row `y` from the top, 0 to 63. Values 0 to 255.
-- **`display.rect(x, y, w, h, { r, g, b })`**: `w` × `h` pixels from `x`, `y`. What is off the panel is left out.
-- **`display.clear()`**: all black.
-- **`show()`**: what `render` returns.
+- **`canvas()`**: a new frame, all black, its palette empty.
+- **`c.set(x, y, { r, g, b })`**: a pixel, column `x` from the left and row `y` from the top, 0 to 63. Values 0 to 255.
+- **`c.rect(x, y, w, h, { r, g, b })`**: `w` × `h` pixels from `x`, `y`. What is off the panel is left out.
+- **`c.show()`**: what `render` returns.
 
-What is drawn stays until it is changed, also between renders. A picture has at most 16 colours, black among them; a further colour is drawn as the nearest of them, until `clear()`.
+A canvas keeps nothing from another ([screen helpers](#screen-helpers)): each render draws all it shows. A frame has at most 16 colours, black among them; a further colour is drawn as the nearest of them.
 
 `show()` returns `{"palette": ..., "pixels": ...}`. `palette` is 6 hex digits (`rrggbb`) for each of 1 to 16 colours. `pixels` is all 4096 pixels, row by row from the top left, as runs of one colour: a count, left out for 1, then the colour's letter, `a` for the palette's first to `p` for its sixteenth. `"4096a"` is the whole panel in the first colour. Without `pixels` the panel has the palette's first colour; without `palette`, it is black. Plain text is dark; so is anything else, such as a wrong count.
 
-The runs keep a render short: the deck prints each new one on its console, and a picture of a few shapes takes some hundred bytes. The helper keeps the picture as these runs too, so a picture of a few shapes takes little of the class's memory; one of many small shapes, or pixels set one by one in many colours, takes more, and the build's render runs only the first frame ([limits](errors.md#limits)).
+The runs keep a render short: the deck prints each new one on its console, and a picture of a few shapes takes some hundred bytes. The canvas keeps the picture as these runs too, so a picture of a few shapes takes little of the class's memory, and only while its render runs; one of many small shapes, or pixels set one by one in many colours, takes more, and the build's render runs only the first frame ([limits](errors.md#limits)).
 
 ### The semaphore
 

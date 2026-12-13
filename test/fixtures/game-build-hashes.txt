@@ -47,10 +47,10 @@ charging/package.bin a1f7ceb4b6729c598ce9f13bc34cc7ed16e9b1fee8244badff18c925c9b
 chords/class-1.js 0b2e74ca2424b26cc173cf822385bc7580890fb2b85e973556c3c1bf1eb2f18c
 chords/class-2.js 89612ee24af68d7670c19b299d8dd79202757b1f923229bf058588b5f491a0d0
 chords/adapter-player-generic.js 2a430a87baa770c4aaf5f0745df9dcb083a22844a23239d21feb691914fa2e8b
-chords/adapter-player-logic-v2.0.js b4fe1bba96cb2fa660affe3bd17b2f7fb4208e755d2eedc060265dfbe64880b5
-chords/adapter-player-logic-v2.1.js b4fe1bba96cb2fa660affe3bd17b2f7fb4208e755d2eedc060265dfbe64880b5
+chords/adapter-player-logic-v2.0.js 6b76e45abccc554b5847537fff7cd6f0cf279ab5bcaa9b36d43368c50fb1a70f
+chords/adapter-player-logic-v2.1.js 6b76e45abccc554b5847537fff7cd6f0cf279ab5bcaa9b36d43368c50fb1a70f
 chords/adapter-game-generic.js b3df6b932bba20846a6c2a339abdc757f356beec17ae171d1b22f3ba34cf8e82
-chords/package.bin 39d6b6ba5de32bf60ec3c99782a92d52e23eb64a500e363a3ee9fa470e9d2d2d
+chords/package.bin fa38a14f4018ea3ee00326766d419cb44a482de2335ac3449745bd95c2e9488c
 fast-tick warning GAME1025 ts/games/fast-tick/game.ts:13:13 A tick every 250 ms writes up to one journal record of about 9 B a firing, 127 KB an hour: a 576 KB journal holds about 4.6 h of them, under the session's expected 8 h.
 fast-tick warning GAME1025 ts/games/fast-tick/game.ts:7:12 A tick every 500 ms writes up to one journal record of about 9 B a firing, 63 KB an hour: a 576 KB journal holds about 9.1 h of them.
 fast-tick/class-1.js 540c1d4dc89a961dc8ac79673812321462051162995d8b9dc0a54b7e2ee12c02
@@ -64,12 +64,12 @@ flag-race/class-1.js ab1fc261fbdc0bda23f98f05b0fd45db1378a76e5a14688625c76b0a140
 flag-race/class-2.js f8093281339663a94292a0a80015539a217ae212bc603c5777ff2fdb1bb6bce3
 flag-race/adapter-player-generic.js 45bb90dc4b9a66249a7fba5dfb6f9ed6382f6aadea51dfae55b61521d6bba3ec
 flag-race/adapter-player-semaphore.js 090581465f3e641827044d15970be1cdd638c1df74ad21fc2575311c121ae604
-flag-race/adapter-player-logic-v2.0.js 444bae79c81c27f88ba12a29d2e3b622df37ab0a5bcd12a886cab9414e7b62e1
-flag-race/adapter-player-logic-v2.1.js 444bae79c81c27f88ba12a29d2e3b622df37ab0a5bcd12a886cab9414e7b62e1
-flag-race/adapter-player-robodeck.js 7896046445813ea15b8d9d02a44087338e72f02c99760f90b69dab83ba7ed582
+flag-race/adapter-player-logic-v2.0.js 8788f0429e3e836026bd10e0c76db2450840d1057a23d8c46b3c8cba9172f083
+flag-race/adapter-player-logic-v2.1.js 8788f0429e3e836026bd10e0c76db2450840d1057a23d8c46b3c8cba9172f083
+flag-race/adapter-player-robodeck.js de21ce40774d4902d7e4e23e82dd42a1d1fa88cdb3b9397b2c76bebb753b0c7a
 flag-race/adapter-game-generic.js ee4aa56886af480783b750986079993bcf472ee337fa28333fcf02309beb0ed8
 flag-race/adapter-game-semaphore.js 1dc007125ae4585af1b4a5760c4ad41c49991c8194d85ebdb620b13b91c9ce81
-flag-race/package.bin 67cff3b9c1f7799fea4b128f3efb590932d2892835698db401155dc906301c95
+flag-race/package.bin 4f43ca23f39472e63bae8cefed2fb64a3ffe43984a96df71f28c2171048c820e
 flag-race/setup-1.json 0881352e89c3c8ff595a5cbf19a58b6a5b60ff3f2164bd0b1ce08d81176cb9c7
 full-bench warning GAME1019 ts/games/full-bench/game.ts:49:22 Class panel's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 full-bench/class-1.js 46afdc5341c59afb2c28f5f7c68f2e46237f7339a028e6114a21a00389e88347

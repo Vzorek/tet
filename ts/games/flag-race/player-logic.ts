@@ -1,5 +1,5 @@
 import { defineAdapter } from "../authoring.js";
-import { display, show, status } from "./logic-screen.js";
+import { canvas } from "./logic-screen.js";
 import type { player } from "./game.js";
 
 // A Logic board of either version (`logic` in game.ts; devices/logic): a press of the left cross's middle button picks
@@ -17,17 +17,17 @@ defineAdapter<typeof player>(game => ({
   },
   render(paused) {
     const team = colours[game.params.team.get()];
-    for (let i = 0; i < 5; i++) status.set(i, team);
-    display.clear();
+    const c = canvas();
+    for (let i = 0; i < 5; i++) c.status(i, team);
 
     if (game.state.finished.get()) {
       for (let y = 0; y < 10; y++)
-        for (let x = 0; x < 10; x++) display.set(x, y, colours[game.state.winner.get()]);
+        for (let x = 0; x < 10; x++) c.set(x, y, colours[game.state.winner.get()]);
     } else if (game.state.carrying.get() && !paused) {
-      for (let y = 1; y < 9; y++) display.set(2, y, white);
+      for (let y = 1; y < 9; y++) c.set(2, y, white);
       for (let y = 1; y < 5; y++)
-        for (let x = 3; x < 8; x++) display.set(x, y, team);
+        for (let x = 3; x < 8; x++) c.set(x, y, team);
     }
-    return show();
+    return c.show();
   },
 }));
