@@ -98,7 +98,7 @@ function page(host, workspace) {
     while (!stopped) {
       const reply = await fetch(host.origin + "/api/tet/agent/next", { method: "POST", headers, body: "{}" }).catch(() => null);
       if (!reply) await new Promise((done) => setTimeout(done, 200));
-      const request = await reply?.json();
+      const request = await reply?.json().catch(() => null);
       if (!request?.id) continue;
       let body;
       try {
@@ -106,7 +106,8 @@ function page(host, workspace) {
       } catch (e) {
         body = { id: request.id, error: e.message };
       }
-      await fetch(host.origin + "/api/tet/agent/answer", { method: "POST", headers, body: JSON.stringify(body) });
+      // tet studio may have stopped meanwhile, at the end of a test.
+      await fetch(host.origin + "/api/tet/agent/answer", { method: "POST", headers, body: JSON.stringify(body) }).catch(() => null);
     }
   })();
   return {

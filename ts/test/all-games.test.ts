@@ -15,7 +15,8 @@ const games = join(tet, "ts/games");
 async function projects(dir: string): Promise<string[]> {
   const found: string[] = [];
   for (const entry of await readdir(dir, { withFileTypes: true })) {
-    if (entry.isDirectory()) found.push(...await projects(join(dir, entry.name)));
+    // A hidden folder is no game: another test may build a throwaway project there meanwhile (device-events.test.ts).
+    if (entry.isDirectory() && !entry.name.startsWith(".")) found.push(...await projects(join(dir, entry.name)));
     else if (entry.name === "tsconfig.json") found.push(join(dir, entry.name));
   }
   return found;

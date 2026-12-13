@@ -230,7 +230,12 @@ async function readLive() {
     return true;
   } catch (error) {
     const none = /no full root's views/.test(error.detail);
-    if (none) { refusedFor = workspace.observed()?.session ?? ''; live = null; }
+    if (none) {
+      const o = workspace.observed(), session = o ? o.mac + '/' + o.session : '';
+      refusedFor = o?.session ?? ''; live = null;
+      // A partial root keeps no views, but its session's devices keep the nicknames given them, a simulated game's names among them.
+      if (o && session !== sessionFor) { sessionFor = session; recallNicknames(session); }
+    }
     status = { text: () => (none ? t('cannotWatch') : error.message), bad: true };
     $('live-detail').textContent = (none ? t('cannotWatchWhy') + ' ' : '') + (error.detail ?? '');
     renderMap();
