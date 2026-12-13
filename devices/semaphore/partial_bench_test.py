@@ -229,7 +229,8 @@ def run():
     check('blank boards', all(s['items'] == 0 and s['seq'] == 0 for s in states), states)
     check('one root', [s['root'] for s in states] == [1, 0, 0])
 
-    # 2. Distribution along a line: root - left - right, so right is two hops from the root.
+    # 2. Distribution along a line: root - left - right, so right is two hops from the root. Only the root gives out
+    # games, to the devices that hear it straight (docs/sessions.md): right gets the game once it hears the root too.
     reach(root, left)
     reach(left, root, right)
     reach(right, left)
@@ -242,15 +243,24 @@ def run():
     session = command(root, f'create {first & 0xffff:x}')
     arrived = {}
 
-    def everyone_has_it():
-        for board in panels:
-            if board.name not in arrived and command(board, f'has {game_id:x}'):
-                arrived[board.name] = round(time.monotonic() - began, 2)
-        wait(.2)
-        return len(arrived) == 2
+    def has_it(targets):
+        def check_all():
+            for board in targets:
+                if board.name not in arrived and command(board, f'has {game_id:x}'):
+                    arrived[board.name] = round(time.monotonic() - began, 2)
+            wait(.2)
+            return all(board.name in arrived for board in targets)
+        return check_all
 
-    check('the game reaches both panels over two hops', wait(until=everyone_has_it, limit=180), arrived)
-    measure('seconds until the game arrived (left: one hop, right: two)', arrived)
+    check('the game reaches the panel beside the root', wait(until=has_it([left]), limit=60), arrived)
+    wait(until=has_it([right]), limit=20)
+    check('two hops from the root, the other panel does not get it', right.name not in arrived, arrived)
+    reach(root, left, right)
+    reach(right, left, root)
+    near = time.monotonic()
+    check('it gets it once it hears the root', wait(until=has_it([right]), limit=60), arrived)
+    measure('seconds until the game arrived (left: from create, right: from hearing the root)',
+            {left.name: arrived.get(left.name), right.name: round(time.monotonic() - near, 2)})
     sent_after = {b.name: status(b)['sent'] for b in boards}
     measure('frames sent by kind while it was distributed',
             {n: {k: v - sent_before[n].get(k, 0) for k, v in sent_after[n].items() if v - sent_before[n].get(k, 0)}
