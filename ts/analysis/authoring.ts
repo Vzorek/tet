@@ -477,6 +477,7 @@ export function createAuthoring(): Authoring {
     setup: {
       number: plainCall("setup.number"), Flag: plainCall("setup.Flag"), fromIdentifier: plainCall("setup.fromIdentifier"),
       names, key: plainCall("setup.key"),
+      graph: (...args: unknown[]) => record("setup.graph", args, undefined, { neighbours: "SetupGraph.neighbours" }),
       random: codec("setup.random", ["u32"]),
     },
     literal: { number: literalNumber },

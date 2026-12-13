@@ -60,7 +60,7 @@ int main(int argc, char** argv) {
     };
 
     // Router B, the box: a source of two blue units every 2 s. Router C: the sink, of one blue unit, linked to B; B
-    // has no link to C, so a truck from C crashes at B. Each router's row matches its persistent name, which gives its
+    // has no link to C, so a truck from C crashes at B. The routers are A, B and C, B the second. Each router's row matches its persistent name, which gives its
     // letter; a card's row matches its colour, which gives its class and the colour it carries.
     const auto value = [&](const char* name, std::uint32_t v) {
         return tet::Setup::Value{.key = key(name), .value = v};
@@ -74,15 +74,16 @@ int main(int argc, char** argv) {
                      .name = "routing",
                      .game = package.name,
                      .info = {value("duty", 1), value("round", 900)},
+                     .names = {{.key = key("routers"), .names = {"A", "B", "C"}}},
                      .rows = {{.match = Row::name_match,
                                .name = "B",
                                .class_name = "source",
-                               .values = {value("links", 0), value("duration", 2000), value("capacity", 20),
+                               .values = {value("router", 1), value("links", 0), value("duration", 2000), value("capacity", 20),
                                           value("out", blue), value("outAmount", 2)}},
                               {.match = Row::name_match,
                                .name = "C",
                                .class_name = "sink",
-                               .values = {value("links", 1u << 1), value("duration", 2000), value("in1", blue),
+                               .values = {value("router", 2), value("links", 1u << 1), value("duration", 2000), value("in1", blue),
                                           value("in1Amount", 1), value("in2", 0), value("in2Amount", 0),
                                           value("in3", 0), value("in3Amount", 0)}},
                               {.match = Row::colour_match, .colour = blue, .class_name = "truck"}}};

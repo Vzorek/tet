@@ -313,6 +313,13 @@ export type SetupKey = {
   names?: string;
   /** Absent: from the row. */
   source?: Exclude<SetupSource, "row">;
+  /**
+   * A row key that the setup tool works out for each row, which the setup does not give (docs/setups.md): the position
+   * of the row's name in the list `names` (`setup.fromIdentifier(name, list)`), or the bits of the nodes linked to the
+   * row's node, the value of key `node`, in the graph the setup gives as `graph` (`<graph>.neighbours`). The package
+   * holds it as any row key.
+   */
+  derived?: { from: "name"; names: string } | { graph: string; nodes: string; edges: number; node: string };
 };
 /** Environment start value, resolved once by the root when it creates a session. */
 export type EnvironmentInitializer =

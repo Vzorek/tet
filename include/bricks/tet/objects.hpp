@@ -90,7 +90,7 @@ struct Setup {
         bool operator==(const Names&) const = default;
     };
 
-    std::vector<Names> names{}; ///< The lists of names, each at most 16 names of 1 to 32 bytes.
+    std::vector<Names> names{}; ///< The lists of names, each at most 32 names of 1 to 32 bytes.
     std::vector<Row> rows{};    ///< In the order a host tries them for a card, after a row naming the card's UID.
 
     /// The row of the device with MAC `mac` and persistent name `device_name` (empty: none): one naming its MAC, else

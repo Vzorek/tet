@@ -13,7 +13,7 @@ export function sinkView(game: AdapterGame<typeof sink>): Router {
   ];
   return {
     role: "sink",
-    letter: state.id.get(),
+    letter: params.letter.get(),
     inputs,
     duration: params.duration.get(),
     busy: busy > 0,

@@ -30,6 +30,8 @@ const maxElements = 64;
 const maxU32 = 0xffff_ffff;
 /** A `keyed` or `indexed` value of the game has at most this many entries. */
 const maxNestedEntries = 16;
+/** The most names of a list the setup gives (`setup.names`), and so the most nodes of a `setup.graph`. */
+const maxNames = 32;
 /** A shared value is an i32, and one event changes shared values at most this often (`shared::Write::max_parts`). */
 const maxShared = 0x7fff_ffff;
 const maxSharedParts = 4;
@@ -268,7 +270,7 @@ export function readDeviceClasses(
     ["SharedValue.raise", 0], ["Reach.max", 1], ["Reach.sum", 1], ["Reach.count", 0],
     ["Everyone.where", 1], ["Everyone.count", 0], ["Everyone.sum", 1], ["Everyone.max", 1], ["Everyone.min", 1],
     ["DeviceCount.atLeast", 1], ["DeviceCount.atMost", 1],
-    ["event.key", 1], ["setup.key", 1], ["setup.names", 1],
+    ["event.key", 1], ["setup.key", 1], ["setup.names", 1], ["setup.graph", 2], ["SetupGraph.neighbours", 1],
     ["TimelineEvent.send", 1], ["Request.send", 1], ["absent", 1], ["Stale.heardWithin", 1],
     ["guards", 0], ["match", 1], ["Arms.when", 2], ["Arms.else", 1],
     ["transaction", 1], ["Transaction.move", 3], ["Transaction.error", 1],
@@ -634,7 +636,7 @@ export function readDeviceClasses(
 
   type BundleUse = {
     node: Call; kind: SetupKey["kind"]; min: number; max: number; labels?: SetupKey["labels"];
-    source: SetupSource; names?: string;
+    source: SetupSource; names?: string; derived?: SetupKey["derived"];
   };
   // While fields of the game (`defineGame`) are read: their setup keys come from the setup's game-wide values.
   let gameField = false;
@@ -707,8 +709,8 @@ export function readDeviceClasses(
       const known = namesLists.get(call);
       if (known) return { room: known.max, min: known.min, list: known };
       const limits = properties(argOf(call, 0), ["min", "max"], "setup names");
-      const min = u32(limits.get("min"), "fewest setup names", 1, maxNestedEntries);
-      const max = u32(limits.get("max"), "most setup names", min, maxNestedEntries);
+      const min = u32(limits.get("min"), "fewest setup names", 1, maxNames);
+      const max = u32(limits.get("max"), "most setup names", min, maxNames);
       let node: ts.Node = nodeOf(call);
       while (ts.isParenthesizedExpression(node.parent) || ts.isAsExpression(node.parent) || ts.isSatisfiesExpression(node.parent)) node = node.parent;
       const declaration = node.parent;
@@ -732,6 +734,33 @@ export function readDeviceClasses(
     for (const [index, item] of items.entries()) identifier(item, fixed[index], "name of an entry");
     if (new Set(fixed).size !== fixed.length) fail(input, `The ${label} are different names.`);
     return { room: fixed.length, min: fixed.length, fixed };
+  }
+
+  /** The fixed networks the setup gives (`setup.graph`), by their call. */
+  const graphs = new Map<Call, { name: string; nodes: NamesList; edges: number }>();
+
+  /**
+   * `setup.graph(nodes, { edges: { max } })`: links between the names of a list the setup gives, which the setup lists
+   * as pairs, named after the variable that holds it. The setup tool expands it into each node's row (setup-file.ts).
+   */
+  function graphOf(call: Call): { name: string; nodes: NamesList; edges: number } {
+    const known = graphs.get(call);
+    if (known) return known;
+    const nodes = namesOf(argOf(call, 0), "nodes of setup.graph").list;
+    if (!nodes) fail(argOf(call, 0), "The nodes of setup.graph are a list the setup gives: setup.names({ min, max }).");
+    const edges = properties(properties(argOf(call, 1), ["edges"], "setup.graph options").get("edges"), ["max"], "setup.graph edges")
+      .get("max");
+    const most = u32(edges, "most links of setup.graph", 1, 255);
+    let node: ts.Node = nodeOf(call);
+    while (ts.isParenthesizedExpression(node.parent) || ts.isAsExpression(node.parent) || ts.isSatisfiesExpression(node.parent)) node = node.parent;
+    const declaration = node.parent;
+    if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) {
+      fail(call, "Keep a setup.graph in a variable, as const network = setup.graph(routers, { edges: { max: 64 } }): the setup knows it by that name.");
+    }
+    const graph = { name: identifier(call, declaration.name.text, "setup graph variable"), nodes: nodes!, edges: most };
+    if (bundle.has(graph.name)) fail(call, `Setup key "${graph.name}" is also a setup value: name the graph apart.`);
+    graphs.set(call, graph);
+    return graph;
   }
 
   /** `setup.key(names)`: which of the names a device has, a number from 0, read from the setup like a setup.number. */
@@ -778,6 +807,19 @@ export function readDeviceClasses(
     return { codecKind: flag ? "flag" : "number", min, max, value: min, initializer: initializer(input, flag ? "flag" : "number", min, max, name) };
   }
 
+  /** A row key that the setup tool works out for the row, rather than the setup giving it (`SetupKey.derived`). */
+  function derivedKey(node: Call, key: string, min: number, max: number, derived: NonNullable<SetupKey["derived"]>): Initializer {
+    const use: BundleUse = { node, kind: "number", min, max, source: "row", derived };
+    const existing = bundle.get(key);
+    if (existing) {
+      existing.uses.push(use);
+      return existing.descriptor;
+    }
+    const descriptor: Extract<Initializer, { kind: "bundle" }> = { kind: "bundle", key: 0, name: key };
+    bundle.set(key, { descriptor, uses: [use] });
+    return descriptor;
+  }
+
   function initializer(
     input: Expr | undefined, kind: "number" | "flag" | "counter", min: number, max: number, name: string,
   ): Initializer {
@@ -812,7 +854,28 @@ export function readDeviceClasses(
         const given = literalOf(argOf(call, 0));
         if (typeof given !== "string") fail(call, "Use a nonempty literal setup key.");
         shortString(argOf(call, 0), given, "setup key");
+        // Of a list the setup gives: the position of the device's name in it, which the setup tool writes in the row.
+        if (callIn(argOf(call, 1)?.value, "setup.names")) {
+          const list = namesOf(argOf(call, 1), "names of setup.fromIdentifier").list!;
+          if (min > 0 || max < list.max - 1) {
+            fail(call, `A field from the position of a name in ${list.name} holds 0 through ${list.max - 1}.`);
+          }
+          return derivedKey(call, given, 0, list.max - 1, { from: "name", names: list.name });
+        }
         return read(call, given, argOf(call, 1), "identifier", min, max);
+      }
+      case "SetupGraph.neighbours": {
+        if (kind !== "number" || gameField) fail(call, "A graph's neighbours initialize a number of a device class's own fields.");
+        const graph = graphOf(callOf(call.owner)!);
+        const node = callIn(argOf(call, 0)?.value, "setup.fromIdentifier");
+        const list = node && callIn(argOf(node, 1)?.value, "setup.names");
+        const nodeKey = node && literalOf(argOf(node, 0));
+        if (!list || typeof nodeKey !== "string" || namesOf(argOf(node!, 1), "names of setup.fromIdentifier").list !== graph.nodes) {
+          fail(argOf(call, 0), `The node of neighbours is setup.fromIdentifier(name, ${graph.nodes.name}): the device's own name in the graph's nodes.`);
+        }
+        const most = graph.nodes.max >= 32 ? maxU32 : 2 ** graph.nodes.max - 1;
+        if (min > 0 || max < most) fail(call, `A field of the neighbours in ${graph.name} holds 0 through ${most}, a bit for each node.`);
+        return derivedKey(call, name, 0, most, { graph: graph.name, nodes: graph.nodes.name, edges: graph.edges, node: nodeKey as string });
       }
       case "setup.random.u32": {
         if (kind === "flag") fail(call, "A flag initializer must be a boolean or setup.Flag().");
@@ -1108,6 +1171,7 @@ export function readDeviceClasses(
     let room: number, min: number, fixed: string[] | undefined, list: NamesList | undefined;
     if (factory === "keyed") {
       ({ room, min, fixed, list } = namesOf(argOf(codec, 1), "names of keyed"));
+      if (room > maxNestedEntries) fail(argOf(codec, 1), `keyed has at most ${maxNestedEntries} entries: its names list allows ${room}.`);
     } else {
       const count = properties(argOf(codec, 1), ["count"], "indexed options").get("count");
       const setup = callIn(count?.value, "setup.number");
@@ -1363,6 +1427,8 @@ export function readDeviceClasses(
       if (conflict) fail(conflict.node, `Setup key "${name}" is used as both ${[conflict.kind, kind].map(item => item === "names" ? "a list of names" : `a ${item}`).join(" and ")}.`);
       const named = uses.find(use => use.names !== uses[0].names);
       if (named) fail(named.node, `Setup key "${name}" is read as a name of two lists.`);
+      const derived = uses.find(use => JSON.stringify(use.derived) !== JSON.stringify(uses[0].derived));
+      if (derived) fail(derived.node, `Setup key "${name}" is worked out by the setup tool in one field and given in another.`);
       const source = uses[0].source;
       const elsewhere = uses.find(use => use.source !== source);
       if (elsewhere) {
@@ -1407,7 +1473,8 @@ export function readDeviceClasses(
       owners.set(key, name);
       descriptor.key = key;
       if (source !== "row") descriptor.source = source;
-      return { key, name, kind, min, max, labels, ...source === "row" ? {} : { source }, ...uses[0].names ? { names: uses[0].names } : {} };
+      return { key, name, kind, min, max, labels, ...source === "row" ? {} : { source }, ...uses[0].names ? { names: uses[0].names } : {},
+        ...uses[0].derived ? { derived: uses[0].derived } : {} };
     });
     return result.sort((a, b) => a.key - b.key);
   }

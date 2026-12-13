@@ -142,7 +142,30 @@ Scenario parse_scenario(const std::string& json) {
     if (number_or(object, "loss", 0) != 0)
         throw std::invalid_argument("the default Schwi radio has no loss parameter; use range and movement");
 
-    scenario.values = values_or_none(object);
+    // The game's values: numbers, and lists of names for `setup.names`.
+    if (has(object, "values")) {
+        const auto values = object["values"];
+        const auto keys = val::global("Object").call<val>("keys", values);
+        auto numbers = val::object();
+
+        for (unsigned i = 0; i < keys["length"].as<unsigned>(); ++i) {
+            const auto key = keys[i].as<std::string>();
+
+            if (!val::global("Array").call<bool>("isArray", values[key])) {
+                numbers.set(key, values[key]);
+                continue;
+            }
+
+            auto& list = scenario.names.emplace_back(key, std::vector<std::string>{});
+            for (unsigned at = 0; at < values[key]["length"].as<unsigned>(); ++at)
+                list.second.push_back(values[key][at].as<std::string>());
+        }
+
+        auto only = val::object();
+        only.set("values", numbers);
+        scenario.values = values_or_none(only);
+    }
+
     const auto devices = object["devices"];
     if (!val::global("Array").call<bool>("isArray", devices))
         throw std::invalid_argument("scenario.devices must be an array");

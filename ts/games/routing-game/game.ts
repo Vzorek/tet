@@ -20,7 +20,11 @@ import {
  * resolved whole within the visit.
  */
 
-// A router's letter is its persistent name (docs/sessions.md), which its setup row matches.
+// The routers, by their persistent names (docs/sessions.md), which their setup rows match; their links, a fixed network
+// the setup gives, each link both ways (setup.graph). A router's letter, which it shows, is its name as a letter. At most
+// 31 routers, so that a truck's log holds a router's place in 5 bits beside the empty slot's all-ones.
+const routers = setup.names({ min: 2, max: 31 });
+const network = setup.graph(routers, { edges: { max: 64 } });
 const letters = { values: { A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6, H: 7, I: 8, J: 9, K: 10, L: 11, M: 12, N: 13, O: 14, P: 15, Q: 16, R: 17, S: 18, T: 19, U: 20, V: 21, W: 22, X: 23, Y: 24, Z: 25 } };
 // A router's colours, and a card's. An input a router does not have is none.
 const colours = { values: { gray: 1, blue: 2, purple: 3, pink: 4, red: 5, orange: 6, yellow: 7, green: 8, brown: 9 } };
@@ -39,12 +43,15 @@ export const game = defineGame({
 });
 const won = game.state.global.won;
 
-// What every router has. Its letter, from its name, and its links, a bit per linked router (bit 0 for A; a link works
-// both ways, so both routers list it), are neighborhood state that only a visiting truck reads, so the build advertises
-// neither over the radio. Completed runs (`executions_complete`) only grow: an unbounded counter. It becomes
-// `monotonic.counter({}, 0)` once the monotonic scope is built.
-const id = number({ min: 0, max: 25 }, setup.fromIdentifier("letter", letters));
-const links = number(setup.number({ min: 0, max: 0x3ff_ffff }));
+// What every router has. Its place among the routers, from its name, and its links, a bit per linked router (bit `i`
+// for the `i`-th of `routers`), which the setup tool works out from the network, are neighborhood state that only a
+// visiting truck reads, so the build advertises neither over the radio. Its letter is only shown. Completed runs
+// (`executions_complete`) only grow: an unbounded counter. It becomes `monotonic.counter({}, 0)` once the monotonic
+// scope is built.
+const router = setup.fromIdentifier("router", routers);
+const id = number({ min: 0, max: 30 }, router);
+const links = number(network.neighbours(router));
+const letter = setup.number({ min: 0, max: 25 }, setup.fromIdentifier("letter", letters));
 const busy = number({ min: 0, max: 1 }, 0);
 const completed = Sum(0);
 // Crashes here, one per truck that crashed, which the box's crash cue reads: a visit's state shows the router only so.
@@ -57,7 +64,7 @@ const stock = number({ min: 0, max: most }, 0);
 
 export const source = deviceClass({
   name: "source",
-  params: { duration, capacity, outAmount: setup.number({ min: 0, max: most }) },
+  params: { letter, duration, capacity, outAmount: setup.number({ min: 0, max: most }) },
   state: {
     local: {
       busy,
@@ -74,7 +81,7 @@ export const source = deviceClass({
 });
 export const factory = deviceClass({
   name: "factory",
-  params: { duration, capacity, in1Amount: setup.number({ min: 0, max: most }),
+  params: { letter, duration, capacity, in1Amount: setup.number({ min: 0, max: most }),
     in2Amount: setup.number({ min: 0, max: most }),
     outAmount: setup.number({ min: 0, max: most }) },
   state: {
@@ -98,7 +105,7 @@ export const factory = deviceClass({
 // The goal.
 export const sink = deviceClass({
   name: "sink",
-  params: { duration, in1Amount: setup.number({ min: 0, max: most }),
+  params: { letter, duration, in1Amount: setup.number({ min: 0, max: most }),
     in2Amount: setup.number({ min: 0, max: most }),
     in3Amount: setup.number({ min: 0, max: most }) },
   state: {
@@ -162,7 +169,7 @@ export const truck = deviceClass({
   state: { local: {
     load: number({ min: 0, max: 6 }, 0),
     intact: number({ min: 0, max: 1 }, 1),
-    visits: ring(8, { max: 25 }),
+    visits: ring(8, { max: 30 }),
   } },
 });
 

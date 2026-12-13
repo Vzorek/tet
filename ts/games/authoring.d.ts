@@ -330,17 +330,39 @@ export declare namespace setup {
    */
   function fromIdentifier(name: string, options: { readonly values: Readonly<Record<string, number>> }):
     SetupValue<number>;
+  /**
+   * The position of the device's persistent name in a list the setup gives, from 0: `setup.fromIdentifier("router",
+   * routers)` gives 1 to the device named `B` when the setup's `routers` are `["A", "B"]`. The setup tool writes it in
+   * the device's row, which must match by a name of the list (docs/setups.md).
+   */
+  function fromIdentifier(name: string, names: SetupNames): SetupValue<number>;
   namespace random {
     /** Draw a u32 at setup time with inclusive bounds. */
     function u32(min: number, max: number): SetupValue<number>;
   }
   /**
-   * Names the setup gives, `min` to `max` of them, at most 16: `const teamNames = setup.names({ min: 2, max: 8 })`. The
+   * Names the setup gives, `min` to `max` of them, at most 32 (a `keyed` value takes a list of at most 16): `const teamNames = setup.names({ min: 2, max: 8 })`. The
    * setup knows the list by the variable's name. `teamNames[i]` is a name the build checks there is.
    */
   function names(range: NumberRange): SetupNames;
   /** Which of `names` a device has: `team: setup.key(teamNames)`. */
   function key<const L extends Names>(names: L): SetupValue<Key<L>>;
+  /**
+   * A fixed network: links between the names of `nodes`, each both ways, at most `edges.max` of them, which the setup
+   * gives as pairs: `network: ["A-B", "B-C"]` (docs/setups.md). The setup knows it by the variable's name:
+   * `const network = setup.graph(routers, { edges: { max: 64 } })`. The setup tool checks it and expands it into each
+   * node's row; the devices see only that.
+   */
+  function graph(nodes: SetupNames, options: { readonly edges: { readonly max: number } }): SetupGraph;
+}
+/** A fixed network the setup gives (`setup.graph`). */
+export interface SetupGraph {
+  /**
+   * The nodes linked to `node`, a bit each: bit `i` for the `i`-th name of the graph's nodes. `node` is the device's own
+   * place among them, `setup.fromIdentifier(name, nodes)`. A field it starts holds the device's neighbours for a rule to
+   * test with `inBits`: `last.inBits(router.state.links)` holds when `last` is linked to the router.
+   */
+  neighbours(node: SetupValue<number>): SetupValue<number>;
 }
 
 declare const keyBrand: unique symbol;
@@ -1550,7 +1572,7 @@ export interface SetupDeclaration<M> {
   readonly number: number;
   /** Shown on the admin page; the file's name without it. */
   readonly name?: string;
-  /** The game's values, and the lists of names of `setup.names`: `{ rounds: 3, teamNames: ["Foxes", "Owls"] }`. */
+  /** The game's values, the lists of names of `setup.names` and the links of `setup.graph`: `{ rounds: 3, teamNames: ["Foxes", "Owls"] }`. */
   readonly values?: SetupValues<[SetupGameParams<M>] extends [never] ? Record<never, never> : SetupGameParams<M>, readonly string[]>;
   /** Devices with values of their own; the first row that matches a device counts. */
   readonly devices?: readonly SetupDevice<M>[];

@@ -26,11 +26,11 @@ export default defineSetup(rules, ${body});
 `;
 
 type Built = { errors: string[]; files: Record<string, string> };
-async function build(setups: Record<string, string>): Promise<Built> {
+async function build(setups: Record<string, string>, source = game): Promise<Built> {
   const dir = await mkdtemp(join(tmpdir(), "tet-setup-"));
   try {
     await writeFile(join(dir, "package.json"), '{"type":"module"}');
-    await writeFile(join(dir, "game.ts"), game);
+    await writeFile(join(dir, "game.ts"), source);
     await mkdir(join(dir, "setups"));
     for (const [name, body] of Object.entries(setups)) await writeFile(join(dir, "setups", name), setupOf(body));
     await writeFile(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: {
@@ -86,4 +86,62 @@ test("the build refuses a setup that does not fit the game, where it is wrong", 
     "a.ts: teamNames has 1 names; the game takes 2 to 3.",
     "b.ts: Setup number 1 is also setups/a.ts's: each setup has its own.",
   ].sort());
+});
+
+// A fixed network (setup.graph): its nodes a list the setup gives, its links pairs of them, which the setup tool expands
+// into each node's row: the node's place, from the row's name, and a bit for each node linked to it.
+const network = `import { definePackage, deviceClass, setup, number } from ${authoring};
+const routers = setup.names({ min: 2, max: 32 });
+const network = setup.graph(routers, { edges: { max: 3 } });
+const router = setup.fromIdentifier("router", routers);
+export const box = deviceClass({ name: "box", state: { local: {
+  id: number({ min: 0, max: 31 }, router), links: number(network.neighbours(router)), n: number({ min: 0, max: 9 }, 0),
+} } });
+box.on("go", box.state.local.n.add(1)).precondition(box.state.local.n.atMost(8));
+export default definePackage({ root: "full", classes: [box] });
+`;
+
+test("a setup's graph becomes each node's place and links in its row, a link both ways", async () => {
+  const names = Array.from({ length: 32 }, (_, i) => `R${i}`);
+  const built = await build({ "net.ts": `{
+    number: 1,
+    values: { routers: ${JSON.stringify(names)}, network: ["R0-R1", "R1-R31", "R2-R0"] },
+    devices: [{ name: "R0", class: "box" }, { name: "R1", class: "box" }, { name: "R31", class: "box" }, { name: "R5", class: "box" }],
+  }` }, network);
+  assert.deepEqual(built.errors, []);
+  const setup = JSON.parse(built.files["setup-1.json"]);
+  assert.equal(setup.values, `routers=${names.join(",")}`, "the graph is not on the devices");
+  assert.deepEqual(setup.devices.split("\n"), ["name=R0 box router=0 links=6", "name=R1 box router=1 links=2147483649",
+    "name=R31 box router=31 links=2", "name=R5 box router=5 links=0"]);
+});
+
+test("the build refuses a graph that does not fit, and a row that gives what the setup tool works out", async () => {
+  const built = await build({ "net.ts": `{
+    number: 1,
+    values: { routers: ["A", "B", "C"], network: ["A-B", "B-A", "C-C", "A-D", "A+C"] },
+    devices: [{ name: "A", class: "box", values: { links: 3 } }, { name: "Z", class: "box" }, { mac: "020000000001", class: "box" }],
+  }` }, network);
+  const errors = built.errors.join("\n");
+  assert.match(errors, /network has 5 links; the game takes at most 3/);
+  assert.match(errors, /network links B and A twice: a link works both ways/);
+  assert.match(errors, /C-C links C to itself/);
+  assert.match(errors, /A link of network is two names of routers with a '-' between: A, B, C/);
+  assert.match(errors, /links comes from the setup's network: the row does not give it/);
+  assert.match(errors, /Class box reads router from the device's name, which must be one of routers: A, B, C/);
+  assert.equal(errors.match(/reads router from the device's name/g)?.length, 2, "Z, and the row matched by its MAC");
+  const missing = await build({ "net.ts": `{ number: 1, values: { routers: ["A", "B"] } }` }, network);
+  assert.match(missing.errors.join("\n"), /The setup needs the game's network, its links as pairs of routers/);
+});
+
+test("a list of setup names holds up to 32, and a keyed value at most 16 entries", async () => {
+  const names = (max: number, keyed = false) => `import { definePackage, defineGame, deviceClass, setup, keyed, Sum, number } from ${authoring};
+const teams = setup.names({ min: 2, max: ${max} });
+export const game = defineGame({ state: { global: ${keyed ? "{ points: keyed({ n: Sum() }, teams) }" : "{}"} } });
+export const player = deviceClass({ name: "player", params: { team: setup.key(teams) }, state: { local: { n: number({ min: 0, max: 9 }, 0) } } });
+player.on("go", player.state.local.n.add(1)).precondition(player.state.local.n.atMost(8));
+export default definePackage({ root: "full", classes: [player] });
+`;
+  assert.deepEqual((await build({}, names(32))).errors, []);
+  assert.match((await build({}, names(33))).errors.join("\n"), /most setup names/);
+  assert.match((await build({}, names(17, true))).errors.join("\n"), /keyed has at most 16 entries: its names list allows 17/);
 });

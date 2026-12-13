@@ -8,7 +8,7 @@ export function sourceView(game: AdapterGame<typeof source>): Router {
   const busy = state.busy.get();
   return {
     role: "source",
-    letter: state.id.get(),
+    letter: params.letter.get(),
     inputs: [],
     output: { colour: state.out.get(), stock: state.stockOut.get(), amount: params.outAmount.get() },
     capacity: params.capacity.get(),

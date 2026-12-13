@@ -12,7 +12,7 @@ export function factoryView(game: AdapterGame<typeof factory>): Router {
   ];
   return {
     role: "factory",
-    letter: state.id.get(),
+    letter: params.letter.get(),
     inputs,
     output: { colour: state.out.get(), stock: state.stockOut.get(), amount: params.outAmount.get() },
     capacity: params.capacity.get(),

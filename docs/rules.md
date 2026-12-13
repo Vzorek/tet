@@ -41,6 +41,8 @@ Numbers that rules read and do not change: `player.params.team`.
 - **`setup.key(<names>)`**: one of a list of names, as `["red", "blue"] as const` or a `setup.names({ min, max })`, which the setup gives for the whole game. It picks an [entry](state.md#entries).
 - **`setup.random.u32(<min>, <max>)`**: drawn for each device as the session starts.
 - **`setup.number(range, setup.fromIdentifier(<name>, { values }))`**: from the device's identifier, or a card's colour.
+- **`setup.fromIdentifier(<name>, <names>)`**: the position of the device's name in a list of `setup.names`, which the setup tool writes in its row.
+- **`setup.graph(<names>, { edges: { max } })`**: a fixed network between the names of a list, which the setup gives as pairs, `["A-B", "B-C"]`; each link works both ways. Keep it in a variable. `<graph>.neighbours(<node>)`, where `<node>` is `setup.fromIdentifier(<name>, <names>)`, starts a field with a bit for each name linked to the device: `links: number(network.neighbours(router))`, tested with `last.inBits(router.state.links)` ([setups](setups.md#graphs)).
 - **`runtime.number(range, <value>)`**, **`runtime.Flag(<value>)`**: the organizer can change it during the session.
 - **`literal.number(<n>)`**: fixed in the game.
 

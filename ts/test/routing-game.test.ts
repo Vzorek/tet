@@ -32,9 +32,11 @@ test("the routing game builds for a full root in the default mode, with truck gu
     assert.ok(bytes.length <= 64 * 1024, `package of ${bytes.length} B`);
     const name = bytes.readUInt16LE(3);
     assert.equal(bytes[1 + 2 + 2 + name + 4 + 1], 1, "needs a full root");
-    // A router's letter (from its name), links, duration, capacity, four colours and five amounts; the game-wide duty
-    // and round; a truck's colour (from the card's). The truck capacity is the declared max of a truck's load, not a key.
-    assert.equal(bytes.readUInt16LE(1 + 2 + 2 + name + 4 + 2 + 4), 15);
+    // A router's letter (from its name), its place among the routers and its links (both worked out by the setup tool),
+    // duration, capacity, four colours and five amounts; the game-wide duty, round and list of routers; a truck's colour
+    // (from the card's). The truck capacity is the declared max of a truck's load, not a key. The network is no key:
+    // the setup tool expands it into the routers' links.
+    assert.equal(bytes.readUInt16LE(1 + 2 + 2 + name + 4 + 2 + 4), 17);
     // The schedule, the package's last bytes: one step, a prepared pause at the game time of the setup's round
     // (docs/storage.md: action, clock, flags prepared and from a setup value, then the setup key).
     assert.equal(bytes[bytes.length - 8], 1, "one step");

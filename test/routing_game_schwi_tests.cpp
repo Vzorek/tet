@@ -94,12 +94,13 @@ std::map<char, Process> round_processes() {
             {'P', gray}};
 }
 
-/// The round's 32 links; each works both ways, so both routers list it.
+/// The round's 32 links; each works both ways. The setup tool would expand the setup's network into each router's row;
+/// this test writes the rows itself.
 constexpr std::array<const char*, 32> links{"AB", "BF", "FE", "EA", "IM", "MN", "JN", "JI", "CD", "DH", "HG",
                                             "KO", "OP", "PL", "LK", "CG", "BD", "HF", "GE", "AC", "AI", "ME",
                                             "NF", "BJ", "MO", "PN", "JL", "KI", "KC", "OG", "PH", "LD"};
 
-/// Router `letter`'s links as the setup's bit mask: bit 0 for A.
+/// Router `letter`'s links as its row holds them: a bit per linked router, bit 0 for A, the first of the routers.
 std::uint32_t link_mask(char letter) {
     std::uint32_t out = 0;
 
@@ -227,7 +228,8 @@ struct Field {
             return found->key;
         };
 
-        // Every router's row, matched by its name: its class, the round's process and its links. The round's numbers:
+        // Every router's row, matched by its name: its class, the round's process, its place among the routers A–P, the
+        // setup's list, and its links. The round's numbers:
         // storage capacity 20, one unit of duty a hop, the
         // game-wide value every truck reads, and the round's seconds, after which the schedule pauses the game.
         // Trucks hold `capacity` units, their load's declared max.
@@ -236,6 +238,10 @@ struct Field {
                         .name = "routing",
                         .game = index.name,
                         .info = {{.key = key("duty"), .value = 1}, {.key = key("round"), .value = round}}};
+        auto& routers = plan.names.emplace_back(tet::Setup::Names{.key = key("routers")});
+
+        for (const auto& [letter, process] : processes)
+            routers.names.emplace_back(1, letter);
 
         for (const auto& [letter, process] : processes) {
             const auto kind = process.inputs.empty() ? "source" : process.output.first == None ? "sink" : "factory";
@@ -243,6 +249,7 @@ struct Field {
             const auto value = [&](const std::string& name, std::uint32_t v) {
                 row.values.push_back({.key = key(name.c_str()), .value = v});
             };
+            value("router", static_cast<std::uint32_t>(letter - 'A'));
             value("links", link_mask(letter));
             value("duration", process.seconds * 1000);
 
@@ -730,6 +737,7 @@ void duration() {
 
     // D, a source of blue.
     for (const auto& [name, value] : {std::pair{"letter", 3u},
+                                      {"router", 3u},
                                       {"links", link_mask('D')},
                                       {"duration", 8000u},
                                       {"out", 2u},
