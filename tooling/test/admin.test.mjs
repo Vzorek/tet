@@ -2,7 +2,7 @@
 // workspace in the project, and the root the organizer picks, on simulated boards at simulated serial ports.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { Workspace, initProject } from "../src/workspace.mjs";
 import { serve } from "../src/server.mjs";
 import { Board, serial } from "./boards.mjs";
-import { serialLoader } from "../src/admin.mjs";
+import { holdFolder, serialLoader } from "../src/admin.mjs";
 
 async function studio(t, boards, options = {}) {
   const base = await mkdtemp(join(tmpdir(), "tet-admin-"));
@@ -250,6 +250,65 @@ test("given a serial port, the root is the device there, though the system does 
   assert.equal(JSON.parse(await readFile(join(root, ".tet/admin/root.json"), "utf8")).port, "/lease/root");
   // The listed one is asked nothing.
   assert.equal(boards["/simulated/a"].heard.length, asked);
+});
+
+test("given a serial port, the root chosen at another is left alone, and one with a game made ready is waited for at the port given", async (t) => {
+  // tet root of a project whose root.json names `pick`, with the device at `port`.
+  const served = async (boards, pick, port) => {
+    const base = await mkdtemp(join(tmpdir(), "tet-admin-"));
+    const root = join(base, "game");
+    await initProject(root);
+    await mkdir(join(root, ".tet/admin"), { recursive: true });
+    await writeFile(join(root, ".tet/admin/root.json"), JSON.stringify(pick));
+    const host = await serve(new Workspace(root), { serial: serial(boards), serialPort: port, studio: false });
+    t.after(async () => {
+      await host.close();
+      await rm(base, { recursive: true, force: true });
+    });
+    return (fields) =>
+      fetch(host.origin + "/api/host", {
+        method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "X-Bricks-Admin": "1" }, body: new URLSearchParams(fields),
+      }).then((reply) => reply.json());
+  };
+
+  // Not made ready: the device at the port given is the root, and the one at the other port is asked nothing.
+  const boards = { "/simulated/a": new Board("0a0000000001", { root: 1 }), "/simulated/b": new Board("0a0000000002", { root: 1 }) };
+  const post = await served(boards, { kind: "board", port: "/simulated/a", mac: "0a0000000001", serial: null, ready: false }, "/simulated/b");
+  const slot = await post({ op: "device" });
+  assert.deepEqual([slot.device.port, slot.device.mac, slot.use], ["/simulated/b", "0a0000000002", "root"]);
+  assert.deepEqual(boards["/simulated/a"].heard, []);
+
+  // Made ready: only the same device, by its MAC, and only at the port given; another one there leaves it missing.
+  const ready = { "/simulated/c": new Board("0a0000000003", { root: 1 }), "/simulated/d": new Board("0a0000000004", { root: 1 }) };
+  const wait = await served(ready, { kind: "board", port: "/simulated/c", mac: "0a0000000003", serial: null, ready: true }, "/simulated/d");
+  const missing = await wait({ op: "device" });
+  assert.equal(missing.device, null);
+  assert.deepEqual(missing.missing, { kind: "board", port: "/simulated/c", mac: "0a0000000003", serial: null });
+  assert.deepEqual(ready["/simulated/c"].heard, []);
+  // The same device comes to the port given.
+  ready["/simulated/d"] = ready["/simulated/c"];
+  delete ready["/simulated/c"];
+  const back = await wait({ op: "device" });
+  assert.deepEqual([back.device.port, back.device.mac, back.use], ["/simulated/d", "0a0000000003", "root"]);
+});
+
+test("of two that take over a lock left behind at once, one holds the folder", async (t) => {
+  const base = await mkdtemp(join(tmpdir(), "tet-lock-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const gone = spawn(process.execPath, ["-e", ""]);
+  await once(gone, "exit");
+  for (let trial = 0; trial < 400; ++trial) {
+    const folder = join(base, String(trial));
+    await mkdir(folder);
+    await writeFile(join(folder, "tet.lock"), JSON.stringify({ pid: gone.pid, command: "tet root" }));
+    const held = await Promise.allSettled([holdFolder(folder, { command: "one" }), holdFolder(folder, { command: "two" })]);
+    const won = held.filter((one) => one.status === "fulfilled");
+    assert.equal(won.length, 1, `trial ${trial}: ${held.map((one) => one.reason?.message ?? "held").join("; ")}`);
+    assert.match(held.find((one) => one.status === "rejected").reason.message, /uses this folder already/);
+    const lock = JSON.parse(await readFile(join(folder, "tet.lock"), "utf8"));
+    assert.equal(lock.pid, process.pid);
+    await won[0].value.release();
+  }
 });
 
 test("without the native serial port, the pages are served and only USB says what is missing", async (t) => {

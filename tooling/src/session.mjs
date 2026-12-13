@@ -221,8 +221,9 @@ export class SimulatedSession {
         clearTimeout(waiting.timer);
         error !== undefined ? waiting.reject(Error(error)) : waiting.resolve(result);
       });
+      // Without a game in view, it was loading one.
       child.on("exit", () => {
-        if (this.#child === child) this.#stop(this.#view ? "The simulation stopped" : "");
+        if (this.#child === child) this.#stop(this.#view ? "The simulation stopped" : "The simulation's engine stopped while it loaded the game");
       });
       this.#child = child;
     }

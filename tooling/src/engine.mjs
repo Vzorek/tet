@@ -8,6 +8,7 @@ import {
   validateScenario,
   commandLine,
 } from "../dist/shared.mjs";
+import { defaultBuildFile } from "./workspace.mjs";
 const require = createRequire(import.meta.url);
 // esbuild itself would be another process; as Wasm it is made for browsers.
 globalThis.self ??= globalThis;
@@ -29,7 +30,7 @@ export async function compile(project) {
     ),
   );
   const config = JSON.parse(
-    project.files["game.build.json"] ?? '{"name":"tet-game","revision":1}',
+    project.files["game.build.json"] ?? defaultBuildFile,
   );
   if (
     typeof config.name !== "string" ||

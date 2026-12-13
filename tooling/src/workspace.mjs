@@ -12,6 +12,8 @@ import { join, basename, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { validateProject, exampleProject } from "../dist/shared.mjs";
 const ignored = new Set(["node_modules", ".git", ".tet"]);
+/// What a project without `game.build.json` is built as: its name and revision.
+export const defaultBuildFile = '{"name":"tet-game","revision":1}';
 export async function readProject(root) {
   root = await realpath(root);
   const files = Object.create(null),

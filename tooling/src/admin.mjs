@@ -481,17 +481,37 @@ export async function holdFolder(folder, holder) {
     } catch (e) {
       if (e.code !== "EEXIST") throw e;
     }
-    let other = null;
+    let other = null, text = null;
     try {
-      other = JSON.parse(await readFile(path, "utf8"));
+      text = await readFile(path, "utf8");
+      other = JSON.parse(text);
     } catch {}
-    if (!other || running(other.pid) || tries) {
+    const refuse = (other) => {
       const who = other
         ? `${other.command ?? "Another tet"} (process ${other.pid}${other.origin ? ", at " + other.origin : ""})`
         : "Another tet";
-      throw Error(`${who} uses this folder already. Stop it first; if it does not run any more, delete ${path}.`);
+      return Error(`${who} uses this folder already. Stop it first; if it does not run any more, delete ${path}.`);
+    };
+    if (!other || running(other.pid) || tries) throw refuse(other);
+    // Taken over by moving it aside: of two that take it over at once, the one that moved another's new lock puts it back, and gives way.
+    const aside = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}.stale`;
+    try {
+      await rename(path, aside);
+    } catch (e) {
+      if (e.code === "ENOENT") continue;
+      throw e;
     }
-    await rm(path, { force: true });
+    const moved = await readFile(aside, "utf8").catch(() => null);
+    if (moved !== text) {
+      await link(aside, path).catch(() => {});
+      await rm(aside, { force: true });
+      let mover = null;
+      try {
+        mover = JSON.parse(moved);
+      } catch {}
+      throw refuse(mover);
+    }
+    await rm(aside, { force: true });
   }
   const mine = async () => {
     try {

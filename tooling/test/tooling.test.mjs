@@ -364,6 +364,48 @@ test("local HTTP token, origin checks, disk persistence and isolation headers", 
     403,
   );
 });
+test("bound to every address, tet root answers at this computer's addresses and names, and to its own pages alone", async (t) => {
+  const { request } = await import("node:http");
+  const { hostname, networkInterfaces } = await import("node:os");
+  // `Host` and `Origin` as a browser sends them, to `to`: the status.
+  const ask = (to, port, host, origin) =>
+    new Promise((done, fail) => {
+      const asked = request({ host: to, port, path: "/admin/", headers: { Host: host, ...(origin && { Origin: origin }) } }, (reply) => {
+        reply.resume();
+        done(reply.statusCode);
+      });
+      asked.once("error", fail);
+      asked.end();
+    });
+  const ws = await fixture(t);
+  const host = await serve(ws, { studio: false, address: "0.0.0.0", serial: { SerialPort: class {}, list: async () => [] } });
+  t.after(() => host.close());
+  const port = Number(new URL(host.origin).port);
+  // It says its address on this computer, which works there.
+  assert.equal(host.origin, `http://127.0.0.1:${port}`);
+  for (const name of ["127.0.0.1", "localhost", hostname().toLowerCase(), hostname().toLowerCase() + ".local", "0.0.0.0"])
+    assert.equal(await ask("127.0.0.1", port, `${name}:${port}`), 200, name);
+  assert.equal(await ask("127.0.0.1", port, `localhost:${port}`, `http://localhost:${port}`), 200);
+  // Another name, which a site of its own can make lead here, or another port; a page of another origin.
+  assert.equal(await ask("127.0.0.1", port, `evil.example:${port}`), 403);
+  assert.equal(await ask("127.0.0.1", port, `127.0.0.1:${port + 1}`), 403);
+  assert.equal(await ask("127.0.0.1", port, `localhost:${port}`, "https://evil.example"), 403);
+  assert.equal(await ask("127.0.0.1", port, `localhost:${port}`, `http://127.0.0.1:${port}`), 403);
+  // At an address of this computer on a network, by that address.
+  const lan = Object.values(networkInterfaces()).flat().find((one) => one.family === "IPv4" && !one.internal)?.address;
+  if (lan) {
+    assert.equal(await ask(lan, port, `${lan}:${port}`), 200);
+    assert.equal(await ask(lan, port, `localhost:${port}`), 403);
+  }
+  await host.close();
+
+  // Bound to the loopback address, `localhost` is it too, as in the admin service.
+  const loopback = await serve(ws, { studio: false, serial: { SerialPort: class {}, list: async () => [] } });
+  t.after(() => loopback.close());
+  const at = Number(new URL(loopback.origin).port);
+  assert.equal(await ask("127.0.0.1", at, `localhost:${at}`), 200);
+  assert.equal(await ask("127.0.0.1", at, `evil.example:${at}`), 403);
+});
 test("tet studio keeps the project's port from one run to the next", async (t) => {
   const ws = await fixture(t);
   // The port that tet studio prints, once it listens; then it stops.
@@ -610,13 +652,20 @@ test("a build the root would not play takes one revision above the newest there,
   assert.deepEqual(JSON.parse(withRevision('{"name":"trail"}', 4)), { name: "trail", revision: 4 });
 });
 
-/** A root at a pseudo-terminal that takes a game's upload, as the firmware does: its path. Opened once, as the port locks it. */
-async function ptyRoot(t) {
+/**
+ * A root at a pseudo-terminal that takes a game's upload, and lists its games, as the firmware does: its path. Opened once at a time, as
+ * the port locks it. It holds the packages `games` already, and with `running`, a game runs there.
+ */
+async function ptyRoot(t, { games = [], running = false } = {}) {
   const { createInterface } = await import("node:readline");
   const python = spawn(
     "python3",
     ["-u", "-c", `
-import os, pty, hashlib
+import os, pty, hashlib, sys
+def stored_id(data): return int.from_bytes(hashlib.sha256(data).digest()[:8], 'big')
+objects = {stored_id(data): data for data in (bytes.fromhex(each) for each in sys.argv[1].split(',') if each)}
+running = sys.argv[2]
+version = 1
 master, slave = pty.openpty()
 print(os.ttyname(slave), flush=True)
 pending = b''
@@ -627,15 +676,29 @@ while True:
         command, pending = pending.split(b'\\n', 1)
         command = command.decode().strip()
         if command == 'status':
-            reply = 'ordinary ESP log\\nTET STATUS root=1 format=${format} mac=aabbccddeeff session=0 setup=0 game=0 seq=0 running=0 started=0 error=none'
+            reply = 'ordinary ESP log\\nTET STATUS root=1 format=${format} mac=aabbccddeeff session=0 setup=0 game=0 seq=0 running=' + running + ' started=0 error=none'
         elif command.startswith('data '):
             data += bytes.fromhex(command[5:])
             reply = 'TET OK data ' + format(len(data),'x')
-        elif command == 'put': reply = 'TET OK put ' + hashlib.sha256(data).hexdigest()[:16]
+        elif command == 'put':
+            objects[stored_id(data)] = data
+            version += 1
+            reply = 'TET OK put ' + hashlib.sha256(data).hexdigest()[:16]
+            data = b''
         elif command.startswith('has '): reply = 'TET OK has 1'
+        elif command.startswith('games '):
+            index = int(command.split()[1], 16)
+            listed = list(objects.items())
+            key, item = listed[index] if index < len(listed) else (0, b'')
+            reply = f'TET OK games {version:x} {key:x} {len(item):x}'
+        elif command.startswith('read '):
+            _, key, offset, count = command.split()
+            item = objects[int(key, 16)]
+            chunk = item[int(offset, 16):int(offset, 16) + int(count, 16)]
+            reply = f'TET OK read {len(item):x} {chunk.hex() or "-"}'
         else: reply = 'TET ERROR ' + command.split()[0] + ': unknown command'
         os.write(master, (reply+'\\r\\n').encode())
-`],
+`, games.map((bytes) => Buffer.from(bytes).toString("hex")).join(","), running ? "1" : "0"],
     { stdio: ["ignore", "pipe", "inherit"] },
   );
   t.after(() => python.kill());
@@ -696,3 +759,79 @@ test(
     assert.match(deployment.object, /^[0-9a-f]{16}$/);
   },
 );
+
+/** The package of the project at `ws` as it builds with `change` made to its game.ts: another build of the same game. */
+async function otherBuild(ws, revision = null) {
+  const { project } = await ws.read();
+  const files = { ...project.files, "game.ts": project.files["game.ts"].replace("atMost(99999)", "atMost(99998)") };
+  if (revision !== null) files["game.build.json"] = JSON.stringify({ ...JSON.parse(files["game.build.json"] ?? '{"name":"tet-game"}'), revision });
+  const built = await runProject({ ...project, files });
+  assert.ok(built.ok, JSON.stringify(built.diagnostics));
+  return built.packageBytes;
+}
+
+test(
+  "tet deploy raises the revision of a project without game.build.json, and writes it once the root took the game",
+  { skip: process.platform !== "linux" },
+  async (t) => {
+    const ws = await fixture(t);
+    await rm(join(ws.root, "game.build.json"));
+    // The root holds another build of the game, of its revision.
+    const path = await ptyRoot(t, { games: [await otherBuild(ws)] });
+    const { stdout } = await exec(process.execPath, [resolve("src/cli.mjs"), "deploy", ws.root, "--port", path, "--json"]);
+    const result = JSON.parse(stdout);
+    assert.equal(result.ok, true, stdout);
+    assert.equal(result.raised, 2);
+    assert.equal(result.deployment.acknowledged, true);
+    assert.deepEqual(JSON.parse(await readFile(join(ws.root, "game.build.json"), "utf8")), { name: "tet-game", revision: 2 });
+  },
+);
+
+test(
+  "a deploy that the root refuses leaves game.build.json as it was",
+  { skip: process.platform !== "linux" },
+  async (t) => {
+    const ws = await fixture(t);
+    const before = await readFile(join(ws.root, "game.build.json"), "utf8");
+    // A game runs there: it takes no other.
+    const path = await ptyRoot(t, { games: [await otherBuild(ws)], running: true });
+    const refused = await exec(process.execPath, [resolve("src/cli.mjs"), "deploy", ws.root, "--port", path, "--json"]).catch((e) => e);
+    assert.equal(refused.code, 1);
+    const result = JSON.parse(refused.stdout);
+    assert.equal(result.ok, false);
+    assert.equal(result.raised, 2);
+    assert.match(result.error, /Pause the current session/);
+    assert.equal(await readFile(join(ws.root, "game.build.json"), "utf8"), before);
+  },
+);
+
+test(
+  "tet deploy of a bundle is refused when the root then plays another build of its game",
+  { skip: process.platform !== "linux" },
+  async (t) => {
+    const ws = await fixture(t);
+    const built = await runProject((await ws.read()).project);
+    const { writeBundle } = await import("../../admin/web/setups.js");
+    const bundle = join(ws.root, "game.tet-bundle");
+    await writeFile(bundle, writeBundle({ game: built.packageBytes, setups: [] }));
+    // The root has a newer revision of the game: the bundle's goes there, and is not the one played.
+    const path = await ptyRoot(t, { games: [await otherBuild(ws, 5)] });
+    const refused = await exec(process.execPath, [resolve("src/cli.mjs"), "deploy", bundle, "--port", path, "--json"]).catch((e) => e);
+    assert.equal(refused.code, 1);
+    const result = JSON.parse(refused.stdout);
+    assert.equal(result.ok, false);
+    assert.equal(result.error, "The root plays another build of game: revision 1 of the bundle is not the newest there.");
+    assert.equal(result.deployment.acknowledged, true);
+  },
+);
+
+test("the CLI refuses --session and --port where they do not belong", async (t) => {
+  const ws = await fixture(t);
+  const cli = (...args) => exec(process.execPath, [resolve("src/cli.mjs"), ...args]).then(() => assert.fail("accepted: " + args.join(" ")), (e) => e.stderr);
+  assert.match(await cli("root", ws.root, "--session", "agent"), /^--session is for tet studio/);
+  for (const name of ["Agent", "person", "24567", "a".repeat(33)])
+    assert.match(await cli("studio", ws.root, "--no-open", "--session", name), /^A session is named with small letters, digits and -, up to 32 of them, not digits alone/);
+  // No serial port is opened: the refusal comes first.
+  assert.match(await cli("studio", ws.root, "--no-open", "--session", "agent", "--port", "/nonexistent/tty"), /^An agent session has no root: --port is for the person's tet studio/);
+  await assert.rejects(readFile(join(ws.root, ".tet/sessions/agent/session.json")), { code: "ENOENT" });
+});

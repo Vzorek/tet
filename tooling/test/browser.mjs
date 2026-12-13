@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { Workspace, initProject } from "../src/workspace.mjs";
 import { serve } from "../src/server.mjs";
 import { command } from "../../studio/test/menu.mjs";
+import { serial } from "./boards.mjs";
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE || "playwright"
 );
@@ -19,7 +20,8 @@ async function waitFor(done) {
 const base = await mkdtemp(join(tmpdir(), "tet-browser-"));
 const root = join(base, "game");
 await initProject(root);
-const host = await serve(new Workspace(root));
+// Simulated serial ports, none of them a board: the real devices' page looks for a root at the USB, and a test opens no real port.
+const host = await serve(new Workspace(root), { serial: serial({}) });
 let agentHost;
 const browser = await chromium.launch({
   headless: true,
