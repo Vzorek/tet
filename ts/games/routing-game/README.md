@@ -1,7 +1,7 @@
 # Routing game
 
-The routing game, its trucks [guests](../../../docs/cards.md) on NTAG213
-cards, played in the default mode: a Destination's completion raises the game's `won`, which every router
+The routing game, its trucks [guests](../../../docs/cards.md) on NTAG213,
+215 or 216 cards, played in the default mode: a Destination's completion raises the game's `won`, which every router
 shows. The round lasts `round` seconds, 900 in the current round; then the game's [schedule](../../../docs/rules.md#schedule)
 pauses it.
 

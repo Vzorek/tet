@@ -42,5 +42,5 @@ Then follow [your first game](docs/tutorial.md), or look into the [documentation
 
 ## License
 
-Tet is free software under the [GNU General Public License](LICENSE), version 3 only, by Tomáš Rohlínek and its
-contributors. What it is built with keeps its own licence: [licences](docs/development.md#licences).
+Tet is free software under the [GNU General Public License](LICENSE), version 3 only. What it is
+built with keeps its own licence: [licences](docs/development.md#licences).
