@@ -1,8 +1,7 @@
 #pragma once
 
-#include "driver/rmt_tx.h"
+#include "led_strip.h"
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -11,27 +10,22 @@ namespace bricks::tet {
 /**
  * The board's chain of WS2812 LEDs, flashed white for 5 s when the organizer looks for the device
  * (docs/sessions.md). On the root they glow blue all the time, and flash blue for 2 s as it becomes the root
- * (docs/devices.md#one-of-them-is-the-root); otherwise they are dark. Never asks the game anything.
+ * (docs/devices.md#one-of-them-is-the-root); otherwise they are dark. Never asks the game anything. Driven by Espressif's
+ * led_strip over the RMT, as the semaphore's (devices/semaphore/main/lamps.hpp).
  */
 template <std::size_t Count> class BlinkLeds {
   public:
     explicit BlinkLeds(gpio_num_t pin) {
-        const rmt_tx_channel_config_t channel{.gpio_num = pin,
-                                              .clk_src = RMT_CLK_SRC_DEFAULT,
-                                              .resolution_hz = 10'000'000,
-                                              .mem_block_symbols = s_symbols,
-                                              .trans_queue_depth = 1,
-                                              .intr_priority = 0,
-                                              .flags = {}};
-        ESP_ERROR_CHECK(rmt_new_tx_channel(&channel, &m_channel));
-
-        // In ticks of 0.1 us. A bit is 1.2 us, high for 0.3 us or 0.9 us.
-        rmt_bytes_encoder_config_t encoder{};
-        encoder.bit0 = {.duration0 = 3, .level0 = 1, .duration1 = 9, .level1 = 0};
-        encoder.bit1 = {.duration0 = 9, .level0 = 1, .duration1 = 3, .level1 = 0};
-        encoder.flags.msb_first = 1;
-        ESP_ERROR_CHECK(rmt_new_bytes_encoder(&encoder, &m_encoder));
-        ESP_ERROR_CHECK(rmt_enable(m_channel));
+        // A bit is 1.2 us, high for 0.3 us or 0.9 us.
+        const led_strip_config_t strip{.strip_gpio_num = pin,
+                                       .max_leds = Count,
+                                       .led_model = LED_MODEL_CUSTOM,
+                                       .color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB,
+                                       .timings = {.t0h_ns = 300, .t1h_ns = 900, .t0l_ns = 900, .t1l_ns = 300, .reset_us = 280},
+                                       .flags = {}};
+        const led_strip_rmt_config_t rmt{
+            .clk_src = RMT_CLK_SRC_DEFAULT, .resolution_hz = 10'000'000, .mem_block_symbols = 0, .flags = {}};
+        ESP_ERROR_CHECK(led_strip_new_rmt_device(&strip, &rmt, &m_strip));
         show({});
     }
 
@@ -86,11 +80,8 @@ template <std::size_t Count> class BlinkLeds {
     static constexpr std::uint8_t s_root_level = 8; ///< A glow that a board can keep up all game.
     static constexpr std::uint64_t s_phase_ms = 250;
     static constexpr std::uint8_t s_level = 32; ///< Of 255: as 12 LEDs at full white take more than a board has.
-    static constexpr std::size_t s_symbols = SOC_RMT_MEM_WORDS_PER_CHANNEL;
 
-    rmt_channel_handle_t m_channel = nullptr;
-    rmt_encoder_handle_t m_encoder = nullptr;
-    std::array<std::uint8_t, 3 * Count> m_bytes{};
+    led_strip_handle_t m_strip = nullptr;
     std::uint64_t m_until_ms = 0;
     std::uint64_t m_confirm_until_ms = 0;
     std::uint64_t m_phase = 0;
@@ -99,19 +90,11 @@ template <std::size_t Count> class BlinkLeds {
     bool m_repeated = false;
 
     void show(Colour colour) {
-        // The last frame was sent long ago (at most 0.4 ms); the bytes are the driver's until then.
-        if (rmt_tx_wait_all_done(m_channel, 10) != ESP_OK)
-            return;
+        for (std::size_t i = 0; i < Count; ++i)
+            led_strip_set_pixel(m_strip, i, colour.red, colour.green, colour.blue);
 
-        // WS2812 order: green, red, blue.
-        for (std::size_t i = 0; i < Count; ++i) {
-            m_bytes[3 * i] = colour.green;
-            m_bytes[3 * i + 1] = colour.red;
-            m_bytes[3 * i + 2] = colour.blue;
-        }
-
-        const rmt_transmit_config_t config{};
-        ESP_ERROR_CHECK_WITHOUT_ABORT(rmt_transmit(m_channel, m_encoder, m_bytes.data(), m_bytes.size(), &config));
+        // Waits for the frame and the reset after it, under half a millisecond.
+        ESP_ERROR_CHECK_WITHOUT_ABORT(led_strip_refresh(m_strip));
     }
 };
 

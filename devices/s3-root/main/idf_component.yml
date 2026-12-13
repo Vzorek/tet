@@ -1,4 +1,6 @@
 dependencies:
+  # The LED (../../common/blink_leds.hpp).
+  espressif/led_strip: "==3.1.1"
   # bricks, at the commit in bricks.commit (scripts/bricks.py pin)
   chronicler:
     git: https://github.com/haberturdeur/bricks.git

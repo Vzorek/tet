@@ -24,6 +24,16 @@ dependencies:
       path: disnet
       type: git
     version: 51d6c763948129d4bb51a6a934ccfe9adeab062b
+  espressif/led_strip:
+    component_hash: 027f68f2b57b0dca1d68dff6cc1139d9093825aa808c2bc3ca42bb2ce530fce9
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.2'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 3.1.1
   events:
     component_hash: 424e32a2f32b9b05d9a36d22b38b86f22c31fba30d87e75ddd9a17ec817e6d91
     dependencies:
@@ -81,8 +91,9 @@ dependencies:
 direct_dependencies:
 - chronicler
 - disnet
+- espressif/led_strip
 - events
 - mjaculus
-manifest_hash: 8980a79bd8074dacd8e40de1a4726930cf88676bffa10ac81d46923f7f66223d
+manifest_hash: 6768300524ad9356877572f9a309f1f59837cc408a5285e63e8612d775f1eebd
 target: esp32s3
 version: 3.0.0

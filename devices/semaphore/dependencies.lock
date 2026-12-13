@@ -44,6 +44,16 @@ dependencies:
       path: disnet
       type: git
     version: 51d6c763948129d4bb51a6a934ccfe9adeab062b
+  espressif/led_strip:
+    component_hash: 027f68f2b57b0dca1d68dff6cc1139d9093825aa808c2bc3ca42bb2ce530fce9
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.2'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 3.1.1
   events:
     component_hash: 424e32a2f32b9b05d9a36d22b38b86f22c31fba30d87e75ddd9a17ec817e6d91
     dependencies:
@@ -88,14 +98,6 @@ dependencies:
       path: mjaculus
       type: git
     version: 51d6c763948129d4bb51a6a934ccfe9adeab062b
-  smartleds:
-    component_hash: 13a3e657c0b50b617b42c0a65febb75324b426f895ddd1ee989210e01de5f83d
-    dependencies: []
-    source:
-      git: https://github.com/RoboticsBrno/SmartLeds.git
-      path: .
-      type: git
-    version: 4a0653d0b0749fd8730019c15dcf91079be7e0e6
   utility:
     component_hash: 1d7b8d8c5919870563aac8073a54bd59009129539854d7281153a6875526d775
     dependencies:
@@ -110,10 +112,10 @@ direct_dependencies:
 - buttons
 - chronicler
 - disnet
+- espressif/led_strip
 - events
 - idf
 - mjaculus
-- smartleds
-manifest_hash: a46bdfe82f2d404705863f1ac570e4c1c052eb0591c02ac05f745dff628acd34
+manifest_hash: 8c6b42515a047289e11d2ed667097ab92c3bcf1adf6d9377539276666174fd61
 target: esp32c3
 version: 3.0.0

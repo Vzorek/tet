@@ -2,19 +2,31 @@
 
 #include "../screen.hpp"
 
-#include "SmartLeds.h"
+#include "led_strip.h"
 
 #include <cstdint>
 
 namespace bricks::tet::semaphore {
 
 /**
- * The semaphore's 12 WS2812 LEDs, driven by SmartLeds: the game's colours (`decode_leds`), under the organizer's blink, the
+ * The semaphore's 12 WS2812 LEDs, driven by Espressif's led_strip over the RMT: the game's colours (`decode_leds`), under the organizer's blink, the
  * root's flash and glow, and a hard error (`shown`). The one driver of their pin.
  */
 class Lamps {
   public:
-    explicit Lamps(gpio_num_t pin) : m_leds(LED_WS2812B_NEWVARIANT, Leds{}.size(), pin, 0, SingleBuffer) {}
+    explicit Lamps(gpio_num_t pin) {
+        // The WS2812B's new-variant timing, as GhostBuster's original firmware sent it (SmartLeds' LED_WS2812B_NEWVARIANT),
+        // in ticks of 50 ns so that no time is rounded.
+        const led_strip_config_t strip{.strip_gpio_num = pin,
+                                       .max_leds = Leds{}.size(),
+                                       .led_model = LED_MODEL_CUSTOM,
+                                       .color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB,
+                                       .timings = {.t0h_ns = 200, .t1h_ns = 750, .t0l_ns = 750, .t1l_ns = 200, .reset_us = 300},
+                                       .flags = {}};
+        const led_strip_rmt_config_t rmt{
+            .clk_src = RMT_CLK_SRC_DEFAULT, .resolution_hz = 20'000'000, .mem_block_symbols = 0, .flags = {}};
+        ESP_ERROR_CHECK(led_strip_new_rmt_device(&strip, &rmt, &m_strip));
+    }
 
     /// The organizer looks for the device: white flashes for 5 s.
     void start(std::uint64_t now_ms) {
@@ -48,24 +60,21 @@ class Lamps {
         if (leds == m_sent && m_repeated)
             return;
 
-        // The last frame (0.4 ms) is long sent; if not, the next pass tries again.
-        if (!m_leds.wait(0))
-            return;
-
         m_repeated = leds == m_sent;
         m_sent = leds;
 
         for (std::size_t i = 0; i < leds.size(); ++i)
-            m_leds[i] = Rgb{leds[i]._red, leds[i]._green, leds[i]._blue};
+            led_strip_set_pixel(m_strip, i, leds[i]._red, leds[i]._green, leds[i]._blue);
 
-        m_leds.show();
+        // Waits for the frame and the reset after it, under a millisecond.
+        ESP_ERROR_CHECK_WITHOUT_ABORT(led_strip_refresh(m_strip));
     }
 
   private:
     static constexpr std::uint64_t s_blink_ms = 5000;
     static constexpr std::uint64_t s_confirm_ms = 2000;
 
-    SmartLed m_leds;
+    led_strip_handle_t m_strip = nullptr;
     Leds m_game{};
     Indications m_indications;
     Leds m_sent{};
