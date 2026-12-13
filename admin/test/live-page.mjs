@@ -2,7 +2,7 @@
 // a minimal DOM: a device still docked at one placed device is drawn beside it after leaving another; a new run in the
 // same session reads its encounter log from the start; values are named and labelled by the build's names table, or
 // `field N` without one; the map shown is one of the workspace's maps; a hard error, a gap in the log, a card and a
-// game without views each show as the doc says.
+// game without views each show as the doc says, and a partial root's joined devices count as there.
 // Usage: node admin/test/live-page.mjs
 import assert from 'node:assert/strict';
 
@@ -475,11 +475,14 @@ replies = [live('0000000000000009', [meet(70, A, 'enter')], { newest: 70, oldest
 await poll();
 assert.match($('live-status').textContent, /5 meetings missed/);
 
-// A game whose root keeps no views explains why.
+// A game whose root keeps no views explains why, calmly: a partial root is no fault.
 replies = [() => ({ status: 409, body: { error: "device: no full root's views are loaded (none without a session, or under a partial root)" } })];
 await poll();
-assert.match($('live-status').textContent, /cannot be watched/);
+assert.match($('live-status').textContent, /^Partial root: it says who joined/);
+assert.equal($('live-status').className, 'hint note');
 assert.match($('live-detail').textContent, /a partial root keeps none/);
+// Those that the root's roster says joined are counted all the same.
+assert.equal(String($('live-count').textContent), String(roster.list.filter(d => d.state === 'joined').length));
 
 // A warning names the devices as the page does.
 assert.equal(warnings(`invariant "hp" does not hold: device ${pat}, ${B} and 2 more`)[0].detail, 'hp: Q7, badge 0002, + 2. The game goes on. Its designer knows what it means.');

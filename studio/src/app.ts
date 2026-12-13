@@ -2,6 +2,7 @@
 // Prepare and Play are the admin page's own screens, in a frame, fed by the simulated root or by the real one, as the target says.
 import type { buttonsOf } from "../simulator/game.js";
 import { readBundle } from "../../admin/web/setups.js";
+import { say } from "./words";
 
 export type Mode = "editor" | "prepare" | "play";
 export type Target = "simulated" | "real";
@@ -20,6 +21,8 @@ export interface SimulatedGame {
    * Studio's access token, and runs no game of its own (docs/tet.md#agents-in-the-app).
    */
   session?: { token: string; run: number };
+  /** The text of a bundle whose game this is, which its page opens once ready: what Prepare made of the project's game stays as it was. */
+  bundle?: string;
 }
 
 /** A built game for the real root: the package as hex, and its setups as `tet build` writes them. */
@@ -32,7 +35,7 @@ export interface BuiltGame {
 interface Page {
   run(game: BuiltGame): Promise<boolean>;
   gameSetups(setups: unknown[]): Promise<unknown>;
-  openBundle(source: string): Promise<boolean>;
+  openBundle(source: string, anchor?: HTMLElement, askedFirst?: boolean): Promise<boolean>;
   neededRevision(artifact: string): Promise<number | null>;
 }
 
@@ -50,6 +53,45 @@ interface Options {
   onChange(): void;
   /** The game again from the start, as the simulator's page asks, of a game that the page watches in an agent session. */
   again(): void;
+}
+
+/** The playing field of a simulation, in metres, as `studio/simulator/game.js` takes one without a field of its own. */
+const field = { width: 80, height: 60 };
+
+/**
+ * A bundle's game for simulated devices (docs/app.md#bundles): the root, and the devices of its setup that was made ready, else of its
+ * first, each of the class and with the values of its row, where the setup placed it on its map, else around the root. All are in
+ * reach of each other, and play without players. Their setup is the bundle's, which the page then opens on them.
+ */
+export function bundleGame(bundle: ReturnType<typeof readBundle>, source: string): SimulatedGame {
+  const setup = bundle.setups.find((one) => one.ready) ?? bundle.setups[0];
+  const own = setup?.prepared ?? setup;
+  const values = Object.fromEntries((own?.values ?? "").split(/\s+/).filter((word) => word.includes("=")).map((word) => word.split(/=(.*)/s).slice(0, 2)));
+  const rows = (own?.devices ?? "").split("\n").map((line) => line.trim().split(/\s+/)).filter((words) => words[0]);
+  const devices = rows.slice(0, 31).map(([first, ...rest], at) => {
+    const className = rest[0] && !rest[0].includes("=") ? rest.shift() : undefined;
+    const mac = first.startsWith("name=") ? undefined : first.toLowerCase();
+    const place = setup?.places?.find((one) => one.device === mac);
+    const own = Object.fromEntries(rest.map((word) => word.split("=")).filter(([, value]) => /^\d+$/.test(value ?? "")).map(([key, value]) => [key, Number(value)]));
+    return {
+      name: first.startsWith("name=") ? first.slice(5) : `${className ?? "device"} ${mac!.slice(-4)}`,
+      ...(className && { className }),
+      ...(mac ? { mac } : { identifier: first.slice(5) }),
+      ...(Object.keys(own).length && { values: own }),
+      x: place ? (place.x / 10000) * field.width : field.width / 2 + 8 * Math.cos(at),
+      y: place ? (place.y / 10000) * field.height : field.height / 2 + 8 * Math.sin(at),
+    };
+  });
+  return {
+    name: own?.name ?? setup?.game ?? "bundle",
+    hex: Array.from(bundle.game, (b) => b.toString(16).padStart(2, "0")).join(""),
+    names: "",
+    buttons: {},
+    scenario: { seed: 1, duration: 86400000, field, range: 1000, values, devices: [{ name: "Root", className: "game", x: field.width / 2, y: field.height / 2 }, ...devices] },
+    players: "",
+    lines: [],
+    bundle: source,
+  };
 }
 
 const pageOf = (frame: HTMLIFrameElement | undefined) =>
@@ -76,8 +118,6 @@ export function mountApp(options: Options) {
       .catch(() => false);
 
   const frameOf = (which: Target) => (which === "real" ? real : simulated);
-  /** A bundle opened on simulated devices while none ran, kept for the project until a simulation runs (docs/app.md#bundles). */
-  const bundleKey = () => "tet-simulated-bundle-" + options.project();
   const keptKey = () => "tet-simulated-" + options.project();
   const kept = () => {
     try {
@@ -134,9 +174,11 @@ export function mountApp(options: Options) {
       show();
     }
     if (from !== "simulated") return;
+    // A bundle's game starts from its own setup, and leaves what Prepare made of the project's game as it was.
     if (data?.type === "tet-simulator-ready")
-      simulated!.contentWindow!.postMessage({ type: "tet-simulated-game", game: { ...game, kept: kept() } }, location.origin);
-    if (data?.type === "tet-simulator-kept")
+      simulated!.contentWindow!.postMessage({ type: "tet-simulated-game", game: { ...game, bundle: undefined, kept: game?.bundle ? null : kept() } },
+        location.origin);
+    if (data?.type === "tet-simulator-kept" && !game?.bundle)
       try {
         localStorage.setItem(keptKey(), JSON.stringify(data.kept));
       } catch {
@@ -241,21 +283,19 @@ export function mountApp(options: Options) {
     simulated?.remove();
     simulated = frame("played", "simulator/index.html?mode=service&app" + (next.session ? "&watch" : ""));
     simulated.title = next.name;
-    if (target === "simulated") setMode("play");
+    if (target === "simulated") setMode(next.bundle ? "prepare" : "play");
     else show();
-    void openKept(simulated);
+    if (next.bundle) void openOn(simulated, next.bundle);
   }
 
-  /** Opens the bundle kept for the project on the simulation in `frame`, once its page is ready, if simulated devices are the target. */
-  async function openKept(frame: HTMLIFrameElement) {
-    if (!localStorage.getItem(bundleKey())) return;
+  /** Opens a bundle on the simulation in `frame` once its page is ready, as agreed already: in Prepare, as the page does. */
+  async function openOn(frame: HTMLIFrameElement, source: string) {
     for (let i = 0; i < 600 && frame === simulated && !(frame.contentDocument?.body?.hasAttribute("data-ready") && pageOf(frame)); ++i)
       await new Promise((done) => setTimeout(done, 100));
-    const page = pageOf(frame), source = localStorage.getItem(bundleKey());
-    if (frame !== simulated || target !== "simulated" || !page || !source) return;
-    localStorage.removeItem(bundleKey());
-    setMode("prepare");
-    await page.openBundle(source);
+    const page = pageOf(frame);
+    if (frame !== simulated || !page) return;
+    if (target === "simulated") setMode("prepare");
+    await page.openBundle(source, undefined, true);
   }
 
   /** Gives the real root's page the newest build's setups, once, if it is open and the target. */
@@ -268,6 +308,8 @@ export function mountApp(options: Options) {
   }
 
   return {
+    /** Shows the bar again, as its words changed. */
+    refresh: show,
     mode: () => mode,
     target: () => target,
     setMode,
@@ -303,23 +345,19 @@ export function mountApp(options: Options) {
       return page ? page.neededRevision(artifact) : null;
     },
     /**
-     * Opens a bundle on the target (docs/setups.md#bundles): the target's page asks, installs its game, takes its setups and makes
-     * ready those that were, in Prepare. Simulated devices take it on the root of the simulation that runs; without one, it is kept for
-     * the project and opens once a simulation runs, as they have no devices without a scenario. Returns whether it opened now.
+     * Opens a bundle on the target (docs/app.md#bundles). Real devices: the root's page asks, installs its game, takes its setups and
+     * makes ready those that were, in Prepare. Simulated devices: after a question, they play the bundle's game in place of the project's,
+     * with the devices of its setup, and its page opens the bundle on them. Returns whether it was opened, or is being opened.
      */
     async openBundle(source: string) {
-      if (target === "simulated" && !pageOf(simulated)) {
-        readBundle(source);
-        try {
-          localStorage.setItem(bundleKey(), source);
-        } catch {
-          throw new Error("This bundle is too large to keep until a simulation runs: run a game on simulated devices (▶), then open it.");
-        }
-        options.status("The bundle opens on the simulated devices once a game runs on them (▶).");
-        if (simulated) void openKept(simulated);
-        return false;
+      if (target === "simulated") {
+        const bundle = readBundle(source);
+        if (game?.session) throw new Error("An agent session plays its own game: open the bundle in your own page.");
+        if (!confirm(say("bundleQ", { game: bundle.setups[0]?.game ?? "?" }))) return false;
+        simulate(bundleGame(bundle, source));
+        return true;
       }
-      const page = target === "real" ? await realPage() : pageOf(simulated);
+      const page = await realPage();
       if (!page) throw new Error("The admin page did not open.");
       setMode("prepare");
       return page.openBundle(source);

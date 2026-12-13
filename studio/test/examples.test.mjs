@@ -8,14 +8,16 @@ after(() => modules.close());
 const { examples, snakeProject } = await modules.load("/src/examples.ts");
 const { validateProject } = await modules.load("/src/project.ts");
 
-test("Studio's examples are GhostBuster, Snake and Discovery trail, each a valid project", () => {
+test("Studio's examples are the bundled games and the starter, each a valid project with its game's name", () => {
   assert.deepEqual(
     examples.map((e) => e.name),
-    ["GhostBuster", "Snake", "Discovery trail"],
+    ["GhostBuster", "Routing game", "Flag race", "Chords", "Card trucks", "Snake", "Discovery trail"],
   );
   for (const example of examples) {
     const project = validateProject(example.project());
     assert.equal(project.name, example.name);
+    assert.ok(!Object.values(project.files).some((text) => text.includes("../authoring.js")), example.name);
+    assert.match(JSON.parse(project.files["game.build.json"]).name, /^[-a-z0-9_]+$/, example.name);
   }
 });
 
@@ -52,4 +54,18 @@ test("the Snake example builds in Studio to the package and setup of tet build t
   assert.deepEqual(setups(studio), [
     { number: 1, name: "Snake", game: "snake", values: "", devices: "", cards: "" },
   ]);
+});
+
+test("the routing game's scenario fits its build: a router's row gives the keys the setup tool works out", async () => {
+  const { valuesOf } = await modules.load("/simulator/game.js");
+  const { keysOfRows, scenarioMistakes } = await modules.load("/src/scenario.ts");
+  const project = examples.find((e) => e.id === "routing-game").project();
+  const built = await studioBuild(modules, project);
+  assert.deepEqual(built.diagnostics.filter((d) => d.category === "error"), []);
+  const fields = valuesOf(built.names), keys = keysOfRows(built.metadata);
+  assert.ok(keys.get("source").includes("router") && keys.get("source").includes("links"), JSON.stringify([...keys]));
+  // The fields alone, as Studio checked before, miss `router`.
+  assert.ok(scenarioMistakes(project.files["scenario.json"], fields).some((m) => /no value "router"/.test(m.message)));
+  const allowed = new Map([...fields].map(([name, own]) => [name, [...own, ...(keys.get(name) ?? [])]]));
+  assert.deepEqual(scenarioMistakes(project.files["scenario.json"], allowed), []);
 });

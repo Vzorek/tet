@@ -276,3 +276,14 @@ export function scenarioMistakes(
   }
   return out;
 }
+
+/** Per class of a build's metadata, the names of the setup keys that its rows give: its own, not the game-wide ones. */
+export function keysOfRows(metadata: any): Map<string, string[]> {
+  const keys: { key: number; name: string; source?: string }[] = metadata?.keys ?? [];
+  return new Map(
+    (metadata?.classes ?? []).map((c: { name: string; requiredKeys?: number[] }) => [
+      c.name,
+      (c.requiredKeys ?? []).flatMap((code) => keys.filter((key) => key.key === code && key.source !== "game").map((key) => key.name)),
+    ]),
+  );
+}

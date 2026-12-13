@@ -7,8 +7,9 @@ const headers = (token: string) => ({ Authorization: "Bearer " + token, "Content
  * the one that takes them.
  */
 export function connectAgent(token: string, answer: (method: string, args: Record<string, unknown>) => Promise<unknown>) {
-  // Of several pages, `tet studio` gives the requests to one, the first that asked, while it stays: it knows each by this.
-  const page = crypto.randomUUID();
+  // Of several pages, `tet studio` gives the requests to one, the first that asked, while it stays: it knows each by this. The tab keeps
+  // it, so that the same page, reloaded, is known as itself and gets back the request it had not answered.
+  const page = pageId();
   async function loop() {
     for (;;) {
       try {
@@ -30,4 +31,18 @@ export function connectAgent(token: string, answer: (method: string, args: Recor
     }
   }
   void loop();
+}
+
+/** This tab's page id, kept in `sessionStorage` across reloads; a new one where nothing can be kept. */
+function pageId() {
+  const key = "tet-agent-page";
+  try {
+    const kept = sessionStorage.getItem(key);
+    if (kept) return kept;
+    const made = crypto.randomUUID();
+    sessionStorage.setItem(key, made);
+    return made;
+  } catch {
+    return crypto.randomUUID();
+  }
 }

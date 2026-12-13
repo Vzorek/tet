@@ -29,7 +29,7 @@ try {
     await page
       .locator("#open-example + ul [data-example]")
       .evaluateAll((all) => all.map((b) => b.querySelector(".studio-menu-label").textContent)),
-    ["👻 GhostBuster", "🐍 Snake", "🧭 Discovery trail"],
+    ["👻 GhostBuster", "🚚 Routing game", "🚩 Flag race", "🎵 Chords", "🃏 Card trucks", "🐍 Snake", "🧭 Discovery trail"],
   );
   await command(page, "File", "Open example", "Snake");
   await page.waitForFunction(

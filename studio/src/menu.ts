@@ -52,7 +52,8 @@ interface Built {
   element: HTMLButtonElement | HTMLAnchorElement;
 }
 
-export function mountMenuBar(nav: HTMLElement, menus: Menu[]) {
+/** `words`: a label in the language shown, from its English one, as each refresh puts it. */
+export function mountMenuBar(nav: HTMLElement, menus: Menu[], words: (label: string) => string = (label) => label) {
   const toggle = document.createElement("button");
   toggle.className = "studio-menu-toggle";
   toggle.textContent = "☰";
@@ -151,7 +152,10 @@ export function mountMenuBar(nav: HTMLElement, menus: Menu[]) {
     top.setAttribute("role", "menuitem");
     top.setAttribute("aria-haspopup", "menu");
     top.setAttribute("aria-expanded", "false");
+    // Its letter is the English label's, whatever the language shown.
     top.setAttribute("aria-keyshortcuts", "Alt+" + menu.label[0]);
+    top.dataset.key = menu.label[0].toLowerCase();
+    top.dataset.label = menu.label;
     top.tabIndex = index ? -1 : 0;
     li.append(top);
     entries(menu.items, submenu(li, menu.label));
@@ -180,7 +184,11 @@ export function mountMenuBar(nav: HTMLElement, menus: Menu[]) {
   const vertical = () => narrow.matches;
 
   function refresh() {
+    for (const top of tops) top.textContent = words(top.dataset.label!);
     for (const { item, element } of built) {
+      const label = element.querySelector(":scope > .studio-menu-label")!;
+      const text = (item.icon ? item.icon + " " : "") + words(item.label);
+      if (label.textContent !== text) label.textContent = text;
       element.parentElement!.hidden = item.visible ? !item.visible() : false;
       if (element instanceof HTMLButtonElement)
         element.disabled =
@@ -428,7 +436,7 @@ export function mountMenuBar(nav: HTMLElement, menus: Menu[]) {
       if (document.querySelector("dialog[open]")) return;
       const mnemonic =
         e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey
-          ? tops.find((t) => t.textContent![0].toLowerCase() === e.key.toLowerCase())
+          ? tops.find((t) => t.dataset.key === e.key.toLowerCase())
           : undefined;
       if ((mnemonic || (e.key === "F10" && !e.shiftKey)) && nav.offsetParent) {
         e.preventDefault();

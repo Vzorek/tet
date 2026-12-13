@@ -10,47 +10,51 @@
   <body>
     <header>
       <a class="brand" href="./">Tet</a>
+      <span id="session-mark" role="note" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3M7 6h10a3 3 0 013 3v7a3 3 0 01-3 3H7a3 3 0 01-3-3V9a3 3 0 013-3zM9 11v1M15 11v1M9 16h6M2 12v2M22 12v2" /></svg><span></span>
+      </span>
       <nav id="menu" aria-label="Menu"></nav>
       <span id="project-name"></span>
       <div class="toolbar" role="toolbar" aria-label="Build">
-        <button id="target" aria-label="Target" aria-haspopup="menu" aria-expanded="false" aria-controls="target-menu">
+        <button id="target" aria-label="Target" data-say-label="target" aria-haspopup="menu" aria-expanded="false" aria-controls="target-menu">
           <svg class="simulated" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6l-5 9a2 2 0 002 3h10a2 2 0 002-3l-5-9V3M7.500 15h9" /></svg>
           <svg class="real" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 01-12 0zM12 17v4" /></svg>
           <svg class="caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4" /></svg>
         </button>
-        <div id="target-menu" role="menu" aria-label="Where Build and run runs" hidden>
-          <button role="menuitemradio" data-target="simulated" title="The simulator: devices and players of scenario.json and players.ts">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6l-5 9a2 2 0 002 3h10a2 2 0 002-3l-5-9V3M7.500 15h9" /></svg><span>Simulated devices</span>
+        <div id="target-menu" role="menu" aria-label="Where Build and run runs" data-say-label="targetMenu" hidden>
+          <button role="menuitemradio" data-target="simulated" title="The simulator: devices and players of scenario.json and players.ts" data-say-title="simulatedTitle">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6l-5 9a2 2 0 002 3h10a2 2 0 002-3l-5-9V3M7.500 15h9" /></svg><span data-say="simulated">Simulated devices</span>
           </button>
-          <button role="menuitemradio" data-target="real" title="Real devices need the root of tet studio, or a browser with Web Serial on the site">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 01-12 0zM12 17v4" /></svg><span>Real devices</span>
+          <button role="menuitemradio" data-target="real" title="Real devices need the root of tet studio, or a browser with Web Serial on the site" data-say-title="realTitle">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 01-12 0zM12 17v4" /></svg><span data-say="real">Real devices</span>
           </button>
         </div>
-        <button id="build" title="Build (Ctrl+B)" aria-label="Build" aria-keyshortcuts="Control+B">
+        <button id="build" title="Build (Ctrl+B)" aria-label="Build" data-say-title="buildTitle" data-say-label="build" aria-keyshortcuts="Control+B">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13.5l6-6M7 3.5l2-2 5.5 5.5-2 2zM8.6 5.1l2.3 2.3" /></svg>
         </button>
-        <button id="play" title="Build and run (F5)" aria-label="Build and run" aria-keyshortcuts="F5">
+        <button id="play" title="Build and run (F5)" aria-label="Build and run" data-say-title="runTitle" data-say-label="run" aria-keyshortcuts="F5">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path class="fill" d="M4.5 2.5v11l9-5.5z" /></svg>
         </button>
       </div>
-      <div id="modes" role="radiogroup" aria-label="Mode">
-        <button id="mode-editor" role="radio" data-mode="editor" title="Editor: the game's files, and its build" aria-label="Editor">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19zM13 7l4 4" /></svg><span>Editor</span>
+      <div id="build-state" role="status" hidden><span></span><button id="build-state-open" hidden></button><button id="build-state-close" aria-label="Close">×</button></div>
+      <div id="modes" role="radiogroup" aria-label="Mode" data-say-label="mode">
+        <button id="mode-editor" role="radio" data-mode="editor" title="Editor: the game's files, and its build" aria-label="Editor" data-say-title="editorTitle" data-say-label="editor">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19zM13 7l4 4" /></svg><span data-say="editor">Editor</span>
         </button>
-        <button id="mode-prepare" role="radio" data-mode="prepare" title="Prepare: the root, the game, its setup, the devices and the map" aria-label="Prepare">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 7a4 4 0 015-5l-2 3 2 2 3-2a4 4 0 01-5 5L8 19a2 2 0 01-3-3z" /></svg><span>Prepare</span>
+        <button id="mode-prepare" role="radio" data-mode="prepare" title="Prepare: the root, the game, its setup, the devices and the map" aria-label="Prepare" data-say-title="prepareTitle" data-say-label="prepare">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 7a4 4 0 015-5l-2 3 2 2 3-2a4 4 0 01-5 5L8 19a2 2 0 01-3-3z" /></svg><span data-say="prepare">Prepare</span>
         </button>
-        <button id="mode-play" role="radio" data-mode="play" title="Play: start, pause and watch the game" aria-label="Play">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 100 6 3 3 0 000-6" /></svg><span>Play</span>
+        <button id="mode-play" role="radio" data-mode="play" title="Play: start, pause and watch the game" aria-label="Play" data-say-title="playTitle" data-say-label="play">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 100 6 3 3 0 000-6" /></svg><span data-say="play">Play</span>
         </button>
       </div>
     </header>
     <section id="stage" hidden>
       <div id="stage-empty">
-        <button id="stage-run" title="Build and run (F5): the game on simulated devices" aria-label="Build and run">
+        <button id="stage-run" title="Build and run (F5): the game on simulated devices" aria-label="Build and run" data-say-title="stageRunTitle" data-say-label="run">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path class="fill" d="M4.5 2.5v11l9-5.5z" /></svg>
         </button>
-        <p>No simulated devices yet: Build and run makes them.</p>
+        <p data-say="noSimulation">No simulated devices yet: Build and run makes them.</p>
       </div>
     </section>
     <main id="main">

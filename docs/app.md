@@ -62,6 +62,11 @@ holds another build of its revision for, or a newer one, takes the revision one 
 play another build after all, the page says so, and asks to raise `revision`. An agent's build is never raised: it builds in a session of its
 own, or, told to act in the person's page, gives the real root's page nothing ([agents in the app](tet.md#agents-in-the-app)).
 
+While it builds, the hammer turns, and the bar beside it says *Building…*; then *Built* for some seconds, or *Build failed* in red,
+which stays until the next build, with **Problems**, which opens the Editor at its list of problems. A scenario that does not fit the
+game fails the same way. So the bar says it in Prepare and Play too, where the Editor's status line is out of sight (`buildState` in
+`studio/src/main.ts`).
+
 **Build** (Ctrl+B), the hammer, builds only. With real devices, it raises the revision as **▶** does, and its setups reach the page as
 they do on **▶**; with simulated devices, the newest build's setups reach it once real devices are picked (`built` in
 `studio/src/app.ts`).
@@ -88,15 +93,22 @@ A [bundle](setups.md#bundles) is a game, and perhaps setups of it, in one file, 
 - **File → Export bundle** in the Editor downloads the built game, `<name>.tet-bundle`: **Game alone**, or **Game and its setups**,
   as the build makes them (`exportBundle` in `studio/src/main.ts`).
 - **File → Open bundle…** in the Editor opens one on the target, in Prepare (`openBundle` in `studio/src/app.ts`). With real devices,
-  the root of the admin page beside the app. With simulated devices, the root of the simulation that runs, with the scenario's devices.
-  Without one, the app keeps the bundle for the project (`tet-simulated-bundle-<project>` in the browser) and says so; the next
-  simulation of the project opens it once its page is ready, if simulated devices are still the target (`openKept`). Simulated devices
-  come from a scenario, so they have nothing to open a bundle on before a game runs.
+  on the root of the admin page beside the app, which asks first. With simulated devices, the app asks first whether to play the
+  bundle's game in place of the project's; then it simulates that game (`bundleGame`): the root, and the devices of the setup that was
+  made ready, else of the first, each of the class and with the values of its row, where the setup placed it, else around the root, all in
+  reach of each other, without players. Its page then opens the bundle on them without a second question. What Prepare made of the project's own
+  game stays as it was: **▶** plays that again.
 - In **Prepare**, the file icon, which installs a game from a file, opens a bundle too; and a setup's **More → Export bundle** exports
   its game with all its setups as Prepare left them ([admin page](admin.md#prepare)).
 
 Opening asks first, installs the game, takes the setups with their map pictures and places, and makes ready again each that was, the
 first on the root (`openBundle` in `admin/web/app.js`, `tetPage.openBundle`).
+
+## Words
+
+The bar, the target's menu and the Editor's menus follow the language that the admin page shows, English or Czech, and change
+with it (`studio/src/words.ts`; `bricks-language` in the browser). The Editor itself, its files and its build messages are in
+English. In Czech the mode Prepare is *Chystání*, and a setup *příprava*.
 
 ## God view and root view
 
@@ -124,7 +136,8 @@ with the messages between the app and the simulator's page (`tet-simulator-ready
 An agent's game runs in an agent session, a `tet studio --session` of the
 project on a port of its own, and the page that opens it watches that game: it shows the session's simulation, in Play, and sends
 what it does there to the session, whose game runs in Node (`watch` in `studio/simulator/simulator.js`, `watchSession` and
-`runSession` in `studio/src/main.ts`). There, **▶** and **Play it again from the start** have the session play anew, and only
+`runSession` in `studio/src/main.ts`). Its bar has another colour, and a robot with the session's name, so that it is not taken for the person's own page. There, **▶** and
+**Play it again from the start** have the session play anew, and only
 simulated devices can be picked, as the session serves no admin page. The person's own page takes an agent's requests only when the
 agent is told to act on the person's session: then it builds and runs as the hammer and **▶** do, and passes the rest to
 `tetSimulator.agent` (`agentAnswer` in `studio/src/main.ts`, `studio/src/agent.ts`). Such a run switches the page from real devices
