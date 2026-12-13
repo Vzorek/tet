@@ -34,7 +34,13 @@ Opens [the app](app.md) on the project: Studio as its Editor, and the admin page
 It serves the [admin page](admin.md) alone too, at the address it prints after `Admin:`, and runs the root that the organizer chooses there: the device at the USB, or this computer with that device as its gateway ([the root](admin.md#the-root)). The folder is the admin's workspace: what is prepared is in `.tet/admin/`, and so is the journal of a root on this computer.
 
 - **`--no-open`**: prints the address instead of opening a browser.
-- **`--listen <port>`**: at this port.
+- **`--listen <port>`**: at this port, and no other; 0 for any free one.
+
+Without `--listen`, each project has a port of its own, so that its address stays the same from one run to the next: the browser
+keeps what the app remembers by the address (the target, the test sessions and **Don't ask again**, the game's setups, the
+simulated root's workspace), and loses it at another. The first time it is one from 20000 to 29999, chosen by the folder's path; if
+another program has it, the next free one. The port it listens at is kept in `.tet/studio-port` and taken again the next time
+(`projectPort` and `keepPort` in `tooling/src/server.mjs`).
 
 ### `tet root [folder]`
 

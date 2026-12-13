@@ -1,8 +1,8 @@
 import { createServer } from "node:http";
-import { readFile, realpath } from "node:fs/promises";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { join, resolve, sep, extname } from "node:path";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { runProject } from "./operations.mjs";
 import { AdminStore, RootHost, adminWeb } from "./admin.mjs";
 import { PageChannel, announce, withdraw } from "./agent.mjs";
@@ -19,10 +19,28 @@ const mime = {
   ".svg": "image/svg+xml",
   ".ttf": "font/ttf",
 };
+/// Where `tet studio` of `project` remembers the port it listened at.
+const portFile = (project) => join(project, ".tet", "studio-port");
+
+/// The port `tet studio` of `project` listens at unless told another (docs/tet.md#tet-studio-folder): the one it listened at last, else
+/// one from 20000 to 29999 by the project's path. The same port is the same origin for the browser, which keeps the app's choices by it.
+export async function projectPort(project) {
+  const last = Number((await readFile(portFile(project), "utf8").catch(() => "")).trim());
+  if (Number.isInteger(last) && last > 0 && last < 65536) return last;
+  const path = await realpath(project).catch(() => resolve(project));
+  return 20000 + (createHash("sha256").update(path).digest().readUInt32BE(0) % 10000);
+}
+
+/// Remembers the port that `tet studio` of `project` listens at, for the next time.
+export async function keepPort(project, port) {
+  await mkdir(join(project, ".tet"), { recursive: true });
+  await writeFile(portFile(project), port + "\n");
+}
+
 /// Studio at `/`, and the admin page at `/admin/` with its workspace and the root (docs/admin-internals.md#tet-studio-and-tet-root). `serial` gives the
 /// serial ports, `{ SerialPort, list }` as the `serialport` package does, or a function that loads them; by default that package, loaded once USB is used. Without `studio`, only the admin page and
-/// the root, at `address`.
-export async function serve(workspace, { port = 0, serial, studio = true, address = "127.0.0.1" } = {}) {
+/// the root, at `address`. With `fallback`, a port that is taken gives way to the next free one.
+export async function serve(workspace, { port = 0, serial, studio = true, address = "127.0.0.1", fallback = false } = {}) {
   const token = randomBytes(24).toString("hex");
   const folder = join(workspace.root, ".tet", "admin");
   const store = new AdminStore(folder);
@@ -169,10 +187,30 @@ export async function serve(workspace, { port = 0, serial, studio = true, addres
       else res.end();
     }
   });
-  await new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(port, address, resolve);
-  });
+  const listen = (at) =>
+    new Promise((resolve, reject) => {
+      const failed = (e) => {
+        server.off("listening", listened);
+        reject(e);
+      };
+      const listened = () => {
+        server.off("error", failed);
+        resolve();
+      };
+      server.once("error", failed);
+      server.once("listening", listened);
+      server.listen(at, address);
+    });
+  for (let at = port; ; ++at)
+    try {
+      await listen(at);
+      break;
+    } catch (e) {
+      if (!fallback || e.code !== "EADDRINUSE" || at >= Math.min(port + 100, 65535)) {
+        await root.close();
+        throw e;
+      }
+    }
   origin = "http://" + (address.includes(":") ? `[${address}]` : address) + ":" + server.address().port;
   await announce(workspace.root, { origin, token, studio });
   return {
