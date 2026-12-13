@@ -128,7 +128,7 @@ It is JSON, and a person can read all but the game and the pictures:
     Prepare](app.md#setups-changed-in-prepare)). It comes in as such: *changed here*, with the arrow back to the game's setup.
   - **`ready`**: `true` if a game was made ready of it: opening the bundle makes one ready of it again.
   - **`icons`**: its [map icons](admin.md#map-icons), a line for each device: its MAC, the icon, the colour.
-  - **`maps`**: the maps that its devices are placed on, by name (at most 32 bytes, as the root's notes keep it), each with its
+  - **`maps`**: the maps that its devices are placed on, at most 8, by name (at most 32 bytes, as the root's notes keep it), each with its
     picture if it has one: `type` PNG, JPEG or WebP, and `picture`, the bytes as the workspace keeps them, at most 32 KiB, in base64.
     A picture is in the bundle once for each setup that places devices on its map.
   - **`places`**: where its devices stand, as the root's [notes](storage.md#notes) of the setup say: a device's MAC, the map, and
@@ -145,6 +145,10 @@ Opening one asks first. Then:
    since. The first of them goes on the root, as **▶** does; the others wait in Prepare, under their setups.
 
 A bundle without setups installs the game alone. A setup for another game than the bundle's is refused, before anything changes.
+
+A bundle is at most 4 MiB (`bundleLimit` in `admin/web/setups.js`). One larger is neither written nor opened: the page and Studio
+say *bundle too large*. The pictures make up most of it: a workspace whose 16 setups each place devices on 8 maps with pictures of
+32 KiB exceeds it, so export one with fewer pictures.
 
 Who writes them:
 

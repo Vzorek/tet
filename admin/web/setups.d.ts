@@ -14,6 +14,8 @@ export interface BundleSetup {
 }
 export declare const bundleFormat: "tet-bundle";
 export declare const bundleVersion: number;
+export declare const bundleLimit: number;
+export declare function bundleTooLarge(): Error & { code: string };
 export declare function base64(bytes: Uint8Array): string;
 export declare function bytesOf(value: string): Uint8Array;
 export declare function readyFirst<T extends object>(setups: T[]): (T & { ready?: boolean })[];

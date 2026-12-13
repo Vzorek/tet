@@ -131,7 +131,8 @@ A step shows as skipped where the root marked it done without doing what it does
 
 **The countdown** in the bar, beside the game's state, is the game time left until a scheduled pause stops the game, as the devices count it down for their screens (`game.left`, [screens](screens.md#renderpaused-now-reason)). It shows while one is scheduled; it stands still while the game is paused. A step's time left counts by the session's clock instead, which runs on in a pause, so the two differ by the time the game stays paused before then: paused, with a start scheduled in a minute and a pause an hour after the first start, the step says one minute more than the bar.
 
-The page reads the schedule every 15 seconds, every 5 while the panel is open, and at once after each change (`readSchedule`, `showSchedule`, `stepState` and `gameLeft` in `admin/web/app.js`), with the `schedule` request of the service ([how it works](admin-internals.md#talking-to-the-root)), and counts down between reads by this computer's clock.
+The page reads the schedule every 15 seconds, every 5 while the panel is open, and at once after each change, and again over the
+next seconds, as the root moves the steps after one as it passes through its schedule (`readSchedule`, `showSchedule`, `stepState` and `gameLeft` in `admin/web/app.js`), with the `schedule` request of the service ([how it works](admin-internals.md#talking-to-the-root)), and counts down between reads by this computer's clock.
 
 ## Provisioning
 
@@ -147,7 +148,8 @@ The map shows where devices are. A square stays in its place. A circle walks; it
 
 Press a dot to see its state. Without a file of names, added under **More**, its values are only numbered. The pencil gives it a nickname for this session.
 
-NOTE: the state of devices, and where they walk, show only in a game with a full root.
+NOTE: the state of devices, and where they walk, show only in a game with a full root. Under a partial root the list says so, calmly,
+and counts the devices that its root says joined.
 
 A game with a full root needs a root that can be one: an S3 root, or this computer, with a gateway at its USB. Pressing such a game on another root says so. When the root runs in the service, a bell says when its board is unplugged: the game goes on, but the root hears nobody until the board is back.
 

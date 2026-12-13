@@ -2,7 +2,7 @@
 // admin page and `tet` share.
 // Usage: node admin/test/bundle.mjs
 import assert from 'node:assert/strict';
-import { base64, bundleVersion, isBundle, readBundle, readyFirst, writeBundle } from '../web/setups.js';
+import { base64, bundleLimit, bundleVersion, isBundle, readBundle, readyFirst, writeBundle } from '../web/setups.js';
 
 const game = Uint8Array.from({ length: 40000 }, (_, i) => (i * 7) & 255);
 game[0] = 0x47; // A package begins with its kind, `G`.
@@ -59,4 +59,16 @@ refused(withSetup({ places: [{ device: '020000000001', map: 'Cellar', x: 10001, 
 refused(withSetup({ places: [{ device: 'A player', map: 'Cellar', x: 0, y: 0 }] }), 'bundleSetup');
 refused(withSetup({ places: [prepared.places[0], prepared.places[0]] }), 'bundleSetup');
 assert.throws(() => writeBundle({ game: new Uint8Array() }));
+
+// A setup places its devices on at most 8 maps, as the root's notes keep them.
+const maps = n => Array.from({ length: n }, (_, i) => ({ name: 'Map ' + i }));
+assert.equal(readBundle(withSetup({ maps: maps(8), places: [] })).setups[0].maps.length, 8);
+refused(withSetup({ maps: maps(9), places: [] }), 'bundleSetup');
+
+// A bundle is at most 4 MiB, written or read; a larger one says so, also where its setups are all right.
+assert.equal(bundleLimit, 4 << 20);
+const full = Array.from({ length: 16 }, (_, i) => ({ ...setup, number: i + 1, maps: Array.from({ length: 8 }, (_, m) => ({ name: 'Map ' + m, type: 'image/jpeg', picture })) }));
+assert.throws(() => writeBundle({ game, setups: full }), error => error.code === 'bundleTooLarge' && /at most 4 MiB/.test(error.message));
+refused(JSON.stringify({ ...JSON.parse(text), setups: full }), 'bundleTooLarge');
+assert.equal(readBundle(writeBundle({ game, setups: full.slice(0, 8) })).setups.length, 8);
 console.log('Bundles written and read: passed');

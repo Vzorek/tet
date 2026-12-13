@@ -53,6 +53,10 @@ export const bundleFormat = 'tet-bundle';
 export const bundleVersion = 2;
 /// The largest package a root takes (docs/storage.md#package), and the largest map picture a workspace keeps.
 const packageLimit = 65536, pictureLimit = 32768;
+/// The largest bundle that opens, in bytes (docs/setups.md#bundles).
+export const bundleLimit = 4 << 20;
+/// What a file too large to be opened as a bundle says.
+export function bundleTooLarge() { return fail('bundleTooLarge', 'This bundle is too large: a bundle is at most 4 MiB. Export it with fewer map pictures.'); }
 const text = ['name', 'game', 'values', 'devices', 'cards'];
 const pictureTypes = ['image/png', 'image/jpeg', 'image/webp'];
 
@@ -132,7 +136,9 @@ export function writeBundle({ game, setups = [] }) {
   if (!(game instanceof Uint8Array) || !game.length || game.length > packageLimit) throw new Error('A game is at most 64 KiB and not empty.');
   const own = setups.map(setupOf);
   if (new Set(own.map(s => s.number)).size !== own.length) throw new Error('Two setups of the bundle have one number.');
-  return JSON.stringify({ format: bundleFormat, version: bundleVersion, game: base64(game), setups: own }, null, 1) + '\n';
+  const out = JSON.stringify({ format: bundleFormat, version: bundleVersion, game: base64(game), setups: own }, null, 1) + '\n';
+  if (new TextEncoder().encode(out).length > bundleLimit) throw bundleTooLarge();
+  return out;
 }
 
 /// A build's setups as Studio and `tet bundle` put them in a bundle: the first is made ready where it opens, as Build and run makes it.
@@ -147,6 +153,7 @@ export function isBundle(bytes) {
 /// The game and the setups of a bundle's text: `{ version, game, setups }`, `game` the package's bytes. Throws, saying why, on anything
 /// that is not a bundle of this version.
 export function readBundle(source) {
+  if (source.length > bundleLimit || (source.length > bundleLimit / 4 && new TextEncoder().encode(source).length > bundleLimit)) throw bundleTooLarge();
   let made;
   try { made = JSON.parse(source); } catch { made = null; }
   if (made?.format !== bundleFormat || !Number.isInteger(made.version)) throw fail('notBundle', 'This is not a Tet bundle.');

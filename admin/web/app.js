@@ -1,5 +1,5 @@
 import { ago, askRoot, cut, errorText, eventName, heardText, icons, initLive, language, locale, noRootText, openTrouble, renderMap, renewing, sharedName, shortName, t, texts, translate, warnings, withoutClass } from './live.js';
-import { base64, bytesOf as fromBase64, follow, fromBuilt, fromBundled, isBundle, readBundle, revisionFor, same, toBundled, writeBundle } from './setups.js';
+import { base64, bundleLimit, bytesOf as fromBase64, follow, fromBuilt, fromBundled, isBundle, readBundle, revisionFor, same, toBundled, writeBundle } from './setups.js';
 /// In a page built to work without a service, the root is at this computer's USB (docs/admin-internals.md).
 const usb = 'offline' in document.documentElement.dataset ? await import('./usb.js') : null;
 const mode = usb || new URLSearchParams(location.search).get('mode') === 'browser' ? 'browser' : 'service';
@@ -62,7 +62,6 @@ const gameKey = () => observedRoot && ['mac', 'session', 'running', 'error'].map
 function ask(anchor, question, act, loss = '', no = t('cancel'), tick = '', ticked = () => {}) {
   asked?.end(false);
   notice('');
-  if (globalThis.tetSimulator) return Promise.resolve(true);  // Nobody is really playing.
   return new Promise(resolve => {
     const box = make('div', '', { className: 'ask' }), yes = button(act, () => { if (tick) ticked(box.querySelector('input').checked); end(true); }, '');
     const outside = e => { if (!box.contains(e.target)) end(false); };
@@ -444,8 +443,9 @@ async function exportBundle(game) {
     setups.push(entry);
   }
   let text;
-  try { text = writeBundle({ game: bytesOf(packaged.artifact), setups }); } catch (error) { notice(t('bundleSetup') + ' ' + error.message, true); return; }
+  try { text = writeBundle({ game: bytesOf(packaged.artifact), setups }); } catch (error) { notice(error.code === 'bundleTooLarge' ? t('bundleTooLarge') : t('bundleSetup') + ' ' + error.message, true); return; }
   download(new TextEncoder().encode(text), `${game}.tet-bundle`);
+  notice(t('bundleExported', { name: `${game}.tet-bundle` }));
 }
 /// The workspace's map of the name that the root's notes give, with its picture if it has one; null if the picture cannot be read.
 async function mapOf(name) {
@@ -856,6 +856,7 @@ function showParams() {
   list.forEach((p, i) => {
     const row = rows.get(p.key) ?? paramRow(p), { value } = row.elements, [name, of] = 'slot' in p ? [p.name] : p.name.split('.').reverse();
     rows.delete(p.key);
+    const set = row.querySelector('button[type=submit]'); set.title = t('setValue'); set.setAttribute('aria-label', set.title);
     row.querySelector('strong').textContent = name; row.querySelector('small').textContent = [of, t(p.slot === undefined ? 'paramRange' : 'sharedValue', p)].filter(Boolean).join(' · ');
     value.min = p.min; value.max = p.max;
     if (value.value === value.dataset.was || value.dataset.was === undefined) value.value = value.dataset.was = p.value;
@@ -1115,11 +1116,14 @@ function tickSchedule() {
   if (left !== null && $('bar-left').lastChild.textContent !== span(left)) $('bar-left').lastChild.textContent = span(left);
 }
 setInterval(() => { if (plan) showSchedule(); }, 1000);
+/// The root moves the steps after one that it did as it next passes through its schedule, so after an action the schedule is read at
+/// once, and again soon, until what it says has settled.
 async function scheduleCommand(op, extra, done) {
   const run = sessionKey();
   if (!await rootCommand(op, extra) || run !== sessionKey()) return;
   notice(done);
   await lookFirst(readSchedule);
+  for (const ms of [500, 1500, 3000]) setTimeout(() => { if (!busy && run === sessionKey()) readSchedule().catch(() => {}); }, ms);
 }
 async function nextStep() {
   const step = nextPrepared();
@@ -1441,10 +1445,10 @@ async function dropTests(which) {
 }
 /// Opens a bundle (docs/setups.md#bundles), after a question: its game goes on the root, its setups into the workspace with their map
 /// pictures, the places of their devices into the root's notes, and each that was ready is made ready again, the first of them on the
-/// root. `anchor` is where the question shows. Returns whether all of it went.
-async function openBundle(source, anchor = $('tool-ready')) {
+/// root. `anchor` is where the question shows; `askedFirst`, that the app that holds the page asked already. Returns whether all of it went.
+async function openBundle(source, anchor = $('tool-ready'), askedFirst = false) {
   let bundle;
-  try { bundle = readBundle(source); } catch (error) { notice(['notBundle', 'newerBundle', 'olderBundle', 'bundleGame', 'bundleSetup'].includes(error.code) ? t(error.code, error.values) : error.message, true); return false; }
+  try { bundle = readBundle(source); } catch (error) { notice(['notBundle', 'newerBundle', 'olderBundle', 'bundleGame', 'bundleSetup', 'bundleTooLarge'].includes(error.code) ? t(error.code, error.values) : error.message, true); return false; }
   await free();
   // Opened in Prepare, and kept there, also where the page has yet to choose where it opens.
   opening = false; location.hash = 'prepare';
@@ -1456,7 +1460,7 @@ async function openBundle(source, anchor = $('tool-ready')) {
   const other = bundle.setups.find(s => s.game !== p.name), first = bundle.setups.find(s => s.ready);
   if (other) { notice(t('bundleOtherGame', { name: other.name, game: p.name }), true); return false; }
   if (observedRoot.format !== String(p.format)) { notice(t('formatMismatch', { game: p.format, root: observedRoot.format || t('noFormat') }), true); return false; }
-  if (!await ask(anchor, first ? t('bundleReadyQ', { name: p.name, n: p.revision, setup: first.prepared?.name || first.name }) : t('installQ', { name: p.name, n: p.revision }),
+  if (!askedFirst && !await ask(anchor, first ? t('bundleReadyQ', { name: p.name, n: p.revision, setup: first.prepared?.name || first.name }) : t('installQ', { name: p.name, n: p.revision }),
     t('install'), hasSession() ? t('bundleLoses', { name: onRootName() }) : t('installNote'))) return false;
   if (going() && !await rootCommand('pause')) return false;
   rootGames = null;
@@ -1523,7 +1527,11 @@ $('package-file').onchange = async () => {
   rootButtons();
   if (!file) return;
   // A bundle, which holds a game and perhaps setups, opens; a game's package alone is installed (docs/setups.md#bundles).
-  if (file.size <= 4 << 20 && isBundle(new Uint8Array(await file.slice(0, 64).arrayBuffer()))) { await openBundle(await file.text(), $('package-file').parentElement); return; }
+  if (isBundle(new Uint8Array(await file.slice(0, 64).arrayBuffer()))) {
+    if (file.size > bundleLimit) notice(t('bundleTooLarge'), true);
+    else await openBundle(await file.text(), $('package-file').parentElement);
+    return;
+  }
   if (!file.size || file.size > 65536) { notice(t('packageSize'), true); return; }
   let artifact;
   lock(true);
@@ -1596,7 +1604,7 @@ function showCatalog() {
     item.append(iconButton('ready', t('makeReady'), e => makeReady(e.currentTarget, '', '', 1, game.name)), iconButton('pen', t('editSetup'), () => useGame(game.name)));
     return item;
   }));
-  if (!games.length && !state.setups.length) $('game-catalog').append(make('p', t(!observedRoot ? 'connectForGames' : rootGames ? 'noGames' : going() ? 'gamesLater' : 'reading'), { className: 'empty' }));
+  if (!games.length && !state.setups.length) $('game-catalog').append(make('p', t(!observedRoot ? 'connectForGames' : rootGames ? (inApp ? 'noGamesApp' : 'noGames') : going() ? 'gamesLater' : 'reading'), { className: 'empty' }));
 }
 /// Reads the games on the root without a word, as setting up begins.
 let gamesAt = 0;
@@ -1638,7 +1646,7 @@ $('language').onclick = () => {
   asked?.end(false);
   translate(Object.keys(texts).find(other => other !== language));
   notice(''); showTheme(); showAssociation(); if (uploadedSetup) $('root-upload').textContent = t('storedSetup', { id: uploadedSetup.id }); showPackage(); showCatalog(); render(); view();
-  showParams(); showConflicts();
+  showParams(); showConflicts(); showRoots(); showSchedule();
 };
 /// The colours: as the device has them, until light or dark is chosen. The page's head sets them before anything shows.
 const dark = matchMedia('(prefers-color-scheme:dark)'), themes = { '': ['half', 'themeAuto'], light: ['sun', 'themeLight'], dark: ['moon', 'themeDark'] };
