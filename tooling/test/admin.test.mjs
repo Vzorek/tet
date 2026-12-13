@@ -2,7 +2,9 @@
 // workspace in the project, and the root the organizer picks, on simulated boards at simulated serial ports.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace, initProject } from "../src/workspace.mjs";
@@ -211,4 +213,37 @@ test("without the native serial port, the pages are served and only USB says wha
     assert.equal(refused.status, 409);
     assert.match(refused.body.error, /native part of the serialport package.*No native build/);
   }
+});
+
+test("one tet at a time serves a folder: a second refuses, naming the first, and studio.json stays the first's", async (t) => {
+  const { host, root, post } = await studio(t, {});
+  const where = () => readFile(join(root, ".tet/studio.json"), "utf8").then(JSON.parse);
+  for (const studio of [true, false])
+    await assert.rejects(
+      serve(new Workspace(root), { serial: serial({}), studio }),
+      new RegExp(`^Error: tet studio \\(process ${process.pid}, at ${host.origin.replaceAll(".", "\\.")}\\) uses this folder already`),
+    );
+  assert.equal((await where()).origin, host.origin);
+  assert.equal((await post("/api/workspace", { op: "list" })).status, 200);
+  await host.close();
+  await assert.rejects(stat(join(root, ".tet/admin/tet.lock")), { code: "ENOENT" });
+  await assert.rejects(stat(join(root, ".tet/studio.json")), { code: "ENOENT" });
+
+  // One whose process is gone holds it no more.
+  const gone = spawn(process.execPath, ["-e", ""]);
+  await once(gone, "exit");
+  await writeFile(join(root, ".tet/admin/tet.lock"), JSON.stringify({ pid: gone.pid, command: "tet root" }));
+  const next = await serve(new Workspace(root), { serial: serial({}), studio: false });
+  assert.equal((await where()).origin, next.origin);
+  assert.equal(JSON.parse(await readFile(join(root, ".tet/admin/tet.lock"), "utf8")).command, "tet root");
+
+  // Another process: tet studio on the folder that tet root serves.
+  const cli = new URL("../src/cli.mjs", import.meta.url).pathname;
+  const second = await new Promise((resolve) =>
+    execFile(process.execPath, [cli, "studio", root, "--no-open"], (error, stdout, stderr) => resolve({ error, stderr })),
+  );
+  assert.equal(second.error?.code, 1);
+  assert.match(second.stderr, new RegExp(`^tet root \\(process ${process.pid}, at ${next.origin.replaceAll(".", "\\.")}\\) uses this folder already\\.`));
+  assert.equal((await where()).origin, next.origin);
+  await next.close();
 });

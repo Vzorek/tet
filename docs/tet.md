@@ -43,6 +43,14 @@ The admin page and the root of `tet studio` without Studio, for a computer witho
 - **`--listen <port>`**: at this port; 8787 if not given.
 - **`--address <ip>`**: at this address of the computer; `127.0.0.1` if not given. Anyone who reaches the page controls the root.
 
+#### One `tet` a folder
+
+One `tet studio` or `tet root` at a time serves a folder: two would share its root, its workspace and the journal of its root
+on this computer. The one that serves it holds `.tet/admin/tet.lock`, which says which command it is, its process and its
+address (`holdFolder` in `tooling/src/admin.mjs`), as the admin service holds its workspace with `workspace.lock`. A second
+refuses to start and names the first: `tet studio (process 4242, at http://127.0.0.1:41234) uses this folder already`. The lock
+goes when the first stops; one left by a process that no longer runs is taken over.
+
 ### `tet build [folder]`
 
 [Checks](errors.md) the game and its [setups](setups.md), and writes `.tet/game.tet`, the file to [install](admin.md#prepare), and each setup to `.tet/setups/<number>.json`, for the admin page. Only Studio checks that the game fits in a device's memory.
@@ -129,7 +137,8 @@ While `tet studio` runs for the project, with the app open, the MCP server's oth
 the root of `tet studio`, as the person sees them.
 
 `tet studio` writes where it listens, and the app's access token, to `.tet/studio.json`, readable by its owner alone, and removes it
-when it stops; `tet root` writes it without the token. The MCP server reads it, and asks `tet studio` (`studioOf` in
+when it stops; `tet root` writes it without the token. It is the file of the `tet` that holds the folder
+([one `tet` a folder](#one-tet-a-folder)): a second one that refuses to start neither writes it nor removes it. The MCP server reads it, and asks `tet studio` (`studioOf` in
 `tooling/src/agent.mjs`):
 
 - **The root**: as the admin page does, at `/api/root`.

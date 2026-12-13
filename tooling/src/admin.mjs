@@ -1,6 +1,6 @@
 // The admin's side of `tet studio` (docs/admin-internals.md#tet-studio-and-tet-root): the project's workspace, and the root, in this process. The root is a
 // board at a USB port, or this computer itself with a board at a USB port as its gateway.
-import { mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
+import { link, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 
@@ -422,6 +422,72 @@ export class RootHost {
       this.root = null;
     });
   }
+}
+
+/// Whether process `pid` runs: one of another user's runs too.
+function running(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+
+/// Holds `folder`, the project's `.tet/admin/`, for this process, as the admin service holds its workspace
+/// (docs/tet.md#one-tet-a-folder): `tet.lock` says who holds it, `{ pid, command, origin }`. One that a process holds that
+/// still runs is refused, naming it; one whose process is gone is taken over. `{ say(fields), release() }`.
+export async function holdFolder(folder, holder) {
+  await mkdir(folder, { recursive: true });
+  const path = join(folder, "tet.lock");
+  let fields = { pid: process.pid, ...holder };
+  // Written whole, then linked in its place: whoever reads it reads all of it, or there is none.
+  const write = async (to) => {
+    const staged = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+    await writeFile(staged, JSON.stringify(fields) + "\n", { mode: 0o600 });
+    try {
+      if (to === "new") await link(staged, path);
+      else await rename(staged, path);
+    } finally {
+      await rm(staged, { force: true });
+    }
+  };
+  for (let tries = 0; ; ++tries) {
+    try {
+      await write("new");
+      break;
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+    }
+    let other = null;
+    try {
+      other = JSON.parse(await readFile(path, "utf8"));
+    } catch {}
+    if (!other || running(other.pid) || tries) {
+      const who = other
+        ? `${other.command ?? "Another tet"} (process ${other.pid}${other.origin ? ", at " + other.origin : ""})`
+        : "Another tet";
+      throw Error(`${who} uses this folder already. Stop it first; if it does not run any more, delete ${path}.`);
+    }
+    await rm(path, { force: true });
+  }
+  const mine = async () => {
+    try {
+      return JSON.parse(await readFile(path, "utf8")).pid === process.pid;
+    } catch {
+      return false;
+    }
+  };
+  return {
+    async say(more) {
+      fields = { ...fields, ...more };
+      if (await mine()) await write("replace");
+    },
+    async release() {
+      if (await mine()) await rm(path, { force: true });
+    },
+  };
 }
 
 /// The page's files, which `tet studio` serves at `/admin/`.
