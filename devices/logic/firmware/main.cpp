@@ -14,8 +14,9 @@
 #include "bricks/tet/node.hpp"
 #include "bricks/tet/root_role.hpp"
 #include "bricks/tet/words.hpp"
-#include "../../common/gateway_mode.hpp"
 #include "../../common/corrections_console.hpp"
+#include "../../common/gateway_mode.hpp"
+#include "../../common/library_files.hpp"
 #include "../../common/radio_power.hpp"
 #include "../../common/recovery.hpp"
 #include "hardware.hpp"
@@ -203,12 +204,10 @@ bricks::tet::NodeStorage storage(bool is_root) {
 
     if (!root_journal)
         return {.journal = find_partition("tet_journal"),
-                .first_library = find_partition("tet_lib_a"),
-                .second_library = find_partition("tet_lib_b")};
+                .library = &bricks::tet::devices::library_files()};
 
     return {.journal = root_journal,
-            .first_library = find_partition("tet_lib_a"),
-            .second_library = find_partition("tet_lib_b"),
+            .library = &bricks::tet::devices::library_files(),
             .device_journal = find_partition("tet_journal")};
 }
 
@@ -594,11 +593,11 @@ class Console {
             reach.loss_percent = static_cast<unsigned>(read_hex(in));
         } else if (name == "wipe") {
             bricks::tet::recovery::unwatch();
-            erase_partitions({"tet_journal", "tet_root_journal", "tet_lib_a", "tet_lib_b"});
+            erase_partitions({"tet_journal", "tet_root_journal", "tet_lib"});
             restart();
         } else if (name == "wipelib") {
             bricks::tet::recovery::unwatch();
-            erase_partitions({"tet_lib_a", "tet_lib_b"});
+            erase_partitions({"tet_lib"});
             restart();
         } else if (name == "peers") {
             for (const auto& [mac, peer] : m_node->replicator()._peers)
@@ -749,7 +748,7 @@ void recovery_command(const std::string& name) {
             Node::clear_legacy_session_control(storage(root), root);
             restart();
         } else if (name == "wipe") {
-            erase_partitions({"tet_journal", "tet_root_journal", "tet_lib_a", "tet_lib_b"});
+            erase_partitions({"tet_journal", "tet_root_journal", "tet_lib"});
             restart();
         } else if (name == "restart") {
             restart();

@@ -13,6 +13,8 @@
 #include <string_view>
 #include <vector>
 
+#include <unistd.h>
+
 using namespace bricks::tet;
 
 namespace {
@@ -62,14 +64,14 @@ Setup lineup(std::uint16_t number) {
                      {.match = Setup::Row::mac_match, .id = 2, .values = {{.key = 0x80000001u, .value = 1}}}}};
 }
 
-struct Flash {
-    esp_partition_t first;
-    esp_partition_t second;
+/// The library's files in memory, of `blocks` blocks of 4 KiB.
+struct Files {
+    MemoryFileStore store;
 
-    explicit Flash(std::size_t sectors = 16) : first(sectors * 4096), second(sectors * 4096) {}
+    explicit Files(std::size_t blocks = 32) : store(blocks * 4096) {}
 
     std::unique_ptr<Library> open() {
-        return std::make_unique<Library>(&first, &second);
+        return std::make_unique<Library>(store);
     }
 };
 
@@ -117,7 +119,7 @@ void objects() {
 }
 
 void stores_and_reads() {
-    Flash flash;
+    Files flash;
     auto library = flash.open();
     const auto setup = library->put(encode(lineup(1)));
     require(setup == setup_id(1), "a setup is stored under its number");
@@ -146,7 +148,7 @@ void stores_and_reads() {
 }
 
 void newest_versions() {
-    Flash flash;
+    Files flash;
     auto library = flash.open();
     require(!library->newest_game("beacon"), "nothing stored");
     library->put(beacon(3));
@@ -164,7 +166,7 @@ void newest_versions() {
 }
 
 void games_are_a_cache() {
-    Flash flash(6);
+    Files flash(12);
     auto library = flash.open();
     const auto setup = library->put(encode(lineup(1)));
     const auto notes = library->put(encode(Notes{.setup = 1}));
@@ -188,12 +190,12 @@ void games_are_a_cache() {
     }
 
     require(!library->contains(object_id(beacon(1))), "unused games are dropped");
-    require(std::ranges::equal(library->read(pinned), beacon(200)), "kept objects stay intact through compactions");
+    require(std::ranges::equal(library->read(pinned), beacon(200)), "kept objects stay intact through drops");
     require(library->newest_game("beacon") == favourite, "kept objects stay usable");
 }
 
 void games_are_dropped_by_last_use() {
-    Flash flash(6);
+    Files flash(12);
     auto library = flash.open();
     const auto first = library->put(beacon(1));
     std::uint8_t revision = 1;
@@ -203,7 +205,7 @@ void games_are_dropped_by_last_use() {
         library->touch(first);
     }
 
-    // Compactions from here on must remember that the first game was used late.
+    // Drops from here on must remember that the first game was used late.
     const auto survivors = library->items().size();
     require(library->contains(first) && survivors > 3, "the oldest use is dropped, not the oldest game");
 
@@ -213,12 +215,12 @@ void games_are_dropped_by_last_use() {
         if (i == 1)
             library = flash.open();
 
-        require(library->contains(first), "the use order survives compactions and restarts");
+        require(library->contains(first), "the use order survives drops and restarts");
     }
 }
 
 void a_full_library_refuses() {
-    Flash flash(4);
+    Files flash(10);
     auto library = flash.open();
     const auto game = library->put(beacon(1));
     const auto second = library->put(beacon(2));
@@ -266,59 +268,161 @@ std::vector<std::uint64_t> ids(const Library& library) {
     return out;
 }
 
-/// Cut the power after every possible number of flash writes while storing a game that needs a compaction.
+/// Cut the power after every possible number of file changes while storing a game that needs others dropped.
 void power_loss_at_any_write() {
-    Flash flash(6);
+    Files flash(12);
     auto library = flash.open();
     const auto setup = library->put(encode(lineup(1)));
-    auto base = flash;
     std::vector<std::uint64_t> before, after;
     std::uint8_t revision = 0;
 
-    // Only a compaction drops a game.
-    do {
-        base = flash;
+    // Find a game that has others dropped.
+    while (true) {
+        auto trial = flash;
+        auto probe = trial.open();
         before = ids(*library);
+        probe->put(beacon(revision + 1));
+        after = ids(*probe);
+
+        if (after.size() <= before.size())
+            break;
+
         library->put(beacon(++revision));
-        after = ids(*library);
-        require(revision < 100, "a compaction must happen");
-    } while (after.size() > before.size());
+        require(revision < 100, "a game must be dropped");
+    }
 
-    const auto wanted = beacon(revision);
-    bool failed = true;
+    const auto wanted = beacon(revision + 1);
     int cut = 0;
-    int kept_old = 0;
+    int partial = 0;
 
-    for (; failed; ++cut) {
-        auto crashed = base;
+    for (bool failed = true; failed; ++cut) {
+        auto crashed = flash;
         auto victim = crashed.open();
-        crashed.first.writes_until_failure = crashed.second.writes_until_failure = cut;
-        failed = throws([&] { victim->put(wanted); });
-        crashed.first.writes_until_failure = crashed.second.writes_until_failure = -1;
+        crashed.store.writes_until_failure = cut;
+        const bool thrown = throws([&] { victim->put(wanted); });
+        failed = crashed.store._off;
+        crashed.store.writes_until_failure = -1;
+        crashed.store._off = false;
+        require(thrown <= failed, "only a power cut fails the put");
 
-        if (failed)
-            throws([&] { victim->put(encode(lineup(7))); });
+        for (const auto& [name, bytes] : crashed.store._files)
+            partial += name.ends_with(".new");
 
         victim = crashed.open();
-        const auto found = ids(*victim);
-        kept_old += std::ranges::includes(std::set(found.begin(), found.end()), std::set(before.begin(), before.end()));
+
+        for (const auto& [name, bytes] : crashed.store._files)
+            require(!name.ends_with(".new"), "what a cut left half written is removed at boot");
 
         for (const auto id : before) {
             const bool dropped = std::ranges::find(after, id) == after.end();
-            require(dropped || victim->contains(id), "nothing is lost but the game being dropped");
+            require(dropped || victim->contains(id), "nothing is lost but the games being dropped");
         }
 
-        for (const auto id : found)
+        for (const auto id : ids(*victim))
             require(stored_id(victim->read(id)) == id, "no object is ever damaged");
 
         require(decode_setup(victim->read(setup)) == lineup(1), "the setup survives");
-        require(failed || victim->contains(object_id(wanted)), "a stored game survives a restart");
+        require(thrown || victim->contains(object_id(wanted)), "a stored game survives a restart");
 
         victim->put(wanted);
         require(std::ranges::equal(victim->read(object_id(wanted)), wanted), "the library works after a restart");
     }
 
-    require(kept_old > 20 && cut > kept_old, "the cuts must cover the copying and what follows it");
+    require(cut > 3 && partial > 0, "the cuts must cover the drops, the write and the rename");
+}
+
+/// The power goes after the new file is written and before it is renamed into place.
+void power_loss_before_the_rename() {
+    Files flash;
+    auto library = flash.open();
+    const auto game = library->put(beacon(1));
+    library->put(encode(lineup(4)));
+
+    // A new game: write, then rename.
+    flash.store.writes_until_failure = 1;
+    require(throws([&] { library->put(beacon(2)); }), "the cut is reported");
+    flash.store.writes_until_failure = -1;
+    flash.store._off = false;
+    require(flash.store._files.contains("g-" + detail::hex_number(object_id(beacon(2)), 16) + ".new"),
+            "the written file waits for its rename");
+
+    library = flash.open();
+    require(!library->contains(object_id(beacon(2))) && library->contains(game), "the game was not stored");
+    require(flash.store._files.size() == 3, "the half stored file is gone: a game, a setup and the use order");
+
+    // A setup in place of another: the old one stays whole.
+    auto replacement = lineup(4);
+    replacement.name = "late";
+    flash.store.writes_until_failure = 1;
+    require(throws([&] { library->put(encode(replacement)); }), "the cut is reported");
+    flash.store.writes_until_failure = -1;
+    flash.store._off = false;
+    library = flash.open();
+    require(decode_setup(library->read(setup_id(4))) == lineup(4), "the old setup stays");
+
+    library->put(encode(replacement));
+    library = flash.open();
+    require(decode_setup(library->read(setup_id(4))).name == "late", "and is replaced once the power stays");
+}
+
+/// Games are dropped least recently used first, by the order saved across restarts; pinned games never.
+void drop_order() {
+    Files flash(14);
+    auto library = flash.open();
+    std::vector<std::uint64_t> games;
+
+    // 14 blocks: 2 for LittleFS, 1 for the use order, 3 kept free, so 8 games of a block each.
+    for (std::uint8_t revision = 1; revision <= 8; ++revision)
+        games.push_back(library->put(beacon(revision)));
+
+    require(library->items().size() == 8, "eight games fit");
+    library->pin({games[0]});
+    library->touch(games[2]);
+    library->touch(games[1]);
+    library = flash.open();
+    library->pin({games[0]});
+
+    // The order of use now: 3 4 5 6 7 2 1, and 0 pinned.
+    const std::vector<std::size_t> expected{3, 4, 5, 6, 7, 2, 1};
+
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        library->put(beacon(static_cast<std::uint8_t>(100 + i)));
+        require(!library->contains(games[expected[i]]), "the least recently used game goes first");
+
+        for (std::size_t later = i + 1; later < expected.size(); ++later)
+            require(library->contains(games[expected[later]]), "and only it");
+
+        require(library->contains(games[0]), "a pinned game stays");
+    }
+}
+
+/// The library is the same on a folder of files, as a computer keeps it.
+void on_a_folder() {
+    char pattern[] = "/tmp/tet-library-XXXXXX";
+    require(::mkdtemp(pattern) != nullptr, "a folder for the test");
+    const std::string folder = pattern;
+    std::uint64_t game = 0;
+    {
+        DirectoryFileStore store(folder, 32 * 4096);
+        Library library(store);
+        game = library.put(radio_line_package::package);
+        library.put(encode(lineup(2)));
+        require(store.free_bytes() < 28 * 4096, "files take blocks");
+    }
+    {
+        DirectoryFileStore store(folder, 32 * 4096);
+        Library library(store);
+        require(library.items().size() == 2 && std::ranges::equal(library.read(game), radio_line_package::package),
+                "kept across a restart");
+        require(library.read(game, 990, 1020).size() == 1020, "ranges read from the file");
+    }
+
+    for (const auto* name : {"g-", "s-2", "lru"}) {
+        const auto path = folder + "/" + (std::string_view(name) == "g-" ? "g-" + detail::hex_number(game, 16) : name);
+        ::unlink(path.c_str());
+    }
+
+    require(::rmdir(folder.c_str()) == 0, "only the library's files were in the folder");
 }
 
 } // namespace
@@ -332,5 +436,8 @@ int main() {
     games_are_dropped_by_last_use();
     a_full_library_refuses();
     power_loss_at_any_write();
+    power_loss_before_the_rename();
+    drop_order();
+    on_a_folder();
     std::cout << "Library tests passed\n";
 }

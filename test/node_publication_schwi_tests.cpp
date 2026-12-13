@@ -49,7 +49,8 @@ struct Resident {
     std::size_t index;
     bool full;
     std::chrono::milliseconds now{0};
-    esp_partition_t journal{16 * 4096}, first{32 * 4096}, second{32 * 4096};
+    esp_partition_t journal{16 * 4096};
+    bricks::tet::MemoryFileStore library_files{64 * 4096};
     std::mt19937_64 random;
     std::unique_ptr<MeshNetwork> network;
     std::unique_ptr<tet::test::Node> node;
@@ -63,7 +64,7 @@ struct Resident {
         : index(i), full(full_root), random(i + 17) {
         network = std::make_unique<MeshNetwork>(mac(index), [this] { return local(); });
         node = std::make_unique<tet::test::Node>(
-            tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
+            tet::test::Node::Storage{.journal = &journal, .library = &library_files},
             mac(index), "generic", std::move(class_name), MeshNetwork::payload_bytes, index == 0,
             [this] { return random(); }, full ? tet::RootType::Full : tet::RootType::Partial);
         node->send = [this](const bricks::disnet::mesh::SendOptions& options, std::span<const std::uint8_t> payload) {

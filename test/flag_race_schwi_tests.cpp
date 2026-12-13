@@ -112,7 +112,8 @@ struct Resident {
     std::uint64_t skew;
     std::chrono::milliseconds booted{0};
     std::chrono::milliseconds now{0};
-    esp_partition_t journal{16 * 4096}, first{32 * 4096}, second{32 * 4096};
+    esp_partition_t journal{16 * 4096};
+    bricks::tet::MemoryFileStore library_files{64 * 4096};
     std::mt19937_64 random;
     Air air; ///< What it put on the air, its restarts included.
     std::unique_ptr<MeshNetwork> network;
@@ -146,7 +147,7 @@ struct Resident {
         network = std::make_unique<MeshNetwork>(mac(index), [this] { return local(); }, MeshNetwork::Mesh::Config{},
                                                 &air, use_ns3 ? Cadence::Firmware : Cadence::PerFrame);
         node = std::make_unique<Node>(
-            Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, mac(index),
+            Node::Storage{.journal = &journal, .library = &library_files}, mac(index),
             "generic", index == root ? "game" : "player", MeshNetwork::payload_bytes, index == root,
             [this] { return random(); });
         node->send = [this](bricks::disnet::mesh::SendOptions options, std::span<const std::uint8_t> payload) {

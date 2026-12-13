@@ -9,7 +9,9 @@ A device keeps two things: a *library* of games and setups, and a *journal* of t
 - **`tet_journal`**: the device's journal.
 - **`tet_root_journal`**: the root's journal, used only while the device is the root, and begun anew as it becomes the root
   ([what it keeps](devices.md#what-it-keeps)). As a root it also reads the last command in `tet_journal` (`NodeStorage::device_journal`).
-- **`tet_lib_a`**, **`tet_lib_b`**: the library. Two, so that one can be rewritten while the other holds.
+- **`tet_lib`**: the library, a LittleFS file system, one file per object ([the library](#the-library)). It is mounted
+  at `/tet_lib` when the library is first read (`devices/common/library_files.hpp`), and formatted when it does not mount,
+  as after an erase or a reflash from older firmware.
 - **`tet_failures`**: the [hard errors](troubleshooting.md#a-device-shows-an-error), 128 records of 64 bytes (`FailureLog`,
   `failure_log.hpp`), each numbered one above the last. One is written when a hard error stops a session, at most once per
   session and code, without allocating. When the log is full, the next record erases the oldest 4 KiB sector (64 records) and
@@ -21,12 +23,46 @@ A device keeps two things: a *library* of games and setups, and a *journal* of t
 
 The device's journal has 576 KB on a `semaphore`, a Logic board, a `robodeck` and an `rg_box`, 1 MB on an `s3-root`; the root's
 journal 832 KB on a `semaphore`, a Logic board and a `robodeck`, 576 KB on an `rg_box`, 9.9 MB on an `s3-root`; the library
-2 × 256 KB or 2 × 1 MB. A root on a computer keeps the same partitions as files: `journal` of 32 MB and `library-a`,
-`library-b` of 1 MB, in the workspace's `full-root/` ([on a computer](full-root.md#on-a-computer)).
+512 KB, or 2 MB on an `s3-root`. A root on a computer keeps the journal as a file, `journal` of 32 MB, and the library as
+the files of a folder, `library`, counted as 2 MB, in the workspace's `full-root/`
+([on a computer](full-root.md#on-a-computer)).
 
 ## The library
 
 Games, setups and the root's notes are *objects* (`objects.hpp`). Its first byte is its kind, and the next two its [format version](#format-version). A game never changes; its id is the first 8 bytes of its SHA-256, so every device can check what it got. A setup's id is its number (`setup_id`), and notes have the number of their setup (`notes_id`): one stored under a number already used replaces the old one (`stored_id`, `Library::put`). What the current session needs is never thrown away: its setup and game are pinned (`Library::pin`). When a new object does not fit, the library drops the game used least recently that is not pinned, then the next, until it fits; setups and notes are never dropped, so a library full of them refuses the new object (`Library::put`).
+
+### Files
+
+The library keeps each object in a file of its own (`Library`, `library.hpp`), named by its kind and id: `g-` and the
+game's id in 16 hex digits, `s-` and a setup's number, `n-` and the number of the setup the notes are of. Every name is in
+one folder: in LittleFS each folder costs a metadata pair, two blocks of 4 KB. At boot the library lists the folder and
+indexes what it finds, without reading the files.
+
+- **Writing.** An object is written whole to `<name>.new`, synced, and renamed over `<name>`. A power cut leaves either
+  the old file or the new one whole; boot removes any `.new` file it finds. A setup or notes put under a used number
+  replace the old file in the rename.
+- **Use order.** The file `lru` holds the ids of the games, 8 bytes each, least recently used first. It is rewritten
+  the same way when a game is stored or used (`Library::touch`, at each load of a session) and after games are dropped. A
+  game it does not list, as after a cut between the game's rename and its own, counts as the least recently used. A
+  library too full to rewrite it keeps the order in memory until the next restart.
+- **Room.** LittleFS gives a file whole blocks of 4 KB, each less the pointers of its skip list, and needs room of its
+  own to split a metadata pair. An object counts as the blocks it takes (`BlockModel`), and is stored only if the free
+  space, as LittleFS counts it (`esp_littlefs_info`), holds those and 3 blocks more (`Library::reserve_blocks`). Its
+  old file, under a used number, is not counted as freed, as both exist until the rename. The games to drop are chosen
+  by that count before any is dropped, so a refused object drops nothing; they are then dropped one at a time, and
+  dropping stops once the object fits.
+- **The seam.** `Library` reads and writes through `FileStore` (`file_store.hpp`): list, ranged read, whole write,
+  rename, remove, free space. A board's store is `LittleFsFiles`, POSIX calls on the mounted partition; a computer's
+  root uses `DirectoryFileStore` on a folder; tests and the simulator `MemoryFileStore`, which counts blocks as LittleFS
+  does and can cut the power after any change.
+
+This replaced two partitions, each an append-only Chronicler journal of the objects cut into records, compacted into
+the other with a commit record when one was full. One file per object costs a block for the smallest setup where a
+record cost its bytes, and LittleFS checks no file's bytes, where each record had a checksum; a game's bytes are
+checked against its id when another device fetches it. In return the library has the room of both halves, no
+compaction rewrites every kept object, and nothing at boot reads the objects. The library is the device's own: no
+format that another device reads changed, so the [format version](#format-version) stayed. Older firmware's library
+is not carried over: the first boot formats `tet_lib` empty.
 
 Numbers are little endian. `strN` is a length in N bits and then UTF-8 text. `values` is a byte with their count, and for each its key and value, 4 bytes each; a key is made of its name (`setup-keys.ts`).
 
@@ -126,7 +162,8 @@ A card has two copies of its state, written in turns, each with a number and a c
 
 ## Erasing
 
-`wipe` on the console erases the session and the library; `idf.py erase-flash` also the rest. After a reflash that
+`wipe` on the console erases the session and the library; `wipelib` the library only, as its whole partition, which the
+next boot formats; `idf.py erase-flash` also the rest. After a reflash that
 changes the [format version](#format-version), erase: the device does not boot with a journal of another version, and
 does not load the games and setups of one.
 

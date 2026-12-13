@@ -46,7 +46,8 @@ struct Resident {
     std::chrono::milliseconds booted{0};
     std::chrono::milliseconds now{0};
     bool off = false; ///< It neither polls nor hears.
-    esp_partition_t journal{64 * 4096}, first{32 * 4096}, second{32 * 4096};
+    esp_partition_t journal{64 * 4096};
+    bricks::tet::MemoryFileStore library_files{64 * 4096};
     std::mt19937_64 random;
     std::mt19937 lost;
     std::unique_ptr<MeshNetwork> network;
@@ -61,7 +62,7 @@ struct Resident {
         node.reset();
         network = std::make_unique<MeshNetwork>(mac(index), [this] { return local(); });
         node = std::make_unique<tet::test::Node>(
-            tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
+            tet::test::Node::Storage{.journal = &journal, .library = &library_files},
             mac(index), "generic", classes[index], MeshNetwork::payload_bytes, index == Root,
             [this] { return random(); }, tet::RootType::Full);
         network->serve(*node);

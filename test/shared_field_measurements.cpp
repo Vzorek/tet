@@ -121,7 +121,8 @@ struct Resident {
     std::uint64_t skew;
     Ms booted{0}, now{0};
     bool off = true;
-    esp_partition_t journal{128 * 4096}, first{32 * 4096}, second{32 * 4096};
+    esp_partition_t journal{128 * 4096};
+    bricks::tet::MemoryFileStore library_files{64 * 4096};
     std::mt19937_64 random;
     AirTransport transport;
     std::unique_ptr<Flood> router;
@@ -140,7 +141,7 @@ struct Resident {
         node.reset();
         router = std::make_unique<Flood>(transport, Flood::Config{.ttl = tet::fixed_flood_ttl});
         node = std::make_unique<tet::test::Node>(
-            tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
+            tet::test::Node::Storage{.journal = &journal, .library = &library_files},
             mac(index), "generic", index == root ? "game" : counting ? "member" : index % 2 ? "altar" : "shrine",
             Flood::max_payload_size,
             index == root, [this] { return random(); }, tet::RootType::Full);

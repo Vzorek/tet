@@ -90,10 +90,11 @@ void require(bool ok, std::source_location where = std::source_location::current
 }
 
 struct Flash {
-    esp_partition_t journal{16 * 4096}, a{32 * 4096}, b{32 * 4096};
+    esp_partition_t journal{16 * 4096};
+    bricks::tet::MemoryFileStore library_files{64 * 4096};
 
     tet::test::Node::Storage storage() {
-        return {&journal, &a, &b};
+        return {.journal = &journal, .library = &library_files};
     }
 };
 

@@ -78,6 +78,16 @@ dependencies:
     source:
       type: idf
     version: 6.1.0
+  joltwallet/littlefs:
+    component_hash: 98b5f96bcfbbfad65630fc3c47374e1b0da438c85432f76c7f4676010247576b
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.23.4
   mjaculus:
     component_hash: e46c24e6998c806cc1c4e5c4b5a027ee4f3050b30364d9760ddb26f75830d1b2
     dependencies:
@@ -104,7 +114,8 @@ direct_dependencies:
 - disnet
 - events
 - idf
+- joltwallet/littlefs
 - mjaculus
-manifest_hash: 180a24431103353e96f9064b81dc1c355cb9c6af994edad0bcc7445e328736ca
+manifest_hash: bb5f79680807fecc7409aa2d48caa42a1dfc30d02c79c981f64a3ceb85237fac
 target: esp32s3
 version: 3.0.0

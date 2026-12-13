@@ -54,7 +54,8 @@ struct Resident {
     std::uint64_t skew;
     std::chrono::milliseconds now{0};
     // As on a device: a 576 KiB journal (docs/storage.md).
-    esp_partition_t journal{144 * 4096}, first{32 * 4096}, second{32 * 4096};
+    esp_partition_t journal{144 * 4096};
+    bricks::tet::MemoryFileStore library_files{64 * 4096};
     std::mt19937_64 random;
     std::unique_ptr<MeshNetwork> network;
     std::unique_ptr<tet::test::Node> node;
@@ -63,7 +64,7 @@ struct Resident {
         : index(i), skew(1000 + 333'333 * i), random(i) {
         network = std::make_unique<MeshNetwork>(mac(index), [this] { return local(); });
         node = std::make_unique<tet::test::Node>(
-            tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
+            tet::test::Node::Storage{.journal = &journal, .library = &library_files},
             mac(index), "generic", classes[index], MeshNetwork::payload_bytes, index == Root,
             [this] { return random(); }, root);
         network->serve(*node);

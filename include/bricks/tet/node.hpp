@@ -35,13 +35,12 @@ static_assert(RegisterPacket::max_bytes <= bayou::link_datagram_bytes,
               "the register with a full timeline must fit one datagram");
 
 /**
- * @brief Partitions of a device: its one journal (session control, the clock save and the session's records) and the object
- * library's two.
+ * @brief Storage of a device: its one journal (session control, the clock save and the session's records) and the files of
+ * the object library.
  */
 template <chronicler::Journal Log> struct BasicNodeStorage {
     typename Log::Partition journal; ///< A root's own journal where the device has one, else the device's.
-    chronicler::PartitionHandle first_library;
-    chronicler::PartitionHandle second_library;
+    FileStore* library = nullptr;
     /// A root with a journal of its own: the device's journal, left as it was, from which it learns the last command
     /// it knew of as a device (`Device::floor`).
     std::optional<typename Log::Partition> device_journal{};
@@ -119,7 +118,7 @@ class Node {
          RootType root_capability = RootType::Partial)
         : m_hardware(hardware), m_sensors(hardware), m_mac(mac), m_is_root(is_root), m_root_capability(root_capability),
           m_device_type(std::move(device_type)), m_class_name(std::move(class_name)), m_random(std::move(random)),
-          m_library(storage.first_library, storage.second_library),
+          m_library(*storage.library),
           m_replicator(m_library, mac, m_device_type, limit, is_root, m_random),
           m_device(storage.journal, mac, limit, is_root, m_random,
                    [this](const Register& control) { authorize_root_session(control); }),

@@ -23,7 +23,7 @@ A class that is a `Hardware` (`include/bricks/tet/hardware.hpp`):
 
 `Node` (`node.hpp`) is Tet on one device. It needs the hardware and
 
-- **the storage**: three flash partitions, one for the journal and two for games; see [storage](storage.md#partitions);
+- **the storage**: two flash partitions, one for the journal and a LittleFS one for games and setups; see [storage](storage.md#partitions);
 - **the device's id**: its MAC address;
 - **its type**: the name of the folder;
 - **the radio**, for packets up to 1447 bytes: the mesh of bricks' `disnet` over ESP-NOW (`RadioLink` and `Mesh`). Give `node.send` its `send` and `node.writable` its `writable`; the mesh says how far each packet goes, and repeats them. `radio/filtered_radio.hpp` lets the console's `hear`, `isolate` and `loss` drop what a board hears;

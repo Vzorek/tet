@@ -1796,8 +1796,8 @@ int main(int argc, char** argv) {
     const auto bytes = read_hex(argv[1]);
     require(bytes.size() > 100);
 
-    esp_partition_t cache_a(32 * 4096), cache_b(32 * 4096);
-    bricks::tet::Library library(&cache_a, &cache_b);
+    bricks::tet::MemoryFileStore library_files(64 * 4096);
+    bricks::tet::Library library(library_files);
     const auto golden = store(library, bytes);
     layout(golden);
     player_events(golden);

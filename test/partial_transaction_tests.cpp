@@ -2214,8 +2214,8 @@ int main(int argc, char** argv) {
     require(argc >= 4, "usage: partial_transaction_tests <partial-packs/package.bin> <barter/package.bin> "
                        "<teammates/package.bin> [seeds]");
 
-    esp_partition_t cache_a(32 * 4096), cache_b(32 * 4096);
-    tet::Library library(&cache_a, &cache_b);
+    bricks::tet::MemoryFileStore library_files(64 * 4096);
+    tet::Library library(library_files);
     const auto put = [&](const char* path) {
         std::ifstream input(path, std::ios::binary);
         return library.put(Bytes{std::istreambuf_iterator<char>(input), {}});

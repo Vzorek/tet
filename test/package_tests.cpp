@@ -388,8 +388,8 @@ void index_read_cost() {
 }
 
 void library_ranges() {
-    esp_partition_t first(32 * 4096), second(32 * 4096);
-    Library library(&first, &second);
+    MemoryFileStore files(64 * 4096);
+    Library library(files);
     auto spec = golden_spec();
     spec.classes[0].logic = std::string(2500, 'L');
     const auto bytes = test::encode_package(spec);
@@ -507,8 +507,8 @@ void check_linking_formats() {
 
 /// The organizer's notes and setups replace those of their number: storing them many times never fills the library.
 void links_never_fill_the_library() {
-    esp_partition_t first(8 * 4096), second(8 * 4096);
-    Library library(&first, &second);
+    MemoryFileStore files(16 * 4096);
+    Library library(files);
     const auto game = library.put(test::encode_package(golden_spec()));
     const auto setup = library.put(encode(Setup{.number = 1, .name = "s", .game = "golden"}));
     Notes notes{.setup = 1};
@@ -583,8 +583,8 @@ void format_versions() {
                     format_refusal("the root's session", other, "reflash the root with the Tet of this device"),
                 "a register of another version");
 
-        esp_partition_t first(8 * 4096), second(8 * 4096);
-        Library library(&first, &second);
+        MemoryFileStore files(16 * 4096);
+        Library library(files);
         require(!refusal([&] { library.put(of_format(setup, 1, other)); }).empty() &&
                     !library.contains(setup_id(1)),
                 "a library refuses to store a setup of another version");

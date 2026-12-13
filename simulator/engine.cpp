@@ -95,7 +95,8 @@ struct Resident {
     std::uint64_t now = 0;
     std::uint64_t booted = 0;
     // As on a device: a 576 KiB journal (docs/storage.md).
-    esp_partition_t journal{144 * 4096}, first{32 * 4096}, second{32 * 4096};
+    esp_partition_t journal{144 * 4096};
+    bricks::tet::MemoryFileStore library_files{64 * 4096};
     std::mt19937_64 random;
     std::unique_ptr<Powered> powered;
     std::function<std::uint64_t(std::size_t)> mac_of; ///< A device's MAC by its index.
@@ -124,7 +125,7 @@ struct Resident {
         powered.reset(
             new Powered{.network = std::make_unique<MeshNetwork>(config.mac, [this] { return local(); }), .node = {}});
         powered->node = std::make_unique<Node>(
-            Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second}, config.mac,
+            Node::Storage{.journal = &journal, .library = &library_files}, config.mac,
             config.device_type, config.class_name, MeshNetwork::payload_bytes, index == 0, [this] { return random(); },
             RootType::Full);
         auto& node = *powered->node;

@@ -52,7 +52,8 @@ struct Resident {
     std::string class_name; ///< What it declares.
     std::string linked;     ///< The class linked to it, as its flash keeps it.
     int blinks = 0;
-    esp_partition_t journal{64 * 4096}, first{32 * 4096}, second{32 * 4096};
+    esp_partition_t journal{64 * 4096};
+    bricks::tet::MemoryFileStore library_files{64 * 4096};
     std::mt19937_64 random;
     std::mt19937 lost;
     std::unique_ptr<MeshNetwork> network;
@@ -71,7 +72,7 @@ struct Resident {
         node.reset();
         network = std::make_unique<MeshNetwork>(mac(index), [this] { return local(); });
         node = std::make_unique<tet::test::Node>(
-            tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
+            tet::test::Node::Storage{.journal = &journal, .library = &library_files},
             mac(index), device_type, class_name, MeshNetwork::payload_bytes, index == Root, [this] { return random(); },
             root_type);
         node->set_stored_class(linked);

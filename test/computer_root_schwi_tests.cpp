@@ -65,7 +65,8 @@ struct Act {
 struct Resident {
     std::size_t index;
     std::chrono::milliseconds now{0};
-    esp_partition_t journal{144 * 4096}, first{32 * 4096}, second{32 * 4096};
+    esp_partition_t journal{144 * 4096};
+    bricks::tet::MemoryFileStore library_files{64 * 4096};
     std::mt19937_64 random;
     std::unique_ptr<MeshNetwork> network;
     std::unique_ptr<tet::test::Node> node;
@@ -84,7 +85,7 @@ struct Resident {
         }
 
         node = std::make_unique<tet::test::Node>(
-            tet::test::Node::Storage{.journal = &journal, .first_library = &first, .second_library = &second},
+            tet::test::Node::Storage{.journal = &journal, .library = &library_files},
             mac(index), "generic", kind, MeshNetwork::payload_bytes, index == Root, [this] { return random(); },
             tet::RootType::Full);
         network->serve(*node);
@@ -179,7 +180,7 @@ struct Field {
         computer = std::make_unique<ComputerRoot>(
             ComputerRoot::Config{.directory = folder,
                              .journal_bytes = 512 * 4096,
-                             .library_bytes = 32 * 4096,
+                             .library_bytes = 64 * 4096,
                              .class_name = "game",
                              .random = [engine = std::make_shared<std::mt19937_64>(7)] { return (*engine)(); }},
             [](std::string_view line) {
@@ -457,7 +458,7 @@ int main(int argc, char** argv) {
             auto& r = field.resident(Root);
             r.node.reset();
             r.node = std::make_unique<tet::test::Node>(
-                tet::test::Node::Storage{.journal = &r.journal, .first_library = &r.first, .second_library = &r.second},
+                tet::test::Node::Storage{.journal = &r.journal, .library = &r.library_files},
                 mac(Root), "generic", "game", MeshNetwork::payload_bytes, true, [&r] { return r.random(); },
                 tet::RootType::Full);
             r.network->serve(*r.node);
