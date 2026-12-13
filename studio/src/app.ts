@@ -57,6 +57,8 @@ export function mountApp(options: Options) {
     simulated: HTMLIFrameElement | undefined,
     real: HTMLIFrameElement | undefined,
     game: SimulatedGame | undefined,
+    /** The setups of the newest build, until the real root's page has them. */
+    setups: unknown[] | undefined,
     /** Whether a page that says which mode it is in may still choose where the app opens. */
     opening = !asked,
     /** Whether real devices can be reached from here: the admin page is beside the app (`tet studio`, the site). */
@@ -134,7 +136,8 @@ export function mountApp(options: Options) {
       simulated?.remove();
       simulated = undefined;
       options.status(data.message ?? "", true);
-      setMode("editor");
+      if (target === "simulated") setMode("editor");
+      else show();
     }
   });
 
@@ -165,7 +168,7 @@ export function mountApp(options: Options) {
     }
     target = next;
     localStorage.setItem("tet-app-target", next);
-    if (next === "real") void realPage();
+    if (next === "real") void realPage().then(giveSetups);
     if (mode !== "editor") setMode(mode);
     else show();
   }
@@ -215,13 +218,26 @@ export function mountApp(options: Options) {
   });
   show();
 
-  /** Plays a built game on simulated devices, with simulated players: the simulated root makes it ready and starts it. */
+  /**
+   * Plays a built game on simulated devices, with simulated players: the simulated root makes it ready and starts it. While the target is
+   * real devices, as when an agent runs it, it plays out of sight, and the app stays as it is.
+   */
   function simulate(next: SimulatedGame) {
     game = next;
     simulated?.remove();
     simulated = frame("played", "simulator/index.html?mode=service&app");
     simulated.title = next.name;
-    setMode("play");
+    if (target === "simulated") setMode("play");
+    else show();
+  }
+
+  /** Gives the real root's page the newest build's setups, once, if it is open and the target. */
+  async function giveSetups() {
+    const page = target === "real" && real && pageOf(real);
+    if (!page || !setups) return;
+    const given = setups;
+    setups = undefined;
+    await page.gameSetups(given);
   }
 
   return {
@@ -248,6 +264,7 @@ export function mountApp(options: Options) {
       const page = await realPage();
       if (!page) throw new Error("The admin page did not open.");
       if (mode === "editor") setMode("prepare");
+      setups = undefined; // The page takes the build's setups with it.
       if (await page.run(built)) setMode("play");
     },
     /**
@@ -265,10 +282,14 @@ export function mountApp(options: Options) {
       setMode("prepare");
       return page.openBundle(source);
     },
-    /** Gives the real root's page the game's setups, as a build made them, if it is open: a setup changed in the Editor drops Prepare's patch. */
-    async built(setups: unknown[]) {
-      const page = real && pageOf(real);
-      if (page) await page.gameSetups(setups);
+    /**
+     * Takes the game's setups, as a build made them, for the real root's page: it gets them now if it is open and real devices are the target,
+     * else once they are. A setup changed in the Editor drops Prepare's patch. `give` false keeps them for then even so: an agent's build
+     * changes nothing on the real root.
+     */
+    async built(next: unknown[], give = true) {
+      setups = next;
+      if (give) await giveSetups();
     },
     /** Forgets the simulated devices, as another project opens. */
     close() {

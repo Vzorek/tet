@@ -10,7 +10,7 @@ import {
 } from "./diagnostics";
 import { mountDeployment } from "./deployment";
 import "./deployment.css";
-import { mountApp } from "./app";
+import { mountApp, type Target } from "./app";
 import { connectAgent } from "./agent";
 import { createWorkbench } from "./workbench";
 import { Simulator } from "../../.bricks/schwi/web/src/core";
@@ -367,8 +367,11 @@ async function showProblems(diagnostics: BuildDiagnostic[]) {
   );
   await workbench.setDiagnostics(diagnostics);
 }
-/** Builds the project: whether it built, with the diagnostics; undefined while something else runs. */
-async function build(): Promise<{ ok: boolean; diagnostics: BuildDiagnostic[]; error?: string } | undefined> {
+/**
+ * Builds the project: whether it built, with the diagnostics; undefined while something else runs. An agent's build (`byAgent`) gives the
+ * real root's page nothing (docs/tet.md#agents-in-the-app).
+ */
+async function build(byAgent = false): Promise<{ ok: boolean; diagnostics: BuildDiagnostic[]; error?: string } | undefined> {
   if (busy) return;
   busy = true;
   controls();
@@ -401,7 +404,7 @@ async function build(): Promise<{ ok: boolean; diagnostics: BuildDiagnostic[]; e
         (r.metadata?.classes ?? []).map((c: any) => c.name),
       );
       // A setup changed in the Editor drops what Prepare changed in it (docs/app.md).
-      void app.built(builtSetups).catch((e) => status(String(e), true));
+      void app.built(builtSetups, !byAgent).catch((e) => status(String(e), true));
       el("diagnostics").textContent +=
         `\nPackage: ${packageBytes.length} bytes. Ready to simulate or export.`;
       el("dirty").textContent =
@@ -422,18 +425,18 @@ async function build(): Promise<{ ok: boolean; diagnostics: BuildDiagnostic[]; e
   }
 }
 /**
- * Build and run: builds the project if it changed, and runs it on the target, the simulated devices with their simulated players, or the
- * real root (docs/app.md#build-and-run).
+ * Build and run: builds the project if it changed, and runs it `on` the target, the simulated devices with their simulated players, or the
+ * real root (docs/app.md#build-and-run). An agent runs on simulated devices, whatever the target.
  */
-async function play(): Promise<boolean> {
+async function play(on: Target = app.target(), byAgent = false): Promise<boolean> {
   if (busy || switching) return false;
   status("");
   el("diagnostics").textContent = "";
   await showProblems([]);
   project = await workbench.flush();
-  if (!packageBytes || builtSources !== sources()) await build();
+  if (!packageBytes || builtSources !== sources()) await build(byAgent);
   if (!packageBytes || builtSources !== sources()) return false;
-  if (app.target() === "real") {
+  if (on === "real") {
     try {
       await app.run({ artifact: hexOf(packageBytes), setups: builtSetups });
     } catch (e) {
@@ -871,11 +874,11 @@ async function agentAnswer(method: string, args: Record<string, unknown>): Promi
   if (method === "build" || method === "run") {
     await fromDisk();
     lastError = "";
-    const built = await build();
+    const built = await build(true);
     if (!built) throw new Error("The app is busy: try again in a moment");
     if (method === "build" || !built.ok) return built;
-    if (app.target() !== "simulated") await app.setTarget("simulated");
-    if (!(await play()))
+    // On simulated devices, without changing the target: with real devices, the person keeps seeing the real game.
+    if (!(await play("simulated", true)))
       throw new Error([lastError || "The game did not run", ...shownProblems.map((p) => `${p.file ?? ""}:${p.line ?? ""} ${p.message}`)].join("\n"));
     return (await loaded()).state({});
   }

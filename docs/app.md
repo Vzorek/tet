@@ -55,7 +55,8 @@ without that box. Cancelled, nothing changes.
 The root plays the newest revision of a game. A build of the same revision as the one on the root may not be the one it plays: the
 page then says so, and asks to raise `revision` in `game.build.json`.
 
-**Build** (Ctrl+B), the hammer, builds only. With real devices, its setups reach the page as they do on **▶**.
+**Build** (Ctrl+B), the hammer, builds only. With real devices, its setups reach the page as they do on **▶**; with simulated devices,
+the newest build's setups reach it once real devices are picked (`built` in `studio/src/app.ts`).
 
 ## Setups changed in Prepare
 
@@ -110,8 +111,11 @@ with the messages between the app and the simulator's page (`tet-simulator-ready
 (`studio/simulator/agent.js`).
 
 The tet MCP server reaches the app through them while `tet studio` runs: the page that `tet studio` opened takes an agent's requests
-from it, builds and runs as the hammer and **▶** do, and passes the rest to `tetSimulator.agent` (`studio/src/agent.ts`). The tools,
-and how they reach the page, are in [agents in the app](tet.md#agents-in-the-app).
+from it, builds and runs as the hammer and **▶** do, and passes the rest to `tetSimulator.agent` (`studio/src/agent.ts`). Of several
+such pages, the first that asked takes them while it stays open. An agent's run is always on simulated devices and leaves the target
+as it is: with real devices, the simulation plays hidden behind the real root's page, and a simulation that fails does not switch to
+the Editor. An agent's build gives the real root's page nothing (`play` and `agentAnswer` in `studio/src/main.ts`). The tools, and how
+they reach the page, are in [agents in the app](tet.md#agents-in-the-app).
 
 ## Not yet
 

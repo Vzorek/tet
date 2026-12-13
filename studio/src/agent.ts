@@ -2,12 +2,17 @@
 // at a time, and answers it. Only a page that `tet studio` opened, with its token, asks.
 const headers = (token: string) => ({ Authorization: "Bearer " + token, "Content-Type": "application/json" });
 
-/** Takes each request of an agent from `tet studio`, and answers it with what `answer` gives or throws, for as long as the page is open. */
+/**
+ * Takes each request of an agent from `tet studio`, and answers it with what `answer` gives or throws, for as long as the page is open and
+ * the one that takes them.
+ */
 export function connectAgent(token: string, answer: (method: string, args: Record<string, unknown>) => Promise<unknown>) {
+  // Of several pages, `tet studio` gives the requests to one, the first that asked, while it stays: it knows each by this.
+  const page = crypto.randomUUID();
   async function loop() {
     for (;;) {
       try {
-        const reply = await fetch("/api/tet/agent/next", { method: "POST", headers: headers(token), body: "{}" });
+        const reply = await fetch("/api/tet/agent/next", { method: "POST", headers: headers(token), body: JSON.stringify({ page }) });
         if (!reply.ok) throw new Error("tet studio answered " + reply.status);
         const request = await reply.json();
         if (!request?.id) continue;

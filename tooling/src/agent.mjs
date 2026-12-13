@@ -15,33 +15,61 @@ export async function announce(project, { origin, token, studio }) {
 export const withdraw = (project) => rm(studioFile(project), { force: true });
 
 /// The page's side of `tet studio`: the page asks for what to do and gets one request at a time, long-polled; what an agent asks
-/// waits for the page's answer.
+/// waits for the page's answer. Of several pages, one takes the requests, the first that asked, for as long as it stays: it asks again
+/// within 3 seconds, or answers a request. Then the next that asks takes them.
 export class PageChannel {
-  #waiting = [];  // Pages that asked, each a function that takes a request.
+  #waiting = [];  // Pages that asked, each `{ page, take }`, `take` a function that takes a request.
   #queue = [];    // Requests that no page took yet.
   #pending = new Map();
+  #seen = new Map(); // By page, when it last asked or answered.
+  #busy = new Map(); // By page, how many requests it has yet to answer.
+  #holder = null;    // The page that takes the requests.
   #last = 0;
-  #seen = 0;
   #closed = false;
 
-  /// A page asks for its next request; null after `ms` without one, or once `signal` says the page went.
-  next(signal, ms = 20000) {
+  /// Whether `page` is there: it waits for a request, answers one, or asked a moment ago.
+  #there(page) {
+    return this.#waiting.some((one) => one.page === page) || (this.#busy.get(page) ?? 0) > 0 || Date.now() - (this.#seen.get(page) ?? 0) < 3000;
+  }
+
+  /// The page that takes the requests: the one that does, while it is there, else the first of the others that is.
+  #taker() {
+    if (this.#holder === null || !this.#there(this.#holder)) this.#holder = [...this.#seen.keys()].find((page) => this.#there(page)) ?? null;
+    for (const page of this.#seen.keys()) if (page !== this.#holder && !this.#there(page)) this.#seen.delete(page);
+    return this.#holder;
+  }
+
+  /// Gives `request` to `page`, which is to answer it.
+  #give(page, request) {
+    this.#busy.set(page, (this.#busy.get(page) ?? 0) + 1);
+    this.#pending.get(request.id).page = page;
+  }
+
+  /// Page `page` asks for its next request; null after `ms` without one, or once `signal` says the page went.
+  next(signal, ms = 20000, page = "") {
     if (this.#closed) return Promise.resolve(null);
-    this.#seen = Date.now();
-    const request = this.#queue.shift();
-    if (request) return Promise.resolve(request);
+    this.#seen.set(page, Date.now());
+    if (this.#taker() === page && this.#queue.length) {
+      const request = this.#queue.shift();
+      this.#give(page, request);
+      return Promise.resolve(request);
+    }
     return new Promise((resolve) => {
-      const take = (value) => {
-        clearTimeout(timer);
-        signal?.removeEventListener("abort", gone);
-        this.#waiting = this.#waiting.filter((one) => one !== take);
-        this.#seen = Date.now();
-        resolve(value);
+      const one = {
+        page,
+        take: (value) => {
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", gone);
+          this.#waiting = this.#waiting.filter((other) => other !== one);
+          this.#seen.set(page, Date.now());
+          if (value) this.#give(page, value);
+          resolve(value);
+        },
       };
-      const gone = () => take(null);
+      const gone = () => one.take(null);
       const timer = setTimeout(gone, ms);
       signal?.addEventListener("abort", gone);
-      this.#waiting.push(take);
+      this.#waiting.push(one);
     });
   }
 
@@ -51,14 +79,24 @@ export class PageChannel {
     if (!waiting) return false;
     this.#pending.delete(id);
     clearTimeout(waiting.timer);
+    this.#done(waiting.page);
     if (error !== undefined) waiting.reject(Error(String(error)));
     else waiting.resolve(result);
     return true;
   }
 
+  /// Page `page` has one request fewer to answer.
+  #done(page) {
+    if (page === undefined) return;
+    this.#seen.set(page, Date.now());
+    const left = (this.#busy.get(page) ?? 1) - 1;
+    if (left > 0) this.#busy.set(page, left);
+    else this.#busy.delete(page);
+  }
+
   /// Whether a page asks now, or did a moment ago.
   get open() {
-    return this.#waiting.length > 0 || Date.now() - this.#seen < 3000;
+    return this.#taker() !== null;
   }
 
   /// Asks the page `method` with `args`, and gives its answer, within `ms`.
@@ -67,20 +105,36 @@ export class PageChannel {
     const id = ++this.#last;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
+        const { page } = this.#pending.get(id) ?? {};
         this.#pending.delete(id);
+        this.#done(page);
         this.#queue = this.#queue.filter((one) => one.id !== id);
         reject(Error("The app did not answer in time"));
       }, ms);
-      this.#pending.set(id, { resolve, reject, timer });
-      const request = { id, method, args }, take = this.#waiting[0];
-      if (take) take(request);
-      else this.#queue.push(request);
+      this.#pending.set(id, { resolve, reject, timer, page: undefined });
+      const request = { id, method, args }, taker = this.#taker(), waiting = this.#waiting.find((one) => one.page === taker);
+      if (waiting) waiting.take(request);
+      else {
+        this.#queue.push(request);
+        // The page that took the requests may be gone by then: another that waits takes it.
+        setTimeout(() => this.#serve(), 3100).unref?.();
+      }
     });
+  }
+
+  /// Gives what waits in the queue to the page that takes the requests, if it waits.
+  #serve() {
+    const taker = this.#taker();
+    while (this.#queue.length) {
+      const waiting = this.#waiting.find((one) => one.page === taker);
+      if (!waiting) return;
+      waiting.take(this.#queue.shift());
+    }
   }
 
   close() {
     this.#closed = true;
-    for (const take of this.#waiting.splice(0)) take(null);
+    for (const { take } of this.#waiting.splice(0)) take(null);
     for (const [id] of this.#pending) this.answer(id, { error: "tet studio stopped" });
   }
 }

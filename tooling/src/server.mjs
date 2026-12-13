@@ -134,7 +134,7 @@ export async function serve(workspace, { port = 0, serial, studio = true, addres
         if (path === "/api/tet/agent/next") {
           const gone = new AbortController();
           res.once("close", () => gone.abort());
-          return json(200, (await channel.next(gone.signal)) ?? {});
+          return json(200, (await channel.next(gone.signal, undefined, String(input.page ?? ""))) ?? {});
         }
         if (path === "/api/tet/agent/answer")
           return json(channel.answer(input.id, input) ? 200 : 404, {});
