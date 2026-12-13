@@ -68,7 +68,7 @@ function show(name, values = {}, look = '') {
 }
 function ask(question, yes, values) {
   const before = shown;
-  const harmless = ['yesAgain', 'yesAdmin'].includes(yes);
+  const harmless = ['yesAgain', 'yesApp'].includes(yes);
   $('yes').textContent = t(yes); $('yes').dataset.t = yes; $('yes').className = harmless ? '' : 'danger';
   show(question, values, 'ask');
   $(harmless ? 'yes' : 'no').focus();

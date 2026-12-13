@@ -100,7 +100,7 @@ try {
     const list = async name => [...(await readFile(`${folder}/${name}`, 'utf8')).matchAll(/^  '([^']+)': '/gm)].map(m => m[1]);
     const flasherFiles = await list('sw.js'), adminFiles = await list('admin/sw.js'), appFiles = await list('app/sw.js');
     for (const name of ['index.html', 'app.js', 'core.js', 'core.wasm', 'root.js', 'root.wasm', 'usb.js', 'manifest.webmanifest']) assert.ok(adminFiles.includes(name), name);
-    for (const name of ['index.html', 'simulator/index.html', 'simulator/setups.js', 'compiler/tetc.wasm', 'admin/index.html', 'admin/core.wasm', 'admin/setups.js'])
+    for (const name of ['index.html', 'simulator/index.html', 'simulator/setups.js', 'compiler/compiler.js', 'admin/index.html', 'admin/core.wasm', 'admin/setups.js'])
       assert.ok(appFiles.includes(name), name);
     assert.ok(!flasherFiles.some(name => name.startsWith('admin/') || name.startsWith('app/')), flasherFiles.join());
     assert.ok(!adminFiles.some(name => name.startsWith('app/')), adminFiles.join());
