@@ -16,12 +16,12 @@ namespace bricks::tet {
 template <std::size_t Count> class BlinkLeds {
   public:
     explicit BlinkLeds(gpio_num_t pin) {
-        // A bit is 1.2 us, high for 0.3 us or 0.9 us.
+        // led_strip's own WS2812 timing, at the 10 MHz its examples use (also its default).
         const led_strip_config_t strip{.strip_gpio_num = pin,
                                        .max_leds = Count,
-                                       .led_model = LED_MODEL_CUSTOM,
+                                       .led_model = LED_MODEL_WS2812,
                                        .color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB,
-                                       .timings = {.t0h_ns = 300, .t1h_ns = 900, .t0l_ns = 900, .t1l_ns = 300, .reset_us = 280},
+                                       .timings = {},
                                        .flags = {}};
         const led_strip_rmt_config_t rmt{
             .clk_src = RMT_CLK_SRC_DEFAULT, .resolution_hz = 10'000'000, .mem_block_symbols = 0, .flags = {}};

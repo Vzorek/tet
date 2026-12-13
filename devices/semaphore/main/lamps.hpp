@@ -15,16 +15,15 @@ namespace bricks::tet::semaphore {
 class Lamps {
   public:
     explicit Lamps(gpio_num_t pin) {
-        // The WS2812B's new-variant timing, as GhostBuster's original firmware sent it (SmartLeds' LED_WS2812B_NEWVARIANT),
-        // in ticks of 50 ns so that no time is rounded.
+        // led_strip's own WS2812 timing, at the 10 MHz its examples use (also its default).
         const led_strip_config_t strip{.strip_gpio_num = pin,
                                        .max_leds = Leds{}.size(),
-                                       .led_model = LED_MODEL_CUSTOM,
+                                       .led_model = LED_MODEL_WS2812,
                                        .color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB,
-                                       .timings = {.t0h_ns = 200, .t1h_ns = 750, .t0l_ns = 750, .t1l_ns = 200, .reset_us = 300},
+                                       .timings = {},
                                        .flags = {}};
         const led_strip_rmt_config_t rmt{
-            .clk_src = RMT_CLK_SRC_DEFAULT, .resolution_hz = 20'000'000, .mem_block_symbols = 0, .flags = {}};
+            .clk_src = RMT_CLK_SRC_DEFAULT, .resolution_hz = 10'000'000, .mem_block_symbols = 0, .flags = {}};
         ESP_ERROR_CHECK(led_strip_new_rmt_device(&strip, &rmt, &m_strip));
     }
 
