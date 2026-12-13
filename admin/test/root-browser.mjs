@@ -83,6 +83,40 @@ try {
     await page.locator('#bar.running').waitFor();
     // The game's values are in the panel, also while it runs: one is set at once, and back by Undo.
     await page.locator('#toggle-panel').click();
+    // The game's schedule, in Play (docs/admin.md#schedule): its steps with when and their state, and the game's time left in the bar.
+    const steps = page.locator('#schedule-list .row');
+    await page.locator('#schedule-list .row.step.prepared.next', {hasText:'1. Pause'}).waitFor();
+    assert.deepEqual(await steps.locator('strong').allInnerTexts(), ['1. Pause', '2. Start', '3. Pause']);
+    assert.match(await steps.nth(0).locator('small').innerText(), /^10:00 of play · in (9:5\d|10:00) · \d\d:\d\d/);
+    assert.equal(await steps.nth(1).locator('small').innerText(), '1:00 after the step before');
+    assert.match(await page.locator('#bar-left').innerText(), /^(9:5\d|10:00)$/);
+    // The next step now, after a question: the game pauses at once.
+    await page.locator('#schedule-next').click();
+    await page.locator('.ask', {hasText:'Do the next step of Golden round now: 1. Pause?'}).waitFor(); await agree();
+    await page.locator('#bar.paused').waitFor();
+    await page.locator('#schedule-list .row.step.done', {hasText:'1. Pause'}).waitFor();
+    await page.locator('#bar-left').waitFor({state:'hidden'});
+    // A start in a minute, from the picker, after a question: scheduled, and the game stays paused till then.
+    await page.locator('#schedule-later').click();
+    await page.locator('#later-minutes').fill('1');
+    await page.locator('#later-start').click();
+    await page.locator('.ask', {hasText:'Start Golden round in 1 minute?'}).waitFor(); await agree();
+    await page.locator('#notice', {hasText:'Starts in 1 minute.'}).waitFor();
+    const hand = page.locator('#schedule-list .row.hand', {hasText:'Start'});
+    await hand.waitFor();
+    assert.match(await hand.locator('small').innerText(), /^Scheduled by hand · in (0:5\d|1:00) · \d\d:\d\d/);
+    assert.equal(await page.locator('#bar.paused').count(), 1);
+    if (process.env.SCREENSHOT && mode === 'service') await page.screenshot({path:process.env.SCREENSHOT});
+    // A step skipped, and the start called off, each after a question.
+    await steps.nth(1).getByRole('button', {name:'Skip this step'}).click();
+    await page.locator('.ask', {hasText:'Skip 2. Start? It counts as done, without being done.'}).waitFor(); await agree();
+    await page.locator('#schedule-list .row.step.skipped', {hasText:'2. Start'}).waitFor();
+    await hand.getByRole('button', {name:'Call this off'}).click();
+    await page.locator('.ask', {hasText:/^Call off the start at/}).waitFor(); await agree();
+    await page.locator('#notice', {hasText:'Called off.'}).waitFor();
+    await hand.waitFor({state:'detached'});
+    await page.locator('#tool-play').click(); await agree();
+    await page.locator('#bar.running').waitFor();
     const hit = page.locator('#param-list form', {hasText:'1 to 1000'}).locator('input');
     const setTo = async (key, value) => { assert.match(await page.locator('#param-list form', {hasText:'team'}).innerText(), /rest/); await hit.fill(value); await hit.press(key); };
     await setTo('Enter', '250');

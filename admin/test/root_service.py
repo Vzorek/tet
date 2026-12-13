@@ -266,6 +266,49 @@ with service() as (root, request, port):
     assert code == 200 and body['observed']['provisioning'] == '0' and body['observed']['running'] == '0', body
 
 with service() as (root, request, port):
+    # The game's schedule (docs/sessions.md#the-games-schedule): its steps and the timeline read with the session's clock, a start or a
+    # pause scheduled in seconds from now, and the next step, a skip and a cancel by number.
+    assert request({'op':'schedule'})[0] == 409  # No session.
+    root.plan = [dict(action='pause', clock='game', s=600, prepared=True), dict(action='start', clock='after', s=60, prepared=False), dict(action='send', clock='sinceStart', s=3600, prepared=False)]
+    setup = request({'op':'upload', **observation(request), 'artifact':artifact(request)})[1]['object']
+    request({'op':'create', **observation(request), 'setup':setup[-4:]})
+    def ask(op, **fields): return request({'op':op, **observation(request), **fields})
+    def schedule():
+        code, body = request({'op':'schedule'})
+        assert code == 200, body
+        return body['schedule']
+    read = schedule()
+    assert [(s['step'], s['action'], s['clock'], s['seconds'], s['prepared'], s['state'], s['at']) for s in read['steps']] == [(0, 'pause', 'game', 600, True, 'waiting', None), (1, 'start', 'after', 60, False, 'waiting', None), (2, 'send', 'sinceStart', 3600, False, 'waiting', None)], read
+    assert read['entries'] == [] and read['size'] == 0 and 0 <= read['time'] < 60000, read
+    assert ask('start')[0] == 200
+    read = schedule()
+    first = read['steps'][0]
+    assert first['state'] == 'prepared' and 595000 < first['at'] - read['time'] <= 600000, read
+    assert [(e['entry'], e['kind'], e['step'], e['cancelled']) for e in read['entries']] == [(0, 'start', None, False), (1, 'pause', 0, False)], read
+    code, body = ask('pause', **{'in':'90'})
+    assert code == 200 and body['object'] == '2' and body['observed']['running'] == '1' and root.commands[-2] == 'pause +90', body
+    assert ask('cancel', entry='2')[0] == 200 and 'cancel 2' in root.commands
+    code, body = ask('cancel', entry='2')
+    assert code == 409 and not body['uncertain'], body
+    code, body = ask('next')
+    assert code == 200 and body['object'] == '0' and body['observed']['running'] == '0', body
+    assert ask('skip', step='1')[0] == 200 and 'skip 1' in root.commands
+    read = schedule()
+    assert [s['state'] for s in read['steps']] == ['done', 'done', 'waiting'], read
+    assert [(e['kind'], e.get('target'), e['cancelled']) for e in read['entries']] == [('start', None, False), ('pause', None, True), ('pause', None, True), ('cancel', 2, False), ('cancel', 1, False), ('pause', None, False), ('done', 0, False), ('done', 1, False)], read
+    code, body = ask('start', **{'in':'60'})
+    assert code == 200 and body['object'] == '8' and body['observed']['running'] == '0' and 'start +60' in root.commands, body
+    identity, before = observation(request), len(root.commands)
+    for op, wrong in (('start', {'in':'0'}), ('start', {'in':'86401'}), ('pause', {'in':'-5'}), ('pause', {'in':'1 start'}), ('skip', {'step':'x'}), ('skip', {}), ('cancel', {'entry':'123456'}), ('next', {'step':'1'})):
+        assert request({'op':op, **identity, **wrong})[0] == 400, (op, wrong)
+    assert request({'op':'schedule', 'since':'1'})[0] == 400 and len(root.commands) == before
+    # A root from before the schedule refuses the reading, and blocks nothing.
+    root.reject, root.reject_reason = 'schedule', 'unknown command'
+    code, body = request({'op':'schedule'})
+    assert code == 409 and not body['uncertain'], body
+    root.reject = None
+
+with service() as (root, request, port):
     # Classes linked by hand, and what the setup on the root says of the devices.
     root.classes, root.types = ['root', 'router', 'truck'], {'semaphore': ['router', 'truck'], 'reader': ['truck']}
     data = artifact(request)
@@ -525,11 +568,15 @@ if '--browser' in sys.argv:
     with service() as (root, request, port):
         root.params = [['hit', 100, 1, 1000], ['team.rest', 5, 0, 60]]
         root.shared = [0]
+        root.plan = [dict(action='pause', clock='game', s=600, prepared=True), dict(action='start', clock='after', s=60, prepared=False), dict(action='pause', clock='sinceStart', s=3600, prepared=True)]
         root.conflicts = [conflict(severity='low', merge=False, time=1), conflict(time=2), conflict(time=2), conflict(time=3, severity='auto', state='merged'), conflict(time=4, severity='auto'), conflict(time=4, severity='auto', event=4)]
         env = dict(os.environ, ADMIN_URL=f'http://127.0.0.1:{port}')
         subprocess.run(['node', str(pathlib.Path(__file__).with_name('root-browser.mjs'))], env=env, check=True)
         # Four runs per mode, three test runs that Build and run makes in the service's, and one for each opening of a bundle, there and
         # in a fresh workspace; one that could not be linked, or whose answer was lost, is never made again.
+        # In each mode, the next step now, a start in a minute, a skip and a cancel.
+        assert [sum(c == line for c in root.commands) for line in ('next', 'start +60', 'skip 1')] == [2, 2, 2], root.commands
+        assert sum(c.startswith('cancel ') for c in root.commands) == 2, root.commands
         creates = sum(c.startswith('create ') for c in root.commands)
         assert creates == 13, creates
         assert [(c['time'], c['state']) for c in root.conflicts] == [(2, 'merged'), (2, 'merged'), (4, 'open'), (4, 'open')], root.conflicts

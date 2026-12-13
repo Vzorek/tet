@@ -311,7 +311,7 @@ uptime=<ms> radio=<dBm> hear=<...> loss=<n> heap=<bytes> reset=<n>`; other comma
 The admin service that runs the root itself ([on a computer](full-root.md#on-a-computer)) answers the same commands as an
 `s3-root`, in its own process, with these differences:
 
-- `status` has the root's fields, and `computer=1 link=up|down`: whether the board answers. While it does not, the warning
+- `status` has the root's fields, `clock` and `time` among them, and `computer=1 link=up|down`: whether the board answers. While it does not, the warning
   says that the radio is unplugged. Before a board was its radio once, every command is refused.
 - `in <event>` runs an event of the root's class by its name; `peers` lists who the board heard.
 - `root`, `class`, `wipe`, `wipelib`, `restart`, `isolate`, `hear`, `loss`, `set` and `label` are refused: the root's

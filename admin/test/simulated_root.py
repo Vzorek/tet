@@ -95,6 +95,10 @@ class Root:
         self.blinked = []
         self.old_console = False  # From before linking: it knows neither `devices` nor `drop`.
         self.encounters = []  # (device, neighbor, kind)
+        # The game's schedule (docs/sessions.md#the-games-schedule): dicts of action, clock, s, prepared; and per session, each step's
+        # state (waiting, prepared or done) with its time, and the timeline's starts, pauses, cancels and marks as `timeline` lists them.
+        self.plan, self.steps, self.timeline = [], [], []
+        self.clock = time.monotonic()  # When the session's clock was 0.
         self.thread = threading.Thread(target=self.loop)
         self.thread.start()
 
@@ -180,9 +184,14 @@ class Root:
                     self.root = 1
                     os.write(self.fd, b'TET ROLE root=1\r\nTET OK root 1\r\n')
                     continue
+                if op in ('schedule', 'timeline', 'next', 'skip', 'cancel') or (op in ('start', 'pause') and len(line.split()) > 1):
+                    lines = self.scheduling(op, line.split()[1:])
+                    os.write(self.fd, ''.join(f'{each}\r\n' for each in ['I (236) esp: ordinary log', *lines]).encode())
+                    continue
                 if op == 'status':
+                    self.arrive()
                     said = '' if self.format is None else f' format={self.format}'
-                    reply = f'TET STATUS mac=020000000001 root={self.root}{said} capability=full seq={self.seq} session={self.session:08x} setup={self.setup:04x} game={self.game:016x} running={self.running} started={int(self.started)} provisioning={self.provisioning} error={self.hard_error or "none"} uptime=1234'
+                    reply = f'TET STATUS mac=020000000001 root={self.root}{said} capability=full seq={self.seq} session={self.session:08x} setup={self.setup:04x} game={self.game:016x} running={self.running} started={int(self.started)} provisioning={self.provisioning} clock={int(bool(self.session))} time={self.now()} error={self.hard_error or "none"} uptime=1234'
                 else:
                     value = 0
                     if op == 'data':
@@ -215,6 +224,8 @@ class Root:
                         continue
                     elif op in ('start', 'pause'):
                         self.running = 0 if self.wrong_state else int(op == 'start')
+                        self.timeline.append(dict(kind=op, time=self.now()))
+                        self.prepare()
                         self.started = True
                         self.seq += 1
                     else:
@@ -233,6 +244,8 @@ class Root:
         self.seq += 1
         self.game = games[-1] if games else 1
         self.setup, self.started, self.running, self.hard_error = number, False, 0, None
+        self.clock, self.timeline = time.monotonic(), []
+        self.steps = [dict(state='waiting', at=None, entry=None) for _ in self.plan]
         for d in self.devices: d['broken'] = False  # A new session follows everyone anew.
         return self.session
 
@@ -332,6 +345,72 @@ class Root:
                 ago = int((time.monotonic() - c['at']) * 1000)
                 lines.append(f"TET CONFLICT {c['device']:012x} {c['time']} {ago} {c['class']} {c['event']} {c['value']} {c['test']} {c['bound']} {c['severity']} {'merge' if c['merge'] else 'none'} {c['state']} {c.get('fix', '-')}")
         return [*lines, f"TET OK conflicts {sum(c['state'] == 'open' for c in self.conflicts):x}"]
+
+    def now(self):
+        """The session's clock, in ms."""
+        return int((time.monotonic() - self.clock) * 1000)
+
+    def arrive(self):
+        """Scheduled starts and pauses whose time came take effect; a prepared step's is that step done."""
+        for e in self.timeline:
+            if e.get('at') is not None and not e.get('cancelled') and not e.get('arrived') and e['at'] <= self.now():
+                e['arrived'], self.running = True, int(e['kind'] == 'start')
+                self.started, self.seq = True, self.seq + 1
+                if e.get('step') is not None: self.steps[e['step']].update(state='done', at=e['at'])
+
+    def prepare(self):
+        """Once started, a prepared step by game time or since the start is a scheduled entry, by the clock of now (a simple model)."""
+        for i, (step, plan) in enumerate(zip(self.steps, self.plan)):
+            if step['state'] == 'waiting' and plan['prepared'] and plan['clock'] != 'after' and self.running:
+                self.timeline.append(dict(kind=plan['action'], time=self.now(), at=self.now() + plan['s'] * 1000, step=i))
+                step.update(state='prepared', at=self.timeline[-1]['at'], entry=len(self.timeline) - 1)
+
+    def mark(self, step, cancel=True):
+        """Step `step` done now, its scheduled entry cancelled."""
+        if cancel and self.steps[step]['entry'] is not None:
+            self.timeline[self.steps[step]['entry']]['cancelled'] = True
+            self.timeline.append(dict(kind='cancel', time=self.now(), target=self.steps[step]['entry']))
+        self.timeline.append(dict(kind='done', time=self.now(), target=step))
+        self.steps[step].update(state='done', at=self.now(), entry=None)
+
+    def scheduling(self, op, words):
+        if not self.session: return [f'TET ERROR {op}: no session is loaded']
+        self.arrive()
+        if op == 'schedule':
+            state = lambda s: 'waiting' if s['state'] == 'waiting' else f"{s['state']} {s['at']}"
+            return [f"TET STEP {i:x} {p['action']} {p['clock']} {p['s']} {int(p['prepared'])} {state(s)}" for i, (p, s) in enumerate(zip(self.plan, self.steps))] + [f'TET OK schedule {len(self.plan):x}']
+        if op == 'timeline':
+            def more(e):
+                if e['kind'] in ('cancel', 'done'): return f" {e['target']:x}"
+                return '' if e.get('at') is None else f" {e['at']}" + ('' if e.get('step') is None else f" step {e['step']:x}")
+            return [f"TET ENTRY {i:x} {e['kind']} {e['time']}{more(e)}{' cancelled' if e.get('cancelled') else ''}" for i, e in enumerate(self.timeline)] + [f'TET OK timeline {len(self.timeline):x}']
+        if self.provisioning: return [f'TET ERROR {op}: not in provisioning']
+        self.seq += 1
+        if op in ('start', 'pause'):
+            self.timeline.append(dict(kind=op, time=self.now(), at=self.now() + int(words[0].lstrip('+')) * 1000))
+            return [f'TET OK {op} {len(self.timeline) - 1:x}']
+        if op == 'next':
+            ready = sorted((s['at'], i) for i, s in enumerate(self.steps) if s['state'] == 'prepared')
+            if not ready: return ['TET ERROR next: no prepared step of the schedule waits']
+            step = ready[0][1]
+            self.mark(step)
+            if self.plan[step]['action'] in ('start', 'pause') and self.running != int(self.plan[step]['action'] == 'start'):
+                self.running = int(self.plan[step]['action'] == 'start')
+                self.timeline.insert(len(self.timeline) - 1, dict(kind=self.plan[step]['action'], time=self.timeline[-1]['time']))
+            return [f'TET OK next {step:x}']
+        n = int(words[0], 16)
+        if op == 'skip':
+            if n >= len(self.steps): return ['TET ERROR skip: the schedule has no such step']
+            if self.steps[n]['state'] == 'done': return ['TET ERROR skip: that step was done already']
+            self.mark(n)
+            return ['TET OK skip 0']
+        e = self.timeline[n] if n < len(self.timeline) else {}
+        if e.get('at') is None or e.get('cancelled'): return ['TET ERROR cancel: that is no scheduled start or pause']
+        if e.get('arrived'): return ['TET ERROR cancel: that entry took effect already']
+        e['cancelled'] = True
+        self.timeline.append(dict(kind='cancel', time=self.now(), target=n))
+        if e.get('step') is not None: self.mark(e['step'], cancel=False)
+        return ['TET OK cancel 0']
 
     def guest(self, mac):
         if not self.guest_words: return ''

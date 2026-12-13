@@ -124,6 +124,9 @@ struct Status {
     std::string capability = "partial";
     bool computer = false, linked = true;
     std::string format;           ///< The root's format version (`format=`), or empty if its firmware says none.
+    /// The session clock in ms (`time=`), decimal; empty while the root does not know it (`clock=0`). Not in `json`: it
+    /// moves on its own, so only what needs it reads it.
+    std::string time;
 
     /// With `loaded` and `started`, which every client tests instead of comparing the session with zeros of its own.
     std::string json() const {
@@ -206,6 +209,9 @@ Status status(RootConsole& console) {
 
     if (fields.count("format"))
         s.format = fields.at("format");
+
+    if (fields.count("clock") && fields.at("clock") == "1" && fields.count("time"))
+        s.time = std::to_string(number(fields.at("time"), 10));
 
     s.computer = fields.count("computer") && fields.at("computer") == "1";
     s.linked = !fields.count("link") || fields.at("link") == "up";
@@ -676,6 +682,90 @@ std::string shared(RootConsole& root, std::chrono::milliseconds budget) try {
     throw Refused("the root's shared values cannot be read");
 }
 
+/**
+ * The game's schedule and the timeline's starts, pauses, cancels, marks and provisioning, as the root's `schedule` and
+ * `timeline` list them (docs/console.md#schedule, docs/admin-internals.md): numbers decimal, times in session ms. A root
+ * from before the schedule refuses.
+ */
+std::string schedule(RootConsole& root, std::chrono::milliseconds budget) try {
+    Budgeted console(root, budget);
+    const Refused malformed("the root's schedule cannot be read");
+    const auto read = [&](const std::string& verb, std::vector<std::string>& lines) {
+        const auto reply = console.listing(verb, lines);
+        if (!reply.starts_with("TET OK " + verb + " "))
+            refuse(reply, verb);
+
+        return number(std::string_view(reply).substr(8 + verb.size()), 16);
+    };
+    const auto one_of = [&](std::string_view word, std::initializer_list<std::string_view> words) {
+        if (std::ranges::find(words, word) == words.end())
+            throw malformed;
+
+        return quote(word);
+    };
+
+    std::vector<std::string> lines;
+    const auto count = read("schedule", lines);
+    std::string steps;
+    std::size_t n = 0;
+    for (const auto& words : listed(lines, "STEP")) {
+        // `<n> <action> <clock> <s> <prepared> waiting|done <time>|prepared <at>`
+        if (words.size() < 6 || number(words[0], 16) != n || words.size() != (words[5] == "waiting" ? 6u : 7u))
+            throw malformed;
+
+        steps += std::string(n++ ? "," : "") + "{\"step\":" + std::to_string(number(words[0], 16)) +
+                 ",\"action\":" + one_of(words[1], {"start", "pause", "provision", "provisioned", "send"}) +
+                 ",\"clock\":" + one_of(words[2], {"game", "after", "sinceStart"}) +
+                 ",\"seconds\":" + std::to_string(number(words[3], 10)) +
+                 ",\"prepared\":" + (one_of(words[4], {"0", "1"}) == "\"1\"" ? "true" : "false") +
+                 ",\"state\":" + one_of(words[5], {"waiting", "done", "prepared"}) +
+                 ",\"at\":" + (words.size() == 7 ? std::to_string(number(words[6], 10)) : "null") + "}";
+    }
+
+    if (n != count)
+        throw malformed;
+
+    lines.clear();
+    const auto size = read("timeline", lines);
+    std::string entries;
+    std::size_t listed_entries = 0;
+    for (const auto& words : listed(lines, "ENTRY")) {
+        // `<n> <kind> <time> [<at> [step <s>] | <target>] [cancelled]`
+        auto rest = std::vector(words.begin() + std::min<std::size_t>(words.size(), 3), words.end());
+        if (words.size() < 3 || number(words[0], 16) >= size)
+            throw malformed;
+
+        const bool cancelled = !rest.empty() && rest.back() == "cancelled";
+        if (cancelled)
+            rest.pop_back();
+
+        const auto& kind = words[1];
+        std::string more;
+        if (kind == "start" || kind == "pause") {
+            if (rest.size() != 0 && rest.size() != 1 && (rest.size() != 3 || rest[1] != "step"))
+                throw malformed;
+
+            more = ",\"at\":" + (rest.empty() ? "null" : std::to_string(number(rest[0], 10))) +
+                   ",\"step\":" + (rest.size() == 3 ? std::to_string(number(rest[2], 16)) : "null");
+        } else if (kind == "cancel" || kind == "done") {
+            if (rest.size() != 1)
+                throw malformed;
+
+            more = ",\"target\":" + std::to_string(number(rest[0], 16));
+        } else if ((kind != "provision" && kind != "provisioned") || !rest.empty())
+            throw malformed;
+
+        entries += std::string(listed_entries++ ? "," : "") + "{\"entry\":" + std::to_string(number(words[0], 16)) +
+                   ",\"kind\":" + quote(kind) + ",\"time\":" + std::to_string(number(words[2], 10)) + more +
+                   ",\"cancelled\":" + (cancelled ? "true" : "false") + "}";
+    }
+
+    return "{\"steps\":[" + steps + "],\"entries\":[" + entries + "],\"size\":" + std::to_string(size) + "}";
+} catch (const std::invalid_argument&) {
+    // A number that other output spoiled: the answers are in step all the same.
+    throw Refused("the root's schedule cannot be read");
+}
+
 /// Stores an object on the root and returns its id.
 std::uint64_t store(RootConsole& console, std::span<const std::uint8_t> bytes) {
     constexpr std::size_t chunk = 128;
@@ -987,7 +1077,7 @@ RootResult RootProxy::execute(std::string_view form) {
             if (fields.size() != 2)
                 throw std::invalid_argument("Unexpected fields");
         } else if (op == "status" || op == "catalog" || op == "session" || op == "labels" ||
-                   op == "devices" || op == "params" || op == "shared") {
+                   op == "devices" || op == "params" || op == "shared" || op == "schedule") {
             if (fields.size() != 1)
                 throw std::invalid_argument("Unexpected fields");
         } else if (op == "live") {
@@ -1010,14 +1100,17 @@ RootResult RootProxy::execute(std::string_view form) {
             static const std::map<std::string_view, std::size_t> commands = {
                 {"start", 0}, {"pause", 0}, {"upload", 1}, {"create", 1}, {"install-package", 1},
                 {"unlink", 1}, {"blink", 1}, {"place", 1}, {"nickname", 1}, {"link", 2}, {"param", 2},
-                {"conflict", 3}, {"share", 4}, {"provision", 1}, {"correct", 2}, {"make-root", 0}};
+                {"conflict", 3}, {"share", 4}, {"provision", 1}, {"correct", 2}, {"make-root", 0},
+                {"next", 0}, {"skip", 1}, {"cancel", 1}};
             const auto found = commands.find(op);
             if (found == commands.end())
                 throw std::invalid_argument("Unknown root command");
 
-            // `place` may name the setup whose notes it writes, loaded or not.
+            // `place` may name the setup whose notes it writes, loaded or not; `start` and `pause` may say in how many
+            // seconds they take effect.
             const bool named = op == "place" && fields.contains("setup");
-            if (fields.size() != 4 + found->second + named)
+            const bool later = (op == "start" || op == "pause") && fields.contains("in");
+            if (fields.size() != 4 + found->second + named + later)
                 throw std::invalid_argument("Unexpected fields");
 
             if (named)
@@ -1067,6 +1160,24 @@ RootResult RootProxy::execute(std::string_view form) {
 
                 line = "share after " + hex(number(fields.at("after"), 16)) + " " + change + " " +
                        std::to_string(value) + " " + std::to_string(shared_number(fields.at("amount")));
+            }
+
+            // Scheduled from now, in decimal seconds: at most a day ahead.
+            if (later) {
+                const auto& in = fields.at("in");
+                if (in.size() > 5 || number(in, 10) == 0 || number(in, 10) > 86400)
+                    throw std::invalid_argument("Invalid delay");
+
+                line = op + " +" + std::to_string(number(in, 10));
+            }
+
+            // A step of the schedule, or an entry of the timeline, by its number, decimal; the root takes it in hex.
+            if (op == "skip" || op == "cancel") {
+                const auto& n = fields.at(op == "skip" ? "step" : "entry");
+                if (n.size() > 5)
+                    throw std::invalid_argument("Invalid number");
+
+                line = op + " " + hex(number(n, 10), 1);
             }
 
             if (op == "provision") {
@@ -1146,6 +1257,8 @@ RootResult RootProxy::execute(std::string_view form) {
 
     // Whether a command that changes the root was acknowledged.
     bool acknowledged = false;
+    // A start or pause for later, which leaves the session as it runs now.
+    const bool scheduled = (op == "start" || op == "pause") && fields.contains("in");
     const auto lost = [this](const std::exception& e) {
         blocked_ = true;
         return fail(503, std::string(e.what()) + ". Outcome may be partial; read the status before sending more.",
@@ -1177,7 +1290,7 @@ RootResult RootProxy::execute(std::string_view form) {
             return fail(409, "Connected station is not a TET root");
 
         if ((op == "session" || op == "live" || op == "labels" || op == "devices" || op == "params" ||
-             op == "shared") &&
+             op == "shared" || op == "schedule") &&
             !observed.loaded())
             return fail(409, "No session loaded");
 
@@ -1198,6 +1311,23 @@ RootResult RootProxy::execute(std::string_view form) {
                 return fail(409, "Root changed during query; refresh");
 
             return {200, "{\"observed\":" + after.json() + (op == "live" ? "," + data : ",\"" + op + "\":" + data) + "}"};
+        }
+
+        // With the session's clock as the root read it after, for counting down.
+        if (op == "schedule") {
+            std::string data;
+            try {
+                data = schedule(*console_, budget_);
+            } catch (const Refused& refused) {
+                return fail(409, refused.what());
+            }
+
+            auto after = status(*console_);
+            if (after.mac != observed.mac || after.session != observed.session)
+                return fail(409, "Root changed during query; refresh");
+
+            return {200, "{\"observed\":" + after.json() + ",\"schedule\":" + data.substr(0, data.size() - 1) +
+                             ",\"time\":" + (after.time.empty() ? "null" : after.time) + "}}"};
         }
 
         if (op == "catalog" || op == "session") {
@@ -1292,8 +1422,11 @@ RootResult RootProxy::execute(std::string_view form) {
                 // It answers in decimal, with what it was told.
                 if (const auto reply = console_->exchange(line); reply != "TET OK " + line)
                     refuse(reply, op);
-            } else if (op == "provision") {
+            } else if (op == "provision" || op == "skip" || op == "cancel") {
                 command(*console_, line);
+            } else if (op == "next" || scheduled) {
+                // `next`, and a scheduled start or pause: what it answers is the step done, or the entry's number.
+                object = std::to_string(command(*console_, op == "next" ? op : line));
             } else if (op == "conflict" || op == "share" || op == "correct") {
                 std::vector<std::string> lines;
                 const auto verb = line.substr(0, line.find(' '));
@@ -1318,10 +1451,11 @@ RootResult RootProxy::execute(std::string_view form) {
         const bool made = op == "create";
         auto after = status(*console_);
         if (after.mac != observed.mac || (made && (after.session != object || after.running != "0")) ||
-            ((linking || !said.empty() || op == "param" || op == "conflict" || op == "share" || op == "correct") &&
+            ((linking || !said.empty() || op == "param" || op == "conflict" || op == "share" || op == "correct" ||
+              op == "next" || op == "skip" || op == "cancel" || scheduled) &&
              after.session != observed.session) ||
             (op == "provision" && (after.session != observed.session || after.provisioning != fields.at("on"))) ||
-            ((op == "start" || op == "pause") &&
+            ((op == "start" || op == "pause") && !scheduled &&
              (after.session != observed.session || after.running != (op == "start" ? "1" : "0"))))
             throw std::runtime_error("Acknowledged command did not match subsequent root observation");
 

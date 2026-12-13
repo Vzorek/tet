@@ -62,7 +62,7 @@ The organizer may schedule a start or a pause for a later session time (`start <
 - **Screens** count down to the next scheduled pause that stops the game: `game.left` ([screens](screens.md#renderpaused-now-reason)), `Device::left`, `Timeline::next_stop`. A pause of the game's schedule counts only if it is prepared: one done on demand is not in the timeline before it comes.
 - **Status.** `running` in [`status`](console.md#status) says whether the timeline runs now by the device's clock; `started` is 1 once a start is in the timeline, also one scheduled for later. `timeline` on the root's console lists the entries with their numbers.
 
-The admin page's controls for these are not built yet.
+The admin page lists them under **Schedule** in Play, schedules a start or a pause some minutes from now, calls one off, and counts down the game's time left in its bar ([admin page](admin.md#schedule)).
 
 ## The game's schedule
 
@@ -77,7 +77,7 @@ A game may say what the root does by itself, and when: `definePackage({ schedule
 - **Restart.** A root restart pauses a running game, as always. Steps by game time wait for a start; steps by the session clock come all the same, a scheduled start among them.
 - **Provisioning.** A step that begins provisioning pauses a running game first, and waits while a start scheduled by the organizer has not taken effect; a start step waits for provisioning to end.
 
-The admin page will need, for the schedule: its steps with their state and times (`schedule` on the console), a button for the next step now (`next`), "start in N minutes" (`start +<s>`), a skip per step, and a cancel per scheduled entry. It is not built yet.
+The admin page shows the steps with their clocks, times and state, and has the next step now (`next`), a start or pause in some minutes (`start +<s>`, `pause +<s>`), a skip per step and a cancel per entry scheduled by hand ([admin page](admin.md#schedule)).
 
 ## Pausing
 
