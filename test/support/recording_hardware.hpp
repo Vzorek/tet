@@ -13,8 +13,8 @@
 #include <utility>
 #include <vector>
 
-// A `Hardware` for host tests and Schwi: it posts named events on request, holds the physical readings a test sets, and
-// records what each render handed it. See docs/porting.md.
+// A `Hardware` for host tests and Schwi: it posts named events on request, holds the physical readings a test sets (0
+// until set), and records what each render handed it. See docs/porting.md.
 namespace bricks::tet::test {
 
 /// Generic host hardware's buttons, by the names the test packages' `generic` device adapters know.
@@ -110,9 +110,11 @@ class RecordingHardware {
         ++m_version;
     }
 
+    /// The reading `name`; one never set is at rest, 0, as a real board's released button reads before anyone touches
+    /// it, so that a poll can read a button nobody pressed yet.
     std::optional<std::int32_t> reading(std::string_view name) const {
         const auto found = m_readings.find(std::string(name));
-        return found == m_readings.end() ? std::nullopt : std::optional(found->second);
+        return found == m_readings.end() ? 0 : found->second;
     }
 
     std::uint32_t physical_version() const {

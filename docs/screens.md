@@ -224,6 +224,8 @@ definePoll<typeof pack>((now, hardware) => ({ trigger: hardware.read("button") >
 - **`robodeck`**: `boot`, 1 while it is held; each D-pad button by its name, `up` to `right`: 0 released, 1 pressed, 2 held past half a second. A button held since the deck started reads 0 until it is let go and pressed again.
 - **`generic`**: any name. Each becomes a button in the simulator, 1 while held.
 
+In the simulator, in Studio and `tet test`, a reading nobody has set yet reads 0, as a board's button reads at rest, so a poll can read a button that was never pressed (`RecordingHardware::reading`). On a board, a name the board does not have stops the poll with an error.
+
 ## JavaScript in rules
 
 Where actions are not enough, `run()` takes a function of your own.

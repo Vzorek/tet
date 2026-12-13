@@ -70,7 +70,25 @@ assert.notEqual(after(7, 60), after(8, 60));
 {
   const game = begin(), { hands } = game.person(game.devices.findIndex(device => device.name === "Ann"));
   assert.throws(() => hands.state.chrage, /a pack has no "chrage"; it has .*charge/);
-  assert.throws(() => hands.hold("trigger"), /no button "trigger" to hold; a pack has sw1/);
+  assert.throws(() => hands.hold("trigger"), /no button "trigger" to hold; a pack has sw1, sw2/);
+  game.dispose();
+}
+
+// A reading nobody set reads 0, as a released button does on a board: a pack fires while SW2 alone is held, though
+// nothing ever set SW1, and stops when it is let go.
+{
+  const game = begin(), ann = game.frame.devices.indexOf(of(game, "Ann"));
+  const firing = () => JSON.parse(of(game, "Ann").shown).includes("#4b6432");
+  game.takeOver(ann, true);
+  game.move(ann, 14, 22);
+  game.play(5);
+  game.hold(ann, "sw2", true);
+  game.play(3);
+  assert.ok(firing(), "SW2 alone fires the beam");
+  game.hold(ann, "sw2", false);
+  game.play(3);
+  assert.ok(!firing(), "the beam stops once SW2 is let go");
+  assert.equal(of(game, "Ann").error, null, of(game, "Ann").problem);
   game.dispose();
 }
 

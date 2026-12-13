@@ -89,8 +89,8 @@ capacity in twelfths: LED `i` is lit while the charge is over `i` twelfths. Each
 
 | Piece | Buttons | LEDs |
 |---|---|---|
-| **Pack** | SW1 held fires the beam (its reading `sw1`) | its charge as a bar: red, yellow-green (`#4b6432`) while the beam fires |
-| **Ghost** | SW1 held makes it angry | blue at half intensity (`#000080`), whatever it does |
+| **Pack** | either button held fires the beam (its readings `sw1` and `sw2`), as on the original | its charge as a bar: red, yellow-green (`#4b6432`) while the beam fires |
+| **Ghost** | either button held makes it angry, as on the original | blue at half intensity (`#000080`), whatever it does |
 | **Charger** | none | green |
 | **Artefact** | SW1: a click raises the charge rate, a double click lowers it. SW2: a click raises the fade, a double click lowers it. Both clicked at once (`chord`) empties it | its charge as a bar, green at or above the goal, else red |
 
@@ -102,8 +102,6 @@ whose bar is green as done, and a ghost stays calm while it sees a pack fire.
 
 **Decisions to revisit:**
 
-- **One button for the beam and the anger.** The rules give a pack and a ghost one button each, so SW1 is it and SW2
-  does nothing. Either button could do it instead.
 - **The organizer's five buttons on two.** The rules' left and right become SW1's double click and click, up and down
   SW2's click and double click, and enter the chord, which is harder to press by mistake than a click.
 - **The artefact's panel as a bar.** The original artefact filled its panel green or red and drew the charge as a
