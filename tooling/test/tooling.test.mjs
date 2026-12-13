@@ -596,6 +596,20 @@ test("tet bundle writes the game with its setups, or alone", async (t) => {
   );
 });
 
+test("a build the root would not play takes one revision above the newest there, and game.build.json says so", async () => {
+  const { revisionFor, withRevision } = await import("../../admin/web/setups.js");
+  const build = { id: "b", name: "trail", revision: 2 };
+  const game = (id, revision, name = "trail") => ({ id, name, revision, selected: false });
+  // Nothing of the game, an older revision, the same build, or another game: it plays as it is.
+  assert.equal(revisionFor([], build), null);
+  assert.equal(revisionFor([game("a", 1), game("b", 2), game("c", 7, "other")], build), null);
+  // Another build of its revision, or a newer one.
+  assert.equal(revisionFor([game("a", 2)], build), 3);
+  assert.equal(revisionFor([game("a", 1), game("c", 5), game("b", 2)], build), 6);
+  assert.equal(withRevision('{\n  "name": "trail",\n  "revision": 2\n}\n', 3), '{\n  "name": "trail",\n  "revision": 3\n}\n');
+  assert.deepEqual(JSON.parse(withRevision('{"name":"trail"}', 4)), { name: "trail", revision: 4 });
+});
+
 test(
   "Node serial adapter installs through real RootProxy over a simulated PTY",
   { skip: process.platform !== "linux" },
@@ -643,6 +657,10 @@ while True:
     const logs = [];
     const controller = await openDevice(path, (line) => logs.push(line));
     try {
+      // Inspected, the package says what it is, as `tet deploy` asks before it installs.
+      const inspected = await controller.inspect(built.packageBytes);
+      assert.match(inspected.id, /^[0-9a-f]{16}$/);
+      assert.deepEqual([inspected.name, inspected.revision], ["game", 1]);
       await controller.request("status");
       const reply = await controller.request(
         "install-package",

@@ -128,13 +128,22 @@ async function main() {
     return;
   }
   // What cannot be built or played is a result too, in JSON (docs/tet.md#tet-test-folder).
-  let result;
-  try {
-    result = await runProject((await workspace.read()).project, {
+  const build = async () =>
+    runProject((await workspace.read()).project, {
       simulate: command === "test",
       // Unsaid, a long scenario keeps no trace (docs/tet.md#tet-test-folder).
       trace: values.trace ? true : values["no-trace"] ? false : undefined,
     });
+  let result;
+  try {
+    result = await build();
+    // A build that the root would not play takes the revision it needs, in game.build.json too (docs/tet.md#tet-deploy-folder---port-port).
+    const needed = command === "deploy" && result.ok && (await neededRevision(values.port, result.packageBytes));
+    if (needed) {
+      const file = join(root, "game.build.json");
+      await writeFile(file, (await bundles()).withRevision(await readFile(file, "utf8"), needed));
+      result = { ...(await build()), raised: needed };
+    }
   } catch (e) {
     output({ ok: false, error: String(e.message ?? e) });
     process.exitCode = 1;
@@ -200,6 +209,17 @@ async function main() {
       : { ...result, packageBytes: undefined },
   );
   if (!result.ok) process.exitCode = 1;
+}
+/** The revision that a package needs for the root at `port` to play it, or null if it plays as it is (docs/app.md#build-and-run). */
+async function neededRevision(port, packageBytes) {
+  const controller = await (await import("./devices.mjs")).openDevice(port);
+  try {
+    const build = await controller.inspect(packageBytes);
+    await controller.request("status");
+    return (await bundles()).revisionFor((await controller.request("catalog")).games, build);
+  } finally {
+    await controller.close();
+  }
 }
 /** Installs a game's package on the root at `port`. */
 async function install(port, packageBytes) {

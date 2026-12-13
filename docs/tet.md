@@ -109,9 +109,12 @@ Lists the serial ports; devices connected by USB are among them.
 ### `tet deploy [folder] --port <port>`
 
 Builds the game and installs it on the root at this port, if no game runs there. Preparing and starting it is for the [admin page](admin.md).
+A build that the root would not play, as it holds another build of the game of its revision or a newer one, takes the revision one
+above the newest there, as **▶** does in [the app](app.md#build-and-run): `tet deploy` writes it to `game.build.json`, builds again,
+and says it as `raised` in its result.
 
 Given a [bundle](setups.md#bundles) in place of the folder, such as `tet deploy game.tet-bundle --port /dev/ttyACM0`, it installs the
-bundle's game without building. Its setups are for the admin page.
+bundle's game without building, of the revision it has. Its setups are for the admin page.
 
 ### `tet monitor --port <port>`
 

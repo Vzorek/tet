@@ -22,7 +22,7 @@ import { validateProject, type Project } from "./project";
 import { scenarioMistakes } from "./scenario";
 import { IsolatedWorker } from "../simulator/isolated.js";
 import { buttonsOf, valuesOf } from "../simulator/game.js";
-import { writeBundle } from "../../admin/web/setups.js";
+import { withRevision, writeBundle } from "../../admin/web/setups.js";
 import "./style.css";
 // On the site, the app keeps itself for use offline, and its service worker isolates it, as the compiler needs; the first visit is
 // isolated once that worker is there (docs/flasher.md#the-site).
@@ -367,11 +367,38 @@ async function showProblems(diagnostics: BuildDiagnostic[]) {
   );
   await workbench.setDiagnostics(diagnostics);
 }
+type Built = { ok: boolean; diagnostics: BuildDiagnostic[]; error?: string } | undefined;
 /**
  * Builds the project: whether it built, with the diagnostics; undefined while something else runs. An agent's build (`byAgent`) gives the
- * real root's page nothing (docs/tet.md#agents-in-the-app).
+ * real root's page nothing (docs/tet.md#agents-in-the-app). With real devices, a build that the root would not play, as it holds another
+ * build of that revision or a newer one, takes the revision it needs: `game.build.json` is raised to it, and the project is built again
+ * (docs/app.md#build-and-run).
  */
-async function build(byAgent = false): Promise<{ ok: boolean; diagnostics: BuildDiagnostic[]; error?: string } | undefined> {
+async function build(byAgent = false): Promise<Built> {
+  const real = !byAgent && app.target() === "real";
+  let result = await compile(byAgent, !real);
+  if (!real || !result?.ok) return result;
+  if (await raiseRevision()) result = await compile(byAgent, false);
+  if (result?.ok) void app.built(builtSetups).catch((e) => status(String(e), true));
+  return result;
+}
+/** Raises `revision` in `game.build.json` to what the real root needs to play the newest build; whether it did. */
+async function raiseRevision() {
+  let needed: number | null;
+  try {
+    needed = await app.neededRevision(hexOf(packageBytes!));
+  } catch (e) {
+    status(String(e), true);
+    return false;
+  }
+  if (!needed) return false;
+  await workbench.writeFile("game.build.json", withRevision(project.files["game.build.json"] ?? '{"name":"studio-game"}', needed));
+  project = await workbench.flush();
+  status(`game.build.json now has revision ${needed}: the root holds another build of the game of its revision or a newer one.`);
+  return true;
+}
+/** Builds the project, as `build` does; `give` gives the build's setups to the real root's page. */
+async function compile(byAgent: boolean, give: boolean): Promise<Built> {
   if (busy) return;
   busy = true;
   controls();
@@ -404,7 +431,7 @@ async function build(byAgent = false): Promise<{ ok: boolean; diagnostics: Build
         (r.metadata?.classes ?? []).map((c: any) => c.name),
       );
       // A setup changed in the Editor drops what Prepare changed in it (docs/app.md).
-      void app.built(builtSetups, !byAgent).catch((e) => status(String(e), true));
+      void app.built(builtSetups, give && !byAgent).catch((e) => status(String(e), true));
       el("diagnostics").textContent +=
         `\nPackage: ${packageBytes.length} bytes. Ready to simulate or export.`;
       el("dirty").textContent =
@@ -435,6 +462,8 @@ async function play(on: Target = app.target(), byAgent = false): Promise<boolean
   await showProblems([]);
   project = await workbench.flush();
   if (!packageBytes || builtSources !== sources()) await build(byAgent);
+  // A build made before is raised too, if the real root would not play it.
+  else if (on === "real" && (await raiseRevision())) await build(byAgent);
   if (!packageBytes || builtSources !== sources()) return false;
   if (on === "real") {
     try {

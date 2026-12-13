@@ -54,11 +54,17 @@ A session on the root is thrown away only after a question. One that the app sta
 browser) asks only once it was played, and its question has **Don't ask again** (`tet-discard-tests`); any other asks each time,
 without that box. Cancelled, nothing changes.
 
-The root plays the newest revision of a game. A build of the same revision as the one on the root may not be the one it plays: the
-page then says so, and asks to raise `revision` in `game.build.json`.
+The root plays the newest revision of a game, and of two builds of one revision either. So with real devices, a build that the root
+holds another build of its revision for, or a newer one, takes the revision one above the newest there: the app writes it to
+`revision` in the project's `game.build.json`, builds again, and goes on, and its status line says so (`build` and `raiseRevision` in
+`studio/src/main.ts`). The page tells it the revision from the root's catalog (`tetPage.neededRevision` in `admin/web/app.js`;
+`revisionFor` in `admin/web/setups.js`). The same build again keeps its revision. The root's rule stays as it is: should the root still
+play another build after all, the page says so, and asks to raise `revision`. An agent's build is never raised, as it leaves real
+devices alone ([agents in the app](tet.md#agents-in-the-app)).
 
-**Build** (Ctrl+B), the hammer, builds only. With real devices, its setups reach the page as they do on **▶**; with simulated devices,
-the newest build's setups reach it once real devices are picked (`built` in `studio/src/app.ts`).
+**Build** (Ctrl+B), the hammer, builds only. With real devices, it raises the revision as **▶** does, and its setups reach the page as
+they do on **▶**; with simulated devices, the newest build's setups reach it once real devices are picked (`built` in
+`studio/src/app.ts`).
 
 ## Setups changed in Prepare
 

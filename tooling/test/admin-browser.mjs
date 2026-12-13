@@ -1,15 +1,17 @@
 // The root of the admin page that `tet studio` serves (docs/admin.md#the-root), in Chromium, on simulated boards: the
 // device at the USB with its switch, nothing asked as the page opens, its role changed only once the organizer has
 // agreed, the next device plugged in in its place, and a root that is unplugged waited for, or given up. Then Build and run, 40 times, each with a changed setup, on this computer as
-// the root: the workspace does not fill up (docs/app.md#build-and-run).
+// the root: the workspace does not fill up (docs/app.md#build-and-run). Then ▶ in the app on real devices, and again after the game changed:
+// the build takes the next revision, which game.build.json then says, and the root plays it.
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace, initProject } from "../src/workspace.mjs";
 import { serve } from "../src/server.mjs";
 import { runProject } from "../src/operations.mjs";
 import { Board, serial } from "./boards.mjs";
+import { command } from "../../studio/test/menu.mjs";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 /// Waits until `done` holds, for up to `ms`.
 async function until(done, ms = 10000) {
@@ -156,6 +158,68 @@ try {
     assert.deepEqual(state.sessions.map((s) => s.name), ["Trail 40 · test"]);
     assert.deepEqual(errors, []);
     console.log("Admin page: Build and run 40 times with a changed setup, one test session left, passed");
+  } finally {
+    await browser.close();
+    await host.close();
+    await rm(base, { recursive: true, force: true });
+  }
+}
+
+{
+  const base = await mkdtemp(join(tmpdir(), "tet-admin-revision-"));
+  const root = join(base, "game");
+  await initProject(root);
+  const host = await serve(new Workspace(root), { serial: serial({ "/simulated/a": new Board("0a0000000001", { gateway: true }) }) });
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH });
+  const errors = [];
+  try {
+    const page = await browser.newPage();
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(host.url.replace("/#", "/?open=editor#"));
+    await page.locator("#files").getByRole("treeitem", { name: "game.ts", exact: true }).waitFor();
+    await command(page, "Build", "Real devices");
+    const real = page.frameLocator("#real-devices");
+    // Its page waits behind the Editor.
+    await real.locator('#root-use [aria-checked=true]:has-text("Use as gateway")').waitFor({ state: "attached", timeout: 15000 });
+    await real.locator("#tool-connect.on").waitFor({ state: "attached", timeout: 15000 });
+    const catalog = async () => {
+      const reply = await fetch(host.origin + "/api/root", {
+        method: "POST",
+        headers: { "X-Bricks-Admin": "1", "Content-Type": "application/x-www-form-urlencoded" },
+        body: "op=catalog",
+      });
+      return (await reply.json()).games.filter((game) => game.selected).map((game) => [game.name, game.revision]);
+    };
+    const revision = async () => JSON.parse(await readFile(join(root, "game.build.json"), "utf8")).revision;
+    const running = real.locator("#bar.running", { hasText: "Discovery trail · test" });
+
+    // The first build plays as it is.
+    await page.locator("#play").click();
+    await running.waitFor({ timeout: 120000 });
+    assert.deepEqual(await catalog(), [["game", 1]]);
+    assert.equal(await revision(), 1);
+
+    // Changed, of the same revision, it takes the next one, which game.build.json says, and the root plays it.
+    await page.locator("#modes [data-mode=editor]").click();
+    const game = join(root, "game.ts");
+    await writeFile(game, (await readFile(game, "utf8")).replace("atMost(99999)", "atMost(99998)"));
+    await page.getByText("Files changed on disk. File → Reload from disk shows them.", { exact: true }).waitFor();
+    page.once("dialog", (dialog) => dialog.accept());
+    await command(page, "File", "Reload from disk");
+    await page.getByText("Saved to disk.", { exact: true }).waitFor();
+    await page.locator("#play").click();
+    const asking = real.locator(".ask[role=alertdialog]");
+    await asking.filter({ hasText: "Throw away the test session?" }).waitFor({ timeout: 120000 });
+    await asking.getByRole("button", { name: "Throw away" }).click();
+    for (let i = 0; i < 600 && (await catalog())[0]?.[1] !== 2; ++i) await new Promise((done) => setTimeout(done, 100));
+    assert.deepEqual(await catalog(), [["game", 2]]);
+    await running.waitFor({ timeout: 60000 });
+    for (let i = 0; i < 100 && (await revision()) !== 2; ++i) await new Promise((done) => setTimeout(done, 100));
+    assert.equal(await revision(), 2);
+    assert.match(await page.locator("#status").textContent(), /game\.build\.json now has revision 2/);
+    assert.equal(await real.locator("#notice.error").count(), 0, await real.locator("#notice").textContent());
+    assert.deepEqual(errors, []);
+    console.log("App: ▶ on real devices raises the revision of a changed build, in game.build.json too, and plays it, passed");
   } finally {
     await browser.close();
     await host.close();

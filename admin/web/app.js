@@ -1,5 +1,5 @@
 import { ago, askRoot, errorText, eventName, heardText, icons, initLive, language, locale, noRootText, openTrouble, renderMap, renewing, sharedName, shortName, t, texts, translate, warnings, withoutClass } from './live.js';
-import { follow, fromBuilt, isBundle, readBundle, same, toBuilt, writeBundle } from './setups.js';
+import { follow, fromBuilt, isBundle, readBundle, revisionFor, same, toBuilt, writeBundle } from './setups.js';
 /// In a page built to work without a service, the root is at this computer's USB (docs/admin-internals.md).
 const usb = 'offline' in document.documentElement.dataset ? await import('./usb.js') : null;
 const mode = usb || new URLSearchParams(location.search).get('mode') === 'browser' ? 'browser' : 'service';
@@ -1311,8 +1311,17 @@ async function openBundle(source, anchor = $('tool-ready')) {
   await runSteps();
   return loadedWell();
 }
+/// The revision that a build, as hex, needs for the root to play it, or null if it plays as it is, or there is no root to ask: the app
+/// raises the build's revision to it before it runs it (docs/app.md#build-and-run).
+async function neededRevision(artifact) {
+  if (!observedRoot) await look(false);
+  if (!observedRoot) return null;
+  const inspected = await rootCommand('inspect-package', { artifact });
+  if (!inspected || !await readCatalog()) return null;
+  return revisionFor(rootGames.games, inspected.package);
+}
 /// What the app that holds the page uses (docs/app.md).
-window.tetPage = { run, gameSetups, openBundle };
+window.tetPage = { run, gameSetups, openBundle, neededRevision };
 
 $('package-file').onchange = async () => {
   const file = $('package-file').files[0];
