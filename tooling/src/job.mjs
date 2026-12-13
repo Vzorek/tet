@@ -23,7 +23,7 @@ async function run({ project, simulate: simulated, scenario, trace, names }) {
     const value = parsed(project, "scenario.json", scenario);
     let played;
     try {
-      played = await simulate(built.packageBytes, value, { trace });
+      played = await simulate(built.packageBytes, value, { trace, game: built.metadata });
     } catch (e) {
       throw Error(`scenario.json: ${e.message ?? e}`);
     }

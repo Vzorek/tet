@@ -7,6 +7,7 @@ import {
   probeAdapter,
   validateScenario,
   commandLine,
+  scenarioValues,
 } from "../dist/shared.mjs";
 const require = createRequire(import.meta.url);
 // esbuild itself would be another process; as Wasm it is made for browsers.
@@ -65,11 +66,14 @@ export async function compile(project) {
  * An action the engine refuses, such as an input to a device that is off, ends the play: the result says why, with what was played.
  * The engine's trace, all that happened with the radio messages, is kept in its memory for as long as the play runs, so it is
  * kept by default only for a scenario of at most `TRACE_LIMIT` ms (docs/tet.md#tet-test-folder); `trace` says otherwise. It
- * comes back as the engine's JSON text, which is written to disk as it is rather than parsed.
+ * comes back as the engine's JSON text, which is written to disk as it is rather than parsed. With the build's metadata as
+ * `game`, a device with an identifier gets the values `setup.fromIdentifier` and a graph's `neighbours` give
+ * (`scenarioValues`, docs/tutorial.md#scenariojson).
  */
 export const TRACE_LIMIT = 120000;
-export async function simulate(bytes, value, { trace } = {}) {
-  const scenario = validateScenario(value);
+export async function simulate(bytes, value, { trace, game } = {}) {
+  // The values a setup tool works out for a row, from the game's metadata, as a setup file's rows get them.
+  const scenario = game ? scenarioValues(game, validateScenario(value)) : validateScenario(value);
   const traced = trace ?? scenario.duration <= TRACE_LIMIT;
   const { default: factory } =
     await import("../dist/web/wasm/tet_simulator.js");

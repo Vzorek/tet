@@ -29,7 +29,7 @@ the files of a folder, `library`, counted as 2 MB, in the workspace's `full-root
 
 ## The library
 
-Games, setups and the root's notes are *objects* (`objects.hpp`). Its first byte is its kind, and the next two its [format version](#format-version). A game never changes; its id is the first 8 bytes of its SHA-256, so every device can check what it got. A setup's id is its number (`setup_id`), and notes have the number of their setup (`notes_id`): one stored under a number already used replaces the old one (`stored_id`, `Library::put`). What the current session needs is never thrown away: its setup and game are pinned (`Library::pin`). When a new object does not fit, the library drops the game used least recently that is not pinned, then the next, until it fits; setups and notes are never dropped, so a library full of them refuses the new object (`Library::put`).
+Games, setups and the root's notes are *objects* (`objects.hpp`). Its first byte is its kind, and the next two its [format version](#format-version). A game never changes; its id is the first 8 bytes of its SHA-256, so every device can check what it got. A setup's id is its number (`setup_id`), and notes have the number of their setup (`notes_id`): one stored under a number already used replaces the old one (`stored_id`, `Library::put`). What the current session needs is never thrown away: its setup and game are pinned (`Library::pin`). When a new object does not fit, the library drops the game used least recently that is not pinned, then the next, until it fits; setups and notes are never dropped, so a library full of them refuses the new object (`Library::put`). A device whose library refuses the setup or the game it fetched for the session stops with the hard error `StorageFull` ("library full: …"), and does not fetch that object again until the register or its library changes (`Replicator::full`); `wipelib` makes room.
 
 ### Files
 
@@ -136,7 +136,7 @@ A class's state is at most 256 bytes in one block (`layout.ts`). A number takes 
 
 ## The journal
 
-One list of records, only ever added to (`device_journal.hpp`), kept by the component Chronicler. After a power cut the device replays it, and is where it was, but for ticks of the last 10 seconds. Each record is one letter and then:
+One list of records, only ever added to (`device_journal.hpp`), kept by the component Chronicler. After a power cut the device replays it, and is where it was, but for ticks of the last 10 seconds. Chronicler tells the journal's sessions apart by an 8-bit number, one more for each session begun (`BasicDeviceJournal::start_session`), so on a root whose journal still holds records of a session 256 runs earlier, those could be mistaken for the current run's. Each record is one letter and then:
 
 - **`S`**, **`K`**: a session begins; the register again, and on a device the class the root linked it to in this session. **`I`**: what was added to it. **`T`**: the time.
 - **`M`**: an admission, one record each, kept for the session: on the root every device it admitted, on another device its own, each with its owner number.

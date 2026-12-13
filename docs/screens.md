@@ -190,7 +190,7 @@ import { charge, fill, show } from "./semaphore-screen.js";
 render: () => show(charge(game.state.power.get(), 100, "#ff0000")),   // a red bar that grows
 ```
 
-- **`charge(value, max, colour)`**: `value` of `max` as a bar from LED 0, as GhostBuster's original firmware drew a charge: LED `i` is lit while `value` is over `i` twelfths of `max`, in whole numbers; the rest are dark. Anything over 0 lights one LED.
+- **`charge(value, max, colour)`**: `value` of `max` as a bar from LED 0: `round(value × 12 / max)` LEDs are lit, so 0 lights none, `max` all 12, and half of `max` six, for any `max` of at least 1; the rest are dark.
 - **`fill(colour)`**: all 12 in one colour.
 - **`show(leds)`**: what `render` returns.
 

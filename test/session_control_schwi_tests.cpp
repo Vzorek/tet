@@ -1298,6 +1298,72 @@ void schedule_sends_once() {
     require(root.sent == std::vector<std::size_t>{0}, "nor again after a restart");
 }
 
+/// Steps on demand that come near a full timeline leave the room that game events leave: a `send` step whose event
+/// would be refused waits, unmarked, and a root restart's pause and the organizer's start after it still fit.
+void schedule_keeps_restart_reserve() {
+    using bricks::tet::Timeline;
+    std::vector<ScheduleStep> steps(40, {.action = Action::Send, .clock = Clock::After, .ms = 1'000});
+    ScheduledRoot root(steps);
+    const std::vector<std::uint8_t> args{1, 2};
+    const auto event = Timeline::event_fixed_bytes + args.size();
+    std::size_t refused = 0;
+
+    // Game events up to a little more than two steps' worth short of where game events stop.
+    while (root.device->fits(1, args, 24))
+        require(root.device->push(1, args, root.now), "a game event is pushed");
+
+    for (; root.now < 60'000; root.now += poll_ms) {
+        root.device->poll(root.now);
+        root.device->follow_schedule(
+            root.now,
+            [&](std::size_t step) {
+                if (!root.device->fits(1, args) || !root.device->push(1, args, root.now))
+                    ++refused;
+
+                root.sent.push_back(step);
+            },
+            [&](std::size_t) { return event; });
+    }
+
+    const auto& entries = root.entries();
+    const auto marks = std::ranges::count(entries, bricks::tet::TimelineEntry::step_done, &bricks::tet::TimelineEntry::type);
+    const auto left = Timeline::capacity - root.device->state().timeline.bytes();
+    require(!root.sent.empty() && root.sent.size() < steps.size(), "some steps are sent, then the rest wait");
+    require(refused == 0 && static_cast<std::size_t>(marks) == root.sent.size(), "no step is marked done unsent");
+    require(left >= Timeline::restart_reserve + Timeline::organizer_reserve, "the reserves stay");
+
+    root.boot();
+    require(!root.device->active() && !root.device->full(), "a restart pauses the game");
+    root.device->start(root.now);
+    require(root.device->active(), "and the organizer starts it again");
+    std::cout << "schedule near a full timeline: " << root.sent.size() << " steps sent, " << left << " B left\n";
+}
+
+/// A root restart on a timeline with no room for its pause stops input as a full journal does, and says so; it
+/// throws nothing out of `poll`.
+void restart_on_full_timeline() {
+    using bricks::tet::Timeline;
+    Root root;
+    root.boot();
+    root.device->begin_session(game, 1, 0, bricks::tet::RootType::Partial, root.now);
+    root.now += 1'000;
+    root.device->start(root.now);
+
+    // Past every reserve, to the last byte, as only a broken root would push: an event pushed at once takes 3 bytes and
+    // its arguments.
+    for (auto left = Timeline::capacity - root.device->state().timeline.bytes(); left >= 3;
+         left = Timeline::capacity - root.device->state().timeline.bytes())
+        require(root.device->push(1, std::vector<std::uint8_t>(std::min<std::size_t>(left - 3, 200), 1), root.now),
+                "a game event is pushed");
+
+    require(root.device->state().timeline.bytes() == Timeline::capacity, "the timeline is full");
+    require(!throws([&] { root.boot(); }), "the restart throws nothing");
+    require(root.device->full() && !root.device->active() && !root.device->_error.empty(), "it stops input");
+    root.now += 1'000;
+    require(!throws([&] { root.device->poll(root.now); }), "nor on the next poll");
+    std::cout << "restart on a full timeline: " << root.device->_error << "\n";
+}
+
 // Bounds are against the previous fixed broadcast every 2 s from every resident, measured with this file:
 // 2 and 10 packets/s agreeing; line worst 6.6 s (23.7 s at 30 % loss); grid worst 4.7 s (11.1 s);
 // rejoin worst 0.7 s; restart clock worst 0.9 s; newcomer worst 0.6 s (1.3 s).
@@ -1320,6 +1386,8 @@ int main() {
     schedule_expedites();
     schedule_start_from_now();
     schedule_sends_once();
+    schedule_keeps_restart_reserve();
+    restart_on_full_timeline();
 
     // The Trickle state, clock forwarding and following, and the device journal's bookkeeping (its newest control and
     // clock) are a few fixed fields; nothing grows with neighbours or time.

@@ -481,7 +481,7 @@ class Node {
      * @throws std::runtime_error If no prepared step waits, or the timeline has no room.
      */
     std::size_t expedite(std::uint64_t local_ms) {
-        const auto step = m_device.expedite(local_ms, [&](std::size_t step) { send_step(step, local_ms); });
+        const auto step = m_device.expedite(local_ms, [&](std::size_t step) { send_step(step, local_ms); }, step_bytes());
         push(local_ms);
         return step;
     }
@@ -756,6 +756,11 @@ class Node {
         follow_register();
         tell_again(local_ms);
         m_replicator.update(local_ms);
+
+        // A library with no room for the setup or the game the register names: this device cannot play the session.
+        if (const auto& full = m_replicator.full(); !full.empty() && !m_error)
+            fail(Error::StorageFull, "library full: " + full);
+
         m_device.poll(local_ms);
         load();
         follow_schedule(local_ms);
@@ -1875,8 +1880,13 @@ class Node {
         if (!m_is_root || !m_session || m_error)
             return;
 
-        if (m_device.follow_schedule(local_ms, [&](std::size_t step) { send_step(step, local_ms); }))
+        if (m_device.follow_schedule(local_ms, [&](std::size_t step) { send_step(step, local_ms); }, step_bytes()))
             push(local_ms);
+    }
+
+    /// Root: what a step's timeline event takes of the timeline at most (`Device::StepBytes`).
+    typename Device::StepBytes step_bytes() const {
+        return [this](std::size_t step) { return m_session ? m_session->step_bytes(step) : std::size_t{0}; };
     }
 
     /// Root: a step's timeline event, as a rule of the root sends one.

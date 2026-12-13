@@ -14,7 +14,7 @@ const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.
 async function build(body: string) {
   const dir = await mkdtemp(join(tmpdir(), "tet-log-"));
   try {
-    await writeFile(join(dir, "game.mts"), `import { all, definePackage, deviceClass, event, log, number, oneOf, time } from ${JSON.stringify(authoring)};
+    await writeFile(join(dir, "game.mts"), `import { all, definePackage, deviceClass, event, log, number, oneOf, ring, time } from ${JSON.stringify(authoring)};
 ${body}
 `);
     await writeFile(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: true, module: "NodeNext", target: "ES2022" }, files: ["game.mts"] }));
@@ -64,4 +64,26 @@ export const player = deviceClass({ name: "player", state: { local: { visits: lo
 player.on("go", player.state.local.visits.append({ a: 1, when: 5 } as { a: number }));
 export default definePackage({ root: "full", classes: [player] });`);
   assert.match(stamped.errors.join("\n"), /no field "when" to give: its time is the event's/);
+  // A container's size is bounded by its capacity, not by its elements' max.
+  const sized = await build(`
+export const player = deviceClass({ name: "player", state: { local: { taps: ring(8, { max: 3 }), visits: log(8, { n: { max: 3 }, b: { max: 7 } }) } } });
+player.on("go", player.state.local.visits.append({ n: player.state.local.taps.size(), b: 2 }));
+export default definePackage({ root: "full", classes: [player] });`);
+  assert.match(sized.errors.join("\n"), /The record's n holds at most 3; this may be 8/);
+});
+
+test("a field of all 32 bits reads back unsigned", async () => {
+  const built = await build(`
+export const player = deviceClass({ name: "player", state: { local: { visits: log(8, { n: { max: 3000000000 } }) } } });
+const { visits } = player.state.local;
+player.on("go", visits.append({ n: 3000000000 }));
+player.on("again", visits.append({ n: 1 })).precondition(visits.last().n.atLeast(1));
+export default definePackage({ root: "full", classes: [player] });`);
+  assert.deepEqual(built.errors, []);
+  assert.match(built.logic, /\(n\.read\(\d+, 2, 0\) >>> 0\) >= 1/);
+  assert.doesNotMatch(built.logic, /& 4294967295/);
+  // As the guard reads it: unsigned, where the mask gave a negative number.
+  const record = 3000000000;
+  assert.equal(record >>> 0, 3000000000);
+  assert.ok(((record >>> 0) & 4294967295) < 0);
 });

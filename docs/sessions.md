@@ -6,8 +6,8 @@ Which game is on, with which setup, whether it is paused, and what time it is. T
 create <setup number>   # on the console of the root; the admin page does it for you
 start
 pause
-pause +900000           # scheduled: in 15 minutes of the session clock
-cancel 5                # a scheduled start or pause that has not taken effect, by its number in `timeline`
+pause +900              # scheduled: in 15 minutes of the session clock
+cancel 5                # a scheduled start or pause that has not taken effect, by its number in `timeline` (hex)
 provision on            # from a pause; `provision off` goes back to it
 ```
 
@@ -45,7 +45,7 @@ The list of all starts and pauses, [scheduled](#scheduled-starts-and-pauses) one
 
 Each entry takes its type and the time since the one before it, as a varint: a start or a pause up to 6 bytes. A scheduled start or pause takes also how much later it takes effect and the number of the schedule's step it is, if any, up to 13 bytes (`Timeline::scheduled_bytes`); a cancel the number of the entry it cancels, up to 8 (`Timeline::cancel_bytes`); a step's mark the step's number, up to 8 (`Timeline::step_bytes`); a game event its argument count and arguments.
 
-It has room for 1397 bytes, the first start among them (up to 10). The game's events, and the organizer's scheduled starts and pauses and cancels, may fill it up to 30 bytes short of that, which stay for one more pause and start of the organizer's and for a root restart's pause, start and pause (`Device::fits`, `Timeline::restart_reserve`, `Timeline::organizer_reserve`): at least 1357 bytes for the game's events, as the build counts ([limits](errors.md#limits)). When it is full the root refuses more of the game's events, and the game goes on; and it refuses to schedule or cancel. A change of a runtime param counts as a game's event, and is refused unless a quarter of the timeline, 349 bytes, stays beside it for the game's own events (`Node::param_reserve`). Provisioning begins only if there is room for its end and a start after it.
+It has room for 1397 bytes, the first start among them (up to 10). The game's events, the entries of the [game's schedule](#the-games-schedule), and the organizer's scheduled starts and pauses and cancels, may fill it up to 30 bytes short of that, which stay for one more pause and start of the organizer's and for a root restart's pause, start and pause (`Device::fits`, `Timeline::restart_reserve`, `Timeline::organizer_reserve`): 1357 bytes for all of them. The build takes the most the game's schedule may write out of them, and counts how many of the game's events the rest holds (`GAME1015`, `scheduleBytes`, [limits](errors.md#limits)); each organizer pause and start, scheduled entry and cancel takes from the game's events too. When it is full the root refuses more of the game's events, and the game goes on; and it refuses to schedule or cancel. A change of a runtime param counts as a game's event, and is refused unless a quarter of the timeline, 349 bytes, stays beside it for the game's own events (`Node::param_reserve`). Provisioning begins only if there is room for its end and a start after it.
 
 Each start, pause, cancel, begin and end of provisioning begins a new *phase* (`Timeline::phase`), a scheduled start or pause when it is pushed, not when it takes effect; a step's mark does not. A correction belongs to the phase it was made in.
 
@@ -73,7 +73,7 @@ A game may say what the root does by itself, and when: `definePackage({ schedule
 - **Moving.** When a prepared step's time moves, because the organizer paused a game whose step is by game time, the root cancels its entry and writes it anew once the time is known again; one whose time is unknown is cancelled until then. An `after` or `sinceStart` step does not move with pauses: it is of the session clock.
 - **Only starts and pauses are prepared.** Provisioning, timeline events and param changes take effect in the order they were pushed, so one written ahead would count from where it is in the timeline, not from when. Making them take effect by time would change how every device replays the timeline; it is not built. Nothing after a step that begins provisioning is prepared, as it would take effect in provisioning.
 - **The organizer.** Starts and pauses of the organizer mix in, and the schedule goes on. `next` on the root's [console](console.md#next) does the next prepared step now and cancels its entry (`Device::expedite`); the steps after it count from then. `skip <n>` marks a step done without doing it (`Device::skip`); a cancel of a step's prepared entry skips it too. `schedule` lists the steps and their state. The first start is the organizer's, now or scheduled from now (`start +600`, in ten minutes).
-- **Room.** A step's entries leave the room that game events leave, as the organizer's do. A step that does not fit waits; a prepared entry that does not fit is done on demand when it comes.
+- **Room.** Everything a step writes, its cancel, its start or pause, its mark, and the timeline event a `send` step sends, leaves the room that game events leave, as the organizer's scheduled entries do (`Device::do_step`); only a start right after a root restart's pause may take the organizer's room, as the organizer's start does. A step that does not fit waits, unmarked: a `send` step waits unless its event fits at its widest beside its mark (`Session::step_bytes`), so that the root never marks a step done whose event it then refuses. A prepared entry that does not fit is done on demand when it comes.
 - **Restart.** A root restart pauses a running game, as always. Steps by game time wait for a start; steps by the session clock come all the same, a scheduled start among them.
 - **Provisioning.** A step that begins provisioning pauses a running game first, and waits while a start scheduled by the organizer has not taken effect; a start step waits for provisioning to end.
 
@@ -106,7 +106,7 @@ A device takes the clock from the first register or summary it hears after each 
 
 Every device saves the time each 10 seconds. One that lost its power goes on from there, until it hears better.
 
-A root that lost its power while the game ran pauses it (`Device::pause_after_restart`), as of the last time it saved, up to 10 seconds before the power went, and the game stays paused until the organizer starts it again ([troubleshooting](troubleshooting.md#the-game-paused-by-itself)). It asks its neighbors for the time. If nobody answers, it goes on 10 seconds after the latest time it knows, and moves ahead if it hears a later clock within a minute of its boot. Later, no other clock moves the root's.
+A root that lost its power while the game ran pauses it (`Device::pause_after_restart`), as of the last time it saved, up to 10 seconds before the power went, and the game stays paused until the organizer starts it again ([troubleshooting](troubleshooting.md#the-game-paused-by-itself)). Should the timeline have no room even for that pause, the root stops input and stops with `StorageFull`, as with a full journal, until a new session. It asks its neighbors for the time. If nobody answers, it goes on 10 seconds after the latest time it knows, and moves ahead if it hears a later clock within a minute of its boot. Later, no other clock moves the root's.
 
 A session can last 49 days: the clock counts milliseconds in 32 bits. A clock further ahead than that is wrong.
 

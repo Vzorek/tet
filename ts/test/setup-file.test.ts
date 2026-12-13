@@ -6,6 +6,8 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { buildGame } from "../analysis/game-build.js";
+import type { RuntimePackage } from "../analysis/runtime-package.js";
+import { scenarioValues } from "../analysis/setup-file.js";
 
 // Setup files (docs/setups.md): checked against the built game, and written as the admin page's setup form takes them.
 const authoring = JSON.stringify(fileURLToPath(new URL("../../games/authoring.js", import.meta.url)));
@@ -113,6 +115,44 @@ test("a setup's graph becomes each node's place and links in its row, a link bot
   assert.equal(setup.values, `routers=${names.join(",")}`, "the graph is not on the devices");
   assert.deepEqual(setup.devices.split("\n"), ["name=R0 box router=0 links=6", "name=R1 box router=1 links=2147483649",
     "name=R31 box router=31 links=2", "name=R5 box router=5 links=0"]);
+});
+
+test("a row without a class gets the graph's values of the class it may play; a name in no list, none", async () => {
+  const built = await build({ "net.ts": `{
+    number: 1,
+    values: { routers: ["A", "B", "C"], network: ["A-B", "B-C"] },
+    devices: [{ name: "B" }, { name: "Q" }],
+  }` }, network);
+  assert.deepEqual(built.errors, []);
+  assert.deepEqual(JSON.parse(built.files["setup-1.json"]).devices.split("\n"), ["name=B router=1 links=5", "name=Q"]);
+});
+
+test("a scenario's devices get the values a setup tool works out, from their identifiers and the graph", () => {
+  // The keys and classes of the network game above, as the build's metadata gives them.
+  const game = {
+    keys: [
+      { key: 1, name: "routers", kind: "names", min: 2, max: 32, labels: [], source: "game" },
+      { key: 2, name: "router", kind: "number", min: 0, max: 31, labels: [], derived: { from: "name", names: "routers" } },
+      { key: 3, name: "links", kind: "number", min: 0, max: 4294967295, labels: [],
+        derived: { graph: "network", nodes: "routers", edges: 3, node: "router" } },
+    ],
+    classes: [{ name: "box", root: false, requiredKeys: [2, 3] }, { name: "game", root: true, requiredKeys: [] }],
+  } as unknown as RuntimePackage;
+  const scenario = {
+    values: { routers: ["A", "B", "C"], network: ["A-B", "B-C"] },
+    devices: [{ identifier: "B", className: "box" }, { identifier: "C" }, { identifier: "Q", className: "box" },
+      { className: "game" }, { identifier: "A", className: "box", values: { links: 2 } }],
+  };
+  const expanded = scenarioValues(game, scenario);
+  assert.deepEqual(expanded.values, { routers: ["A", "B", "C"] }, "the graph goes to no device");
+  assert.deepEqual(expanded.devices.map(device => device.values), [{ router: 1, links: 5 }, { router: 2, links: 2 }, undefined,
+    undefined, { router: 0, links: 2 }]);
+  assert.throws(() => scenarioValues(game, { ...scenario, devices: [{ identifier: "A", values: { links: 3 } }] }),
+    /A's links is 2, from its identifier and the scenario's values; it gives 3/);
+  assert.throws(() => scenarioValues(game, { ...scenario, values: { ...scenario.values, network: ["A-D"] } }), /A-D is not a link of network/);
+  // Without the graph, the values a device gives stand.
+  assert.deepEqual(scenarioValues(game, { devices: [{ identifier: "1", values: { links: 7 } }] }).devices[0].values,
+    { links: 7, router: 0 });
 });
 
 test("the build refuses a graph that does not fit, and a row that gives what the setup tool works out", async () => {

@@ -17,11 +17,14 @@ export function fill(colour: Colour): Colour[] {
   return leds;
 }
 
-/** `value` of `max` as a bar from LED 0: LED i is lit while `value` is over i twelfths of `max`, in whole numbers. */
+/**
+ * `value` of `max` as a bar from LED 0: `value` twelfths of `max`, rounded, are lit, so 0 lights none and `max` all 12;
+ * `max` is at least 1.
+ */
 export function charge(value: number, max: number, colour: Colour): Colour[] {
-  const step = Math.floor(max / count);
+  const lit = Math.min(count, Math.max(0, Math.round((value * count) / Math.max(1, max))));
   const leds: Colour[] = [];
-  for (let i = 0; i < count; i++) leds.push(value > i * step ? colour : dark);
+  for (let i = 0; i < count; i++) leds.push(i < lit ? colour : dark);
   return leds;
 }
 

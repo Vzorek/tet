@@ -75,7 +75,8 @@ the condition.
 A record is one element of the ring: its fields packed in declaration order from bit 0, each in the fewest bits of its
 max, at most 32 bits in all. All ones marks an empty slot, so a record that could be all ones takes one bit more. The
 routing truck's record is 5 + 16 + 3 + 4 = 28 bits, eight of them 28 B. The build refuses a value that may not fit its
-field: a literal or field whose declared max is above the field's. A screen, a JS callback and the card read a record
+field: a literal or field whose declared max is above the field's, an element of a container whose max is, or a
+container's `size()` whose capacity is. A field of all 32 bits reads back unsigned, as every other does. A screen, a JS callback and the card read a record
 as its packed number. The build packs and unpacks with shifts in the class's code (`log` in
 `ts/analysis/device-class.ts`, `packed` in `ts/analysis/runtime-game.ts`), so devices keep it as any ring element.
 

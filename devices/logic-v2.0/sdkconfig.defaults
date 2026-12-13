@@ -18,3 +18,6 @@ CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=20
 # A main task that stops feeding the task watchdog for 30 s restarts the device (../common/recovery.hpp); the journal replays.
 CONFIG_ESP_TASK_WDT_PANIC=y
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=30
+# The LED strips' RMT interrupt and IDF's bytes encoder in IRAM, so that a frame is not cut while the journal writes the
+# flash: the 5-LED strip refills from interrupts, and the 100-LED display needs refills too (ESP-IDF's RMT guide, "Cache Safe").
+CONFIG_RMT_TX_ISR_CACHE_SAFE=y

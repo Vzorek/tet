@@ -329,10 +329,12 @@ function bitTest(predicate: Predicate): string {
 
 /**
  * Container `code` (1-based): element `position`, -1 its last, none its size; read(container, op, at). Of a `log`, one
- * field of the element's record, by shift and mask.
+ * field of the element's record, by shift and mask, unsigned.
  */
 function containerRead(code: number, position: number | undefined, part?: RecordPart): string {
   const read = `n.read(${code - 1}, ${position === undefined ? "0, 0" : position < 0 ? "2, 0" : `1, ${position}`})`;
+  // JS's `&` gives an int32: a field of all 32 bits is only shifted, which reads it unsigned.
+  if (part?.bits === 32) return `(${read} >>> ${part.shift})`;
   return part ? `((${read} >>> ${part.shift}) & ${2 ** part.bits - 1})` : read;
 }
 

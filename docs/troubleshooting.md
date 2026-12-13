@@ -19,7 +19,7 @@
 
 The game on that device has stopped. The others go on. A new session brings it back; a restart alone helps where the reason is gone.
 
-- **`StorageFull`**: its memory for the game's record is full. Ask the designer for a game with fewer events.
+- **`StorageFull`**: its memory for the game's record is full. Ask the designer for a game with fewer events. With "library full", its library has no room for the session's setup or game: `wipelib` on its console, then bring it near the root ([storage](storage.md#the-library)).
 - **`Journal`**: that record is damaged.
 - **`Clock`**: the session lasts too long.
 - **`Requests`**: it asked the root too often, or changed values of the game, or its own values that `all` reads, too often: 65,535 of either in a session.

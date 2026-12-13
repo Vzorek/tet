@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bricks/tet/guests/card.hpp"
 #include "bricks/tet/partial/corrections.hpp"
 #include "bricks/tet/partial/invariants.hpp"
 #include "bricks/tet/words.hpp"
@@ -7,8 +8,10 @@
 #include <charconv>
 #include <cstdint>
 #include <cstdio>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -29,26 +32,73 @@ template <class Preview, class Print = decltype(&printf)> void warn(Preview&& pr
 }
 
 /**
+ * A number of a console command, decimal or, if `hex`, with `0x` hexadecimal, at most `most`.
+ * @throws std::runtime_error If it is anything else, or more, naming `what`.
+ */
+inline std::uint64_t number(std::string_view text, std::uint64_t most, const char* what, bool hex = true) {
+    int base = 10;
+
+    if (hex && (text.starts_with("0x") || text.starts_with("0X"))) {
+        text.remove_prefix(2);
+        base = 16;
+    }
+
+    std::uint64_t out = 0;
+    const auto* end = text.data() + text.size();
+    const auto [at, error] = std::from_chars(text.data(), end, out, base);
+
+    if (text.empty() || error != std::errc{} || at != end || out > most)
+        throw std::runtime_error(std::string(what) + " is a number up to " + std::to_string(most));
+
+    return out;
+}
+
+/**
  * `correct <mac> <code>[:<key>] <value> ...`, the rest of `in` after the mac: absolute values; answers its number
- * after the invariants it would break (`warn`).
+ * after the invariants it would break (`warn`). A code or key is decimal or `0x` hexadecimal, a value decimal; a
+ * malformed pair refuses the whole correction.
  */
 template <class Node, class Print = decltype(&printf)>
 std::uint64_t correct(Node& node, std::uint64_t device, bricks::tet::Words& in, std::uint64_t now,
                       Print&& print = printf) {
+    constexpr std::uint64_t u32 = UINT32_MAX;
     std::vector<bricks::tet::partial::Correction::Write> writes;
-    std::string field;
-    std::uint64_t value = 0;
 
-    while (in >> field >> value) {
-        const auto colon = field.find(':');
-        const auto key = colon == std::string::npos ? 0ul : std::stoul(field.substr(colon + 1), nullptr, 0);
-        writes.push_back({.code = static_cast<std::uint32_t>(std::stoul(field.substr(0, colon), nullptr, 0)),
+    for (std::string field; in >> field;) {
+        std::string word;
+
+        if (!(in >> word))
+            throw std::runtime_error("correct takes <code>[:<key>] <value> pairs: " + field + " has no value");
+
+        const std::string_view text = field;
+        const auto colon = text.find(':');
+        const auto key = colon == std::string_view::npos ? 0 : number(text.substr(colon + 1), u32, "a key");
+        writes.push_back({.code = static_cast<std::uint32_t>(number(text.substr(0, colon), u32, "a code")),
                           .key = static_cast<std::uint32_t>(key),
-                          .value = value});
+                          .value = number(word, UINT64_MAX, "a value", false)});
     }
 
     warn([&] { return node.preview(device, writes, now); }, print);
     return node.correct(device, writes, now);
+}
+
+/// `label <colour> <marking>`, the rest of `in`: labels each card read next (decimal, at most 255 and 65535); `label off`
+/// ends it.
+template <class Node> void label(Node& node, bricks::tet::Words& in) {
+    std::string colour;
+    std::string marking;
+    in >> colour;
+
+    if (colour == "off") {
+        node.label(std::nullopt);
+        return;
+    }
+
+    if (!(in >> marking))
+        throw std::runtime_error("label takes a colour and a marking, or off");
+
+    node.label(bricks::tet::bayou::CardLabel{.colour = static_cast<std::uint8_t>(number(colour, 255, "a colour", false)),
+                                            .marking = static_cast<std::uint16_t>(number(marking, 65535, "a marking", false))});
 }
 
 /// `provision on|off`, the rest of `in`: into provisioning from a pause, or out of it back to the pause

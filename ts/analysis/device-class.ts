@@ -3057,7 +3057,9 @@ export function readDeviceClasses(
             const item = operand(node, captures);
             const most = item.valueField !== undefined ? game.fields[item.valueField - 1].max ?? maxU32
               : item.capture !== undefined ? [...captures?.slots.values() ?? []].find(slot => slot.descriptor.code === item.capture)?.descriptor.max ?? maxU32
-              : item.container !== undefined ? item.part?.max ?? game.containers![item.container - 1].max : item.value;
+              // A size is bounded by the capacity, an element by its max.
+              : item.container !== undefined ? item.position === undefined ? game.containers![item.container - 1].capacity
+                : item.part?.max ?? game.containers![item.container - 1].max : item.value;
             if (most > part.max) fail(node, `The record's ${part.name} holds at most ${part.max}; this may be ${most}.`);
             return item;
           });

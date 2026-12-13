@@ -15,7 +15,7 @@ import { formatDiagnostic, loadProject } from "../analysis/project.js";
 // See docs/rules.md: the authoring API, partial/full derivation, the scope rule and the one-frame
 // size check.
 const authoring = fileURLToPath(new URL("../../games/authoring.d.ts", import.meta.url));
-const imports = `import { definePackage, defineGame, deviceClass, event, observe, setup, all, sequence, Flag, Sum, keyed, Max, Bounded, number } from ${JSON.stringify(fileURLToPath(new URL("../../games/authoring.js", import.meta.url)))};\n`;
+const imports = `import { definePackage, defineGame, deviceClass, event, observe, setup, all, sequence, Flag, Sum, keyed, Max, Bounded, number, gameTime, after } from ${JSON.stringify(fileURLToPath(new URL("../../games/authoring.js", import.meta.url)))};\n`;
 
 async function scratch<T>(source: string, body: (project: string, dir: string) => Promise<T>): Promise<T> {
   const dir = await mkdtemp(join(tmpdir(), "tet-partial-authoring-"));
@@ -483,6 +483,11 @@ test("the timeline budget's constants are session_control.hpp's", async () => {
   }
   assert.deepEqual([timelineBudget.capacity, timelineBudget.restartReserve, timelineBudget.organizerReserve,
     timelineBudget.eventFixedBytes, timelineShare], [1397, 18, 12, 7, 1357]);
+  for (const line of ["scheduled_bytes = 1 + 5 + 5 + 2;", "step_bytes = 1 + 5 + 2;", "cancel_bytes = 1 + 5 + 2;"]) {
+    assert.ok(header.includes(line), line);
+  }
+  assert.deepEqual([timelineBudget.boundaryBytes, timelineBudget.scheduledBytes, timelineBudget.cancelBytes,
+    timelineBudget.stepBytes], [6, 13, 8, 8]);
 });
 
 test("the build reports the timeline's room and warns of overuse (GAME1015)", async () => {
@@ -492,6 +497,14 @@ test("the build reports the timeline's room and warns of overuse (GAME1015)", as
   const once = await build(`${flagRace}export default definePackage({ classes: [player] });\n`);
   assert.deepEqual(timeline(once.found), [[Message, 'The timeline holds at least 169 timeline events of the widest type, "won" ' +
     "(8 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them."]]);
+
+  // The game's schedule comes out of the same bytes: a prepared pause its entry, a cancel and the entry again, and a
+  // mark (42); a start on demand its start and its mark (14).
+  const scheduled = await build(`${flagRace}export default definePackage({ classes: [player], schedule: [
+    { do: "pause", at: gameTime(900), prepared: true }, { do: "start", at: after(300) }] });\n`);
+  assert.deepEqual(timeline(scheduled.found), [[Message, 'The timeline holds at least 162 timeline events of the widest type, ' +
+    '"won" (8 bytes each), in 1301 bytes (1357 less up to 56 for the game\'s schedule); each organizer pause and resume ' +
+    "takes 12 of them."]]);
 
   // A timeline event every claim may push has no bound: a warning at it.
   const root = `const game = defineGame({ state: { local: { n: number({ min: 0, max: 1000 }, 0) } } });

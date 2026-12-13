@@ -1,8 +1,10 @@
 #include "bricks/tet/library.hpp"
+#include "bricks/tet/replicator.hpp"
 #include "support/cache_packages.hpp"
 
 #include <algorithm>
 #include <cstdlib>
+#include <array>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -259,6 +261,60 @@ void a_full_library_refuses() {
     require(library->contains(game) && library->items().size() == count, "touching changes nothing");
 }
 
+/// A device whose library has no room for the game it fetches says so once (`Replicator::full`), and fetches it no
+/// more until it is required anew.
+void a_full_library_stops_fetching() {
+    Files served;
+    auto root_library = served.open();
+    const auto game = root_library->put(beacon(1));
+    Files flash(10);
+    auto library = flash.open();
+    std::set<std::uint64_t> pinned;
+
+    // Setups, pinned, until the library takes no more.
+    try {
+        for (std::uint16_t number = 1;; ++number) {
+            pinned.insert(library->put(encode(lineup(number))));
+            library->pin(pinned);
+        }
+    } catch (const std::runtime_error&) {
+    }
+
+    std::uint64_t seed = 1;
+    const auto random = [&] { return seed = seed * 6364136223846793005ull + 1442695040888963407ull; };
+    Replicator root(*root_library, 0x100, "root", 200, true, random);
+    Replicator device(*library, 0x200, "player", 200, false, random);
+    device.require({{.id = game}});
+    std::size_t wants = 0;
+    std::array<std::uint8_t, 200> buffer{};
+    std::uint64_t now = 0;
+
+    const auto run = [&](std::uint64_t until) {
+        for (; now < until; now += 20) {
+            root.update(now);
+            device.update(now);
+
+            if (const auto frame = root.poll(now, buffer))
+                device.receive(std::span(buffer).first(frame->bytes), now);
+
+            if (const auto frame = device.poll(now, buffer)) {
+                wants += buffer[0] == Replicator::want_magic;
+                root.receive(std::span(buffer).first(frame->bytes), now);
+            }
+        }
+    };
+
+    run(60'000);
+    require(device.full().starts_with("game not stored: library is full") && !library->contains(game),
+            "the library's refusal is told");
+    const auto asked = wants;
+    run(120'000);
+    require(wants == asked, "and the game is not fetched again");
+
+    device.require({{.id = game}});
+    require(device.full().empty(), "until it is required anew");
+}
+
 std::vector<std::uint64_t> ids(const Library& library) {
     std::vector<std::uint64_t> out;
 
@@ -435,6 +491,7 @@ int main() {
     games_are_a_cache();
     games_are_dropped_by_last_use();
     a_full_library_refuses();
+    a_full_library_stops_fetching();
     power_loss_at_any_write();
     power_loss_before_the_rename();
     drop_order();

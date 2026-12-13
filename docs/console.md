@@ -84,7 +84,7 @@ The class it asks for when it joins a game, from the next restart; none without 
 
 ### `label <colour> <marking>`
 
-Labels each card read next, one marking higher each time. `label off` ends it. Decimal.
+Labels each card read next, one marking higher each time. `label off` ends it. Decimal: a colour up to 255, a marking up to 65535; anything else is refused.
 
 ### `in <event> [<buttons>]`
 
@@ -118,11 +118,11 @@ Restarts. The only answer is `TET RESTARTING`.
 
 ### `cancel <n>`
 
-*Root.* Cancels the scheduled start or pause numbered `<n>`, before it takes effect. It stays in the timeline, and no longer counts. Not in provisioning. One of the [game's schedule](sessions.md#the-games-schedule) is then skipped.
+*Root.* Cancels the scheduled start or pause numbered `<n>` (hexadecimal, as `timeline` numbers it), before it takes effect. It stays in the timeline, and no longer counts. Not in provisioning. One of the [game's schedule](sessions.md#the-games-schedule) is then skipped.
 
 ### `schedule`
 
-*Root.* Prints `TET STEP <n> <action> <clock> <ms> <prepared> <state>` for each step of the [game's schedule](rules.md#schedule): its number; `start`, `pause`, `provision`, `provisioned` or `send`; `game`, `after` or `sinceStart`, and how many seconds; 1 if prepared; `done <time>`, `prepared <at>` or `waiting`, session times in ms as `timeline` gives them. The step's number hexadecimal, times decimal. Result: how many steps there are.
+*Root.* Prints `TET STEP <n> <action> <clock> <s> <prepared> <state>` for each step of the [game's schedule](rules.md#schedule): its number; `start`, `pause`, `provision`, `provisioned` or `send`; `game`, `after` or `sinceStart`, and how many seconds; 1 if prepared; `done <time>`, `prepared <at>` or `waiting`, session times in ms as `timeline` gives them. The step's number hexadecimal, times decimal. Result: how many steps there are.
 
 ### `next`
 
@@ -259,7 +259,7 @@ on one line. All but the mac is decimal.
 
 ### `correct <mac> <code>[:<slot>] <value> ...`
 
-*Root.* Sets up to 16 values of a device. Codes and values are decimal, or a code hexadecimal with `0x`. Result: the correction's number.
+*Root.* Sets up to 16 values of a device. Codes and values are decimal, or a code hexadecimal with `0x`. A pair that is not two such numbers, a code or slot past 32 bits, or a code without its value refuses the whole command. Result: the correction's number.
 
 - **Under a full root**: while paused, after the first start; with `corrections: "liveCorrections"`, at any time.
 - **In provisioning**, under either root: also before the first start. `<mac>` may also be a card on a host's reader.

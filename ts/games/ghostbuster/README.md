@@ -85,7 +85,7 @@ gives each artefact its rates.
 A semaphore ([devices](../../../docs/devices.md#semaphore)) has two buttons, SW1 and SW2, with their gestures, and 12
 LEDs, which the adapters light as the original firmware lit the same board's, with the semaphore's screen helper
 ([screens](../../../docs/screens.md#the-semaphore), copied here as `semaphore-screen.ts`). A bar is a charge of its
-capacity in twelfths: LED `i` is lit while the charge is over `i` twelfths. Each piece is one:
+capacity in twelfths, rounded: an empty one is dark, a full one lights all 12. Each piece is one:
 
 | Piece | Buttons | LEDs |
 |---|---|---|

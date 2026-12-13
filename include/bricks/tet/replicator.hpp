@@ -105,6 +105,14 @@ class Replicator final : public Airtime::Source {
      */
     void require(std::vector<Required> objects) {
         m_required = std::move(objects);
+        m_unstored.clear();
+        m_full.clear();
+    }
+
+    /// Why the library refused an object this device fetched, as it had no room for it; empty if it refused none since
+    /// the last `require`. The object is not fetched again until then (docs/storage.md#the-library).
+    const std::string& full() const {
+        return m_full;
     }
 
     static bool handles(std::uint8_t magic) {
@@ -200,6 +208,8 @@ class Replicator final : public Airtime::Source {
     std::vector<Required> m_required;
     std::map<std::uint64_t, Assembly> m_assemblies;
     std::set<std::uint64_t> m_rejected; ///< Intact objects this firmware cannot read.
+    std::set<std::uint64_t> m_unstored; ///< Objects the library had no room for, since the last `require`.
+    std::string m_full;                 ///< `full`.
     std::vector<Pending> m_pending;
     std::uint64_t m_next_advertise_ms = 0;
 
@@ -257,7 +267,7 @@ class Replicator final : public Airtime::Source {
         for (const auto& [id, hash] : m_required) {
             const auto stored = hash ? m_library.contains(id, *hash) : m_library.contains(id);
 
-            if (id != 0 && !stored && !m_rejected.contains(id))
+            if (id != 0 && !stored && !m_rejected.contains(id) && !m_unstored.contains(id))
                 out.push_back(id);
         }
 
@@ -429,7 +439,15 @@ class Replicator final : public Airtime::Source {
         }
 
         assembly.next_want_ms = now + s_full_retry_ms;
-        m_library.put(bytes);
+
+        // A library with no room keeps refusing it: it is not fetched again until something changes.
+        try {
+            m_library.put(bytes);
+        } catch (const std::runtime_error& error) {
+            m_unstored.insert(id);
+            m_full = std::string(object_kind(bytes) == ObjectKind::Setup ? "setup" : "game") + " not stored: " + error.what();
+        }
+
         m_assemblies.erase(id);
     }
 };

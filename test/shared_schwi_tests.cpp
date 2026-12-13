@@ -1142,10 +1142,72 @@ void clocks(const std::vector<std::uint8_t>& package, unsigned seed) {
     }
 }
 
+/// The console's `correct` and `label` take only well-formed words: a malformed pair, a number out of range or garbage
+/// after one refuses the whole command, where they used to keep what came before and answer OK.
+void console_parsing() {
+    struct Recorder {
+        std::vector<tet::partial::Correction::Write> writes{};
+        std::optional<tet::bayou::CardLabel> labelled{};
+
+        std::vector<tet::partial::Invariants::Violation> preview(std::uint64_t, const std::vector<tet::partial::Correction::Write>&,
+                                                                 std::uint64_t) const {
+            return {};
+        }
+
+        std::uint64_t correct(std::uint64_t, const std::vector<tet::partial::Correction::Write>& given, std::uint64_t) {
+            writes = given;
+            return 1;
+        }
+
+        void label(std::optional<tet::bayou::CardLabel> label) {
+            labelled = label;
+        }
+    };
+
+    const auto quiet = [](const char*, auto...) { return 0; };
+    const auto correct = [&](const char* line) {
+        Recorder node;
+        tet::Words words(line);
+        corrections_console::correct(node, 1, words, 0, quiet);
+        return node.writes;
+    };
+    const auto refused = [&](auto&& run) {
+        try {
+            run();
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+
+        return false;
+    };
+
+    require(correct("3 5 0x10:2 7") == std::vector<tet::partial::Correction::Write>{{.code = 3, .value = 5},
+                                                                                {.code = 16, .key = 2, .value = 7}},
+            "codes decimal or 0x, values decimal");
+
+    for (const auto* line : {"3 5 7 -2", "3 5 7 x", "3 5 7", "3 5 7 99999999999999999999", "3abc 5", "3:x 5", "3 0x5"})
+        require(refused([&] { correct(line); }), line);
+
+    Recorder node;
+    tet::Words labelled("2 300");
+    corrections_console::label(node, labelled);
+    require(node.labelled == tet::bayou::CardLabel{.colour = 2, .marking = 300}, "a label");
+
+    for (const auto* line : {"300 7", "2 70000", "2", "x 7", "2 7x"}) {
+        tet::Words words(line);
+        require(refused([&] { corrections_console::label(node, words); }), line);
+    }
+
+    tet::Words off("off");
+    corrections_console::label(node, off);
+    require(!node.labelled, "label off");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     require(argc == 2, "usage: shared_schwi_tests <bayou-js-dir>");
+    console_parsing();
     const auto package = with_invariant(read_package(argv[1], "raid-boss"));
     Field field(package);
     two_groups(field);

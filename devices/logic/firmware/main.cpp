@@ -579,15 +579,7 @@ class Console {
             store_text("class", class_name);
         } else if (name == "label") {
             // `label <colour> <marking>` labels each card the reader reads next; `label off` ends it.
-            std::string colour;
-            unsigned marking = 0;
-            in >> colour >> marking;
-
-            if (colour == "off")
-                m_node->label(std::nullopt);
-            else
-                m_node->label(bricks::tet::bayou::CardLabel{.colour = static_cast<std::uint8_t>(std::stoul(colour)),
-                                                           .marking = static_cast<std::uint16_t>(marking)});
+            corrections_console::label(*m_node, in);
         } else if (name == "isolate") {
             reach.isolated = read_hex(in) != 0;
         } else if (name == "hear") {
