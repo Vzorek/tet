@@ -321,6 +321,23 @@ try {
       // A game that has begun opens in Play.
       await app.goto(process.env.ADMIN_URL + '/?app'); await app.locator('body[data-ready]').waitFor();
       await app.waitForURL(/#map$/);
+      // A bundle opens from Prepare's file icon (docs/setups.md#bundles): after a question its game is installed, and its setup comes in
+      // with what Prepare had changed in it and its map icons, and is made ready. Prepare exports it the same way.
+      const { readBundle, writeBundle } = await import('../web/setups.js');
+      const bundled = { number: 9, name: 'Golden bundle', game: 'golden', values: '', devices: '', cards: '',
+        prepared: { name: 'Golden bundle here', values: '', devices: '', cards: '' }, icons: '020000000001 star #d32f2f' };
+      await app.goto(process.env.ADMIN_URL + '/?app#prepare'); await app.locator('body[data-ready]').waitFor();
+      await app.locator('#package-file').setInputFiles({ name: 'golden.tet-bundle', mimeType: 'application/json', buffer: Buffer.from(writeBundle({ game: packageBytes, setups: [bundled] })) });
+      await asking.filter({ hasText: 'Install golden, revision 7, and make Golden bundle here ready?' }).getByRole('button', { name: 'Install', exact: true }).click();
+      await app.locator('#notice', { hasText: /^Ready: golden/ }).waitFor();
+      await app.locator('#setup-list .row', { hasText: '9 · Golden bundle here' }).locator('small.changed').waitFor();
+      await app.locator('#setup-list').getByRole('button', { name: /^More: .*Golden bundle here/ }).first().click();
+      const [file] = await Promise.all([app.waitForEvent('download'), app.locator('.menu').getByRole('button', { name: 'Export bundle: the game and this setup', exact: true }).click()]);
+      const exported = readBundle(await readFile(await file.path(), 'utf8'));
+      assert.deepEqual([Buffer.from(exported.game), exported.setups], [packageBytes, [bundled]]);
+      // What is no bundle says so, and changes nothing.
+      await app.locator('#package-file').setInputFiles({ name: 'other.tet-bundle', mimeType: 'application/json', buffer: Buffer.from('{"format":"other"}') });
+      await app.locator('#notice', { hasText: 'This is not a Tet bundle.' }).waitFor();
       await app.close();
       await page.reload(); await page.locator('body[data-ready]').waitFor();
     }

@@ -149,7 +149,7 @@ test_admin() {
     cmake -S admin -B "$native" -G Ninja && cmake --build "$native" -j4 &&
         ctest --test-dir "$native" -j4 --output-on-failure || return 1
     emcmake cmake -S admin -B "$wasm" -G Ninja && cmake --build "$wasm" -j4 || return 1
-    node admin/test/wasm-store.mjs "$wasm/web" && node admin/test/live-page.mjs && node admin/test/page-texts.mjs && node admin/test/setups.mjs &&
+    node admin/test/wasm-store.mjs "$wasm/web" && node admin/test/live-page.mjs && node admin/test/page-texts.mjs && node admin/test/setups.mjs && node admin/test/bundle.mjs &&
         node admin/test/usb.mjs "$wasm/static" || return 1
 
     if [ $browser -eq 1 ]; then

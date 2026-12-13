@@ -22,7 +22,7 @@ The bar on top has the buttons for playing, the panel on the right those for pre
 
 Press **Prepare**, the wrench.
 
-1. **Install the game**: the file icon, then the file that Studio exported, then the arrow beside its name. Once for each root, while no game runs. Its details show the [format version](storage.md#format-version) it was built for; a root of another refuses it, and the page says whether to reflash the root or rebuild the game.
+1. **Install the game**: the file icon, then the file that Studio exported, then the arrow beside its name. A [bundle](setups.md#bundles) opens instead: after a question the game is installed, its setups come in, and the first is made ready, which also does step 2. Once for each root, while no game runs. Its details show the [format version](storage.md#format-version) it was built for; a root of another refuses it, and the page says whether to reflash the root or rebuild the game.
 2. **Make it ready**: press the game. It loads on the root, paused.
 3. **Switch the devices on**, near the root. They join by themselves.
 4. **Give each a class**: in the list on the left, such as player or charger. Tick several to give all of them one. The lamp makes a device blink.
@@ -50,7 +50,7 @@ A device that is the root or a gateway already is used as such when it is plugge
 
 A *setup* holds what a game needs to know beforehand: its values, and which devices and cards get their own. Without values, you need none: press the game itself.
 
-**Load a setup file**, under **More**: a file from `.tet/setups/` that `tet build` made of the game's [setup files](setups.md), or one that Studio's **File → Export package** downloaded. It opens in the form below; change what you like, and save. One with the number of a setup that is there already takes its place.
+**Load a setup file**, under **More**: a file from `.tet/setups/` that `tet build` made of the game's [setup files](setups.md), or one that Studio's **File → Export package** downloaded. A bundle brings its setups by itself. It opens in the form below; change what you like, and save. One with the number of a setup that is there already takes its place.
 
 **New setup**, the plus, asks for a name, a number, the game, and:
 
@@ -74,6 +74,8 @@ A *setup* holds what a game needs to know beforehand: its values, and which devi
 `uid` is the card's number without the `04` at its start. The row with its number counts; else the first that fits. You can also add a card with the plus over the list of devices.
 
 A setup of the game that [the app](app.md#setups-changed-in-prepare) built, changed here, says *changed here*; the arrow beside it goes back to the game's setup.
+
+**Export bundle**, under a setup's **More**, downloads its game and this setup as one file, a [bundle](setups.md#bundles), with what was changed here and its map icons, to open on another computer. It needs the game's file as this page last installed it.
 
 NOTE: the root checks a setup only as it is made ready, and then says what is wrong.
 

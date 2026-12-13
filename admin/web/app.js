@@ -1,5 +1,5 @@
 import { ago, askRoot, errorText, eventName, heardText, icons, initLive, language, locale, noRootText, openTrouble, renderMap, renewing, sharedName, shortName, t, texts, translate, warnings, withoutClass } from './live.js';
-import { follow, fromBuilt, same } from './setups.js';
+import { follow, fromBuilt, isBundle, readBundle, same, toBuilt, writeBundle } from './setups.js';
 /// In a page built to work without a service, the root is at this computer's USB (docs/admin-internals.md).
 const usb = 'offline' in document.documentElement.dataset ? await import('./usb.js') : null;
 const mode = usb || new URLSearchParams(location.search).get('mode') === 'browser' ? 'browser' : 'service';
@@ -290,7 +290,7 @@ function setupRow(setup, gone = false) {
     item.append(iconButton('again', t('resetSetup'), e => resetSetup(e.currentTarget, setup, own)));
   }
   if (!gone) item.append(iconButton('ready', t('makeReady'), ready), moreButton(setup.name, () => [
-    ['pen', t('editSetup'), () => edit(setup)], ['copy', t('copy'), () => edit(setup, true)], ['save', t('export'), () => exportSetup('export-setup', setup.id)],
+    ['pen', t('editSetup'), () => edit(setup)], ['copy', t('copy'), () => edit(setup, true)], ['save', t('export'), () => exportSetup('export-setup', setup.id)], ['bundle', t('exportBundle'), () => exportBundle(setup)],
     ['plus', t('underName'), () => { $('session-form').hidden = false; $('session-setup').value = setup.id; nameSession(); sessionName.focus(); }],
     ...(only ? [[only.name], ['ready', t('readyAgain'), anchor => readySession(anchor, only)], ...sessionItems(only)] : []),
   ], only ? () => sessionDetails(only) : undefined));
@@ -321,6 +321,20 @@ async function gameSetups(built) {
   }
   render();
   if (reset.length) notice(t('setupReset', { name: reset.join(', ') }));
+  return now.map(own => state.setups.find(s => s.number === own.number));
+}
+/// Takes a bundle's setups (docs/setups.md#bundles): each comes into the workspace as the game's own, over the setup of its number if
+/// there is one, with what Prepare had made of it as a patch on it, and with its map icons. Returns the workspace's setups of them.
+async function bundleSetups(setups) {
+  const now = setups.map(fromBuilt);
+  ownSetups = [...ownSetups.filter(own => !now.some(one => one.number === own.number)), ...now]; kept.set(ownKey, JSON.stringify(ownSetups));
+  for (const setup of setups) {
+    const there = state.setups.find(s => s.number === setup.number);
+    if (!await execute({ op: 'save-setup', revision: state.revision, ...fromBuilt({ ...setup, ...setup.prepared }), id: there?.id ?? '' }, true)) return null;
+    const saved = state.setups.find(s => s.number === setup.number);
+    if (setup.icons && !await execute({ op: 'save-icons', revision: state.revision, id: saved.id, icons: setup.icons }, true)) return null;
+  }
+  render();
   return now.map(own => state.setups.find(s => s.number === own.number));
 }
 function moreButton(name, items, last = () => null) {
@@ -391,6 +405,35 @@ async function exportSetup(op, id) {
   if (!result) return;
   const bytes = Uint8Array.from(result.artifact.match(/../g), hex => parseInt(hex, 16));
   download(bytes, id + '.tet-setup');
+}
+/// The game of a setup with that setup as Prepare left it, as a bundle (docs/setups.md#bundles): the game's own setup with what was
+/// changed here as a patch on it, and its map icons. The game's package is one that went on the root from this page.
+async function exportBundle(setup) {
+  if (dirty && !confirm(t('exportUnsavedQ'))) return;
+  const artifact = await packageOf(setup.game);
+  if (!artifact) { notice(t('bundleNoGame', { name: setup.game }), true); return; }
+  const own = ownSetup(setup), entry = toBuilt(own ?? setup);
+  if (own && !same(setup, own)) { const { name, values, devices, cards } = toBuilt(setup); entry.prepared = { name, values, devices, cards }; }
+  if (setup.icons) entry.icons = setup.icons;
+  let text;
+  try { text = writeBundle({ game: bytesOf(artifact), setups: [entry] }); } catch { notice(t('bundleSetup'), true); return; }
+  download(new TextEncoder().encode(text), `${setup.game}-${setup.number}.tet-bundle`);
+}
+const bytesOf = hex => Uint8Array.from(hex.match(/../g), byte => parseInt(byte, 16));
+const hexOf = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+/// The games' packages that went on the root from this page, newest last, so that Prepare can put them in a bundle: the four newest.
+const packagesKey = 'tet-game-packages-' + mode;
+function packages() { try { return JSON.parse(kept.get(packagesKey)) ?? []; } catch { return []; } }
+function keepPackage(artifact, name) {
+  kept.set(packagesKey, JSON.stringify([...packages().filter(p => p.name !== name && p.artifact !== artifact), { name, artifact }].slice(-4)));
+}
+/// The kept package of the game `name`. One kept without its name, as the simulated devices give theirs, is asked for it first.
+async function packageOf(name) {
+  for (const p of packages().filter(p => !p.name)) {
+    const inspected = await rootCommand('inspect-package', { artifact: p.artifact });
+    if (inspected) keepPackage(p.artifact, inspected.package.name);
+  }
+  return packages().findLast(p => p.name === name)?.artifact;
 }
 function download(bytes, name) {
   if (window.BricksDownloads) {
@@ -1178,6 +1221,7 @@ async function run({ artifact, setups = [] }) {
   // The root plays the newest revision of a game; of two of one revision, either.
   const playing = rootGames.games.find(game => game.selected && game.name === selectedPackage.name);
   if (playing?.id !== selectedPackage.id) { notice(t('otherBuild', { name: selectedPackage.name, n: selectedPackage.revision }), true); return false; }
+  keepPackage(artifact, selectedPackage.name);
   const made = await gameSetups(setups);
   if (!made) return false;
   let setup = made.find(Boolean) ?? state.setups.find(s => s.game === selectedPackage.name && !s.info.trim() && !s.assignments.trim() && !s.cards.trim());
@@ -1201,18 +1245,57 @@ async function run({ artifact, setups = [] }) {
   notice(t('testStarted'));
   return true;
 }
+/// Opens a bundle (docs/setups.md#bundles), after a question: its game goes on the root, its setups into the workspace, and the first of
+/// them is made ready. `anchor` is where the question shows. Returns whether all of it went.
+async function openBundle(source, anchor = $('tool-ready')) {
+  let bundle;
+  try { bundle = readBundle(source); } catch (error) { notice(['notBundle', 'newerBundle', 'bundleGame', 'bundleSetup'].includes(error.code) ? t(error.code, error.values) : error.message, true); return false; }
+  await free();
+  location.hash = 'prepare';
+  if (!observedRoot) await look(false, true);
+  if (!observedRoot) { notice(t('bundleConnect'), true); return false; }
+  const artifact = hexOf(bundle.game), inspected = await rootCommand('inspect-package', { artifact });
+  if (!inspected) return false;
+  const p = selectedPackage = { artifact, ...inspected.package }; showPackage(); rootButtons();
+  const other = bundle.setups.find(s => s.game !== p.name), first = bundle.setups[0];
+  if (other) { notice(t('bundleOtherGame', { name: other.name, game: p.name }), true); return false; }
+  if (observedRoot.format !== String(p.format)) { notice(t('formatMismatch', { game: p.format, root: observedRoot.format || t('noFormat') }), true); return false; }
+  if (!await ask(anchor, first ? t('bundleReadyQ', { name: p.name, n: p.revision, setup: first.prepared?.name || first.name }) : t('installQ', { name: p.name, n: p.revision }),
+    t('install'), hasSession() ? t('bundleLoses', { name: onRootName() }) : t('installNote'))) return false;
+  if (going() && !await rootCommand('pause')) return false;
+  rootGames = null;
+  if (!await rootCommand('install-package', { artifact }) || !await readCatalog()) return false;
+  keepPackage(artifact, p.name);
+  const playing = rootGames.games.find(game => game.selected && game.name === p.name);
+  if (playing?.id !== p.id) { notice(t('bundleNotPlayed', { name: p.name, n: p.revision }), true); return false; }
+  const made = await bundleSetups(bundle.setups);
+  if (!made) return false;
+  if (!made.length) { notice(t('gameInstalled')); return true; }
+  const setup = made[0];
+  let session = state.sessions.findLast(s => s.setup.id === setup.id && !lacksChange(s) && !s.associations?.length);
+  if (!session) {
+    if (!await execute({ op: 'create-session', revision: state.revision, name: suggestName(setup.id), seed: 1, setup: setup.id }, true)) return false;
+    session = state.sessions.at(-1);
+  }
+  picked = true; $('root-draft').value = session.id; chooseSession();
+  agreed = gameKey();
+  await runSteps();
+  return loadedWell();
+}
 /// What the app that holds the page uses (docs/app.md).
-window.tetPage = { run, gameSetups };
+window.tetPage = { run, gameSetups, openBundle };
 
 $('package-file').onchange = async () => {
   const file = $('package-file').files[0];
   selectedPackage = null; $('package').hidden = true;
   rootButtons();
   if (!file) return;
+  // A bundle, which holds a game and perhaps setups, opens; a game's package alone is installed (docs/setups.md#bundles).
+  if (file.size <= 4 << 20 && isBundle(new Uint8Array(await file.slice(0, 64).arrayBuffer()))) { await openBundle(await file.text(), $('package-file').parentElement); return; }
   if (!file.size || file.size > 65536) { notice(t('packageSize'), true); return; }
   let artifact;
   lock(true);
-  try { artifact = Array.from(new Uint8Array(await file.arrayBuffer()), b => b.toString(16).padStart(2,'0')).join(''); }
+  try { artifact = hexOf(new Uint8Array(await file.arrayBuffer())); }
   catch (error) { notice(t('packageUnread', { error: error.message }), true); return; }
   finally { lock(false); }
   const result = await rootCommand('inspect-package', {artifact});
@@ -1241,6 +1324,7 @@ async function installPackage() {
   rootGames = null;
   const result = await rootCommand('install-package', {artifact:selectedPackage.artifact});
   if (!result && observedRoot === null) notice(said + ' ' + t('installPerhaps'), true);
+  if (result) keepPackage(selectedPackage.artifact, selectedPackage.name);
   if (result && await readCatalog()) notice(t('gameInstalled'));
   if (failed?.step.id === 'game') failed = null;
   rootButtons();

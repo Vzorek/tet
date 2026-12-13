@@ -20,7 +20,7 @@ Then tell it what game you want: who plays, where, for how long, and how one win
 - [rules.md](rules.md): say what happens and when: buttons, timers, conditions, devices near each other
 - [state.md](state.md): what devices remember and share, and who decides when they disagree
 - [cards.md](cards.md): use NFC cards
-- [setups.md](setups.md): which devices and cards play what, with which values, written beside the game
+- [setups.md](setups.md): which devices and cards play what, with which values, written beside the game; bundles, a game and its setups in one file
 - [screens.md](screens.md): show things on a screen, read buttons and sensors, add your own JavaScript
 - [errors.md](errors.md): what the build's messages mean and what to do; the limits of a game
 

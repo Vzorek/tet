@@ -26,6 +26,7 @@ export interface BuiltGame {
 interface Page {
   run(game: BuiltGame): Promise<boolean>;
   gameSetups(setups: unknown[]): Promise<unknown>;
+  openBundle(source: string): Promise<boolean>;
 }
 
 interface Options {
@@ -231,6 +232,21 @@ export function mountApp(options: Options) {
       if (!page) throw new Error("The admin page did not open.");
       if (mode === "editor") setMode("prepare");
       if (await page.run(built)) setMode("play");
+    },
+    /**
+     * Opens a bundle on the target (docs/setups.md#bundles): the target's page asks, installs its game, takes its setups and makes the
+     * first ready, in Prepare. Simulated devices take it on the root of the simulation that runs: they have no devices without one.
+     */
+    async openBundle(source: string) {
+      const page = target === "real" ? await realPage() : pageOf(simulated);
+      if (!page)
+        throw new Error(
+          target === "real"
+            ? "The admin page did not open."
+            : "Run a game on simulated devices first (▶): a bundle opens on the root of that simulation.",
+        );
+      setMode("prepare");
+      return page.openBundle(source);
     },
     /** Gives the real root's page the game's setups, as a build made them, if it is open: a setup changed in the Editor drops Prepare's patch. */
     async built(setups: unknown[]) {

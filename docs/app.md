@@ -64,6 +64,20 @@ The page keeps the game's setups as it last saw them (`tet-game-setups-<mode>` i
 workspace and what Prepare made of the setup with the project, for the next simulation (`tet-simulated-<project>`, `keep` in
 `studio/simulator/game.js`).
 
+## Bundles
+
+A [bundle](setups.md#bundles) is a game, and perhaps setups of it, in one file, to pass on to an organizer.
+
+- **File → Export bundle** in the Editor downloads the built game, `<name>.tet-bundle`: **Game alone**, or **Game and its setups**,
+  as the build makes them (`exportBundle` in `studio/src/main.ts`).
+- **File → Open bundle…** in the Editor opens one on the target, in Prepare (`openBundle` in `studio/src/app.ts`). With real devices,
+  the root of the admin page beside the app. With simulated devices, the root of the simulation that runs, with the scenario's devices;
+  without one, the app asks to run a game first, as simulated devices have nothing to play without a scenario.
+- In **Prepare**, the file icon, which installs a game from a file, opens a bundle too; and a setup's **More → Export bundle** exports
+  its game with that setup as Prepare left it ([admin page](admin.md#prepare)).
+
+Opening asks first, installs the game, takes the setups, and makes the first ready (`openBundle` in `admin/web/app.js`, `tetPage.openBundle`).
+
 ## God view and root view
 
 In the simulator the bar has one switch more, the eye or the plug (`tool-view` in `studio/simulator/simulator.js`):
@@ -82,11 +96,11 @@ The app opens in Prepare, unless the root is running a game, or has paused one: 
 
 ## For agents
 
-The seams that a tool driving the app uses: `window.tetPage` in the admin page (`run`, `gameSetups`), and `window.tetSimulator`
+The seams that a tool driving the app uses: `window.tetPage` in the admin page (`run`, `gameSetups`, `openBundle`), and `window.tetSimulator`
 with the messages between the app and the simulator's page (`tet-simulator-ready`, `tet-simulated-game`, `tet-simulator-kept`,
 `tet-simulator-again`, `tet-simulator-failed`, `tet-page-mode`). Through them an agent could run a build and read the simulation;
 no tool does yet.
 
 ## Not yet
 
-Bundles, and cards in the simulator.
+Cards in the simulator. A bundle on simulated devices without a simulation that runs.

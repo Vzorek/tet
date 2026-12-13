@@ -47,6 +47,13 @@ The admin page and the root of `tet studio` without Studio, for a computer witho
 
 [Checks](errors.md) the game and its [setups](setups.md), and writes `.tet/game.tet`, the file to [install](admin.md#prepare), and each setup to `.tet/setups/<number>.json`, for the admin page. Only Studio checks that the game fits in a device's memory.
 
+### `tet bundle [folder]`
+
+Builds the game as `tet build` does, and writes `.tet/game.tet-bundle` too: the game and its setups in one file, a
+[bundle](setups.md#bundles), to open in the app or on the admin page.
+
+- **`--game-only`**: the game alone, without its setups.
+
 ### `tet test [folder]`
 
 Builds the game, plays the `actions` of `scenario.json`, and checks `expectations.json`. The simulated players do not play, and the game is paused until an action starts it:
@@ -71,6 +78,9 @@ Lists the serial ports; devices connected by USB are among them.
 ### `tet deploy [folder] --port <port>`
 
 Builds the game and installs it on the root at this port, if no game runs there. Preparing and starting it is for the [admin page](admin.md).
+
+Given a [bundle](setups.md#bundles) in place of the folder, such as `tet deploy game.tet-bundle --port /dev/ttyACM0`, it installs the
+bundle's game without building. Its setups are for the admin page.
 
 ### `tet monitor --port <port>`
 

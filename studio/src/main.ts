@@ -21,6 +21,7 @@ import { validateProject, type Project } from "./project";
 import { scenarioMistakes } from "./scenario";
 import { IsolatedWorker } from "../simulator/isolated.js";
 import { buttonsOf, valuesOf } from "../simulator/game.js";
+import { writeBundle } from "../../admin/web/setups.js";
 import "./style.css";
 // On the site, the app keeps itself for use offline, and its service worker isolates it, as the compiler needs; the first visit is
 // isolated once that worker is there (docs/flasher.md#the-site).
@@ -557,6 +558,33 @@ async function exportPackage() {
     status(String(e), true);
   }
 }
+/**
+ * The built game as a bundle, one file (docs/setups.md#bundles): the game alone, or with its setups, of which the first is made ready
+ * where it is opened.
+ */
+async function exportBundle(withSetups: boolean) {
+  try {
+    project = await workbench.flush();
+    if (!packageBytes || sources() !== builtSources)
+      throw new Error("Build the current source before exporting a bundle.");
+    const setups = withSetups ? (builtSetups as Parameters<typeof writeBundle>[0]["setups"]) : [];
+    download(builtName + ".tet-bundle", writeBundle({ game: packageBytes, setups }));
+  } catch (e) {
+    status(String(e), true);
+  }
+}
+/** Opens a bundle on the target: its root installs the game, takes its setups and makes the first ready (docs/setups.md#bundles). */
+el<HTMLInputElement>("open-bundle-file").onchange = async (e) => {
+  const input = e.target as HTMLInputElement, file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  try {
+    if (file.size > 4 * 1024 * 1024) throw new Error("This is not a Tet bundle.");
+    await app.openBundle(await file.text());
+  } catch (e) {
+    status(String(e), true);
+  }
+};
 async function exportProject() {
   try {
     project = await workbench.flush();
@@ -908,7 +936,36 @@ menu = mountMenuBar(el("menu"), [
         enabled: idle,
         run: () => void reloadFromDisk(),
       },
+      {
+        label: "Open bundle…",
+        id: "open-bundle",
+        title: "Installs a bundle's game on the target, takes its setups and makes the first ready",
+        enabled: idle,
+        run: () => el("open-bundle-file").click(),
+      },
       "separator",
+      {
+        label: "Export bundle",
+        id: "export-bundle",
+        title: "Downloads the built game as one file, for Prepare to open",
+        enabled: built,
+        submenu: [
+          {
+            label: "Game alone",
+            id: "export-bundle-game",
+            title: "The built game, without setups",
+            enabled: built,
+            run: () => void exportBundle(false),
+          },
+          {
+            label: "Game and its setups",
+            id: "export-bundle-setups",
+            title: "The built game and its setups: where it is opened, the first is made ready",
+            enabled: () => built() && builtSetups.length > 0,
+            run: () => void exportBundle(true),
+          },
+        ],
+      },
       {
         label: "Export package",
         id: "export-package",

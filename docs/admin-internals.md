@@ -10,7 +10,7 @@ build-admin/admin-service workspace build-admin/web 8787 /dev/ttyACM0
 
 ## The parts
 
-- **The page** (`web/`): `app.js` the setups and commands, `live.js` the list and the map, and all texts, in English and Czech; `setups.js` how a workspace's setup follows the game's ([setups changed in Prepare](app.md#setups-changed-in-prepare)).
+- **The page** (`web/`): `app.js` the setups and commands, `live.js` the list and the map, and all texts, in English and Czech; `setups.js` how a workspace's setup follows the game's ([setups changed in Prepare](app.md#setups-changed-in-prepare)), and [bundles](setups.md#bundles).
 - **The workspace** (`src/core.cpp`): setups with their numbers, maps, and which session on which root was played from what. One command in, one new state out.
 - **The root's side** (`src/root.cpp`): `RootProxy` turns what the page asks into lines of the [console](console.md), one at a time, and checks the answers.
 - **A host**: gives both to the page.

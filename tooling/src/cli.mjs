@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { resolve, join } from "node:path";
-import { mkdir, readFile, writeFile, lstat, readdir, unlink } from "node:fs/promises";
+import { mkdir, readFile, writeFile, lstat, readdir, unlink, stat, access } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { Workspace, initProject } from "./workspace.mjs";
 import { runProject } from "./operations.mjs";
@@ -16,10 +16,11 @@ Usage: tet <command> [directory] [options]
   studio [directory]     Serve Studio and the admin page, open a browser (--no-open)
   root [directory]       Serve the admin page and the root only (--listen, --address)
   build [directory]      Verify and write .tet/game.tet and .tet/setups/
+  bundle [directory]     Build, and write .tet/game.tet-bundle: the game and its setups (--game-only: without them)
   test [directory]       Build and run scenario.json; write .tet/trace.json
   mcp [directory]        MCP server over stdio, bound to this directory
   devices                List serial devices as JSON
-  deploy [directory] --port <device>  Build and install through RootProxy
+  deploy [directory|bundle] --port <device>  Build, or take a bundle's game, and install it through RootProxy
   monitor --port <device>            Stream serial output
 Options: --json, --listen <port> (studio, root), --address <ip> (root), --no-open, --help, --version
 Node.js 24+ is required. No hosted service or agent credentials are needed.\n`;
@@ -34,6 +35,7 @@ async function main() {
       listen: { type: "string" },
       address: { type: "string" },
       port: { type: "string" },
+      "game-only": { type: "boolean" },
     },
   });
   const [command, directory, ...extra] = positionals;
@@ -111,9 +113,15 @@ async function main() {
     process.once("SIGTERM", stop);
     return;
   }
-  if (!["build", "test", "deploy"].includes(command))
+  if (!["build", "test", "deploy", "bundle"].includes(command))
     throw Error("Unknown command: " + command);
   if (command === "deploy" && !values.port) throw Error("--port is required");
+  // A bundle is deployed as it is: its game goes on the root, and its setups are for the admin page (docs/setups.md#bundles).
+  if (command === "deploy" && (await stat(root)).isFile()) {
+    const { game } = (await bundles()).readBundle(await readFile(root, "utf8"));
+    output({ ok: true, deployment: await install(values.port, game) });
+    return;
+  }
   const result = await runProject((await workspace.read()).project, {
     simulate: command === "test",
   });
@@ -152,32 +160,46 @@ async function main() {
         join("setups", setup.number + ".json"),
         JSON.stringify(setup, null, 2) + "\n",
       );
+    if (command === "bundle")
+      await save(
+        "game.tet-bundle",
+        (await bundles()).writeBundle({
+          game: result.packageBytes,
+          setups: values["game-only"] ? [] : (result.setups ?? []).map(({ file, ...setup }) => setup),
+        }),
+      );
     if (command === "test")
       await save(
         "trace.json",
         JSON.stringify({ ...result, packageBytes: undefined }, null, 2),
       );
   }
-  if (command === "deploy" && result.ok) {
-    const controller = await (
-      await import("./devices.mjs")
-    ).openDevice(values.port);
-    try {
-      await controller.request("status");
-      result.deployment = await controller.request(
-        "install-package",
-        result.packageBytes,
-      );
-    } finally {
-      await controller.close();
-    }
-  }
+  if (command === "deploy" && result.ok)
+    result.deployment = await install(values.port, result.packageBytes);
   output(
     command === "test"
       ? report(result)
       : { ...result, packageBytes: undefined },
   );
   if (!result.ok) process.exitCode = 1;
+}
+/** Installs a game's package on the root at `port`. */
+async function install(port, packageBytes) {
+  const controller = await (await import("./devices.mjs")).openDevice(port);
+  try {
+    await controller.request("status");
+    return await controller.request("install-package", packageBytes);
+  } finally {
+    await controller.close();
+  }
+}
+/** The bundles of the admin page's setups.js (docs/setups.md#bundles): beside this file in the repository, in dist/ once packed. */
+async function bundles() {
+  for (const at of ["../../admin/web/setups.js", "../dist/admin/setups.js"]) {
+    const url = new URL(at, import.meta.url);
+    if (await access(url).then(() => true, () => false)) return import(url.href);
+  }
+  throw Error("Tet is incomplete: admin/setups.js is missing");
 }
 // Whoever reads the output may stop early, as `head` does.
 process.stdout.on("error", (e) => {

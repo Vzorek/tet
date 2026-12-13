@@ -391,6 +391,24 @@ test("CLI returns failing exit status and writes successful artifacts", async (t
   );
 });
 
+test("tet bundle writes the game with its setups, or alone", async (t) => {
+  const ws = await fixture(t);
+  const cli = resolve("src/cli.mjs");
+  const { readBundle } = await import("../../admin/web/setups.js");
+  await exec(process.execPath, [cli, "bundle", ws.root, "--json"]);
+  const bundle = readBundle(await readFile(join(ws.root, ".tet/game.tet-bundle"), "utf8"));
+  // The same game as the package beside it, and the setup as `tet build` writes it.
+  assert.deepEqual(Buffer.from(bundle.game), await readFile(join(ws.root, ".tet/game.tet")));
+  assert.deepEqual(bundle.setups, [
+    JSON.parse(await readFile(join(ws.root, ".tet/setups/1.json"), "utf8")),
+  ]);
+  await exec(process.execPath, [cli, "bundle", ws.root, "--json", "--game-only"]);
+  assert.deepEqual(
+    readBundle(await readFile(join(ws.root, ".tet/game.tet-bundle"), "utf8")).setups,
+    [],
+  );
+});
+
 test(
   "Node serial adapter installs through real RootProxy over a simulated PTY",
   { skip: process.platform !== "linux" },
