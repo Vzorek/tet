@@ -149,7 +149,7 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/games/routing-game/source-generic.ts ../ts/games/routing-game/factory-generic.ts
             ../ts/games/routing-game/sink-generic.ts ../ts/games/routing-game/source-rg-box.ts
             ../ts/games/routing-game/factory-rg-box.ts ../ts/games/routing-game/sink-rg-box.ts
-            ../devices/rg_box/screen.js ../devices/rg_box/screen.d.ts
+            ../ts/games/routing-game/rg-box-screen.ts
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/trucks/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js

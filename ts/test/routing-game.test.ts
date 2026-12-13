@@ -179,3 +179,22 @@ test("the routing game's rg_box adapters render the box screen and make only sta
     await rm(out, { recursive: true, force: true });
   }
 });
+
+test("the routing game's copy of the rg_box screen helper is devices/rg_box/screen.js with its types", async () => {
+  // The folder holds its own copy, so that `tet test` and `tet studio` open it alone (docs/screens.md).
+  const devices = new URL("../../../devices/rg_box/", import.meta.url);
+  const copy = await readFile(fileURLToPath(new URL("../../games/routing-game/rg-box-screen.ts", import.meta.url)), "utf8");
+  const types = await readFile(fileURLToPath(new URL("screen.d.ts", devices)), "utf8");
+  for (const declaration of types.match(/^export interface [^]*?^}$/gm)!)
+    assert.ok(copy.includes(declaration), `the copy declares ${declaration.split("\n")[0]}`);
+
+  const module = (text: string) => import("data:text/javascript," + encodeURIComponent(text)) as
+    Promise<{ screen(view: object): string }>;
+  const original = await import(new URL("screen.js", devices).href) as { screen(view: object): string };
+  const copied = await module(ts.transpileModule(copy, { compilerOptions: { target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.ESNext } }).outputText);
+  const panel = { title: "t", body: "b", buttons: { primary: { label: "p", enabled: false }, back: { label: "x" } } };
+  for (const view of [{}, { ...panel, card: [{ try: ["primary"], repeat: 2 }], sound: { cue: "points", id: "won" },
+    status: { label: "A", countdownSeconds: 3 }, popup: panel, extra: 1 }])
+    assert.equal(copied.screen(view), original.screen(view));
+});

@@ -99,6 +99,10 @@ render: paused => JSON.stringify({
 
 A text that is too long shows as `Display format error`. So does JSON over 4096 bytes.
 
+`devices/rg_box/screen.js` makes this JSON from a typed view (`screen.d.ts`): `screen({ title, body, buttons, ... })`.
+
+A game folder that `tet test` or `tet studio` opens holds all its code: `tet` reads only the folder's `.ts` and `.json` files. To use a helper of `devices/` there, copy it into the folder as a `.ts` file, with its types, as the routing game does with `ts/games/routing-game/rg-box-screen.ts`; `ts/test/routing-game.test.ts` checks that this copy encodes as the original does.
+
 ### The Logic boards
 
 A `logic-v2.0` and a `logic-v2.1` have the same buttons, two LED strips and a buzzer, on other pins. They have the same screen, so one file serves both: name it for the family `logic`, which stands for both device types.

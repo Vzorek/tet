@@ -1,5 +1,5 @@
 import type { Adapter, AdapterInput, GuestRefusal, GuestType } from "../authoring.js";
-import { screen } from "../../../devices/rg_box/screen.js";
+import { screen } from "./rg-box-screen.js";
 
 /*
  * What the three router classes' device adapters share: a router as they show it, the `generic` one-line render and the
