@@ -105,7 +105,7 @@ void provisioning(const std::vector<std::uint8_t>& package) {
     Engine engine(package, scenario());
     engine.advance_to(3000);
     contains(engine.console("provision on"), "TET OK provision");
-    contains(engine.console("status"), "running=0 provisioning=1");
+    contains(engine.console("status"), "running=0 started=0 provisioning=1");
     engine.advance_to(5000);
     contains(engine.read_frame(), "\"provisioning\":true");
     contains(engine.read_frame(), "\"shown\":\"Provisioning\"");

@@ -1,4 +1,4 @@
-import {validateScenario, validateAction} from "./scenario";
+import {validateScenario, validateAction, scenarioCards} from "./scenario";
 // Actual TET execution is inside the precompiled C++ module; this worker owns replay.
 let engine: any,
   module: any,
@@ -17,8 +17,14 @@ async function rebuild() {
 }
 function action(a: any) {
   let accepted: boolean | undefined;
+  const card = () => scenarioCards(scenario).indexOf(a.card);
   if (a.type === "input") accepted = engine.dispatch(a.device, a.name);
   else if (a.type === "move") engine.move(a.device, a.x, a.y);
+  else if (a.type === "present")
+    accepted =
+      engine.present(card(), a.device, a.input ?? "tap").outcome ===
+      "Committed";
+  else if (a.type === "withdraw") engine.withdraw(card());
   else engine.command(a.name);
   extra.push({
     id: `input-${eventId++}`,
@@ -28,7 +34,11 @@ function action(a: any) {
         ? `Input: ${a.name}`
         : a.type === "move"
           ? "Device moved"
-          : `Game ${a.name}`,
+          : a.type === "present"
+            ? `Card held: ${a.card}`
+            : a.type === "withdraw"
+              ? `Card taken away: ${a.card}`
+              : `Game ${a.name}`,
     ...a,
     ...(accepted === undefined ? {} : { accepted }),
   });
@@ -112,7 +122,7 @@ self.onmessage = async ({ data: { id, method, args } }) => {
         break;
       case "dispatch": {
         const a = { ...args[0], time: frame().time };
-        validateAction(a, scenario.devices.length);
+        validateAction(a, scenario.devices.length, scenarioCards(scenario));
         if (actions.length >= 2048)
           throw new Error("Scenario action limit reached");
         action(a);

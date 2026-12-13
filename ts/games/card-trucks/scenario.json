@@ -1,0 +1,25 @@
+{
+  "seed": 7,
+  "duration": 30000,
+  "field": { "width": 80, "height": 60 },
+  "touch": 4,
+  "near": 10,
+  "devices": [
+    { "name": "Office", "className": "game", "deviceType": "laptop", "x": 40, "y": 55 },
+    { "name": "North", "className": "box", "deviceType": "reader", "x": 20, "y": 20 },
+    { "name": "South", "className": "box", "deviceType": "reader", "x": 60, "y": 40 },
+    { "name": "Ann", "device": false, "player": "trucker", "x": 25, "y": 25, "cards": [{ "name": "Truck 1" }] },
+    { "name": "Ben", "device": false, "player": "trucker", "x": 55, "y": 35, "cards": [{ "name": "Truck 2" }] }
+  ],
+  "actions": [
+    { "time": 1000, "type": "command", "name": "start" },
+    { "time": 3000, "type": "present", "card": "Truck 1", "device": 1, "input": "load" },
+    { "time": 3500, "type": "present", "card": "Truck 1", "device": 1, "input": "buy" },
+    { "time": 4000, "type": "withdraw", "card": "Truck 1" },
+    { "time": 5000, "type": "input", "device": 0, "name": "shift" },
+    { "time": 8000, "type": "present", "card": "Truck 1", "device": 2, "input": "unload" },
+    { "time": 9000, "type": "withdraw", "card": "Truck 1" },
+    { "time": 10000, "type": "present", "card": "Truck 2", "device": 2, "input": "unload" },
+    { "time": 11000, "type": "present", "card": "Truck 2", "device": 2, "input": "inspect" }
+  ]
+}

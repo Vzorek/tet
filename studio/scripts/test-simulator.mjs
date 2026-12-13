@@ -1,4 +1,5 @@
-// Tests what docs/tutorial.md tells of, on the built Studio: plays the example without a page, then in a browser.
+// Tests what docs/tutorial.md tells of, on the built Studio: plays the example and the card games without a page, then
+// the example in a browser.
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -26,6 +27,13 @@ function run(...args) {
 try {
   run(join(tet, "ts/dist/analysis/game-build-cli.js"), "--project", join(tet, "ts/games/ghostbuster/tsconfig.json"), "--out-dir", folder);
   run(join(tet, "simulator/example_tests.mjs"), "public/wasm/tet_simulator.js", folder);
+
+  for (const game of ["card-trucks", "routing-game"])
+    run(join(tet, "ts/dist/analysis/game-build-cli.js"), "--project", join(tet, `ts/games/${game}/tsconfig.json`),
+      "--out-dir", join(folder, game));
+
+  run(join(tet, "simulator/card_tests.mjs"), "public/wasm/tet_simulator.js", join(folder, "card-trucks"),
+    join(folder, "routing-game"));
 
   for (let i = 0; i < 100 && !(await fetch(env.STUDIO_URL).catch(() => null)); ++i)
     await new Promise(done => setTimeout(done, 100));

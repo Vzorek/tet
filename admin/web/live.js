@@ -281,7 +281,8 @@ export function ago(ms) { const s = Math.round(ms / 1000); return s < 90 ? `${s}
 function current() { const o = workspace.observed(); return !!live && (!o || renewing() || o.session === live.observed.session); }
 /// The session's devices, then those the root knows of besides, then those the setup has values for that have not come.
 function devices() {
-  const seen = current() ? live.devices.filter(d => d.kind !== 'guest') : [], named = new Map((known()?.list ?? []).filter(d => d.name).map(d => [d.name, d.id])), have = new Set(current() ? live.devices.map(d => d.id) : []);
+  // A simulated game's players who carry no device, only cards, are shown as its devices are (docs/admin-internals.md).
+  const seen = current() ? [...live.devices.filter(d => d.kind !== 'guest'), ...(simulated?.people?.() ?? [])] : [], named = new Map((known()?.list ?? []).filter(d => d.name).map(d => [d.name, d.id])), have = new Set(current() ? live.devices.map(d => d.id) : []);
   // A row that gives a name is the device that keeps it, once the root has heard one say so.
   const rows = workspace.planned().map(p => ({ ...p, id: p.id || named.get(p.name) || '' }));
   const others = (known()?.list ?? []).filter(d => !have.has(d.id)).map(d => ({ id: d.id, kind: d.state, class: d.class, type: d.type, heard: d.heard, name: '', values: rows.find(row => row.id === d.id)?.values ?? '', broken: false }));
