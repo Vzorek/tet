@@ -191,11 +191,11 @@ roll-call/class-1.js 673f7b9c50266ca70b74beb8bf3e2530da14979d94b11d582edce846172
 roll-call/class-2.js e8485e36220c2fa0875501a3ad9492430e0c8463efeb90078ee36a3b96560b47
 roll-call/adapter-member-generic.js 9c941a708bfc2f770146aeb7d3a8af255b258fc2b1ca9676bcf5024dc7af583d
 roll-call/package.bin a207484537515a2dc72afc9a2e534e6ea528b15a1f621a9345544fde1e9960b5
-routing-game message GAME1022 ts/games/routing-game/game.ts:167:25 Guest class "truck" is hosted by "factory", "sink", "source".
+routing-game message GAME1022 ts/games/routing-game/game.ts:168:25 Guest class "truck" is hosted by "factory", "sink", "source".
 routing-game/class-1.js f9303ad7b4957f454b46ab9a456210cd6c6811fde28fcff2be97a381a36587bf
 routing-game/class-2.js 2496bd0f9a4a976c1a0ff6e4b10365f2e438edbde274b3f310f7d0a1fb2f41c9
 routing-game/class-3.js 8781001cb3c598bf261fb92cb6416d6e6adb6d8e5944b2770da764f3fda271b7
-routing-game/class-4.js 6fc9d68d56a5e733c8a6dc10d4ab8c88739b2a4d37ea4d8634caa9cf361882b0
+routing-game/class-4.js 55e0afcf61de3b1676336a1dcc88b6c92b6116c1320dc924db134b339903c90f
 routing-game/class-5.js 70851dee4bce5b6c3229fcd94308da7fc9faa50bd645e235e0ec42c26ec7d35c
 routing-game/adapter-game-generic.js 197cd2debdf482b37ccccf3d51a9f0568c2ffe4b1ac6a92a75010f623b736d80
 routing-game/adapter-source-generic.js c7f3f21a93bb69501562f732ba784d46d9073f862a58b57f81501f125d83d83e
@@ -204,7 +204,7 @@ routing-game/adapter-factory-generic.js cc2dfc0cf8bfdeead6f449d706d003adb0042380
 routing-game/adapter-factory-rg_box.js eb5e2eac8dd2442bbade302214213ed68f12074aa48a05a26aa87a4c726f996e
 routing-game/adapter-sink-generic.js 8b22b9761e01a9da2fd330affd76b91ee83233e7b8841ff80c4e7115a515d21e
 routing-game/adapter-sink-rg_box.js 512175904323a2358326eefaccd1b55503e3eb68299104b381d2bb8ebca19f0e
-routing-game/package.bin da4cbd33574f713838e396ea686f4b5d7ecdf7509d0164dbcc1a058995324506
+routing-game/package.bin b94543c34db4387b8e46e64c9dfa51bf34492090a85ee5e1353e66738647f682
 routing-game/setup-1.json 387c54cbcab10403ac2820421b0a455dbe46fe3c04c2d8cc3ad7e7525b0610dc
 schedule/class-1.js b651c63a89062ee22495ff0c598406c6d420382de1f15cbe511f82d189811fff
 schedule/class-2.js 4ee77e19da99e37e1a78755f30c7ef504ae69ca0372d17904853422ba0362500

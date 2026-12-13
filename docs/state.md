@@ -39,6 +39,8 @@ NOTE: devices read `global` state of each other only through [`all`](#other-devi
 - **`number`**, **`Flag`**, **`Sum`**, **`device`**: a number; a number from 0 to 1, which `raise` sets to 1; a number from 0 up, which `add` raises; the id of a device or none. Rules test a `Flag` and a `Sum` as numbers, and neighbors and invariants read them. A screen reads a `Flag` as true or false.
 - **`oneOf(<names>, [<initial>])`**: one of a list of names, a named state, wherever a `number` goes. See [oneOf](#oneof).
 - **`ring`**, **`stack`**, **`array`**: lists of numbers or devices. Only in `local`.
+- **`log(<capacity>, <record>)`**: a ring of records, each with several fields, one of them maybe a `time()`. Only in
+  `local`. See [log](#log).
 - **Merging types**: data that many devices change at once. Tet joins their changes into one result. For the [values of the game](#values-of-the-game).
 
 ### oneOf
@@ -54,6 +56,30 @@ it by name: `heading.is("up")`, `heading.isNot("down")`, `heading.set("left")`, 
 list the setup gives, by what picks one of its names: `teamNames[1]`, a `setup.key` param, an `event.key` value. It is
 not computed with. A screen, a JS callback and an invariant read it as the number. A name the list lacks is refused
 where it is written (`placeOf` in `ts/analysis/authoring.ts`).
+
+### log
+
+```ts
+visits: log(8, { where: { max: 30 }, when: time(), load: { max: 6 }, duty: { max: 15 } }),
+visits.append({ where: router.state.id, load: truck.state.local.load, duty: game.params.duty })
+visits.last().where.is(router.state.id)
+```
+
+A ring of up to `<capacity>` records: appending to a full log drops the oldest. A record's field is a number up to
+its `max`, one of names (`oneOf(names)`, without a start), or `time()`: the game time, in whole seconds up to 65,535
+(18 h), of the event that appends the record, which records its time for it, so that every device replaying the event
+stamps the same. `append` gives every field but the time. A field of `last()` or `at(i)` is tested as a container's
+element is (`is`, `isNot`, `atLeast`, `atMost`, `inBits`, `notInBits`), and is an operand; a read past the size fails
+the condition.
+
+A record is one element of the ring: its fields packed in declaration order from bit 0, each in the fewest bits of its
+max, at most 32 bits in all. All ones marks an empty slot, so a record that could be all ones takes one bit more. The
+routing truck's record is 5 + 16 + 3 + 4 = 28 bits, eight of them 28 B. The build refuses a value that may not fit its
+field: a literal or field whose declared max is above the field's. A screen, a JS callback and the card read a record
+as its packed number. The build packs and unpacks with shifts in the class's code (`log` in
+`ts/analysis/device-class.ts`, `packed` in `ts/analysis/runtime-game.ts`), so devices keep it as any ring element.
+
+`time()` is only a field of a record. A time field of its own, with tests such as passed or within, is not built.
 
 ## Who decides
 

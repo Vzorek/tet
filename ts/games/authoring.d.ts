@@ -514,6 +514,20 @@ export interface ListField<T> extends ContainerField<T> {
   pop(): Action;
   clear(): Action;
 }
+/** A `log` (docs/state.md#log): records, each field of its record tested as a container element is. */
+export interface LogField<F> extends Scoped<"local"> {
+  size(): ReadableU32Field & Captured<number>;
+  /** Record `index`, a literal below the capacity. */
+  at(index: number): RecordElement<F>;
+  last(): RecordElement<F>;
+  /** Appends a record, every field but its time, which is the event's game time; a full log drops its oldest. */
+  append(record: { readonly [K in keyof F as F[K] extends TimeCodec ? never : K]:
+    F[K] extends OneOfCodec<infer L> ? KeyOperand<L> : U32Operand }): Action;
+  pop(): Action;
+  clear(): Action;
+}
+/** A record of a log: its fields, each an element value. A read past the log's size fails the condition. */
+export type RecordElement<F> = { readonly [K in keyof F]: ElementValue };
 export interface ArrayField<T> extends ContainerField<T> {
   set(index: number, value: ElementOperand<T>): Action;
 }
@@ -593,7 +607,7 @@ type OwnCodec = NumberCodec | OneOfCodec<any> | FlagCodec | SumCodec | DeviceCod
 /** A class's state, in groups by who sees it (docs/state.md). One name is in one group. */
 export interface StateGroups {
   /** Its device. */
-  readonly local?: Readonly<Record<string, OwnCodec | ContainerCodec<any, any>>>;
+  readonly local?: Readonly<Record<string, OwnCodec | ContainerCodec<any, any> | LogCodec<any>>>;
   /** Devices near it too. */
   readonly neighborhood?: Readonly<Record<string, OwnCodec>>;
   /** The whole game. With a full root. */
@@ -602,7 +616,7 @@ export interface StateGroups {
 /** The state of the game (docs/state.md). */
 export interface GameStateGroups {
   /** The root. */
-  readonly local?: Readonly<Record<string, OwnCodec | ContainerCodec<any, any>>>;
+  readonly local?: Readonly<Record<string, OwnCodec | ContainerCodec<any, any> | LogCodec<any>>>;
   /** The whole game; any device changes it. */
   readonly global?: Readonly<Record<string, FlagCodec | SumCodec | SharedValueCodec<any> | KeyedCodec<any, any> | IndexedCodec<any>>>;
 }
@@ -617,6 +631,7 @@ type Handle<C, G extends FieldScope> =
   : C extends SumCodec ? CounterField<G>
   : C extends DeviceCodec ? DeviceField<G>
   : C extends OneOfCodec<infer L> ? OneOfField<L, G>
+  : C extends LogCodec<infer F> ? LogField<F>
   : C extends ContainerCodec<"ring" | "stack", infer T> ? ListField<T>
   : C extends ContainerCodec<"array", infer T> ? ArrayField<T> : U32Field<G>;
 /** A class's fields in their groups: `player.state.local.hp`. */
@@ -672,11 +687,12 @@ export declare function defineGame<const S extends GameStateGroups = Record<neve
  * Containers keep their methods. A callback must not keep anything between calls: every device runs it alike.
  */
 export type StateValues<S extends CodecMap> = {
-  -readonly [K in keyof S as S[K] extends ContainerCodec<any, any> | SharedValueCodec<any> ? never : K]:
+  -readonly [K in keyof S as S[K] extends ContainerCodec<any, any> | LogCodec<any> | SharedValueCodec<any> ? never : K]:
     S[K] extends FlagCodec ? boolean : S[K] extends DeviceCodec ? DeviceId | 0 : number;
 } & {
-  readonly [K in keyof S as S[K] extends ContainerCodec<any, any> ? K : never]:
-    S[K] extends ContainerCodec<"ring" | "stack", infer T> ? ListValues<T>
+  readonly [K in keyof S as S[K] extends ContainerCodec<any, any> | LogCodec<any> ? K : never]:
+    S[K] extends LogCodec<any> ? ListValues<number>
+    : S[K] extends ContainerCodec<"ring" | "stack", infer T> ? ListValues<T>
     : S[K] extends ContainerCodec<"array", infer T> ? ArrayValues<T> : never;
 };
 /**
@@ -862,6 +878,18 @@ export declare function stack(capacity: number, element: DeviceCodec): Container
  * in `local`.
  */
 export declare function array(size: number, element: ElementRange, fill?: number): ContainerCodec<"array", number>;
+/**
+ * Up to `capacity` records (1 to 255), a ring of them: appending to a full log drops its oldest. Each field is a number
+ * up to its `max`, one of names (`oneOf(names)`) or a `time()`; together at most 32 bits. Only in `local`.
+ * `visits: log(8, { where: oneOf(routers), when: time(), load: { max: 6 } })` (docs/state.md#log).
+ */
+export declare function log<const F extends RecordFields>(capacity: number, fields: F): LogCodec<F>;
+/** A record's game time in whole seconds, up to 65,535 (18 h); the event that appends the record stamps it. */
+export declare function time(): TimeCodec;
+export interface TimeCodec { readonly kind: "time" }
+/** The fields of a log's record. */
+export type RecordFields = Readonly<Record<string, { readonly max: number } | OneOfCodec<any> | TimeCodec>>;
+export interface LogCodec<F extends RecordFields> extends Codec<readonly number[]> { readonly kind: "log"; readonly fields: F }
 export declare function array(size: number, element: DeviceCodec): ContainerCodec<"array", DeviceId>;
 // Only in the game's `global`: many devices change one.
 export declare function Bounded(range: NumberRange, initial?: number): SharedValueCodec<BoundedField>;

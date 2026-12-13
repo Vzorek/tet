@@ -102,7 +102,9 @@ An action changes state: `<field>.<change>(...)`. An array of actions is done as
 - **number**: `set`, `add`, `subtract`. They stop at the field's limits, except in a [transaction](#transactions)'s halves, where a change past a limit refuses the trade. `addClamped` and `subtractClamped` add and subtract but stop at the limits there too: `charge.subtractClamped(drain)` empties what holds less than `drain`. Whichever the change, one that eats into what open transactions hold back fails the action.
 - **`Flag`**: `raise`. **`Sum`**: `add`.
 - **`device`**: `set`, `clear`.
+- **`oneOf`**: `set(<name>)`, by name ([oneOf](state.md#oneof)).
 - **`ring`**, **`stack`**: `append`, `pop`, `clear`. A full ring forgets its oldest; a full stack refuses the event. **`array`**: `set(<index>, <value>)`.
+- **`log`**: `append({ <field>: <amount>, ... })`, every field but its `time()`, which the event's game time stamps; `pop`, `clear` ([log](state.md#log)).
 
 An amount is a number, a field, a param or an input.
 

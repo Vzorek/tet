@@ -155,13 +155,30 @@ struct State {
 /// number takes one byte, the game's round two.
 enum TruckField : std::size_t { CardColour, Duty, Round, Intact = 4, Load, Visits };
 
-/// A visit log, oldest first: a ring of eight 5-bit router numbers at `offset`, after the numbers.
+/// A visit record of the log: its router (5 bits), game second (16), load on arrival (3) and duty charged (4).
+struct Record {
+    std::uint32_t where, when, load, duty;
+};
+
+/// The visit log, oldest first: a ring of eight 28-bit records at `offset`, after the numbers.
+std::vector<Record> records(const bayou::CardImage::Slot& slot, std::size_t offset = Visits) {
+    const bayou::ContainerLayout ring{.capacity = 8, .bits = 28, .offset = offset, .max = (1u << 28) - 2};
+    std::vector<Record> out;
+
+    for (std::size_t i = 0; i < bayou::container::size(slot.state, ring); ++i) {
+        const auto value = static_cast<std::uint32_t>(bayou::container::element(slot.state, ring, i));
+        out.push_back({value & 31, (value >> 5) & 0xffff, (value >> 21) & 7, (value >> 24) & 15});
+    }
+
+    return out;
+}
+
+/// The routers of the visit log, oldest first.
 std::vector<std::uint32_t> visits(const bayou::CardImage::Slot& slot, std::size_t offset = Visits) {
-    const bayou::ContainerLayout ring{.capacity = 8, .bits = 5, .offset = offset, .max = 25};
     std::vector<std::uint32_t> out;
 
-    for (std::size_t i = 0; i < bayou::container::size(slot.state, ring); ++i)
-        out.push_back(static_cast<std::uint32_t>(bayou::container::element(slot.state, ring, i)));
+    for (const auto& record : records(slot, offset))
+        out.push_back(record.where);
 
     return out;
 }
@@ -386,6 +403,18 @@ struct Field {
                                                                         : "hop";
         out.loaded = truck.load() > had;
         out.unloaded = truck.load() == 0 && had > (out.arrival == "hop" ? 1u : 0u);
+
+        // A visit that did not crash the truck is recorded: here, at a game second not before the last, its load on
+        // arrival and the duty, none on a stay.
+        if (out.arrival != "crash") {
+            const auto now = records(truck.slot);
+            require(!now.empty() && now.back().where == i - 1 && now.back().load == had &&
+                        now.back().duty == (out.arrival == "stay" ? 0u : truck.slot.state[Duty]) &&
+                        now.back().when >= (before.events && !records(before).empty() ? records(before).back().when : 0) &&
+                        now.back().when < 0xffff,
+                    "the visit is recorded on the card");
+        }
+
         return out;
     }
 

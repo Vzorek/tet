@@ -5,7 +5,7 @@ import {
   argOf, argsOf, callIn, entriesOf, itemsOf, literalOf, locAt, ownerOf, type Definition, type Expr,
 } from "./definition.js";
 import {
-  InvalidDefinition, applications, callbackPartNames, containerActions, ruleArms, type CallbackEffect, type CallbackPart, type Action, type AdapterDeclaration, type Application, type Callback, type Capture, type Container, type DeviceTypeBudget, type EnvironmentInitializer, type FieldScope,
+  InvalidDefinition, applications, callbackPartNames, containerActions, ruleArms, type CallbackEffect, type CallbackPart, type Action, type AdapterDeclaration, type Application, type Callback, type Capture, type Container, type RecordPart, type DeviceTypeBudget, type EnvironmentInitializer, type FieldScope,
   type Initializer, type GameModel, type NeighborCondition, type NeighborhoodDeclaration, type ObservationKind, type Operand,
   type Operation, type PackageMetadata, type PhysicalField, type ScheduleStep, type Predicate, type TransactionRole,
   type Corrections, type RuleArm, type RootTimelineEvent, type SetupKey, type SetupSource, type SharedValue, type DeviceValues, type NamesList, type Nested, sharedKinds, sharedOperations, type Target,
@@ -277,7 +277,7 @@ export function readDeviceClasses(
     ["event.device", 0], ["state.device", 0],
     ["DeviceField.set", 1], ["DeviceField.clear", 0], ["DeviceField.is", 1], ["DeviceField.isNot", 1],
     ["DeviceField.present", 0], ["DeviceField.absent", 0], ["ElementValue.is", 1], ["ElementValue.isNot", 1],
-    ["ElementValue.inBits", 1], ["ElementValue.notInBits", 1],
+    ["ElementValue.inBits", 1], ["ElementValue.notInBits", 1], ["RecordElement.field", 1], ["state.time", 0],
   ]);
   /**
    * An arm of an event's action: its index path through `guards`, `match` and sequences (`_` for the implicit empty arm
@@ -1000,11 +1000,12 @@ export function readDeviceClasses(
           gameValues.push({ name, codec, factory, game, fieldCode: () => ++fieldCode });
           continue;
         }
-        if (factory === "ring" || factory === "stack" || factory === "array") {
+        if (factory === "ring" || factory === "stack" || factory === "array" || factory === "log") {
           if (scope !== "local") fail(codec, `A ${factory} is only in the group local.`);
-          (game.containers ??= []).push(container(codec, name, factory));
+          (game.containers ??= []).push(factory === "log" ? log(codec, name) : container(codec, name, factory));
           continue;
         }
+        if (factory === "time") fail(codec, "A time is a field of a log's record: log(8, { when: time(), ... }).");
         if (factory === "keyed" || factory === "indexed") fail(codec, `Only the game's global state holds ${factory} values.`);
         if (!["number", "oneOf", "Flag", "Sum", "device"].includes(factory)) {
           fail(codec, `The group ${scope} has no ${factory}: it holds number, oneOf, Flag, Sum and device. The game's global state has Max and the like.`);
@@ -1306,6 +1307,44 @@ export function readDeviceClasses(
     if (device && fillNode) fail(fillNode, "A device array holds none at first: it takes no fill value.");
     const fill = fillNode ? u32(fillNode, "array fill", min, max) : min;
     return { name, kind, capacity, bits, device, min, max, fill, node: nodeOf(codec) };
+  }
+
+  /**
+   * A `log` (docs/state.md#log): a ring of records, each field a number up to its max (`{ max }`, or a `oneOf`'s names)
+   * or a `time()`, packed in declaration order from bit 0 into one element of at most 32 bits. Its all-ones value marks
+   * an empty slot: a record never holds it when a field's max is below its own all-ones, else one more bit is kept.
+   */
+  function log(codec: Call, name: string): Container {
+    const [capacityNode, fieldsNode] = argsOf(codec);
+    if (codec.args.length !== 2) fail(codec, "log takes a capacity and its record's fields.");
+    const capacity = u32(capacityNode, "log capacity", 1, 255);
+    const fields = entriesOf(fieldsNode);
+    if (!fields?.size) fail(fieldsNode, "Declare a log's record as a static object of its fields.");
+    const record: RecordPart[] = [];
+    let shift = 0;
+    for (const [field, node] of fields) {
+      identifier(node, field, "record field name");
+      const call = callIn(node.value);
+      let max: number;
+      let time = false;
+      if (call?.kind === "state.time") {
+        if (call.args.length) fail(node, "time() takes nothing: it holds the event's game time in seconds.");
+        max = 0xffff;
+        time = true;
+      } else if (call?.kind === "state.oneOf") {
+        if (call.args.length !== 1) fail(node, "A record's oneOf takes its names only: a record has no start.");
+        max = namesOf(argOf(call, 0), "names of oneOf").room - 1;
+      } else {
+        max = u32(properties(node, ["max"], "a record field").get("max"), "record field maximum", 1);
+      }
+      const bits = Math.max(1, Math.ceil(Math.log2(max + 1)));
+      record.push({ name: field, shift, bits, max, ...time ? { time } : {} });
+      shift += bits;
+    }
+    const bits = shift + (record.some(part => part.max < 2 ** part.bits - 1) ? 0 : 1);
+    if (bits > 32) fail(fieldsNode, `A log's record holds at most 32 bits; this one needs ${bits}.`);
+    if (record.filter(part => part.time).length > 1) fail(fieldsNode, "A record has at most one time.");
+    return { name, kind: "ring", capacity, bits, device: false, min: 0, max: 2 ** bits - 2, fill: 0, node: nodeOf(codec), record };
   }
 
   /**
@@ -1706,13 +1745,18 @@ export function readDeviceClasses(
 
     /** `c.at(i)`, `i` a literal within its capacity, `c.last()` or `c.size()`: a container read as an operand. */
     function containerElement(input: Expr | undefined): Operand & { device: boolean } | undefined {
-      const call = callIn(input?.value);
+      let call = callIn(input?.value);
+      // A field of a log's record, of the element that owns it.
+      const field = call?.kind === "RecordElement.field" ? literalOf(argOf(call, 0)) as string : undefined;
+      if (call && field !== undefined) call = callIn(ownerOf(call).value);
       const kind = call?.kind;
       if (!call || !kind || !["ContainerField.at", "ContainerField.last", "ContainerField.size"].includes(kind)) return;
       const { code, container } = ownContainer(call);
       if (kind === "ContainerField.size") return { value: 0, container: code, device: false };
       const position = kind === "ContainerField.last" ? -1 : u32(argOf(call, 0), "element index", 0, container.capacity - 1);
-      return { value: 0, container: code, position, device: container.device };
+      if (container.record && field === undefined) fail(input, `Name a field of ${container.name}'s record: ${container.name}.last().${container.record[0].name}.`);
+      const part = container.record?.find(item => item.name === field);
+      return { value: 0, container: code, position, device: container.device, ...part ? { part } : {} };
     }
 
     function targetCode(value: unknown): number | undefined {
@@ -2281,7 +2325,7 @@ export function readDeviceClasses(
       }
       if (literalOf(input) !== undefined) return { value: u32(input, "update amount") };
       const element = containerElement(input);
-      if (element) return { value: 0, container: element.container, position: element.position };
+      if (element) return { value: 0, container: element.container, position: element.position, ...element.part ? { part: element.part } : {} };
       const call = callIn(input?.value, "CapturedList.at");
       if (call) {
         const slot = captureSlot(ownerOf(call), captures);
@@ -2686,6 +2730,7 @@ export function readDeviceClasses(
         const read = has ? { container: has.code, device: has.container.device, position: undefined } : containerElement(ownerOf(guard));
         if (read) {
           return push({ source: "container", code: read.container!, index: read.position, test: containerTests[kind],
+            ..."part" in read && read.part ? { part: read.part } : {},
             ...read.device ? deviceId(argOf(guard, 0), captures) : operand(argOf(guard, 0), captures) });
         }
         if (kind.startsWith("DeviceField.")) {
@@ -2998,6 +3043,26 @@ export function readDeviceClasses(
           if (!input) fail(call, "Give the element.");
           return container.device ? deviceId(input, captures) : operand(input, captures);
         };
+        if (kind.endsWith(".append") && container.record) {
+          // A log's record: each field but the time, which the event's game time stamps, bounded to its bits.
+          const given = entriesOf(argOf(call, 0));
+          const parts = container.record.filter(part => !part.time);
+          if (!given) fail(call, `Append a record to ${container.name}: { ${parts.map(part => `${part.name}: …`).join(", ")} }.`);
+          for (const [name, node] of given) {
+            if (!parts.some(part => part.name === name)) fail(node, `${container.name}'s record has no field "${name}" to give${container.record.some(part => part.name === name && part.time) ? ": its time is the event's" : ""}.`);
+          }
+          const args = parts.map(part => {
+            const node = given.get(part.name);
+            if (!node) fail(call, `Give the record's ${part.name}.`);
+            const item = operand(node, captures);
+            const most = item.valueField !== undefined ? game.fields[item.valueField - 1].max ?? maxU32
+              : item.capture !== undefined ? [...captures?.slots.values() ?? []].find(slot => slot.descriptor.code === item.capture)?.descriptor.max ?? maxU32
+              : item.container !== undefined ? item.part?.max ?? game.containers![item.container - 1].max : item.value;
+            if (most > part.max) fail(node, `The record's ${part.name} holds at most ${part.max}; this may be ${most}.`);
+            return item;
+          });
+          return { code, kind: "append", value: 0, args, record: container.record };
+        }
         if (kind.endsWith(".append")) return { code, kind: "append", ...element(argOf(call, 0)) };
         if (kind.endsWith(".pop") || kind.endsWith(".clear")) return { code, kind: kind.endsWith(".pop") ? "pop" : "clear", value: 0 };
         const index = u32(argOf(call, 0), "element index", 0, container.capacity - 1);
@@ -3265,9 +3330,10 @@ export function readDeviceClasses(
       const judgement = judged && declaredRoot !== "partial" ? judgedMerge(judged) : undefined;
       const reconcile = updates;
       // elapsed(), a timer and its start read the event's recorded game time, the payload word after the inputs; a start
-      // counts its give-up time from it.
+      // counts its give-up time from it; a log's time stamps it.
       const timed = guards.some(guard => ["elapsed", "due", "Stale.heardWithin"].includes(guardKind(guard))) ||
-        apply.some(item => item.kind === "schedule") || starts.length > 0 || usesApi(apply, predicateCodes);
+        apply.some(item => item.kind === "schedule" || !!item.record?.some(part => part.time)) || starts.length > 0 ||
+        usesApi(apply, predicateCodes);
       /** Whether an amount is the device's own state. */
       function ownState(item: Action | Predicate) {
         return (item as Operand).container || item.valueField && game.fields[item.valueField - 1].section !== "params";
@@ -3442,7 +3508,7 @@ export function readDeviceClasses(
       const rule = ruleOf(argOf(call, 1)!, guardOf(call), captures, "reaction", `${timelineEvent.name}Reaction`);
       // It reads the game time its device records with the timeline event: to schedule from it, test elapsed(), or give
       // it to a callback's api.
-      const timed = ruleArms(rule).some(arm => arm.apply.some(item => item.kind === "schedule") ||
+      const timed = ruleArms(rule).some(arm => arm.apply.some(item => item.kind === "schedule" || !!item.record?.some(part => part.time)) ||
         arm.predicates.some(code => game.predicates[code - 1].source === "time") || usesApi(arm.apply, arm.predicates));
       const physical = [...captures.slots.values()].map(slot => slot.descriptor).filter(item => item.observe?.kind === "physical");
       (game.reactions ??= []).push({ timelineEvent: timelineEvent.code, ...rule, sourceNode: nodeOf(call),

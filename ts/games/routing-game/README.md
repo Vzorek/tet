@@ -25,7 +25,8 @@ The rules are in [RULES.md](RULES.md). `game.ts` maps them so:
 | Storage, its capacity shown | `stock1`–`stock3` and `stockOut`; `capacity`, only shown |
 | Each second, start; finish after the duration | Event `start`, which the adapter's `tick` makes, starts the timer `finish` |
 | Truck: one colour, a load, crashed | Guest class `truck` on a card: `colour` from the card's colour, `load`, `intact` |
-| A visit, steps 2–7 | The truck's `onEnter` for each router class: a hop over no link crashes it (a transaction of `intact` into the router's `crashes`); a tap again at the same router pays no duty; any other arrival pays `duty` (`subtractClamped`). Then the cargo by its colour: unload the whole load, or load as much as fits (`moveUpTo`) |
+| A visit, steps 2–6 | The truck's `onEnter` for each router class: a hop over no link crashes it (a transaction of `intact` into the router's `crashes`); a tap again at the same router pays no duty; any other arrival pays `duty` (`subtractClamped`). Then the cargo by its colour: unload the whole load, or load as much as fits (`moveUpTo`) |
+| Record, step 7 | `visits`, a [log](../../../docs/state.md#log) of the last eight visits on the card: `where` (the router's `id`), `when` (the game second), `load` (on arrival) and `duty` (the duty charged, 0 on a tap again). 28 bits a record, 28 B in all |
 | Win, shown by every router | The sink's `finish` raises the game's `won`, which every router's adapter shows |
 | Round time; outside it, visits refused; lost when time runs out | The schedule's prepared pause at `gameTime(game.params.round)`: every router takes it by its own clock, also one out of the root's reach, and a paused run refuses every visit. While the round runs, a router shows the time left (`game.left`); once the game time reaches `round`, it shows `WON` or, without a win, `LOST` (the box: `Lost`) |
 
@@ -37,7 +38,10 @@ Where the port departs from the rules:
 
 - **The organizer may start the game again** after the round's pause; visits are then accepted again, and routers go
   on showing the round's end.
-- **The visit record keeps only router ids.** `visits` holds the last eight routers, not when, how much moved, or the
-  duty paid.
+- **The visit record keeps the load on arrival, not the amount moved,** and the duty charged, not the duty paid. A
+  visit's actions read the state before it, so the record cannot see what its own transaction moved. Both follow from
+  the records: the duty paid is the smaller of `duty` and `load`, and the amount moved is the next record's `load`
+  less this one's after the duty paid (for the last record, the truck's `load` now). Only the last eight visits are
+  kept.
 - **Only a 3-router setup.** `setup.ts` is a short chain of three routers, not the current round's sixteen; a
   setup of those would list `A`–`P` and their 32 links.

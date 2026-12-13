@@ -44,11 +44,13 @@ test("the routing game builds for a full root in the default mode, with truck gu
     assert.notEqual(bytes.readUInt32LE(bytes.length - 4), 0, "the setup key of round");
 
     // The generated guards: `finish` is due at `start`'s recorded game time plus the setup's duration, and a crash
-    // tests the bit of the truck's last router in the host's links.
+    // tests the bit of the truck's last router, the `where` of its log's last record, in the host's links. A visit
+    // appends its record: the router, the game second, the load on arrival and the duty charged.
     const source = await readFile(join(out, "class-3.js"), "utf8");
     assert.match(source, /n\.set\(\d+, n\.eventTime\(\)\); n\.add\(\d+, n\.read\(\d+\)\);/);
     const truck = await readFile(join(out, "class-4.js"), "utf8");
-    assert.match(truck, /!bit\(n\.read\(\d+, 2, 0\), n\.capture\(\d+, 0\)\)/);
+    assert.match(truck, /!bit\(\(\(n\.read\(\d+, 2, 0\) >>> 0\) & 31\), n\.capture\(\d+, 0\)\)/);
+    assert.match(truck, /n\.set\(0, n\.capture\(\d+, 0\) \+ Math\.min\(65535, Math\.floor\(n\.eventTime\(\) \/ 1000\)\) \* 32 \+ n\.read\(\d+\) \* 2097152 \+ n\.read\(\d+\) \* 16777216, 0\)/);
     // The truck's visit is its one `enter` at each router class, an arm of its guards and match an event, tried in
     // order: at a source five, at a factory and the sink nine. The crash is arm 0. Each cargo leg moves as much as
     // fits, at most its data word. The arms' reads, 63 captures, fit a class's 64. Names stay off the device.

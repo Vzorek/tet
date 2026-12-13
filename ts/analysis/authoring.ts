@@ -85,7 +85,7 @@ const sharedMethods: Record<string, Methods> = {
   Max: { max: "SharedValue.max" }, Min: { min: "SharedValue.min" }, Latest: { set: "SharedValue.set" },
 };
 /** The types of state, as docs/state.md names them. */
-export const stateTypes = ["number", "oneOf", "device", "ring", "stack", "array", ...Object.keys(sharedMethods), "keyed", "indexed"];
+export const stateTypes = ["number", "oneOf", "device", "ring", "stack", "array", "log", "time", ...Object.keys(sharedMethods), "keyed", "indexed"];
 const sharedReads: Methods = { atLeast: "SharedValue.atLeast", atMost: "SharedValue.atMost" };
 const elementMethods: Methods = {
   atLeast: "ReadableU32Field.atLeast", atMost: "ReadableU32Field.atMost", is: "ElementValue.is", isNot: "ElementValue.isNot",
@@ -288,6 +288,28 @@ export function createAuthoring(): Authoring {
           at: { value: (...args: unknown[]) => element("ContainerField.at", args, target, device) },
           last: { value: (...args: unknown[]) => element("ContainerField.last", args, target, device) },
           has: { value: (...args: unknown[]) => record("ContainerField.has", args, target) },
+        });
+      }
+      case "log": {
+        // A record element's fields are element values of their own (`visits.last().where`).
+        const fields = Object.keys(plain(callOf(codec)!.args[1]) ? callOf(codec)!.args[1] as object : {});
+        const target = own(ref, { pop: "ListField.pop", clear: "ListField.clear" });
+        // A oneOf field of the record takes a name of its literal list as its place.
+        const given = callOf(codec)!.args[1] as Record<string, unknown>;
+        Object.defineProperty(target, "append", { enumerable: false, value: (value: unknown) => record("ListField.append",
+          [plain(value) ? Object.fromEntries(Object.entries(value).map(([name, item]) => [name,
+            kindOf(given?.[name]) === "state.oneOf" ? placeOf(callOf(given[name])!.args[0], item) : item])) : value], target) });
+        const recordOf = (kind: string, args: unknown[]) => {
+          const item = record(kind, args, target);
+          for (const name of fields) {
+            Object.defineProperty(item, name, { value: record("RecordElement.field", [name], item, elementMethods), enumerable: false });
+          }
+          return item;
+        };
+        return Object.defineProperties(target, {
+          size: { value: (...args: unknown[]) => record("ContainerField.size", args, target, u32Reads) },
+          at: { value: (...args: unknown[]) => recordOf("ContainerField.at", args) },
+          last: { value: (...args: unknown[]) => recordOf("ContainerField.last", args) },
         });
       }
       default: return own(ref, { ...u32Reads, ...u32Writes });

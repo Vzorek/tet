@@ -1,5 +1,5 @@
 import {
-  all, definePackage, deviceClass, gameTime, guards, match, setup, transaction, number, ring, Sum, Flag, defineGame,
+  all, definePackage, deviceClass, gameTime, guards, match, setup, transaction, number, log, time, Sum, Flag, defineGame,
 } from "../authoring.js";
 
 /*
@@ -159,7 +159,8 @@ sink.on("start", [s.local.busy.set(1),
 sink.on(sinkDone, [s.local.busy.set(0), s.global.completed.add(1), won.raise()]).precondition(s.local.busy.atLeast(1));
 
 /*
- * A truck: its colour, the one its setup row matched the card by (not read from the card itself), a load, whether it is intact and its last eight routers. The
+ * A truck: its colour, the one its setup row matched the card by (not read from the card itself), a load, whether it is
+ * intact and its last eight visits: where, when, its load on arrival and the duty charged (step 7). The
  * truck capacity is the declared max of
  * `load`, which caps what a visit loads.
  */
@@ -169,7 +170,7 @@ export const truck = deviceClass({
   state: { local: {
     load: number({ min: 0, max: 6 }, 0),
     intact: number({ min: 0, max: 1 }, 1),
-    visits: ring(8, { max: 30 }),
+    visits: log(8, { where: { max: 30 }, when: time(), load: { max: 6 }, duty: { max: 15 } }),  // where: a router id
   } },
 });
 
@@ -199,39 +200,39 @@ const crashSink = cargo().move(truck.state.local.intact, s.local.crashes, 1);
  * carries cargo (step 5), else load where it makes it (step 6), else nothing. An empty truck at a factory whose input
  * and output are its colour skips the unload's arm, whose guards then hold no arm, and loads.
  *
- * A first visit, whose log is empty, is neither a crash nor a tap again, as reading past an empty ring fails a
+ * A first visit, whose log is empty, is neither a crash nor a tap again, as reading past an empty log fails a
  * condition. The hop does not test the links: the crash before it already did.
  */
 const fresh = truck.state.local.intact.atLeast(1);
-const last = truck.state.local.visits.last();
+const last = truck.state.local.visits.last().where;
 const pay = truck.state.local.load.subtractClamped(game.params.duty);
 const carries = truck.state.local.load.atLeast(1);
 
 truck.onEnter(source, (self, router) => guards()
   .when(all(fresh, last.isNot(router.state.id), last.notInBits(router.state.links)), crashSource)
-  .when(all(fresh, last.is(router.state.id)), [self.state.local.visits.append(router.state.id),
+  .when(all(fresh, last.is(router.state.id)), [self.state.local.visits.append({ where: router.state.id, load: aboard, duty: 0 }),
     match(self.params.colour).when(router.state.out, loadSource).else([])])
-  .when(fresh, [self.state.local.visits.append(router.state.id), pay,
+  .when(fresh, [self.state.local.visits.append({ where: router.state.id, load: aboard, duty: game.params.duty }), pay,
     match(self.params.colour).when(router.state.out, loadSource).else([])]));
 
 truck.onEnter(factory, (self, router) => guards()
   .when(all(fresh, last.isNot(router.state.id), last.notInBits(router.state.links)), crashFactory)
-  .when(all(fresh, last.is(router.state.id)), [self.state.local.visits.append(router.state.id), match(self.params.colour)
+  .when(all(fresh, last.is(router.state.id)), [self.state.local.visits.append({ where: router.state.id, load: aboard, duty: 0 }), match(self.params.colour)
     .when(router.state.in1, guards().when(carries, unload1Factory))
     .when(router.state.in2, guards().when(carries, unload2Factory))
     .when(router.state.out, loadFactory).else([])])
-  .when(fresh, [self.state.local.visits.append(router.state.id), pay, match(self.params.colour)
+  .when(fresh, [self.state.local.visits.append({ where: router.state.id, load: aboard, duty: game.params.duty }), pay, match(self.params.colour)
     .when(router.state.in1, guards().when(carries, unload1Factory))
     .when(router.state.in2, guards().when(carries, unload2Factory))
     .when(router.state.out, loadFactory).else([])]));
 
 truck.onEnter(sink, (self, router) => guards()
   .when(all(fresh, last.isNot(router.state.id), last.notInBits(router.state.links)), crashSink)
-  .when(all(fresh, last.is(router.state.id)), [self.state.local.visits.append(router.state.id), match(self.params.colour)
+  .when(all(fresh, last.is(router.state.id)), [self.state.local.visits.append({ where: router.state.id, load: aboard, duty: 0 }), match(self.params.colour)
     .when(router.state.in1, unload1Sink)
     .when(router.state.in2, unload2Sink)
     .when(router.state.in3, unload3Sink).else([])])
-  .when(fresh, [self.state.local.visits.append(router.state.id), pay, match(self.params.colour)
+  .when(fresh, [self.state.local.visits.append({ where: router.state.id, load: aboard, duty: game.params.duty }), pay, match(self.params.colour)
     .when(router.state.in1, unload1Sink)
     .when(router.state.in2, unload2Sink)
     .when(router.state.in3, unload3Sink).else([])]));
