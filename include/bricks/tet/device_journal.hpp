@@ -117,7 +117,8 @@ class BasicDeviceJournal {
     /**
      * Starts a new session: its `S` record with `control` is the first record of a new session; only once it is durable
      * are the previous session's records released. False if the ring has no room for it: the previous session then stays
-     * open, its records, control and policy as they were.
+     * open, its records, control and policy as they were. The session number is Chronicler's 8 bits: records still in
+     * the ring from 256 sessions earlier on the same device could be taken for the new session's (docs/storage.md).
      */
     bool start_session(std::span<const std::uint8_t> control) {
         const auto previous = m_session;

@@ -136,7 +136,7 @@ A class's state is at most 256 bytes in one block (`layout.ts`). A number takes 
 
 ## The journal
 
-One list of records, only ever added to (`device_journal.hpp`), kept by the component Chronicler. After a power cut the device replays it, and is where it was, but for ticks of the last 10 seconds. Each record is one letter and then:
+One list of records, only ever added to (`device_journal.hpp`), kept by the component Chronicler. After a power cut the device replays it, and is where it was, but for ticks of the last 10 seconds. Chronicler tells the journal's sessions apart by an 8-bit number, one more for each session begun (`BasicDeviceJournal::start_session`), so on a root whose journal still holds records of a session 256 runs earlier, those could be mistaken for the current run's. Each record is one letter and then:
 
 - **`S`**, **`K`**: a session begins; the register again, and on a device the class the root linked it to in this session. **`I`**: what was added to it. **`T`**: the time.
 - **`M`**: an admission, one record each, kept for the session: on the root every device it admitted, on another device its own, each with its owner number.
