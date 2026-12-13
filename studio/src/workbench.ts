@@ -45,6 +45,7 @@ import schwi from "../simulator/schwi.d.ts?raw";
 import verification from "../../ts/verification/model.ts?raw";
 import type { BuildDiagnostic } from "./diagnostics";
 import { validateProject, type Project } from "./project";
+import { projectLibs } from "./editor-files";
 
 const ROOT = "/project/";
 const uri = (name = "") => monaco.Uri.file(ROOT + name);
@@ -181,18 +182,22 @@ export async function createWorkbench(
     strict: true,
     allowNonTsExtensions: true,
   });
-  tsLanguage.typescriptDefaults.addExtraLib(
-    authoring,
-    "file:///project/authoring.d.ts",
-  );
-  tsLanguage.typescriptDefaults.addExtraLib(
-    schwi,
-    "file:///project/schwi.d.ts",
-  );
-  tsLanguage.typescriptDefaults.addExtraLib(
-    verification,
-    "file:///verification/model.ts",
-  );
+  // The editor's TypeScript knows only open files and these: Tet's declarations, and the project's own `.ts` files, so
+  // that a relative import of one nobody opened resolves as in the build (`projectLibs`).
+  const declarations = [
+    { content: authoring, filePath: "file:///project/authoring.d.ts" },
+    { content: schwi, filePath: "file:///project/schwi.d.ts" },
+    { content: verification, filePath: "file:///verification/model.ts" },
+  ];
+  let known = "";
+  function showLibs(files: Record<string, string>) {
+    const libs = [...declarations, ...projectLibs(files)];
+    const key = JSON.stringify(libs.slice(declarations.length));
+    if (key === known) return;
+    known = key;
+    tsLanguage.typescriptDefaults.setExtraLibs(libs);
+  }
+  showLibs(initial.files);
   await initUserConfiguration(
     JSON.stringify({
       "workbench.colorTheme": "Default Dark Modern",
@@ -285,6 +290,7 @@ export async function createWorkbench(
       .then(async () => {
         if (replacing) return;
         project = await snapshot();
+        showLibs(project.files);
         onChange(project);
       })
       .catch(onError);
@@ -421,6 +427,7 @@ export async function createWorkbench(
           atomic: false,
         });
         project = validated;
+        showLibs(project.files);
         await fill(validated);
         for (const [name, model] of models()) {
           if (Object.hasOwn(project.files, name))

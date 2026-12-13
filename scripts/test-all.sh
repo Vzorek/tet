@@ -133,7 +133,7 @@ test_studio() {
     [ $browser -eq 1 ] || { echo "browser tests skipped: no browser"; return 0; }
     npm --prefix studio run test:simulator || return 1
 
-    for test in browser explorer examples menu projects scenario deployment-browser runtime-problems definition-diagnostics; do
+    for test in browser explorer examples menu projects scenario deployment-browser runtime-problems definition-diagnostics editor-imports; do
         with_studio npm --prefix studio run "test:$test" || return 1
     done
 }

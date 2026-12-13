@@ -92,7 +92,7 @@ class Wide final : public Airtime::Source {
 };
 
 struct Resident {
-    Airtime airtime{bricks::tet::bayou::link_datagram_bytes};
+    Airtime airtime;
     std::vector<std::uint8_t> sent;
     std::vector<bool> flooded;
     std::vector<std::uint8_t> ttls; ///< The TTL of each frame flooded or sent toward the root.
@@ -100,7 +100,8 @@ struct Resident {
     bool writable = true;
     std::optional<std::uint8_t> most_urgent_writable; ///< Set: only frames at least this urgent are writable.
 
-    Resident() {
+    explicit Resident(bricks::tet::AirtimeConfig config = {})
+        : airtime(bricks::tet::bayou::link_datagram_bytes, config) {
         airtime.send = [this](const bricks::disnet::mesh::SendOptions& options, std::span<const std::uint8_t> payload) {
             sent.push_back(payload[0]);
             flooded.push_back(options.kind != bricks::disnet::mesh::Kind::Neighborhood);
@@ -361,6 +362,37 @@ void large_frames_cost_tokens() {
     require(mixed.sent.size() == 1 && mixed.sent[0] == 'w', "after a large frame nothing goes out until the debt is paid");
 }
 
+/// The root's transfer pays a token of an ordinary device per frame, whatever its length: a game's pieces go at 4 a
+/// second. Its other sources still pay by bytes, and residents' transfers too.
+void root_transfer_costs_a_token_a_frame() {
+    const bricks::tet::AirtimeConfig flat{.flat_transfer = true};
+    Resident root(flat);
+    Wide pieces(bricks::tet::bayou::link_datagram_bytes);
+    root.airtime.attach(pieces, Priority::Transfer);
+    root.run(0, 10'000);
+    require(root.sent.size() == 4 + 40, "full datagrams of the root's transfer go at 4 a second, after the burst");
+
+    Resident grown(flat);
+    Wide more(bricks::tet::bayou::link_datagram_bytes);
+    grown.airtime.serve(96);
+    grown.airtime.attach(more, Priority::Transfer);
+    grown.run(0, 10'000);
+    require(grown.sent.size() >= 40 && grown.sent.size() <= 4 + 40,
+            "also on a root whose rate grew, at most 4 a second: they cost a token of an ordinary device");
+
+    Resident other(flat);
+    Wide wide(bricks::tet::bayou::link_datagram_bytes);
+    other.airtime.attach(wide, Priority::Session);
+    other.run(0, 60'000);
+    require(other.sent.size() >= 40 && other.sent.size() <= 42, "its other sources pay by bytes");
+
+    Resident resident;
+    Wide transfer(bricks::tet::bayou::link_datagram_bytes);
+    resident.airtime.attach(transfer, Priority::Transfer);
+    resident.run(0, 60'000);
+    require(resident.sent.size() >= 40 && resident.sent.size() <= 42, "a resident's transfer pays by bytes");
+}
+
 void idle_tokens_are_kept() {
     Resident resident;
     Queue later('l', 0);
@@ -437,6 +469,7 @@ void detach_and_slots() {
 int main() {
     burst_then_rate();
     large_frames_cost_tokens();
+    root_transfer_costs_a_token_a_frame();
     priority_and_routing();
     idle_tokens_are_kept();
     transfer_gets_one_in_four();
