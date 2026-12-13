@@ -18,3 +18,7 @@ root, where an unload sends the office a `delivered` request through the box's o
 a box that has served sends a `docked` request from its `onEnter`, and a truck may buy; it
 uses this directory's
 device adapters.
+
+`scenario.json` and `players.ts` play it on the simulator ([cards](../../../docs/cards.md#in-the-simulator)): two
+truckers drive their trucks between the boxes North and South, load and buy at North, and unload at South. `tet test`
+plays its `actions` instead, and checks `expectations.json`.

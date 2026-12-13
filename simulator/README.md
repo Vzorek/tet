@@ -59,4 +59,13 @@ node ts/dist/analysis/game-build-cli.js \
 node simulator/example_tests.mjs /tmp/tet-simulator-wasm/tet_simulator.js /tmp/tet-ghostbuster
 ```
 
-`npm --prefix studio run test:simulator` does this, and plays it in a browser.
+Play the card games, whose simulated players hold cards to stations ([cards](../docs/cards.md#in-the-simulator)):
+
+```sh
+for game in card-trucks routing-game; do
+  node ts/dist/analysis/game-build-cli.js --project ts/games/$game/tsconfig.json --out-dir /tmp/tet-$game
+done
+node simulator/card_tests.mjs /tmp/tet-simulator-wasm/tet_simulator.js /tmp/tet-card-trucks /tmp/tet-routing-game
+```
+
+`npm --prefix studio run test:simulator` does this, and plays the example in a browser.

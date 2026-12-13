@@ -131,6 +131,8 @@ In Studio, take a player over with the hand: each of its cards, and each loose o
 
 `tet test` holds cards to stations with the actions `present` and `withdraw` ([tet test](tet.md#tet-test-folder)), from wherever the stations are.
 
+The example game `card-trucks` plays so, in Studio (`tet studio ts/games/card-trucks`) and with `tet test`. `routing-game` has its players and actions too, but its folder does not build on its own, as its `rg_box` adapters import the box's screen from `devices/`; `simulator/card_tests.mjs` plays its players, and `ts/test/card-games-simulated.test.ts` its actions.
+
 ## See
 
 - [Rules](rules.md): `onEnter`, transactions.
