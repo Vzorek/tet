@@ -55,7 +55,7 @@ int main(int argc, char** argv) {
     // A forest map with a PNG.
     const auto png = hex_bytes(1000, 0x89);
     auto forest = execute("", "op=save-map&revision=0&id=&name=Forest&image=" + png + "&image-type=image%2Fpng");
-    assert(forest.status == 200 && forest.changed && forest.snapshot.starts_with("4241444d494e3039"));
+    assert(forest.status == 200 && forest.changed && forest.snapshot.starts_with("4241444d494e3130"));
     assert(has(forest, "{\"id\":\"map-1\",\"name\":\"Forest\",\"image\":{\"type\":\"image/png\",\"size\":1000}"));
     assert(!has(forest, png)); // the listing never carries the bytes
     assert(execute(forest.snapshot, "op=map-image&id=map-1").artifact == png);
@@ -153,7 +153,7 @@ int main(int argc, char** argv) {
         assert(listed.status == 200 && has(listed, "\"maps\":[],\"names\":[]"));
         auto saved = execute(old, "op=save-map&revision=2&id=&name=F&image=" + png +
                                       "&image-type=image%2Fpng");
-        assert(saved.changed && saved.snapshot.starts_with("4241444d494e3039"));
+        assert(saved.changed && saved.snapshot.starts_with("4241444d494e3130"));
         auto tabled = execute(saved.snapshot, "op=save-names&revision=3&names=" + encoded(table));
         assert(tabled.changed);
 

@@ -21,6 +21,26 @@ int main() {
                           "op=save-setup&revision=2&id=setup-1&name=Changed&game=other&assignments=020000000002");
     assert(edited.changed);
     assert(edited.body.find("Forest") != std::string::npos && edited.body.find("Changed") != std::string::npos);
+    // Map icons: kept with the setup and the sessions made from it, kept over the setup's saves, never in what the root gets.
+    auto marked = execute(edited.snapshot, "op=save-icons&revision=3&id=setup-1&icons=020000000002+flag+%23d0312d%0A020000000003+skull+%23000000");
+    assert(marked.changed && marked.snapshot.starts_with("4241444d494e3130"));
+    assert(marked.body.find("\"icons\":\"020000000002 flag #d0312d\\u000a020000000003 skull #000000\"") != std::string::npos);
+    auto resaved = execute(marked.snapshot, "op=save-setup&revision=4&id=setup-1&name=Changed&game=other&assignments=020000000002");
+    assert(resaved.changed && resaved.body.find("020000000003 skull") != std::string::npos);
+    auto again = execute(resaved.snapshot, "op=create-session&revision=5&name=Again&seed=1&setup=setup-1");
+    auto sessions = again.body.substr(again.body.find("\"sessions\""));
+    // Both sessions of setup-1 have them: the one made before and the new one.
+    assert(sessions.find("skull") != sessions.rfind("skull"));
+    auto plain = execute(again.snapshot, "op=save-icons&revision=6&id=setup-1&icons=");
+    assert(plain.changed && plain.body.find("skull") == std::string::npos);
+    assert(execute(again.snapshot, "op=export-setup&revision=6&id=setup-1").artifact ==
+           execute(plain.snapshot, "op=export-setup&revision=7&id=setup-1").artifact);
+    for (auto invalid : {"icons=020000000002+flag", "icons=020000000002+Flag+%23d0312d", "icons=020000000002+flag+%23D0312D",
+                         "icons=0200000000+flag+%23d0312d", "icons=020000000002+flag+%23d0312d+x",
+                         "icons=020000000002+flag+%23d0312d%0A020000000002+star+%23000000"})
+        assert(execute(marked.snapshot, std::string("op=save-icons&revision=4&id=setup-1&") + invalid).status == 400);
+    assert(execute(marked.snapshot, "op=save-icons&revision=4&id=missing&icons=").status == 400);
+
     auto corrupt = edited.snapshot;
     corrupt[30] = corrupt[30] == '0' ? '1' : '0';
     assert(execute(corrupt, "op=list").status == 500);

@@ -538,8 +538,31 @@ export const icons = {
   copy: svg('M9 9h11v11H9zM15 9V4H4v11h5'), save: svg('M12 4v12M7 11l5 5 5-5M4 20h16'), file: svg('M6 3h8l5 5v13H6zM14 3v5h5M12 18v-6M9.500 14.500L12 12l2.500 2.500'), tag: svg('M3 12V4h8l9 9-8 8zM7.500 8h.1'), bin: svg('M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13'),
   picture: svg('M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 5M15 9h.1'), noPicture: svg('M3 5h18v14H3zM4 3l16 18'),
   sun: svg('M12 8a4 4 0 100 8 4 4 0 000-8M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6L19 19M5 19l1.4-1.4M17.6 6.4L19 5'), moon: svg('M20 14A8 8 0 1110 4a7 7 0 0010 10z'), half: svg('M12 3a9 9 0 100 18 9 9 0 000-18M12 3v18M12 7h7M12 11h9M12 15h8'),
+  mark: svg('M12 21s-7-6.500-7-12a7 7 0 0114 0c0 5.500-7 12-7 12zM12 6.500a2.500 2.500 0 100 5 2.500 2.500 0 000-5'),
   blink: svg('M9 18h6M10 21h4M8 14a6 6 0 118 0c-1 1-1 2-1 4H9c0-2 0-3-1-4z'), eye: svg('M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 100 6 3 3 0 000-6'), shut: svg('M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM4 20L20 4'),
 };
+/// Map icons (docs/admin.md#map-icons): the fixed set, filled shapes of one colour, each with the key of its name; and the team colours offered.
+export const mapIcons = {
+  flag: ['iconFlag', 'M5 2h2v20H5zM7 3h12l-3 4.500 3 4.500H7z'], star: ['iconStar', 'M12 2l2.900 6.600 7.100.700-5.400 4.700 1.600 7L12 17.300 5.800 21l1.600-7L2 9.300l7.100-.700z'],
+  house: ['iconHouse', 'M12 3l9 8h-3v10H6V11H3z'], tree: ['iconTree', 'M12 2l7 10h-3l4 6h-7v4h-2v-4H4l4-6H5z'],
+  cross: ['iconCross', 'M9 3h6v6h6v6h-6v6H9v-6H3V9h6z'], circle: ['iconCircle', 'M12 3a9 9 0 100 18 9 9 0 000-18z'],
+  triangle: ['iconTriangle', 'M12 3l10 18H2z'], square: ['iconSquare', 'M4 4h16v16H4z'], diamond: ['iconDiamond', 'M12 2l9 10-9 10-9-10z'],
+  heart: ['iconHeart', 'M12 21L3.500 12.500a4.800 4.800 0 018.500-6 4.800 4.800 0 018.500 6z'], skull: ['iconSkull', 'M12 2a8 8 0 00-8 8c0 3 1.500 5 3 6v5h10v-5c1.500-1 3-3 3-6a8 8 0 00-8-8zM8.500 9a2 2 0 100 4 2 2 0 000-4zm7 0a2 2 0 100 4 2 2 0 000-4z'],
+  shield: ['iconShield', 'M12 2l8 3v6c0 5-3.500 9-8 11-4.500-2-8-6-8-11V5z'], key: ['iconKey', 'M8 4a5 5 0 100 10A5 5 0 008 4zm0 3a2 2 0 110 4 2 2 0 010-4zM13 10h9v3h-2v3h-3v-3h-4z'],
+  eye: ['iconEye', 'M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12zm11-3.500a3.500 3.500 0 100 7 3.500 3.500 0 000-7z'], bolt: ['iconBolt', 'M14 2L4 14h7l-2 8 10-12h-7z'],
+  crown: ['iconCrown', 'M2 7l5.500 4L12 4l4.500 7L22 7l-2 12H4z'],
+};
+export const iconColours = [['#d0312d', 'colourRed'], ['#1f5fbf', 'colourBlue'], ['#2e8b3a', 'colourGreen'], ['#e6b800', 'colourYellow'], ['#e67e22', 'colourOrange'], ['#7b3fa0', 'colourPurple'], ['#222222', 'colourBlack'], ['#ffffff', 'colourWhite']];
+/// A map icon, in `colour`.
+function iconSvg(icon, colour) { return `<svg class="mark" viewBox="0 0 24 24" aria-hidden="true" style="color:${colour}"><path d="${mapIcons[icon][1]}"/></svg>`; }
+/// The workspace's map icons as rows of `MAC ICON #RRGGBB`, by device; and back, ordered by MAC.
+export function parseIcons(text) {
+  return new Map((text || '').split('\n').map(line => line.trim().split(/\s+/)).filter(words => words.length === 3 && Object.hasOwn(mapIcons, words[1])).map(([id, icon, colour]) => [id, { icon, colour }]));
+}
+export function iconsText(marks) { return [...marks].sort(([a], [b]) => a < b ? -1 : 1).map(([id, { icon, colour }]) => `${id} ${icon} ${colour}`).join('\n'); }
+/// The map icons of the setup that the map shows, by device.
+let marksText = null, marksMap = new Map();
+function marks() { const text = workspace.iconSetup?.()?.icons ?? ''; if (text !== marksText) { marksText = text; marksMap = parseIcons(text); } return marksMap; }
 function element(tag, text, props = {}) { return Object.assign(document.createElement(tag), { textContent: text, ...props }); }
 
 /// The groups of the list that are folded, by name.
@@ -726,7 +749,8 @@ function listRow(device) {
   pick.title = set ? said(device.id)?.type ?? '' : [said(device.id)?.type, stateOf(device), valuesText(device)].filter(Boolean).join(' · ');
   if (!set) peek(pick, key);
   if (!set && !bare(device) && !heardLately(device)) pick.children[1].append(element('time', device.heard === null ? '–' : ago(device.heard)));
-  const plain = device.broken ? 1 : fade(heardAge(device));
+  const plain = device.broken ? 1 : fade(heardAge(device)), mark = marks().get(device.id);
+  if (mark) { pick.children[0].className = 'iconed'; pick.children[0].innerHTML = iconSvg(mark.icon, mark.colour); pick.children[0].title = t(mapIcons[mark.icon][0]); }
   pick.children[0].style.opacity = plain; pick.children[1].style.opacity = Math.max(plain, 0.7);  // The name stays readable.
   if (isNew(device)) pick.children[1].append(element('em', t('new')));
   if (set) {
@@ -818,7 +842,53 @@ function showLinking(shown) {
   choice.value = ' '; choice.dataset.at = 'give'; choice.setAttribute('aria-label', t('giveClass', { n: ids.length })); choice.onchange = () => linkTo(ids, choice.value, choice);
   const blink = blinker(ids, t('blink'));
   if (!ids.length) { blink.disabled = true; blink.dataset.locked = ''; }
-  $('give').replaceChildren(choice, blink);
+  const mark = rowIcon('mark', workspace.iconSetup?.() ? t('giveIcon', { n: ids.length }) : t('iconsNeedSetup'), () => pickIcon(ids, mark), 'mark');
+  if (!ids.length || !workspace.iconSetup?.()) { mark.disabled = true; mark.dataset.locked = ''; }
+  $('give').replaceChildren(choice, blink, mark);
+}
+/// Gives the devices `ids` a map icon in a colour, or none, as the organizer picks it by `anchor` and agrees with the tick. It can be undone.
+let picker = null;
+function pickIcon(ids, anchor) {
+  picker?.end();
+  const had = marks(), first = had.get(ids.find(id => had.has(id)));
+  let icon = first?.icon ?? 'flag', colour = first?.colour ?? iconColours[0][0];
+  const box = element('div', '', { className: 'ask icons' }), grid = element('div', '', { className: 'grid' }), colours = element('div', '', { className: 'colours' });
+  box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', t('giveIcon', { n: ids.length }));
+  const outside = e => { if (!box.contains(e.target) && !anchor.contains(e.target)) end(); };
+  function end() { picker = null; box.remove(); removeEventListener('pointerdown', outside, true); }
+  picker = { end };
+  const button = (html, title, onclick, at) => { const item = element('button', '', { type: 'button', className: 'icon', innerHTML: html, title, onclick }); item.setAttribute('aria-label', title); item.dataset.at = at; return item; };
+  const custom = element('input', '', { type: 'color', value: colour, title: t('iconColourOwn'), oninput: () => { colour = custom.value; paint(); } });
+  custom.setAttribute('aria-label', t('iconColourOwn')); custom.dataset.at = 'colour own';
+  function paint() {
+    grid.replaceChildren(...Object.entries(mapIcons).map(([name, [key]]) => { const item = button(iconSvg(name, colour), t(key), () => { icon = name; paint(); }, 'icon ' + name); item.setAttribute('aria-pressed', name === icon); return item; }));
+    colours.replaceChildren(...iconColours.map(([one, name]) => { const item = button('', t(name), () => { colour = custom.value = one; paint(); }, 'colour ' + one); item.className = 'swatch'; item.style.background = one; item.setAttribute('aria-pressed', one === colour); return item; }), custom);
+  }
+  paint();
+  const save = async give => {
+    const now = new Map(had);
+    for (const id of ids) if (give) now.set(id, { icon, colour }); else now.delete(id);
+    end(); anchor.focus?.();
+    if (await saveIcons(now)) workspace.notice(t(give ? 'iconGiven' : 'iconTaken', { n: ids.length }), false, '', { name: t('undo'), act: () => saveIcons(had) });
+  };
+  const buttons = element('div', '', { className: 'buttons' });
+  buttons.append(button(icons.tick, t('giveIconDo', { n: ids.length }), () => save(true), 'icon give'), button(icons.noPicture, t('iconNone'), () => save(false), 'icon none'), button(icons.close, t('cancel'), () => { end(); anchor.focus?.(); }, 'icon cancel'));
+  box.append(element('strong', t('giveIcon', { n: ids.length })), grid, colours, buttons);
+  box.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); end(); anchor.focus?.(); } };
+  document.body.append(box);
+  const at = anchor.getBoundingClientRect();
+  box.style.left = Math.max(8, Math.min(innerWidth - box.offsetWidth - 8, at.left)) + 'px';
+  box.style.top = (at.bottom + box.offsetHeight + 16 < innerHeight ? at.bottom + 8 : Math.max(8, at.top - box.offsetHeight - 8)) + 'px';
+  addEventListener('pointerdown', outside, true);
+  grid.querySelector('[aria-pressed=true]')?.focus();
+}
+/// Keeps `now` as the map icons of the setup that the map shows, and of its sessions.
+async function saveIcons(now) {
+  const setup = workspace.iconSetup?.();
+  if (!setup) return null;
+  const result = await workspace.execute({ op: 'save-icons', revision: workspace.state().revision, id: setup.id, icons: iconsText(now) }, true);
+  renderMap();
+  return result;
 }
 /// Links a class to devices, or with '' none. `anchor` is what was used to choose it.
 function linkTo(ids, name, anchor) { return giveClasses(new Map(ids.map(id => [id, name])), false, anchor); }
@@ -1227,6 +1297,8 @@ function dot(device, kind, name, age = heardAge(device)) {
   item.dataset.at = 'dot ' + key;
   if (!workspace.preparing() && !/ dim| broken/.test(item.className)) item.style.opacity = fade(age);
   item.setAttribute('aria-label', [nameOf(device), stateOf(device)].filter(Boolean).join(', '));
+  const mark = device.id && marks().get(device.id);
+  if (mark) { item.classList.add('iconed'); item.insertAdjacentHTML('afterbegin', iconSvg(mark.icon, mark.colour)); }
   item.append(element('span', name));
   const show = () => { if (!dragging && !workspace.busy() && !workspace.preparing()) openBox(key, false); }, hide = () => unpeek(key);
   item.onpointerenter = e => { if (e.pointerType === 'mouse') show(); };
@@ -1430,7 +1502,7 @@ export const texts = { en: {
   unsavedBack: 'Your unsaved setup is back. Save it, or press New setup to drop it.', unsavedBackCopy: 'Your unsaved setup is back, as a copy: the setup was changed elsewhere meanwhile. Save it, or press New setup to drop it.',
   stepConnect: 'Connecting to the root', stepGame: 'Looking for the game on the root', stepUpload: 'Sending the setup', stepCreate: 'Creating the session',
   // Linking classes.
-  noClass: 'No class', waiting: 'Waiting for a class', joining: 'Joining…', itsClass: 'Its class in the game', classOfOne: 'Class of {name}', changeClassQ: 'Change class?', changeClass: 'Change', startsOver: { one: '{n} device starts over. What it played is lost.', other: '{n} devices start over. What they played is lost.' }, noRootNow: 'The root is not connected', tickOne: 'Choose {name}', tickAll: 'Choose all', showAll: 'All', tickSome: 'Tick devices to give a class', notAll: '{class}: not {types}', giveClass: { one: 'Class for {n} device…', other: 'Class for {n} devices…' }, blink: 'Blink, to see which they are', marked: 'Marked “{name}”', colourIs: 'colour {n}', markingIs: 'marking {n}', colour: 'Colour', marking: 'Marking', cardId: 'or UID', guestClass: 'What it plays', guests: 'Guests', addGuest: 'Add a guest, such as a card. It loads the game anew', guestRemove: 'Remove', guestsLocked: 'Guests can be added only before the start', noGuests: 'This game has no guests.', blinkOne: 'Blink {name}', reloading: 'Loading the game anew on every device…', reloaded: 'Loaded anew: the devices are joining.', undo: 'Undo', givenOne: '{name}: {class}.', given: { one: '{n} device: {class}.', other: '{n} devices: {class}.' }, putBack: { one: '{n} device put back.', other: '{n} devices put back.' }, missedSome: 'Not given to {names}.',
+  noClass: 'No class', waiting: 'Waiting for a class', joining: 'Joining…', itsClass: 'Its class in the game', classOfOne: 'Class of {name}', changeClassQ: 'Change class?', changeClass: 'Change', startsOver: { one: '{n} device starts over. What it played is lost.', other: '{n} devices start over. What they played is lost.' }, noRootNow: 'The root is not connected', tickOne: 'Choose {name}', tickAll: 'Choose all', showAll: 'All', tickSome: 'Tick devices to give a class', giveIcon: { one: 'Map icon for {n} device', other: 'Map icon for {n} devices' }, iconsNeedSetup: 'Map icons need a game in preparation', giveIconDo: 'Give them this icon', iconNone: 'No icon, a plain dot', iconColourOwn: 'Another colour', iconGiven: { one: 'Map icon given to {n} device.', other: 'Map icon given to {n} devices.' }, iconTaken: { one: 'Map icon taken from {n} device.', other: 'Map icon taken from {n} devices.' }, colourRed: 'Red', colourBlue: 'Blue', colourGreen: 'Green', colourYellow: 'Yellow', colourOrange: 'Orange', colourPurple: 'Purple', colourBlack: 'Black', colourWhite: 'White', iconFlag: 'Flag', iconStar: 'Star', iconHouse: 'House', iconTree: 'Tree', iconCross: 'Cross', iconCircle: 'Circle', iconTriangle: 'Triangle', iconSquare: 'Square', iconDiamond: 'Diamond', iconHeart: 'Heart', iconSkull: 'Skull', iconShield: 'Shield', iconKey: 'Key', iconEye: 'Eye', iconBolt: 'Bolt', iconCrown: 'Crown', notAll: '{class}: not {types}', giveClass: { one: 'Class for {n} device…', other: 'Class for {n} devices…' }, blink: 'Blink, to see which they are', marked: 'Marked “{name}”', colourIs: 'colour {n}', markingIs: 'marking {n}', colour: 'Colour', marking: 'Marking', cardId: 'or UID', guestClass: 'What it plays', guests: 'Guests', addGuest: 'Add a guest, such as a card. It loads the game anew', guestRemove: 'Remove', guestsLocked: 'Guests can be added only before the start', noGuests: 'This game has no guests.', blinkOne: 'Blink {name}', reloading: 'Loading the game anew on every device…', reloaded: 'Loaded anew: the devices are joining.', undo: 'Undo', givenOne: '{name}: {class}.', given: { one: '{n} device: {class}.', other: '{n} devices: {class}.' }, putBack: { one: '{n} device put back.', other: '{n} devices put back.' }, missedSome: 'Not given to {names}.',
   lastRead: 'Not connected. As it was at {time}.', needsGame: 'Devices show here once a game is ready.', connectForGames: 'Connect the root to see its games.', gamesLater: 'The games on the root show once none is running.', notOnRoot: 'Places and names are kept in the game on the root. Connect it and make a game ready first.', cannotLink: 'This root cannot link classes: its program is too old.', nicknameSetup: 'Nickname', left: '{n} left', nicknameSetupQ: 'Nickname for {name}, in every session of this setup. Leave it empty for none.', olderSetup: 'The root has a newer version of this setup. Copy the setup, save it under another name and make that ready.',
   // What went wrong.
   changedMeanwhile: 'The game changed meanwhile, so nothing was sent.', pauseFirst: 'A game is running. Pause it first.', tooManySessions: 'This game already had 16 sessions. Make the setup ready again.', noSuchGame: 'The root does not have the game “{name}”. Install it from its file.',
@@ -1491,7 +1563,7 @@ export const texts = { en: {
   saved: 'Uloženo.', exported: 'Exportováno.', chooseWhere: 'Vyberte, kam soubor uložit.', nameFilledIn: 'Název hry je vyplněný.', preparedGoesOn: 'Uloženo k připraveným hrám. Dál běží {name}.', preparedConnect: 'Uloženo k připraveným hrám. Připojte ústřednu a pak hru připravte.', ready: 'Připraveno.', readyGame: 'Připraveno: {name}, verze {n}.', sessionRead: 'Relace načtena.', gameInstalled: 'Hra nahrána.', linked: 'Propojeno.', namesSaved: 'Soubor s názvy uložen.', addingPicture: 'Přidávám obrázek…',
   unsavedBack: 'Vaše neuložená příprava je zpátky. Uložte ji, nebo ji zahoďte přes Nová příprava.', unsavedBackCopy: 'Vaše neuložená příprava je zpátky jako kopie, protože ji mezitím někdo změnil jinde. Uložte ji, nebo ji zahoďte přes Nová příprava.',
   stepConnect: 'Připojuji ústřednu', stepGame: 'Hledám hru v ústředně', stepUpload: 'Posílám přípravu', stepCreate: 'Zakládám relaci',
-  noClass: 'Bez druhu', waiting: 'Čeká na druh', joining: 'Připojuje se…', itsClass: 'Druh, který ve hře hraje', classOfOne: 'Druh: {name}', changeClassQ: 'Změnit druh?', changeClass: 'Změnit', startsOver: { one: '{n} zařízení začne znovu. Co odehrálo, se ztratí.', few: '{n} zařízení začnou znovu. Co odehrála, se ztratí.', other: '{n} zařízení začne znovu. Co odehrálo, se ztratí.' }, noRootNow: 'Ústředna není připojená', tickOne: 'Vybrat: {name}', tickAll: 'Vybrat všechna', showAll: 'Všechna', tickSome: 'Vyberte, kdo dostane druh', notAll: '{class}: neumí {types}', giveClass: { one: 'Druh pro {n} zařízení…', few: 'Druh pro {n} zařízení…', other: 'Druh pro {n} zařízení…' }, blink: 'Bliknout, ať je vidět, která to jsou', marked: 'Označení „{name}“', colourIs: 'barva {n}', markingIs: 'značka {n}', colour: 'Barva', marking: 'Značka', cardId: 'nebo UID', guestClass: 'Co hraje', guests: 'Hosté', addGuest: 'Přidat hosta, třeba kartu. Načte to hru znovu', guestRemove: 'Odebrat', guestsLocked: 'Hosty jde přidat jen před spuštěním', noGuests: 'Tahle hra nemá hosty.', blinkOne: 'Bliknout: {name}', reloading: 'Načítám hru znovu do všech zařízení…', reloaded: 'Načteno znovu, zařízení se připojují.', undo: 'Vrátit', givenOne: '{name}: {class}.', given: { one: '{n} zařízení: {class}.', few: '{n} zařízení: {class}.', other: '{n} zařízení: {class}.' }, putBack: { one: '{n} zařízení vráceno.', few: '{n} zařízení vrácena.', other: '{n} zařízení vráceno.' }, missedSome: 'Nedostala: {names}.',
+  noClass: 'Bez druhu', waiting: 'Čeká na druh', joining: 'Připojuje se…', itsClass: 'Druh, který ve hře hraje', classOfOne: 'Druh: {name}', changeClassQ: 'Změnit druh?', changeClass: 'Změnit', startsOver: { one: '{n} zařízení začne znovu. Co odehrálo, se ztratí.', few: '{n} zařízení začnou znovu. Co odehrála, se ztratí.', other: '{n} zařízení začne znovu. Co odehrálo, se ztratí.' }, noRootNow: 'Ústředna není připojená', tickOne: 'Vybrat: {name}', tickAll: 'Vybrat všechna', showAll: 'Všechna', tickSome: 'Vyberte, kdo dostane druh', giveIcon: { one: 'Ikona na mapě pro {n} zařízení', few: 'Ikona na mapě pro {n} zařízení', other: 'Ikona na mapě pro {n} zařízení' }, iconsNeedSetup: 'Ikony na mapě potřebují připravovanou hru', giveIconDo: 'Dát jim tuto ikonu', iconNone: 'Bez ikony, obyčejná tečka', iconColourOwn: 'Jiná barva', iconGiven: { one: 'Ikona na mapě dána {n} zařízení.', few: 'Ikona na mapě dána {n} zařízením.', other: 'Ikona na mapě dána {n} zařízením.' }, iconTaken: { one: 'Ikona na mapě odebrána {n} zařízení.', few: 'Ikona na mapě odebrána {n} zařízením.', other: 'Ikona na mapě odebrána {n} zařízením.' }, colourRed: 'Červená', colourBlue: 'Modrá', colourGreen: 'Zelená', colourYellow: 'Žlutá', colourOrange: 'Oranžová', colourPurple: 'Fialová', colourBlack: 'Černá', colourWhite: 'Bílá', iconFlag: 'Vlajka', iconStar: 'Hvězda', iconHouse: 'Dům', iconTree: 'Strom', iconCross: 'Kříž', iconCircle: 'Kruh', iconTriangle: 'Trojúhelník', iconSquare: 'Čtverec', iconDiamond: 'Kosočtverec', iconHeart: 'Srdce', iconSkull: 'Lebka', iconShield: 'Štít', iconKey: 'Klíč', iconEye: 'Oko', iconBolt: 'Blesk', iconCrown: 'Koruna', notAll: '{class}: neumí {types}', giveClass: { one: 'Druh pro {n} zařízení…', few: 'Druh pro {n} zařízení…', other: 'Druh pro {n} zařízení…' }, blink: 'Bliknout, ať je vidět, která to jsou', marked: 'Označení „{name}“', colourIs: 'barva {n}', markingIs: 'značka {n}', colour: 'Barva', marking: 'Značka', cardId: 'nebo UID', guestClass: 'Co hraje', guests: 'Hosté', addGuest: 'Přidat hosta, třeba kartu. Načte to hru znovu', guestRemove: 'Odebrat', guestsLocked: 'Hosty jde přidat jen před spuštěním', noGuests: 'Tahle hra nemá hosty.', blinkOne: 'Bliknout: {name}', reloading: 'Načítám hru znovu do všech zařízení…', reloaded: 'Načteno znovu, zařízení se připojují.', undo: 'Vrátit', givenOne: '{name}: {class}.', given: { one: '{n} zařízení: {class}.', few: '{n} zařízení: {class}.', other: '{n} zařízení: {class}.' }, putBack: { one: '{n} zařízení vráceno.', few: '{n} zařízení vrácena.', other: '{n} zařízení vráceno.' }, missedSome: 'Nedostala: {names}.',
   lastRead: 'Nepřipojeno. Stav v {time}.', needsGame: 'Zařízení se ukážou, až bude hra připravená.', connectForGames: 'Připojte ústřednu, ať je vidět, jaké má hry.', gamesLater: 'Hry v ústředně se ukážou, až žádná nepoběží.', notOnRoot: 'Místa a jména jsou uložená u hry v ústředně. Nejdřív ji připojte a připravte hru.', cannotLink: 'Tahle ústředna neumí přidělovat druhy: má starý program.', nicknameSetup: 'Přezdívka', left: 'ještě {n}', nicknameSetupQ: 'Přezdívka pro {name}, ve všech relacích s touto přípravou. Prázdná přezdívku zruší.', olderSetup: 'V ústředně je novější verze této přípravy. Zkopírujte ji, uložte pod jiným názvem a připravte kopii.',
   changedMeanwhile: 'Hra se mezitím změnila, nic se neposlalo.', pauseFirst: 'Nějaká hra běží. Nejdřív ji pozastavte.', tooManySessions: 'Tahle hra už měla 16 relací. Připravte ji znovu.', noSuchGame: 'V ústředně není hra „{name}“. Nahrajte ji ze souboru.',
   outdated: 'Tuhle přípravu mezitím někdo změnil jinde. Z vaší je teď kopie. Uložte ji, ať o ni nepřijdete.', otherPage: 'Právě to někdo změnil na jiné stránce. Zkuste to znovu.', failed: 'Nepovedlo se to', serviceSilent: 'Program organizátora neodpovídá. Podívejte se, jestli běží.', stillHere: 'Co jste napsali, tu zůstalo.', cannotOpen: 'Data nejdou otevřít: {error}',

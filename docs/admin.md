@@ -27,6 +27,7 @@ Press **Prepare**, the wrench.
 3. **Switch the devices on**, near the root. They join by themselves.
 4. **Give each a class**: in the list on the left, such as player or charger. Tick several to give all of them one. The lamp makes a device blink.
 5. **Place them**: drag what stays in one place from the list onto the map. The picture icon adds a picture of the place.
+6. **Give them map icons**, if you like: tick devices and press the pin ([map icons](#map-icons)).
 
 Before step 1, pick the root if it is not picked yet ([the root](#the-root)).
 
@@ -78,6 +79,19 @@ NOTE: the root checks a setup only as it is made ready, and then says what is wr
 
 NOTE: a device that already has a setup does not notice when you change it under the same number. Change a setup before its devices get it, give it a new number, or wipe the devices.
 
+## Map icons
+
+On the map a device is a dot, or a square where it stays in one place. To tell them apart at a glance, give devices a *map icon*: tick them in the list, press the pin over it, pick an icon and a colour, and press the tick. The crossed-out picture takes their icons away, the cross leaves them as they were, and **Undo** in the note that follows puts back what they had.
+
+- **Icons**: sixteen plain shapes, of one colour each: flag, star, house, tree, cross, circle, triangle, square, diamond, heart, skull, shield, key, eye, bolt and crown. Pointing at one names it.
+- **Colours**: red, blue, green, yellow, orange, purple, black and white, for teams; or any other, with the last field.
+
+In Prepare and in Play, the device is then drawn as its icon in its colour, in place of the dot or the square, and its row in the list shows it too. An icon only marks a device on the map: it does not show what the device looks like.
+
+Map icons are kept in the workspace with the setup, and with every session made from it (`icons` of a setup, `save-icons` in `admin/src/core.cpp`; `pickIcon` and `mapIcons` in `admin/web/live.js`). A new session of the same setup starts with them; one of another setup starts without. Changing the setup's values in Prepare, or going back to the game's setup, keeps them. They are not a device's own, from one game to the next: the same device can have another icon in another setup.
+
+They belong to this page alone. The game and the setup do not have them, the root never gets them, and nothing about them goes over the radio. Every host keeps them the same way, with the rest of its workspace: the admin service, `tet studio` and `tet root`, the page without a service, and the simulated root of [the app](app.md).
+
 ## Play
 
 **Play**, the eye, goes back from preparing.
@@ -99,7 +113,7 @@ To set values, open the box of a device, or of a card held to a reader: each val
 
 The list on the left shows who plays. One not heard for a minute shows how long it has been.
 
-The map shows where devices are. A square stays in its place. A circle walks; it is drawn at the last square it met, and fades as time passes.
+The map shows where devices are. A square stays in its place. A circle walks; it is drawn at the last square it met, and fades as time passes. A device with a [map icon](#map-icons) is drawn as its icon instead.
 
 Press a dot to see its state. Without a file of names, added under **More**, its values are only numbered. The pencil gives it a nickname for this session.
 

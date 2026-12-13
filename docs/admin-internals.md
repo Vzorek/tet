@@ -73,7 +73,7 @@ Start and Pause are sent until the root's status shows them done (`retried` in `
 
 ## Where things are kept
 
-- **In the workspace**: setups, maps with their pictures, names of games' values.
+- **In the workspace**: setups with their [map icons](admin.md#map-icons), maps with their pictures, names of games' values.
 - **In the root's notes of the setup** (`Notes`, written by `say` in `src/root.cpp` and by `link`): classes given by hand, places, nicknames.
 - **In the browser**: nicknames for one session, unsaved edits, language, colours.
 

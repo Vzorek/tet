@@ -511,16 +511,20 @@ const pollLive = initLive({
   usb, execute, read, state: () => state, busy: () => busy, notice, said: () => said, mark: () => rootMark,
   // `devices` is what is wrong with the session's devices, if anything.
   observe(observed, mark, game, devices = '') { if (mark === rootMark) { if (!observed) missing ||= 'read'; if (game) playing = { session: observed.session, game }; observe(observed); trouble = devices; showBar(); } },
-  observed: () => observedRoot, command: rootCommand, link: linkDevices, ask, free, cards, saveCards, sentCards, putBackCards, planned, preparing, showMap: () => { if (!preparing()) location.hash = 'map'; if (narrow.matches) for (const name of ['devices', 'panel']) sideShown(name, false); },
+  observed: () => observedRoot, command: rootCommand, link: linkDevices, ask, free, cards, saveCards, sentCards, putBackCards, planned, preparing, iconSetup, showMap: () => { if (!preparing()) location.hash = 'map'; if (narrow.matches) for (const name of ['devices', 'panel']) sideShown(name, false); },
 });
 /// The devices of the loaded session's setup, or before a session of the chosen one's: those of its rows that give an address, which the map
 /// can place in advance. While placing, those of the setup that is being edited, else of the chosen session's as it is now.
-function planned() {
+function planned() { return rowsOf(shownSetup()); }
+function shownSetup() {
   if (preparing()) {
     const id = setupForm.elements.id.value || chosenSession()?.setup.id || $('session-setup').value;
-    return rowsOf(state.setups.find(s => s.id === id) ?? chosenSession()?.setup);
+    return state.setups.find(s => s.id === id) ?? chosenSession()?.setup;
   }
-  return rowsOf((hasSession() ? ourSession() : chosenSession())?.setup); }
+  return (hasSession() ? ourSession() : chosenSession())?.setup;
+}
+/// The workspace's setup whose map icons the map shows: that of the devices shown, kept for it and its sessions (docs/admin.md#map-icons).
+function iconSetup() { const shown = shownSetup(); return shown && state.setups.find(s => s.id === shown.id) || null; }
 function rowsOf(setup) {
   return (setup?.assignments || '').split('\n').map(line => line.trim().split(/\s+/)).filter(words => words[0]).map(words => ({
     id: /^[0-9a-f]{12}$/i.test(words[0]) ? words[0].toLowerCase() : '', name: words[0].startsWith('name=') ? words[0].slice(5) : '',

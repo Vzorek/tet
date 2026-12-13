@@ -390,6 +390,7 @@ void put(std::string& out, const Setup& s) {
     put(out, s.revision);
     put(out, s.info);
     put(out, std::uint32_t{s.number});
+    put(out, s.icons);
 }
 
 std::uint32_t checksum(std::string_view s) {
@@ -425,6 +426,39 @@ std::string without_classes(const std::string& assignments) {
     return result;
 }
 
+constexpr std::size_t max_icons_bytes = 4096;
+
+/// Map icons (docs/admin.md#map-icons): lines of a device's MAC (12 lowercase hexadecimal digits), an icon's name (1 to 16
+/// lowercase letters, from the page's set) and a colour (`#` and 6 hexadecimal digits), each device at most once.
+void icons_valid(std::string_view icons) {
+    if (icons.size() > max_icons_bytes)
+        throw std::runtime_error("Map icons exceed 4096 bytes");
+
+    std::set<std::string> devices;
+    std::istringstream input{std::string(icons)};
+    for (std::string line; std::getline(input, line);) {
+        std::istringstream row(line);
+        std::string mac, icon, colour, more;
+        if (!(row >> mac))
+            continue;
+
+        const auto lower_hex = [](std::string_view s) {
+            return s.find_first_not_of("0123456789abcdef") == std::string_view::npos;
+        };
+        const auto letters = [](std::string_view s) {
+            return std::all_of(s.begin(), s.end(), [](char c) { return c >= 'a' && c <= 'z'; });
+        };
+
+        if (!(row >> icon >> colour) || row >> more || mac.size() != 12 || !lower_hex(mac) || icon.empty() ||
+            icon.size() > 16 || !letters(icon) || colour.size() != 7 || colour[0] != '#' ||
+            !lower_hex(std::string_view(colour).substr(1)))
+            throw std::runtime_error("A map icon row is MAC ICON #rrggbb");
+
+        if (!devices.insert(mac).second)
+            throw std::runtime_error("A device has one map icon");
+    }
+}
+
 struct Reader {
     std::string_view bytes;
     bool legacy = false;  ///< BADMIN01: setups have no revision.
@@ -434,6 +468,7 @@ struct Reader {
     bool map = false;     ///< From BADMIN07: the workspace ends with its maps and names tables.
     bool placements = false; ///< BADMIN07: maps have placements, which are in the setups on the root now.
     bool numbers = false;    ///< From BADMIN09: setups have numbers, and sessions on a root are numbered.
+    bool icons = false;      ///< From BADMIN10: setups have map icons.
     std::uint32_t n() {
         if (bytes.size() < 4)
             throw std::runtime_error("Truncated workspace");
@@ -473,6 +508,11 @@ struct Reader {
                 throw std::runtime_error("Invalid setup number");
 
             s.number = static_cast<std::uint16_t>(number);
+        }
+
+        if (icons) {
+            s.icons = str();
+            icons_valid(s.icons);
         }
 
         if (classes)
@@ -613,7 +653,7 @@ std::string names_game(std::string_view names) {
 }
 
 std::string pack(const State& state) {
-    std::string raw = "BADMIN09";
+    std::string raw = "BADMIN10";
     put(raw, state.revision);
     put(raw, state.next_id);
     put(raw, static_cast<std::uint32_t>(state.setups.size()));
@@ -675,8 +715,10 @@ State unpack(std::string_view snapshot) {
         raw += char(digit(snapshot[i]) * 16 + digit(snapshot[i + 1]));
 
     const auto format = raw.substr(0, std::min<std::size_t>(raw.size(), 8));
-    const auto version = format.starts_with("BADMIN0") ? format.back() - '0' : 0;
-    if (raw.size() < 24 || version < 1 || version > 9)
+    const auto digits = format.size() == 8 && format.starts_with("BADMIN") && std::isdigit(static_cast<unsigned char>(format[6])) &&
+                        std::isdigit(static_cast<unsigned char>(format[7]));
+    const auto version = digits ? (format[6] - '0') * 10 + (format[7] - '0') : 0;
+    if (raw.size() < 24 || version < 1 || version > 10)
         throw std::runtime_error("Unsupported workspace format");
 
     Reader check{std::string_view(raw).substr(raw.size() - 4)};
@@ -690,7 +732,8 @@ State unpack(std::string_view snapshot) {
              version >= 6,
              version >= 7,
              version == 7,
-             version >= 9};
+             version >= 9,
+             version >= 10};
     state.revision = r.n();
     state.next_id = r.n();
     auto count = r.n();
@@ -801,7 +844,8 @@ State unpack(std::string_view snapshot) {
 std::string json(const Setup& s) {
     return "{\"id\":" + quote(s.id) + ",\"name\":" + quote(s.name) + ",\"game\":" + quote(s.game) +
            ",\"assignments\":" + quote(s.assignments) + ",\"cards\":" + quote(s.cards) + ",\"info\":" + quote(s.info) +
-           ",\"revision\":" + std::to_string(s.revision) + ",\"number\":" + std::to_string(s.number) + "}";
+           ",\"revision\":" + std::to_string(s.revision) + ",\"number\":" + std::to_string(s.number) +
+           ",\"icons\":" + quote(s.icons) + "}";
 }
 
 std::string json(const State& state) {
@@ -999,6 +1043,7 @@ Result execute(std::string_view snapshot, std::string_view command) {
                     throw std::runtime_error("Setup revision exhausted");
 
                 s.revision = it->revision + 1;
+                s.icons = it->icons; // Map icons are not the setup's content: they stay (docs/admin.md#map-icons).
                 *it = s;
             }
         } else if (op == "record-session") {
@@ -1092,6 +1137,21 @@ Result execute(std::string_view snapshot, std::string_view command) {
                 throw std::runtime_error("Names table limit reached");
             else
                 state.names.push_back(std::move(names));
+        } else if (op == "save-icons") {
+            // A setup's map icons, and those of the sessions made from it: a new session starts with them.
+            if (f.size() != 4)
+                throw std::runtime_error("Unexpected fields");
+
+            icons_valid(f.at("icons"));
+            const auto it =
+                std::find_if(state.setups.begin(), state.setups.end(), [&](auto& s) { return s.id == f.at("id"); });
+            if (it == state.setups.end())
+                throw std::runtime_error("Unknown setup");
+
+            it->icons = f.at("icons");
+            for (auto& session : state.sessions)
+                if (session.setup.id == it->id)
+                    session.setup.icons = it->icons;
         } else if (op == "update-session") {
             // Takes the setup it was made from as that is now.
             if (f.size() != 3)

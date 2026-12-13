@@ -27,8 +27,8 @@ devices*, the plug. The caret beside it, or **Build → Simulated devices / Real
   (`/api/root`, `/api/host`), or, on the site, a board at the browser's USB over Web Serial. A host without the admin page beside it,
   such as Studio's development server, offers only simulated devices.
 
-Both are the same page and show the same: a device is a dot on the map, and pressing it shows its game state in its box. Only the
-root renders a view of its own. Nothing draws a picture of a device.
+Both are the same page and show the same: a device is a dot on the map, or the [map icon](admin.md#map-icons) that Prepare gave it,
+and pressing it shows its game state in its box. Only the root renders a view of its own. Nothing draws a picture of a device.
 
 ## Build and run
 
@@ -56,6 +56,9 @@ The game's setups, as the build makes them ([setups](setups.md)), come into the 
 changes in one of them is a *patch* over the game's: its row says *changed here*, and the arrow beside it, **Back to the game's
 setup**, drops the patch after a question. The patch stays over builds whose setup is the same. A build that changes the setup
 drops the patch, and the page says so. `follow` in `admin/web/setups.js` decides it, for the page and the simulated root alike.
+
+Map icons are not part of the patch: they stay with the workspace's setup over builds, also when the patch is dropped
+([map icons](admin.md#map-icons)).
 
 The page keeps the game's setups as it last saw them (`tet-game-setups-<mode>` in the browser). The simulated root keeps its
 workspace and what Prepare made of the setup with the project, for the next simulation (`tet-simulated-<project>`, `keep` in
@@ -86,4 +89,4 @@ no tool does yet.
 
 ## Not yet
 
-Map icons, bundles, and cards in the simulator.
+Bundles, and cards in the simulator.
