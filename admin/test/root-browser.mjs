@@ -321,20 +321,57 @@ try {
       // A game that has begun opens in Play.
       await app.goto(process.env.ADMIN_URL + '/?app'); await app.locator('body[data-ready]').waitFor();
       await app.waitForURL(/#map$/);
-      // A bundle opens from Prepare's file icon (docs/setups.md#bundles): after a question its game is installed, and its setup comes in
-      // with what Prepare had changed in it and its map icons, and is made ready. Prepare exports it the same way.
+      // A bundle opens from Prepare's file icon (docs/setups.md#bundles): after a question its game is installed, and its setups come in
+      // with what Prepare had changed in them, their map icons and the pictures of their maps; the places of their devices go into the
+      // root's notes of each, and each setup that was ready is made ready again, the first of them on the root.
       const { readBundle, writeBundle } = await import('../web/setups.js');
-      const bundled = { number: 9, name: 'Golden bundle', game: 'golden', values: '', devices: '', cards: '',
-        prepared: { name: 'Golden bundle here', values: '', devices: '', cards: '' }, icons: '020000000001 star #d32f2f' };
+      const picture = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+      const bundled = [
+        { number: 9, name: 'Golden bundle', game: 'golden', values: '', devices: '', cards: '', prepared: { name: 'Golden bundle here', values: '', devices: '', cards: '' },
+          ready: true, icons: '020000000001 star #d32f2f', maps: [{ name: 'Playing field', type: 'image/png', picture }],
+          places: [{ device: '020000000001', map: 'Playing field', x: 2500, y: 10000 }] },
+        { number: 10, name: 'Golden second', game: 'golden', values: '', devices: '', cards: '', ready: true, maps: [{ name: 'Cellar' }],
+          places: [{ device: '020000000002', map: 'Cellar', x: 1, y: 2 }] },
+        { number: 11, name: 'Golden idle', game: 'golden', values: '', devices: '', cards: '' },
+      ];
+      const api = (page, path, fields) => page.evaluate(([path, fields]) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Bricks-Admin': '1' },
+        body: new URLSearchParams(fields) }).then(reply => reply.json()), [path, fields]);
+      const places = async (page, setup) => (await api(page, '/api/root', { op: 'places', setup })).places;
+      const exportAll = async (page, name) => {
+        await page.locator('#setup-list').getByRole('button', { name: new RegExp('^More: .*' + name) }).first().click();
+        const [file] = await Promise.all([page.waitForEvent('download'), page.locator('.menu').getByRole('button', { name: 'Export bundle: the game and all its setups', exact: true }).click()]);
+        return readBundle(await readFile(await file.path(), 'utf8'));
+      };
       await app.goto(process.env.ADMIN_URL + '/?app#prepare'); await app.locator('body[data-ready]').waitFor();
-      await app.locator('#package-file').setInputFiles({ name: 'golden.tet-bundle', mimeType: 'application/json', buffer: Buffer.from(writeBundle({ game: packageBytes, setups: [bundled] })) });
+      await app.locator('#package-file').setInputFiles({ name: 'golden.tet-bundle', mimeType: 'application/json', buffer: Buffer.from(writeBundle({ game: packageBytes, setups: bundled })) });
       await asking.filter({ hasText: 'Install golden, revision 7, and make Golden bundle here ready?' }).getByRole('button', { name: 'Install', exact: true }).click();
       await app.locator('#notice', { hasText: /^Ready: golden/ }).waitFor();
       await app.locator('#setup-list .row', { hasText: '9 · Golden bundle here' }).locator('small.changed').waitFor();
-      await app.locator('#setup-list').getByRole('button', { name: /^More: .*Golden bundle here/ }).first().click();
-      const [file] = await Promise.all([app.waitForEvent('download'), app.locator('.menu').getByRole('button', { name: 'Export bundle: the game and this setup', exact: true }).click()]);
-      const exported = readBundle(await readFile(await file.path(), 'utf8'));
-      assert.deepEqual([Buffer.from(exported.game), exported.setups], [packageBytes, [bundled]]);
+      const { state } = await api(app, '/api/workspace', { op: 'list' }), setupOf = number => state.setups.find(s => s.number === number);
+      assert.deepEqual([9, 10, 11].map(number => state.sessions.filter(s => s.setup.id === setupOf(number).id).length), [1, 1, 0]);
+      assert.equal(setupOf(9).icons, bundled[0].icons);
+      assert.deepEqual(state.maps.map(m => [m.name, m.image?.type]), [['Playing field', 'image/png']]);
+      assert.deepEqual([await places(app, '0009'), await places(app, '000a')], [[{ id: '020000000001', map: 'Playing field', x: 2500, y: 10000 }], [{ id: '020000000002', map: 'Cellar', x: 1, y: 2 }]]);
+      // Prepare exports the game with all its setups so, the package read back from the root.
+      const exported = await exportAll(app, 'Golden bundle here');
+      assert.deepEqual(Buffer.from(exported.game), packageBytes);
+      assert.deepEqual(exported.setups.filter(s => s.number >= 9), bundled);
+      assert.ok(exported.setups.length > 3 && exported.setups.every(s => s.game === 'golden'));
+      // Opened in a fresh workspace, a root's notes without those places, it gives back all of it: exported again, it is the same.
+      const { observed } = await api(app, '/api/root', { op: 'status' });
+      for (const [setup, device] of [['0009', '020000000001'], ['000a', '020000000002']])
+        assert.ok((await api(app, '/api/root', { op: 'place', mac: observed.mac, session: observed.session, running: observed.running, setup, devices: device + '.-' })).acknowledged);
+      const fresh = await browser.newContext(), other = await fresh.newPage(); other.on('pageerror', e => errors.push(e.message)); other.on('dialog', dialog => dialog.accept());
+      await other.goto(process.env.ADMIN_URL + '/?mode=browser&app#prepare'); await other.locator('body[data-ready]').waitFor();
+      assert.deepEqual(await places(other, '0009'), []);
+      await other.locator('#package-file').setInputFiles({ name: 'golden.tet-bundle', mimeType: 'application/json', buffer: Buffer.from(writeBundle(exported)) });
+      await other.locator('.ask[role=alertdialog]', { hasText: /Install golden, revision 7, and make/ }).getByRole('button', { name: 'Install', exact: true }).click();
+      await other.locator('#notice', { hasText: /^Ready: golden/ }).waitFor();
+      await other.locator('#setup-list .row', { hasText: '9 · Golden bundle here' }).locator('small.changed').waitFor();
+      assert.deepEqual(await places(other, '0009'), [{ id: '020000000001', map: 'Playing field', x: 2500, y: 10000 }]);
+      const again = await exportAll(other, 'Golden bundle here');
+      assert.deepEqual([Buffer.from(again.game), again.setups], [packageBytes, exported.setups]);
+      await fresh.close();
       // What is no bundle says so, and changes nothing.
       await app.locator('#package-file').setInputFiles({ name: 'other.tet-bundle', mimeType: 'application/json', buffer: Buffer.from('{"format":"other"}') });
       await app.locator('#notice', { hasText: 'This is not a Tet bundle.' }).waitFor();

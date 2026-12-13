@@ -82,12 +82,15 @@ A [bundle](setups.md#bundles) is a game, and perhaps setups of it, in one file, 
 - **File → Export bundle** in the Editor downloads the built game, `<name>.tet-bundle`: **Game alone**, or **Game and its setups**,
   as the build makes them (`exportBundle` in `studio/src/main.ts`).
 - **File → Open bundle…** in the Editor opens one on the target, in Prepare (`openBundle` in `studio/src/app.ts`). With real devices,
-  the root of the admin page beside the app. With simulated devices, the root of the simulation that runs, with the scenario's devices;
-  without one, the app asks to run a game first, as simulated devices have nothing to play without a scenario.
+  the root of the admin page beside the app. With simulated devices, the root of the simulation that runs, with the scenario's devices.
+  Without one, the app keeps the bundle for the project (`tet-simulated-bundle-<project>` in the browser) and says so; the next
+  simulation of the project opens it once its page is ready, if simulated devices are still the target (`openKept`). Simulated devices
+  come from a scenario, so they have nothing to open a bundle on before a game runs.
 - In **Prepare**, the file icon, which installs a game from a file, opens a bundle too; and a setup's **More → Export bundle** exports
-  its game with that setup as Prepare left it ([admin page](admin.md#prepare)).
+  its game with all its setups as Prepare left them ([admin page](admin.md#prepare)).
 
-Opening asks first, installs the game, takes the setups, and makes the first ready (`openBundle` in `admin/web/app.js`, `tetPage.openBundle`).
+Opening asks first, installs the game, takes the setups with their map pictures and places, and makes ready again each that was, the
+first on the root (`openBundle` in `admin/web/app.js`, `tetPage.openBundle`).
 
 ## God view and root view
 
@@ -119,6 +122,3 @@ as it is: with real devices, the simulation plays hidden behind the real root's 
 the Editor. An agent's build gives the real root's page nothing (`play` and `agentAnswer` in `studio/src/main.ts`). The tools, and how
 they reach the page, are in [agents in the app](tet.md#agents-in-the-app).
 
-## Not yet
-
-A bundle on simulated devices without a simulation that runs.

@@ -65,7 +65,7 @@ goes when the first stops; one left by a process that no longer runs is taken ov
 ### `tet bundle [folder]`
 
 Builds the game as `tet build` does, and writes `.tet/game.tet-bundle` too: the game and its setups in one file, a
-[bundle](setups.md#bundles), to open in the app or on the admin page.
+[bundle](setups.md#bundles), to open in the app or on the admin page. Where it opens, the first setup is made ready.
 
 - **`--game-only`**: the game alone, without its setups.
 

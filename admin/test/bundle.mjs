@@ -2,37 +2,61 @@
 // admin page and `tet` share.
 // Usage: node admin/test/bundle.mjs
 import assert from 'node:assert/strict';
-import { bundleVersion, isBundle, readBundle, writeBundle } from '../web/setups.js';
+import { base64, bundleVersion, isBundle, readBundle, readyFirst, writeBundle } from '../web/setups.js';
 
 const game = Uint8Array.from({ length: 40000 }, (_, i) => (i * 7) & 255);
 game[0] = 0x47; // A package begins with its kind, `G`.
 const setup = { number: 3, name: 'Woods', game: 'flag-race', values: 'rounds=3', devices: 'name=A player', cards: '' };
+const picture = base64(Uint8Array.from({ length: 30000 }, (_, i) => i & 255));
 
 // The game alone, as Studio's Export bundle can write it.
 const alone = readBundle(writeBundle({ game }));
 assert.deepEqual([alone.version, alone.game, alone.setups], [bundleVersion, game, []]);
+assert.equal(bundleVersion, 2);
 
-// With setups, as Studio writes them, and one as Prepare changed it, with its map icons.
-const prepared = { ...setup, number: 4, prepared: { name: 'Woods', values: 'rounds=5', devices: 'name=A player', cards: '' }, icons: '020000000001 star #d32f2f' };
+// A build's setups, as Studio and `tet bundle` write them: the first is made ready where it opens.
+assert.deepEqual(readyFirst([setup, { ...setup, number: 4 }]), [{ ...setup, ready: true }, { ...setup, number: 4 }]);
+
+// Every setup as Prepare left it: its patch, whether it was ready, its map icons, its maps with their pictures, and its places.
+const prepared = {
+  ...setup, number: 4, prepared: { name: 'Woods', values: 'rounds=5', devices: 'name=A player', cards: '' }, ready: true,
+  icons: '020000000001 star #d32f2f',
+  maps: [{ name: 'Playing field', type: 'image/jpeg', picture }, { name: 'Cellar' }],
+  places: [{ device: '020000000001', map: 'Playing field', x: 2500, y: 10000 }, { device: '020000000002', map: 'Cellar', x: 0, y: 1 }],
+};
 const text = writeBundle({ game, setups: [setup, prepared] });
 assert.equal(JSON.parse(text).format, 'tet-bundle');
 assert.ok(isBundle(new TextEncoder().encode(text)) && !isBundle(game));
 assert.deepEqual(readBundle(text).setups, [setup, prepared]);
+// The picture is in it once, in base64.
+assert.equal(text.split(picture).length, 2);
+assert.ok(text.length < game.length * 4 / 3 + picture.length + 2000, text.length);
 
-// A setup without what it need not have gets it empty.
+// A setup without what it need not have gets it empty; one not ready says nothing of it.
 const sparse = JSON.parse(text);
-sparse.setups = [{ number: 1, name: 'Bare', game: 'flag-race' }];
+sparse.setups = [{ number: 1, name: 'Bare', game: 'flag-race', ready: false }];
 assert.deepEqual(readBundle(JSON.stringify(sparse)).setups, [{ number: 1, name: 'Bare', game: 'flag-race', values: '', devices: '', cards: '' }]);
 
 // What is no bundle of this version, or a broken one, says why, with the key of the page's text.
 const refused = (source, code) => assert.throws(() => readBundle(source), error => error.code === code);
+const withSetup = changed => JSON.stringify({ ...JSON.parse(text), setups: [{ ...prepared, ...changed }] });
 refused('{"rounds":3}', 'notBundle');
 refused(String.fromCharCode(...game.subarray(0, 100)), 'notBundle');
 refused(JSON.stringify({ ...JSON.parse(text), version: bundleVersion + 1 }), 'newerBundle');
+refused(JSON.stringify({ ...JSON.parse(text), version: 1 }), 'olderBundle');
 refused(JSON.stringify({ ...JSON.parse(text), game: '' }), 'bundleGame');
 refused(JSON.stringify({ ...JSON.parse(text), game: btoa('x'.repeat(65537)) }), 'bundleGame');
 refused(JSON.stringify({ ...JSON.parse(text), setups: [setup, setup] }), 'bundleSetup');
-refused(JSON.stringify({ ...JSON.parse(text), setups: [{ ...setup, number: 0 }] }), 'bundleSetup');
-refused(JSON.stringify({ ...JSON.parse(text), setups: [{ ...setup, icons: 3 }] }), 'bundleSetup');
+refused(withSetup({ number: 0 }), 'bundleSetup');
+refused(withSetup({ icons: 3 }), 'bundleSetup');
+refused(withSetup({ ready: 'yes' }), 'bundleSetup');
+refused(withSetup({ maps: [{ name: 'Playing field', type: 'image/svg+xml', picture }] }), 'bundleSetup');
+refused(withSetup({ maps: [{ name: 'Playing field', type: 'image/jpeg', picture: base64(new Uint8Array(32769)) }] }), 'bundleSetup');
+refused(withSetup({ maps: [{ name: 'x'.repeat(33) }] }), 'bundleSetup');
+refused(withSetup({ maps: [{ name: 'Cellar' }, { name: 'Cellar' }] }), 'bundleSetup');
+refused(withSetup({ places: [{ device: '020000000001', map: 'Attic', x: 0, y: 0 }] }), 'bundleSetup');
+refused(withSetup({ places: [{ device: '020000000001', map: 'Cellar', x: 10001, y: 0 }] }), 'bundleSetup');
+refused(withSetup({ places: [{ device: 'A player', map: 'Cellar', x: 0, y: 0 }] }), 'bundleSetup');
+refused(withSetup({ places: [prepared.places[0], prepared.places[0]] }), 'bundleSetup');
 assert.throws(() => writeBundle({ game: new Uint8Array() }));
 console.log('Bundles written and read: passed');

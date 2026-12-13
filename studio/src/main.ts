@@ -22,7 +22,7 @@ import { validateProject, type Project } from "./project";
 import { scenarioMistakes } from "./scenario";
 import { IsolatedWorker } from "../simulator/isolated.js";
 import { buttonsOf, valuesOf } from "../simulator/game.js";
-import { writeBundle } from "../../admin/web/setups.js";
+import { readyFirst, writeBundle } from "../../admin/web/setups.js";
 import "./style.css";
 // On the site, the app keeps itself for use offline, and its service worker isolates it, as the compiler needs; the first visit is
 // isolated once that worker is there (docs/flasher.md#the-site).
@@ -585,13 +585,13 @@ async function exportBundle(withSetups: boolean) {
     project = await workbench.flush();
     if (!packageBytes || sources() !== builtSources)
       throw new Error("Build the current source before exporting a bundle.");
-    const setups = withSetups ? (builtSetups as Parameters<typeof writeBundle>[0]["setups"]) : [];
+    const setups = withSetups ? readyFirst(builtSetups as NonNullable<Parameters<typeof writeBundle>[0]["setups"]>) : [];
     download(builtName + ".tet-bundle", writeBundle({ game: packageBytes, setups }));
   } catch (e) {
     status(String(e), true);
   }
 }
-/** Opens a bundle on the target: its root installs the game, takes its setups and makes the first ready (docs/setups.md#bundles). */
+/** Opens a bundle on the target: its root installs the game, takes its setups and makes ready those that were (docs/setups.md#bundles). */
 el<HTMLInputElement>("open-bundle-file").onchange = async (e) => {
   const input = e.target as HTMLInputElement, file = input.files?.[0];
   input.value = "";
@@ -1003,7 +1003,7 @@ menu = mountMenuBar(el("menu"), [
       {
         label: "Open bundle…",
         id: "open-bundle",
-        title: "Installs a bundle's game on the target, takes its setups and makes the first ready",
+        title: "Installs a bundle's game on the target, takes its setups and makes ready those that were",
         enabled: idle,
         run: () => el("open-bundle-file").click(),
       },

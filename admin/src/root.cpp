@@ -6,6 +6,7 @@
 #include <charconv>
 #include <iomanip>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -730,12 +731,31 @@ std::vector<Change> changes(const std::string& items, bool places) {
     return out;
 }
 
-/// Writes places or nicknames into the root's notes of the loaded session's setup. Returns their id.
-std::uint64_t say(RootConsole& console, const std::vector<Change>& changes, bool places) {
-    const auto setup = current_setup(console);
+/// The root's notes of setup `setup`: empty where it has none.
+tet::Notes notes_of(RootConsole& console, std::uint16_t setup) {
     const auto id = tet::notes_id(setup);
-    auto notes = command(console, "has " + hex(id)) ? tet::decode_notes(read_object(console, id))
-                                                    : tet::Notes{.setup = setup};
+    return command(console, "has " + hex(id)) ? tet::decode_notes(read_object(console, id)) : tet::Notes{.setup = setup};
+}
+
+/// Where the root's notes of setup `setup` place devices (`op=places`, docs/setups.md#bundles): `[{"id","map","x","y"}]`.
+std::string places_json(RootConsole& console, std::uint16_t setup) {
+    std::string out = "[";
+    for (const auto& device : notes_of(console, setup).devices) {
+        if (!device.place)
+            continue;
+
+        out += (out.size() > 1 ? "," : "") + std::string("{\"id\":") + quote(hex(device.id, 12)) +
+               ",\"map\":" + quote(device.place->map) + ",\"x\":" + std::to_string(device.place->x) +
+               ",\"y\":" + std::to_string(device.place->y) + "}";
+    }
+
+    return out + "]";
+}
+
+/// Writes places or nicknames into the root's notes of setup `setup`. Returns their id.
+std::uint64_t say(RootConsole& console, std::uint16_t setup, const std::vector<Change>& changes, bool places) {
+    const auto id = tet::notes_id(setup);
+    auto notes = notes_of(console, setup);
     const auto before = notes;
     for (const auto& [mac, parts] : changes) {
         auto& device = notes.at(mac);
@@ -897,6 +917,15 @@ std::string labels(RootConsole& console, const Status& observed) {
     return out + "]}";
 }
 
+/// A setup's number from the field `setup`: four hexadecimal digits, not 0.
+std::uint16_t setup_field(const Fields& fields) {
+    const auto& text = fields.at("setup");
+    if (text.size() != 4 || !number(text, 16))
+        throw std::invalid_argument("Invalid setup number");
+
+    return static_cast<std::uint16_t>(number(text, 16));
+}
+
 /// The console line that links, unlinks or blinks: every word of it checked, as it is sent as it is.
 std::string linking_line(const std::string& op, const Fields& fields) {
     constexpr std::size_t max_devices = 64; // A line the root's console takes at once.
@@ -944,6 +973,8 @@ RootResult RootProxy::execute(std::string_view form) {
     std::vector<std::uint8_t> bytes;
     std::string op, package, line;
     std::vector<Change> said;
+    // The setup whose notes `place` writes, or `places` reads: the loaded session's unless `setup` names one.
+    std::optional<std::uint16_t> noted;
     bool linking = false;
     try {
         fields = parse(form);
@@ -964,6 +995,15 @@ RootResult RootProxy::execute(std::string_view form) {
                 throw std::invalid_argument("Unexpected fields");
 
             number(fields.at("since"), 10);
+        } else if (op == "package") {
+            // A game's package, as the root's library holds it.
+            if (fields.size() != 2 || fields.at("id").size() != 16 || !number(fields.at("id"), 16))
+                throw std::invalid_argument("Unexpected fields");
+        } else if (op == "places") {
+            if (fields.size() != 2)
+                throw std::invalid_argument("Unexpected fields");
+
+            noted = setup_field(fields);
         } else {
             // Per command, how many fields it has beside `op` and the three that say what was last seen of the root: `mac`,
             // `session` and `running`.
@@ -975,8 +1015,13 @@ RootResult RootProxy::execute(std::string_view form) {
             if (found == commands.end())
                 throw std::invalid_argument("Unknown root command");
 
-            if (fields.size() != 4 + found->second)
+            // `place` may name the setup whose notes it writes, loaded or not.
+            const bool named = op == "place" && fields.contains("setup");
+            if (fields.size() != 4 + found->second + named)
                 throw std::invalid_argument("Unexpected fields");
+
+            if (named)
+                noted = setup_field(fields);
 
             for (const auto* key : {"mac", "session"}) {
                 auto size = std::string_view(key) == "mac" ? 12u : 8u;
@@ -1168,6 +1213,30 @@ RootResult RootProxy::execute(std::string_view form) {
         if (op == "status")
             return {200, "{\"observed\":" + observed.json() + "}"};
 
+        if (op == "package" || op == "places") {
+            std::string data;
+            if (op == "package") {
+                const auto bytes = read_object(*console_, number(fields.at("id"), 16));
+                try {
+                    (void)tet::decode_package_index(bytes);
+                } catch (const std::exception&) {
+                    return fail(400, "That object is not a game's package");
+                }
+
+                data = ",\"artifact\":\"";
+                for (const auto byte : bytes)
+                    data += hex(byte, 2);
+
+                data += '"';
+            } else
+                data = ",\"places\":" + places_json(*console_, *noted);
+
+            if (status(*console_).mac != observed.mac)
+                return fail(409, "Root changed during query; refresh");
+
+            return {200, "{\"observed\":" + observed.json() + data + "}"};
+        }
+
         // What a decision depends on: the root, its session and whether it runs. Not `seq`, which devices that join move,
         // so that a Pause is not refused while they do.
         if (fields.at("mac") != observed.mac || fields.at("session") != observed.session ||
@@ -1210,6 +1279,9 @@ RootResult RootProxy::execute(std::string_view form) {
 
             object = hex(command(*console_, "create " + hex(setup, 4)), 8);
             acknowledged = true;
+        } else if (noted) {
+            object = hex(say(*console_, *noted, said, true));
+            acknowledged = true;
         } else {
             if (!observed.loaded())
                 return fail(409, "No session loaded");
@@ -1234,7 +1306,7 @@ RootResult RootProxy::execute(std::string_view form) {
                     if (other.starts_with("TET INVARIANT "))
                         warnings += (warnings.empty() ? "" : ",") + quote(std::string_view(other).substr(14));
             } else if (!said.empty()) {
-                object = hex(say(*console_, said, op == "place"));
+                object = hex(say(*console_, current_setup(*console_), said, op == "place"));
             } else {
                 command(*console_, op);
             }

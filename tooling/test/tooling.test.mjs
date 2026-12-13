@@ -584,10 +584,10 @@ test("tet bundle writes the game with its setups, or alone", async (t) => {
   const { readBundle } = await import("../../admin/web/setups.js");
   await exec(process.execPath, [cli, "bundle", ws.root, "--json"]);
   const bundle = readBundle(await readFile(join(ws.root, ".tet/game.tet-bundle"), "utf8"));
-  // The same game as the package beside it, and the setup as `tet build` writes it.
+  // The same game as the package beside it, and the setup as `tet build` writes it, made ready where it opens, as the first.
   assert.deepEqual(Buffer.from(bundle.game), await readFile(join(ws.root, ".tet/game.tet")));
   assert.deepEqual(bundle.setups, [
-    JSON.parse(await readFile(join(ws.root, ".tet/setups/1.json"), "utf8")),
+    { ...JSON.parse(await readFile(join(ws.root, ".tet/setups/1.json"), "utf8")), ready: true },
   ]);
   await exec(process.execPath, [cli, "bundle", ws.root, "--json", "--game-only"]);
   assert.deepEqual(
@@ -596,18 +596,12 @@ test("tet bundle writes the game with its setups, or alone", async (t) => {
   );
 });
 
-test(
-  "Node serial adapter installs through real RootProxy over a simulated PTY",
-  { skip: process.platform !== "linux" },
-  async (t) => {
-    const { createInterface } = await import("node:readline");
-    const { openDevice } = await import("../src/devices.mjs");
-    const python = spawn(
-      "python3",
-      [
-        "-u",
-        "-c",
-        `
+/** A root at a pseudo-terminal that takes a game's upload, as the firmware does: its path. Opened once, as the port locks it. */
+async function ptyRoot(t) {
+  const { createInterface } = await import("node:readline");
+  const python = spawn(
+    "python3",
+    ["-u", "-c", `
 import os, pty, hashlib
 master, slave = pty.openpty()
 print(os.ttyname(slave), flush=True)
@@ -627,17 +621,26 @@ while True:
         elif command.startswith('has '): reply = 'TET OK has 1'
         else: reply = 'TET ERROR ' + command.split()[0] + ': unknown command'
         os.write(master, (reply+'\\r\\n').encode())
-`,
-      ],
-      { stdio: ["ignore", "pipe", "inherit"] },
-    );
-    t.after(() => python.kill());
-    const lines = createInterface({ input: python.stdout });
-    const path = await new Promise((resolve, reject) => {
-      lines.once("line", resolve);
-      python.once("error", reject);
-      python.once("exit", () => reject(Error("PTY helper exited")));
-    });
+`],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
+  t.after(() => python.kill());
+  const lines = createInterface({ input: python.stdout });
+  const path = await new Promise((resolve, reject) => {
+    lines.once("line", resolve);
+    python.once("error", reject);
+    python.once("exit", () => reject(Error("PTY helper exited")));
+  });
+  t.after(() => lines.close());
+  return path;
+}
+
+test(
+  "Node serial adapter installs through real RootProxy over a simulated PTY",
+  { skip: process.platform !== "linux" },
+  async (t) => {
+    const { openDevice } = await import("../src/devices.mjs");
+    const path = await ptyRoot(t);
     const ws = await fixture(t);
     const built = await runProject((await ws.read()).project);
     const logs = [];
@@ -653,7 +656,25 @@ while True:
       assert.ok(logs.includes("ordinary ESP log"));
     } finally {
       await controller.close();
-      lines.close();
     }
+  },
+);
+
+test(
+  "tet deploy installs a bundle's game through RootProxy",
+  { skip: process.platform !== "linux" },
+  async (t) => {
+    const path = await ptyRoot(t);
+    const ws = await fixture(t);
+    const built = await runProject((await ws.read()).project);
+    // A bundle in place of a folder: its game is installed as it is (docs/tet.md).
+    const { readyFirst, writeBundle } = await import("../../admin/web/setups.js");
+    const bundle = join(ws.root, "game.tet-bundle");
+    await writeFile(bundle, writeBundle({ game: built.packageBytes, setups: readyFirst(built.setups.map(({ file, ...setup }) => setup)) }));
+    const { stdout } = await exec(process.execPath, [resolve("src/cli.mjs"), "deploy", bundle, "--port", path, "--json"]);
+    const { ok, deployment } = JSON.parse(stdout);
+    assert.equal(ok, true);
+    assert.equal(deployment.acknowledged, true);
+    assert.match(deployment.object, /^[0-9a-f]{16}$/);
   },
 );

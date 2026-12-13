@@ -1,5 +1,5 @@
 // Tests what docs/tutorial.md tells of, on the built Studio: plays the example and the card games without a page, then
-// the example in a browser.
+// the example in a browser, and bundles on simulated devices.
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -40,6 +40,7 @@ try {
 
   run("test/simulator-browser.mjs");
   run("test/isolation-browser.mjs");
+  run("test/bundle-browser.mjs");
 } finally {
   preview.kill();
   await rm(folder, { recursive: true });
