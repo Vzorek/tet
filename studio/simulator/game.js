@@ -8,21 +8,40 @@ const mostEvents = 5000;
 /// The map the scenario's devices that stay in one place are put on, as the admin's page names a first map.
 const fieldName = "Playing field";
 
-/** The buttons of each device class, from the game's device adapters: those held and those pressed. */
+/**
+ * The buttons of each device class on each device type, from the game's device adapters: those held and those pressed,
+ * as `buttons[className][deviceType]`. An adapter's type is the one its `defineAdapter<typeof cls, "type">` names, else
+ * the key that names its file in the package's `adapters` (a family, such as `logic`, as it is), else `*`, any type.
+ */
 export function buttonsOf(files) {
+  const types = new Map();
+
+  for (const text of Object.values(files))
+    for (const [, type, file] of text.matchAll(/["']?([\w.-]+)["']?\s*:\s*["'`]\.\/([\w.-]+)\.(?:ts|js)["'`]/g))
+      types.set(file, type);
+
   const out = {};
 
-  for (const text of Object.values(files)) {
-    const name = /defineAdapter<typeof (\w+)>/.exec(text)?.[1];
+  for (const [file, text] of Object.entries(files)) {
+    const adapter = /defineAdapter<\s*typeof\s+(\w+)\s*(?:,\s*["'`]([\w.-]+)["'`]\s*)?>/.exec(text);
 
-    if (!name)
+    if (!adapter)
       continue;
 
+    const [, name, typed] = adapter;
+    const type = typed ?? types.get(file.replace(/^.*\//, "").replace(/\.ts$/, "")) ?? "*";
     const held = [...text.matchAll(/\.read\(\s*["'`]([^"'`]+)/g)].map(match => match[1]);
-    out[name] = { held: [...new Set(held)], pressed: keys(text, /\bon:\s*\{/.exec(text)) };
+    (out[name] ??= {})[type] = { held: [...new Set(held)], pressed: keys(text, /\bon:\s*\{/.exec(text)) };
   }
 
   return out;
+}
+
+/** The buttons of a device of `className` and `deviceType` (`buttonsOf`): its type's, its family's, or any type's. */
+export function buttonsFor(buttons, className, deviceType = "generic") {
+  const types = buttons?.[className] ?? {};
+  const family = Object.keys(types).find(key => deviceType.startsWith(key + "-"));
+  return types[deviceType] ?? (family && types[family]) ?? types["*"] ?? { held: [], pressed: [] };
 }
 
 /** The keys of the object that `start` found the beginning of. */
@@ -488,7 +507,7 @@ export class SimulatedGame {
       if (all && !all.includes(button))
         throw new Error(`there is no button "${button}" to ${kind}; ${article} ${its} has ${all.join(", ") || "none"}`);
     };
-    const buttons = game.game.buttons && (game.game.buttons[its] ?? { held: [], pressed: [] });
+    const buttons = game.game.buttons && buttonsFor(game.game.buttons, its, this.frame.devices[i]?.deviceType);
     const act = what => game.due.push(() => { if (!mine().taken && mine().on) what(); });
     const set = (button, on) => {
       held[on ? "add" : "delete"](button);
@@ -636,7 +655,7 @@ export class SimulatedGame {
     return {
       time: this.time, flowing: !this.frozen, problem: this.problem, session: this.session,
       devices: this.frame.devices.map((device, i) => ({
-        id: device.id, index: i, name: device.name, className: device.className, on: device.on, shown: device.shown,
+        id: device.id, index: i, name: device.name, className: device.className, deviceType: device.deviceType, on: device.on, shown: device.shown,
         device: device.device,
         state: device.on && device.classIndex !== null ? this.stateOf(device) : null,
         x: device.x / field.width, y: device.y / field.height, mobile: !!this.devices[i].player,

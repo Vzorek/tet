@@ -456,7 +456,9 @@ async function play(): Promise<boolean> {
             values: [...new Set([...values.values()].flat())],
             buttons: [
               ...new Set(
-                Object.values(buttons).flatMap((b) => [...b.held, ...b.pressed]),
+                Object.values(buttons).flatMap((types) =>
+                  Object.values(types).flatMap((b) => [...b.held, ...b.pressed]),
+                ),
               ),
             ],
           },
