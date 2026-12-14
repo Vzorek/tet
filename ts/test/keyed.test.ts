@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -118,6 +118,23 @@ export default definePackage({ root: "full", classes: [player] });
   const root = keyedForced.games.find(item => item.classInfo?.name === "game")!;
   assert.deepEqual(root.package?.shared?.filter(item => item.nested).map(item => item.name), ["teams.red.points", "teams.blue.points"]);
   assert.deepEqual(root.targets.map(item => [item.name, item.slots]), [["bases.taken", 4]]);
+});
+
+test("the names table labels each entry of a keyed LVar by its name", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "tet-keyed-names-"));
+  try {
+    await writeFile(join(dir, "package.json"), '{"type":"module"}');
+    await writeFile(join(dir, "game.ts"), imports + race(fixed));
+    await writeFile(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: {
+      strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true,
+    }, include: ["game.ts"] }));
+    const result = await buildGame(join(dir, "tsconfig.json"), join(dir, "out"), { resourceLimit: 10_000_000 });
+    const names = await readFile(result.namesFile!, "utf8");
+    const value = names.match(/^value (\d+) (\d+) teams\.points$/m);
+    assert.ok(value, names);
+    assert.deepEqual([...names.matchAll(new RegExp(`^label ${value[1]} ${value[2]} .*$`, "gm"))].map(match => match[0]),
+      [`label ${value[1]} ${value[2]} 0 red`, `label ${value[1]} ${value[2]} 1 blue`]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
 test("a game has at most 177 values of the game: the root's answer carries them in one frame", async () => {

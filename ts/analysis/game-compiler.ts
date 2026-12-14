@@ -321,7 +321,8 @@ export function namesTable(games: readonly Game[], keys: readonly SetupKey[], sh
     game.targets.forEach((target, at) => {
       if (!own(target)) return;
       lines.push(`value ${index} ${code(target, at)} ${target.name}`);
-      const nested = game.package?.nested?.find(item => item.name === target.name);
+      // An entry's field is the target `<value>.<field>`; the package lists its entries under the value's name.
+      const nested = target.slots ? game.package?.nested?.find(item => item.name === target.name.slice(0, target.name.indexOf("."))) : undefined;
       for (const [value, label] of nested?.fixed?.entries() ?? []) lines.push(`label ${index} ${code(target, at)} ${value} ${label}`);
     });
     // A name is one word of at most 64 bytes; an arm's and a tick's are the start of their source.
