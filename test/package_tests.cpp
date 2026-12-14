@@ -495,7 +495,7 @@ void check_linking_formats() {
     const auto only = LinkFrame::read(std::span(output).first(latest ? latest->bytes : 0));
     require(only && only->joined.size() == 1 && only->answer(7)->class_index == 2, "the latest answer to a device wins");
 
-    const JoinFrame join{.session = 1, .id = 2, .class_index = 0, .type = "generic", .name = "box-3"};
+    const JoinFrame join{.session = 1, .class_index = 0, .type = "generic", .name = "box-3"};
     const auto joins = join.encode();
     require(JoinFrame::read(joins).has_value(), "a join");
 
@@ -518,9 +518,6 @@ void check_linking_formats() {
         require(!JoinFrame::read(bad.encode()), "no type");
     }
 
-    auto nobody = join;
-    nobody.id = 0;
-    require(!JoinFrame::read(nobody.encode()), "from nobody");
 
     const GuestFrame guest{.session = 1, .card = 2, .class_index = 3, .label = bayou::CardLabel{.colour = 4, .marking = 5}};
     const auto guests = guest.encode();

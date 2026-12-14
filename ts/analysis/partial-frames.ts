@@ -28,20 +28,20 @@ export const partialFrames = {
    */
   requestFixedBytes: 25,
   /**
-   * A `0xc0` state frame with the class's beacon and no LVar entries: tag, session, the 6-byte id, the sender's class,
-   * sequence, digest and the entry count; the beacon runs to the frame's end.
+   * A `0xc0` state frame with the class's beacon and no LVar entries: tag, session, the sender's class, sequence, digest
+   * and the entry count; the beacon runs to the frame's end. The sender is the mesh's origin, not in the frame.
    */
-  beaconFixedBytes: 23,
+  beaconFixedBytes: 17,
   /**
-   * A `0xc5` offer frame: tag, session, the sender's 6-byte id and class, u8 type (14); the responder's 6-byte id, transaction
-   * sequence and give-up time (16). The data carry no count: the type fixes their layout.
+   * A `0xc5` offer frame: tag, session, the sender's class, u8 type (8); transaction sequence and give-up time (10). The
+   * data carry no count: the type fixes their layout. The initiator and the responder are the mesh's origin and target.
    */
-  offerFixedBytes: 30,
+  offerFixedBytes: 18,
   /**
-   * A `0xc6` answers frame with one answer: tag, session, the sender's 6-byte id, u8 count (13); the counterpart's 6-byte
-   * id, transaction sequence and u8 kind (12). An accept's answer follows its kind byte, at the type's widths.
+   * A `0xc6` answers frame with one answer: tag, session, u8 count (7); the counterpart's place among the mesh's targets,
+   * transaction sequence and u8 kind (7). An accept's answer follows its kind byte, at the type's widths.
    */
-  answerFixedBytes: 25,
+  answerFixedBytes: 14,
   /**
    * The responder's ending, its one journal record (`R`): u8 kind, u16 request sequence, u8 type 0 and the 60-byte
    * report, which holds the words (data, offer and answer); then the physical values its rule read, or 6 B for each of

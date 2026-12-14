@@ -4,6 +4,7 @@
 // and a board that also plays: the root's messages reach its device over the line, and its device's reach the root.
 #include "bricks/tet/radio/gateway.hpp"
 
+#include <array>
 #include <cstdlib>
 #include <iostream>
 #include <source_location>
@@ -71,9 +72,11 @@ void base64() {
 }
 
 void records() {
+    // One target and the largest payload: the longest record.
     const std::vector<std::uint8_t> payload(mesh::payload_bytes, 0xab);
+    const std::vector<std::uint8_t> one{2, 0, 0, 0, 0, 8};
     const mesh::Received heard{.id = {.origin = station(7), .boot = 0x1234, .sequence = 0x89abcdef},
-                               .target = mesh::broadcast(),
+                               .targets = {one},
                                .kind = mesh::Kind::Root,
                                .ttl = 9,
                                .priority = 5,
@@ -83,20 +86,28 @@ void records() {
     const auto line = gateway::encode_heard(heard);
     require(line.size() <= gateway::line_bytes, "the longest message fits a line");
     const auto back = gateway::decode_heard(std::string_view(line).substr(7));
-    require(back && back->id == heard.id && back->target == heard.target && back->kind == heard.kind &&
+    require(back && back->id == heard.id && back->targets == one && back->kind == heard.kind &&
                 back->ttl == 9 && back->priority == 5 && back->rssi == std::int8_t{-71} &&
                 back->payload == payload,
             "a message heard comes back whole");
     require(back->received(1234).received_at_ms == 1234, "on the computer's clock");
 
-    const auto sent = gateway::encode_send({.kind = mesh::Kind::Flood, .ttl = 10, .target = station(3), .priority = 4},
+    const std::vector<std::uint8_t> none;
+    const mesh::Received everyone{.id = heard.id, .targets = {none}, .kind = mesh::Kind::Flood, .ttl = 2, .priority = 0,
+                                  .received_at_ms = 1, .rssi = {}, .payload = payload};
+    const auto everyone_back = gateway::decode_heard(std::string_view(gateway::encode_heard(everyone)).substr(7));
+    require(everyone_back && everyone_back->targets.empty() && everyone_back->payload == payload,
+            "a message for everyone names no target");
+
+    const std::array<mesh::StationId, 2> two{station(3), station(4)};
+    const auto sent = gateway::encode_send({.kind = mesh::Kind::Flood, .ttl = 10, .targets = two, .priority = 4},
                                           std::vector<std::uint8_t>{1, 2, 3});
     const auto send = gateway::decode_send(std::string_view(sent).substr(3));
-    require(send && send->options.kind == mesh::Kind::Flood && send->options.ttl == 10 &&
-                send->options.target == station(3) && send->options.priority == 4 &&
+    require(send && send->kind == mesh::Kind::Flood && send->ttl == 10 &&
+                send->targets == std::vector<mesh::StationId>{station(3), station(4)} && send->priority == 4 &&
                 send->payload == std::vector<std::uint8_t>{1, 2, 3},
-            "a message to send comes back whole");
-    require(!gateway::decode_send(gateway::base64(std::vector<std::uint8_t>{3, 1, 0, 0, 0, 0, 0, 0, 0, 1})),
+            "a message to send comes back whole, with its targets");
+    require(!gateway::decode_send(gateway::base64(std::vector<std::uint8_t>{3, 1, 0, 0, 1})),
             "an unknown kind is refused");
 }
 
@@ -104,6 +115,7 @@ void flow() {
     Network network;
     std::vector<std::string> to_computer;
     gateway::Board<Network> board(network, [&](std::string_view line) { to_computer.emplace_back(line); });
+    const auto root = gateway::station(gateway::root_identity(0x020000000009));
     std::vector<std::string> to_board;
     gateway::Computer computer([&](std::string_view line) {
         to_board.emplace_back(line);
@@ -127,7 +139,7 @@ void flow() {
     };
 
     require(!computer.writable(0), "before the board answers, nothing is sent");
-    board.heard(message({9}));
+    board.heard(message({9}), root);
     require(to_computer.empty(), "the board says nothing until the computer spoke");
     computer.poll(now);
     carry();
@@ -152,9 +164,17 @@ void flow() {
 
     require(computer.writable(0), "room again once the board says so at the next heartbeat");
 
-    board.heard(message({7}));
+    board.heard(message({7}), root);
     carry();
     require(delivered == std::vector<std::uint8_t>{7}, "what the board hears reaches the root");
+
+    // A message the mesh delivered for the board's own device alone is not the root's.
+    const std::vector<std::uint8_t> to_board_only{2, 0, 0, 0, 0, 9};
+    auto mine = message({6});
+    mine.targets = {to_board_only};
+    board.heard(mine, root);
+    carry();
+    require(delivered == std::vector<std::uint8_t>{7}, "a message for another target does not reach the root");
 
     // The board stops answering: the radio is lost after `silent_ms`.
     for (std::uint64_t end = now + gateway::silent_ms + gateway::heartbeat_ms + 40; now < end; now += 20)
@@ -234,7 +254,7 @@ void playing() {
                 delivered[0].payload == std::vector<std::uint8_t>{7},
             "the device's own message reaches the root, from the board's MAC, next to it");
 
-    board.heard(message({9}));
+    board.heard(message({9}), gateway::station(gateway::root_identity(mac)));
     carry();
     require(delivered.size() == 2 && delivered[1].payload == std::vector<std::uint8_t>{9} && played.size() == 1,
             "what the mesh delivers goes to the computer; the firmware hands it to its device itself");
@@ -257,6 +277,23 @@ void playing() {
     require(played.size() == 2 && played_payloads[1] == std::vector<std::uint8_t>{11} && delivered.size() == 3 &&
                 delivered[2].payload == std::vector<std::uint8_t>{12},
             "and again once it is not");
+
+    // Targets: the root's message for another device does not reach the one the board plays, and that device's message
+    // for another does not reach the root; each reaches the other when it names it.
+    const std::array<mesh::StationId, 1> other{gateway::station(0x020000000077)};
+    const std::array<mesh::StationId, 1> player{gateway::station(mac)};
+    const std::array<mesh::StationId, 1> root{gateway::station(gateway::root_identity(mac))};
+    computer.send({.kind = mesh::Kind::Neighborhood, .targets = other}, std::vector<std::uint8_t>{13});
+    board.own({.kind = mesh::Kind::Neighborhood, .targets = other}, std::vector<std::uint8_t>{14}, now);
+    carry();
+    require(played.size() == 2 && delivered.size() == 3, "a message for another crosses the line neither way");
+
+    computer.send({.kind = mesh::Kind::Neighborhood, .targets = player}, std::vector<std::uint8_t>{15});
+    board.own({.kind = mesh::Kind::Neighborhood, .targets = root}, std::vector<std::uint8_t>{16}, now);
+    carry();
+    require(played.size() == 3 && played_payloads[2] == std::vector<std::uint8_t>{15} && delivered.size() == 4 &&
+                delivered[3].payload == std::vector<std::uint8_t>{16} && delivered[3].targets.size() == 6,
+            "one for the other side crosses it");
 }
 
 } // namespace

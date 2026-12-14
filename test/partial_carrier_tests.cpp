@@ -85,7 +85,7 @@ std::optional<partial::StateFrame> read_state(std::span<const std::uint8_t> byte
 
 void state_frames() {
     const auto widths = slot_widths();
-    partial::StateFrame frame{.session = 7, .owner = 3, .sequence = 300, .digest = 0xdeadbeef};
+    partial::StateFrame frame{.session = 7, .sequence = 300, .digest = 0xdeadbeef};
     require(frame.advertise(beacon(1, 70, 0x9abc'def0'1234)), "a beacon fits");
     require(frame.add(partial::StateFrame::Component{.owner = 4, .slot = 2, .value = 9}) &&
                 frame.add(partial::StateFrame::Component{.owner = 0, .slot = 0, .value = 1}) &&
@@ -94,10 +94,10 @@ void state_frames() {
 
     // Components by their slots' widths, then the beacon's eight bytes as they are, with no count.
     const auto bytes = encode(frame);
-    require(bytes.size() == frame.bytes(widths) && bytes.size() == 1 + 1 + 6 + 1 + 2 + 4 + 1 + (7 + 4 + 7 + 1 + 7 + 2) + 8,
+    require(bytes.size() == frame.bytes(widths) && bytes.size() == 1 + 1 + 1 + 2 + 4 + 1 + (7 + 4 + 7 + 1 + 7 + 2) + 8,
             "bytes() is the encoded size, every value at its width");
     const auto read = read_state(bytes);
-    require(read && read->session == 7 && read->owner == 3 && read->sequence == 300 && read->digest == 0xdeadbeef,
+    require(read && read->session == 7 && read->sequence == 300 && read->digest == 0xdeadbeef,
             "the header round-trips");
     require(std::ranges::equal(read->beacon(), frame.beacon()) && std::ranges::equal(read->entries(), frame.entries()),
             "the beacon and components round-trip");
@@ -117,15 +117,12 @@ void state_frames() {
     wide.components[2].value = 0x1'0000;
     require(!wide.write(output, widths), "a component past its slot's width is not written");
 
-    // Id 0 is no device; a varint with a redundant zero byte is not the canonical encoding.
-    auto ownerless = bytes;
-    std::fill_n(ownerless.begin() + 2, tet::device_id_bytes, 0);
-    require(!read_state(ownerless), "owner 0 is refused");
+    // A varint with a redundant zero byte is not the canonical encoding.
     const Bytes padded{partial::StateFrame::tag, 0x87, 0x00, 3};
     require(!read_state(padded), "a non-canonical varint is refused");
 
     // The worst case: every header number at its widest, as many widest components as fit.
-    partial::StateFrame worst{.session = 0xffffffffu, .owner = tet::max_device_id, .sequence = 0xffffffffu, .digest = 1};
+    partial::StateFrame worst{.session = 0xffffffffu, .sequence = 0xffffffffu, .digest = 1};
     require(worst.bytes(widths) == partial::beacon_fixed_bytes, "the widest header is the build's fixed bytes");
     const partial::StateFrame::Component widest{.owner = tet::max_device_id, .slot = 255, .value = 0xffffffffu};
 
@@ -163,15 +160,15 @@ void offer_frames() {
     // A u16, a u8 and a u32: 60,000, 200 and 100,000.
     const std::array<std::uint8_t, 7> data{0x60, 0xea, 200, 0xa0, 0x86, 0x01, 0x00};
     partial::OfferFrame offer{
-        .session = 2, .sender = 9, .type = 1, .responder = 7, .sequence = 3, .give_up = 9000, .data_bytes = 7};
+        .session = 2, .type = 1, .sequence = 3, .give_up = 9000, .data_bytes = 7};
     std::ranges::copy(data, offer.data.begin());
 
     Bytes bytes(tet::frame_bytes);
     bytes.resize(*offer.write(bytes));
-    require(bytes.size() == 1 + 1 + 6 + 1 + 1 + 6 + 1 + 2 + 7, "the class, then the data at their widths, no count");
+    require(bytes.size() == 1 + 1 + 1 + 1 + 1 + 2 + 7, "the class, then the data at their widths, no count");
     const auto data_bytes = [](std::uint8_t type) { return type == 1 ? std::optional<std::size_t>(7) : std::nullopt; };
     const auto read = partial::OfferFrame::read(bytes, data_bytes);
-    require(read && read->sender == 9 && read->responder == 7 && read->sequence == 3 && read->give_up == 9000 &&
+    require(read && read->sequence == 3 && read->give_up == 9000 &&
                 std::ranges::equal(read->values(), data),
             "an offer frame round-trips");
     refuses_cuts(bytes, [&](auto span) { return partial::OfferFrame::read(span, data_bytes); });
@@ -616,13 +613,15 @@ void carrier_checks() {
                 tet::test::heard_by(carrier.neighborhood(), Observation::NeighborhoodSum, 0x10002, 0) == 0,
             "an empty neighborhood reads the declared minimum for a max");
 
-    // Owner 1's beacon carried by a resident that is not owner 1 is not taken; its LVar entries are.
-    partial::StateFrame forged{.session = 4, .owner = 1, .sequence = 3, .digest = 0};
+    // A state frame's beacon is its sender's, the mesh's origin; its LVar entries may be anyone's. This resident's own,
+    // heard back, is ignored.
+    partial::StateFrame forged{.session = 4, .sequence = 3, .digest = 0};
     forged.advertise(beacon(9, 0));
     forged.add(partial::StateFrame::Component{.owner = 1, .slot = 2, .value = 6});
+    require(carrier.receive(2, encode(forged), 0) && carrier.neighborhood().size() == 0, "its own frame is ignored");
     require(carrier.receive(3, encode(forged), 0), "a state frame");
-    require(carrier.neighborhood().size() == 0 && carrier.lvars().value(2) == 6,
-            "a neighborhood value only from its owner's own device; LVar entries from anyone");
+    require(carrier.neighborhood().size() == 1 && carrier.neighborhood().find(3) && carrier.lvars().value(2) == 6,
+            "the sender's beacon, and LVar entries of another owner");
 
     // Another session, a beacon not of its class's size, and other frame types.
     auto other_run = forged;
@@ -631,15 +630,15 @@ void carrier_checks() {
     require(carrier.receive(1, encode(other_run), 0) && carrier.lvars().value(2) == 6, "another session is ignored");
     auto unknown = forged;
     unknown.advertise(Bytes{9});
-    require(carrier.receive(1, encode(unknown), 0) && carrier.neighborhood().size() == 0,
+    require(carrier.receive(1, encode(unknown), 0) && carrier.neighborhood().size() == 1,
             "a beacon that is not its class's size is not taken");
-    require(carrier.receive(1, encode(forged), 0) && carrier.neighborhood().size() == 1, "from its owner, it is");
+    require(carrier.receive(1, encode(forged), 0) && carrier.neighborhood().size() == 2, "one that is, is");
     require(tet::test::heard_by(carrier.neighborhood(), Observation::NeighborhoodMax, 0x10001, 0) == 9, "a heard value, not the minimum");
     require(!carrier.receive(1, Bytes{tet::AckFrame::tag, 4, 0}, 0), "not a state frame");
 
     // A differing digest starts the rotation; hearing this resident's digest back ends it.
     require(carrier.rotating(), "the sender's digest differed");
-    partial::StateFrame agreeing{.session = 4, .owner = 1, .sequence = 4, .digest = carrier.lvars().digest()};
+    partial::StateFrame agreeing{.session = 4, .sequence = 4, .digest = carrier.lvars().digest()};
     carrier.receive(1, encode(agreeing), 10);
     require(!carrier.rotating(), "equal digests end it");
 
@@ -689,7 +688,7 @@ void who_advertises() {
     require(sent <= 8 && plain.beacon_size == 0, "a class nobody hears does not advertise");
 
     // Hearing nobody: advertisements of others are not kept, while their LVar entries are.
-    partial::StateFrame frame{.session = 4, .owner = 1, .sequence = 3, .digest = 0};
+    partial::StateFrame frame{.session = 4, .sequence = 3, .digest = 0};
     frame.advertise(beacon(9, 0));
     frame.add(partial::StateFrame::Component{.owner = 1, .slot = 2, .value = 6});
     require(quiet.receive(1, encode(frame), 0) && quiet.neighborhood().size() == 0 && quiet.lvars().value(2) == 6,

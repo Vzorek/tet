@@ -316,7 +316,7 @@ struct Resident {
 
     /// A frame from owner `from` (heard from its own device) with a carrying value and a points component.
     void hear(std::uint32_t from, std::uint32_t carrying, std::uint32_t blue_points, std::uint64_t now) {
-        partial::StateFrame frame{.session = 5, .owner = from, .sequence = 1};
+        partial::StateFrame frame{.session = 5, .sequence = 1};
         const auto width = game->placement(Carrying).width;
         std::array<std::uint8_t, 4> beacon{};
         bayou::store_value(beacon, {.offset = 0, .width = width}, carrying);
@@ -409,7 +409,7 @@ partial::Neighborhood::Heard beacon(Resident& resident, partial::Neighborhood& n
 
     const auto frame = partial::StateFrame::read(bytes, resident.carrier->lvars().widths());
     require(frame.has_value(), "a state frame decodes");
-    return neighbour.hear(frame->owner, 0, frame->sequence, frame->beacon(), std::nullopt, now);
+    return neighbour.hear(resident.carrier->owner(), 0, frame->sequence, frame->beacon(), std::nullopt, now);
 }
 
 void beacon_sequence(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {

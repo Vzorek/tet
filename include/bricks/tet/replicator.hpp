@@ -30,8 +30,8 @@ namespace bricks::tet {
  * docs/sessions.md.
  *
  * Wire formats, little endian:
- * Advertise 'A', u8 version, u64 mac, str8 device_type, u8 root, str8 identifier (empty: none), u8 colour, u16 marking
- * (0 and 0 unless given).
+ * Advertise 'A', u8 version, str8 device_type, u8 root, str8 identifier (empty: none), u8 colour, u16 marking
+ * (0 and 0 unless given); the device is the message's sender.
  * Want 'W', u8 version, u64 id, u32 size (0 if unknown), u8 length, bitmap of missing chunks;
  * Chunk 'K', u8 version, u64 id, u32 size, u16 index, bytes.
  *
@@ -60,16 +60,15 @@ class Replicator final : public Airtime::Source {
     std::map<std::uint64_t, Peer> _peers; ///< By MAC.
 
     /**
-     * @param mac Identity of this device.
      * @param limit Largest packet the transport can carry; the same on all devices.
      * @param is_root Only a root serves objects.
      * @param random Source of random numbers, for jitter.
      */
-    Replicator(Library& library, std::uint64_t mac, std::string device_type, std::size_t limit, bool is_root,
+    Replicator(Library& library, std::string device_type, std::size_t limit, bool is_root,
                std::function<std::uint64_t()> random)
-        : m_library(library), m_mac(mac), m_device_type(std::move(device_type)), m_limit(limit), m_is_root(is_root),
+        : m_library(library), m_device_type(std::move(device_type)), m_limit(limit), m_is_root(is_root),
           m_random(std::move(random)) {
-        if (limit < s_chunk_header + 32 || m_device_type.size() > 64 || limit < 14 + 3 + m_device_type.size())
+        if (limit < s_chunk_header + 32 || m_device_type.size() > 64 || limit < 6 + 3 + m_device_type.size())
             throw std::runtime_error("transport packets are too small");
     }
 
@@ -135,7 +134,7 @@ class Replicator final : public Airtime::Source {
     /**
      * @brief Handle a packet. Malformed ones are ignored.
      */
-    void receive(std::span<const std::uint8_t> bytes, std::uint64_t now) {
+    void receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t now) {
         try {
             detail::Reader in{.bytes = bytes};
             const auto magic = in.get(1);
@@ -145,7 +144,7 @@ class Replicator final : public Airtime::Source {
                 return;
 
             if (magic == advertise_magic)
-                receive_advertise(in, now);
+                receive_advertise(sender, in, now);
             else if (magic == want_magic)
                 receive_want(in, now);
             else if (magic == chunk_magic)
@@ -212,7 +211,6 @@ class Replicator final : public Airtime::Source {
     static constexpr std::size_t s_max_rejected = 64;
 
     Library& m_library;
-    std::uint64_t m_mac;
     std::string m_device_type;
     std::string m_identifier;
     Marker m_marker{};
@@ -250,7 +248,6 @@ class Replicator final : public Airtime::Source {
     /// Who this device is. A device that wants an object asks the root for it, so the advert lists none.
     std::vector<std::uint8_t> advertise() const {
         std::vector<std::uint8_t> out{advertise_magic, s_version};
-        detail::put(out, m_mac, 8);
         detail::put_string(out, m_device_type, 1);
         detail::put(out, m_is_root, 1);
         detail::put_string(out, m_identifier, 1);
@@ -259,8 +256,7 @@ class Replicator final : public Airtime::Source {
         return out;
     }
 
-    void receive_advertise(detail::Reader& in, std::uint64_t now) {
-        const auto mac = in.get(8);
+    void receive_advertise(std::uint64_t mac, detail::Reader& in, std::uint64_t now) {
         auto device_type = in.get_string(1);
         const bool is_root = in.get(1) != 0;
         auto identifier = in.get_string(1);

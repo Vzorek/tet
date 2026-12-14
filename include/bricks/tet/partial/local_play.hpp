@@ -686,7 +686,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     }
 
     /**
-     * An offer from neighbor `offer.sender`, of class `initiator_class`, heard at `time` (see
+     * An offer from neighbor `initiator`, the mesh's origin, to `responder`, the mesh's one target, of class
+     * `initiator_class`, heard at `time` (see
      * docs/architecture.md). One for another device, of a type this class
      * does not respond to, or from another class is ignored. A duplicate gets the stored answer, an older one stale; a
      * new initiator that finds the responder table full or a timeline event waiting, or an accept that finds every
@@ -698,12 +699,12 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
      * an escrow in RAM that reserves its changes, applies nothing until its ending and sends
      * its accept, with its answer, with the escrow's resends. Applied when it answered.
      */
-    Result offer(std::size_t initiator_class, const OfferFrame& offer, bayou::DeviceTime time) {
-        const auto initiator = offer.sender;
+    Result offer(DeviceId initiator, DeviceId responder, std::size_t initiator_class, const OfferFrame& offer,
+                 bayou::DeviceTime time) {
         const auto* side = m_game.transaction(offer.type, Role::Responder);
         const auto offered = offer.values();
 
-        if (offer.responder != m_owner || initiator == m_owner || !side || offered.size() != side->sent_bytes() ||
+        if (responder != m_owner || initiator == m_owner || !side || offered.size() != side->sent_bytes() ||
             side->counterpart_class != initiator_class)
             return Result::Ignored;
 
@@ -880,18 +881,25 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         return ended;
     }
 
+    /// A frame `exchange` wrote: its bytes, and the devices it is for, which the mesh's header names.
+    struct Exchanged {
+        std::size_t bytes = 0;
+        std::span<const DeviceId> to;
+    };
+
     /**
-     * Writes one `0xc6` frame of the answers owed and the accepts due again, or else one `0xc5` frame of the first
-     * offer due, into `output`: an offer only for the oldest open transaction with its responder, either only while the
-     * counterpart is a neighbor, each sent again after 1 s, doubling to 8 s. Nothing if none is due.
+     * Writes one `0xc6` frame of the answers owed and the accepts due again, to up to `AnswerFrame::max_targets`
+     * neighbours at once, or else one `0xc5` frame of the first offer due, to its responder, into `output`: an offer
+     * only for the oldest open transaction with its responder, either only while the counterpart is a neighbor, each
+     * sent again after 1 s, doubling to 8 s. Nothing if none is due. The devices it is for stay valid until the next.
      */
-    std::optional<std::size_t> exchange(std::uint64_t now, std::span<std::uint8_t> output) {
+    std::optional<Exchanged> exchange(std::uint64_t now, std::span<std::uint8_t> output) {
         const auto limit = std::min(output.size(), frame_bytes);
-        AnswerFrame answers{.session = m_session, .sender = m_owner};
+        AnswerFrame answers{.session = m_session};
         std::size_t owed = 0;
 
         for (const auto& answer : m_book.owed()) {
-            if (answers.bytes() + AnswerFrame::bytes(answer) > limit || !answers.add(answer))
+            if (!answers.fits(answer, limit) || !answers.add(answer))
                 break;
 
             ++owed;
@@ -910,7 +918,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                                              .type = escrow.type,
                                              .value_bytes = static_cast<std::uint8_t>(answer.size())};
 
-            if (answers.bytes() + AnswerFrame::bytes(accept) > limit || !answers.add(accept, answer))
+            if (!answers.fits(accept, limit) || !answers.add(accept, answer))
                 break;
 
             sent(escrow, now);
@@ -918,15 +926,19 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
         if (answers.count) {
             m_book.sent(owed);
-            return answers.write(output);
+            const auto written = answers.write(output.first(limit));
+
+            if (!written)
+                return std::nullopt;
+
+            std::ranges::copy(answers.to(), m_exchange_to.begin());
+            return Exchanged{.bytes = *written, .to = std::span(m_exchange_to).first(answers.to().size())};
         }
 
         for (auto& escrow : m_book.escrows()) {
             OfferFrame offer{.session = m_session,
-                             .sender = m_owner,
                              .class_index = m_carrier.class_index(),
                              .type = escrow.type,
-                             .responder = escrow.counterpart,
                              .sequence = escrow.sequence,
                              .give_up = escrow.deadline};
 
@@ -939,7 +951,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
             if (const auto written = offer.write(output.first(limit))) {
                 sent(escrow, now);
-                return written;
+                m_exchange_to[0] = escrow.counterpart;
+                return Exchanged{.bytes = *written, .to = std::span(m_exchange_to).first(1)};
             }
         }
 
@@ -1103,6 +1116,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     std::optional<TickRun<Firing>> m_merge; ///< The open run of tick firings, applied but not journaled, if any.
     std::uint32_t m_made = 0;               ///< The session clock at the open run's first period.
     Transactions m_book;              ///< Escrows, closed and resolved transactions, answers owed.
+    std::array<DeviceId, AnswerFrame::max_targets> m_exchange_to{}; ///< The devices the last exchanged frame is for.
 
     /**
      * The outcomes a live rule's tests must also hold on (`bayou::Outcomes`): of the open parts that hold back writes

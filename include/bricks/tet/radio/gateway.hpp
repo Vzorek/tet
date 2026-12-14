@@ -43,11 +43,13 @@ inline constexpr std::uint64_t heartbeat_ms = 500;
 /// Without a line from the computer for this long, the board stops printing what it hears; without an answer from the
 /// board for this long, the computer counts its radio lost.
 inline constexpr std::uint64_t silent_ms = 2000;
-/// A record's fixed part: what the mesh said of a message heard, and how to send one.
-inline constexpr std::size_t heard_header_bytes = 23;
-inline constexpr std::size_t send_header_bytes = 9;
+/// A record's fixed part, without its targets: what the mesh said of a message heard, and how to send one.
+inline constexpr std::size_t heard_header_bytes = 18;
+inline constexpr std::size_t send_header_bytes = 4;
+/// The most a message's targets and payload take together, as in the mesh's largest datagram.
+inline constexpr std::size_t addressed_bytes = mesh::datagram_bytes - mesh::header_bytes;
 /// The longest line either side writes: a full message's record in base64, and its prefix.
-inline constexpr std::size_t line_bytes = 16 + 4 * ((heard_header_bytes + mesh::payload_bytes + 2) / 3);
+inline constexpr std::size_t line_bytes = 16 + 4 * ((heard_header_bytes + addressed_bytes + 2) / 3);
 
 /// The bit of a MAC's first byte that marks it locally administered: no maker gives a board such a MAC.
 inline constexpr std::uint64_t locally_administered = std::uint64_t{0x02} << 40;
@@ -136,7 +138,7 @@ inline std::optional<std::vector<std::uint8_t>> unbase64(std::string_view text) 
 /// A message the board's mesh delivered, as the computer hands it to its root.
 struct Heard {
     mesh::MessageId id;
-    mesh::StationId target;
+    std::vector<std::uint8_t> targets; ///< Six bytes each, as on the air; none if it is for everyone.
     mesh::Kind kind = mesh::Kind::Neighborhood;
     std::uint8_t ttl = 0;
     std::uint8_t priority = 0;
@@ -145,16 +147,35 @@ struct Heard {
 
     /// As the network would have delivered it on the computer, at `local_ms` of its clock.
     mesh::Received received(std::uint64_t local_ms) const {
-        return {.id = id, .target = target, .kind = kind, .ttl = ttl, .priority = priority,
+        return {.id = id, .targets = {targets}, .kind = kind, .ttl = ttl, .priority = priority,
                 .received_at_ms = local_ms, .rssi = rssi, .payload = payload};
     }
 };
 
-/// A message of the root, as the board hands it to its mesh.
+/// A message of the root, as the board hands it to its mesh; it owns its targets and payload.
 struct Send {
-    mesh::SendOptions options;
+    mesh::Kind kind = mesh::Kind::Neighborhood;
+    std::uint8_t ttl = 1;
+    std::uint8_t priority = 0;
+    std::vector<mesh::StationId> targets;
     std::vector<std::uint8_t> payload;
+
+    mesh::SendOptions options() const {
+        return {.kind = kind, .ttl = ttl, .targets = targets, .priority = priority};
+    }
 };
+
+/// Whether a message for `targets` (none: everyone) is for `station`.
+inline bool addressed(mesh::Targets targets, const mesh::StationId& station) {
+    if (targets.empty())
+        return true;
+
+    for (std::size_t i = 0; i < targets.size(); ++i)
+        if (targets[i] == station)
+            return true;
+
+    return false;
+}
 
 namespace detail {
 
@@ -184,15 +205,16 @@ inline mesh::StationId station(std::span<const std::uint8_t> in, std::size_t at)
 
 } // namespace detail
 
-/// `TET RX <base64>`: origin, boot, sequence, target, kind, TTL, priority, whether there is a strength and the
-/// strength, then the payload; little endian.
+/// `TET RX <base64>`: origin, boot, sequence, the count of targets and each target, kind, TTL, priority, whether there
+/// is a strength and the strength, then the payload; little endian.
 inline std::string encode_heard(const mesh::Received& message) {
     std::vector<std::uint8_t> bytes;
-    bytes.reserve(heard_header_bytes + message.payload.size());
+    bytes.reserve(heard_header_bytes + message.targets.bytes.size() + message.payload.size());
     detail::put(bytes, message.id.origin);
     detail::put(bytes, message.id.boot, 2);
     detail::put(bytes, message.id.sequence, 4);
-    detail::put(bytes, message.target);
+    bytes.push_back(static_cast<std::uint8_t>(message.targets.size()));
+    bytes.insert(bytes.end(), message.targets.bytes.begin(), message.targets.bytes.end());
     bytes.push_back(static_cast<std::uint8_t>(message.kind));
     bytes.push_back(message.ttl);
     bytes.push_back(message.priority);
@@ -205,33 +227,44 @@ inline std::string encode_heard(const mesh::Received& message) {
 inline std::optional<Heard> decode_heard(std::string_view text) {
     const auto bytes = unbase64(text);
 
-    if (!bytes || bytes->size() < heard_header_bytes || bytes->size() > heard_header_bytes + mesh::payload_bytes)
+    if (!bytes || bytes->size() < heard_header_bytes || bytes->size() > heard_header_bytes + addressed_bytes)
         return std::nullopt;
 
     const std::span<const std::uint8_t> in(*bytes);
+    const std::size_t count = in[12];
+    const auto targets = count * mesh::target_bytes;
+
+    if (count > mesh::max_targets || bytes->size() < heard_header_bytes + targets)
+        return std::nullopt;
+
     Heard out;
     out.id = {.origin = detail::station(in, 0),
               .boot = static_cast<std::uint16_t>(detail::get(in, 6, 2)),
               .sequence = static_cast<std::uint32_t>(detail::get(in, 8, 4))};
-    out.target = detail::station(in, 12);
-    out.kind = static_cast<mesh::Kind>(in[18]);
-    out.ttl = in[19];
-    out.priority = in[20];
+    out.targets.assign(in.begin() + 13, in.begin() + 13 + static_cast<std::ptrdiff_t>(targets));
+    const auto at = 13 + targets;
+    out.kind = static_cast<mesh::Kind>(in[at]);
+    out.ttl = in[at + 1];
+    out.priority = in[at + 2];
 
-    if (in[21])
-        out.rssi = static_cast<std::int8_t>(in[22]);
+    if (in[at + 3])
+        out.rssi = static_cast<std::int8_t>(in[at + 4]);
 
-    out.payload.assign(in.begin() + heard_header_bytes, in.end());
+    out.payload.assign(in.begin() + static_cast<std::ptrdiff_t>(at + 5), in.end());
     return out;
 }
 
-/// `tx <base64>`: kind, TTL, target, priority, then the payload.
+/// `tx <base64>`: kind, TTL, the count of targets and each target, priority, then the payload.
 inline std::string encode_send(const mesh::SendOptions& options, std::span<const std::uint8_t> payload) {
     std::vector<std::uint8_t> bytes;
-    bytes.reserve(send_header_bytes + payload.size());
+    bytes.reserve(send_header_bytes + options.targets.size() * mesh::target_bytes + payload.size());
     bytes.push_back(static_cast<std::uint8_t>(options.kind));
     bytes.push_back(options.ttl);
-    detail::put(bytes, options.target);
+    bytes.push_back(static_cast<std::uint8_t>(options.targets.size()));
+
+    for (const auto& target : options.targets)
+        detail::put(bytes, target);
+
     bytes.push_back(options.priority);
     bytes.insert(bytes.end(), payload.begin(), payload.end());
     return "tx " + base64(bytes);
@@ -240,16 +273,28 @@ inline std::string encode_send(const mesh::SendOptions& options, std::span<const
 inline std::optional<Send> decode_send(std::string_view text) {
     const auto bytes = unbase64(text);
 
-    if (!bytes || bytes->size() <= send_header_bytes || bytes->size() > send_header_bytes + mesh::payload_bytes ||
+    if (!bytes || bytes->size() <= send_header_bytes || bytes->size() > send_header_bytes + addressed_bytes ||
         (*bytes)[0] >= mesh::known_kinds)
         return std::nullopt;
 
     const std::span<const std::uint8_t> in(*bytes);
-    return Send{.options = {.kind = static_cast<mesh::Kind>(in[0]),
-                            .ttl = in[1],
-                            .target = detail::station(in, 2),
-                            .priority = std::min<std::uint8_t>(in[8], mesh::max_priority)},
-                .payload = std::vector<std::uint8_t>(in.begin() + send_header_bytes, in.end())};
+    const std::size_t count = in[2];
+    const auto at = 3 + count * mesh::target_bytes;
+
+    if (count > mesh::max_targets || bytes->size() <= at + 1 ||
+        bytes->size() - (at + 1) + count * mesh::target_bytes > addressed_bytes)
+        return std::nullopt;
+
+    Send out{.kind = static_cast<mesh::Kind>(in[0]),
+             .ttl = in[1],
+             .priority = std::min<std::uint8_t>(in[at], mesh::max_priority),
+             .targets = {},
+             .payload = std::vector<std::uint8_t>(in.begin() + static_cast<std::ptrdiff_t>(at + 1), in.end())};
+
+    for (std::size_t i = 0; i < count; ++i)
+        out.targets.push_back(detail::station(in, 3 + i * mesh::target_bytes));
+
+    return out;
 }
 
 /**
@@ -308,7 +353,7 @@ template <class Network> class Board {
         if (m_queue.size() == queue_frames) {
             // The computer sent past what it was told was free: the least urgent, oldest first, goes.
             const auto last = std::max_element(m_queue.begin(), m_queue.end(), [](const Send& a, const Send& b) {
-                return a.options.priority < b.options.priority;
+                return a.priority < b.priority;
             });
             m_queue.erase(last);
             ++m_dropped;
@@ -316,8 +361,8 @@ template <class Network> class Board {
 
         m_queue.push_back(*send);
 
-        // The device the board plays hears the root at once, over the line, at the next pass.
-        if (m_player)
+        // The device the board plays hears the root at once, over the line, at the next pass, if it is for it.
+        if (m_player && (send->targets.empty() || std::ranges::find(send->targets, m_player->self) != send->targets.end()))
             m_played.push_back(*send);
 
         drain();
@@ -333,9 +378,14 @@ template <class Network> class Board {
 
         drain();
 
-        for (const auto& send : std::exchange(m_played, {}))
-            if (!cut())
-                m_player->receive(local(m_player->root, send.options, send.payload, now));
+        for (const auto& send : std::exchange(m_played, {})) {
+            std::array<std::uint8_t, mesh::max_targets * mesh::target_bytes> targets{};
+            const auto options = send.options();
+            const auto encoded = mesh::encode_targets(options.targets, targets);
+
+            if (!cut() && encoded)
+                m_player->receive(local(m_player->root, options, send.payload, now, *encoded));
+        }
     }
 
     /**
@@ -353,15 +403,22 @@ template <class Network> class Board {
     }
 
     /// A message of the device the board plays, which it also sends on the air: printed for the root while the computer
-    /// is there, as heard at `local_rssi`.
+    /// is there, as heard at `local_rssi`, if it is for the root.
     void own(const mesh::SendOptions& options, std::span<const std::uint8_t> payload, std::uint64_t now) {
-        if (m_player && m_computer && !cut())
-            m_print(encode_heard(local(m_player->self, options, payload, now)));
+        if (!m_player || !m_computer || cut())
+            return;
+
+        std::array<std::uint8_t, mesh::max_targets * mesh::target_bytes> targets{};
+        const auto encoded = mesh::encode_targets(options.targets, targets);
+
+        if (encoded && addressed(*encoded, m_player->root))
+            m_print(encode_heard(local(m_player->self, options, payload, now, *encoded)));
     }
 
-    /// A message the mesh delivered: printed while the computer is there.
-    void heard(const mesh::Received& message) {
-        if (m_computer)
+    /// A message the mesh delivered: printed while the computer is there, unless it names targets and the root on the
+    /// computer is none of them. `root` is the root's identity, the mesh's alias.
+    void heard(const mesh::Received& message, const mesh::StationId& root) {
+        if (m_computer && addressed(message.targets, root))
             m_print(encode_heard(message));
     }
 
@@ -403,9 +460,9 @@ template <class Network> class Board {
 
     /// A message passed over the line between the player and the root: no hop taken, as if heard next to its sender.
     mesh::Received local(const mesh::StationId& origin, const mesh::SendOptions& options,
-                         std::span<const std::uint8_t> payload, std::uint64_t now) {
+                         std::span<const std::uint8_t> payload, std::uint64_t now, mesh::Targets targets) {
         return {.id = {.origin = origin, .boot = 0, .sequence = ++m_local_sequence},
-                .target = options.target,
+                .targets = targets,
                 .kind = options.kind,
                 .ttl = options.ttl,
                 .priority = options.priority,
@@ -418,13 +475,13 @@ template <class Network> class Board {
         while (!m_queue.empty()) {
             // The most urgent first, and of those the oldest.
             const auto next = std::min_element(m_queue.begin(), m_queue.end(), [](const Send& a, const Send& b) {
-                return a.options.priority < b.options.priority;
+                return a.priority < b.priority;
             });
 
-            if (!m_network.writable(next->options.priority))
+            if (!m_network.writable(next->priority))
                 return;
 
-            m_network.send(next->options, next->payload);
+            m_network.send(next->options(), next->payload);
             m_queue.erase(next);
         }
     }

@@ -60,9 +60,10 @@ class Session {
     }
 
     /// A frame that is neither session control nor cache traffic. Sender is the original transport sender; `rssi` its
-    /// signal strength in dBm, if measured on a frame straight from the sender.
+    /// signal strength in dBm, if measured on a frame straight from the sender; `to` the devices the mesh's header
+    /// names as its targets, none if it is for everyone.
     virtual void receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms,
-                         std::optional<std::int8_t> rssi) = 0;
+                         std::optional<std::int8_t> rssi, std::span<const DeviceId> to) = 0;
 
     /// The original sender of a frame `Node` consumed itself (session control, cache), so the session learns who is in reach.
     virtual void heard(std::uint64_t sender, std::uint64_t local_ms) = 0;

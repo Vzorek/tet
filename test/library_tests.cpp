@@ -282,8 +282,8 @@ void a_full_library_stops_fetching() {
 
     std::uint64_t seed = 1;
     const auto random = [&] { return seed = seed * 6364136223846793005ull + 1442695040888963407ull; };
-    Replicator root(*root_library, 0x100, "root", 200, true, random);
-    Replicator device(*library, 0x200, "player", 200, false, random);
+    Replicator root(*root_library, "root", 200, true, random);
+    Replicator device(*library, "player", 200, false, random);
     device.require({{.id = game}});
     std::size_t wants = 0;
     std::array<std::uint8_t, 200> buffer{};
@@ -295,11 +295,11 @@ void a_full_library_stops_fetching() {
             device.update(now);
 
             if (const auto frame = root.poll(now, buffer))
-                device.receive(std::span(buffer).first(frame->bytes), now);
+                device.receive(0x100, std::span(buffer).first(frame->bytes), now);
 
             if (const auto frame = device.poll(now, buffer)) {
                 wants += buffer[0] == Replicator::want_magic;
-                root.receive(std::span(buffer).first(frame->bytes), now);
+                root.receive(0x200, std::span(buffer).first(frame->bytes), now);
             }
         }
     };

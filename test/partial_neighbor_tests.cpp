@@ -105,7 +105,7 @@ struct Resident {
               bool changed = false, bricks::tet::DeviceId its_warden = 0) {
         auto& sequence = sequences.at(from % 6);
         sequence += changed || sequence == 0;
-        partial::StateFrame frame{.session = 5, .owner = from, .sequence = sequence};
+        partial::StateFrame frame{.session = 5, .sequence = sequence};
         frame.advertise(beacon(static_cast<std::uint8_t>(its_level), static_cast<std::uint8_t>(is_open), its_warden));
 
         Bytes bytes(tet::frame_bytes);
@@ -453,7 +453,7 @@ void lower_id_owns(const std::function<std::unique_ptr<bayou::SessionGame>()>& l
                                       partial::StateCarrier::Plan{.neighbors = chargers()});
         carrier.open(5, self);
         partial::Interactions interactions(*game, carrier);
-        partial::StateFrame frame{.session = 5, .owner = other, .sequence = 1};
+        partial::StateFrame frame{.session = 5, .sequence = 1};
         frame.advertise(beacon(10, 1));
         Bytes bytes(tet::frame_bytes);
         bytes.resize(*frame.write(bytes, carrier.lvars().widths()));

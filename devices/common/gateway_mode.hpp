@@ -125,7 +125,7 @@ template <class Network> [[noreturn]] void run(Parts<Network> parts) {
         const auto now = parts.now_ms();
         parts.network.poll(now, [&](const disnet::mesh::Received& message) {
             ++received;
-            board.heard(message);
+            board.heard(message, alias(parts.mac));
         });
 
         char buffer[256];
@@ -314,7 +314,7 @@ class Play {
     }
 
     void heard(const disnet::mesh::Received& message) {
-        m_board.heard(message);
+        m_board.heard(message, alias(m_mac));
     }
 
     void own(const disnet::mesh::SendOptions& options, std::span<const std::uint8_t> bytes, std::uint64_t now) {

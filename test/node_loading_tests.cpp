@@ -667,7 +667,7 @@ void devices_join_mid_run(const Packages& packages, bool full) {
             "a device has no list to fall back on: declaring a class the game lacks, it does not play");
 
     pair.root->receive(
-        spare_mac, tet::JoinFrame{.session = static_cast<std::uint32_t>(control.session), .id = spare_mac, .class_index = 7}.encode(),
+        spare_mac, tet::JoinFrame{.session = static_cast<std::uint32_t>(control.session), .class_index = 7}.encode(),
         pair.now);
     require(control.admitted.size() == root + 1, "a join with a class the game lacks is not admitted");
 }

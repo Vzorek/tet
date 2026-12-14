@@ -854,7 +854,9 @@ struct RegisterSummary {
  * answers, more rarely after the first minute (docs/sessions.md); or it has no class, and waits until the organizer
  * stores one on it.
  *
- * Wire format, little endian: the tag, u32 session, the 6-byte id, u8 class index, u8 setup row, u8 flags (bit 0: the
+ * The device is the frame's sender, the mesh's origin of the message: the frame does not name it (docs/radio.md).
+ *
+ * Wire format, little endian: the tag, u32 session, u8 class index, u8 setup row, u8 flags (bit 0: the
  * organizer stored a class on it; bit 1: it started over in this session and was not admitted since), str8 device
  * type, str8 persistent name, u8 colour, u16 marking (0 and 0 unless given).
  */
@@ -863,7 +865,6 @@ struct JoinFrame {
     static constexpr std::uint8_t no_class = 0xff; ///< It waits for one.
 
     std::uint32_t session = 0;
-    DeviceId id = 0;
     std::uint8_t class_index = 0;
     std::uint8_t row = Admission::no_row;
     bool stored = false; ///< It has a class the organizer stored on it.
@@ -875,7 +876,6 @@ struct JoinFrame {
     std::vector<std::uint8_t> encode() const {
         std::vector<std::uint8_t> out{tag};
         detail::put(out, session, 4);
-        detail::put(out, id, device_id_bytes);
         out.push_back(class_index);
         out.push_back(row);
         out.push_back(static_cast<std::uint8_t>(stored | fresh << 1));
@@ -893,7 +893,7 @@ struct JoinFrame {
             if (in.get(1) != tag)
                 return std::nullopt;
 
-            JoinFrame out{.session = static_cast<std::uint32_t>(in.get(4)), .id = in.get(device_id_bytes)};
+            JoinFrame out{.session = static_cast<std::uint32_t>(in.get(4))};
             out.class_index = static_cast<std::uint8_t>(in.get(1));
             out.row = static_cast<std::uint8_t>(in.get(1));
             const auto flags = in.get(1);
@@ -904,7 +904,7 @@ struct JoinFrame {
             out.marker = Marker{.colour = static_cast<std::uint8_t>(in.get(1)), .marking = static_cast<std::uint16_t>(in.get(2))};
 
             const auto valid =
-                out.id != 0 && flags <= 3 && in.remaining() == 0 && valid_device_type(out.type) && valid_device_identifier(out.name);
+                flags <= 3 && in.remaining() == 0 && valid_device_type(out.type) && valid_device_identifier(out.name);
             return valid ? std::optional(std::move(out)) : std::nullopt;
         } catch (const std::runtime_error&) {
             return std::nullopt;

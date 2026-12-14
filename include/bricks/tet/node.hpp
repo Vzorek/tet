@@ -120,7 +120,7 @@ class Node {
         : m_hardware(hardware), m_sensors(hardware), m_mac(mac), m_is_root(is_root), m_root_capability(root_capability),
           m_device_type(std::move(device_type)), m_class_name(std::move(class_name)), m_random(std::move(random)),
           m_library(*storage.library),
-          m_replicator(m_library, mac, m_device_type, limit, is_root, m_random),
+          m_replicator(m_library, m_device_type, limit, is_root, m_random),
           m_device(storage.journal, mac, limit, is_root, m_random,
                    [this](const Register& control) { authorize_root_session(control); }),
           m_airtime(limit, AirtimeConfig{.flat_transfer = is_root}) {
@@ -671,22 +671,43 @@ class Node {
         return applied;
     }
 
-    /// A message the network received, at its arrival time on the local clock.
+    /**
+     * A message the network received, at its arrival time on the local clock. Its sender is the mesh's origin and the
+     * devices it is for are the mesh's targets (none: everyone): frames carry neither (docs/radio.md). One that names
+     * targets and not this device is not its; a gateway's mesh, which also delivers what is for the root on the
+     * computer, hands this device such messages too.
+     */
     void receive(const disnet::mesh::Received& message) {
-        DeviceId sender = 0;
+        const auto id = [](const std::uint8_t* bytes) {
+            DeviceId out = 0;
 
-        for (const auto byte : std::span(message.id.origin.data(), device_id_bytes))
-            sender = sender << 8 | byte;
+            for (const auto byte : std::span(bytes, device_id_bytes))
+                out = out << 8 | byte;
 
-        receive(sender, message.payload, message.received_at_ms, message.rssi);
+            return out;
+        };
+
+        std::array<DeviceId, disnet::mesh::max_targets> targets{};
+        const auto count = std::min(message.targets.size(), targets.size());
+
+        for (std::size_t i = 0; i < count; ++i)
+            targets[i] = id(message.targets.bytes.data() + i * disnet::mesh::target_bytes);
+
+        const auto to = std::span<const DeviceId>(targets).first(count);
+
+        if (!to.empty() && std::ranges::find(to, m_mac) == to.end())
+            return;
+
+        receive(id(message.id.origin.data()), message.payload, message.received_at_ms, message.rssi, to);
     }
 
     /**
      * Sender is the original transport sender, not the last relay hop. `rssi` is the frame's signal strength in dBm
-     * when the radio measured it and the frame came straight from its sender; it tells how far a neighbor is.
+     * when the radio measured it and the frame came straight from its sender; it tells how far a neighbor is. `to` are
+     * the devices it is for, this one among them, or none for everyone.
      */
     void receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms,
-                 std::optional<std::int8_t> rssi = std::nullopt) {
+                 std::optional<std::int8_t> rssi = std::nullopt, std::span<const DeviceId> to = {}) {
         m_now = local_ms;
         m_device.heard(local_ms);
         if (!air)
@@ -703,13 +724,13 @@ class Node {
                     m_device.met(local_ms);
             }
 
-            m_replicator.receive(bytes, local_ms);
+            m_replicator.receive(sender, bytes, local_ms);
             return;
         }
 
         if (!bytes.empty() && bytes[0] == JoinFrame::tag) {
             if (const auto frame = JoinFrame::read(bytes))
-                join(*frame, local_ms);
+                join(sender, *frame, local_ms);
 
             return;
         }
@@ -750,7 +771,7 @@ class Node {
         load();
 
         if (m_session)
-            guard([&] { m_session->receive(sender, bytes, local_ms, rssi); });
+            guard([&] { m_session->receive(sender, bytes, local_ms, rssi, to); });
     }
 
     /// Does what is due, then sends what the airtime budget allows.
@@ -1133,7 +1154,6 @@ class Node {
 
         Airtime::Frame frame(std::uint8_t class_index, std::uint8_t row, std::span<std::uint8_t> output) const {
             const auto bytes = JoinFrame{.session = static_cast<std::uint32_t>(m_node.m_device.state().session),
-                                         .id = m_node.m_mac,
                                          .class_index = class_index,
                                          .row = row,
                                          .stored = !m_node.stored().empty(),
@@ -2050,7 +2070,7 @@ class Node {
      * device is not admitted. One whose class is not the one the organizer stored on it is told its class instead.
      * The root's answer tells the device that it was admitted.
      */
-    void join(const JoinFrame& frame, std::uint64_t local_ms) {
+    void join(DeviceId device, const JoinFrame& frame, std::uint64_t local_ms) {
         const auto& control = m_device.state();
 
         if (!m_is_root || control.seq == 0 || control.root != m_mac || frame.session != control.session ||
@@ -2058,24 +2078,24 @@ class Node {
             return;
 
         const auto waits = frame.class_index == JoinFrame::no_class ? control.session : 0;
-        m_heard[frame.id] = {
+        m_heard[device] = {
             .type = frame.type, .name = frame.name, .at_ms = local_ms, .waiting_session = waits, .stored = frame.stored,
             .marker = frame.marker};
 
         const auto& [number, version, setup, notes, index] = current();
-        const auto* said = notes.device(frame.id);
+        const auto* said = notes.device(device);
         const auto* link = said && said->link ? &*said->link : nullptr;
         const auto its_class =
             frame.class_index < index.classes.size() ? index.classes[frame.class_index].name : std::string{};
 
         if (link && *link != its_class) {
-            tell(frame.id, *link);
+            tell(device, *link);
             return;
         }
 
         // A class stored on it that these notes do not hold is of another setup, or was taken away: it goes.
         if (!link && frame.stored) {
-            tell(frame.id, {});
+            tell(device, {});
             return;
         }
 
@@ -2087,11 +2107,11 @@ class Node {
 
         // A device admitted with this class and row already missed the answer, unless it started over since: its records
         // begin again at 1, under a new owner number.
-        const Admission admission{.id = frame.id, .class_index = frame.class_index, .row = frame.row};
-        const auto* known = control.admission(frame.id);
+        const Admission admission{.id = device, .class_index = frame.class_index, .row = frame.row};
+        const auto* known = control.admission(device);
 
         if ((known && known->same(admission) && !frame.fresh) || m_device.admit(admission, frame.fresh))
-            answer(frame.id, frame.class_index);
+            answer(device, frame.class_index);
     }
 
     /// A device without a class in this game waits for the organizer to store one on it, and meanwhile relays and

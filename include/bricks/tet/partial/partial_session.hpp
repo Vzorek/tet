@@ -254,7 +254,7 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
     }
 
     void receive(std::uint64_t sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms,
-                 std::optional<std::int8_t> rssi) override {
+                 std::optional<std::int8_t> rssi, std::span<const DeviceId> to) override {
         m_now = local_ms;
         heard(sender, local_ms);
 
@@ -273,7 +273,7 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
         }
 
         if (bytes[0] == OfferFrame::tag || bytes[0] == AnswerFrame::tag) {
-            exchanged(sender, bytes, local_ms);
+            exchanged(sender, bytes, local_ms, to);
             return;
         }
 
@@ -735,8 +735,9 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
         explicit Exchange(const std::unique_ptr<LocalPlay>& play) : m_play(play) {}
 
         std::optional<Airtime::Frame> poll(std::uint64_t local_ms, std::span<std::uint8_t> output) override {
-            const auto bytes = m_play ? m_play->exchange(local_ms, output) : std::nullopt;
-            return bytes ? std::optional(Airtime::Frame{.bytes = *bytes, .nearby = true}) : std::nullopt;
+            const auto frame = m_play ? m_play->exchange(local_ms, output) : std::nullopt;
+            return frame ? std::optional(Airtime::Frame{.bytes = frame->bytes, .nearby = true, .to = frame->to})
+                         : std::nullopt;
         }
 
       private:
@@ -880,26 +881,28 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
     }
 
     /**
-     * A `0xc5` or `0xc6` frame heard from `mac`: taken only from the resident it names as its sender, in
-     * this session, by a device with a part. Ticks whose period has come go first, as before any record.
+     * A `0xc5` or `0xc6` frame from `sender`, the mesh's origin, for the devices `to` the mesh's header names: taken in
+     * this session by a device with a part. An offer is for its one target; an answer names its initiator by its place
+     * among the targets. Ticks whose period has come go first, as before any record.
      */
-    void exchanged(std::uint64_t mac, std::span<const std::uint8_t> bytes, std::uint64_t local_ms) {
+    void exchanged(DeviceId sender, std::span<const std::uint8_t> bytes, std::uint64_t local_ms,
+                   std::span<const DeviceId> to) {
         if (!m_local)
             return;
 
-        const auto offer = OfferFrame::read(bytes, [&](std::uint8_t type) { return m_local->offer_bytes(type); });
-        const auto answers = offer ? std::nullopt : AnswerFrame::read(bytes);
+        const auto offer = to.size() == 1 ? OfferFrame::read(bytes, [&](std::uint8_t type) { return m_local->offer_bytes(type); })
+                                          : std::nullopt;
+        const auto answers = offer ? std::nullopt : AnswerFrame::read(bytes, to);
         const auto session = offer ? offer->session : answers ? answers->session : 0;
-        const auto sender = offer ? offer->sender : answers ? answers->sender : 0;
 
-        if ((!offer && !answers) || session != m_session || mac != sender)
+        if ((!offer && !answers) || session != m_session)
             return;
 
         if (m_device.active())
             m_local->tick(time(local_ms));
 
         if (offer)
-            m_local->offer(offer->class_index, *offer, time(local_ms));
+            m_local->offer(sender, to[0], offer->class_index, *offer, time(local_ms));
 
         for (std::size_t i = 0; answers && i < answers->count; ++i)
             m_local->answer(sender, answers->answers[i], time(local_ms), answers->values_of(i));

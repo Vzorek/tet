@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bricks/disnet/network.hpp"
+#include "bricks/tet/device_id.hpp"
 #include "bricks/tet/radio/flood_ttl.hpp"
 
 #include <algorithm>
@@ -70,7 +71,17 @@ class Airtime {
     struct Frame {
         std::size_t bytes = 0;
         bool nearby = true;
+        /// The devices it is for, which the mesh's header names (docs/radio.md); none: everyone it reaches. Views the
+        /// source's own storage, valid until the source is asked again. Each after the first takes six of the frame's
+        /// bytes (`room`).
+        std::span<const DeviceId> to{};
     };
+
+    /// The bytes a frame for `targets` devices may take: each target after the first takes six from the datagram.
+    static constexpr std::size_t room(std::size_t limit, std::size_t targets) {
+        const auto taken = targets > 1 ? (targets - 1) * disnet::mesh::target_bytes : 0;
+        return limit > taken ? limit - taken : 0;
+    }
 
     /**
      * @brief Something that sends frames. Asked only when a token is free, so it keeps what is due until then.
@@ -99,15 +110,27 @@ class Airtime {
         return static_cast<std::uint8_t>(static_cast<std::uint8_t>(priority) - 1);
     }
 
-    /// What a frame of a source is sent as: to the neighbours, toward the root (uplink frames), or flooded.
-    SendOptions options(Priority source, const Frame& frame) const {
+    /// What a frame of a source is sent as: to the neighbours, toward the root (uplink frames), or flooded; to its
+    /// targets, which this keeps until the next frame.
+    SendOptions options(Priority source, const Frame& frame) {
         using disnet::mesh::Kind;
 
+        if (frame.to.size() > disnet::mesh::max_targets)
+            throw std::runtime_error("a frame names more devices than the mesh carries");
+
+        for (std::size_t i = 0; i < frame.to.size(); ++i) {
+            const auto bytes = id_bytes(frame.to[i]);
+            std::copy(bytes.begin(), bytes.end(), m_targets[i].data());
+        }
+
+        const std::span<const disnet::mesh::StationId> targets(m_targets.data(), frame.to.size());
+
         if (frame.nearby)
-            return {.kind = Kind::Neighborhood, .priority = priority(source)};
+            return {.kind = Kind::Neighborhood, .targets = targets, .priority = priority(source)};
 
         return {.kind = source == Priority::Requests ? Kind::Root : Kind::Flood,
                 .ttl = m_flood.ttl(),
+                .targets = targets,
                 .priority = priority(source)};
     }
 
@@ -236,6 +259,7 @@ class Airtime {
     std::array<Entry, max_sources> m_entries{};
     std::size_t m_count = 0;
     std::vector<std::uint8_t> m_frame;
+    std::array<disnet::mesh::StationId, disnet::mesh::max_targets> m_targets{}; ///< The last frame's targets.
     std::optional<std::uint64_t> m_refilled_ms; ///< Empty until the first poll, which starts with a full bucket.
     std::int64_t m_credit_ms = 0;               ///< Airtime saved, in milliseconds of the token period; below 0 in debt.
     std::uint32_t m_since_transfer = 0;         ///< Frames sent by other sources since the transfer last sent.
@@ -296,7 +320,7 @@ class Airtime {
         if (!frame)
             return 0;
 
-        if (frame->bytes > m_frame.size())
+        if (frame->bytes > room(m_frame.size(), frame->to.size()))
             throw std::runtime_error("an airtime source wrote past the frame");
 
         ++entry.sent;

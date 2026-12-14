@@ -202,7 +202,7 @@ struct Resident {
     /// A frame of open charger `from` at signal strength `rssi`.
     void hear(std::uint32_t from, std::int8_t rssi, std::uint64_t now, std::uint32_t sequence = 1,
               std::uint8_t is_open = 1) {
-        partial::StateFrame frame{.session = 5, .owner = from, .sequence = sequence};
+        partial::StateFrame frame{.session = 5, .sequence = sequence};
         frame.advertise(Bytes{is_open, 0, 0, 0});
         Bytes bytes(tet::frame_bytes);
         bytes.resize(*frame.write(bytes, carrier->lvars().widths()));

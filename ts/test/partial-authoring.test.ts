@@ -379,10 +379,12 @@ test("the frame budget is the firmware's datagram", async () => {
   assert.deepEqual({
     eventFixedBytes: constant("event_fixed_bytes"), reactionFixedBytes: constant("reaction_fixed_bytes"),
     requestFixedBytes: constant("request_fixed_bytes"),
-    beaconFixedBytes: constant("beacon_fixed_bytes"),
+    beaconFixedBytes: constant("beacon_fixed_bytes"), offerFixedBytes: constant("offer_fixed_bytes"),
+    answerFixedBytes: constant("answer_fixed_bytes"),
   }, { eventFixedBytes: partialFrames.eventFixedBytes, reactionFixedBytes: partialFrames.reactionFixedBytes,
     requestFixedBytes: partialFrames.requestFixedBytes,
-    beaconFixedBytes: partialFrames.beaconFixedBytes });
+    beaconFixedBytes: partialFrames.beaconFixedBytes, offerFixedBytes: partialFrames.offerFixedBytes,
+    answerFixedBytes: partialFrames.answerFixedBytes });
 });
 
 test("requests, timeline events and reactions are declared where the spec puts them", async () => {

@@ -390,21 +390,24 @@ struct World {
             device.outbox->acknowledge(device.outbox->made());
     }
 
-    void exchange(Device& from, std::span<const std::uint8_t> bytes) {
-        const auto offered =
-            partial::OfferFrame::read(bytes, [&](std::uint8_t type) { return from.play->offer_bytes(type); });
-        const auto answered = offered ? std::nullopt : partial::AnswerFrame::read(bytes);
+    /// A frame of `from` for the devices `to`, as the mesh delivers it: to those of them that hear `from`.
+    void exchange(Device& from, std::span<const std::uint8_t> bytes, std::span<const tet::DeviceId> to_devices) {
+        const auto offered = to_devices.size() == 1 ? partial::OfferFrame::read(bytes, [&](std::uint8_t type) {
+            return from.play->offer_bytes(type);
+        })
+                                                    : std::nullopt;
+        const auto answered = offered ? std::nullopt : partial::AnswerFrame::read(bytes, to_devices);
         require(offered || answered, "an exchange frame decodes");
         offers += offered.has_value();
         answers += answered.has_value();
         exchange_bytes += bytes.size();
 
         for (auto& to : devices) {
-            if (!hears(from, *to))
+            if (!hears(from, *to) || std::ranges::find(to_devices, to->owner) == to_devices.end())
                 continue;
 
             if (offered && (!drop || !drop(from, partial::OfferFrame::tag, Kind::Accept)) && to->up())
-                powered(*to, [&] { to->play->offer(from.type, *offered, time()); });
+                powered(*to, [&] { to->play->offer(from.owner, to->owner, from.type, *offered, time()); });
 
             for (std::size_t i = 0; answered && i < answered->count; ++i) {
                 const auto& answer = answered->answers[i];
@@ -466,8 +469,8 @@ struct World {
             if (!device->up())
                 continue;
 
-            if (const auto bytes = device->play->exchange(now, buffer))
-                exchange(*device, std::span(buffer).first(*bytes));
+            if (const auto frame = device->play->exchange(now, buffer))
+                exchange(*device, std::span(buffer).first(frame->bytes), frame->to);
         }
     }
 
@@ -1299,23 +1302,21 @@ struct Offers {
 
     Play::Result send(std::uint32_t from, std::uint32_t sequence, std::optional<std::uint32_t> give_up = {}) {
         const partial::OfferFrame offer{.session = 5,
-                                        .sender = from,
                                         .type = sale,
-                                        .responder = charger.owner,
                                         .sequence = sequence,
                                         .give_up = give_up.value_or(world.game + give_up_ms)};
-        return charger.play->offer(Pack, offer, world.time());
+        return charger.play->offer(from, charger.owner, Pack, offer, world.time());
     }
 
     /// The answers the charger owes, in the next frame it sends.
     std::vector<partial::AnswerFrame::Answer> owed() {
         Bytes buffer(tet::frame_bytes);
-        const auto bytes = charger.play->exchange(world.now, buffer);
+        const auto sent = charger.play->exchange(world.now, buffer);
 
-        if (!bytes || buffer[0] != partial::AnswerFrame::tag)
+        if (!sent || buffer[0] != partial::AnswerFrame::tag)
             return {};
 
-        const auto frame = partial::AnswerFrame::read(std::span(buffer).first(*bytes));
+        const auto frame = partial::AnswerFrame::read(std::span(buffer).first(sent->bytes), sent->to);
         return {frame->items().begin(), frame->items().end()};
     }
 };
@@ -2073,7 +2074,7 @@ void crash_table(const Loader& load) {
  */
 void answer_frames() {
     using Frame = partial::AnswerFrame;
-    Frame frame{.session = 5, .sender = 0x0a0b0c0d0e0f};
+    Frame frame{.session = 5};
     const std::array<std::uint8_t, 3> answer{7, 0, 9};
     require(frame.add({.counterpart = 10, .sequence = 3, .kind = Kind::Accept}, answer), "an accept with its answer");
     require(frame.add({.counterpart = 11, .sequence = 4, .kind = Kind::Decline}), "a decline");
@@ -2083,16 +2084,35 @@ void answer_frames() {
                        std::array<std::uint8_t, Frame::max_read_bytes + 1>{}),
             "no more than a message's bytes");
 
+    // The devices answered are the mesh's targets; each answer names its own by its place among them.
+    require(frame.add({.counterpart = 10, .sequence = 6, .kind = Kind::Confirm}), "a second answer to one device");
+    require(std::ranges::equal(frame.to(), std::array<tet::DeviceId, 3>{10, 11, 12}), "each device once, in order");
+
     Bytes buffer(tet::frame_bytes);
     const auto written = frame.write(buffer);
     require(written && *written == frame.bytes(), "the size is known before writing");
-    const auto read = Frame::read(std::span(buffer).first(*written));
-    require(read && read->count == 3 && read->answers[1].kind == Kind::Decline && read->answers[2].sequence == 200,
-            "read back");
+    require(*written == 1 + 1 + 1 + (1 + 1 + 1 + 3) + (1 + 1 + 1) + (1 + 2 + 1) + (1 + 1 + 1),
+            "a byte for the device, not six");
+    const auto read = Frame::read(std::span(buffer).first(*written), frame.to());
+    require(read && read->count == 4 && read->answers[1].kind == Kind::Decline && read->answers[2].sequence == 200 &&
+                read->answers[1].counterpart == 11 && read->answers[3].counterpart == 10,
+            "read back, each answer for its device");
     require(std::ranges::equal(read->values_of(0), answer) && read->values_of(1).empty() && read->values_of(2).empty(),
             "each answer's values");
-    buffer[1 + 1 + 6 + 1 + 6 + 1] = static_cast<std::uint8_t>(static_cast<std::uint8_t>(Kind::Refuse) | 3 << 3);
-    require(!Frame::read(std::span(buffer).first(*written)), "a refuse with values is malformed");
+    require(!Frame::read(std::span(buffer).first(*written), std::span(frame.to()).first(2)),
+            "an answer naming a place past the targets is malformed");
+    require(!Frame::read(std::span(buffer).first(*written), {}), "answers are for named devices");
+    buffer[1 + 1 + 1 + 1 + 1] = static_cast<std::uint8_t>(static_cast<std::uint8_t>(Kind::Refuse) | 3 << 3);
+    require(!Frame::read(std::span(buffer).first(*written), frame.to()), "a refuse with values is malformed");
+
+    // Fifteen devices at most, and each after the first takes six bytes of the frame's room.
+    Frame crowd{.session = 5};
+    for (tet::DeviceId device = 1; device <= Frame::max_targets; ++device)
+        require(crowd.add({.counterpart = device, .sequence = 1, .kind = Kind::Refuse}), "an answer to each of fifteen");
+    require(!crowd.add({.counterpart = 99, .sequence = 1, .kind = Kind::Refuse}), "not to a sixteenth");
+    require(crowd.fits({.counterpart = 1, .sequence = 2, .kind = Kind::Refuse}, crowd.bytes() + 3 + 14 * 6) &&
+                !crowd.fits({.counterpart = 1, .sequence = 2, .kind = Kind::Refuse}, crowd.bytes() + 2 + 14 * 6),
+            "the room left after the targets' bytes");
 }
 
 /**

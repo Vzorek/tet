@@ -2,6 +2,8 @@
 
 Every message that devices send each other. They use ESP-NOW, on one channel, without encryption, and the mesh of bricks' `disnet` (`mesh.hpp`). A message is at most 1447 bytes, and all are sent to everyone in reach; all but those to neighbors are passed on by whoever hears them.
 
+The mesh does the addressing; messages carry content. Its header names who sent a message (its *origin*) and, for a message for some devices only, which (its *targets*, up to 15); a device hands a message with targets to its game only if it is one of them (`Node::receive`). So no message below names its sender, and offers and answers do not name whom they are for: an offer goes to its responder alone, and one answer message answers up to 15 neighbors, each answer naming its initiator by its place among the targets (one byte, not six). Ids that are content stay in the messages: the device whose events an uplink carries, as one device carries another's to the root (`bayou/relay.hpp`); the devices an acknowledgement covers, which relays overhear and keep for the devices they carry for, so they are not its targets; the writers of LVar entries; a card's id. Each target after the first takes six of a message's bytes. This saves six bytes on every state message and join, eight on every advert, twelve on every offer, and on every answer message six for the sender and five for each answer, less six for each initiator after the first. A device that is not an offer's or answer's target no longer hears it at all: nothing took anything from overhearing them.
+
 Numbers are little endian. The tables say what is in a message; the bytes are in `radio/frames.hpp`, `partial/frames.hpp`, `shared/gossip.hpp`, `session_control.hpp` and `linking.hpp`.
 
 ## Who sends when
@@ -32,12 +34,12 @@ A message goes to the neighbors, to everyone (*flooded*), or toward the root, wh
 
 | Message | Contains | Sent |
 | --- | --- | --- |
-| `'A'` offer | version, id, device type, whether it is a root, name, colour and marking | to neighbors, every 2 s |
+| `'A'` offer | version, device type, whether it is a root, name, colour and marking | to neighbors, every 2 s |
 | `'W'` want | what it wants, which pieces are missing | to the root, as a neighbor |
 | `'K'` piece | of what, its size, the number, the bytes | by the root, to neighbors, when asked |
 | `'R'` register | see [sessions](sessions.md#the-register) | flooded by the root at a command; to neighbors for 10 s after a new command, and to a neighbor that is behind |
 | `'r'` summary | the register's counter, session and root, the sender's clock, the latest clock it knows of, how many devices from the root's clock it is | to neighbors, 0.1 to 2 s apart (Trickle), once the register is 10 s old; to ask a neighbor that is ahead |
-| `0xc3` join | session, id, class, setup row, whether a class is stored on it, whether it started over, device type, name, colour and marking | to the root |
+| `0xc3` join | session, class, setup row, whether a class is stored on it, whether it started over, device type, name, colour and marking | to the root |
 | `0xcb` link | session, what, then for a class, none or blink the device's id (and the class); for joined each device's id, class and owner number, up to 130 | joined: flooded by the root, gathered for half a second; the rest to neighbors |
 | `0xcc` card | session, the card's id, class and label, the last correction written to it | to the root, by its host: once a card has lain on its reader for 2 s, then each minute while it stays; twice, 10 s apart, once it is gone |
 
@@ -47,11 +49,11 @@ Only the root gives out games and setups, to devices that hear it straight (`rep
 
 | Message | Contains | Sent |
 | --- | --- | --- |
-| `0xc0` state | session, sender, its class, the game's values, the sender's neighborhood values | to neighbors, as often as the game says and when a value changes |
+| `0xc0` state | session, the sender's class, the game's values, the sender's neighborhood values | to neighbors, as often as the game says and when a value changes |
 | `0xc1` events | session, id, owner number, number of the first, then each with its length | to the root |
 | `0xc2` acknowledgement | session, then for up to 90 devices the id, owner number and last event that the root has | flooded by the root |
-| `0xc5` offer | session, sender, its class, kind of transaction, to whom, its number, when it ends, data, then the offer's entries | to neighbors |
-| `0xc6` answer | session, sender, and for each: yes with the answer's entries, no, finished, settled, declined or abandoned | to neighbors |
+| `0xc5` offer | session, the sender's class, kind of transaction, its number, when it ends, data, then the offer's entries | to its responder, a neighbor |
+| `0xc6` answer | session, and for each: to which of the targets, its number, yes with the answer's entries, no, finished, settled, declined or abandoned | to the neighbors answered, up to 15 |
 
 ## With a full root
 

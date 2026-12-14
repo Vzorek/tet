@@ -774,7 +774,6 @@ void said_by_radio(Field& field) {
         field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
             n.receive(mac(i),
                       tet::JoinFrame{.session = session,
-                                     .id = mac(i),
                                      .class_index = tet::JoinFrame::no_class,
                                      .type = type,
                                      .name = name}
@@ -801,7 +800,7 @@ void said_by_radio(Field& field) {
     // A device's own colour and marking, as its join says them, end its line.
     field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
         n.receive(mac(25),
-                  tet::JoinFrame{.session = session, .id = mac(25), .class_index = tet::JoinFrame::no_class,
+                  tet::JoinFrame{.session = session, .class_index = tet::JoinFrame::no_class,
                                  .type = "generic", .marker = tet::Marker{.colour = 2, .marking = 0x11}}
                       .encode(),
                   local);

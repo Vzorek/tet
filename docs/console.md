@@ -304,7 +304,7 @@ as the console's own lines (`include/bricks/tet/radio/gateway.hpp`). A message i
 endian inside.
 
 - **`tx <base64>`**: from the computer, a message to send: kind (0 to the neighbors, 1 flooded, 2 to the root), TTL,
-  target (6 bytes, all `ff` for everyone), priority, then the payload. Answer: `TET OK tx <free>`, how many more messages
+  the count of targets (0 for everyone, up to 15) and each target (6 bytes), priority, then the payload. Answer: `TET OK tx <free>`, how many more messages
   the board can hold; or `TET ERROR tx: not a message`.
 - **`hb`**: from the computer, every half second. Answer:
   `TET OK hb <mac> <type> <ms> <free> <frames> <bytes> <dropped> <mode>`: the board's own MAC and device type, its clock,
@@ -312,9 +312,11 @@ endian inside.
   than it had room for, and 1 for a gateway, 2 for one that also plays. The root's identity is the MAC with the bit `02` of
   its first byte flipped.
 - **`TET RX <base64>`**: from the board, by itself, a message its mesh delivered: sender (6 bytes), its boot (2), number
-  (4), target (6), kind, TTL left, priority, 1 and the strength in dBm when it was heard straight from its sender
-  (else 0 and 0), then the payload. Only while the computer spoke in the last 2 s. A gateway that plays also writes one
-  for each message of its own device, from its MAC, boot 0, with its TTL as sent and -20 dBm.
+  (4), the count of targets and each target (6 bytes), kind, TTL left, priority, 1 and the strength in dBm when it was
+  heard straight from its sender (else 0 and 0), then the payload. Only while the computer spoke in the last 2 s, and only
+  messages for everyone or naming the root among their targets. A gateway that plays also writes one for each such
+  message of its own device, from its MAC, boot 0, with its TTL as sent and -20 dBm; the root's messages reach that
+  device only if they are for everyone or name it.
 
 In gateway mode, `status` prints `TET STATUS mac=<mac> root=0 gateway=1 format=<n> computer=<0|1> received=<n> free=<n> dropped=<n>
 uptime=<ms> radio=<dBm> hear=<...> loss=<n> heap=<bytes> reset=<n>`; other commands but `gateway`, `restart`, `isolate`,

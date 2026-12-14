@@ -47,7 +47,7 @@ void advertisements() {
         const auto frame = replicator.poll(now, buffer);
         require(frame && buffer[0] == tet::Replicator::advertise_magic, "an advertisement");
         const std::vector<std::uint8_t> bytes(buffer.begin(), buffer.begin() + frame->bytes);
-        root.receive(99, bytes, now);
+        root.receive(2, bytes, now); // From a's MAC, the mesh's origin: the advert does not name it.
         return bytes;
     };
 
@@ -84,7 +84,7 @@ void advertisements() {
 
 /// A join says the device's colour and marking, 0 and 0 unless given.
 void joins() {
-    tet::JoinFrame frame{.session = 7, .id = 0x0200'0000'0001, .class_index = 1, .row = 2, .type = "semaphore", .name = "A"};
+    tet::JoinFrame frame{.session = 7, .class_index = 1, .row = 2, .type = "semaphore", .name = "A"};
     const auto plain = frame.encode();
     require(tet::JoinFrame::read(plain)->marker == tet::Marker{}, "the defaults");
     frame.marker = tet::Marker{.colour = 255, .marking = 65535};

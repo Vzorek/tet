@@ -121,7 +121,7 @@ struct Resident {
             });
             network->receive = [this](const bricks::disnet::mesh::Received& message) {
                 if (!isolated)
-                    board->heard(message);
+                    board->heard(message, gateway::station(gateway::root_identity(mac(index))));
             };
 
             if (!gateway_plays)
@@ -149,7 +149,7 @@ struct Resident {
                 return;
 
             node->receive(message);
-            board->heard(message);
+            board->heard(message, gateway::station(gateway::root_identity(mac(index))));
         };
         board->play(mac(index), gateway::root_identity(mac(index)),
                     [this](const bricks::disnet::mesh::Received& message) { node->receive(message); },

@@ -189,7 +189,7 @@ struct Root {
 
     /// Owner `from`'s blue points, as heard from a device.
     void hear(std::uint32_t from, std::uint32_t blue) {
-        partial::StateFrame frame{.session = 5, .owner = from, .sequence = 1};
+        partial::StateFrame frame{.session = 5, .sequence = 1};
         frame.add(partial::StateFrame::Component{.owner = from, .slot = 2, .value = blue});
         Bytes bytes(tet::frame_bytes);
         bytes.resize(*frame.write(bytes, carrier->lvars().widths()));

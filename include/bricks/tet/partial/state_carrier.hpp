@@ -89,13 +89,13 @@ class StateCarrier final : public Airtime::Source {
 
         const auto frame = StateFrame::read(bytes, m_lvars.widths());
 
-        if (!m_open || !frame || frame->session != m_session || frame->owner == m_owner)
+        if (!m_open || !frame || frame->session != m_session || mac == m_owner)
             return true;
 
-        // Only the owner's own resident speaks for its neighborhood values, as the class it names; LVar entries may come
-        // from anyone.
-        if (m_neighborhood.listens() && mac == frame->owner)
-            m_neighborhood.hear(frame->owner, frame->class_index, frame->sequence, frame->beacon(), rssi, now);
+        // The sender, the mesh's origin, speaks for its own neighborhood values, as the class it names; its LVar entries
+        // may be anyone's.
+        if (m_neighborhood.listens())
+            m_neighborhood.hear(mac, frame->class_index, frame->sequence, frame->beacon(), rssi, now);
 
         for (const auto& entry : frame->entries())
             m_lvars.join(entry);
@@ -123,7 +123,6 @@ class StateCarrier final : public Airtime::Source {
             return std::nullopt;
 
         StateFrame frame{.session = m_session,
-                         .owner = m_owner,
                          .class_index = m_class_index,
                          .sequence = m_sequence,
                          .digest = m_lvars.digest()};

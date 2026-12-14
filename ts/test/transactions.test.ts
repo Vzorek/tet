@@ -285,8 +285,8 @@ test("messages: an accept carries the answer, which must fit one frame", () => {
       data: [entry("d0"), entry("d1"), entry("d2"), entry("d3")], offer: [entry("o0"), entry("o1"), entry("o2"), entry("o3")],
       answer: Array.from({ length: answer }, (_, i) => entry(`a${i}`)) }],
   });
-  // 30 fixed bytes and 8 u32 words fit an offer; 25 fixed bytes and 4 u32 entries an accept.
-  assert.equal(partialFrames.answerFixedBytes, 25);
+  // 18 fixed bytes and 8 u32 words fit an offer; 14 fixed bytes and 4 u32 entries an accept.
+  assert.equal(partialFrames.answerFixedBytes, 14);
   assert.deepEqual(frameProblems([initiator(4)], "partial"), []);
 });
 
@@ -476,7 +476,7 @@ test("the offer and the responder's ending must fit one frame", () => {
       data: Array.from({ length: data }, (_, i) => datum(`d${i}`)), offer: [], answer: [],
       ...(role === "responder" ? { respond: { predicates: [], apply: [], physical: physical(reads) } } : {}) }],
   });
-  assert.equal(partialFrames.offerFixedBytes + 4 * 4, 46, "four u32 data values always fit an offer");
+  assert.equal(partialFrames.offerFixedBytes + 4 * 4, 34, "four u32 data values always fit an offer");
   assert.deepEqual(frameProblems([side("initiator", 4, 0)], "partial"), []);
   // 64 fixed bytes, the words among them, and 4 a u32 physical value: 340 fit one uplink event's 1,427 bytes (1,424),
   // 341 do not (1,428), as a full root gets the record whole.
