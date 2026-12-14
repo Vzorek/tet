@@ -18,7 +18,7 @@ import type { player } from "./game.js";
 let renders = 0;
 defineAdapter<typeof player>(game => ({
  on: { discover: () => game.events.discover() },
- render(paused) { if (++renders > 1) throw new Error("Deliberate render failure"); return ""; },
+ render(_event, api) { if (++renders > 1) throw new Error("Deliberate render failure"); api.text(""); },
 }));`;
  page.once('dialog',d=>d.accept());
  await page.locator('#import-project').setInputFiles({name:'runtime-fault.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(project))});
