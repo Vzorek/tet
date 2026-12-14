@@ -566,14 +566,15 @@ test("CLI returns failing exit status and writes successful artifacts", async (t
       name: "Discovery trail",
       game: "game",
       values: "",
-      devices: "name=A player\nname=B player",
+      devices: "name=A player\nname=B player\nmanual player",
       cards: "",
     },
   );
   const setup = await readFile(join(ws.root, "setup.ts"), "utf8");
   await writeFile(
     join(ws.root, "setup.ts"),
-    setup.replace("number: 1,", "number: 1, values: { rounds: 3 },"),
+    // A value the game does not have: the types are got around, and the build names it.
+    setup.replace(/(const setup = createSetup\(.*\n)/, "$1setup.setParams({ rounds: 3 } as never);\n"),
   );
   await assert.rejects(
     exec(process.execPath, [cli, "build", ws.root, "--json"]),
