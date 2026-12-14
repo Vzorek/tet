@@ -146,7 +146,7 @@ One list of records, only ever added to (`device_journal.hpp`), kept by the comp
 - **`E`**: an event: when, which, and all it read.
 - **`C`**: many ticks at once.
 
-A tick costs a record each time it fires, unless its firings merge into a `C`: with a partial root, those that change only the device's own state. An `E` of a tick takes some 9 bytes and what it records, so a tick every 100 ms fills about 316 KB an hour, and a 576 KB journal in under 2 hours; once a second, in about 18. The build warns of a tick under a second apart (`GAME1025`, `tick-cost.ts`).
+A tick costs a record each time it fires, unless its firings merge into a `C`: those that change only the device's own state, under either kind of root; merging stops only while the journal is full. A run is journaled when it closes, so a power cut loses the merged firings of the open run, up to its merge window (10 s by default; `maxMerge`). This is accepted: keeping them would need a change to the journal format. An `E` of a tick takes some 9 bytes and what it records, so a tick every 100 ms fills about 316 KB an hour, and a 576 KB journal in under 2 hours; once a second, in about 18. The build warns of a tick under a second apart (`GAME1025`, `tick-cost.ts`).
 - **`L`**: a timeline event and what it did.
 - **`R`**: a request, or the end of a transaction, which is numbered 0 and not sent to a partial root; it holds the trade's data and messages. A refused or declined trade has none, but for a held part's decline. **`H`**: a promise to give something in one, or to wait for the initiator's decision on a tested answer.
 - **`V`**: what a card did here; under a partial root only with a late setting ([only what a game uses](architecture.md#only-what-a-game-uses)).

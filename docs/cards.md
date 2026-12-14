@@ -59,6 +59,8 @@ box.on("close", box.state.neighborhood.open.set(0)).precondition(absent(truck.to
 
 NOTE: a card taken away too early keeps what it had, and nothing happened. Only in the last moment of writing is that uncertain. Let the screen say when it is done.
 
+NOTE: if the host loses its power after the new state is written to the card and before the host journals its part (`Host::visit` commits the card before the host's own journal), what the card took stays on the card and in the host: it exists twice (test `transaction_cut_after_the_commit`). This is accepted: a cut at that instant is rare, and recording an intent before writing the card would only turn the double into a loss.
+
 While the game is paused, a card can be read but nothing happens. In [provisioning](sessions.md#provisioning) the organizer can set its values while it is held to a host.
 
 A host tells the root which card lies on its reader (`GuestFrame`, `GuestSender`): once it has lain there for 2 seconds, so that a tap costs nothing, then once a minute while it stays, and twice, 10 seconds apart, once it is gone. The root takes the organizer's values for the card while it has heard of it in the last 150 seconds (`Node::correct`).

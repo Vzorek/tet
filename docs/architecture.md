@@ -8,7 +8,7 @@ How Tet works inside, for those who change it. To make a game, start with the [t
    admin page ──USB, console───────────────┘
 ```
 
-A game is written in TypeScript. The [compiler](compiler.md) checks it and turns it into a *package*. The package goes to the root, and by radio from device to device. Each device takes the part of its own class and plays it.
+A game is written in TypeScript. The [compiler](compiler.md) checks it and turns it into a *package*. The package goes to the root, and from the root by radio to each device one hop away (`Replicator`, [preparing devices](sessions.md#preparing-devices)); devices do not pass it on to each other, only the register spreads further. Each device takes the part of its own class and plays it.
 
 Every device runs the same code and holds its own state. It waits for another only in a transaction or a request.
 
@@ -76,7 +76,7 @@ Values of the game and the root:
 
 The journal:
 
-- **Merged ticks.** Firings of ticks merge into one `C` record when none of them reaches beyond the device: no request, transaction, shared write, neighborhood or LVar change, no value an `all` reads, one period. `LocalPlay::fire`, `merge`, `outward`, `owns`.
+- **Merged ticks.** Firings of ticks merge into one `C` record when none of them reaches beyond the device: no request, transaction, shared write, neighborhood or LVar change, no value an `all` reads, one period. Under either kind of root; not while the journal is full. A power cut loses the open run, up to its merge window; accepted ([storage](storage.md)). `LocalPlay::fire`, `merge`, `outward`, `owns`.
 - **Recorded game time.** An event records its game time only if it is timed: it reads elapsed or heard times, schedules, starts a transaction, logs a time. `device-class.ts`, `api.recordTime` (`runtime-game.ts`).
 - **LVar parts.** A class keeps words for an LVar only if it contributes to it (or a JS callback may). `ownComponents` (`runtime-game.ts`).
 - **Card visits.** A host journals a visit (`V`) only under a full root or with a late setting. `LocalPlay::journal`.

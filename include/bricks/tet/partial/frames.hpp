@@ -365,8 +365,8 @@ struct OfferFrame {
  * @brief `0xc6`: answers about transactions, sent to neighbours only: from a responder to an initiator (accept, refuse,
  * stale) or back (confirm, decline, abandoned).
  *
- * An answer names the device it is for and the transaction's sequence; the initiator is the sender of an accept,
- * refuse or stale, and the receiver of a confirm, decline or abandoned. An accept of a transaction type that declares an
+ * An answer names the device it is for and the transaction's sequence; the initiator receives an accept, refuse or
+ * stale, which the responder sends, and sends a confirm, decline or abandoned. An accept of a transaction type that declares an
  * answer carries the answer's entries at their widths: the answer's kind byte holds the kind in its low three bits and
  * the count of those bytes in its high five, so that any device can step over an answer that is not for it without
  * knowing the type. See docs/architecture.md.
