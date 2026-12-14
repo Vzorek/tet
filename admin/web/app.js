@@ -1,4 +1,4 @@
-import { ago, askRoot, cut, errorText, eventName, heardText, icons, initLive, language, locale, noRootText, openTrouble, renderMap, renewing, sharedName, shortName, t, texts, translate, warnings, withoutClass } from './live.js';
+import { ago, askRoot, countWarnings, cut, errorText, eventName, heardText, icons, initLive, language, locale, noRootText, openTrouble, renderMap, renewing, sharedName, shortName, t, texts, translate, warnings, withoutClass } from './live.js';
 import { base64, bundleLimit, bytesOf as fromBase64, follow, fromBuilt, fromBundled, isBundle, readBundle, revisionFor, same, toBundled, writeBundle } from './setups.js';
 /// In a page built to work without a service, the root is at this computer's USB (docs/admin-internals.md).
 const usb = 'offline' in document.documentElement.dataset ? await import('./usb.js') : null;
@@ -471,10 +471,10 @@ function download(bytes, name) {
 /// Where a setup the core refused is wrong, for its owner to find the line; '' leaves it to the core's own words.
 function rowProblem(fields) {
   const seen = new Map();
-  for (const [field, title, valid] of [['assignments', 'lineDevices', /^([0-9a-f]{12}|name=[\w-]{1,12}|colour=\d+|marking=\d+|manual)$/i], ['cards', 'lineCards', /^(uid=[0-9a-f]{12}|colour=\d+|marking=\d+)$/i]]) {
+  for (const [field, title, valid] of [['assignments', 'lineDevices', /^([0-9a-f]{12}|name=[\w-]{1,12}|colour=\d+|marking=\d+|manual(=\d+-\d*)?)$/i], ['cards', 'lineCards', /^(uid=[0-9a-f]{12}|colour=\d+|marking=\d+)$/i]]) {
     for (const [i, line] of (fields[field] || '').split('\n').entries()) {
-      // A manual row, `manual <class>`, is told apart by its class.
-      const [first, ...rest] = line.trim().split(/\s+/), where = t(title, { n: i + 1 }), key = (first === 'manual' ? line.trim() : first).toLowerCase();
+      // A manual row, `manual[=MIN-MAX] <class>`, is told apart by its class.
+      const [first, ...rest] = line.trim().split(/\s+/), where = t(title, { n: i + 1 }), key = (/^manual\b/i.test(first) ? 'manual ' + (rest[0] ?? '') : first).toLowerCase();
       if (!first) continue;
       // Where the class stands, if there is one: a card, and a device by its colour or marking, always need it, after what they are told by.
       const marked = /^(colour|marking)=/i.test(first), card = field === 'cards' || marked, words = [first, ...rest];
@@ -580,7 +580,7 @@ const pollLive = initLive({
   usb, execute, read, state: () => state, busy: () => busy, notice, said: () => said, mark: () => rootMark,
   // `devices` is what is wrong with the session's devices, if anything.
   observe(observed, mark, game, devices = '') { if (mark === rootMark) { if (!observed) missing ||= 'read'; if (game) playing = { session: observed.session, game }; observe(observed); trouble = devices; showBar(); } },
-  observed: () => observedRoot, command: rootCommand, link: linkDevices, ask, free, cards, saveCards, sentCards, putBackCards, planned, preparing, iconSetup, showMap: () => { if (!preparing()) location.hash = 'map'; if (narrow.matches) for (const name of ['devices', 'panel']) sideShown(name, false); },
+  observed: () => observedRoot, command: rootCommand, link: linkDevices, ask, free, cards, saveCards, sentCards, putBackCards, planned, preparing, iconSetup, shownSetup, showMap: () => { if (!preparing()) location.hash = 'map'; if (narrow.matches) for (const name of ['devices', 'panel']) sideShown(name, false); },
 });
 /// The devices of the loaded session's setup, or before a session of the chosen one's: those of its rows that give an address, which the map
 /// can place in advance. While placing, those of the setup that is being edited, else of the chosen session's as it is now.
@@ -1384,11 +1384,12 @@ async function takeUp() {
 }
 const lostKey = 'bricks-lost-create-' + mode;
 const gameName = () => loadedSession()?.name ?? t('gameOnRoot');
-/// The game is asked about by its name; that it plays without the setup's last change, and how many devices have no class, too: they may get one later.
+/// The game is asked about by its name; that it plays without the setup's last change, how many devices have no class, and which classes linked
+/// by hand have too few or too many devices, too: they may get one later.
 async function startSession() {
   const again = played(), old = !played() && loadedSession() && lacksChange(loadedSession());
-  const without = again ? 0 : withoutClass();
-  if (await ask($('tool-play'), t(again ? 'resumeQ' : 'startQ', { name: gameName() }), t(again ? 'resume' : 'start'), [old && t('withoutChange'), without && t('startWithout', { n: without })].filter(Boolean).join(' '))) await rootCommand('start');
+  const without = again ? 0 : withoutClass(), counts = again ? [] : countWarnings();
+  if (await ask($('tool-play'), t(again ? 'resumeQ' : 'startQ', { name: gameName() }), t(again ? 'resume' : 'start'), [old && t('withoutChange'), without && t('startWithout', { n: without }), ...counts].filter(Boolean).join(' '))) await rootCommand('start');
 }
 /// Into provisioning, or out of it back to the pause, each after a question.
 async function provisionSession() {

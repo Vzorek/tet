@@ -123,17 +123,24 @@ All devices of a field need the same version of Tet.
 
 ## Colour and marking
 
-Every device may keep a colour, 0 to 255, and a marking, 0 to 65535, as a card's persistent page has them
+Every device has a colour, 0 to 255, and a marking, 0 to 65535, as a card's persistent page has them
 ([cards](cards.md#which-card-is-what)): what is painted or stuck on it, such as a red box with the number 17. A setup can
 then link it by them, as it links cards ([setups](setups.md#a-setup-file)), and the admin page shows them beside its
-name in the list of devices.
+name in the list of devices, each that is not 0.
 
-- **Set**: `marker <colour> <marking>` on its [console](console.md#marker-colour-markingoff), `marker off` to forget them.
-  Both are set together, as on a card's page.
+- **Defaults**: colour 0 and marking 0, until they are set. Colour 0 is white, an unpainted device: the card colours
+  number the paints from 1 (the routing game's gray 1 to brown 9), and a white card is one without a colour. No setup
+  row of devices may name colour 0 or marking 0 (`validate_setup`, the admin form and `tet build` refuse it), so a
+  device that keeps its defaults is never linked by a colour or marking; it is linked by its MAC, its name or by hand.
+  Cards are not so limited: a card's colour 0 is written on it like any other.
+- **Set**: where its name is set. `marker <colour> <marking>` on the [console](console.md#marker-colour-marking) of
+  every device; on the rg_box also its settings screen (tap the status bar), which has the name, the colour and the
+  marking side by side, saved together (`devices/rg_box/main/ui.hpp`). `marker 0 0` sets the defaults back. Both are
+  set together, as on a card's page.
 - **Kept**: in NVS, key `marker` of the namespace `tet`, beside its class (`devices/common/marker_console.hpp`), so they
   stay across restarts and new firmware, and go with `wipe` only as NVS does.
-- **Told**: in the device's advertisements and joins, after its name (`Replicator::set_marker`, `JoinFrame::marker`); the
-  root lists them in `devices` ([console](console.md#devices-index)).
+- **Told**: in the device's advertisements and joins, after its name, always (`Replicator::set_marker`,
+  `JoinFrame::marker`); the root lists them in `devices` ([console](console.md#devices-index)).
 - **Matched**: a device takes the setup row of its MAC first, then that of its name, then the first row of its colour or
   marking (`Setup::device_row`).
 

@@ -4,6 +4,7 @@
 #include "audio.hpp"
 #include "card_reader.hpp"
 #include "settings.hpp"
+#include "../../common/marker_console.hpp"
 #include "bricks/tet/hardware.hpp"
 #include "bricks/tet/render_api.hpp"
 #include <algorithm>
@@ -41,8 +42,9 @@ class BoxHardware {
 
     BoxHardware() {
         m_identifier = Settings::load_identifier();
+        m_marker = marker_console::load();
         m_display.init();
-        m_display.identifier(m_identifier);
+        m_display.settings(entered());
 
         m_cards.init();
         m_audio.init();
@@ -51,10 +53,15 @@ class BoxHardware {
     void poll() {
         flush();
         m_display.service();
-        if (const auto value = m_display.take_identifier()) {
+        // The screen sets the name, the colour and the marking together; an empty colour or marking is 0, the default.
+        if (const auto value = m_display.take_settings()) {
             try {
-                set_identifier(*value);
-                m_display.settings_saved(m_identifier);
+                const auto marker = marker_console::parse(value->colour.empty() ? "0" : value->colour,
+                                                          value->marking.empty() ? "0" : value->marking);
+                set_identifier(value->identifier);
+                marker_console::store(marker);
+                m_marker = marker;
+                m_display.settings_saved(entered());
             } catch (const std::exception& error) {
                 m_display.settings_error(error.what());
             }
@@ -71,13 +78,19 @@ class BoxHardware {
     }
 
     const std::string& identifier() const { return m_identifier; }
+    /// Its own colour and marking, as the screen or the console (`marker`) last set them.
+    const bricks::tet::Marker& marker() const { return m_marker; }
+    void reload_marker() {
+        m_marker = marker_console::load();
+        m_display.settings(entered());
+    }
 
     /// Whether a finger is on the screen now.
     bool touched() { return m_display.touched(); }
     void set_identifier(const std::string& value) {
         Settings::store_identifier(value);
         m_identifier = value;
-        m_display.identifier(value);
+        m_display.settings(entered());
     }
 
     void update_shell(ShellState state, std::uint64_t now) { m_display.update_shell(std::move(state), now); }
@@ -203,11 +216,17 @@ class BoxHardware {
   private:
     static std::uint64_t now_ms() { return static_cast<std::uint64_t>(esp_timer_get_time() / 1000); }
 
+    /// What the settings screen shows: the name, the colour and the marking kept.
+    UserInterface::Entered entered() const {
+        return {.identifier = m_identifier, .colour = std::to_string(m_marker.colour), .marking = std::to_string(m_marker.marking)};
+    }
+
     std::tuple<std::function<void(const Tap&)>, std::function<void(const Light&)>, std::function<void(const Primary&)>,
                std::function<void(const Secondary&)>, std::function<void(const Back&)>,
                std::function<void(const Tick&)>> m_handlers;
     Display m_display;
     std::string m_identifier;
+    bricks::tet::Marker m_marker{};
     std::uint64_t m_next_tick = 0;
     Picture m_picture;         ///< What the game set.
     bool m_dirty = false;      ///< It changed since it was last shown.

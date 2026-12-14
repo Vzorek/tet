@@ -22,8 +22,8 @@ export interface BuiltSetup {
   /** `key=value` and `names=A,B` words. */
   values: string;
   /**
-   * One device row a line: `name=NAME|[colour=N] [marking=N]|MAC class [key=value ...]`, or `manual class` for a class
-   * the organizer links by hand.
+   * One device row a line: `name=NAME|[colour=N] [marking=N]|MAC class [key=value ...]`, or
+   * `manual[=MIN-[MAX]] class [key=value ...]` for a class whose devices the organizer links by hand.
    */
   devices: string;
   /** One card row a line: `uid=UID|[colour=N] [marking=N] class [key=value ...]`. */
@@ -266,7 +266,7 @@ function readSetup(setupCall: Call, definition: Definition, game: RuntimePackage
   const identifiers = (className: string) => (classes.get(className)?.requiredKeys ?? [])
     .map(key => byKey.get(key)!).filter(key => key?.source === "identifier");
   /** A colour and marking of a link, as row words. */
-  const markerWords = (link: Link, at: At): { words: string[]; colour?: number } | undefined => {
+  const markerWords = (link: Link, at: At, guest: boolean): { words: string[]; colour?: number } | undefined => {
     const arg = link.call.args[0];
     const fields: [string, unknown, At][] = link.method === "linkByColour" ? [["colour", arg, at]]
       : link.method === "linkByMarking" ? [["marking", arg, at]]
@@ -279,9 +279,12 @@ function readSetup(setupCall: Call, definition: Definition, game: RuntimePackage
     const out: string[] = [];
     let colour: number | undefined;
     for (const [field, value, where] of fields) {
-      const most = field === "colour" ? 0xff : 0xffff;
-      if (!Number.isInteger(value) || (value as number) < 0 || (value as number) > most) {
-        problem(where, `A ${field} is from 0 to ${most}.`);
+      // A device's colour 0 and marking 0 are what it has when never given them: a device row names neither, so that it
+      // never links a device by its defaults (docs/devices.md#colour-and-marking).
+      const most = field === "colour" ? 0xff : 0xffff, least = guest ? 0 : 1;
+      if (!Number.isInteger(value) || (value as number) < least || (value as number) > most) {
+        problem(where, guest ? `A ${field} is from 0 to ${most}.`
+          : `A device's ${field} is from 1 to ${most}: ${field} 0 is what a device has when never given one.`);
         return;
       }
       if (field === "colour") colour = value as number;
@@ -304,7 +307,15 @@ function readSetup(setupCall: Call, definition: Definition, game: RuntimePackage
       else if (manual.has(link.className)) problem({ call: link.call, path: [] }, `Class ${link.className} is linked by hand twice.`);
       else {
         manual.add(link.className);
-        devices.push(`manual ${link.className}`);
+        const counts = arg === undefined ? {} : arg;
+        const min = plain(counts) ? counts.min ?? 1 : undefined, max = plain(counts) ? counts.max : undefined;
+        const whole = (n: unknown) => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 0xffff;
+        if (!plain(counts) || !whole(min) || (max !== undefined && (!whole(max) || (max as number) < (min as number)))) {
+          problem(at, "linkManually takes { min, max }: whole numbers up to 65535, min at most max.");
+          continue;
+        }
+        const first = min === 1 && max === undefined ? "manual" : `manual=${min}-${max ?? ""}`;
+        devices.push([first, link.className, ...rowValues(link, link.call.args[1], undefined, valuesAtLink)].join(" "));
       }
       continue;
     }
@@ -327,7 +338,7 @@ function readSetup(setupCall: Call, definition: Definition, game: RuntimePackage
         problem(at, "A card's uid is 12 hexadecimal digits, without the 04 at its start.");
       } else match = [link.method === "linkByMac" ? digits : `uid=${digits}`];
     } else {
-      const marker = markerWords(link, at);
+      const marker = markerWords(link, at, guest);
       if (marker) { match = marker.words; colour = marker.colour; }
     }
     if (!match) continue;

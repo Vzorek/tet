@@ -76,8 +76,9 @@ u16 rows × { u8 match (bit 0 MAC, 1 name, 2 UID, 3 colour, 4 marking, 5 of a de
              str8 class, values }
 ```
 
-It names its game, not one version of it. The number is from 1 to 65535. A manual row matches nothing and has no
-values: it names a class the organizer may link by hand ([setups](setups.md#a-setup-file)).
+It names its game, not one version of it. The number is from 1 to 65535. A manual row matches nothing: it names a class
+whose devices the organizer links by hand, which take its values ([setups](setups.md#a-setup-file)). A row of devices by
+colour or marking names neither 0, a device's default.
 
 ### Notes
 

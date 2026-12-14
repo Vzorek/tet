@@ -171,14 +171,13 @@ void pick_problems(const PackageIndex& index, const Setup& setup, const Setup::V
 
 /**
  * Whether an organizer may link class `name` to a device of type `device_type` (none: some type): a class with a
- * device adapter for it that is neither a guest's nor the game's, and that `setup` offers by hand (`Setup::manual`;
- * none: any) (docs/sessions.md).
+ * device adapter for it that is neither a guest's nor the game's (docs/sessions.md).
  */
 inline bool linkable(const PackageIndex& index, std::string_view name,
-                     const std::optional<std::string>& device_type = std::nullopt, const Setup* setup = nullptr) {
+                     const std::optional<std::string>& device_type = std::nullopt) {
     const auto at = index.find_class(name);
 
-    if (!at || index.classes[*at].guest || index.classes[*at].root || (setup && !setup->manual(name)))
+    if (!at || index.classes[*at].guest || index.classes[*at].root)
         return false;
 
     return std::ranges::any_of(index.adapters, [&](const auto& adapter) {
@@ -313,8 +312,13 @@ inline std::vector<SetupProblem> validate_setup(const PackageIndex& index, const
         if ((row.match & Row::device_marker) && row.class_name.empty())
             add(Code::Row, "a row of devices by colour or marking names their class");
 
-        if (manual && (!row.values.empty() || !linkable(index, row.class_name))) {
-            add(Code::Row, "a manual row names a class that devices can be linked to, without values");
+        // Colour 0 and marking 0 are a device's defaults, never given: no row links a device by them.
+        if ((row.match & Row::device_marker) && (((row.match & Row::colour_match) && !row.colour) ||
+                                                 ((row.match & Row::marking_match) && !row.marking)))
+            add(Code::Row, "a row of devices names colour and marking from 1, 0 being a device's default");
+
+        if (manual && !linkable(index, row.class_name)) {
+            add(Code::Row, "a manual row names a class that devices can be linked to");
             continue;
         }
 

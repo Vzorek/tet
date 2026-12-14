@@ -86,9 +86,9 @@ class Display {
     void update_shell(ShellState native, std::uint64_t now_ms) { m_ui.update_shell(std::move(native), now_ms); }
 
     bool settings_open() const { return m_ui.settings_open(); }
-    void identifier(std::string value) { m_ui.identifier(std::move(value)); }
-    std::optional<std::string> take_identifier() { return m_ui.take_identifier(); }
-    void settings_saved(std::string value) { m_ui.settings_saved(std::move(value)); }
+    void settings(UserInterface::Entered value) { m_ui.settings(std::move(value)); }
+    std::optional<UserInterface::Entered> take_settings() { return m_ui.take_settings(); }
+    void settings_saved(UserInterface::Entered value) { m_ui.settings_saved(std::move(value)); }
     void settings_error(const std::string& error) { m_ui.settings_error(error); }
 
     void service() { lv_timer_handler(); }

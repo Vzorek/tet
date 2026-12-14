@@ -86,11 +86,11 @@ The class it asks for when it joins a game, from the next restart; none without 
 
 `rg_box` only. Sets, clears or only prints its persistent name: `TET IDENTIFIER <name>`. Up to 12 letters, digits, `-` or `_`.
 
-### `marker [<colour> <marking>|off]`
+### `marker [<colour> <marking>]`
 
-Every device type. Sets, clears or only prints the device's own [colour and marking](devices.md#colour-and-marking):
-`TET MARKER <colour> <marking>`, or `TET MARKER off`. Decimal: a colour up to 255, a marking up to 65535; anything else is
-refused.
+Every device type. Sets or only prints the device's own [colour and marking](devices.md#colour-and-marking):
+`TET MARKER <colour> <marking>`, `TET MARKER 0 0` for one never given them. Decimal: a colour up to 255, a marking up to
+65535; anything else is refused. `marker 0 0` sets the defaults back.
 
 ### `label <colour> <marking>`
 
@@ -174,7 +174,7 @@ on one line. Past the last: `TET OK devices <count> <setup> <started> 0`. `-` st
 - **`state`**: `joined`, `linked` (has a class, has not joined yet), `waiting` (wants a class) or `known` (only in the root's notes).
 - **`heard`**, **`card heard`**: how many ms ago.
 - **`map`**, **`nickname`**: UTF-8 bytes as hexadecimal digits.
-- **`own colour`**, **`own marking`**: the device's own [colour and marking](devices.md#colour-and-marking), `- -` if it has none.
+- **`own colour`**, **`own marking`**: the device's own [colour and marking](devices.md#colour-and-marking), `0 0` for the defaults.
 
 ### `classes [<type>]`
 

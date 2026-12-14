@@ -153,7 +153,7 @@ A device picks its class itself (`Node::own_class`):
 
 Without any it is `unassigned` and waits.
 
-The organizer may store a class on a device at any time, also while the game runs or is paused (`link` on the console, `Node::link`): a class with a screen for the device's type, of those the setup links by hand (its manual rows, `Setup::manual`), or of any if it has none (`linkable` in `setup_validation.hpp`, which `classes` on the console lists). The root keeps it in its notes of the setup (`Notes`, `notes_id`), with each device's place and nickname. The device hears it from the root when it is in its reach, keeps it (`Node::on_link`, `Node::set_stored_class`), and starts its new class over: what it had of the old class is gone (see [changing a class](#changing-a-class)).
+The organizer may store a class on a device at any time, also while the game runs or is paused (`link` on the console, `Node::link`): any class with a screen for the device's type, other than a guest's or the game's (`linkable` in `setup_validation.hpp`, which `classes` on the console lists). Where the setup has a manual row for that class, the device takes its values (`Setup::linked_row`), unless a row of its own MAC, name or marker names that class. The root keeps it in its notes of the setup (`Notes`, `notes_id`), with each device's place and nickname. The device hears it from the root when it is in its reach, keeps it (`Node::on_link`, `Node::set_stored_class`), and starts its new class over: what it had of the old class is gone (see [changing a class](#changing-a-class)).
 
 ## Joining
 

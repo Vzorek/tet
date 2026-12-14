@@ -230,8 +230,9 @@ void marker_words(std::istringstream& words, std::string& token, bricks::tet::Se
 /**
  * One device row, `MAC|name=NAME [class] [key=value ...]`: the device whose MAC or persistent name it names plays the
  * class, else the one it declares, with the values (docs/storage.md). Or `[colour=N] [marking=N] class [key=value ...]`:
- * the devices of that colour and/or marking play the class. Or `manual class`: the organizer links devices to the class
- * by hand (docs/setups.md).
+ * the devices of that colour and/or marking play the class. Or `manual[=MIN-[MAX]] class [key=value ...]`: the class
+ * expects MIN to MAX devices (1 and any without them) that the organizer links by hand, which take the values; the counts
+ * are the admin page's alone, for its warnings, and do not reach the setup (docs/setups.md).
  */
 bricks::tet::Setup::Row device_row(std::istringstream& row, const std::string& first, Keys& keys) {
     using Row = bricks::tet::Setup::Row;
@@ -239,6 +240,9 @@ bricks::tet::Setup::Row device_row(std::istringstream& row, const std::string& f
     if (first.starts_with("colour=") || first.starts_with("marking=")) {
         auto token = first;
         marker_words(row, token, device, Row::device_marker);
+        if (((device.match & Row::colour_match) && !device.colour) || ((device.match & Row::marking_match) && !device.marking))
+            throw std::runtime_error("A device row names colour and marking from 1: 0 is a device's default, never given");
+
         if (token.find('=') != std::string::npos)
             throw std::runtime_error("A row by colour or marking names a class after them");
 
@@ -251,13 +255,28 @@ bricks::tet::Setup::Row device_row(std::istringstream& row, const std::string& f
         return device;
     }
 
-    if (first == "manual") {
-        std::string extra;
-        if (!(row >> device.class_name) || row >> extra)
-            throw std::runtime_error("A manual row names one class: manual CLASS");
+    if (first == "manual" || first.starts_with("manual=")) {
+        if (first != "manual") {
+            const auto counts = std::string_view(first).substr(7);
+            const auto dash = counts.find('-');
+            if (dash == std::string_view::npos || !dash)
+                throw std::runtime_error("A manual row's counts are manual=MIN-MAX or manual=MIN-");
+
+            const auto max = counts.substr(dash + 1);
+            if (!max.empty() && number(max) < number(counts.substr(0, dash)))
+                throw std::runtime_error("A manual row's MIN is at most its MAX");
+        }
+
+        if (!(row >> device.class_name) || device.class_name.find('=') != std::string::npos)
+            throw std::runtime_error("A manual row names its class: manual CLASS [key=value ...]");
 
         text(device.class_name, 64);
         device.match = Row::manual_match;
+        std::string token;
+        while (row >> token)
+            keys.add(token, device.values);
+
+        sort_values(device.values);
         return device;
     }
 

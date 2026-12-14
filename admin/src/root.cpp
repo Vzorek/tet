@@ -509,9 +509,8 @@ std::string devices(RootConsole& root, std::chrono::milliseconds budget) {
                 ",\"heard\":" + (words[7] == "-" ? "null" : decimal(words[7])) + ",\"name\":" + text(8) +
                 ",\"map\":" + quote(from_hex(words[9])) + ",\"x\":" + decimal(words[10]) +
                 ",\"y\":" + decimal(words[11]) + ",\"nickname\":" + quote(from_hex(words[12]));
-        // Its own colour and marking, which identify it as a card's do (docs/devices.md#colour-and-marking).
-        if (words[18] != "-")
-            list += ",\"marker\":{\"colour\":" + decimal(words[18]) + ",\"marking\":" + decimal(words[19]) + "}";
+        // Its own colour and marking, which identify it as a card's do; 0 and 0 unless given (docs/devices.md#colour-and-marking).
+        list += ",\"marker\":{\"colour\":" + decimal(words[18]) + ",\"marking\":" + decimal(words[19]) + "}";
         if (words[13] != "-") {
             const auto value = [&](std::size_t at) { return words[at] == "-" ? "null" : decimal(words[at]); };
             list += ",\"guest\":{\"id\":" + quote(hex(number(words[13], 16), 12)) + ",\"class\":" + text(14) +

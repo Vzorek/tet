@@ -73,9 +73,7 @@ std::optional<std::string> linking_command(Node& node, std::string_view command,
                                ? detail::hex_number(now_ms - *device.heard_ms)
                                : std::string("-");
         std::string guest = "- - - - -";
-        const auto marker = device.marker ? detail::hex_number(device.marker->colour) + " " +
-                                                detail::hex_number(device.marker->marking)
-                                          : std::string("- -");
+        const auto marker = detail::hex_number(device.marker.colour) + " " + detail::hex_number(device.marker.marking);
 
         if (const auto& card = device.guest) {
             const auto label = card->label ? detail::hex_number(card->label->colour) + " " +

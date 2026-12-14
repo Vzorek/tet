@@ -195,9 +195,9 @@ class Node {
 
     /**
      * @brief Sets this device's own colour and marking, by which a setup row may match it after its MAC and its name
-     * (docs/devices.md#colour-and-marking); none: unset.
+     * (docs/devices.md#colour-and-marking); colour 0 and marking 0 unless set.
      */
-    void set_marker(const std::optional<Marker>& marker) {
+    void set_marker(const Marker& marker) {
         m_replicator.set_marker(marker);
     }
 
@@ -245,7 +245,7 @@ class Node {
         if (!played.empty())
             self = Admission{.id = m_mac,
                              .class_index = static_cast<std::uint8_t>(*index.find_class(played)),
-                             .row = stored.device_row(m_mac, m_replicator.identifier(), m_replicator.marker()).value_or(Admission::no_row)};
+                             .row = own_row_index(stored).value_or(Admission::no_row)};
 
         const auto number = m_device.begin_session(*game, setup, m_library.content_hash(setup_id(setup)),
                                                    m_root_capability, local_ms, self);
@@ -302,16 +302,13 @@ class Node {
         return m_device.state().setup;
     }
 
-    /**
-     * Root: the classes of the loaded game an organizer may store on a device of that type (none: of any), those its
-     * setup links by hand (`Setup::manual`).
-     */
+    /// Root: the classes of the loaded game an organizer may store on a device of that type (none: of any).
     std::vector<std::string> linkable_classes(const std::optional<std::string>& device_type) const {
-        const auto& [number, version, setup, notes, index] = current();
+        const auto& index = current().index;
         std::vector<std::string> out;
 
         for (const auto& type : index.classes) {
-            if (linkable(index, type.name, device_type, &setup))
+            if (linkable(index, type.name, device_type))
                 out.push_back(type.name);
         }
 
@@ -399,7 +396,7 @@ class Node {
         auto [number, version, setup, notes, index] = current();
         const auto before = notes;
 
-        if (!class_name.empty() && !linkable(index, class_name, std::nullopt, &setup))
+        if (!class_name.empty() && !linkable(index, class_name))
             throw std::runtime_error("class " + class_name + " cannot be linked");
 
         const auto listed = listed_devices();
@@ -414,7 +411,7 @@ class Node {
                 throw std::runtime_error("device " + detail::hex_number(id, 12) + " is not known");
 
             if (!class_name.empty()) {
-                const auto row = setup.device_row(id, known->name, known->marker);
+                const auto row = setup.linked_row(id, known->name, known->marker, class_name);
 
                 for (const auto& problem : join_problems(index, m_mac, id, row ? setup.row(*row) : nullptr, known->type,
                                                          class_name)) {
@@ -1166,7 +1163,7 @@ class Node {
         std::uint64_t at_ms = 0;
         std::uint64_t waiting_session = 0; ///< The session it last waited in, or 0.
         bool stored = false;               ///< Its last join said that it has a class stored on it.
-        std::optional<Marker> marker{};
+        Marker marker{};
     };
 
     /// The card on a device's reader as the root heard.
@@ -1409,7 +1406,7 @@ class Node {
      * Root: a device's type, persistent name, when it was heard, and its colour and marking, from its joins, else from
      * its advertisements.
      */
-    std::tuple<std::string, std::string, std::optional<std::uint64_t>, std::optional<Marker>> known(DeviceId id) const {
+    std::tuple<std::string, std::string, std::optional<std::uint64_t>, Marker> known(DeviceId id) const {
         if (const auto heard = m_heard.find(id); heard != m_heard.end())
             return {heard->second.type, heard->second.name, heard->second.at_ms, heard->second.marker};
 
@@ -2012,15 +2009,23 @@ class Node {
         return false;
     }
 
-    /// The setup row that matches this device by its MAC or its persistent name, or none.
+    /**
+     * The index of this device's setup row: the one that matches it by its MAC, name or colour and marking, or the
+     * manual row of the class the organizer linked to it (`Setup::linked_row`); or none.
+     */
+    std::optional<std::uint8_t> own_row_index(const Setup& setup) const {
+        return setup.linked_row(m_mac, m_replicator.identifier(), m_replicator.marker(), m_is_root ? "" : stored());
+    }
+
+    /// This device's setup row (`own_row_index`), or none.
     const Setup::Row* own_row(const Setup& setup) const {
-        const auto index = setup.device_row(m_mac, m_replicator.identifier(), m_replicator.marker());
+        const auto index = own_row_index(setup);
         return index ? setup.row(*index) : nullptr;
     }
 
     /// This device's class and setup row, as it tells the root.
     Admission own_admission(const PackageIndex& index, const Setup& setup) const {
-        const auto row = setup.device_row(m_mac, m_replicator.identifier(), m_replicator.marker());
+        const auto row = own_row_index(setup);
         return {.id = m_mac,
                 .class_index = static_cast<std::uint8_t>(*index.find_class(own_class(index, setup))),
                 .row = row.value_or(Admission::no_row)};

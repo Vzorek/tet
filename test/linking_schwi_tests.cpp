@@ -327,7 +327,7 @@ void placed(Field& field) {
     const auto line = field.console("devices 3");
     require(line.starts_with("TET OK devices 4 0001 0 020000000003 joined altar "),
             ("the device's line: " + line).c_str());
-    require(line.find(" generic ") != std::string::npos && line.ends_with(" - 686f6d65 9c4 2710 4272c3a16e61 - - - - - - -"),
+    require(line.find(" generic ") != std::string::npos && line.ends_with(" - 686f6d65 9c4 2710 4272c3a16e61 - - - - - 0 0"),
             ("with its place and nickname: " + line).c_str());
     require(field.node(Root).device().state().session == session, "in the same session");
 }

@@ -70,7 +70,7 @@ let seen = null, preparing = false;
 const roster = { setup: 'aa', started: false, classes: { badge: ['pack', 'charger'], lamp: ['charger'] }, list: [
   told(A, 'joined', { class: 'charger', map: 'Forest', x: 2500, y: 5000 }), told(B, 'joined', { class: 'charger', map: 'Forest', x: 7500, y: 5000 }), told(pat, 'joined', { class: 'pack' }),
   told(waits, 'waiting') ] };
-const { eventName, initLive, parseNames, sharedName, warnings, withoutClass } = await import('../web/live.js');
+const { countWarnings, eventName, initLive, parseNames, sharedName, warnings, withoutClass } = await import('../web/live.js');
 // Two maps; the page shows the first. The workspace has the names table of game aa.
 const names = 'TETNAMES1 00000000000000aa' + 'b'.repeat(48) + '\nclass 1 pack\nvalue 1 131073 charge\nvalue 1 131074 team\nvalue 1 131075 reach\nparam 1 131075 setup\n' +
   'label 1 131074 1 Blue team\nshared 0 boss_hp\nevent 1 2 drink_a_potion\n';
@@ -79,7 +79,7 @@ const workspace = {
   maps: [{ id: 'map-1', name: 'Forest', image: null },
     { id: 'map-2', name: 'Park', image: null }],
 };
-let planned = [], commands = [], cards = undefined, sentCards = undefined;
+let planned = [], commands = [], cards = undefined, sentCards = undefined, shown = null;
 let mute = false, notices = [];
 const command = async (op, fields) => {
   if (mute) { seen.observed = null; return null; }
@@ -91,7 +91,7 @@ initLive({
   state: () => workspace,
   busy: () => false,
   mark: () => 0, observed: () => seen?.observed ?? null, planned: () => planned, command, link: command, ask: async (anchor, question, act, loss) => { questions.push(loss); return true; }, preparing: () => preparing, showMap: () => {},
-  observe: (observed, _mark, _game, devices) => { seen = { observed, devices }; },
+  observe: (observed, _mark, _game, devices) => { seen = { observed, devices }; }, shownSetup: () => shown,
   execute: async () => null, read: async fields => (fields.op === 'names' ? { artifact: names } : null),
   notice: (...all) => notices.push(all), said: () => 'Why.', free: async () => {},
 });
@@ -174,6 +174,10 @@ roster.list.forEach(d => { d.name = d.nickname = ''; }); preparing = false; $('m
 assert.equal(group(':waiting').textContent, 'Waiting for a class · 1');
 assert.equal(withoutClass(), 1);
 roster.list[3].heard = 90000; assert.equal(withoutClass(), 0); roster.list[3].heard = 500;
+// Classes linked by hand warn of too few or too many devices: two chargers, one pack.
+shown = { assignments: 'name=A charger\nmanual=3- charger\nmanual=0-0 pack power=1\nmanual pack' };
+assert.deepEqual(countWarnings(), ['charger: 2 devices, it expects at least 3.', 'pack: 1 device, it expects at most 0.']);
+shown = { assignments: 'manual=1-2 charger\nmanual pack' }; assert.deepEqual(countWarnings(), []); shown = null;
 assert.equal(rows()[0], rowOf(waits));
 const choiceOf = id => rowOf(id).children[0].children.find(c => c.tag === 'select');
 assert.deepEqual(choiceOf(waits).children.map(o => o.value), ['', 'pack', 'charger']);

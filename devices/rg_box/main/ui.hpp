@@ -36,15 +36,23 @@ class UserInterface {
 
     const Screen& screen() const { return m_interaction.screen(); }
     std::optional<std::string_view> next() { return m_settings_open ? std::nullopt : m_interaction.next(); }
+    /// What the settings panel sets: the box's persistent name, and its own colour and marking in decimal.
+    struct Entered {
+        std::string identifier;
+        std::string colour;
+        std::string marking;
+        bool operator==(const Entered&) const = default;
+    };
+
     bool settings_open() const { return m_settings_open; }
-    void identifier(std::string value) { m_identifier = std::move(value); }
-    std::optional<std::string> take_identifier() {
-        auto value = std::move(m_pending_identifier);
-        m_pending_identifier.reset();
+    void settings(Entered value) { m_entered = std::move(value); }
+    std::optional<Entered> take_settings() {
+        auto value = std::move(m_pending);
+        m_pending.reset();
         return value;
     }
-    void settings_saved(std::string value) {
-        m_identifier = std::move(value);
+    void settings_saved(Entered value) {
+        m_entered = std::move(value);
         close_settings();
     }
     void settings_error(const std::string& message) { lv_label_set_text(m_settings_message, message.c_str()); }
@@ -78,22 +86,53 @@ class UserInterface {
         std::array<Context, 3> contexts{};
     };
     Interaction m_interaction;
-    std::string m_identifier;
-    std::optional<std::string> m_pending_identifier;
+    Entered m_entered;
+    std::optional<Entered> m_pending;
     bool m_settings_open = false;
     lv_obj_t* m_settings{};
     lv_obj_t* m_identifier_input{};
+    lv_obj_t* m_colour_input{};
+    lv_obj_t* m_marking_input{};
+    lv_obj_t* m_keyboard{};
     lv_obj_t* m_settings_message{};
 
     void open_settings() {
         m_settings_open = true;
         m_interaction.cancel_touches();
-        lv_textarea_set_text(m_identifier_input, m_identifier.c_str());
-        lv_label_set_text(m_settings_message, "Box identifier (saved locally)");
+        lv_textarea_set_text(m_identifier_input, m_entered.identifier.c_str());
+        lv_textarea_set_text(m_colour_input, m_entered.colour.c_str());
+        lv_textarea_set_text(m_marking_input, m_entered.marking.c_str());
+        type_into(m_identifier_input);
+        lv_label_set_text(m_settings_message, "Box name, colour, marking (saved locally)");
         lv_obj_remove_flag(m_settings, LV_OBJ_FLAG_HIDDEN);
     }
+    void save_settings() {
+        m_pending = Entered{.identifier = lv_textarea_get_text(m_identifier_input),
+                            .colour = lv_textarea_get_text(m_colour_input),
+                            .marking = lv_textarea_get_text(m_marking_input)};
+    }
+    /// The keyboard types into `input`, digits only into the colour and the marking.
+    void type_into(lv_obj_t* input) {
+        lv_keyboard_set_textarea(m_keyboard, input);
+        lv_keyboard_set_mode(m_keyboard, input == m_identifier_input ? LV_KEYBOARD_MODE_TEXT_LOWER : LV_KEYBOARD_MODE_NUMBER);
+    }
+    lv_obj_t* input(int x, int width, std::uint32_t length, const char* accepted, const char* hint) {
+        auto* out = lv_textarea_create(m_settings);
+        lv_textarea_set_one_line(out, true);
+        lv_textarea_set_max_length(out, length);
+        lv_textarea_set_accepted_chars(out, accepted);
+        lv_textarea_set_placeholder_text(out, hint);
+        lv_obj_set_pos(out, x, 24);
+        lv_obj_set_size(out, width, 38);
+        lv_obj_add_event_cb(out, [](lv_event_t* event) {
+            const auto code = lv_event_get_code(event);
+            if (code == LV_EVENT_FOCUSED || code == LV_EVENT_CLICKED)
+                static_cast<UserInterface*>(lv_event_get_user_data(event))->type_into(lv_event_get_target_obj(event));
+        }, LV_EVENT_ALL, this);
+        return out;
+    }
     void close_settings() {
-        m_pending_identifier.reset();
+        m_pending.reset();
         m_settings_open = false;
         m_interaction.cancel_touches();
         lv_obj_add_flag(m_settings, LV_OBJ_FLAG_HIDDEN);
@@ -104,34 +143,32 @@ class UserInterface {
         lv_obj_set_style_text_font(m_settings_message, &roboto_15, 0);
         lv_obj_set_pos(m_settings_message, 6, 2);
         lv_obj_set_width(m_settings_message, 308);
-        m_identifier_input = lv_textarea_create(m_settings);
-        lv_textarea_set_one_line(m_identifier_input, true);
-        lv_textarea_set_max_length(m_identifier_input, 12);
-        lv_textarea_set_accepted_chars(m_identifier_input, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_");
-        lv_obj_set_pos(m_identifier_input, 4, 24);
-        lv_obj_set_size(m_identifier_input, 208, 38);
+        // The name, the colour (up to 255) and the marking (up to 65535), by which a setup may link the box
+        // (docs/devices.md#colour-and-marking).
+        m_identifier_input = input(4, 140, 12, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_", "name");
+        m_colour_input = input(148, 52, 3, "0123456789", "col.");
+        m_marking_input = input(204, 64, 5, "0123456789", "mark");
         auto* save = lv_button_create(m_settings);
-        lv_obj_set_pos(save, 218, 24);
-        lv_obj_set_size(save, 96, 38);
+        lv_obj_set_pos(save, 272, 24);
+        lv_obj_set_size(save, 44, 38);
         auto* text = lv_label_create(save);
         lv_obj_set_style_text_font(text, &roboto_15, 0);
-        lv_label_set_text(text, "Save");
+        lv_label_set_text(text, LV_SYMBOL_OK);
         lv_obj_center(text);
         lv_obj_add_event_cb(save, [](lv_event_t* event) {
-            auto& self = *static_cast<UserInterface*>(lv_event_get_user_data(event));
-            self.m_pending_identifier = lv_textarea_get_text(self.m_identifier_input);
+            static_cast<UserInterface*>(lv_event_get_user_data(event))->save_settings();
         }, LV_EVENT_CLICKED, this);
-        auto* keyboard = lv_keyboard_create(m_settings);
-        lv_obj_set_align(keyboard, LV_ALIGN_TOP_LEFT);
-        lv_obj_set_pos(keyboard, 0, 68);
-        lv_obj_set_size(keyboard, display_width, game_height - 68);
-        lv_keyboard_set_textarea(keyboard, m_identifier_input);
-        lv_obj_add_event_cb(keyboard, [](lv_event_t* event) {
+        m_keyboard = lv_keyboard_create(m_settings);
+        lv_obj_set_align(m_keyboard, LV_ALIGN_TOP_LEFT);
+        lv_obj_set_pos(m_keyboard, 0, 68);
+        lv_obj_set_size(m_keyboard, display_width, game_height - 68);
+        type_into(m_identifier_input);
+        lv_obj_add_event_cb(m_keyboard, [](lv_event_t* event) {
             auto& self = *static_cast<UserInterface*>(lv_event_get_user_data(event));
             if (lv_event_get_code(event) == LV_EVENT_CANCEL)
                 self.close_settings();
             else if (lv_event_get_code(event) == LV_EVENT_READY)
-                self.m_pending_identifier = lv_textarea_get_text(self.m_identifier_input);
+                self.save_settings();
         }, LV_EVENT_ALL, this);
         lv_obj_add_flag(m_settings, LV_OBJ_FLAG_HIDDEN);
     }

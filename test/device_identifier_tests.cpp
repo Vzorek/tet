@@ -73,25 +73,23 @@ void advertisements() {
 
     require(refused, "an invalid name is refused");
 
+    require(root.replicator()._peers.at(2).marker == tet::Marker{}, "colour 0 and marking 0 unless given");
     a.set_marker(tet::Marker{.colour = 2, .marking = 0x1234});
     const auto marked = advertise(a, 4000);
-    require(marked.size() == named.size() + 3, "a colour and marking take three bytes more");
+    require(marked.size() == named.size(), "a colour and marking always take their three bytes");
     require(root.replicator()._peers.at(2).marker == tet::Marker{.colour = 2, .marking = 0x1234} &&
                 root.replicator()._peers.at(2).identifier == "A",
             "the colour and marking heard, beside the name");
-    a.set_marker(std::nullopt);
-    advertise(a, 5000);
-    require(!root.replicator()._peers.at(2).marker, "and forgotten");
 }
 
-/// A join says the device's colour and marking, if it has them.
+/// A join says the device's colour and marking, 0 and 0 unless given.
 void joins() {
     tet::JoinFrame frame{.session = 7, .id = 0x0200'0000'0001, .class_index = 1, .row = 2, .type = "semaphore", .name = "A"};
     const auto plain = frame.encode();
-    require(tet::JoinFrame::read(plain)->marker == std::nullopt, "without them");
+    require(tet::JoinFrame::read(plain)->marker == tet::Marker{}, "the defaults");
     frame.marker = tet::Marker{.colour = 255, .marking = 65535};
     const auto marked = frame.encode();
-    require(marked.size() == plain.size() + 3 && tet::JoinFrame::read(marked)->marker == frame.marker, "with them");
+    require(marked.size() == plain.size() && tet::JoinFrame::read(marked)->marker == frame.marker, "given ones");
     require(!tet::JoinFrame::read(std::span(marked).first(marked.size() - 1)), "a truncated join is refused");
 }
 
@@ -146,7 +144,7 @@ void rows() {
     const tet::Marker two_nine{.colour = 2, .marking = 9}, two_one{.colour = 2, .marking = 1}, five{.colour = 5, .marking = 5};
     require(marked.device_row(4, "", two_nine) == 4 && marked.device_row(4, "", two_one) == 5 &&
                 !marked.device_row(4, "", five) && !marked.device_row(4, ""),
-            "by colour or marking, the first that fits, not a card's");
+            "by colour or marking, the first that fits, not a card's, not by the defaults");
     require(marked.device_row(4, "B", two_nine) == 0 && marked.device_row(3, "", two_nine) == 1, "after name and MAC");
 
     const auto codes = [](const tet::Setup& setup) {
@@ -182,6 +180,10 @@ void rows() {
     require(codes(twice) == std::vector{Code::Row}, "a row of devices by colour names their class");
     twice.rows[1] = {.match = Row::device_marker, .class_name = "factory"};
     require(std::ranges::count(codes(twice), Code::Row) == 1, "and has a colour or a marking");
+    twice.rows[1] = {.match = Row::device_marker | Row::marking_match, .marking = 0, .class_name = "factory"};
+    require(std::ranges::count(codes(twice), Code::Row) == 1, "not the default marking 0");
+    twice.rows[1] = {.match = Row::device_marker | Row::colour_match, .colour = 0, .class_name = "factory"};
+    require(std::ranges::count(codes(twice), Code::Row) == 1, "nor the default colour 0");
 
     // A row's values and the game's are each at most 64, but a device resolves at most 64 of them together.
     auto many = setup;
@@ -203,7 +205,7 @@ void rows() {
     require(counted(many) == 1, "65 setup values together are refused");
 }
 
-/// Manual rows: a setup that has them offers only their classes to link by hand; one without, every class.
+/// Manual rows: a class that expects devices linked by hand, which take its values; linking offers every class alike.
 void manual() {
     using Row = tet::Setup::Row;
     using Code = tet::SetupProblem::Code;
@@ -213,25 +215,26 @@ void manual() {
                      {.name = "charger", .root = false, .owner_scoped = false}};
     index.adapters = {{.class_index = 1, .device_type = "generic"}, {.class_index = 2, .device_type = "generic"}};
     tet::Setup setup{.number = 1, .name = "round", .game = "g"};
-
-    require(tet::linkable(index, "player", "generic", &setup) && tet::linkable(index, "charger", "generic", &setup),
-            "without manual rows, every class");
-
     setup.rows = {{.match = Row::name_match, .name = "A", .class_name = "player"},
-                  {.match = Row::manual_match, .class_name = "charger"}};
-    require(tet::decode_setup(tet::encode(setup)) == setup, "a manual row round-trips");
+                  {.match = Row::manual_match, .class_name = "charger", .values = {{.key = 1, .value = 2}}}};
+    require(tet::decode_setup(tet::encode(setup)) == setup, "a manual row round-trips, with its values");
     require(setup.rows[1].device() && !setup.device_row(1, "") && setup.device_row(1, "A") == 0, "and matches no device");
-    require(!tet::linkable(index, "player", "generic", &setup) && tet::linkable(index, "charger", "generic", &setup) &&
-                !tet::linkable(index, "charger", "door", &setup) && tet::linkable(index, "player"),
-            "with one, only its classes, for a type that runs them");
+    require(tet::linkable(index, "player", "generic") && tet::linkable(index, "charger", "generic") &&
+                !tet::linkable(index, "charger", "door"),
+            "every class a type runs can be linked");
     require(tet::validate_setup(index, setup).empty(), "a valid manual row");
+
+    // A device linked by hand takes the manual row of its class, unless its own row is of that class.
+    require(setup.linked_row(1, "", tet::Marker{}, "charger") == 1 && setup.linked_row(1, "A", tet::Marker{}, "charger") == 1,
+            "linked to charger: its manual row");
+    require(setup.linked_row(1, "A", tet::Marker{}, "player") == 0 && setup.linked_row(1, "A", tet::Marker{}, "") == 0 &&
+                !setup.linked_row(1, "", tet::Marker{}, "player"),
+            "its own row otherwise, or none");
 
     auto bad = setup;
     bad.rows[1].class_name = "game";
     require(tet::validate_setup(index, bad).size() == 1 && tet::validate_setup(index, bad)[0].code == Code::Row,
             "the game's class is not linked by hand");
-    bad.rows[1] = {.match = Row::manual_match, .class_name = "charger", .values = {{.key = 1, .value = 1}}};
-    require(tet::validate_setup(index, bad).size() == 1, "nor given values in its manual row");
 
     bad.rows[1] = {.match = Row::manual_match, .class_name = "charger"};
     bad.rows.push_back(bad.rows[1]);

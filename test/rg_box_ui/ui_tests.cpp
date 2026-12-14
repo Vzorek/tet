@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <vector>
 
 using namespace bricks::tet::rg_box;
 
@@ -81,26 +82,32 @@ int main(int argc, char** argv) {
     render("error.ppm");
     assert(find_label(root, "ERROR") && find_label(root, "rg_box"));
     assert(!ui.screen().popup && !ui.next());
-    ui.identifier("A");
+    ui.settings({.identifier = "A", .colour = "0", .marking = "0"});
     auto* bar = lv_obj_get_parent(find_label(root, "rg_box"));
     lv_obj_send_event(bar, LV_EVENT_CLICKED, nullptr);
     assert(ui.settings_open()); // Device settings are available even after a game error.
-    lv_obj_t* input = nullptr;
+    // The name, the colour and the marking, set together (docs/devices.md#colour-and-marking).
+    std::vector<lv_obj_t*> inputs;
     auto* settings = lv_obj_get_child(root, -1);
     for (unsigned i = 0; i < lv_obj_get_child_count(settings); ++i) {
         auto* child = lv_obj_get_child(settings, i);
-        if (lv_obj_check_type(child, &lv_textarea_class)) input = child;
+        if (lv_obj_check_type(child, &lv_textarea_class)) inputs.push_back(child);
     }
-    assert(input && std::strcmp(lv_textarea_get_text(input), "A") == 0);
-    lv_textarea_set_text(input, "Box-02");
-    lv_obj_send_event(lv_obj_get_parent(find_label(settings, "Save")), LV_EVENT_CLICKED, nullptr);
-    assert(ui.take_identifier() == "Box-02");
+    assert(inputs.size() == 3 && std::strcmp(lv_textarea_get_text(inputs[0]), "A") == 0);
+    assert(std::strcmp(lv_textarea_get_text(inputs[1]), "0") == 0 && std::strcmp(lv_textarea_get_text(inputs[2]), "0") == 0);
+    lv_textarea_set_text(inputs[0], "Box-02");
+    lv_textarea_set_text(inputs[1], "2");
+    lv_textarea_set_text(inputs[2], "17x");
+    auto* save = lv_obj_get_parent(find_label(settings, LV_SYMBOL_OK));
+    lv_obj_send_event(save, LV_EVENT_CLICKED, nullptr);
+    const UserInterface::Entered entered{.identifier = "Box-02", .colour = "2", .marking = "17"};
+    assert(ui.take_settings() == entered); // Digits only in the colour and the marking.
     ui.settings_error("Storage full");
     assert(ui.settings_open() && find_label(settings, "Storage full"));
-    ui.settings_saved("Box-02");
+    ui.settings_saved(entered);
     assert(!ui.settings_open());
     lv_obj_send_event(bar, LV_EVENT_CLICKED, nullptr);
-    assert(std::strcmp(lv_textarea_get_text(input), "Box-02") == 0);
+    assert(std::strcmp(lv_textarea_get_text(inputs[0]), "Box-02") == 0 && std::strcmp(lv_textarea_get_text(inputs[2]), "17") == 0);
     render("settings.ppm");
     lv_obj_t* keyboard = nullptr;
     for (unsigned i = 0; i < lv_obj_get_child_count(settings); ++i) {
@@ -109,9 +116,11 @@ int main(int argc, char** argv) {
     }
     assert(keyboard);
     assert(lv_obj_get_y(keyboard) == 68 && lv_obj_get_y(keyboard) + lv_obj_get_height(keyboard) <= game_height);
-    lv_obj_send_event(lv_obj_get_parent(find_label(settings, "Save")), LV_EVENT_CLICKED, nullptr);
+    lv_obj_send_event(inputs[1], LV_EVENT_CLICKED, nullptr);
+    assert(lv_keyboard_get_textarea(keyboard) == inputs[1] && lv_keyboard_get_mode(keyboard) == LV_KEYBOARD_MODE_NUMBER);
+    lv_obj_send_event(save, LV_EVENT_CLICKED, nullptr);
     lv_obj_send_event(keyboard, LV_EVENT_CANCEL, nullptr);
-    assert(!ui.settings_open() && !ui.take_identifier()); // Cancel invalidates an undispatched save.
+    assert(!ui.settings_open() && !ui.take_settings()); // Cancel invalidates an undispatched save.
 
     std::cout << "rg_box LVGL shell/modal tests passed\n";
 }

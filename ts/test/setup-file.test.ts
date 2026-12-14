@@ -56,7 +56,7 @@ test("a setup file becomes the setup form's rows, with names and labels as numbe
     player.linkByName("A", { team: "Owls", captain: true, level: "mid" });
     player.linkByMarker({ colour: 3, marking: 17 }, { team: 0, captain: false, level: 0 });
     player.linkByColour(4, { team: 1, captain: false, level: "high" });
-    player.linkManually();
+    player.linkManually({ min: 0, max: 4 }, { team: 1, captain: false, level: "low" });
     player.linkByMac("02:00:00:00:00:01", { team: 0, captain: false, level: 0 });
   ` });
   assert.deepEqual(built.errors, []);
@@ -65,7 +65,7 @@ test("a setup file becomes the setup form's rows, with names and labels as numbe
   assert.deepEqual(setup, {
     number: 4, name: "two-teams", values: "teamNames=Foxes,Owls rounds=3",
     devices: ["name=A player team=1 captain=1 level=1", "colour=3 marking=17 player team=0 captain=0 level=0",
-      "colour=4 player team=1 captain=0 level=2", "manual player", "020000000001 player team=0 captain=0 level=0"].join("\n"),
+      "colour=4 player team=1 captain=0 level=2", "manual=0-4 player team=1 captain=0 level=0", "020000000001 player team=0 captain=0 level=0"].join("\n"),
     cards: "",
   });
 });
@@ -80,8 +80,9 @@ test("the build refuses a setup that does not fit the game, where it is wrong", 
       player.linkByName("B");
       player.linkByName("toolongforaname", { colour: 1 } as never);
       player.linkByColour(300);
+      player.linkByMarking(0, { team: 0, captain: false, level: 0 });
       player.linkByName("A");
-      player.linkManually();
+      player.linkManually({ min: 3, max: 2 });
       player.linkManually();
     `,
     "b.ts": `
@@ -91,9 +92,11 @@ test("the build refuses a setup that does not fit the game, where it is wrong", 
   });
   assert.deepEqual(built.files, {});
   assert.deepEqual(built.errors.sort(), [
-    "a.ts: A colour is from 0 to 255.",
+    "a.ts: A device's colour is from 1 to 255: colour 0 is what a device has when never given one.",
+    "a.ts: A device's marking is from 1 to 65535: marking 0 is what a device has when never given one.",
     "a.ts: A device's name is 1 to 12 letters, digits, '-' or '_'.",
     "a.ts: Class player is linked by hand twice.",
+    "a.ts: linkManually takes { min, max }: whole numbers up to 65535, min at most max.",
     "a.ts: Class player needs captain in its values.",
     "a.ts: Class player needs captain in its values.",
     "a.ts: Class player needs level in its values.",

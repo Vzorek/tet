@@ -413,8 +413,8 @@ class Root:
         return ['TET OK cancel 0']
 
     def marker(self, mac):
-        m = self.markers.get(mac)
-        return f' {m[0]:x} {m[1]:x}' if m else ' - -'
+        m = self.markers.get(mac, (0, 0))
+        return f' {m[0]:x} {m[1]:x}'
 
     def guest(self, mac):
         g = self.guests.get(mac)

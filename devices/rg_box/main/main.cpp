@@ -627,8 +627,10 @@ class Console {
             }
             printf("TET IDENTIFIER %s\n", m_hardware.identifier().c_str());
         } else if (name == "marker") {
-            // `marker <colour> <marking>` keeps the device's own colour and marking, by which setups may link it.
+            // `marker <colour> <marking>` keeps the device's own colour and marking, by which setups may link it, as
+            // its settings screen does.
             marker_console::command(*m_node, in);
+            m_hardware.reload_marker();
         } else if (name == "label") {
             // `label <colour> <marking>` labels each card the reader reads next; `label off` ends it.
             corrections_console::label(*m_node, in);
@@ -750,7 +752,7 @@ class Console {
             failures().record(error, session, static_cast<std::uint32_t>(now_ms()), problem);
         };
         node.set_stored_class(load_text("linked"));
-        node.set_marker(marker_console::load());
+        node.set_marker(console_hardware->marker());
         node.on_link = [](const std::string& class_name) { store_text("linked", class_name); };
         node.on_blink = [] { blinking_until = now_ms() + blink_ms; };
 
@@ -794,6 +796,7 @@ class Console {
                 node.tick(now_ms());
                 console_hardware->poll();
                 node.set_identifier(console_hardware->identifier());
+                node.set_marker(console_hardware->marker());
 
                 // A session's first start, or provisioning, initializes cards: one that lies on the reader since before is visited now.
                 if (const auto session = node.started_session(); session != started_session) {

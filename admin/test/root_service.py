@@ -393,7 +393,7 @@ with service() as (root, request, port):
     # A device's own colour and marking, which identify it.
     root.markers[int(a, 16)] = (2, 0x11)
     devices, _ = listed()
-    assert devices[a]['marker'] == {'colour': 2, 'marking': 17} and 'marker' not in devices[b], devices
+    assert devices[a]['marker'] == {'colour': 2, 'marking': 17} and devices[b]['marker'] == {'colour': 0, 'marking': 0}, devices
     # Another setup has notes of its own.
     assert ask('create', setup='0002')[0] == 200
     devices, body = listed()

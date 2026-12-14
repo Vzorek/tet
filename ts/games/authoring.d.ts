@@ -1833,8 +1833,11 @@ export interface MarkerLinks<I> {
 export interface MaterializedDevice<I> extends MarkerLinks<I> {
   /** The device given this persistent name (docs/devices.md): 1 to 12 letters, digits, `-` or `_`. */
   linkByName(name: string, values?: SetupValues<I>): void;
-  /** Offered to the organizer, who links devices to it by hand on the admin page. */
-  linkManually(): void;
+  /**
+   * The class expects devices that the organizer links to it by hand on the admin page, `min` (1 without it) to `max`
+   * (any number without it) of them, which take these values. The admin page warns of too few or too many.
+   */
+  linkManually(counts?: { readonly min?: number; readonly max?: number }, values?: SetupValues<I>): void;
   /** The device with this MAC, 12 hexadecimal digits: a fallback, for a device with no name, colour or marking. */
   linkByMac(mac: string, values?: SetupValues<I>): void;
 }

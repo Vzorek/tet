@@ -17,8 +17,9 @@
 /// command that sets them, shared by the devices.
 namespace marker_console {
 
-/// NVS "tet" key "marker": bit 24 set, the marking in bits 8 to 23, the colour in bits 0 to 7; none without it.
-inline std::optional<bricks::tet::Marker> load() {
+/// NVS "tet" key "marker": the marking in bits 8 to 23, the colour in bits 0 to 7; colour 0 and marking 0, the defaults,
+/// without it.
+inline bricks::tet::Marker load() {
     nvs_handle_t nvs;
     std::uint32_t value = 0;
 
@@ -29,22 +30,13 @@ inline std::optional<bricks::tet::Marker> load() {
         nvs_close(nvs);
     }
 
-    if (!(value & (1u << 24)))
-        return std::nullopt;
-
-    return bricks::tet::Marker{.colour = static_cast<std::uint8_t>(value),
-                               .marking = static_cast<std::uint16_t>(value >> 8)};
+    return bricks::tet::Marker{.colour = static_cast<std::uint8_t>(value), .marking = static_cast<std::uint16_t>(value >> 8)};
 }
 
-inline void store(const std::optional<bricks::tet::Marker>& marker) {
+inline void store(const bricks::tet::Marker& marker) {
     nvs_handle_t nvs;
     ESP_ERROR_CHECK(nvs_open("tet", NVS_READWRITE, &nvs));
-
-    if (marker)
-        ESP_ERROR_CHECK(nvs_set_u32(nvs, "marker", 1u << 24 | std::uint32_t{marker->marking} << 8 | marker->colour));
-    else if (const auto erased = nvs_erase_key(nvs, "marker"); erased != ESP_ERR_NVS_NOT_FOUND)
-        ESP_ERROR_CHECK(erased);
-
+    ESP_ERROR_CHECK(nvs_set_u32(nvs, "marker", std::uint32_t{marker.marking} << 8 | marker.colour));
     ESP_ERROR_CHECK(nvs_commit(nvs));
     nvs_close(nvs);
 }
@@ -60,35 +52,30 @@ inline unsigned decimal(const std::string& word, unsigned most, const char* what
     return value;
 }
 
+/// A colour and a marking in decimal words, as the console and the rg_box's screen take them.
+inline bricks::tet::Marker parse(const std::string& colour, const std::string& marking) {
+    return bricks::tet::Marker{.colour = static_cast<std::uint8_t>(decimal(colour, 255, "a colour")),
+                               .marking = static_cast<std::uint16_t>(decimal(marking, 65535, "a marking"))};
+}
+
 /**
- * `marker [<colour> <marking>|off]`, the rest of `in`: keeps the device's colour (up to 255) and marking (up to 65535),
- * by which a setup may link it, or forgets them, and tells `node`; alone, only prints them. Prints
- * `TET MARKER <colour> <marking>`, or `TET MARKER off`.
+ * `marker [<colour> <marking>]`, the rest of `in`: keeps the device's colour (up to 255) and marking (up to 65535), by
+ * which a setup may link it, and tells `node`; alone, only prints them. Prints `TET MARKER <colour> <marking>`. A device
+ * never given them has colour 0 and marking 0.
  */
 template <class Node> void command(Node& node, bricks::tet::Words& in) {
     std::string colour, marking, extra;
 
     if (in >> colour) {
-        if (colour == "off") {
-            if (in >> extra)
-                throw std::runtime_error("marker off takes nothing more");
+        if (!(in >> marking) || in >> extra)
+            throw std::runtime_error("marker takes a colour and a marking");
 
-            store(std::nullopt);
-        } else {
-            if (!(in >> marking) || in >> extra)
-                throw std::runtime_error("marker takes a colour and a marking, or off");
-
-            store(bricks::tet::Marker{.colour = static_cast<std::uint8_t>(decimal(colour, 255, "a colour")),
-                                      .marking = static_cast<std::uint16_t>(decimal(marking, 65535, "a marking"))});
-        }
-
+        store(parse(colour, marking));
         node.set_marker(load());
     }
 
-    if (const auto marker = load())
-        printf("TET MARKER %u %u\n", static_cast<unsigned>(marker->colour), static_cast<unsigned>(marker->marking));
-    else
-        printf("TET MARKER off\n");
+    const auto marker = load();
+    printf("TET MARKER %u %u\n", static_cast<unsigned>(marker.colour), static_cast<unsigned>(marker.marking));
 }
 
 } // namespace marker_console

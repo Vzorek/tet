@@ -30,8 +30,8 @@ namespace bricks::tet {
  * docs/sessions.md.
  *
  * Wire formats, little endian:
- * Advertise 'A', u8 version, u64 mac, str8 device_type, u8 root, str8 identifier (empty: none), u8 marked (0 or 1),
- * [u8 colour, u16 marking] if marked.
+ * Advertise 'A', u8 version, u64 mac, str8 device_type, u8 root, str8 identifier (empty: none), u8 colour, u16 marking
+ * (0 and 0 unless given).
  * Want 'W', u8 version, u64 id, u32 size (0 if unknown), u8 length, bitmap of missing chunks;
  * Chunk 'K', u8 version, u64 id, u32 size, u16 index, bytes.
  *
@@ -54,7 +54,7 @@ class Replicator final : public Airtime::Source {
         bool is_root;
         std::uint64_t heard_ms;
         std::string identifier{};
-        std::optional<Marker> marker{};
+        Marker marker{};
     };
 
     std::map<std::uint64_t, Peer> _peers; ///< By MAC.
@@ -91,7 +91,7 @@ class Replicator final : public Airtime::Source {
     const std::string& identifier() const { return m_identifier; }
 
     /// Sets the colour and marking this device advertises (docs/devices.md#colour-and-marking); none: unset.
-    void set_marker(const std::optional<Marker>& marker) {
+    void set_marker(const Marker& marker) {
         if (marker == m_marker)
             return;
 
@@ -99,7 +99,7 @@ class Replicator final : public Airtime::Source {
         m_next_advertise_ms = 0;
     }
 
-    const std::optional<Marker>& marker() const { return m_marker; }
+    const Marker& marker() const { return m_marker; }
 
     /// Whether a root advertised itself at or after `since_ms`.
     bool heard_root(std::uint64_t since_ms) const {
@@ -215,7 +215,7 @@ class Replicator final : public Airtime::Source {
     std::uint64_t m_mac;
     std::string m_device_type;
     std::string m_identifier;
-    std::optional<Marker> m_marker;
+    Marker m_marker{};
     std::size_t m_limit;
     bool m_is_root;
     std::function<std::uint64_t()> m_random;
@@ -254,13 +254,8 @@ class Replicator final : public Airtime::Source {
         detail::put_string(out, m_device_type, 1);
         detail::put(out, m_is_root, 1);
         detail::put_string(out, m_identifier, 1);
-        detail::put(out, m_marker.has_value(), 1);
-
-        if (m_marker) {
-            detail::put(out, m_marker->colour, 1);
-            detail::put(out, m_marker->marking, 2);
-        }
-
+        detail::put(out, m_marker.colour, 1);
+        detail::put(out, m_marker.marking, 2);
         return out;
     }
 
@@ -269,13 +264,10 @@ class Replicator final : public Airtime::Source {
         auto device_type = in.get_string(1);
         const bool is_root = in.get(1) != 0;
         auto identifier = in.get_string(1);
-        const auto marked = in.get(1);
-        std::optional<Marker> marker;
+        const auto marker =
+            Marker{.colour = static_cast<std::uint8_t>(in.get(1)), .marking = static_cast<std::uint16_t>(in.get(2))};
 
-        if (marked == 1)
-            marker = Marker{.colour = static_cast<std::uint8_t>(in.get(1)), .marking = static_cast<std::uint16_t>(in.get(2))};
-
-        if (!valid_device_identifier(identifier) || !valid_device_type(device_type) || marked > 1)
+        if (!valid_device_identifier(identifier) || !valid_device_type(device_type))
             return;
 
         if (in.remaining() != 0)

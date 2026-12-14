@@ -19,7 +19,7 @@ player.linkByName("B", { team: "Owls" });
 
 const charger = setup.materialize(rules.charger);
 charger.linkByMarker({ colour: 1, marking: 4 }, { power: 2 });
-charger.linkManually();
+charger.linkManually({ min: 2, max: 4 }, { power: 1 });
 
 const truck = setup.materialize(rules.truck);
 truck.linkByColour(2, { load: 3 });
@@ -42,13 +42,21 @@ export default setup;
     digits, `-` or `_`.
   - **`linkByColour(colour, values)`**, **`linkByMarking(marking, values)`** and **`linkByMarker({ colour, marking },
     values)`**: every device of that [colour and marking](devices.md#colour-and-marking), as for cards below.
-  - **`linkManually()`**: the organizer links devices to the class by hand, on the [admin page](admin.md). A setup
-    that links any class so offers only those classes there; one that links none offers every class a device can play.
+  - **`linkManually({ min, max }, values)`**: the class expects devices that the organizer links to it by hand, on the
+    [admin page](admin.md), from `min` to `max` of them; they take these values. Both counts are optional: `min` is 1
+    without it, and without `max` any number will do. It does not limit what the admin page offers: every class a
+    device's type can play is offered for it, whatever the setup links. The admin page warns, and only warns, when the
+    class has fewer devices than `min` or more than `max`: in the list of devices, and in the question before the game
+    starts (`countWarnings` in `admin/web/live.js`). It counts every device that plays the class, linked or joined by a
+    row, as the root lists them. A device linked by hand takes the values of this link unless a link of its own (by
+    MAC, name or marker) names the same class (`Setup::linked_row`).
   - **`linkByMac(mac, values)`**: the device with that MAC, 12 hexadecimal digits. A fallback, for a device that has
     no name, colour or marking.
 
   A device takes the link of its MAC first, else of its name, else the first link of its colour or marking, in the
-  order the file calls them.
+  order the file calls them. A device link's colour and marking are from 1: a device that was never given them has
+  colour 0 and marking 0 ([devices](devices.md#colour-and-marking)), and no link may name those, so that such a device
+  is never linked by a colour or marking meant for painted ones.
 - A guest class links [cards](cards.md#which-card-is-what). A card takes the link of its number first, else the first
   link of its colour or marking, in the order the file calls them:
   - **`linkByColour(colour, values)`**, **`linkByMarking(marking, values)`** and **`linkByMarker({ colour, marking },
@@ -91,6 +99,7 @@ setup fits the game, as the root does:
 - every value is one the game has, in its range;
 - the game gets all its values, and each link all of its class's;
 - no two links name the same device, card, colour or marking, and no class is materialized or linked by hand twice;
+- a device link's colour and marking are not 0, and a `linkManually`'s `min` is at most its `max`;
 - each list of names has as many names as `setup.names({ min, max })` allows, all different;
 - each graph's links are pairs of its names, none twice (either way round), none from a name to itself, at most its
   `edges.max`;
@@ -108,14 +117,15 @@ A mistake is `GAME1024`, at the call and value that are wrong.
   "name": "Foxes and owls",
   "game": "flag-race",
   "values": "teamNames=Foxes,Owls rounds=3",
-  "devices": "name=A player team=0\nname=B player team=1\ncolour=1 marking=4 charger power=2\nmanual charger",
+  "devices": "name=A player team=0\nname=B player team=1\ncolour=1 marking=4 charger power=2\nmanual=2-4 charger power=1",
   "cards": "colour=2 truck load=3\ncolour=5 marking=17 truck load=1\nuid=0a0b0c0d0e0f truck load=0"
 }
 ```
 
 These are the rows of the setup form on the admin page, a link a row, in the order of the calls. Values that have names
-are numbers here. `manual charger` is the row of `linkManually()`: a row that matches no device, which the organizer may
-also write by hand. The admin page keeps the rows as the organizer changes them; they do not go back into the file.
+are numbers here. `manual=2-4 charger power=1` is the row of `linkManually`: a row that matches no device, which the
+organizer may also write by hand: `manual=MIN-MAX`, `manual=MIN-` for no most, or `manual` alone for 1 and no most. The
+counts stay on the admin page, for its warnings; the setup that goes to the devices keeps only the class and the values. The admin page keeps the rows as the organizer changes them; they do not go back into the file.
 
 ## Bundles
 

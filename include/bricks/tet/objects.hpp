@@ -35,8 +35,8 @@ enum class ObjectKind : std::uint8_t {
  * by its MAC, its persistent name or its colour and/or marking, a card by its UID or by its persistent page's colour
  * and/or marking. A device plays
  * the class the organizer stored on it, else its row's, else the one it declares; a card no row matches gets its host's
- * default. A manual row matches nothing: it offers its class to the organizer, who links devices to it by hand; a
- * setup with none offers every class (docs/setups.md).
+ * default. A manual row matches nothing: its class expects devices the organizer links by hand, which take its values
+ * (docs/setups.md).
  *
  * Wire format, little endian: 'S', u16 format version (`format_version`), u16 number, str16 name, str16 game, values
  * info,
@@ -102,7 +102,7 @@ struct Setup {
      * one naming its MAC, else one naming its name, else the first of its colour and/or marking.
      */
     std::optional<std::uint8_t> device_row(std::uint64_t mac, std::string_view device_name,
-                                           const std::optional<Marker>& marker = std::nullopt) const {
+                                           const Marker& marker = {}) const {
         const auto find = [&](auto matches) -> std::optional<std::uint8_t> {
             const auto it = std::find_if(rows.begin(), rows.end(), matches);
             return it == rows.end() ? std::nullopt : std::optional(static_cast<std::uint8_t>(it - rows.begin()));
@@ -117,23 +117,33 @@ struct Setup {
                 return found;
         }
 
-        if (!marker)
-            return std::nullopt;
-
+        // A row names no colour 0 nor marking 0 (`validate_setup`): a device that keeps the defaults matches none by them.
         return find([&](const Row& row) {
-            return (row.match & Row::device_marker) && (!(row.match & Row::colour_match) || row.colour == marker->colour) &&
-                   (!(row.match & Row::marking_match) || row.marking == marker->marking);
+            return (row.match & Row::device_marker) && (!(row.match & Row::colour_match) || row.colour == marker.colour) &&
+                   (!(row.match & Row::marking_match) || row.marking == marker.marking);
         });
     }
 
+    /// The manual row of class `name`, whose values the devices linked to it by hand take (docs/setups.md).
+    std::optional<std::uint8_t> manual_row(std::string_view name) const {
+        const auto it = std::ranges::find_if(
+            rows, [&](const Row& row) { return row.match == Row::manual_match && row.class_name == name; });
+        return it == rows.end() ? std::nullopt : std::optional(static_cast<std::uint8_t>(it - rows.begin()));
+    }
+
     /**
-     * Whether the organizer may link class `name` by hand: a manual row names it, or the setup has no manual row
-     * (docs/setups.md).
+     * The row of a device that the organizer linked to class `linked` (empty: none): its own (`device_row`), unless it
+     * has none or that names another class, and `linked` has a manual row; then that.
      */
-    bool manual(std::string_view name) const {
-        const auto is_manual = [](const Row& row) { return row.match == Row::manual_match; };
-        return std::ranges::none_of(rows, is_manual) ||
-               std::ranges::any_of(rows, [&](const Row& row) { return is_manual(row) && row.class_name == name; });
+    std::optional<std::uint8_t> linked_row(std::uint64_t mac, std::string_view device_name,
+                                           const Marker& marker, std::string_view linked) const {
+        const auto own = device_row(mac, device_name, marker);
+
+        if (linked.empty() || (own && (rows[*own].class_name.empty() || rows[*own].class_name == linked)))
+            return own;
+
+        const auto manual = manual_row(linked);
+        return manual ? manual : own;
     }
 
     /// Row `index`, or none for `Admission::no_row` or an index past the rows.
@@ -427,7 +437,7 @@ inline Setup decode_setup(std::span<const std::uint8_t> bytes) {
         });
 
         if (twice)
-            throw std::runtime_error("identifier or manual class listed twice in a setup");
+            throw std::runtime_error(alone ? "identifier listed twice in a setup" : "manual class listed twice in a setup");
 
         out.rows.push_back(std::move(row));
     }

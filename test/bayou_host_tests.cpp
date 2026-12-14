@@ -1013,12 +1013,13 @@ void labelling(Field& field) {
 }
 
 /// What the root's console says of the card on box A's reader: its id, class, colour, marking and whether it was heard.
+/// The line ends with the box's own colour and marking.
 std::string guest_at_a(Field& field) {
     for (int at = 0; at < 4; ++at) {
         std::istringstream line(*tet::linking_command(field.root(), "devices " + std::to_string(at), field._now));
         std::vector<std::string> words{std::istream_iterator<std::string>(line), {}};
 
-        if (words.size() == 21 && words[6] == tet::detail::hex_number(a_mac, 12)) {
+        if (words.size() == 23 && words[6] == tet::detail::hex_number(a_mac, 12)) {
             const auto age = words[20] == "-" ? "-" : tet::detail::read_hex_number(words[20]) < 70'000 ? "now" : "old";
             return words[16] + " " + words[17] + " " + words[18] + " " + words[19] + " " + age;
         }

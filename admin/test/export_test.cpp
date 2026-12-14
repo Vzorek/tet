@@ -140,12 +140,14 @@ int main(int argc, char** argv) {
     assert(execute("", "op=save-setup&revision=0&id=&name=A&game=demo&assignments=&info=duty").status == 400);
 
     // A manual row offers its class to the organizer, who links devices to it by hand (docs/setups.md).
-    auto manual = execute("", "op=save-setup&revision=0&id=&name=A&game=demo&assignments=name%3DB+source%0Amanual+charger");
+    auto manual = execute("", "op=save-setup&revision=0&id=&name=A&game=demo&assignments=name%3DB+source%0Amanual+charger%0A"
+                              "manual%3D0-3+sink+team%3D1");
     assert(manual.changed);
     auto manual_setup = decode(execute(manual.snapshot, "op=export-setup&revision=1&id=setup-1"));
-    assert(manual_setup.rows.size() == 2 && manual_setup.rows[1].match == Row::manual_match);
+    assert(manual_setup.rows.size() == 3 && manual_setup.rows[1].match == Row::manual_match);
     assert(manual_setup.rows[1].class_name == "charger" && manual_setup.rows[1].device());
-    assert(manual_setup.manual("charger") && !manual_setup.manual("source"));
+    assert(manual_setup.manual_row("charger") == 1 && !manual_setup.manual_row("source"));
+    assert(manual_setup.rows[2].class_name == "sink" && manual_setup.rows[2].values.size() == 1);
     // Device rows by the device's own colour and/or marking, which name a class (docs/devices.md#colour-and-marking).
     auto marked = execute("", "op=save-setup&revision=0&id=&name=A&game=demo&assignments=colour%3D2+marking%3D9+source+"
                               "team%3D1%0Amarking%3D4+sink");
@@ -155,11 +157,13 @@ int main(int argc, char** argv) {
     assert(marked_setup.rows[0].match == (Row::device_marker | Row::colour_match | Row::marking_match));
     assert(marked_setup.rows[0].colour == 2 && marked_setup.rows[0].marking == 9 && marked_setup.rows[0].values.size() == 1);
     assert(marked_setup.rows[1].match == (Row::device_marker | Row::marking_match) && marked_setup.rows[1].class_name == "sink");
-    for (auto row : {"colour%3D2", "colour%3D2+team%3D1", "colour%3D256+a", "colour%3D1+colour%3D2+a", "marking%3D65536+a"}) {
+    for (auto row : {"colour%3D2", "colour%3D2+team%3D1", "colour%3D256+a", "colour%3D1+colour%3D2+a", "marking%3D65536+a",
+                     "colour%3D0+a", "colour%3D2+marking%3D0+a"}) {
         auto r = execute("", std::string("op=save-setup&revision=0&id=&name=A&game=demo&assignments=") + row);
         assert(r.status == 400 && !r.changed);
     }
-    for (auto row : {"manual", "manual+a+b", "manual+a+team%3D1", "manual+a%0Amanual+a"}) {
+    for (auto row : {"manual", "manual+a+b", "manual+team%3D1", "manual%3D3-1+a", "manual%3D-1+a", "manual%3D1+a",
+                     "manual+a%0Amanual+a"}) {
         auto r = execute("", std::string("op=save-setup&revision=0&id=&name=A&game=demo&assignments=") + row);
         assert(r.status == 400 && !r.changed);
     }
