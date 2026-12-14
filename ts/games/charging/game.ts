@@ -29,7 +29,7 @@ charger.onEnter(charger.near, self => guards().when(self.state.local.welcomed.at
 charger.on("guard", charger.state.neighborhood.warden.set(self.id)).precondition(charger.state.neighborhood.warden.absent());
 charger.on("close", charger.state.neighborhood.open.set(0)).precondition(charger.state.neighborhood.open.atLeast(1));
 charger.on("open", charger.state.neighborhood.open.set(1)).precondition(charger.state.neighborhood.open.atMost(0));
-charger.on("boost", charger.state.neighborhood.level.add(10)).precondition(charger.state.neighborhood.level.atMost(90));
+charger.on("boost", charger.state.neighborhood.level.add(10)); // level stops at its max, 100
 
 export const player = deviceClass({
   name: "player",

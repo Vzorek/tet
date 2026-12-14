@@ -39,14 +39,13 @@ card-trucks/adapter-box-reader.js 432c587b4c644cf9a0afe9045e816fa2da94c87bbd5a90
 card-trucks/adapter-truck-reader.js bd6397df74d44d4b1d73faf439d7352b97671616b0bf88f9b873aa914f6a2d16
 card-trucks/package.bin 3ef994a86f9ea5aa5b038cfb1bc4669c60c68bbffe9d1ff8d0209e434ab3c475
 charging warning GAME1034 ts/games/charging/game.ts:28:53 This arm runs at most 1000 times in a session: it adds 1 to welcomed, which starts at 0 and only grows (organizer corrections aside), and its guard needs welcomed at most 999. After that no arm runs. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and welcomed stops at 1000.
-charging warning GAME1034 ts/games/charging/game.ts:32:76 Event "boost" runs at most 9 times in a session: it adds 10 to level, which starts at 10 and only grows (organizer corrections aside), and its guard needs level at most 90. After that the whole event is refused. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and level stops at 100.
 charging warning GAME1034 ts/games/charging/game.ts:56:9 This arm runs at most 1000 times in a session: it adds 1 to undocked, which starts at 0 and only grows (organizer corrections aside), and its guard needs undocked at most 999. After that no arm runs. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and undocked stops at 1000.
-charging/class-1.js b8dc1d711423543ab0b696bfe5d07eafec5b590b7719abab72095882ecfb6672
+charging/class-1.js 5071c171a571d650179339c4d7b0c2ec9e1ef901f717a583428b983d17db4963
 charging/class-2.js 7c2f2c06b46b3fd98b9be5e90458d9cf267af79c0ec8c43a9f161dc301284ca4
 charging/class-3.js aa9614bba373bce61f0c473bcb27b1215a158e8c02c78d83db7a2cdb70e53f57
 charging/adapter-charger-generic.js eca367cac2e61b942675e481dc7197f4221962426e12b0092f4edaf23de08fd0
 charging/adapter-player-generic.js 4dc7f6cc4824e3012743c37dd82ffd5cf67cecb3598c37668eb5bbd63f54112b
-charging/package.bin 2058204ef788d617e70a3801a112d979f315dfa704e0f31f2967fe2c7f502c19
+charging/package.bin b4dbfc50f4a1687b0588686e3fb70472ca307db717d01bc6aa61fe876a0cf108
 chords/class-1.js f86f12976b6be374f1cd604a0c1fabaa5679c62bb2c22a000fde4bbeebbca936
 chords/class-2.js 8075a1ca74935d5d35897c09285ea5199b4d3a9e39aed55f264b8b606e356b95
 chords/adapter-player-generic.js 1f7adaf55a7a5f4ee309c3bad4b02bca973de563a035af31c838c9f84f23820c
@@ -89,10 +88,9 @@ full-charging message GAME1015 ts/games/full-charging/game.ts:23:22 The timeline
 full-charging warning GAME1015 ts/games/full-charging/game.ts:23:22 Timeline event "storm" may be pushed up to 1000 times in one session (warn [game.ts:25] runs at most 1000 times, as its guard needs storms at most 999), 9 bytes each; the timeline holds 1357 bytes, about 150 of them: once the timeline is full the root refuses further pushes and the game goes on without them.
 full-charging warning GAME1033 ts/games/full-charging/game.ts:93:81 The condition of "check" always holds: every value in the declared ranges of what it reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.
 full-charging warning GAME1034 ts/games/full-charging/game.ts:25:17 Event "warn" runs at most 1000 times in a session: it adds 1 to storms, which starts at 0 and only grows (organizer corrections aside), and its guard needs storms at most 999. After that the whole event is refused. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and storms stops at 1000.
-full-charging warning GAME1034 ts/games/full-charging/game.ts:38:76 Event "boost" runs at most 9 times in a session: it adds 10 to level, which starts at 10 and only grows (organizer corrections aside), and its guard needs level at most 90. After that the whole event is refused. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and level stops at 100.
 full-charging warning GAME1034 ts/games/full-charging/game.ts:72:9 This arm runs at most 1000 times in a session: it adds 1 to undocked, which starts at 0 and only grows (organizer corrections aside), and its guard needs undocked at most 999. After that the arms after it are tried instead. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and undocked stops at 1000.
 full-charging warning GAME1034 ts/games/full-charging/game.ts:73:9 This arm runs at most 1000 times in a session: it adds 1 to undocked, which starts at 0 and only grows (organizer corrections aside), and its guard needs undocked at most 999. After that no arm runs. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and undocked stops at 1000.
-full-charging/class-1.js 1199394df10db4279f78f21d647df8dfccbaac9d8d080827f716a793c6c94bcb
+full-charging/class-1.js d08fb522ed8f0fd9a7e9458d5b6eb4a82440523d02880b9ee12270ec2fc8ebee
 full-charging/class-2.js 35db12c9f1d94ad357fe04b5a3eed20489b6504fa8dc662d16b700843c5d0073
 full-charging/class-3.js d79676c4c803ceb3838d8dcad1615ed80ac13641e055f8e9ab9d4427d616851c
 full-charging/adapter-game-generic.js 15282cc6cbabb21902efde46394d49b30de959b41e620f361498ad715678a5c1
@@ -100,7 +98,7 @@ full-charging/adapter-game-s3-root.js d1cb15ecb5faf149d0377b6f8952bfae9b4db7c638
 full-charging/adapter-charger-generic.js 59e59bb0d901e6a21edd96f8713e4dd0ad3d88eb9606385e6f9fe119466cd7c7
 full-charging/adapter-pack-generic.js a62377311f1d6c5d28fee8557d9650c8143175fad9b034befb272ed65e1969c8
 full-charging/invariants.js e073dc83c3b55c3c2637218779ad392742ff28d7bc37466cc8ba733b2ec95d84
-full-charging/package.bin 161fc11e09eb31da369d274a379df2022f57e27e13101e24ca2c939ec64db642
+full-charging/package.bin 285883601a7bfd799c9fe8a01ffb37ba074575a5066365661f34283c45e54c01
 full-claims message GAME1015 ts/games/full-claims/game.ts:15:22 The timeline holds at least 150 timeline events of the widest type, "round" (9 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
 full-claims message GAME1031 ts/games/full-claims/game.ts:24:11 Nothing changes stack "path" of class "player": it stays as it starts.
 full-claims warning GAME1015 ts/games/full-claims/game.ts:15:22 Timeline event "round" may be pushed up to 1000 times in one session (call [game.ts:17] runs at most 1000 times, as its guard needs rounds at most 999), 9 bytes each; the timeline holds 1357 bytes, about 150 of them: once the timeline is full the root refuses further pushes and the game goes on without them.

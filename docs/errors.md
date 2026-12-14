@@ -109,7 +109,7 @@ A rule's condition always holds, for every value in the declared ranges of what 
 
 ### GAME1034
 
-A rule stops working after so many times. Its condition needs a counter that only grows (only `add` writes it) to be at most a limit that its own `add` would carry past the counter's maximum, so after that many times the whole rule is refused, not just the add stopped. The message says how many. Drop the condition: the counter stops at its maximum by itself. From 10,000 times on, as an information: few sessions get that far.
+A rule stops working after so many times. Its condition needs a counter that only grows (only `add` writes it) to be at most a limit that its own `add` would carry past the counter's maximum, so after that many times the whole rule is refused, not just the add stopped. The message says how many. Drop the condition: the counter stops at its maximum by itself, and the rule goes on working. A capped upgrade is written so: `level.add(10)` on a `level` of `max: 100` takes it to 100 and no further. From 10,000 times on, as an information: few sessions get that far.
 
 ### GAME1035
 
