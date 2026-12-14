@@ -6,15 +6,18 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { buildGame, type BuildResult } from "../analysis/game-build.js";
+import type { BuildOptions } from "../analysis/game-compiler.js";
 import { formatDiagnostic } from "../analysis/project.js";
+import { partialGoldenSource } from "./partial-golden-source.js";
 
-// What the build says, and where (docs/errors.md): `tet-ignore` comments.
+// What the build says, and where (docs/errors.md): `tet-ignore` comments, and a place for every message.
 
 const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 const use = `import { definePackage, deviceClass, number } from ${JSON.stringify(authoring)};\n`;
 
-/** Builds each source as `game.ts` of one project, in turn. */
-async function project(run: (build: (source: string) => Promise<BuildResult>) => Promise<void>): Promise<void> {
+/** Builds each source as `game.ts` of one project, in turn; `use` is the import of the authoring library, else none. */
+async function project(run: (build: (source: string, imports?: boolean, options?: BuildOptions) => Promise<BuildResult>,
+  temp: string) => Promise<void>): Promise<void> {
   const temp = await mkdtemp(join(tmpdir(), "tet-diagnostics-"));
   try {
     await writeFile(join(temp, "package.json"), '{"type":"module"}');
@@ -24,12 +27,12 @@ async function project(run: (build: (source: string) => Promise<BuildResult>) =>
       include: ["game.ts"],
     }));
     let serial = 0;
-    await run(async source => {
-      await writeFile(join(temp, "game.ts"), use + source);
+    await run(async (source, imports = true, options = {}) => {
+      await writeFile(join(temp, "game.ts"), (imports ? use : "") + source);
       const out = join(temp, `out-${++serial}`);
       await mkdir(out);
-      return buildGame(config, out, { resourceLimit: 0 });
-    });
+      return buildGame(config, out, { resourceLimit: 0, ...options });
+    }, temp);
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
@@ -93,5 +96,18 @@ export default definePackage({ classes: [pack] });
 `);
     assert.deepEqual(codes(result.diagnostics), ["GAME1003"], said(result));
     assert.equal(result.ignored, undefined);
+  });
+});
+
+test("a message of a check on the whole package points at the class it names, else at definePackage", async () => {
+  await project(async (build, temp) => {
+    const adapter = join(temp, "adapter.js");
+    await writeFile(adapter, `(function(n) { n.adapter(function() { return []; }); n.renderer(function() {}); })(__mjaculusModules["tet-bayou"]);\n`);
+    const options = { package: { name: "places", revision: 1, adapters: [{ className: "player", deviceType: "generic", path: adapter }] } };
+    const source = (deviceTypes: string) => partialGoldenSource.replace('definePackage({ root: "partial", classes: [player] })',
+      `definePackage({ root: "partial", classes: [player], deviceTypes: ${deviceTypes} })`);
+    const table = await build(source("{ generic: { neighborhoodBytes: 20 } }"), false, options);
+    assert.deepEqual(codes(table.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error)), ["GAME1005"], said(table));
+    assert.match(said(table), /game\.ts\(19,23\): error GAME1005: Class player's neighbor table on device type generic holds no neighbor/);
   });
 });

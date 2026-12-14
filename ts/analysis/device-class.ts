@@ -952,10 +952,10 @@ export function readDeviceClasses(
 
   /** The game's values, every one by name, until the kind of root is known. */
   const gameValues: { name: string; codec: Call; factory: string; game: GameModel; fieldCode(): number }[] = [];
-  const games = classes.map(({ definition, name, schema, guest }, index) => {
+  const games = classes.map(({ definition, call, name, schema, guest }, index) => {
     const isGame = definition === gameClass;
     const classInfo = { name, code: index + 1, root: isGame };
-    const game: GameModel = { classInfo, fields: [], targets: [], predicates: [], operations: [] };
+    const game: GameModel = { node: nodeOf(call), classInfo, fields: [], targets: [], predicates: [], operations: [] };
     if (guest) {
       game.guest = {
         hosts: guest.hosts.map(host => classes.findIndex(item => item.name === host)),
@@ -1394,7 +1394,7 @@ export function readDeviceClasses(
   const keys = setupKeys(bundleKeys);
   const environment = environmentInitializers();
   const metadata: PackageMetadata = {
-    keys, environment, shared: sharedValues, ...nestedValues.size ? { nested: [...nestedValues.values()] } : {}, adapters: adapterDeclarations(), neighborhood: neighborhoodDeclaration(), deviceTypes: budgets(), hostInterfaces: declaredInterfaces,
+    node: nodeOf(wrapper), keys, environment, shared: sharedValues, ...nestedValues.size ? { nested: [...nestedValues.values()] } : {}, adapters: adapterDeclarations(), neighborhood: neighborhoodDeclaration(), deviceTypes: budgets(), hostInterfaces: declaredInterfaces,
     ...(reconciliation ? { corrections: reconciliation } : {}),
     ...(latePause && latePause !== "now" ? { latePause } : {}),
     ...(expectedHours !== undefined ? { expectedHours } : {}),

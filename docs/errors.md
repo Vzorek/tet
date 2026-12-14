@@ -2,6 +2,8 @@
 
 The build checks a game before it can run. What it says has a number, `GAME1005`. An *error* stops the build, a *warning* does not, an *information* just tells. A number beginning with `TS` is a mistake in the TypeScript.
 
+Each message points at the code it is about. One of a check on the whole package, such as its size or whether a class loads on a device, points at the declaration of the class it names, else at `definePackage`.
+
 ## Messages
 
 - **`GAME1003`** as an error: the build cannot have this here, or cannot see what it is. The message says what to write instead. Most often:

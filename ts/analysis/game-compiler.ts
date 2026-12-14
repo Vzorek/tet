@@ -122,14 +122,30 @@ function isError(diagnostic: ts.Diagnostic): boolean { return diagnostic.categor
  */
 export async function compileGame(program: ts.Program, options: BuildOptions, host: GameCompilerHost,
   compilerDiagnostics: readonly ts.Diagnostic[] = []): Promise<CompileResult> {
-  const result = await compileProgram(program, options, host, compilerDiagnostics);
+  const read: Game[] = [];
+  const result = await compileProgram(program, options, host, compilerDiagnostics, read);
+  const located = result.diagnostics.map(item => placed(item, read));
   // `tet-ignore` comments quiet warnings (docs/errors.md#ignoring-a-warning); an unused one is told only of a whole build.
-  const { diagnostics, ignored } = applyIgnores(program, result.diagnostics, !result.diagnostics.some(isError));
+  const { diagnostics, ignored } = applyIgnores(program, located, !located.some(isError));
   return { ...result, diagnostics, ...ignored.length ? { ignored } : {} };
 }
 
+/**
+ * A diagnostic of the build that has no place in the source, placed: at the declaration of the class its message
+ * names (`Class player ...`, `class "player"`), else at `definePackage`. So that every message of the build points at
+ * the author's code, also those of the checks that run on the package as a whole (capacity, engine, 64 KiB).
+ */
+function placed(diagnostic: ts.Diagnostic, classes: readonly Game[]): ts.Diagnostic {
+  if (diagnostic.file || diagnostic.source !== "GAME" || !classes.length) return diagnostic;
+  const text = ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
+  const named = [...text.matchAll(/\b[Cc]lass "?([A-Za-z][A-Za-z0-9_]*)/g)].map(match => match[1]);
+  const node = named.map(name => classes.find(item => item.classInfo?.name === name)?.node).find(item => item)
+    ?? classes[0].package?.node;
+  return node ? { ...diagnostic, file: node.getSourceFile(), start: node.getStart(), length: node.getWidth() } : diagnostic;
+}
+
 async function compileProgram(program: ts.Program, options: BuildOptions, host: GameCompilerHost,
-  compilerDiagnostics: readonly ts.Diagnostic[]): Promise<CompileResult> {
+  compilerDiagnostics: readonly ts.Diagnostic[], read: Game[]): Promise<CompileResult> {
   const authoringFiles = options.authoringFileName ? [resolve(options.authoringFileName)] : host.authoringFiles;
   if (compilerDiagnostics.some(isError)) {
     return { diagnostics: [...unwrappedCallbacks(program, authoringFiles), ...compilerDiagnostics] };
@@ -153,6 +169,7 @@ async function compileProgram(program: ts.Program, options: BuildOptions, host: 
     } : {} });
     return { diagnostics };
   }
+  read.push(...classes ?? []);
   if (diagnostics.some(isError)) return { diagnostics };
   // The whole package at once: what one class sends bounds what another reads (docs/compiler.md).
   const scopedPackage = await verifyScopedPackage(classes ?? [], { resourceLimit: options.resourceLimit });
@@ -372,7 +389,7 @@ export function isRootClass(game: Game): boolean {
 function fullRootConstruct(game: Game): { node?: ts.Node; message: string } | undefined {
   const name = game.classInfo?.name ?? "game";
   const target = game.targets.find(item => item.kind === "max");
-  if (target) return { message: `Max "${target.name}" of the game would be an LVar, which the devices of a full root do not carry.` };
+  if (target) return { node: game.node, message: `Max "${target.name}" of the game would be an LVar, which the devices of a full root do not carry.` };
 
   if (isRootClass(game)) {
     const event = game.operations.find(item => item.contribution || item.apply.some(action => action.kind === "contribute"));

@@ -391,6 +391,8 @@ export interface ScheduleStep {
   prepared: boolean;
 }
 export interface PackageMetadata {
+  /** The `definePackage(...)` call, or the default export: where the build reports what concerns the whole package. */
+  node?: ts.Node;
   keys: SetupKey[];
   environment: EnvironmentInitializer[];
   adapters: AdapterDeclaration[];
@@ -441,6 +443,8 @@ export type Corrections = "pausedCorrectionsOnly" | "liveCorrections";
 export type Late = "now" | "atItsTimeIfAlone" | "atItsTime";
 export const lates: readonly Late[] = ["now", "atItsTimeIfAlone", "atItsTime"];
 export interface GameModel {
+  /** Its declaration, `deviceClass(...)` or `defineGame(...)`: where the build reports what concerns the whole class. */
+  node?: ts.Node;
   requiredRoot?: "partial" | "full";
   guest?: GuestClass;
   /** A host class's `provisions(guest)` calls: the guest class (by index) it gives a card no setup row names. */
