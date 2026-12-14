@@ -83,17 +83,15 @@ truck.on("buy", transaction({ onPart: "assumeFailed" })
   .request(truck.state.local.wares.add(1)).response(box.state.local.wares.subtract(1))).precondition(box.touch);
 // A truck that enters with more than 10 cargo is laden. The box counts its departures, which see only the truck's id,
 // by seen, the cargo of the last truck that entered; and the trucks that dock after a laden one. Each arm is an event
-// of its own, which the root replays.
+// of its own, which the root replays. The counts stop at their maximum, and the visit goes on.
 box.onEnter(truck, (self, guest) => guards()
-  .when(all(self.state.local.docked.atMost(999999), self.state.neighborhood.seen.atMost(10)),
+  .when(self.state.neighborhood.seen.atMost(10),
     [self.state.local.docked.add(1), self.state.neighborhood.seen.set(guest.state.cargo), trade])
-  .when(all(self.state.local.docked.atMost(999999), self.state.local.follows.atMost(999)),
-    [self.state.local.docked.add(1), self.state.local.follows.add(1), self.state.neighborhood.seen.set(guest.state.cargo),
-      trade]));
+  .else([self.state.local.docked.add(1), self.state.local.follows.add(1), self.state.neighborhood.seen.set(guest.state.cargo),
+    trade]));
 box.onLeave(truck, self => guards()
-  .when(all(self.state.local.undocked.atMost(999999), self.state.neighborhood.seen.atMost(10)), self.state.local.undocked.add(1))
-  .when(all(self.state.local.undocked.atMost(999999), self.state.local.laden.atMost(999)),
-    [self.state.local.undocked.add(1), self.state.local.laden.add(1)]));
+  .when(self.state.neighborhood.seen.atMost(10), self.state.local.undocked.add(1))
+  .else([self.state.local.undocked.add(1), self.state.local.laden.add(1)]));
 const rest = truck.timer("rest");
 truck.on(rest, truck.state.local.rests.add(1));
 truck.on(shift, [truck.state.local.shifts.add(1), truck.state.local.last.set(shift.data.n), rest.start(seconds(60))])

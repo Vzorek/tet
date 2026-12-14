@@ -8,9 +8,9 @@ first box it visits (`box.provisions(truck)`).
 ## The office
 
 The root's class. Its laptop's `shift` button pushes the timeline event `shift` with the shift's
-number. A truck applies the shifts it missed at its next visit: it counts them, keeps the last one's
-number, and starts its timer `rest`, 60 s. On a card a timer never fires
-([cards](../../../docs/cards.md#declaring)): the card only keeps when the rest would end.
+number. A truck applies the shifts it missed at its next visit: it counts them and keeps the last one's
+number. A truck has no timer: on a card a timer never fires ([cards](../../../docs/cards.md#declaring)), so the
+truck's class times nothing.
 
 ## A box
 
@@ -27,7 +27,8 @@ once the visit has finished and the card may leave.
 The box owns the visit (its `onEnter` and `onLeave`):
 
 - **A truck enters:** the box counts it (`docked`) and notes its cargo (`seen`). A truck with more than 3 cargo is
-  laden: a truck that docks right after a laden one is also counted in `follows`.
+  laden: a truck that docks right after a laden one is also counted in `follows`. Every count stops at its maximum
+  and the visit goes on: no count guards the visit.
 - **The visit is one transaction**, which the box starts as the truck docks. The truck unloads its whole cargo, which
   counts as `delivered` on the truck and as `received` at the box; the box keeps no cargo and has room for all of it.
   Then the box loads as much of its `wares` as the emptied truck has room for, `least(wares, cargo.max)`, which it

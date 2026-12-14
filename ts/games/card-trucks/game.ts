@@ -1,5 +1,5 @@
 import {
-  definePackage, least, deviceClass, event, all, absent, guards, seconds, transaction, number, Sum, defineGame,
+  definePackage, least, deviceClass, event, absent, guards, transaction, number, Sum, defineGame,
 } from "../authoring.js";
 
 // The office is the root's class: under a full root it keeps the views of every device, the trucks' too. The
@@ -40,7 +40,6 @@ export const truck = deviceClass({
       inspections: number({ min: 0, max: 1000000 }, 0),
       shifts: number({ min: 0, max: 255 }, 0),
       last: number({ min: 0, max: 255 }, 0), // the last shift's number
-      rests: number({ min: 0, max: 255 }, 0),
       watched: number({ min: 0, max: 20 }, 0), // its box's seen at its last inspection
       visits: Sum(),
     },
@@ -80,21 +79,18 @@ const visit = () => {
 truck.on("buy", transaction({ onPart: "assumeFailed" })
   .request(cargo.add(1)).response(box.state.local.wares.subtract(1))).precondition(box.touch);
 
-// A truck that enters with more than 3 cargo is laden. The box counts its departures, which see only the truck's id, by seen, the cargo of the last truck that entered; and the
-// trucks that dock after a laden one. Each arm is an event of its own, which the root replays.
+// A truck that enters with more than 3 cargo is laden. The box counts its departures, which see only the truck's id, by
+// seen, the cargo of the last truck that entered; and the trucks that dock after a laden one. Each arm is an event of
+// its own, which the root replays. The counts stop at their maximum, and the visit goes on.
 box.onEnter(truck, (self, guest) => guards()
-  .when(all(self.state.local.docked.atMost(999999), self.state.neighborhood.seen.atMost(3)),
+  .when(self.state.neighborhood.seen.atMost(3),
     [self.state.local.docked.add(1), self.state.neighborhood.seen.set(guest.state.cargo), visit()])
-  .when(all(self.state.local.docked.atMost(999999), self.state.local.follows.atMost(999)),
-    [self.state.local.docked.add(1), self.state.local.follows.add(1), self.state.neighborhood.seen.set(guest.state.cargo),
-      visit()]));
+  .else([self.state.local.docked.add(1), self.state.local.follows.add(1), self.state.neighborhood.seen.set(guest.state.cargo),
+    visit()]));
 box.onLeave(truck, self => guards()
-  .when(all(self.state.local.undocked.atMost(999999), self.state.neighborhood.seen.atMost(3)), self.state.local.undocked.add(1))
-  .when(all(self.state.local.undocked.atMost(999999), self.state.local.laden.atMost(999)),
-    [self.state.local.undocked.add(1), self.state.local.laden.add(1)]));
-const rest = truck.timer("rest");
-truck.on(rest, truck.state.local.rests.add(1));
-truck.on(shift, [truck.state.local.shifts.add(1), truck.state.local.last.set(shift.data.n), rest.start(seconds(60))])
+  .when(self.state.neighborhood.seen.atMost(3), self.state.local.undocked.add(1))
+  .else([self.state.local.undocked.add(1), self.state.local.laden.add(1)]));
+truck.on(shift, [truck.state.local.shifts.add(1), truck.state.local.last.set(shift.data.n)])
   .precondition(truck.state.local.shifts.atMost(254));
 
 export default definePackage({
