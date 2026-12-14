@@ -134,8 +134,8 @@ try {
   await other.locator('.dot.static[aria-label*="0003"]').waitFor();
   await other.close();
   // A browser that never saw the game gets the places and the map's name from the root; and a nickname given while setting up, which the
-  // one given in a browser while the game runs goes before. The classes of devices that play are locked.
-  assert.ok(await page.locator('#live-devices li', { hasText: '0001' }).locator('select').isDisabled());
+  // one given in a browser while the game runs goes before. A device that plays can still be given another class (docs/admin.md).
+  assert.ok(await page.locator('#live-devices li', { hasText: '0001' }).locator('select').isEnabled());
   assert.equal(await page.locator('#live-devices li', { hasText: '0001' }).locator('select').inputValue(), 'charger');
   await page.locator('#live-devices li', { hasText: '0001' }).getByRole('button', { name: 'Nickname' }).click();
   await page.locator('.renaming input').fill('Bára'); await page.keyboard.press('Enter');
