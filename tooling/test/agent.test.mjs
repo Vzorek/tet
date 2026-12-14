@@ -283,7 +283,7 @@ test("an agent holds a player's card to a station in card-trucks", async (t) => 
   assert.equal((await call("simulator_move", { device: "Ann", x: 21, y: 20 })).value.taken, true);
   assert.match((await call("simulator_present_card", { device: "Ann", card: "Truck 1", station: "Office" })).value, /no card reader/);
 
-  const loaded = await call("simulator_present_card", { device: "Ann", card: "Truck 1", station: "North", input: "load" });
+  const loaded = await call("simulator_present_card", { device: "Ann", card: "Truck 1", station: "North" });
   assert.equal(loaded.isError, false, JSON.stringify(loaded.value));
   assert.equal(loaded.value.card.held, true, JSON.stringify(loaded.value));
   assert.equal(loaded.value.card.station, "North");

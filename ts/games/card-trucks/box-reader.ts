@@ -10,7 +10,8 @@ defineAdapter<typeof box>(game => ({
   },
   // Trades the box started that failed: they change no state, so only the screen counts them.
   context: { failed: 0 },
-  // The served count, and the trades with a truck that failed, then the card on the reader: its id once read, or why
+  // The served count, and the trades with a truck that failed; the trucks docked, its wares and the cargo it received;
+  // then the card on the reader: its id once read, or why
   // it was refused; "done" once its visit finished, when the card may leave. While the organizer prepares the game:
   // the card to prepare.
   render(event, api, ctx) {
@@ -21,7 +22,8 @@ defineAdapter<typeof box>(game => ({
     }
 
     if (event.kind === "tradeFailed") ctx.failed += 1;
-    const served = String(game.state.served.get()) + (ctx.failed ? ` failed ${ctx.failed}` : "");
+    const served = String(game.state.served.get()) + (ctx.failed ? ` failed ${ctx.failed}` : "") +
+      ` docked ${game.state.docked.get()} wares ${game.state.wares.get()} received ${game.state.received.get()}`;
     if (!guest) {
       api.text(served);
       return;

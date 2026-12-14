@@ -13,13 +13,12 @@
   ],
   "actions": [
     { "time": 1000, "type": "command", "name": "start" },
-    { "time": 3000, "type": "present", "card": "Truck 1", "device": 1, "input": "load" },
-    { "time": 3500, "type": "present", "card": "Truck 1", "device": 1, "input": "buy" },
+    { "time": 3000, "type": "present", "card": "Truck 1", "device": 1, "input": "buy" },
     { "time": 4000, "type": "withdraw", "card": "Truck 1" },
     { "time": 5000, "type": "input", "device": 0, "name": "shift" },
-    { "time": 8000, "type": "present", "card": "Truck 1", "device": 2, "input": "unload" },
+    { "time": 8000, "type": "present", "card": "Truck 1", "device": 2 },
     { "time": 9000, "type": "withdraw", "card": "Truck 1" },
-    { "time": 10000, "type": "present", "card": "Truck 2", "device": 2, "input": "unload" },
-    { "time": 11000, "type": "present", "card": "Truck 2", "device": 2, "input": "inspect" }
+    { "time": 10000, "type": "present", "card": "Truck 2", "device": 2 },
+    { "time": 11000, "type": "present", "card": "Truck 2", "device": 2, "input": "buy" }
   ]
 }

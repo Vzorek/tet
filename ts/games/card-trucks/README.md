@@ -14,37 +14,35 @@ number, and starts its timer `rest`, 60 s. On a card a timer never fires
 
 ## A box
 
-A box is a resident with a card reader. Its buttons (`box-reader.ts`) set its `served` count:
+A box is a resident with a card reader, which starts with 4 wares. Its buttons (`box-reader.ts`) set its `served` count:
 
 - **`serve`**: one more.
 - **`weigh`**: the cargo of the truck on its reader, if that truck carries any.
 - **`count`**: the trucks near it.
 - **`empty`**: 100, when no truck at all is in reach.
 
-It shows `served`, then the card on its reader: its id once read, or why it was refused, and `done`
+It shows `served`, the trucks `docked`, its `wares` and the cargo it `received`, then the card on its reader: its id once read, or why it was refused, and `done`
 once the visit has finished and the card may leave.
 
 The box owns the visit (its `onEnter` and `onLeave`):
 
-- **A truck enters:** the box counts it (`docked`) and notes its cargo (`seen`), which a truck's
-  inspection reads later. A truck with more than 10 cargo is laden: a truck that docks right after a
-  laden one is also counted in `follows`.
-- **Wares change hands:** as a truck docks, the box takes up to two of its wares, as many as the truck
-  has (a transaction with `moveUpTo`). A truck with more than 10 cargo, or with no wares, refuses the
-  trade and keeps what it has; the box still counts it.
+- **A truck enters:** the box counts it (`docked`) and notes its cargo (`seen`). A truck with more than 3 cargo is
+  laden: a truck that docks right after a laden one is also counted in `follows`.
+- **The visit is one transaction**, which the box starts as the truck docks. The truck unloads its whole cargo, which
+  counts as `delivered` on the truck and as `received` at the box; the box keeps no cargo and has room for all of it.
+  Then the box loads as much of its `wares` as the emptied truck has room for, `least(wares, cargo.max)`, which it
+  offers as a number the truck writes. The visit counts on the truck (`visits`) and as an inspection, which notes the
+  box's `seen` (`watched`). An empty truck at an empty box moves nothing both ways, and its visit still counts.
 - **A truck leaves** when the reader empties. The box counts it (`undocked`), seeing only its id, so
   it judges it by `seen`, the cargo of the last truck that entered: if that one was laden, it also
   counts a laden departure (`laden`).
 
 ## A truck
 
-Its events, from the truck's adapter on the box it visits (`truck-reader.ts`):
+Its one event, from the truck's adapter on the box it visits (`truck-reader.ts`):
 
-- **`load`**: 2 more cargo; the event records the box's id.
-- **`unload`**: 2 less cargo, if it has them, which count as delivered; the event records the box's id.
-- **`buy`**: one ware from the box it is on, a transaction with the box.
-- **`inspect`**: counts an inspection, and notes the cargo its box saw last (`watched`).
-- **`visit`**: counts a visit.
+- **`buy`**: one ware from the box it is on into its cargo, a transaction with the box. A box with no wares, or a
+  truck with no room, refuses it.
 
 It shows `cargo … delivered …`.
 
@@ -60,5 +58,6 @@ box's outbox, a box that has served sends a `docked` request from its `onEnter`,
 ## Playing it
 
 `scenario.json` and `players.ts` play it on the simulator ([cards](../../../docs/cards.md#in-the-simulator)): two
-truckers drive their trucks between the boxes North and South, load and buy at North, and unload at South. `tet test`
+truckers drive their trucks between the boxes North and South; each visit unloads and loads, and at North the visit
+also buys. `tet test`
 plays its `actions` instead, and checks `expectations.json`.

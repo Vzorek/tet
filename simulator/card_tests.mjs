@@ -46,6 +46,11 @@ const card = (game, name) => game.frame.cards.find(its => its.name === name);
   assert.equal(game.problem, "");
   const delivered = game.stateOf(card(game, "Truck 1")).delivered + game.stateOf(card(game, "Truck 2")).delivered;
   assert.ok(delivered >= 2, `the trucks delivered ${delivered}`);
+  // Every visit is one transaction that counts as an inspection, also one that moves nothing.
+  for (const name of ["Truck 1", "Truck 2"]) {
+    const { visits, inspections } = game.stateOf(card(game, name));
+    assert.ok(visits >= 1 && Number(visits) === inspections, `${name}: ${visits} visits, ${inspections} inspections`);
+  }
   assert.equal(game.frame.devices.some(device => device.problem || device.error), false);
 
   // A trucker who walks away takes the card along: the visit ends.
