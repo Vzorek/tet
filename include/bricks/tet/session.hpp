@@ -92,6 +92,11 @@ class Session {
     /// The state the renderer reads, for `Node` to tell when it changed: held state, so it cannot fail.
     virtual std::span<const std::uint8_t> view() const noexcept = 0;
 
+    /// Whether anything the last render read besides that state, as values of the game or neighbors, reads otherwise now.
+    virtual bool heard_changed(std::uint64_t /*local_ms*/) {
+        return false;
+    }
+
     /// Trades this device started that failed so far: a new one renders as a `"tradeFailed"` event.
     virtual std::uint32_t failures() const noexcept {
         return 0;

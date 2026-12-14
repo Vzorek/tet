@@ -1246,7 +1246,8 @@ class Node {
 
     /**
      * Why the render runs at `local_ms`, if it does: a visit finished, a trade this device started failed, what it reads
-     * changed (the session, the pause, provisioning, the guest, the state, or an input since), or the frame it asked for
+     * changed (the session, the pause, provisioning, the guest, the state, an input since, or what it read of values of the
+     * game or neighbors it heard), or the frame it asked for
      * came due. What it reads is compared, never what it drew. A failed trade renders at the next call after a visit's
      * end; of several between two calls, the last.
      */
@@ -1257,7 +1258,8 @@ class Node {
         const auto provisioning = m_device.provisioning();
         const auto guest = this->guest();
         const auto changed = !m_shown || m_shown->paused != paused || m_shown->provisioning != provisioning ||
-                             m_shown->guest != guest || !std::ranges::equal(m_shown->view, view);
+                             m_shown->guest != guest || !std::ranges::equal(m_shown->view, view) ||
+                             heard_changed(local_ms);
         const auto done = std::exchange(m_done, false);
         const auto failures = m_session ? m_session->failures() : 0;
         const auto failed = m_shown && failures > m_shown->failures;
@@ -1280,6 +1282,16 @@ class Node {
         }
 
         return RenderEvent{._kind = changed ? Kind::Changed : Kind::Frame};
+    }
+
+    /// Whether anything else the last render read changed: values of the game or neighbors it heard (`Session::heard_changed`).
+    bool heard_changed(std::uint64_t local_ms) {
+        bool out = false;
+
+        if (m_session)
+            guard([&] { out = m_session->heard_changed(local_ms); });
+
+        return out;
     }
 
     /// Before every command naming a session.

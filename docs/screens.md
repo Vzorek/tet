@@ -67,7 +67,7 @@ render: (event, api) => {
 
 `event` says why it runs, by its `kind`:
 
-- **`"changed"`**: what it reads changed: the game loaded, paused or went on, provisioning began or ended, a guest came or went, the class's state changed, or a button was pressed.
+- **`"changed"`**: what it reads changed: the game loaded, paused or went on, provisioning began or ended, a guest came or went, the class's state changed, a button was pressed, or something the last render read besides the state reads otherwise now: a value of the game, a neighbor's advertised value or an aggregate over the neighbors, a neighbor coming into or leaving reach. The runtime keeps the reads of the last render and asks them again each tick (`partial::RenderReads`), so a screen that shows only what it hears, as a boss's hit points, follows it.
 - **`"frame"`**: the frame it asked for came due.
 - **`"tradeFailed"`**: a [trade](rules.md#a-failed-trade) this device started failed and changed nothing. `event.trade` is the event that started it, `event.failure` why: `"refused"`, `"declined"` or `"noAnswer"`. Of several failures between two renders it hears the last.
 - **`"guestDone"`**: a visit to this host finished, and the [card](cards.md) may go. `event.guest` is the card.

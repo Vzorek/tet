@@ -125,8 +125,8 @@ constexpr std::string_view name(FailedTrade::Why why) {
 
 /**
  * @brief Why the render runs: one kind per happening, each with its fields. `Frame`: the frame the last render asked for
- * came due; `Changed`: what it reads changed (the run, the pause, provisioning, the guest on the reader, its state, or
- * an input); `TradeFailed`: a trade this device started failed, `_trade` says which and why; `GuestDone`: a visit to this
+ * came due; `Changed`: what it reads changed (the run, the pause, provisioning, the guest on the reader, its state, an
+ * input, or what its last run read of values of the game or neighbors); `TradeFailed`: a trade this device started failed, `_trade` says which and why; `GuestDone`: a visit to this
  * host finished and the guest, `game.guest`, may leave. See docs/screens.md.
  */
 struct RenderEvent {

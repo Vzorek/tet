@@ -7,6 +7,7 @@
 #include "bricks/tet/library.hpp"
 #include "bricks/tet/partial/device_view.hpp"
 #include "bricks/tet/partial/local_play.hpp"
+#include "bricks/tet/partial/render_reads.hpp"
 #include "bricks/tet/partial/root_play.hpp"
 #include "bricks/tet/partial/root_views.hpp"
 #include "support/payloads.hpp"
@@ -1475,6 +1476,45 @@ constexpr auto copier_logic = R"(
     })(__mjaculusModules["tet-bayou"]);
 )";
 
+/// What a render read besides the state renders again when it changes: a value of the game it heard, a neighbor's.
+void heard_reads() {
+    struct Heard final : bayou::Reads {
+        std::int32_t shared_value = 3;
+        std::uint64_t advertised = 7;
+
+        std::uint32_t lvar(std::uint32_t, std::uint32_t) const override {
+            return 0;
+        }
+
+        std::uint32_t neighborhood(bayou::Observation, std::uint32_t, const bayou::NeighborQuery&) const override {
+            return 0;
+        }
+
+        std::uint64_t neighbor_value(bricks::tet::DeviceId, std::uint32_t, std::uint32_t) const override {
+            return advertised;
+        }
+
+        std::optional<std::int32_t> shared(std::uint32_t) const override {
+            return shared_value;
+        }
+    } heard;
+
+    bricks::tet::partial::RenderReads reads;
+    require(!reads.changed(heard)); // nothing read, nothing changed
+    reads.begin(heard);
+    require(reads.shared(0) == 3 && reads.neighbor_value(9, 1, 0) == 7);
+    reads.end();
+    require(!reads.changed(heard)); // the same values
+    heard.shared_value = -1;
+    require(reads.changed(heard)); // a value of the game it heard changed
+    heard.shared_value = 3;
+    heard.advertised = 8;
+    require(reads.changed(heard)); // a neighbor's advertised value changed
+    reads.begin(heard);
+    reads.end();
+    require(!reads.changed(heard)); // a render that read nothing waits for its state
+}
+
 /// `load` and `store` (docs/screens.md): what a callback reads, how each kind of
 /// field is written back, and the writes each mode refuses.
 /**
@@ -1930,6 +1970,7 @@ int main(int argc, char** argv) {
     callbacks(argv[2]);
     arithmetic(argv[2]);
     render_warnings();
+    heard_reads();
     callback_copies();
     callback_lists();
     callback_shared();

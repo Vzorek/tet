@@ -11,6 +11,7 @@
 #include "bricks/tet/partial/local_play.hpp"
 #include "bricks/tet/partial/outbox.hpp"
 #include "bricks/tet/partial/record_uplink.hpp"
+#include "bricks/tet/partial/render_reads.hpp"
 #include "bricks/tet/partial/root_play.hpp"
 #include "bricks/tet/partial/root_views.hpp"
 #include "bricks/tet/partial/roster.hpp"
@@ -365,14 +366,39 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
         if (!m_game || !m_game->has_renderer())
             return std::nullopt;
 
-        // The adapter reads shared values, and the environment's LVars as this resident heard them.
+        // The adapter reads shared values, and the environment's LVars as this resident heard them; what it read is kept,
+        // so that a change of it renders again (`heard_changed`).
+        struct Ended {
+            RenderReads& reads;
+            ~Ended() {
+                reads.end();
+            }
+        };
+
         if (!m_local) {
             const typename RootPlay::Live reads(*m_root);
-            return m_game->render(m_root->state(), time(local_ms), guest, event, dt, &reads);
+            m_render_reads.begin(reads);
+            const Ended ended{m_render_reads};
+            return m_game->render(m_root->state(), time(local_ms), guest, event, dt, &m_render_reads);
         }
 
         const Interactions::Live reads(m_local->interactions(), time(local_ms));
-        return m_game->render(m_local->state(), time(local_ms), guest, event, dt, &reads);
+        m_render_reads.begin(reads);
+        const Ended ended{m_render_reads};
+        return m_game->render(m_local->state(), time(local_ms), guest, event, dt, &m_render_reads);
+    }
+
+    bool heard_changed(std::uint64_t local_ms) override {
+        if (!m_game || !m_game->has_renderer())
+            return false;
+
+        if (!m_local) {
+            const typename RootPlay::Live reads(*m_root);
+            return m_render_reads.changed(reads);
+        }
+
+        const Interactions::Live reads(m_local->interactions(), time(local_ms));
+        return m_render_reads.changed(reads);
     }
 
     std::string state_text() override {
@@ -740,6 +766,7 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
     std::vector<LvarTable::Slot> m_slots;
     // The engine outlives the plays that run it.
     std::unique_ptr<Game> m_game;
+    RenderReads m_render_reads; ///< What the last render read besides the state (`heard_changed`).
     std::unique_ptr<StateCarrier> m_carrier;
     Outbox m_outbox;
     AckBatch m_acks;
