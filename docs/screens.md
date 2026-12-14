@@ -117,7 +117,9 @@ A tone is the same with a Logic board's `buzzer.setTone`, and `setTone(0)` when 
 
 ### What a device can do
 
-Each device type has its own `api`; name the type after the class, `defineAdapter<typeof player, "semaphore">`, and the editor and the build know its methods. Every type has `text(text)`: on the RG box the screen's body, on the others a line on the console (`TET OUTPUT`), and what Studio's simulator and `tet test` show as the device's `shown`. A colour is a number, `0xrrggbb`. A call out of range, such as LED 12, does nothing.
+Each device type has its own `api`; name the type after the class, `defineAdapter<typeof player, "semaphore">`, and the editor and the build know its methods. Every type has `text(text)`: on the RG box the screen's body, on the others a line on the console (`TET OUTPUT`), and what Studio's simulator and `tet test` show as the device's `shown`. A colour is a number, `0xrrggbb`.
+
+A call out of range does nothing on the board: a place off it, such as LED 12 or 2.5, a colour past `0xffffff`, a button or a sound it lacks, or a RoboDeck rectangle with nothing left once the panel cuts it to its edges. The build refuses what it can tell: a literal place off the board (`api.leds.set(12, …)`, `adapter-core.ts`'s `boardCoordinates`), and an unknown button or sound, which the types (`RgBoxButton`, `BoardSound`) do not take. One the render computes, Studio's simulator and `tet test` report as a warning, each once: the simulator's board ignores the call as a real one does (`RecordingHardware`'s `_render_warnings`), and its frame lists it as the device's `renderWarnings`; Studio shows it under the runtime problems, and `tet test` as `warnings`, which do not fail the test. A board's console does not report them: nobody playing or organising reads it.
 
 On a board, the root's glow, a hard error and the organizer's blink go over what the game set; the game's picture comes back after them.
 

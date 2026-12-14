@@ -10,6 +10,7 @@
 #include "bricks/tet/partial/root_play.hpp"
 #include "bricks/tet/partial/root_views.hpp"
 #include "support/payloads.hpp"
+#include "support/recording_hardware.hpp"
 #include "support/rendered.hpp"
 #include "support/runtime_packages.hpp"
 
@@ -1478,6 +1479,55 @@ constexpr auto copier_logic = R"(
 /// `load` and `store` (docs/screens.md): what a callback reads, how each kind of
 /// field is written back, and the writes each mode refuses.
 /**
+ * A render's calls out of range (docs/screens.md#what-a-device-can-do): a board ignores them, and the simulator's board
+ * does too, keeping each once as a warning: a place off the board, a part of one, a colour past 0xffffff, a button or a
+ * sound the board lacks. A rectangle is cut to the panel's edges, and only one with nothing left is ignored.
+ */
+void render_warnings() {
+    const std::string logic = R"(
+        (function(n) {
+            n.configure(false, 1, @FORMAT@);
+            n.field([0, 0, 100, 0, 3, 0, 1, 0, 0, 1, 1, 0]);
+            n.install(function(event, phase) { return true; });
+        })(__mjaculusModules["tet-bayou"]);
+    )";
+    const std::string adapter = R"(
+        (function(n) {
+            n.renderer(function(event, api) {
+                var twelve = n.read(0) * 4;
+                api.leds.set(twelve, 255); api.leds.set(twelve, 255); api.leds.set(2.5, 255); api.leds.set(3, 0x1000000);
+                api.leds.fill(-1); api.leds.set(11, 255);
+                api.display.set(9, twelve, 0); api.status.set(4, 0);
+                api.panel.rect(-2, 0, 4, 4, 1); api.panel.rect(64, 0, 4, 4, 1); api.panel.rect(0, 0, 0, 4, 1);
+                api.screen.button("middle", "Go"); api.screen.popupButton("back", "Close");
+                api.playSound("boom"); api.playSound("beep");
+            });
+        })(__mjaculusModules["tet-bayou"]);
+    )";
+    Game game(versioned(logic), adapter);
+    const auto state = game.initial();
+    bricks::tet::test::GenericHardware board;
+    game.bind([&board](bricks::tet::RenderApi& api) { board.bind(api); });
+    game.render(state, {});
+
+    const std::vector<std::string> warnings{
+        "leds.set(12,255): off the board, which is 0 to 11",
+        "leds.set(2.5,255): off the board, which is 0 to 11",
+        "leds.set(3,16777216): not a colour, 0xrrggbb",
+        "leds.fill(-1): not a colour, 0xrrggbb",
+        "display.set(9,12,0): off the board, which is 0 to 9",
+        "panel.rect(64,0,4,4,1): off the board, which is 0 to 63",
+        "panel.rect(0,0,0,4,1): off the board, which is 0 to 63",
+        "screen.button(middle): no such button",
+        "playSound(boom): no such sound"};
+    require(board._render_warnings == warnings);
+
+    const std::vector<std::string> told{"leds.set(11,255)", "status.set(4,0)", "panel.rect(-2,0,4,4,1)",
+                                        "screen.popupButton(back,Close,1)", "playSound(beep)"};
+    require(board._told == told);
+}
+
+/**
  * Arithmetic in rules (docs/rules.md#arithmetic), as the build emits it for test/fixtures/arithmetic: computed in a wide
  * signed number, then written by the field's own rules. In a rule a result past the bounds stops at them; where a write
  * is exact, as in a transaction's half, it fails the action.
@@ -1875,6 +1925,7 @@ int main(int argc, char** argv) {
     root_views();
     callbacks(argv[2]);
     arithmetic(argv[2]);
+    render_warnings();
     callback_copies();
     callback_lists();
     callback_shared();

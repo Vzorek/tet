@@ -92,3 +92,15 @@ export function runtimeProblems(
       : [];
   });
 }
+/** Each device's render calls out of range, which the board ignores: warnings, not problems (docs/screens.md#what-a-device-can-do). */
+export function renderWarnings(
+  devices: any[],
+): { id: number; name: string; warning: string }[] {
+  return devices.flatMap((d) =>
+    ((d.renderWarnings ?? []) as string[]).map((warning) => ({
+      id: Number(d.id ?? d.index),
+      name: String(d.name ?? `Device ${d.id ?? d.index}`),
+      warning,
+    })),
+  );
+}

@@ -179,6 +179,8 @@ The result is JSON; with `--json`, on one line. A build or test that fails ends 
 
 A device that ends with an error or a problem fails the test, unless an assertion is about it: one about the device's `error` expects its error, one about its `problem` its problem, and checks it as any assertion does (`expectedFaults` in `tooling/src/expectations.mjs`). An error or a problem no assertion is about still fails it.
 
+A render's call out of range, such as LED 12, which the board ignores, is a warning: `tet test` lists each once under `warnings`, with its device, and they do not fail the test ([screens](screens.md#what-a-device-can-do)).
+
 ## AI agents
 
 Start the agent in the folder of the game. Its `AGENTS.md` tells it how to make a game; add your own wishes there. The agent edits the files and runs `tet`.
@@ -277,7 +279,7 @@ tool presses or moves is taken over first, as in the app: the player stops playi
 | `simulator_add_device` | Given `device`, one that is off, or joins later, is switched on, and its player walks. Given `name`, `className`, `x`, `y`, and perhaps `player` and `values`, a new device: the game is played again from the start with it, as the engine takes its devices when it starts. `scenario.json` stays as it is. |
 | `simulator_remove_device` | Switches a device off: it leaves, as at its `leavesAt`. |
 | `simulator_press`, `simulator_hold`, `simulator_release` | A device's `button`. A press says whether it was `accepted`. |
-| `simulator_present_card` | A player (`device`) holds a `card` to a `station` with a reader, by default the one they touch, for an `input` (`tap`): a visit, as a card's button does in the app ([cards](cards.md#in-the-simulator)). The player must be at touch distance. Returns the visit's `outcome`, what was `applied` and `refused`, and the card. |
+| `simulator_present_card` | A player (`device`) holds a `card` to a `station` with a reader, by default the one they touch, for an `input` (none if left out, as on a real box): a visit, as a card's button does in the app ([cards](cards.md#in-the-simulator)). The player must be at touch distance. Returns the visit's `outcome`, what was `applied` and `refused`, and the card. |
 | `simulator_withdraw_card` | Takes a `card` away from its reader. |
 | `simulator_move` | Moves a device to `x`, `y`. |
 | `simulator_take_over` | Takes a simulated player over, or gives them back with `taken: false`. |

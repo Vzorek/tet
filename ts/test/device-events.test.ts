@@ -75,3 +75,18 @@ test("the build refuses a parameter that the hardware event lacks, typed or not"
   assert.match(named.errors.join("\n"), /this device type has no hardware event "left_chord_up_down"/,
     "a chord's buttons are no longer part of its name");
 });
+
+// A board ignores a call off it; the build refuses what it can tell (docs/screens.md#what-a-device-can-do).
+test("the build refuses a literal coordinate off the board, and a sound the board lacks", async () => {
+  const status = "api.status.set(x, game.state.buttons.get() & (1 << x) ? 0x00ff00 : 0);";
+  const off = await build("player-logic.ts", text => text.replace(status, `${status} api.display.set(3, 10, 0); api.status.set(-1, 0);`));
+  assert.match(off.errors.join("\n"), /display\.set: 10 is off the board, whose places are the whole numbers 0 to 9\./);
+  assert.match(off.errors.join("\n"), /status\.set: -1 is off the board, whose places are the whole numbers 0 to 4\./);
+  assert.equal(new Set(off.errors).size, 2, "the two, once for each board of the family");
+
+  const computed = await build("player-logic.ts", text => text.replace(status, `${status} api.display.set(game.state.buttons.get(), 9, 0);`));
+  assert.deepEqual(computed.errors, [], "a computed one is the simulator's warning");
+
+  const sound = await build("player-logic.ts", text => text.replace(status, `${status} api.playSound("boom");`));
+  assert.match(sound.errors.join("\n"), /Argument of type '"boom"' is not assignable to parameter of type 'BoardSound'/);
+});

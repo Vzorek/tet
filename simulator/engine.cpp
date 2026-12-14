@@ -789,7 +789,7 @@ std::string Engine::read_frame() const {
         auto* const powered = resident.node();
 
         if (!powered) {
-            out << ",\"status\":" << (resident.config.device ? "\"Off\"" : "\"None\"") << ",\"problem\":\"\",\"active\":false,\"provisioning\":false,\"error\":null,\"shown\":null,\"told\":null,\"renders\":0,"
+            out << ",\"status\":" << (resident.config.device ? "\"Off\"" : "\"None\"") << ",\"problem\":\"\",\"active\":false,\"provisioning\":false,\"error\":null,\"shown\":null,\"told\":null,\"renderWarnings\":[],\"renders\":0,"
                    "\"inputsAccepted\":0,\"framesSent\":"
                 << resident.frames << ",\"state\":[],\"fields\":[],\"classIndex\":null}";
             continue;
@@ -803,6 +803,12 @@ std::string Engine::read_frame() const {
             << ",\"error\":" << (node.error() ? quote(std::string(tet::name(*node.error()))) : "null")
             << ",\"shown\":" << (hardware._shown ? quote(*hardware._shown) : "null")
             << ",\"told\":" << (hardware._told.empty() ? "null" : quote(hardware._told.back()))
+            << ",\"renderWarnings\":[";
+
+        for (std::size_t warning = 0; warning < hardware._render_warnings.size(); ++warning)
+            out << (warning ? "," : "") << quote(hardware._render_warnings[warning]);
+
+        out << "]"
             << ",\"renders\":" << node._renders << ",\"inputsAccepted\":" << node._events
             << ",\"framesSent\":" << resident.frames;
         const bayou::SessionGame::State* state = nullptr;

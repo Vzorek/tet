@@ -376,7 +376,7 @@ struct Field {
     /// it committed.
     bool visit(std::size_t i, Truck& truck) {
         bayou::Host::Visit result;
-        act(i, [&](tet::test::Node& n, std::uint64_t local) { result = n.visit(truck.card, "tap", local); });
+        act(i, [&](tet::test::Node& n, std::uint64_t local) { result = n.visit(truck.card, "", local); });
 
         if (result.outcome == Outcome::Committed)
             truck.slot = result.slot;

@@ -22,7 +22,7 @@ function action(a: any) {
   else if (a.type === "move") engine.move(a.device, a.x, a.y);
   else if (a.type === "present")
     accepted =
-      engine.present(card(), a.device, a.input ?? "tap").outcome ===
+      engine.present(card(), a.device, a.input ?? "").outcome ===
       "Committed";
   else if (a.type === "withdraw") engine.withdraw(card());
   else engine.command(commandLine(a));

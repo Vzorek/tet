@@ -3,8 +3,10 @@
 #include "bricks/tet/node.hpp"
 #include "bricks/tet/render_api.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdio>
 #include <functional>
 #include <map>
 #include <optional>
@@ -60,6 +62,7 @@ struct Strum {
 /**
  * The fake board of host tests and the simulator: it binds every device type's render API (docs/screens.md), keeps the
  * text the render set (`text`) as `_shown`, and records every other call it was told, as `group.method(arguments)`.
+ * A call out of range, which a board ignores, it ignores too, and keeps as a warning (`_render_warnings`).
  */
 template <typename... Posted>
 class RecordingHardware {
@@ -77,6 +80,9 @@ class RecordingHardware {
     std::vector<std::string> _told;    ///< Every other call of the render API, as `group.method(arguments)`.
     std::size_t _resets = 0;           ///< Runs whose picture was dropped (`reset`).
     std::string _warning;              ///< The warning shown beside the game; empty: none.
+    /// The render's calls out of range, each once, the first `told_limit`: the board ignores them, and Studio's
+    /// simulator and `tet test` report them as warnings (docs/screens.md#what-a-device-can-do).
+    std::vector<std::string> _render_warnings;
     std::optional<GuestType> _guest;   ///< The guest a test puts on the reader.
 
     template <typename Event>
@@ -101,46 +107,80 @@ class RecordingHardware {
         api.method("text", [this](std::string text) { show(std::move(text)); });
 
         if (any || logic || _device_type == "rg_box")
-            api.method("playSound", [this](std::string name) { tell("playSound(" + name + ")"); });
+            api.method("playSound", [this](std::string name) {
+                if (known(name, {"accept", "beep", "drop", "error", "points"}, "playSound", "no such sound"))
+                    tell("playSound(" + name + ")");
+            });
 
-        auto strip = [this](RenderApi group, const std::string& name) {
-            group.method("set", [this, name](double i, double colour) { tell(name + ".set", {i, colour}); })
-                .method("fill", [this, name](double colour) { tell(name + ".fill", {colour}); });
+        auto strip = [this](RenderApi group, const std::string& name, int size) {
+            group
+                .method("set",
+                        [this, name, size](double i, double colour) {
+                            if (shows(name + ".set", {i, colour}, {i}, size, colour))
+                                tell(name + ".set", {i, colour});
+                        })
+                .method("fill", [this, name](double colour) {
+                    if (shows(name + ".fill", {colour}, {}, 0, colour))
+                        tell(name + ".fill", {colour});
+                });
         };
 
         if (any || _device_type == "semaphore")
-            strip(api.group("leds"), "leds");
+            strip(api.group("leds"), "leds", 12);
 
         if (any || logic) {
-            strip(api.group("status"), "status");
+            strip(api.group("status"), "status", 5);
             api.group("display")
-                .method("set", [this](double x, double y, double colour) { tell("display.set", {x, y, colour}); })
-                .method("fill", [this](double colour) { tell("display.fill", {colour}); });
+                .method("set",
+                        [this](double x, double y, double colour) {
+                            if (shows("display.set", {x, y, colour}, {x, y}, 10, colour))
+                                tell("display.set", {x, y, colour});
+                        })
+                .method("fill", [this](double colour) {
+                    if (shows("display.fill", {colour}, {}, 0, colour))
+                        tell("display.fill", {colour});
+                });
             api.group("buzzer").method("setTone", [this](double hz, double volume) { tell("buzzer.setTone", {hz, volume}); });
         }
 
         if (any || _device_type == "robodeck") {
             api.group("panel")
-                .method("set", [this](double x, double y, double colour) { tell("panel.set", {x, y, colour}); })
-                .method("rect", [this](double x, double y, double w, double h, double colour) {
-                    tell("panel.rect", {x, y, w, h, colour});
-                })
-                .method("fill", [this](double colour) { tell("panel.fill", {colour}); });
+                .method("set",
+                        [this](double x, double y, double colour) {
+                            if (shows("panel.set", {x, y, colour}, {x, y}, 64, colour))
+                                tell("panel.set", {x, y, colour});
+                        })
+                .method("rect",
+                        [this](double x, double y, double w, double h, double colour) {
+                            // The panel cuts a rectangle to its edges; one with nothing left on it is ignored.
+                            const auto on = std::max(x, 0.0) < std::min(x + w, 64.0) && std::max(y, 0.0) < std::min(y + h, 64.0);
+
+                            if (!on)
+                                warn(call("panel.rect", {x, y, w, h, colour}) + ": off the board, which is 0 to 63");
+                            else if (shows("panel.rect", {x, y, w, h, colour}, {}, 0, colour))
+                                tell("panel.rect", {x, y, w, h, colour});
+                        })
+                .method("fill", [this](double colour) {
+                    if (shows("panel.fill", {colour}, {}, 0, colour))
+                        tell("panel.fill", {colour});
+                });
         }
 
         if (any || _device_type == "rg_box") {
+            auto button = [this](const std::string& name) {
+                return [this, name](std::string slot, std::string label, double enabled) {
+                    if (known(slot, {"primary", "secondary", "back"}, name, "no such button"))
+                        tell(name + "(" + slot + "," + label + "," + (enabled == 0 ? "0" : "1") + ")");
+                };
+            };
             api.group("screen")
                 .method("title", [this](std::string text) { tell("screen.title(" + text + ")"); })
                 .method("body", [this](std::string text) { tell("screen.body(" + text + ")"); })
-                .method("button", [this](std::string slot, std::string label, double enabled) {
-                    tell("screen.button(" + slot + "," + label + "," + (enabled == 0 ? "0" : "1") + ")");
-                })
+                .method("button", button("screen.button"))
                 .method("popup", [this](std::string title, std::string body) {
                     tell("screen.popup(" + title + "," + body + ")");
                 })
-                .method("popupButton", [this](std::string slot, std::string label, double enabled) {
-                    tell("screen.popupButton(" + slot + "," + label + "," + (enabled == 0 ? "0" : "1") + ")");
-                })
+                .method("popupButton", button("screen.popupButton"))
                 .method("closePopup", [this] { tell("screen.closePopup()"); })
                 .method("status", [this](std::string label, double seconds) {
                     tell("screen.status(" + label +
@@ -223,8 +263,8 @@ class RecordingHardware {
         _told.push_back(std::move(call));
     }
 
-    /// `name(arguments)`, the numbers in decimal, those the render left out dropped.
-    void tell(const std::string& name, std::initializer_list<double> arguments) {
+    /// `name(arguments)`, the numbers in decimal, a whole one without a point, those the render left out dropped.
+    static std::string call(const std::string& name, std::initializer_list<double> arguments) {
         std::string out = name + "(";
         bool first = true;
 
@@ -232,11 +272,50 @@ class RecordingHardware {
             if (argument != argument)
                 continue;
 
-            out += (first ? "" : ",") + std::to_string(static_cast<long long>(argument));
+            const auto whole = argument > -1e15 && argument < 1e15 &&
+                               argument == static_cast<double>(static_cast<long long>(argument));
+            char number[32];
+            std::snprintf(number, sizeof number, "%g", argument);
+            out += (first ? "" : ",") + (whole ? std::to_string(static_cast<long long>(argument)) : std::string(number));
             first = false;
         }
 
-        tell(out + ")");
+        return out + ")";
+    }
+
+    void tell(const std::string& name, std::initializer_list<double> arguments) {
+        tell(call(name, arguments));
+    }
+
+    /// Whether a board shows the call: each of `coordinates` a whole number from 0 to `size - 1`, and `colour` 0xrrggbb, as
+    /// `render_index` and `render_colour` take them; if not, the call is a warning.
+    bool shows(const std::string& name, std::initializer_list<double> arguments, std::initializer_list<double> coordinates,
+               std::uint32_t size, double colour) {
+        // NaN, a coordinate left out, is off the board too.
+        const auto on = std::ranges::all_of(coordinates, [size](double at) { return render_index(at, size).has_value(); });
+
+        if (!on)
+            warn(call(name, arguments) + ": off the board, which is 0 to " + std::to_string(size - 1));
+        else if (!render_colour(colour))
+            warn(call(name, arguments) + ": not a colour, 0xrrggbb");
+
+        return on && render_colour(colour);
+    }
+
+    /// Whether `value` is one of `names`; if not, the call is a warning.
+    bool known(const std::string& value, std::initializer_list<std::string_view> names, const std::string& name,
+               std::string_view why) {
+        const auto found = std::ranges::find(names, value) != names.end();
+
+        if (!found)
+            warn(name + "(" + value + "): " + std::string(why));
+
+        return found;
+    }
+
+    void warn(std::string warning) {
+        if (_render_warnings.size() < told_limit && std::ranges::find(_render_warnings, warning) == _render_warnings.end())
+            _render_warnings.push_back(std::move(warning));
     }
 
     /// A board's type, whose API is its own (docs/screens.md#what-a-device-can-do).

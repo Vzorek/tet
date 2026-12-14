@@ -6,6 +6,7 @@ import {
   normalizeDiagnostic,
   type BuildDiagnostic,
   renderBuildDiagnostics,
+  renderWarnings,
   runtimeProblems,
 } from "./diagnostics";
 import { mountDeployment } from "./deployment";
@@ -297,6 +298,17 @@ function subscribeSimulation() {
       row.textContent = problem.name + ": " + problem.problem;
       row.onclick = () => {
         selected = problem.id;
+        el<HTMLSelectElement>("input-device").value = String(selected);
+        showDevice();
+      };
+      problems.append(row);
+    }
+    for (const warning of renderWarnings(f.state.devices)) {
+      const row = document.createElement("button");
+      row.className = "runtime-problem runtime-warning";
+      row.textContent = "Warning · " + warning.name + ": " + warning.warning;
+      row.onclick = () => {
+        selected = warning.id;
         el<HTMLSelectElement>("input-device").value = String(selected);
         showDevice();
       };

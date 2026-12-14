@@ -242,7 +242,7 @@ export class SimulatedGame {
   }
 
   /** Player `i` holds card `name` to `station`, the one they touch if not given, for `input`: a visit (docs/cards.md). */
-  present(i, name, station, input = "tap") {
+  present(i, name, station, input = "") {
     const card = this.cardsFor(i).find(card => card.name === name);
     const who = this.devices[i].name;
 

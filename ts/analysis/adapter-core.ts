@@ -505,8 +505,28 @@ function eventUses(
       return declared;
     }
   };
+  // A literal coordinate off the board: `api.leds.set(12, …)`. One the render computes is the simulator's warning.
+  const checkBoard = (call: ts.CallExpression): void => {
+    const method = call.expression;
+    if (!ts.isPropertyAccessExpression(method) || !ts.isPropertyAccessExpression(method.expression)) return;
+    const group = method.expression;
+    const called = `${group.name.text}.${method.name.text}`;
+    const board = boardCoordinates.find(board => called in board.calls && isPart(group.expression, board.api));
+    const size = board?.calls[called];
+    if (!size) return;
+    // A rectangle is cut to the panel's edges: only one that starts past them is off it.
+    const cut = called === "panel.rect";
+    for (const [index, argument] of call.arguments.slice(0, size.length).entries()) {
+      const value = literalNumber(argument);
+      if (value !== undefined && (cut ? value >= size[index] : !(Number.isInteger(value) && value >= 0 && value < size[index]))) {
+        result.push(adapterDiagnostic(cut ? `${called}: ${value} starts past the board's edge, ${size[index] - 1}.`
+          : `${called}: ${value} is off the board, whose places are the whole numbers 0 to ${size[index] - 1}.`, argument));
+      }
+    }
+  };
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "defineAdapter") checkType(node);
+    if (ts.isCallExpression(node)) checkBoard(node);
     const [from, name] = ts.isPropertyAccessExpression(node) ? [node.expression, node.name.text]
       : ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) ? [node.expression, node.argumentExpression.text]
       : ts.isBindingElement(node) ? [node.parent, (node.propertyName ?? node.name).getText()] : [];
@@ -522,6 +542,25 @@ function eventUses(
     if (files.has(resolve(source.fileName))) visit(source);
   }
   return result;
+}
+
+/**
+ * The boards' calls that take a coordinate or an index, by the API that has them: each coordinate's size. A board ignores
+ * a call off it; the build refuses one it can tell, a literal (docs/screens.md#what-a-device-can-do). Unknown buttons and
+ * sounds are its types' (`RgBoxButton`, `BoardSound`).
+ */
+const boardCoordinates: readonly { api: string; calls: Readonly<Record<string, readonly number[]>> }[] = [
+  { api: "SemaphoreApi", calls: { "leds.set": [12] } },
+  { api: "LogicApi", calls: { "display.set": [10, 10], "status.set": [5] } },
+  { api: "RoboDeckApi", calls: { "panel.set": [64, 64], "panel.rect": [64, 64] } },
+];
+
+/** The number `node` spells, as `3` or `-1`; undefined for anything else. */
+function literalNumber(node: ts.Expression): number | undefined {
+  if (ts.isNumericLiteral(node)) return Number(node.text);
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(node.operand)) {
+    return -Number(node.operand.text);
+  }
 }
 
 function adapterDiagnostic(message: string, node?: ts.Node): ts.Diagnostic {

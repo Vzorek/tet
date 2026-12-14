@@ -201,7 +201,7 @@ function simulatorTools(registered, sessions) {
   tool("simulator_release", `${simulated} Releases a button that is held.${takes}`, button, page("release"));
   tool(
     "simulator_present_card",
-    `${simulated} A player holds one of their cards (or a loose one) to a station with a card reader: a visit. \`station\` is a device's name, by default the one the player touches; the player must be at touch distance (simulator_move). \`input\` is the visit's input (default tap). The card stays there until simulator_withdraw_card or the player walks away; holding it there again is one more visit. Returns the outcome, what was applied and refused, and the card.${takes}`,
+    `${simulated} A player holds one of their cards (or a loose one) to a station with a card reader: a visit. \`station\` is a device's name, by default the one the player touches; the player must be at touch distance (simulator_move). \`input\` is the visit's input, none by default, as on a real box. The card stays there until simulator_withdraw_card or the player walks away; holding it there again is one more visit. Returns the outcome, what was applied and refused, and the card.${takes}`,
     {
       device,
       card: z.string().describe("The card's name, as in scenario.json"),

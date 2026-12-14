@@ -34,7 +34,7 @@ export interface Player {
   readonly cards: readonly string[];
   /**
    * Holds a card to `station`, a device with a card reader at touch distance; without it, the nearest such device they
-   * touch. One visit runs, with the card's `input` (`"tap"` if left out); the card stays there until they walk away,
+   * touch. One visit runs, with the card's `input` (none if left out, as on a real box); the card stays there until they walk away,
    * or hold it elsewhere. Holding it there again is one more visit. See docs/cards.md.
    */
   present(card: string, station?: string, input?: string): void;

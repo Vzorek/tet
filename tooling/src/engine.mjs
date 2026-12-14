@@ -136,7 +136,7 @@ export async function simulate(bytes, value, { trace, game } = {}) {
         else if (a.type === "move") engine.move(a.device, a.x, a.y);
         else if (a.type === "present") {
           // A visit is accepted once it is on the card (docs/cards.md).
-          visit = engine.present(cards.get(a.card), a.device, a.input ?? "tap");
+          visit = engine.present(cards.get(a.card), a.device, a.input ?? "");
           accepted = visit.outcome === "Committed";
         } else if (a.type === "withdraw") engine.withdraw(cards.get(a.card));
         else {
@@ -171,10 +171,15 @@ export async function simulate(bytes, value, { trace, game } = {}) {
     const failures = frame.devices
       .filter((d) => d.error || d.problem)
       .map((d) => ({ device: d.index, error: d.error, problem: d.problem }));
+    // A render's calls out of range: the board ignores them, and so does the test's outcome (docs/screens.md#what-a-device-can-do).
+    const warnings = frame.devices.flatMap((d) =>
+      (d.renderWarnings ?? []).map((warning) => ({ device: d.index, warning })),
+    );
     return {
       ok: !error && failures.length === 0,
       ...(error ? { error } : {}),
       failures,
+      ...(warnings.length ? { warnings } : {}),
       frame,
       actions,
       changes,
