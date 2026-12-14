@@ -78,7 +78,7 @@ assert.notEqual(after(7, 60), after(8, 60));
 // nothing ever set SW1, and stops when it is let go.
 {
   const game = begin(), ann = game.frame.devices.indexOf(of(game, "Ann"));
-  const firing = () => JSON.parse(of(game, "Ann").shown).includes("#4b6432");
+  const firing = () => of(game, "Ann").lit.leds.includes("#4b6432");
   game.takeOver(ann, true);
   game.move(ann, 14, 22);
   game.play(5);
@@ -119,7 +119,7 @@ assert.ok(of(game, "Petr").on, "Petr came");
 // no win, and the root shows nothing of it.
 const artefacts = ["Crown", "Idol", "Mask"];
 // An artefact's LEDs are a bar of its charge, green from the goal on.
-const lit = (g, name) => JSON.parse(of(g, name).shown).filter(led => led !== "#000000");
+const lit = (g, name) => (of(g, name).lit.leds ?? []).filter(led => led !== "#000000");
 const allGreen = g => artefacts.every(name => lit(g, name).includes("#00ff00"));
 
 while (game.time < 1200 && !allGreen(game))

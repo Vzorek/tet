@@ -60,6 +60,14 @@ function randomNumbers(seed) {
   };
 }
 
+/**
+ * What a player near `device` sees of it: its lights, as `{"leds":["#rrggbb",...]}` by group, if its render lit any;
+ * else its text.
+ */
+function seen(device) {
+  return device.lit && Object.keys(device.lit).length ? JSON.stringify(device.lit) : device.shown ?? "";
+}
+
 export class SimulatedGame {
   /**
    * `game` is `{hex, names, name, scenario, players, buttons?, lines?, kept?}`: `players` is the default export of players.ts,
@@ -362,7 +370,7 @@ export class SimulatedGame {
 
       for (const device of this.frame.devices)
         if (device.on && Math.hypot(device.x - me.x, device.y - me.y) <= near)
-          player.seen.set(device.name, device.shown ?? "");
+          player.seen.set(device.name, seen(device));
     }
   }
 
@@ -608,7 +616,7 @@ export class SimulatedGame {
       time: this.time, flowing: !this.frozen, problem: this.problem, session: this.session,
       devices: this.frame.devices.map((device, i) => ({
         id: device.id, index: i, name: device.name, className: device.className, deviceType: device.deviceType, on: device.on, shown: device.shown,
-        device: device.device,
+        lit: device.lit ?? {}, device: device.device,
         state: device.on && device.classIndex !== null ? this.stateOf(device) : null,
         x: device.x / field.width, y: device.y / field.height, mobile: !!this.devices[i].player,
         player: this.devices[i].player ?? "", taken: !!device.taken, held: [...(this.players.get(i)?.held ?? [])],

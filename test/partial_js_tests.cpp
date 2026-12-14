@@ -1525,6 +1525,11 @@ void render_warnings() {
     const std::vector<std::string> told{"leds.set(11,255)", "status.set(4,0)", "panel.rect(-2,0,4,4,1)",
                                         "screen.popupButton(back,Close,1)", "playSound(beep)"};
     require(board._told == told);
+
+    // What a player near it sees: the lights set, the rest dark; the ignored calls changed none.
+    require(board._lit.at("leds").size() == 12 && board._lit.at("leds")[11] == 255 &&
+            std::count(board._lit.at("leds").begin(), board._lit.at("leds").end(), 0u) == 11);
+    require(board._lit.at("status").size() == 5 && !board._lit.contains("display"));
 }
 
 /**

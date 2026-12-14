@@ -38,7 +38,10 @@ export interface Player {
    * or hold it elsewhere. Holding it there again is one more visit. See docs/cards.md.
    */
   present(card: string, station?: string, input?: string): void;
-  /** What a device showed when they were last near it; undefined if they never were. */
+  /**
+   * What a device showed when they were last near it: its lights, as `{"leds":["#rrggbb",...]}` by group, if its render
+   * lit any (`leds`, `status`, `display`), else its text; undefined if they were never near it.
+   */
   saw(device: string): string | undefined;
 }
 

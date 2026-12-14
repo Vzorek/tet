@@ -789,7 +789,7 @@ std::string Engine::read_frame() const {
         auto* const powered = resident.node();
 
         if (!powered) {
-            out << ",\"status\":" << (resident.config.device ? "\"Off\"" : "\"None\"") << ",\"problem\":\"\",\"active\":false,\"provisioning\":false,\"error\":null,\"shown\":null,\"told\":null,\"renderWarnings\":[],\"renders\":0,"
+            out << ",\"status\":" << (resident.config.device ? "\"Off\"" : "\"None\"") << ",\"problem\":\"\",\"active\":false,\"provisioning\":false,\"error\":null,\"shown\":null,\"told\":null,\"renderWarnings\":[],\"lit\":{},\"renders\":0,"
                    "\"inputsAccepted\":0,\"framesSent\":"
                 << resident.frames << ",\"state\":[],\"fields\":[],\"classIndex\":null}";
             continue;
@@ -808,7 +808,23 @@ std::string Engine::read_frame() const {
         for (std::size_t warning = 0; warning < hardware._render_warnings.size(); ++warning)
             out << (warning ? "," : "") << quote(hardware._render_warnings[warning]);
 
-        out << "]"
+        // What its lights show, as "#rrggbb" by group: what a player near it sees.
+        out << "],\"lit\":{";
+
+        for (bool first = true; const auto& [group, lights] : hardware._lit) {
+            out << (first ? "" : ",") << quote(group) << ":[";
+            first = false;
+
+            for (std::size_t i = 0; i < lights.size(); ++i) {
+                char colour[8];
+                std::snprintf(colour, sizeof colour, "#%06x", static_cast<unsigned>(lights[i]));
+                out << (i ? "," : "") << '"' << colour << '"';
+            }
+
+            out << ']';
+        }
+
+        out << "}"
             << ",\"renders\":" << node._renders << ",\"inputsAccepted\":" << node._events
             << ",\"framesSent\":" << resident.frames;
         const bayou::SessionGame::State* state = nullptr;

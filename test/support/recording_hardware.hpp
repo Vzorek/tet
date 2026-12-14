@@ -62,7 +62,8 @@ struct Strum {
 /**
  * The fake board of host tests and the simulator: it binds every device type's render API (docs/screens.md), keeps the
  * text the render set (`text`) as `_shown`, and records every other call it was told, as `group.method(arguments)`.
- * A call out of range, which a board ignores, it ignores too, and keeps as a warning (`_render_warnings`).
+ * A call out of range, which a board ignores, it ignores too, and keeps as a warning (`_render_warnings`). It keeps
+ * what the lights show (`_lit`), as a player near the board sees them.
  */
 template <typename... Posted>
 class RecordingHardware {
@@ -83,6 +84,9 @@ class RecordingHardware {
     /// The render's calls out of range, each once, the first `told_limit`: the board ignores them, and Studio's
     /// simulator and `tet test` report them as warnings (docs/screens.md#what-a-device-can-do).
     std::vector<std::string> _render_warnings;
+    /// What the board's lights show, as the render last set them, by the group (`leds`, `status`, `display`), each
+    /// light's colour 0xrrggbb, dark until set: what a player near it sees. Empty before the run's first such call.
+    std::map<std::string, std::vector<std::uint32_t>> _lit;
     std::optional<GuestType> _guest;   ///< The guest a test puts on the reader.
 
     template <typename Event>
@@ -116,12 +120,17 @@ class RecordingHardware {
             group
                 .method("set",
                         [this, name, size](double i, double colour) {
-                            if (shows(name + ".set", {i, colour}, {i}, size, colour))
+                            if (shows(name + ".set", {i, colour}, {i}, size, colour)) {
                                 tell(name + ".set", {i, colour});
+                                light(name, size, i) = static_cast<std::uint32_t>(colour);
+                            }
                         })
-                .method("fill", [this, name](double colour) {
-                    if (shows(name + ".fill", {colour}, {}, 0, colour))
+                .method("fill", [this, name, size](double colour) {
+                    if (shows(name + ".fill", {colour}, {}, 0, colour)) {
                         tell(name + ".fill", {colour});
+                        light(name, size, 0);
+                        std::ranges::fill(_lit[name], static_cast<std::uint32_t>(colour));
+                    }
                 });
         };
 
@@ -133,12 +142,17 @@ class RecordingHardware {
             api.group("display")
                 .method("set",
                         [this](double x, double y, double colour) {
-                            if (shows("display.set", {x, y, colour}, {x, y}, 10, colour))
+                            if (shows("display.set", {x, y, colour}, {x, y}, 10, colour)) {
                                 tell("display.set", {x, y, colour});
+                                light("display", 100, y * 10 + x) = static_cast<std::uint32_t>(colour);
+                            }
                         })
                 .method("fill", [this](double colour) {
-                    if (shows("display.fill", {colour}, {}, 0, colour))
+                    if (shows("display.fill", {colour}, {}, 0, colour)) {
                         tell("display.fill", {colour});
+                        light("display", 100, 0);
+                        std::ranges::fill(_lit["display"], static_cast<std::uint32_t>(colour));
+                    }
                 });
             api.group("buzzer").method("setTone", [this](double hz, double volume) { tell("buzzer.setTone", {hz, volume}); });
         }
@@ -195,6 +209,7 @@ class RecordingHardware {
         ++_resets;
         _shown.reset();
         _told.clear();
+        _lit.clear();
     }
 
     /// The last call of the render API named `call` (`group.method`), as `_told` keeps it; empty if none.
@@ -311,6 +326,13 @@ class RecordingHardware {
             warn(name + "(" + value + "): " + std::string(why));
 
         return found;
+    }
+
+    /// Light `i` of group `name`, of `size` lights; the group starts dark.
+    std::uint32_t& light(const std::string& name, std::uint32_t size, double i) {
+        auto& lights = _lit[name];
+        lights.resize(size);
+        return lights[static_cast<std::size_t>(i)];
     }
 
     void warn(std::string warning) {
