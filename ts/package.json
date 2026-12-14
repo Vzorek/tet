@@ -14,9 +14,7 @@
   "scripts": {
     "compile": "tsc -p tsconfig.json",
     "declare:devices": "npm run compile && node dist/analysis/device-events-cli.js",
-    "check:semantics": "node dist/analysis/cli.js --project ../design/lvars/tsconfig.json",
-    "check:examples": "node dist/analysis/cli.js --project examples/tsconfig.json",
-    "build": "npm run compile && npm run check:examples && npm run build:game",
+    "build": "npm run compile && npm run build:game",
     "test": "npm run compile && node --test --test-isolation=none dist/test/*.test.js",
     "example": "npm run compile && npm run build:game",
     "build:game": "npm run build:scoped-setup && npm run build:owner-combat && npm run build:timers && npm run build:schedule",

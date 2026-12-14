@@ -46,8 +46,8 @@ production Tet runtime.
 
 Authoring sketches live in `design/lvars/expedition`: environmental state plus
 separate class entry points for the alarm station, checkpoint station, collectors,
-and output board. The semantic checker type-checks them (`npm run check:semantics` in
-`ts`); nothing executes them.
+and output board. TypeScript type-checks them (`npx tsc -p design/lvars`, with `ts`'s
+packages installed); nothing executes them.
 
 Run `mechanics_schwi_tests` through the host CMake project in `test` to exercise
 the C++ mechanics through real Disnet Flood routing and simulated radio.
