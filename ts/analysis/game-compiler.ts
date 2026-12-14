@@ -164,8 +164,9 @@ async function compileProgram(program: ts.Program, options: BuildOptions, host: 
     }
   } catch (error) {
     if (!(error instanceof InvalidDefinition)) throw error;
-    diagnostics.push({ ...diagnostic(error.node, error.code, error.message), ...error.related.length ? {
-      relatedInformation: error.related.map(node => ({ ...diagnostic(node, error.code, callerMessage), category: ts.DiagnosticCategory.Message })),
+    const related = [...error.notes, ...error.related.map(node => ({ node, message: callerMessage }))];
+    diagnostics.push({ ...diagnostic(error.node, error.code, error.message), ...related.length ? {
+      relatedInformation: related.map(({ node, message }) => ({ ...diagnostic(node, error.code, message), category: ts.DiagnosticCategory.Message })),
     } : {} });
     return { diagnostics };
   }

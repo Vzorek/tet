@@ -147,3 +147,20 @@ test("each code of the build has its section in docs/errors.md, which each messa
     assert.match(said(loud), /warning GAME1025: [^\n]*\n  see https:\/\/github\.com\/Vzorek\/tet\/blob\/main\/docs\/errors\.md#game1025\n$/);
   });
 });
+
+test("a duplicate names its first declaration, and an out-of-range literal says its value", async () => {
+  await project(async build => {
+    const twice = await build(`const pack = deviceClass({ name: "pack", state: { local: { charge: number({ min: 0, max: 360 }, 60) } } });
+pack.on("dig", pack.state.local.charge.add(1));
+pack.on("dig", pack.state.local.charge.add(2));
+export default definePackage({ classes: [pack] });
+`);
+    assert.match(said(twice), /game\.ts\(4,1\): error GAME1003: Duplicate event "dig": a class has one rule for each event\.[^\n]*\n  [^\n]*game\.ts\(3,1\): The first rule of event "dig"\./);
+
+    const range = await build(`const pack = deviceClass({ name: "pack", state: { local: { charge: number({ min: 0, max: 100 }, 300) } } });
+pack.on("dig", pack.state.local.charge.add(1));
+export default definePackage({ classes: [pack] });
+`);
+    assert.match(said(range), /error GAME1003: The initial field value is 300, outside 0 through 100: it must be a literal integer from 0 through 100\./);
+  });
+});

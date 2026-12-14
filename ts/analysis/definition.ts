@@ -332,6 +332,19 @@ function restoreBuiltins(before: Snapshot): string[] {
   return changed;
 }
 
+/** Why `&&`, `||` or `??` on a framework value is refused, and what to write instead. */
+function logicalAdvice(operator: ts.SyntaxKind): string {
+  const text = ts.tokenToString(operator);
+  const when = `\`${text}\` on a test or value of the game is decided once, when the build runs the definition, never on the device. `;
+  if (operator === ts.SyntaxKind.AmpersandAmpersandToken || operator === ts.SyntaxKind.AmpersandAmpersandEqualsToken) {
+    return when + "For a rule that needs both tests, write all(a, b).";
+  }
+  if (operator === ts.SyntaxKind.BarBarToken || operator === ts.SyntaxKind.BarBarEqualsToken) {
+    return when + "For a rule that runs when either test holds, give it an arm for each with guards().";
+  }
+  return when + "A value of the game is never null or undefined: use it as it is.";
+}
+
 /**
  * Refuses JavaScript that decides on a framework value, anywhere in the project's sources: `&&`, `||` and `??` (and their
  * assignments), the condition of an `if`, `?:`, `while`, `do` or `for`, a prefix operator such as `!`, an equality or
@@ -388,7 +401,7 @@ function refuseRuntimeConditions(files: readonly ts.SourceFile[], checker: ts.Ty
   const visit = (node: ts.Node): void => {
     if (isCallback(node)) return;
     if (ts.isBinaryExpression(node) && logical.has(node.operatorToken.kind) && (isFramework(node.left) || isFramework(node.right))) {
-      throw new InvalidDefinition(node, "Device classes support only static expressions.");
+      throw new InvalidDefinition(node, logicalAdvice(node.operatorToken.kind));
     }
     const decided = decision(node);
     if (decided) {

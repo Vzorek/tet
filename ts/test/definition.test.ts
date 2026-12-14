@@ -56,7 +56,9 @@ test("&&, || and ?? between framework values are refused wherever they are writt
   };
   for (const [where, body] of Object.entries(cases)) {
     const error = await refused(head + body + tail);
-    assert.equal(error.message, "Device classes support only static expressions.", where);
+    assert.match(error.message, /^`(&&|\|\||\?\?)` on a test or value of the game is decided once, when the build runs the definition, never on the device\. /, where);
+    const operator = error.message.slice(1, error.message.indexOf("`", 1));
+    assert.match(error.message, operator === "&&" ? /write all\(a, b\)\.$/ : operator === "||" ? /an arm for each with guards\(\)\.$/ : /never null/, where);
     assert.match(error.text, /^p\.state\.local\.a\.\w+\(\d\) (&&|\|\||\?\?) p\.state\.local\.b\.\w+\(\d\)$/, where);
   }
 });
@@ -192,7 +194,7 @@ test("a choice between framework values through a const builds as the value the 
   await builds(head + `const hard = true;\nconst g = hard ? p.state.local.a.atMost(9) : p.state.local.b.atMost(5);\n` +
     `p.on("e", p.state.local.a.add(1)).precondition(g);` + tail);
   const error = await refused(head + `const hard = true;\np.on("e", p.state.local.a.add(1)).precondition(hard ? p.state.local.a.atMost(9) : p.state.local.b.atMost(5));` + tail);
-  assert.equal(error.message, "Device classes support only static expressions.");
+  assert.match(error.message, /^`\?:` written as a guard is decided once, when the build runs the definition, never on the device\. To test on the device, give the rule an arm for each with guards\(\); to choose when building, make the choice a const\.$/);
 });
 
 test("an action or predicate nothing declared uses is refused where it was made", async () => {

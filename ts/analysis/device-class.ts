@@ -234,9 +234,11 @@ export function readDeviceClasses(
   const gameCall = callOf(gameClass)!;
   constructors.push(gameClass);
 
-  function fail(where: Where, message: string, code?: number): never {
+  /** Refuses the definition at `where`; `notes` are the other places the message concerns, each in its own words. */
+  function fail(where: Where, message: string, code?: number, notes: readonly { where: Where; message: string }[] = []): never {
     const related = !where || !("site" in where || "at" in where) ? [] : definition.callers("at" in where ? where.at : where);
-    throw new InvalidDefinition(nodeOf(where), message, code, related);
+    throw new InvalidDefinition(nodeOf(where), message, code, related,
+      notes.map(note => ({ node: nodeOf(note.where), message: note.message })));
   }
 
   /** A `late` setting: "now", "atItsTimeIfAlone" or "atItsTime" (docs/sessions.md#late-entries). */
@@ -260,7 +262,10 @@ export function readDeviceClasses(
   function u32(node: Expr | undefined, label: string, min = 0, max = maxU32): number {
     const value = literalOf(node);
     if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
-      fail(node, `The ${label} must be a literal integer from ${min} through ${max}.`);
+      // A whole number out of range is said to be: it was a literal, and only its value is wrong.
+      fail(node, typeof value === "number" && Number.isInteger(value)
+        ? `The ${label} is ${value}, outside ${min} through ${max}: it must be a literal integer from ${min} through ${max}.`
+        : `The ${label} must be a literal integer from ${min} through ${max}.`);
     }
     return value;
   }
@@ -351,7 +356,10 @@ export function readDeviceClasses(
         fail(argOf(call, 0), "on takes an event's name, cls.input(...) or cls.timer(...), a timeline event, or on the game a request.");
       }
       const name = input?.kind === "DeviceClass.timer" ? timerName(input) : nameOf(input ? argOf(input, 0) : argOf(call, 0), "event name");
-      if (events.has(name)) fail(call, `Duplicate event "${name}".`);
+      if (events.has(name)) {
+        fail(call, `Duplicate event "${name}": a class has one rule for each event. Give this one another name, or join the two ` +
+          "with guards().", undefined, [{ where: events.get(name)!, message: `The first rule of event "${name}".` }]);
+      }
       events.set(name, call);
     }
     if (events.size > maxEntries) fail(call, `At most ${maxEntries} events are supported.`);
@@ -421,7 +429,10 @@ export function readDeviceClasses(
     }
     branchedEvents.push(branched);
     for (const [index, { key }] of branched.arms.entries()) {
-      if (events.has(key)) fail(branched.call, `Duplicate event "${key}".`);
+      if (events.has(key)) {
+        fail(branched.call, `Duplicate event "${key}": a class has one rule for each event. Give this one another name.`, undefined,
+          [{ where: events.get(key)!, message: `The first rule of event "${key}".` }]);
+      }
       events.set(key, branched.call);
       if (!armEvents.has(branched.owner)) armEvents.set(branched.owner, new Map());
       armEvents.get(branched.owner)!.set(key, { branched, index });
@@ -577,7 +588,8 @@ export function readDeviceClasses(
         return `${file.fileName.split("/").pop()}:${file.getLineAndCharacterOfPosition(node.getStart()).line + 1}`;
       };
       if (name === "game") fail(named.get(name) === gameCall ? call : other, 'A device class is not named "game": that is the game itself.');
-      fail(call, `Two device classes are named "${name}", at ${at(other)} and ${at(call)}: a class's name is unique in its game.`);
+      fail(call, `Two device classes are named "${name}", at ${at(other)} and ${at(call)}: a class's name is unique in its game.`,
+        undefined, [{ where: other, message: `The first device class named "${name}".` }]);
     }
     named.set(name, call);
   }
@@ -1651,7 +1663,8 @@ export function readDeviceClasses(
   })].sort((a, b) => a.timelineEvent.name < b.timelineEvent.name ? -1 : 1);
   timelineEvents.forEach((item, index) => {
     if (index && timelineEvents[index - 1].timelineEvent.name === item.timelineEvent.name) {
-      fail(item.call, `Duplicate timeline event "${item.timelineEvent.name}".`);
+      fail(item.call, `Duplicate timeline event "${item.timelineEvent.name}": a game declares each timeline event once.`, undefined,
+        [{ where: timelineEvents[index - 1].call, message: `The first timeline event "${item.timelineEvent.name}".` }]);
     }
     item.timelineEvent.code = index + 1;
   });
@@ -1663,7 +1676,10 @@ export function readDeviceClasses(
     return { call, rule: requestRules.get(call)!, name, code: 0, captures };
   }).sort((a, b) => a.name < b.name ? -1 : 1);
   requests.forEach((item, index) => {
-    if (index && requests[index - 1].name === item.name) fail(item.call, `Duplicate request "${item.name}".`);
+    if (index && requests[index - 1].name === item.name) {
+      fail(item.call, `Duplicate request "${item.name}": a game declares each request once.`, undefined,
+        [{ where: requests[index - 1].call, message: `The first request "${item.name}".` }]);
+    }
     item.code = index + 1;
   });
 
@@ -2645,7 +2661,10 @@ export function readDeviceClasses(
         // `c ? a : b` written as the guard reads as a condition the device tests; it runs to one of them at definition time,
         // so refuse it here. Through a const it is a choice the definition makes (docs/compiler.md).
         // `&&`, `||` and `??` between framework values are refused anywhere, by type (definition.ts).
-        if (ts.isConditionalExpression(nodeOf(expression))) fail(expression, "Device classes support only static expressions.");
+        if (ts.isConditionalExpression(nodeOf(expression))) {
+          fail(expression, "`?:` written as a guard is decided once, when the build runs the definition, never on the device. To " +
+            "test on the device, give the rule an arm for each with guards(); to choose when building, make the choice a const.");
+        }
         if (activeGuards.has(value)) fail(expression, "A predicate conjunction cannot contain itself.");
         if (typeof value === "object" && value !== null) activeGuards.add(value);
         const call = callIn(value);

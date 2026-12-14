@@ -476,8 +476,12 @@ export interface GameModel {
 }
 /** `code` is the GAME diagnostic number; 1003 (unsupported) unless the failure has its own. */
 export class InvalidDefinition extends Error {
-  /** `related`: the calls of the definition's own functions that led to `node`, innermost first. */
-  constructor(readonly node: ts.Node, message: string, readonly code = 1003, readonly related: readonly ts.Node[] = []) { super(message); }
+  /**
+   * `related`: the calls of the definition's own functions that led to `node`, innermost first. `notes`: other places the
+   * message concerns, each said in its own words, as where a duplicate was first declared.
+   */
+  constructor(readonly node: ts.Node, message: string, readonly code = 1003, readonly related: readonly ts.Node[] = [],
+    readonly notes: readonly { node: ts.Node; message: string }[] = []) { super(message); }
 }
 
 /**

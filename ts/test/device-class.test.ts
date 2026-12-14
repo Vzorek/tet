@@ -152,7 +152,7 @@ test("frontend rejects unsupported initializers and cross-owner writes with sour
     });`, /A param is setup.number/],
     [`export const game = defineGame({ params: { n: runtime.number({ min: 0, max: 9 }, 10) } });
       const player = deviceClass({ name: "player" });
-      export default definePackage({ root: "full", classes: [player] });`, /value at the start must be a literal integer from 0 through 9/],
+      export default definePackage({ root: "full", classes: [player] });`, /value at the start is 10, outside 0 through 9: it must be a literal integer from 0 through 9/],
     [`const card = deviceClass({ name: "card", guest: true, params: { n: runtime.number({ min: 0, max: 9 }, 1) } });
       const host = deviceClass({ name: "host", state: { local: { seen: number() } } });
       host.onEnter(card, () => host.state.local.seen.add(1));
