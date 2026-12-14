@@ -56,9 +56,9 @@ try {
   await page.locator('#map-image').setInputFiles({ name: 'field.png', mimeType: 'image/png', buffer: png(64, 48) });
   await page.waitForFunction(() => document.getElementById('map-field').style.backgroundImage.startsWith('url('));
   // A dot is dragged elsewhere on the map, and back to the list.
+  // The map draws its dots anew as the root answers, so the dot is found where it is as the mouse goes to it.
   const drag = async (name, x, y) => {
-    const from = await still(name).boundingBox();
-    await page.mouse.move(from.x + 22, from.y + 22); await page.mouse.down();
+    await still(name).hover(); await page.mouse.down();
     await page.mouse.move(x, y, { steps: 8 }); await page.mouse.up();
   };
   await drag('0002', board.x + 400, board.y + 300);
