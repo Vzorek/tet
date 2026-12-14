@@ -142,7 +142,16 @@ of the third-party software built into it:
 
 Tet uses components of [bricks](https://github.com/haberturdeur/bricks), at the commit in `bricks.commit`. Builds fetch it by themselves.
 
-- **To move to another commit**: `scripts/bricks.py pin <commit>`, then `idf.py reconfigure` in each folder of `devices/`.
+- **To move to another commit**: `scripts/bricks.py pin <commit>`. It writes the commit into `bricks.commit` and every
+  manifest. Where ESP-IDF's environment is (`idf.py` on `PATH`) and `BRICKS_DIR` is not set, it then relocks: each
+  `devices/*/dependencies.lock` is written anew by the component manager. Elsewhere, run `scripts/bricks.py relock` on a
+  machine with ESP-IDF, on a copy of the repository, and bring back the locks: they are the only files it changes.
+  `ctest`'s `bricks_commit` (`scripts/bricks.py check`) fails until every manifest and lock names the commit.
+- **Why relock, and not `idf.py reconfigure`**: beside the old lock, or the components it fetched into
+  `managed_components/`, a reconfigure kept the old commit although the manifest named the new one, and the firmware
+  built with the old bricks. `relock` removes both first, configures in a temporary build folder, and keeps the old lock
+  if the component manager fails or the new lock names another commit. Which of the two held the old commit was not
+  found out.
 - **To try a change in bricks**: `export BRICKS_DIR=<checkout>` before configuring. Do not commit the `dependencies.lock` that a firmware's build then writes.
 
 ## Tests

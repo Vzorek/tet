@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """The bricks components that Tet builds with. bricks.commit says which commit of bricks.
 
-    scripts/bricks.py pin COMMIT   uses that commit from now on: bricks.commit and the firmwares' manifests; then
-                                   `idf.py reconfigure` in each of devices/ updates its lock
+    scripts/bricks.py pin COMMIT   uses that commit from now on: bricks.commit and the firmwares' manifests; then, where
+                                   ESP-IDF's idf.py is on PATH, relock
+    scripts/bricks.py relock [DEVICE...]
+                                   has the component manager write each lock of devices/ (or of those named) anew, from
+                                   its manifest; needs idf.py on PATH and no BRICKS_DIR
     scripts/bricks.py check        fails if a manifest or a lock has another commit
     scripts/bricks.py checkout     puts bricks at that commit, or a link to BRICKS_DIR, into .bricks, for what is not
                                    built by CMake (Studio), and prints where
@@ -13,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[1]
 commit_file = root / 'bricks.commit'
@@ -32,7 +36,52 @@ def pin(commit):
     for path in manifests:
         path.write_text(pinned.sub(rf'\g<1>{commit}', path.read_text()))
 
-    print('Now have the component manager update the locks: idf.py reconfigure in each of devices/')
+    if shutil.which('idf.py') and not os.environ.get('BRICKS_DIR'):
+        relock([])
+    else:
+        print('Now relock where ESP-IDF is, without BRICKS_DIR: scripts/bricks.py relock (then commit devices/*/dependencies.lock)')
+
+
+def relock(names):
+    """Writes each firmware's lock anew. `idf.py reconfigure` beside the old lock, or beside the components it fetched
+    (managed_components), kept the old commit although the manifest named another, so both go first; the old lock comes
+    back if the component manager fails."""
+    if os.environ.get('BRICKS_DIR'):
+        sys.exit('Unset BRICKS_DIR: with it, the locks would name a checkout on this computer')
+    if not shutil.which('idf.py'):
+        sys.exit("relock needs ESP-IDF's environment: idf.py on PATH")
+
+    folders = [lock.parent for lock in locks] if not names else [root / 'devices' / name for name in names]
+    unknown = [str(folder.relative_to(root)) for folder in folders if not (folder / 'main/idf_component.yml').exists()]
+    if unknown:
+        sys.exit(f'Not a firmware: {", ".join(unknown)}')
+
+    commit = commit_file.read_text().strip()
+    environment = {name: value for name, value in os.environ.items() if name != 'BRICKS_DIR'}
+    failed = []
+    for folder in folders:
+        lock, old = folder / 'dependencies.lock', None
+        if lock.exists():
+            old = lock.read_bytes()
+            lock.unlink()
+        shutil.rmtree(folder / 'managed_components', ignore_errors=True)
+
+        with tempfile.TemporaryDirectory(prefix='tet-relock-') as build:
+            done = subprocess.run(['idf.py', '-C', folder, '-B', build, f'-DSDKCONFIG={build}/sdkconfig', 'reconfigure'],
+                                  env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        shutil.rmtree(folder / 'managed_components', ignore_errors=True)
+
+        fresh = lock.exists() and {match[2] for match in pinned.finditer(lock.read_text())} == {commit}
+        if done.returncode or not fresh:
+            failed.append(folder.name)
+            print(done.stdout[-4000:], file=sys.stderr)
+            if old is not None:
+                lock.write_bytes(old)
+        else:
+            print(f'{folder.relative_to(root)}/dependencies.lock: bricks {commit}')
+
+    if failed:
+        sys.exit(f'Not relocked, the old lock kept: {", ".join(failed)}')
 
 
 def check():
@@ -74,6 +123,7 @@ def checkout():
 if __name__ == '__main__':
     match sys.argv[1:]:
         case ['pin', commit]: pin(commit)
+        case ['relock', *names]: relock(names)
         case ['check']: check()
         case ['checkout']: print(checkout())
         case _: sys.exit(__doc__)
