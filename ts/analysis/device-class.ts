@@ -3872,7 +3872,7 @@ function readClasses(
     if (!step) continue;
     const name = metadata.keys.find(item => item.key === key)?.name ?? String(key);
     fail(at, `Setup value "${name}" is a timer's delay here, in ms, and a time of the schedule, in seconds ` +
-      `(${placeOf(nodeOf(step)).file}:${placeOf(nodeOf(step)).line}): one of them is 1000 times off. Give each its own setup value.`);
+      `(${placeOf(nodeOf(step)).file}:${placeOf(nodeOf(step)).line}): one of them is 1000 times off. Give each its own setup value.`, setupKeyCode);
   }
   if (shortDelays.length) fail(shortDelays[0], `A timer's delay must be at least ${minScheduleDelay} ms: declare the param's min so.`);
 

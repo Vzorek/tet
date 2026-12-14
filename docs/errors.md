@@ -70,7 +70,7 @@ Tells which classes are hosts of a card.
 
 ### GAME1023
 
-Two setup values have one name and different ranges. Rename one, or make them alike.
+Two setup values have one name and different ranges. Rename one, or make them alike. Or one setup value is both a time of the [schedule](rules.md#schedule), in seconds, and a timer's delay, in ms: give each its own.
 
 ### GAME1024
 

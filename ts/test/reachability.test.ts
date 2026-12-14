@@ -135,8 +135,8 @@ player.on(ring, player.state.local.rings.add(1));
 player.on("go", ring.start(game.params.round));
 export default definePackage({ root: "full", classes: [player], schedule: [{ do: "start", at: gameTime(game.params.round) }] });
 ` });
-  assert.deepEqual(units.filter(line => line.startsWith("1003 ")), [
-    '1003 error game.ts:6 Setup value "round" is a timer\'s delay here, in ms, and a time of the schedule, in seconds ' +
+  assert.deepEqual(units.filter(line => line.startsWith("1023 ")), [
+    '1023 error game.ts:6 Setup value "round" is a timer\'s delay here, in ms, and a time of the schedule, in seconds ' +
       "(game.ts:7): one of them is 1000 times off. Give each its own setup value.",
   ]);
 });
