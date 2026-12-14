@@ -50,6 +50,7 @@ async function main(): Promise<void> {
   }
   if (result.layouts) process.stdout.write(`${result.layouts}\n`);
   if (result.sizes) process.stdout.write(`${formatSizes(result.sizes)}\n`);
+  if (result.flow) process.stdout.write(`${result.flow}\n`);
   for (const diagnostic of result.diagnostics) process.stderr.write(formatDiagnostic(diagnostic));
   // What `tet-ignore` comments quieted, one line each, so that it stays in sight.
   for (const diagnostic of result.ignored ?? []) {

@@ -433,7 +433,26 @@ export interface PackageMetadata {
   timelineEvents?: RootTimelineEvent[];
   /** The invariant bundle, ES5, when a full root checks them (invariants.ts). */
   invariants?: string;
+  /** The game-wide invariants as declared, which the build checks against the rules (invariant-checks.ts). */
+  declaredInvariants?: DeclaredInvariant[];
 }
+/**
+ * A field an invariant reads: field `field` (1-based) of class `cls` (package class index), or the game's shared value
+ * `shared` (1-based slot); `label` is `class.field`.
+ */
+export type InvariantField = { cls: number; field?: number; shared?: number; label: string };
+/** One side of an invariant's comparison: a literal, or an aggregate over the devices. */
+export type InvariantAggregate =
+  | { kind: "literal"; value: number }
+  | { kind: "total"; fields: InvariantField[] }
+  | { kind: "highest" | "lowest"; field: InvariantField }
+  | { kind: "count"; cls: number };
+/** A game-wide invariant: its name, where it is declared, and its check. */
+export type DeclaredInvariant = { name: string; node: ts.Node } & (
+  | { kind: "conserved"; fields: InvariantField[] }
+  | { kind: "exactlyOne"; field: InvariantField }
+  | { kind: "compare"; op: "atMost" | "atLeast" | "equals"; left: InvariantAggregate; right: InvariantAggregate }
+  | { kind: "function" });
 /** A class of guests, run by hosts of its host classes during a visit. */
 export interface GuestClass {
   /** Indexes of the classes whose hosts may run it, in build (name) order. */

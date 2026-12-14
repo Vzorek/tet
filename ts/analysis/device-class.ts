@@ -8,7 +8,7 @@ import {
   InvalidDefinition, InvalidDefinitions, Refusals, applications, callbackPartNames, containerActions, ruleArms, type CallbackEffect, type CallbackPart, type Action, type AdapterDeclaration, type Application, type Callback, type Capture, type Container, type RecordPart, type DeviceTypeBudget, type EnvironmentInitializer, type FieldScope,
   type ArithmeticOp, type Initializer, type GameModel, type NeighborCondition, type NeighborhoodDeclaration, type ObservationKind, type Operand,
   type Operation, type PackageMetadata, type PhysicalField, type ScheduleStep, type Predicate, type TransactionRole,
-  type Corrections, type Late, lates, type RuleArm, type RootTimelineEvent, type SetupKey, type SetupSource, type SharedValue, type DeviceValues, type NamesList, type Nested, sharedKinds, sharedOperations, type Target,
+  type Corrections, type Late, lates, type RuleArm, type RootTimelineEvent, type SetupKey, type SetupSource, type SharedValue, type DeviceValues, type DeclaredInvariant, type NamesList, type Nested, sharedKinds, sharedOperations, type Target,
 } from "./game-model.js";
 import { deviceLimits } from "./device-limits.js";
 import { familyMembers, interfaceNames } from "./device-types.js";
@@ -3906,8 +3906,9 @@ function readClasses(
     report(problem.node ?? exportNode, problem.code ?? frameSizeCode, problem.message, ts.DiagnosticCategory.Error);
   }
   // Only a full root holds every device's state to check them against.
+  const declaredInvariants: DeclaredInvariant[] = [];
   const invariants = attempt(() => invariantBundle({
-    definition, fail,
+    definition, fail, declared: declaredInvariants,
     classes: games.map(({ definition, game }) =>
       ({ definition, name: game.classInfo!.name, fields: game.fields, guest: !!game.guest })),
     shared: sharedValues, root: "game",
@@ -3947,6 +3948,7 @@ function readClasses(
     }
   }
   if (invariants && uploaded) metadata.invariants = invariants;
+  if (declaredInvariants.length) metadata.declaredInvariants = declaredInvariants;
   return lowered;
 
   /**

@@ -1,11 +1,13 @@
-import { definePackage, deviceClass, invariant, total, exactlyOne, conserved, number } from "../authoring.js";
+import { definePackage, deviceClass, invariant, total, conserved, number } from "../authoring.js";
 
 // Game invariants under a full root (docs/rules.md), for
 // full_final_schwi_tests: a player's ectoplasm is local and its score global; one token goes round, taken and dropped,
 // that exactly one player should hold. The root warns when a player holds too much ectoplasm (per device), when the
 // players' scores add up past 4 (an aggregate), when the token is held by none or two (escrow), and when a player's
 // score is above its ectoplasm (a function of the whole game). Gems never change, so they are conserved; with them and
-// four other fields a player has eight, for the check at scale (`invariants_at_scale`).
+// four other fields a player has eight, for the check at scale (`invariants_at_scale`). The token's invariant is a
+// function, not `exactlyOne`: the build refuses `exactlyOne` when no device holds the token at the start and a rule
+// takes or drops it alone (docs/rules.md#invariants), which this fixture does on purpose, to see the root warn.
 
 export const player = deviceClass({
   name: "player",
@@ -35,7 +37,7 @@ export default definePackage({
   classes: [player],
   adapters: { player: { generic: "./player-generic.ts" } },
   invariants: [
-    invariant("one token", exactlyOne(player.state.local.token)),
+    invariant("one token", game => game.player.filter(({ state }) => state.token !== 0).length === 1),
     invariant("score in play", total(player.state.global.score).atMost(4)),
     invariant("gems conserved", conserved(player.state.local.gems)),
     invariant("score follows ectoplasm", game => game.player.every(({ state }) => state.score <= state.ecto)),

@@ -23,6 +23,7 @@ It is in `ts/analysis/`; `compileGame` in `game-compiler.ts` does all after the 
 5. **Measure.** Limits of devices (`device-limits.ts`), of one radio message (`partial-frames.ts`), of the timeline (`timeline-budget.ts`), of the journal for ticks under a second apart (`tick-cost.ts`), of a card (`card-layout.ts`); what can never happen, such as an event no device adapter fires, and fields nothing reads (`reachability.ts`); and each class is loaded into a device's JavaScript engine and rendered once there: in Studio, by `tet`, and by the command above when Studio's simulator is built (or named in `TET_ENGINE`). Without the engine, a warning says that whether the classes fit was not checked.
 6. **Write.** Rules become JavaScript for mQuickJS (`runtime-game.ts`), screens are bundled (`adapter-core.ts`), and all goes into a [package](storage.md#game) (`runtime-package.ts`), which starts with the [format version](storage.md#format-version) of this Tet (`format.ts`). The build says what takes its bytes: see [package size](#package-size).
 7. **Setups.** Each `createSetup` of the project's [setup files](setups.md), which run with the game in step 2, is checked with its `setParams` and link calls against the package's setup values and classes, and becomes `setup-<number>.json` (`setup-file.ts`).
+8. **Invariants.** The game's [invariants](rules.md#invariants) against each rule, each transaction and each setup's start (`invariant-checks.ts`), with Z3 where a rule computes.
 
 NOTE: building a game runs its code on your computer.
 
@@ -78,7 +79,19 @@ Studio then plays the package on the runtime itself, built as WebAssembly from `
 - **`--proof-limit <n>`**: how much work Z3 may do; 0 for none.
 - **`--adapter <class>:<device type>=<file>`**: a screen from elsewhere.
 
-It prints each class's state layout, then the messages, each with the places it relates to and the link to its code's section of [Errors and limits](errors.md#messages), then one line for each warning that a [`tet-ignore`](errors.md#ignoring-a-warning) comment quieted. `game-diagnostics.ts` lists the codes, links them, and reads those comments.
+It prints each class's [state layout](storage.md#state), what takes the package's bytes ([package size](#package-size)), then the flow of its numbers, for information:
+
+```
+flow box
+  wares: lowered by trade box.enter_truck, trade truck.buy, never raised
+  seen: set by enter(truck)
+trade box.enter_truck keeps box.wares + box.received + truck.cargo (proven)
+```
+
+- **`flow <class>`**: each number of its state that a rule writes, and the rules that raise it, lower it or set it, a transaction's half as `trade <name>`. `never raised` and `never lowered` mark a number that only falls, such as stock nothing refills, or only grows.
+- **`trade <name> keeps <fields>`**: the smallest sets of numbers, at least one of each side, whose sum the transaction's two halves leave as it was when it settles. The build finds them by its own arithmetic and Z3 proves each; `not proven` when proofs are off, or the halves do what the build cannot see into. A trade without such a line moves nothing from one side to the other, or loses some of it on the way: declare `conserved` to have it checked.
+
+Then it prints the messages, each with the places it relates to and the link to its code's section of [Errors and limits](errors.md#messages), then one line for each warning that a [`tet-ignore`](errors.md#ignoring-a-warning) comment quieted. `game-diagnostics.ts` lists the codes, links them, and reads those comments.
 
 ## The same bytes
 

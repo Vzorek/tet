@@ -13,30 +13,35 @@ import { formatDiagnostic } from "../analysis/project.js";
 // out, and what the bundle it compiles finds over a root's snapshot rows.
 const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
 
-async function build(source: string, root = "full") {
+async function build(source: string, root = "full", options: { resourceLimit?: number; setup?: string } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "tet-invariants-"));
   try {
     await writeFile(join(dir, "package.json"), '{"type":"module"}');
     await writeFile(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: {
       strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true,
-    }, include: ["game.ts"] }));
+    }, include: ["game.ts", ...options.setup ? ["setup.ts"] : []] }));
+    if (options.setup) {
+      await writeFile(join(dir, "setup.ts"), `import { createSetup } from ${JSON.stringify(authoring)};
+        import * as rules from "./game.js";
+        ${options.setup}`);
+    }
     await writeFile(join(dir, "game.ts"), `
-      import { definePackage, deviceClass, setup, invariant, total, highest, lowest, count, exactlyOne, conserved, device, number } from ${JSON.stringify(authoring)};
+      import { definePackage, deviceClass, setup, transaction, event, all, invariant, total, highest, lowest, count, exactlyOne, conserved, device, number } from ${JSON.stringify(authoring)};
       export const player = deviceClass({ name: "player", state: {
-        local: { ecto: number({ min: 0, max: 100 }, 10), token: number({ min: 0, max: 1 }, 0), seen: device() },
+        local: { ecto: number({ min: 0, max: 100 }, 10), token: number({ min: 0, max: 1 }, 1), seen: device() },
         ${root === "full" ? "global" : "neighborhood"}: { score: number(0) },
       } });
       player.on("bust", player.state.local.ecto.add(1));
       ${source.replaceAll("ROOT", root)}
     `);
     const out = join(dir, "out");
-    const result = await buildGame(join(dir, "tsconfig.json"), out, { resourceLimit: 0 });
+    const result = await buildGame(join(dir, "tsconfig.json"), out, { resourceLimit: options.resourceLimit ?? 0 });
     // Not whether the classes fit a device, which only a build without the devices' engine says.
     const format = (category: number) => result.diagnostics.filter(item => item.category === category &&
       !String(item.messageText).startsWith("Not checked:")).map(item => formatDiagnostic(item)).join("");
     const bundle = result.files.find(file => file.endsWith("invariants.js"));
     const bytes = result.files.length ? await readFile(join(out, "package.bin")) : undefined;
-    return { errors: format(1), warnings: format(0), bundle: bundle && await readFile(bundle, "utf8"), bytes };
+    return { errors: format(1), warnings: format(0), bundle: bundle && await readFile(bundle, "utf8"), bytes, flow: result.flow ?? "" };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -163,4 +168,79 @@ test("malformed invariants are refused", async () => {
     assert.match(errors, message);
     assert.equal(bundle, undefined);
   }
+});
+
+// What the build proves of conserved and exactlyOne against the rules, and of comparisons that never hold (GAME1035).
+const shop = `
+  export const shop = deviceClass({ name: "shop", state: { local: {
+    gold: number({ min: 0, max: 1000 }, 100), bank: number({ min: 0, max: 1000 }, 0), price: number({ min: 1, max: 20 }, 10),
+  } } });`;
+const proving = { resourceLimit: 10_000_000 };
+
+test("a rule that makes or destroys a conserved field alone breaks it; moving it between them does not", async () => {
+  const { errors } = await build(`${shop}
+    player.on("dig", player.state.local.ecto.add(1));
+    shop.on("save", [shop.state.local.gold.subtract(5), shop.state.local.bank.add(5)])
+      .precondition(all(shop.state.local.gold.atLeast(5), shop.state.local.bank.atMost(995)));
+    export default definePackage({ root: "full", classes: [player, shop], invariants: [
+      invariant("ecto", conserved(player.state.local.ecto, shop.state.local.gold, shop.state.local.bank)),
+    ] });`, "full", proving);
+  assert.match(errors, /game\.ts\(\d+,\d+\): error GAME1035: Breaks invariant "ecto": bust changes the total of player\.ecto, shop\.gold, shop\.bank on one device alone/);
+  assert.match(errors, /game\.ts\(\d+,\d+\): error GAME1035: Breaks invariant "ecto": dig changes the total/);
+  assert.doesNotMatch(errors, /save/);
+});
+
+test("a transaction whose halves move as much keeps a conserved total; one whose message entry stops short does not", async () => {
+  const trade = (answer: string) => `${shop}
+    export const buyer = deviceClass({ name: "buyer", state: { local: { coins: number({ min: 0, max: 100 }, 50) } } });
+    const buy = transaction({ onPart: "assumeFailed", answer: { price: ${answer} } });
+    buyer.onEnter(shop.near, buy
+      .request(buy.answer.price.atLeast(1), buyer.state.local.coins.subtract(buy.answer.price))
+      .response(shop.state.local.gold.add(shop.state.local.price)));
+    export default definePackage({ root: "full", classes: [player, shop, buyer], invariants: [
+      invariant("coins", conserved(buyer.state.local.coins, shop.state.local.gold)),
+    ] });`;
+  const balanced = await build(trade("shop.state.local.price"), "full", proving);
+  const short = await build(trade("event.u32(0, 5, shop.state.local.price)"), "full", proving);
+  assert.doesNotMatch(balanced.errors, /coins/);
+  assert.match(balanced.flow, /^trade buyer\.enter_shop keeps buyer\.coins \+ shop\.gold \(proven\)$/m);
+  assert.match(short.errors, /GAME1035: Breaks invariant "coins": transaction buyer\.enter_shop, settled, changes the total of buyer\.coins, shop\.gold\. Let one half take what the other gives\. A message entry stops at its min and max/);
+  assert.doesNotMatch(short.flow, /^trade /m);
+});
+
+test("exactlyOne: held by one device at the start, passed only in a transaction", async () => {
+  const token = (field: string) => `player.state.local.${field}`;
+  const { errors } = await build(`
+    player.on("drop", ${token("token")}.set(0)).precondition(${token("token")}.atLeast(1));
+    player.onEnter(player.near, transaction({ onPart: "assumeFailed" })
+      .request(${token("token")}.atLeast(1), ${token("token")}.subtract(1)).response(${token("token")}.add(1)));
+    export default definePackage({ root: "full", classes: [player], invariants: [invariant("one", exactlyOne(${token("token")}))] });`,
+  "full", proving);
+  assert.match(errors, /GAME1035: Breaks invariant "one": drop changes who holds player\.token on one device alone/);
+  assert.doesNotMatch(errors, /enter_player/);
+
+  const nobody = await build(`
+    export const king = deviceClass({ name: "king", state: { local: { crown: number({ min: 0, max: 5 }, 0) } } });
+    export default definePackage({ root: "full", classes: [player, king], invariants: [invariant("king", exactlyOne(king.state.local.crown))] });`);
+  assert.match(nobody.errors, /GAME1035: Invariant "king" does not hold at the start: king\.crown starts at 0 on every device, so none holds it/);
+
+  const fromSetup = (links: string) => build(`
+    export const king = deviceClass({ name: "king", state: { local: { crown: number(setup.number({ min: 0, max: 1 })) } } });
+    export default definePackage({ root: "full", classes: [player, king], invariants: [invariant("king", exactlyOne(king.state.local.crown))] });`,
+  "full", { setup: `const setup = createSetup(rules, { number: 2, name: "court" });
+    const king = setup.materialize(rules.king);
+    ${links}
+    export default setup;` });
+  assert.equal((await fromSetup(`king.linkByName("A", { crown: 1 }); king.linkByName("B", { crown: 0 });`)).errors, "");
+  assert.match((await fromSetup(`king.linkByName("A", { crown: 1 }); king.linkByName("B", { crown: 1 });`)).errors,
+    /GAME1035: Invariant "king" does not hold at the start of setup 2 \(court\): 2 of its devices of class king start with king\.crown other than 0/);
+});
+
+test("a comparison that holds for no devices is refused", async () => {
+  const { errors } = await build(`export default definePackage({ root: "full", classes: [player], invariants: [
+    invariant("cap", total(player.state.local.ecto).atMost(-5)),
+    invariant("fine", total(player.state.local.ecto).atMost(5)),
+  ] });`);
+  assert.match(errors, /GAME1035: Invariant "cap" never holds: its left side is at least 0 and its right side -5/);
+  assert.doesNotMatch(errors, /fine/);
 });

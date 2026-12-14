@@ -3,7 +3,9 @@ import { refOf, type Call } from "./authoring.js";
 import { argOf, argsOf, callIn, itemsOf, literalOf, ownerOf, type Definition, type Expr } from "./definition.js";
 import { es5Violations } from "./adapter-core.js";
 import { utf8Length } from "./setup-keys.js";
-import { InvalidDefinition, type Field, type SharedValue } from "./game-model.js";
+import {
+  InvalidDefinition, type DeclaredInvariant, type Field, type InvariantAggregate, type InvariantField, type SharedValue,
+} from "./game-model.js";
 
 /** GAME1017: a malformed invariant (error), or invariants that nothing checks in this package (warning). */
 export const invariantCode = 1017;
@@ -17,6 +19,8 @@ export interface InvariantReader {
   shared: readonly SharedValue[];
   root: string | undefined;
   fail(where: Expr | Call | undefined, message: string, code?: number): never;
+  /** Gets each game-wide invariant as declared, for the build's checks of the rules against them. */
+  declared?: DeclaredInvariant[];
 }
 
 /** One invariant, lowered: its name and an ES5 function expression (`of` set: over one state of that class). */
@@ -64,6 +68,25 @@ export function invariantBundle(
     const { owner, found } = fieldRef(input);
     return JSON.stringify([owner.name, found.name]);
   };
+  // The field as the build's checks name it: by class index and field index, or shared slot.
+  const described = (input: Expr): InvariantField => {
+    const { owner, found } = fieldRef(input);
+    const cls = reader.classes.indexOf(owner);
+    const shared = reader.shared.indexOf(found as SharedValue);
+    return { cls, ...shared >= 0 ? { shared: shared + 1 } : { field: owner.fields.indexOf(found as Field) + 1 },
+      label: `${owner.name}.${found.name}` };
+  };
+  const describedAggregate = (input: Expr | undefined): InvariantAggregate => {
+    if (typeof input?.value === "number") return { kind: "literal", value: input.value };
+    const call = callIn(input?.value)!;
+    switch (call.kind) {
+      case "total": return { kind: "total", fields: argsOf(call).map(described) };
+      case "highest": case "lowest": return { kind: call.kind, field: described(argOf(call, 0)!) };
+      default: return { kind: "count", cls: reader.classes.indexOf(classOf(argOf(call, 0)!)!) };
+    }
+  };
+  let declaredAt: Expr | undefined;
+  let declaredName = "";
   // The field's total in the devices' initial states: the root's `start(class index, value index)`.
   const initial = (input: Expr) => {
     const { owner: { name }, found: { name: key }, section, initial: value } = fieldRef(input);
@@ -88,17 +111,26 @@ export function invariantBundle(
     fail(input, "Compare an aggregate (total, highest, lowest, count) with a literal number or another aggregate.", invariantCode);
   };
   const check = (input: Expr | undefined): string => {
-    if (input && typeof input.value === "function") return lower(reader, input);
+    const name = declaredName;
+    const node = reader.definition.node(declaredAt!.at);
+    if (input && typeof input.value === "function") {
+      reader.declared?.push({ name, node, kind: "function" });
+      return lower(reader, input);
+    }
     const call = callIn(input?.value);
     const kind = call?.kind;
     const comparisons: Record<string, string> = { "Aggregate.atMost": "<=", "Aggregate.atLeast": ">=", "Aggregate.equals": "===" };
     let body: string;
     if (call && kind && comparisons[kind]) {
       body = `${aggregate(ownerOf(call))} ${comparisons[kind]} ${aggregate(argOf(call, 0))}`;
+      reader.declared?.push({ name, node, kind: "compare", op: kind.slice("Aggregate.".length) as "atMost",
+        left: describedAggregate(ownerOf(call)), right: describedAggregate(argOf(call, 0)) });
     } else if (call && kind === "exactlyOne") {
       body = `holders(g, ${field(argOf(call, 0)!)}) === 1`;
+      reader.declared?.push({ name, node, kind: "exactlyOne", field: described(argOf(call, 0)!) });
     } else if (call && kind === "conserved") {
       body = `total(g, [${argsOf(call).map(field).join(", ")}]) === ${argsOf(call).map(initial).join(" + ")}`;
+      reader.declared?.push({ name, node, kind: "conserved", fields: argsOf(call).map(described) });
     } else {
       fail(input, "An invariant checks a function, an aggregate comparison, exactlyOne or conserved.", invariantCode);
     }
@@ -122,7 +154,9 @@ export function invariantBundle(
     if (!call || call.args.length !== 2) {
       fail(element, "Declare each game-wide invariant with invariant(name, check).", invariantCode);
     }
-    lowered.push({ name: named(argOf(call, 0)), check: check(argOf(call, 1)) });
+    declaredName = named(argOf(call, 0));
+    declaredAt = element;
+    lowered.push({ name: declaredName, check: check(argOf(call, 1)) });
   }
   if (!lowered.length) return;
 

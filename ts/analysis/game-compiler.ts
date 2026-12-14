@@ -23,6 +23,7 @@ import { timelineDiagnostics } from "./timeline-budget.js";
 import { applyIgnores } from "./game-diagnostics.js";
 import { reachabilityFindings, unlinkedClasses, type Finding } from "./reachability.js";
 import { ruleLifetimeDiagnostics } from "./rule-lifetime.js";
+import { flowSummary, invariantProblems, invariantRulesCode } from "./invariant-checks.js";
 import { verifyScopedPackage, applyScopedVerification, applyRootVerification, type ScopedOperationVerification, type ScopedRootVerification } from "./scoped-verification.js";
 import { InvalidDefinition, InvalidDefinitions, maxRefusals, operationPredicates, ruleArms, type GameModel as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type SetupKey, type DeviceTypeBudget, type DistanceThreshold, type DeviceValues, type Late, type RootTimelineEvent } from "./game-model.js";
 
@@ -94,6 +95,8 @@ export interface CompileResult {
   rootVerification?: ScopedRootVerification;
   /** The printout of each class's state layout (docs/storage.md). */
   layouts?: string;
+  /** The flow of each class's numbers, and the totals each transaction keeps, for the build printout (docs/compiler.md). */
+  flow?: string;
   /**
    * The names table's lines after its header (docs/compiler.md): for the admin's live view only,
    * never in the package. The filesystem build writes it as `names.txt` with the package's SHA-256 first.
@@ -336,13 +339,20 @@ async function compileProgram(program: ts.Program, options: BuildOptions, host: 
   ];
   // Setup files, against the game as built: a root would refuse a setup that does not fit it.
   const setups = definition ? readSetups(definition, runtimePackage, diagnostics) : [];
+  // The declared invariants against the rules and the setups (docs/rules.md#invariants).
+  for (const problem of await invariantProblems(games, setups, options.resourceLimit)) {
+    diagnostics.push({ ...diagnostic(problem.node ?? problem.declaration, invariantRulesCode, problem.message, !problem.unsure),
+      ...problem.node ? { relatedInformation: [{ ...diagnostic(problem.declaration, invariantRulesCode, "The invariant."),
+        category: ts.DiagnosticCategory.Message }] } : {} });
+  }
   if (diagnostics.some(isError)) return { diagnostics, verification, rootVerification };
   if (definition) diagnostics.push(...unlinkedClasses(definition, runtimePackage).map(findingDiagnostic));
   artifacts.push(...setups.map(setup => ({ name: `setup-${setup.number}.json`, content: JSON.stringify({ ...setup, file: undefined }, null, 2) + "\n" })));
   const printout = [...games.map(g => formatLayout(g.classInfo?.name ?? "game", layoutOf(g)) +
     (g.literals ?? []).map(({ name, value }) => `\n  param ${name} = ${value}, fixed at build`).join("")),
     ...budgets.printout ? [budgets.printout] : []].join("\n");
-  return { diagnostics, artifacts, runtimePackage, verification, rootVerification, layouts: printout, sizes,
+  const flow = await flowSummary(games, options.resourceLimit);
+  return { diagnostics, artifacts, runtimePackage, verification, rootVerification, layouts: printout, sizes, ...flow ? { flow } : {},
     names: namesTable(games, shared?.keys ?? [], shared?.shared ?? [], shared?.devices), setups };
 }
 

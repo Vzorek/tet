@@ -111,6 +111,10 @@ A rule's condition always holds, for every value in the declared ranges of what 
 
 A rule stops working after so many times. Its condition needs a counter that only grows (only `add` writes it) to be at most a limit that its own `add` would carry past the counter's maximum, so after that many times the whole rule is refused, not just the add stopped. The message says how many. Drop the condition: the counter stops at its maximum by itself.
 
+### GAME1035
+
+A rule breaks an [invariant](rules.md#invariants), or it never holds. At a rule: it changes a `conserved` total, or who holds an `exactlyOne` field, on one device alone; move it in a transaction. At a transaction: its two halves do not move as much, often because a message entry stops at its max. At the invariant: a comparison that holds for no devices, or an `exactlyOne` field that no device, or more than one, holds at the start. As a warning: the rule does what the build cannot see into, such as JavaScript.
+
 ### GAME1090
 
 A `tet-ignore` comment names no code, a code the build does not give, or quiets nothing. Remove it, or correct its code.

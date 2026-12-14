@@ -1106,9 +1106,15 @@ export declare function highest(field: InvariantField): Aggregate;
 export declare function lowest(field: InvariantField): Aggregate;
 /** How many devices of the class the run has; not of a guest class. */
 export declare function count(cls: DeviceClass<any, any, any>): Aggregate;
-/** Escrow: exactly one device of the field's class holds it (a value other than 0, a device id present). */
+/**
+ * Escrow: exactly one device of the field's class holds it (a value other than 0, a device id present). The build checks
+ * that one can at the start, and that only a transaction passes it (docs/rules.md#invariants).
+ */
 export declare function exactlyOne(field: InvariantField): InvariantCheck;
-/** Escrow: the fields' total equals their total in the devices' initial states. */
+/**
+ * Escrow: the fields' sum over the devices equals its sum over their starting states. The build checks that no rule of
+ * one device changes it, and that each transaction's halves move as much (docs/rules.md#invariants).
+ */
 export declare function conserved(...fields: readonly InvariantField[]): InvariantCheck;
 /** A named game invariant, for `definePackage({ invariants })`. */
 export interface GameInvariant { readonly [gameInvariantBrand]: true }

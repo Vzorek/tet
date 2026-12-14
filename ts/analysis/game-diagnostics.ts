@@ -4,7 +4,7 @@ import ts from "typescript";
 
 /** Every code the build gives: each has its section in docs/errors.md. A new code is added here and there together. */
 export const gameCodes: readonly number[] = [
-  1003, 1004, 1005, 1011, 1012, 1013, 1014, 1015, 1017, 1018, 1019, 1020, 1022, 1023, 1024, 1025, 1026, 1030, 1031, 1032, 1033, 1034, 1090, 1099,
+  1003, 1004, 1005, 1011, 1012, 1013, 1014, 1015, 1017, 1018, 1019, 1020, 1022, 1023, 1024, 1025, 1026, 1030, 1031, 1032, 1033, 1034, 1035, 1090, 1099,
 ];
 
 /** The build itself failed, not because of the game: a bug in Tet (docs/errors.md#game1099). */
