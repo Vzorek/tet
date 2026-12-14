@@ -38,8 +38,8 @@ export function ownComponents(game: GameModel): number[] {
 
 /**
  * The handler entries of a class's parts in transactions, after its events, rules and reactions, by transaction code:
- * the responder's rule (`api.respond`, always) and its making of the answer (`api.answer`, with one), then the
- * initiator's request and test of the answer (`api.settled`, `api.check`), when declared. Their captures are the
+ * the responder's rule (`api.respond`, always) and its making of the answer (`api.respond` part 1, with one), then the
+ * initiator's request and test of the answer (`api.settled`, part 1 or 2), when declared. Their captures are the
  * transaction's words: the data and the offer, then for the request and its test the answer; a
  * responder's rule then the physical values it reads.
  */
@@ -124,9 +124,12 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
   // amount (0: the literal) and whether it moves only as much as fits; the data's ranges.
   for (const part of parts) {
     const role = part.role === "initiator" ? 1 : 2;
-    // Its name for the render of a failed trade: the event that starts it.
-    lines.push(`  api.transaction(${part.code}, ${role}, ${part.onPart === "loss" ? 0 : 1}, ${part.giveUpAfter}, ${part.counterpart}, ` +
-      `${JSON.stringify(part.name.slice(part.name.indexOf(".") + 1))});`);
+    // Its name for the render of a failed trade, the event that starts it: only where a render is told of one, on the
+    // initiator's side of a class that is not a guest (a guest has no screen). Every byte of the logic counts against
+    // the device's memory.
+    const named = part.role === "initiator" && !game.guest;
+    lines.push(`  api.transaction(${part.code}, ${role}, ${part.onPart === "loss" ? 0 : 1}, ${part.giveUpAfter}, ${part.counterpart}` +
+      `${named ? `, ${JSON.stringify(part.name.slice(part.name.indexOf(".") + 1))}` : ""});`);
     for (const leg of part.legs) {
       lines.push(`  api.leg(${part.code}, ${role}, ${leg.field}, ${leg.amount}, ${Number(leg.gives)}, ${leg.datum ?? 0}, ${Number(!!leg.upTo)});`);
     }
@@ -134,7 +137,7 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     // Its messages' entries, offer (1) then answer (2): the range, and the field its sender passes on (its index + 1).
     for (const [message, list] of [[1, part.offer ?? []], [2, part.answer ?? []]] as const) {
       for (const entry of list) {
-        lines.push(`  api.transactionMessage(${part.code}, ${role}, ${message}, ${entry.min}, ${entry.max}, ${entry.passOn ?? 0});`);
+        lines.push(`  api.transactionData(${part.code}, ${role}, ${entry.min}, ${entry.max}, 1, ${message}, ${entry.passOn ?? 0});`);
       }
     }
   }
@@ -200,7 +203,10 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
   }
   for (const rule of transactionRules(game)) {
     const entry = entries.length + 1;
-    lines.push(`  api.${rule.kind}(${entry}, ${rule.code}${rule.kind === "check" ? `, ${Number(!!rule.late)}` : ""});`);
+    // Two exports for the four parts: the responder's rule and answer, the initiator's action and test (1, late 2).
+    const part = { respond: "respond", answer: "respond", settled: "settled", check: "settled" }[rule.kind];
+    const which = rule.kind === "answer" ? ", 1" : rule.kind === "check" ? `, ${rule.late ? 2 : 1}` : "";
+    lines.push(`  api.${part}(${entry}, ${rule.code}${which});`);
     define(entry, rule.captures, false);
     addRule(rule, transactionMode);
     if (rule.reply) entries[entry - 1].reply = { code: rule.code, args: rule.reply };

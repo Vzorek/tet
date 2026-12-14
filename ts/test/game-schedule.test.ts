@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import ts from "typescript";
+import { beforeLate } from "./package-tail.js";
 import { buildGame } from "../analysis/game-build.js";
 
 // The game's schedule, definePackage({ schedule }) (docs/rules.md#schedule).
@@ -33,7 +34,8 @@ export default definePackage({ root: "partial", classes: [player], schedule: [${
 }
 
 /** The package's schedule, its last bytes: per step action, clock, flags and time. */
-function steps(bytes: Buffer, count: number) {
+function steps(package_: Buffer, count: number) {
+  const bytes = beforeLate(package_);
   const at = bytes.length - count * 7;
   assert.equal(bytes[at - 1], count, "the step count before the steps");
   return Array.from({ length: count }, (_, i) => {

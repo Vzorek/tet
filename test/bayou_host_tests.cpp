@@ -1147,9 +1147,11 @@ void rendering_a_visit(Field& field) {
     require(field.visit(host, card, "").outcome == Outcome::Committed);
     host.tick(field._now);
     require(reader._shown == served + " card " + std::to_string(card.id()) + " done");
+    // The box's onEnter trade with the empty truck was refused: the render after the visit's is told, and the box
+    // counts it.
     field.run(field._now + tet::test::Node::render_period_ms);
     host.tick(field._now);
-    require(reader._shown == served + " card " + std::to_string(card.id()));
+    require(reader._shown == served + " failed 1 card " + std::to_string(card.id()));
     reader._guest.reset();
 
     // An idle host renders when its period passes, not at every tick: 10 s of ticks every 20 ms.

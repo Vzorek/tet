@@ -33,10 +33,13 @@ test("card trucks: a truck loads and buys at North, and unloads at South", async
   assert.deepEqual(played.failures, []);
   assert.deepEqual(visits(played), ["Truck 1 Committed", "Truck 1 Committed", "Truck 1 Committed",
     "Truck 2 Committed", "Truck 2 Committed"]);
-  // The box shows the card on its reader, by its id once read, and that its visit is done; then that it went. Truck 2's
-  // unload is refused, as it carries nothing, yet its docking at South is on the card.
+  // The box shows the card on its reader, by its id once read; then that it went. Truck 1 docks empty, so each of its
+  // visits' trades with the box is refused, which the box counts: the render after each visit's is told of the
+  // failure, and replaces its "done" within the half second a change is sampled at. Truck 2's unload is refused, as it
+  // carries nothing, yet its docking at South is on the card.
   assert.deepEqual(played.changes.filter(change => change.includes("North")),
-    ["1 s, North: 0", "3.5 s, North: 0 card 18838586654721 done", "5 s, North: 0"]);
+    ["1 s, North: 0", "3.5 s, North: 0 failed 1 card 18838586654721", "4 s, North: 0 failed 2 card 18838586654721",
+      "5 s, North: 0 failed 2"]);
 });
 
 /**

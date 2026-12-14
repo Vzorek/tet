@@ -658,7 +658,7 @@ test("a callback gets the parts it names, and must name them", async () => {
   assert.match((await refused("({ loca }: any) => {}")).join(), /"loca" is none/);
   // A part the handler cannot give is refused where the types do not see it.
   assert.match((await refused("({ neighbor }: any) => {}")).join(), /binds no neighbor/);
-  assert.match((await compile(readsProject('player.on("buy", sale().request(run(({ physical }) => {}))).precondition(stand);'))).errors.join(), /reads no physical state/);
+  assert.match((await compile(readsProject('player.on("buy", sale().request(run(() => true), run(({ physical }) => {}))).precondition(stand);'))).errors.join(), /reads no physical state/);
   assert.match((await refused("({ inputs }) => {}")).join(), /'inputs' does not exist/);
 
   const { games, errors } = await compile(`import { definePackage, defineGame, deviceClass, literal, run, event, Flag, Sum, Max, device, number, ring } from ${authoringImport};
@@ -787,7 +787,9 @@ test("run() marks a JS callback: anywhere else a function is refused, or is the 
     "sequence(player.state.local.gold.set(1), match(player.state.local.gold).when(1, guards().else(step)))", "guards().else([step])"]) {
     for (const body of [`player.on("e", ${action} as any);`, `player.onEnter(stall, () => ${action} as any);`,
       `player.on("e", sale().request(${action} as any)).precondition(stand);`]) {
-      assert.match(await build(step + body), /it cannot be in a sequence|not assignable to type 'ActionTree'/, body);
+      // A request takes its test and its action, and does not branch: either refusal stops it too.
+      assert.match(await build(step + body),
+        /it cannot be in a sequence|not assignable to type 'ActionTree'|A request does not branch|takes a condition and an action/, body);
     }
   }
 });

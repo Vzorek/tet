@@ -133,7 +133,7 @@ test("transactions build under either setting of corrections", async () => {
   // Classes are coded by name: ghost 1, player 2, the game 3; the player initiates against class index 0, the ghost.
   const split = await build(source(""), 2);
   assert.equal(split.errors, "");
-  assert.match(split.logic, /api\.transaction\(1, 1, 0, 30000, 0\);/);
+  assert.match(split.logic, /api\.transaction\(1, 1, 0, 30000, 0, "give"\);/);
   assert.ok(!split.logic.includes("phase === 2"), split.logic);
 
   // Its rules write local fields only.
@@ -142,7 +142,7 @@ test("transactions build under either setting of corrections", async () => {
 
   const always = await build(source(`, corrections: "liveCorrections"`), 2);
   assert.equal(always.errors, "");
-  assert.match(always.logic, /api\.transaction\(1, 1, 0, 30000, 0\);/);
+  assert.match(always.logic, /api\.transaction\(1, 1, 0, 30000, 0, "give"\);/);
 });
 
 test("every journal record fits one uplink event, 1,427 bytes (GAME1013)", () => {

@@ -573,14 +573,16 @@ std::vector<std::uint8_t> with_invariant(std::vector<std::uint8_t> package) {
     const std::string code = R"(({ names: ["a hundred left"], shared: ["hp"],
         classes: [{ name: "altar", fields: [] }, { name: "shrine", fields: [] }, { name: "game", fields: [] }],
         check: function (game) { return game.game[0].state.hp >= 100 ? [] : [[0, false]]; } }))";
-    // The package ends with the invariants' empty str32 and the schedule's step count, 0.
-    require(package.size() >= 5 && package.back() == 0, "the package has no schedule");
-    package.resize(package.size() - 5);
+    // The package ends with the invariants' empty str32, the schedule's step count, 0, and the late events' count, 0.
+    require(package.size() >= 6 && package.back() == 0 && package[package.size() - 2] == 0,
+            "the package has no schedule and no late setting");
+    package.resize(package.size() - 6);
 
     for (unsigned i = 0; i < 4; ++i)
         package.push_back(static_cast<std::uint8_t>(code.size() >> 8 * i));
 
     package.insert(package.end(), code.begin(), code.end());
+    package.push_back(0);
     package.push_back(0);
     return package;
 }

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
+import { beforeLate } from "./package-tail.js";
 import { buildGame } from "../analysis/game-build.js";
 import { formatDiagnostic } from "../analysis/project.js";
 
@@ -71,7 +72,8 @@ test("a full root's package carries its invariants, which check per device and g
   assert.equal(errors, "");
   assert.equal(warnings, "");
   // The package ends with the bundle as a str32, then an empty schedule.
-  assert.equal(bytes!.subarray(bytes!.length - 1 - Buffer.byteLength(bundle!), -1).toString("utf8"), bundle);
+  const head = beforeLate(bytes!);
+  assert.equal(head.subarray(head.length - 1 - Buffer.byteLength(bundle!), -1).toString("utf8"), bundle);
 
   // Two players, the token held once, a score: everything holds.
   assert.deepEqual(check(bundle!, [[7, 10, 1, 0, 1], [8, 10, 0, 0, 0]]), []);

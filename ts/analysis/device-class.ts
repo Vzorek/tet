@@ -2903,8 +2903,10 @@ export function readDeviceClasses(
         seen.add(value);
         const ref = refOf(value);
         if (ref) {
-          // The response reads the initiator only through the offer; in a visit, a host and its guest read each other.
-          if (response && !same && !game.guest && !other.game.guest && ref.kind === "field" && ref.section !== "physical" && fieldOf(value)?.cls === definition) {
+          // The response reads the initiator only through the offer; in a visit, a host and its guest read each other. A
+          // game param is both sides' own.
+          if (response && !same && !game.guest && !other.game.guest && ref.kind === "field" && ref.section !== "physical" &&
+            fieldRefOf(value)?.cls === definition) {
             fail({ value, at: { call: at, path: [] } }, `A response reads the other side only through the transaction's offer: ` +
               `transaction({ ..., offer: { ${ref.name}: ${game.classInfo!.name}.${ref.section}.…${ref.name} } }), read as t.offer.${ref.name}.`);
           }

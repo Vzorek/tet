@@ -87,6 +87,7 @@ Code and hardware:
 - **Package code.** A device reads the package's index and loads only its own class, its own screen and the guests it hosts. `RangedReader` (`package.hpp`); [storage](storage.md#game).
 - **Card hosting.** A device sets up `bayou::Host` only if some guest class names its class as a host; the root never. `PartialSession::load_host`; [cards](cards.md).
 - **JS callbacks.** A class without callbacks gets no callback scope or table. `callbackScope` (`runtime-game.ts`).
+- **Trade names.** A transaction side's name, which the render of a failed trade gets, is in the code only for an initiator of a class that is not a guest: no other side's failure is rendered. The code's bytes and each function the runtime exports cost every class memory, so a transaction's words share one export (`transactionData`) and its four parts two (`respond`, `settled`). `partialGameSource` (`runtime-game.ts`), `JsGame::install`.
 - **Physical state.** The adapter's poll runs only when a rule reads a physical value and the hardware changed since. `polled` (`partial/interactions.hpp`).
 
 The state carrier's Trickle runs in every session, also for a class with no LVar and nothing to advertise.

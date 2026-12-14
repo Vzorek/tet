@@ -8,6 +8,7 @@ import ts from "typescript";
 import { runInNewContext } from "node:vm";
 import { adapterGame } from "../analysis/adapter-core.js";
 import { buildGame } from "../analysis/game-build.js";
+import { beforeLate } from "./package-tail.js";
 
 const project = fileURLToPath(new URL("../../games/routing-game/tsconfig.json", import.meta.url));
 
@@ -37,11 +38,12 @@ test("the routing game builds for a full root in the default mode, with truck gu
     // (from the card's). The truck capacity is the declared max of a truck's load, not a key. The network is no key:
     // the setup tool expands it into the routers' links.
     assert.equal(bytes.readUInt16LE(1 + 2 + 2 + name + 4 + 2 + 4), 17);
-    // The schedule, the package's last bytes: one step, a prepared pause at the game time of the setup's round
-    // (docs/storage.md: action, clock, flags prepared and from a setup value, then the setup key).
-    assert.equal(bytes[bytes.length - 8], 1, "one step");
-    assert.deepEqual([...bytes.subarray(bytes.length - 7, bytes.length - 4)], [1, 0, 1 | 2]);
-    assert.notEqual(bytes.readUInt32LE(bytes.length - 4), 0, "the setup key of round");
+    // The schedule, the package's last bytes before the late setting: one step, a prepared pause at the game time of
+    // the setup's round (docs/storage.md: action, clock, flags prepared and from a setup value, then the setup key).
+    const head = beforeLate(bytes);
+    assert.equal(head[head.length - 8], 1, "one step");
+    assert.deepEqual([...head.subarray(head.length - 7, head.length - 4)], [1, 0, 1 | 2]);
+    assert.notEqual(head.readUInt32LE(head.length - 4), 0, "the setup key of round");
 
     // The generated guards: `finish` is due at `start`'s recorded game time plus the setup's duration, and a crash
     // tests the bit of the truck's last router, the `where` of its log's last record, in the host's links. A visit

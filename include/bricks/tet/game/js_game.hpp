@@ -2325,10 +2325,11 @@ class JsGame final {
         }));
         // Partial-root runtime: this class takes side `role` (1 initiator, 2 responder) of transaction `type`, which
         // ends in `mode` (0 loss, 1 doubling) when its sides part, waits `giveUpAfter` ms and has the other side in
-        // class `counterpart`; `name`, the event that starts it, names it to the render of a failed trade:
-        // transaction(type, role, mode, giveUpAfter, counterpart, name). Before the class's events.
+        // class `counterpart`; `name`, the event that starts it, names it to the render of a failed trade, and is given
+        // only for a side the render can be told of, an initiator's of a class that is not a guest:
+        // transaction(type, role, mode, giveUpAfter, counterpart[, name]). Before the class's events.
         module.addExport("transaction", ff.newFunction([this](double type, double role, double mode,
-                                                              double give_up, double counterpart, std::string name) {
+                                                              double give_up, double counterpart, jac::Value name) {
             registration(Phase::Logic);
             const auto code = word(type);
             const auto side = word(role);
@@ -2337,7 +2338,7 @@ class JsGame final {
                 word(counterpart) > 0xff || transaction(code, static_cast<TransactionRole>(side)))
                 throw std::runtime_error("invalid transaction descriptor");
 
-            m_transaction_names[m_transaction_count] = std::move(name);
+            m_transaction_names[m_transaction_count] = name.isUndefined() ? std::string{} : name.to<std::string>();
             m_transactions[m_transaction_count++] = {.type = static_cast<std::uint8_t>(code),
                                                      .role = static_cast<TransactionRole>(side),
                                                      .mode = static_cast<TransactionMode>(word(mode)),
@@ -2366,31 +2367,31 @@ class JsGame final {
                                              .datum = static_cast<std::uint8_t>(word(datum)),
                                              .up_to = word(up_to) == 1};
         }));
-        // Partial-root runtime: the next data value of the transaction side registered last, in capture-name order:
-        // transactionData(type, role, min, max, count), one value at a time.
+        // Partial-root runtime: the next word of the transaction side registered last: its range, one value at a time
+        // (`count` 1). A data value, in capture-name order: transactionData(type, role, min, max, count). After the
+        // data, an entry of the offer (`message` 1) or of the answer (2), with for a field its sender passes on the
+        // field's index + 1, a field of this class when this side sends the message:
+        // transactionData(type, role, min, max, count, message, field). One export for both, as each export costs the
+        // device memory.
         module.addExport("transactionData", ff.newFunction([this](double type, double role, double min, double max,
-                                                                  double count) {
+                                                                  double count, jac::Value message, jac::Value field) {
             registration(Phase::Logic);
             auto* side = last_transaction(word(type), word(role));
-            if (!side || side->data_count == side->data.size() || word(count) != 1 ||
-                word(min) > word(max))
+            if (!side || word(count) != 1 || word(min) > word(max))
                 throw std::runtime_error("invalid transaction data");
 
-            side->data[side->data_count++] = {.min = word(min), .max = word(max)};
-        }));
-        // Partial-root runtime: the next entry of the offer (message 1) or of the answer (2) of the transaction side
-        // registered last, after its data: its range, and for a field its sender passes on the field's index + 1, a
-        // field of this class when this side sends the message: transactionMessage(type, role, message, min, max,
-        // field).
-        module.addExport("transactionMessage", ff.newFunction([this](double type, double role, double message,
-                                                                     double min, double max, double field) {
-            registration(Phase::Logic);
-            auto* side = last_transaction(word(type), word(role));
-            const auto which = word(message);
-            const auto index = word(field);
-            const auto sends = side && (which == 1) == (side->role == TransactionRole::Initiator);
-            if (!side || which < 1 || which > 2 || word(min) > word(max) || index > 0xff ||
-                (sends && index > m_field_count) ||
+            if (message.isUndefined()) {
+                if (side->data_count == side->data.size() || side->offer_count != 0 || side->answer_count != 0)
+                    throw std::runtime_error("invalid transaction data");
+
+                side->data[side->data_count++] = {.min = word(min), .max = word(max)};
+                return;
+            }
+
+            const auto which = word(message.to<double>());
+            const auto index = field.isUndefined() ? 0 : word(field.to<double>());
+            const auto sends = (which == 1) == (side->role == TransactionRole::Initiator);
+            if (which < 1 || which > 2 || index > 0xff || (sends && index > m_field_count) ||
                 (which == 1 ? side->offer_count == side->offer.size() : side->answer_count == side->answer.size()))
                 throw std::runtime_error("invalid transaction message");
 
@@ -2402,32 +2403,35 @@ class JsGame final {
             else
                 side->answer[side->answer_count++] = datum;
         }));
-        // Partial-root runtime: the next entry is the responder's rule for transaction `type`, or the initiator's
-        // action when it settled; captures are its data and offer, a rule's physical reads after them, and for the
-        // settled action the answer after the offer.
-        module.addExport("respond", ff.newFunction([this](double code, double type) {
+        // Partial-root runtime: the next entry is a part of transaction `type`, `part` 0 when not given. The
+        // responder's: its rule (0), whose captures are the data and the offer and then its physical reads, or its
+        // making of its answer (1), whose action calls `reply`, with the data and the offer: respond(code, type, part).
+        // The initiator's: its action when it settled (0), or its test of its request on the answer (1, or 2 when its
+        // request's action or its legs take amounts from the answer, so that it makes them at the accept); both
+        // capture the data, the offer and the answer: settled(code, type, part). Two exports for the four, as each
+        // export costs the device memory.
+        module.addExport("respond", ff.newFunction([this](double code, double type, jac::Value part) {
             registration(Phase::Logic);
-            transaction_entry(word(code), Entry::Respond, word(type), TransactionRole::Responder);
+            const auto which = part.isUndefined() ? 0 : word(part.to<double>());
+            if (which > 1)
+                throw std::runtime_error("invalid transaction part");
+
+            transaction_entry(word(code), which == 0 ? Entry::Respond : Entry::Answer, word(type),
+                              TransactionRole::Responder);
         }));
-        module.addExport("settled", ff.newFunction([this](double code, double type) {
+        module.addExport("settled", ff.newFunction([this](double code, double type, jac::Value part) {
             registration(Phase::Logic);
-            transaction_entry(word(code), Entry::Settled, word(type), TransactionRole::Initiator);
-        }));
-        // The initiator's test of its request on the answer: captures are the transaction's words, data, offer and
-        // answer. `late`: its request's action or its legs take amounts from the answer, so it makes them at the accept.
-        module.addExport("check", ff.newFunction([this](double code, double type, double late) {
-            registration(Phase::Logic);
-            transaction_entry(word(code), Entry::Check, word(type), TransactionRole::Initiator);
+            const auto which = part.isUndefined() ? 0 : word(part.to<double>());
+            if (which > 2)
+                throw std::runtime_error("invalid transaction part");
+
+            transaction_entry(word(code), which == 0 ? Entry::Settled : Entry::Check, word(type),
+                              TransactionRole::Initiator);
 
             for (auto& side : std::span(m_transactions).first(m_transaction_count)) {
-                if (side.type == word(type) && side.role == TransactionRole::Initiator)
-                    side.late = word(late) != 0;
+                if (which != 0 && side.type == word(type) && side.role == TransactionRole::Initiator)
+                    side.late = which == 2;
             }
-        }));
-        // The responder's making of its answer, whose action calls `reply`: captures are the data and the offer.
-        module.addExport("answer", ff.newFunction([this](double code, double type) {
-            registration(Phase::Logic);
-            transaction_entry(word(code), Entry::Answer, word(type), TransactionRole::Responder);
         }));
         // One data element group of a request this class sends (kind 0) or of a timeline event of the package (kind 1),
         // in capture-name order: message(kind, type, min, max, count). A device class of a game with a full root sends
