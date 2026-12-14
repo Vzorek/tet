@@ -6,7 +6,8 @@
 // shrine heals, which the root learns once it is plugged in again; the computer restarted, which keeps every copy and
 // conflict from its journal file; and a board other than its own refused. Last, a board that also plays (`gateway 2`):
 // its own device, a shrine, joins the root on the computer over the line, plays with the others, and is known on the
-// air under its own MAC beside the root's identity.
+// air under its own MAC beside the root's identity; isolated, it reaches the root neither over the air nor over the line,
+// and back in reach the root learns what it did meanwhile.
 #include "bricks/tet/node.hpp"
 #include "bricks/tet/radio/gateway.hpp"
 #include "../computer/computer_root.hpp"
@@ -52,9 +53,11 @@ std::uint64_t root_mac() {
     return via_gateway ? gateway::root_identity(mac(Root)) : mac(Root);
 }
 
-/// The gateway's mesh as the root on the computer sends: from the mesh's alias.
+/// The gateway's mesh as the root on the computer sends: from the mesh's alias, and nothing while the board is isolated,
+/// as gateway_mode's Gated.
 struct RootSide {
     MeshNetwork& network;
+    const bool& isolated;
 
     bool writable(std::uint8_t priority) const {
         return network.writable(priority);
@@ -62,6 +65,9 @@ struct RootSide {
 
     bricks::disnet::mesh::SendResult send(const bricks::disnet::mesh::SendOptions& options,
                                           std::span<const std::uint8_t> payload) {
+        if (isolated)
+            return bricks::disnet::mesh::SendResult::Queued;
+
         return network.send(options, payload, MeshNetwork::Mesh::From::Alias);
     }
 };
@@ -97,6 +103,8 @@ struct Resident {
     std::unique_ptr<RootSide> root_side;
     std::unique_ptr<tet::test::Node> node;
     std::unique_ptr<gateway::Board<RootSide>> board;
+    /// The board's `isolate 1`: it neither sends nor hears on the air, nor does the line carry its device's messages.
+    bool isolated = false;
 
     Resident(std::size_t i, const char* kind) : index(i), random(i) {
         const bool gateway = index == Root && via_gateway;
@@ -106,12 +114,15 @@ struct Resident {
                                                        : bricks::disnet::mesh::StationId{}});
 
         if (gateway) {
-            root_side = std::make_unique<RootSide>(*network);
+            root_side = std::make_unique<RootSide>(*network, isolated);
             board = std::make_unique<gateway::Board<RootSide>>(*root_side, [](std::string_view line) {
                 if (usb.plugged)
                     (usb.to_computer += line) += '\n';
             });
-            network->receive = [this](const bricks::disnet::mesh::Received& message) { board->heard(message); };
+            network->receive = [this](const bricks::disnet::mesh::Received& message) {
+                if (!isolated)
+                    board->heard(message);
+            };
 
             if (!gateway_plays)
                 return;
@@ -131,14 +142,18 @@ struct Resident {
         // The device the board plays: on the air under the board's MAC, and to the root over the line.
         node->send = [this](const bricks::disnet::mesh::SendOptions& options, std::span<const std::uint8_t> payload) {
             board->own(options, payload, local());
-            return network->send(options, payload);
+            return isolated ? bricks::disnet::mesh::SendResult::Queued : network->send(options, payload);
         };
         network->receive = [this](const bricks::disnet::mesh::Received& message) {
+            if (isolated)
+                return;
+
             node->receive(message);
             board->heard(message);
         };
         board->play(mac(index), gateway::root_identity(mac(index)),
-                    [this](const bricks::disnet::mesh::Received& message) { node->receive(message); });
+                    [this](const bricks::disnet::mesh::Received& message) { node->receive(message); },
+                    [this] { return isolated; });
     }
 
     std::uint64_t local() const {
@@ -653,6 +668,17 @@ int main(int argc, char** argv) {
     const auto& own_peers = played.node(Root).replicator()._peers;
     require(own_peers.contains(gateway::root_identity(mac(Root))) && own_peers.at(gateway::root_identity(mac(Root))).is_root,
             "the board's device knows its root, heard over the line");
+
+    // Isolated, the board is out of everyone's reach, the root on the computer included: its shrine's heal reaches the
+    // root neither over the air nor over the line. Back in reach, the root learns of it as of any device's.
+    const auto healed = played.hp();
+    played.resident(Root).isolated = true;
+    played.act(Root, [](tet::test::Node& n, std::uint64_t local) { require(n.input("heal", local), "heal"); });
+    played.pass(10'000ms);
+    require(played.hp() == healed, "isolated, the board's shrine does not reach the root, over the line either");
+    played.resident(Root).isolated = false;
+    played.pass(30'000ms);
+    require(played.hp() == std::min<std::int64_t>(1000, healed + 100), "back in reach, the root learns of the heal");
 
     std::printf("computer root: %zu conflicts and %zu copies as on its board; unplugged, replugged and restarted; "
                 "its gateway plays: %s\n",
