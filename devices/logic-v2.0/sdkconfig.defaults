@@ -15,6 +15,11 @@ CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=8
 CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=8
 # All the radio power that is legal: a build for games. The bench's builds have ../common/bench.defaults over this (../common/power.cmake).
 CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=20
+# The radio carries only ESP-NOW (docs/devices.md#size): no soft-AP, no WPA3, and no names for error codes.
+CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n
+CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=n
+CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA=n
+CONFIG_ESP_ERR_TO_NAME_LOOKUP=n
 # A main task that stops feeding the task watchdog for 30 s restarts the device (../common/recovery.hpp); the journal replays.
 CONFIG_ESP_TASK_WDT_PANIC=y
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=30

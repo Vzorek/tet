@@ -19,7 +19,9 @@ inline void init_nvs() {
     auto result = nvs_flash_init();
 
     if (result == ESP_ERR_NVS_NO_FREE_PAGES || result == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        std::printf("TET NVS %s: erased\n", esp_err_to_name(result));
+        // Named here: the firmwares leave out ESP-IDF's table of error names (CONFIG_ESP_ERR_TO_NAME_LOOKUP=n).
+        std::printf("TET NVS %s: erased\n",
+                    result == ESP_ERR_NVS_NO_FREE_PAGES ? "ESP_ERR_NVS_NO_FREE_PAGES" : "ESP_ERR_NVS_NEW_VERSION_FOUND");
         ESP_ERROR_CHECK(nvs_flash_erase());
         result = nvs_flash_init();
     }

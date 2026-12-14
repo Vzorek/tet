@@ -2,6 +2,7 @@
 
 #include "bricks/tet/device_identifier.hpp"
 #include "nvs.h"
+#include <cstdio>
 #include <string>
 #include <stdexcept>
 
@@ -41,8 +42,13 @@ class Settings {
         ~Handle() { if (value) nvs_close(value); }
     };
     static void check(esp_err_t error) {
-        if (error != ESP_OK)
-            throw std::runtime_error(std::string("identifier NVS: ") + esp_err_to_name(error));
+        if (error == ESP_OK)
+            return;
+
+        // The code, not its name: the firmwares leave out ESP-IDF's table of error names (CONFIG_ESP_ERR_TO_NAME_LOOKUP=n).
+        char text[40];
+        std::snprintf(text, sizeof text, "identifier NVS: error 0x%x", static_cast<unsigned>(error));
+        throw std::runtime_error(text);
     }
 };
 

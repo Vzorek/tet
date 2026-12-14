@@ -89,6 +89,21 @@ idf.py -C devices/semaphore -B ~/.cache/semaphore -p /dev/ttyACM0 flash
 Or, without ESP-IDF, from the [flasher](flasher.md) page: it has the firmware of every release, and of `main` when published by
 hand, at full radio power.
 
+### Size
+
+Each firmware's image has to fit its app partition (`factory` in the device's `partitions.csv`); the build fails when it does
+not, and prints how much is free. What keeps them small:
+
+- **-Os**: every firmware but `s3-root`'s, with its 16 MB of flash, is built for size (`CONFIG_COMPILER_OPTIMIZATION_SIZE`).
+  On the Xtensa chips (`rg_box`, `logic-v2.0`, `logic-v2.1`, `robodeck`), `main` is also compiled with
+  `-mtext-section-literals` in its `CMakeLists.txt`: without it, `main.cpp`'s longest functions are too far from their
+  literals to link.
+- **Only ESP-NOW**: the radio is a Wi-Fi station that joins no network (`init_radio` in each `main.cpp`). No firmware starts
+  a network interface (`esp_netif`), so lwIP is not linked, and each `sdkconfig.defaults` leaves out the soft-AP
+  (`CONFIG_ESP_WIFI_SOFTAP_SUPPORT`) and WPA3 (`CONFIG_ESP_WIFI_ENABLE_WPA3_SAE`, `CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA`).
+- **No error names**: ESP-IDF's table of error names is left out (`CONFIG_ESP_ERR_TO_NAME_LOOKUP`): `esp_err_to_name`
+  says only `UNKNOWN ERROR`, so the firmware prints a code, or names the one it expects, itself.
+
 ### Radio power
 
 A plain build is for games: the radio transmits at 20 dBm, all that is legal. For a table full of boards, the bench builds with
