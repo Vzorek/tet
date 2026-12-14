@@ -1,0 +1,15 @@
+[
+  { "action": 1, "accepted": true },
+  { "action": 2, "accepted": true },
+  { "action": 3, "accepted": true },
+  { "action": 4, "accepted": true },
+  { "action": 6, "accepted": true },
+  { "action": 7, "accepted": true },
+  { "action": 8, "accepted": true },
+  { "action": 10, "accepted": true },
+  { "device": 0, "field": "shown", "equals": "red=2 blue=2 alarm=2" },
+  { "device": 1, "field": "shown", "equals": "alarm=2 supplies=5 clear" },
+  { "device": 2, "field": "shown", "equals": "alarm=2 supplies=8 clear" },
+  { "device": 3, "field": "shown", "equals": "alarm=2 supplies=5 clear" },
+  { "device": 4, "field": "shown", "equals": "alarm=2" }
+]

@@ -1,0 +1,26 @@
+{
+  "seed": 7,
+  "duration": 90000,
+  "field": { "width": 80, "height": 60 },
+  "values": { "disasterLength": 30000 },
+  "devices": [
+    { "name": "Square", "className": "game", "x": 40, "y": 30 },
+    { "name": "Bakery", "className": "station", "x": 35, "y": 30, "values": { "district": 1, "noise": 0 } },
+    { "name": "Smithy", "className": "station", "x": 45, "y": 30, "values": { "district": 0, "noise": 2 } },
+    { "name": "Mill", "className": "station", "x": 40, "y": 38, "values": { "district": 1, "noise": 1 } },
+    { "name": "Camera", "className": "surveillance", "x": 40, "y": 22 }
+  ],
+  "actions": [
+    { "time": 1000, "type": "command", "name": "start" },
+    { "time": 3000, "type": "input", "device": 1, "name": "redTask" },
+    { "time": 4000, "type": "input", "device": 2, "name": "blueTask" },
+    { "time": 5000, "type": "input", "device": 4, "name": "disable" },
+    { "time": 6000, "type": "input", "device": 4, "name": "disable" },
+    { "time": 8000, "type": "move", "device": 3, "x": 75, "y": 55 },
+    { "time": 15000, "type": "input", "device": 0, "name": "disasterSouth" },
+    { "time": 25000, "type": "input", "device": 3, "name": "redTask" },
+    { "time": 30000, "type": "input", "device": 4, "name": "disable" },
+    { "time": 60000, "type": "move", "device": 3, "x": 40, "y": 38 },
+    { "time": 70000, "type": "input", "device": 2, "name": "blueTask" }
+  ]
+}
