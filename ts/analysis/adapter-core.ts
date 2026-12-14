@@ -31,8 +31,11 @@ export interface AdapterTables {
    * The class's own Flags and Sums by name -> [target index, 4 for a flag, else 3], which the adapter reads as `state`.
    */
   lvars: Record<string, [number, number]>;
-  /** The game's values by name -> [slot, 5] or, as an LVar, [target index, 3] (docs/state.md), which a guest shows none of. */
-  global: Record<string, [number, number]>;
+  /**
+   * The game's values by name -> [slot, 5] or, as an LVar, [target index, 3] (docs/state.md), which a guest shows none of.
+   * An entry of a `keyed` or `indexed` value is `<value>.<name or index>.<field>`, as an LVar [target index, 3, entry].
+   */
+  global: Record<string, [number, number] | [number, number, number]>;
   /** Its device adapters run on its hosts, whose screens name a card's events (docs/screens.md). */
   guest: boolean;
   /** Its scheduled events by name -> the field of their due time. */
@@ -83,10 +86,15 @@ export function adapterTables(game: GameModel): AdapterTables {
   for (const [index, target] of game.targets.entries()) {
     if (target.scope === "environment") {
       if (!target.slots) tables.global[target.name] = [index, 3];
+      else {
+        const [value, field] = [target.name.slice(0, target.name.indexOf(".")), target.name.slice(target.name.indexOf(".") + 1)];
+        const fixed = game.package?.nested?.find(item => item.name === value)?.fixed;
+        for (let entry = 0; entry < target.slots; ++entry) tables.global[`${value}.${fixed?.[entry] ?? entry}.${field}`] = [index, 3, entry];
+      }
     } else tables.lvars[target.name] = [index, target.kind === "flag" ? 4 : 3];
   }
   if (!tables.guest) {
-    for (const [index, { name, nested }] of (game.package?.shared ?? []).entries()) if (!nested) tables.global[name] = [index, 5];
+    for (const [index, { name }] of (game.package?.shared ?? []).entries()) tables.global[name] = [index, 5];
   }
   return tables;
 }
@@ -132,7 +140,7 @@ export function adapterGame(text: string,
       return { get: () => native.read(due[name]) || undefined };
     } };
   for (const line of text.split("\n")) {
-    const [part, name, code, kind] = line.split("\t");
+    const [part, name, code, kind, slot] = line.split("\t");
     const at = Number(code);
     if (part === "events") game.events[name] = (...inputs: number[]) => [at, ...inputs];
     else if (part === "scheduled") due[name] = at;
@@ -142,7 +150,8 @@ export function adapterGame(text: string,
       game[part][name] = { size: () => native.read(at, 0, 0), at: (i: number) => native.read(at, 1, i),
         last: () => native.read(at, 2, 0), has: (v: number) => native.read(at, 3, v) };
     } else if (kind === "3" || kind === "4") {
-      game[part][name] = { get: () => kind === "4" ? native.lvar!(at, 0) !== 0 : native.lvar!(at, 0) };
+      const entry = Number(slot ?? 0);
+      game[part][name] = { get: () => kind === "4" ? native.lvar!(at, entry) !== 0 : native.lvar!(at, entry) };
     } else game[part][name] = { get: () => kind === "1" ? native.read(at) !== 0 : native.read(at) };
   }
   return game;

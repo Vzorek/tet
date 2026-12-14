@@ -11,7 +11,7 @@ import type { GameModel } from "../analysis/game-model.js";
 import { loadProject } from "../analysis/project.js";
 
 // See docs/state.md: `keyed` and `indexed` values of the game, `setup.names`, `setup.key` and `event.key`.
-const imports = `import { definePackage, defineGame, deviceClass, event, setup, all, Flag, Sum, Max, keyed, indexed, number } from ${JSON.stringify(fileURLToPath(new URL("../../games/authoring.js", import.meta.url)))};\n`;
+const imports = `import { definePackage, defineGame, deviceClass, event, setup, all, Flag, Latest, Sum, Max, keyed, indexed, number } from ${JSON.stringify(fileURLToPath(new URL("../../games/authoring.js", import.meta.url)))};\n`;
 
 const authoring = fileURLToPath(new URL("../../games/authoring.d.ts", import.meta.url));
 
@@ -80,27 +80,52 @@ test("under a partial root each field of a keyed or indexed value is one LVar wi
   assert.equal(names, undefined, "a list of names is no field");
 });
 
-test("under a full root each field of each entry is a shared value", async () => {
-  const { games } = await builds(`const teamNames = ["red", "blue"] as const;
+test("under a full root an entry's field is kept as the same field on its own: grow-only Sums are LVars", async () => {
+  // docs/state.md#entries: keyed and indexed are a field for each entry, kept as that field declared alone would be.
+  const game = (values: string, line = "") => `export const game = defineGame({ state: { global: { ${values} } } });
+export const player = deviceClass({ name: "player", params: { team: setup.number({ min: 0, max: 1 }) } });
+const v = game.state.global;
+LINE
+${line}
+export default definePackage({ root: "full", classes: [player] });
+`;
+  const indexedTeams = game("teams: indexed({ points: Sum() }, { count: 2 })").replace("LINE",
+    `player.on("score", v.teams.get(player.params.team).points.add(1));
+player.on("enough", v.teams.get(0).points.add(1)).precondition(v.teams.get(1).points.atLeast(3));`);
+  const plain = game("red: Sum(), blue: Sum()").replace("LINE", `player.on("score", v.red.add(1));
+player.on("other", v.blue.add(1));
+player.on("enough", v.red.add(1)).precondition(v.blue.atLeast(3));`);
+  const kept = async (source: string) => {
+    const { games } = await builds(source);
+    const root = games.find(item => item.classInfo?.name === "game")!;
+    return { targets: root.targets.map(item => [item.name, item.kind, item.slots ?? 1]), shared: root.package?.shared?.map(item => item.name) ?? [] };
+  };
+  assert.deepEqual(await kept(indexedTeams), { targets: [["teams.points", "counter", 2]], shared: [] });
+  assert.deepEqual(await kept(plain), { targets: [["blue", "counter", 1], ["red", "counter", 1]], shared: [] });
+
+  // A use that makes a field on its own shared, atMost here, makes every entry of the field shared.
+  const forced = await kept(indexedTeams.replace("atLeast(3)", "atMost(3)"));
+  assert.deepEqual(forced, { targets: [], shared: ["teams.0.points", "teams.1.points"] });
+  const keyedForced = await builds(`const teamNames = ["red", "blue"] as const;
 export const game = defineGame({ state: {
   global: { teams: keyed({ points: Sum() }, teamNames), bases: indexed({ taken: Flag() }, { count: 4 }) },
 } });
 export const player = deviceClass({ name: "player", params: { team: setup.key(teamNames) } });
-player.on("score", game.state.global.teams.get(player.params.team).points.add(1));
+player.on("score", game.state.global.teams.get(player.params.team).points.add(1)).precondition(game.state.global.teams.red.points.atMost(9));
 player.on("take", game.state.global.bases.get(3).taken.raise());
 export default definePackage({ root: "full", classes: [player] });
 `);
-  const root = games.find(item => item.classInfo?.name === "game")!;
-  assert.deepEqual(root.package?.shared?.filter(item => item.nested).map(item => item.name),
-    ["bases.0.taken", "bases.1.taken", "bases.2.taken", "bases.3.taken", "teams.red.points", "teams.blue.points"]);
+  const root = keyedForced.games.find(item => item.classInfo?.name === "game")!;
+  assert.deepEqual(root.package?.shared?.filter(item => item.nested).map(item => item.name), ["teams.red.points", "teams.blue.points"]);
+  assert.deepEqual(root.targets.map(item => [item.name, item.slots]), [["bases.taken", 4]]);
 });
 
 test("a game has at most 177 values of the game: the root's answer carries them in one frame", async () => {
   const game = (count: number) => `export const game = defineGame({ state: {
-  global: { grid: indexed({ f0: Sum(), f1: Sum(), f2: Sum(), f3: Sum(), f4: Sum(), f5: Sum(), f6: Sum(), f7: Sum(), f8: Sum(), f9: Sum(), f10: Sum(), f11: Sum() }, { count: ${count} }) },
+  global: { grid: indexed({ ${Array.from({ length: 12 }, (_, i) => `f${i}: Latest({ min: 0, max: 9 })`).join(", ")} }, { count: ${count} }) },
 } });
 export const player = deviceClass({ name: "player" });
-player.on("score", game.state.global.grid.get(0).f0.add(1));
+player.on("score", game.state.global.grid.get(0).f0.set(1));
 export default definePackage({ root: "full", classes: [player] });
 `;
   await builds(game(14));

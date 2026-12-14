@@ -3348,6 +3348,9 @@ class JsGame final {
         Number, Flag, GameTime, Event, Sense, LvarNumber, LvarFlag, Shared, Scheduled, Due, GameLeft
     };
     static constexpr std::array container_methods{"size", "at", "last", "has", "append", "pop", "clear", "set"};
+    /// An adapter's read of an LVar's entry: its slot above the target index, in the `of` of `native_method`. A class has
+    /// at most 32 LVars (5 bits) and an entry at most 16 slots, so `of` stays within the 16-bit magic of a JS function.
+    static constexpr std::uint32_t lvar_slot_shift = 5;
 
     /// A JS function that runs `method` of container, field, event, LVar or effect `of`.
     jac::Function native_method(Method method, std::uint32_t of = 0) {
@@ -3385,7 +3388,11 @@ class JsGame final {
                 constexpr std::array kinds{Method::Number,     Method::Flag,     Method::Size,
                                            Method::LvarNumber, Method::LvarFlag, Method::Shared};
                 const auto kind = kinds.at(line.index());
-                members.set(name, kind == Method::Size ? container_object(index, false) : value_object(kind, index));
+
+                // An entry of a `keyed` or `indexed` LVar names its slot after the kind: target index and slot share `of`.
+                const auto slot = line.done() ? 0 : line.index();
+                const auto of = kind == Method::LvarNumber || kind == Method::LvarFlag ? index | slot << lvar_slot_shift : index;
+                members.set(name, kind == Method::Size ? container_object(index, false) : value_object(kind, of));
                 return false;
             });
         }
@@ -3715,9 +3722,9 @@ class JsGame final {
         case Method::Flag:
             return jac::Value::from(context, operand(container) != 0);
         case Method::LvarNumber:
-            return jac::Value::from(context, static_cast<double>(lvar_value(container, 0)));
+            return jac::Value::from(context, static_cast<double>(lvar_value(lvar_target(container), container >> lvar_slot_shift)));
         case Method::LvarFlag:
-            return jac::Value::from(context, lvar_value(container, 0) != 0);
+            return jac::Value::from(context, lvar_value(lvar_target(container), container >> lvar_slot_shift) != 0);
         case Method::Shared: {
             const auto value = shown(container);
 
@@ -4083,6 +4090,11 @@ class JsGame final {
     }
 
     /// An environment LVar's joined value from `Reads`, reported to `Effects`; a local one is this class's own word.
+    /// The target index of an adapter's LVar read (`lvar_slot_shift`).
+    static std::uint32_t lvar_target(std::uint32_t of) {
+        return of & ((1u << lvar_slot_shift) - 1);
+    }
+
     std::uint32_t lvar_value(std::uint32_t target, std::uint32_t slot) const {
         const auto [lvar, index] = lvar_slot(target, slot);
         const auto& definition = m_target_definitions[target];

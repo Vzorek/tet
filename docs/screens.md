@@ -74,7 +74,7 @@ It may read:
 - **`game.state.<field>.get()`**: the class's own state. A list has `size()`, `at(<index>)`, `last()`, `has(<value>)`.
 - **`game.params.<name>.get()`**: its params, and the game's: a class's adapter has those too, though its types name
   only the class's.
-- **`game.global.<name>.get()`**: a [value of the game](state.md#values-of-the-game); a `Flag` is 1 once raised.
+- **`game.global.<name>.get()`**: a [value of the game](state.md#values-of-the-game); a `Flag` is 1 once raised. A field of an [entry](state.md#entries) is `game.global["<value>.<name or index>.<field>"]`.
 - **`game.time.get()`**: how long the game has run, in ms.
 - **`game.left.get()`**: how much game time is left, in ms like `game.time`, until a scheduled pause stops the game, by this device's clock: one the organizer [scheduled](sessions.md#scheduled-starts-and-pauses), or a prepared one of the [schedule](rules.md#schedule); `undefined` while none is scheduled. For a countdown.
 - **`game.scheduled("<timer>").get()`**: when a timer ends, in game time; `undefined` while it is not running.

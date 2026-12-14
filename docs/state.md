@@ -142,7 +142,7 @@ The build decides it for each value, by how the rules use it (`sharedBy` in `ts/
 - **An LVar**: every rule only raises it (`add` of a `Sum`, `raise`, `max`) and tests it with `atLeast`. No later change makes such a test false, so nothing needs an order. Devices learn of a change as it spreads. Under either kind of root.
 - **A shared value**: anything else. A `Bounded`, `Min` or `Latest`, which a change may lower; a change by a merge, which undoes what the event did; `atMost`, which a later change makes false; a read of its exact number, as `observe.global` or `total` in an invariant. The root keeps these in order. A device that changes one shows the result at once. One that cannot hear the root shows the last result plus the changes it has heard of since. They are numbers, from 0 to 2147483647. Only with a full root: a partial root refuses each such use, and names it (GAME1011).
 
-NOTE: with a full root, only a `Flag` or `Sum` of the game's `global`, which the game's own rules do not change, is kept as an LVar. A `Max`, a field of an entry, and a value the game's rules change are shared values there: the devices of a full root carry no other LVars (`fullRootConstruct` in `ts/analysis/game-compiler.ts`).
+NOTE: with a full root, only a `Flag` or `Sum` of the game's `global`, which the game's own rules do not change, is kept as an LVar, also as a field of an [entry](#entries). A `Max` and a value the game's rules change are shared values there: the devices of a full root carry no other LVars (`fullRootConstruct` in `ts/analysis/game-compiler.ts`).
 
 ### Entries
 
@@ -159,12 +159,13 @@ player.on("score", game.state.global.teams.get(player.params.team).points.add(1)
 player.on("take", game.state.global.bases.get(2).taken.raise());
 ```
 
-- **Fields**: values of the game of the types above. With a partial root, each starts empty: `Max` takes only its range.
+- **Fields**: values of the game of the types above. Each is kept as the same field declared on its own, with the same uses, would be, under either root: an LVar of a slot an entry, or a shared value for each entry (`declareNested` in `ts/analysis/device-class.ts`). With a partial root, each starts empty: `Max` takes only its range.
 - **Names**: a list, as `["red", "blue"] as const`, or `setup.names({ min, max })`, which the setup gives. At most 16: a `setup.names` list here allows at most 16 names, though elsewhere one may hold up to 32.
 - **Count**: a number, or `setup.number({ min, max })`. At most 16.
 - **`.get(<key>)`**: an entry. `<key>` is one of the names, as `teamNames[1]`, an index, a `setup.key(<names>)` param, or on the root a value of a request or input declared `event.key(<names>)`. With fixed names, also `teams.red`.
 - The build refuses a name or index that a setup may not have: `teamNames[5]` when a setup may give only 2 names.
 - Not set whole. Only in the game's `global`.
+- **In a device adapter**: `game.global["teams.red.points"].get()`, `game.global["bases.2.taken"].get()`: the value, its name or index, the field.
 
 NOTE: the names of `setup.names` are the setup's. The setup gives `min` to `max` different names of 1 to 32 bytes, and every `setup.key` value is one of them.
 

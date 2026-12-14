@@ -1124,9 +1124,9 @@ export function readDeviceClasses(
   }
 
   /**
-   * Whether a full root can keep the value of the game `name` as an LVar: a flat Flag or Sum that the game's own rules
-   * do not change, as its devices' `LocalPlay` carries those under either kind of root (`fullRootConstruct` in
-   * game-compiler.ts). A Max, an entry's field and a value the root class changes stay shared values there.
+   * Whether a full root can keep the value of the game `name` (`<value>.<field>` in an entry) as an LVar: a Flag or Sum
+   * that the game's own rules do not change, as its devices' `LocalPlay` carries those under either kind of root
+   * (`fullRootConstruct` in game-compiler.ts). A Max and a value the root class changes stay shared values there.
    */
   function lvarUnderFull(name: string, kind: string): boolean {
     if (kind !== "Flag" && kind !== "Sum") return false;
@@ -1199,8 +1199,9 @@ export function readDeviceClasses(
 
   /**
    * `keyed(fields, names)` or `indexed(fields, { count })` of the game (docs/state.md): an entry for each name or index,
-   * each with `fields`. Under a full root each field of each entry is a shared value of its own, named
-   * `<value>.<name or index>.<field>`, in entry order; under a partial root a field is one LVar with a slot an entry.
+   * each with `fields`. A field is kept as the same field declared on its own would be, under either kind of root: an
+   * LVar is one LVar with a slot an entry; a shared value is a shared value for each entry, named
+   * `<value>.<name or index>.<field>`, in entry order.
    */
   function declareNested(name: string, codec: Call, factory: "keyed" | "indexed", game: GameModel, full: boolean, fieldCode: () => number): void {
     if (codec.args.length !== 2) fail(codec, factory === "keyed" ? "keyed takes its fields and its names." : "indexed takes its fields and { count }.");
@@ -1235,10 +1236,10 @@ export function readDeviceClasses(
         fullOnly.push({ node: nodeOf(inner), what: `${kind} "${path}" of the game`, why: kind === "Min"
           ? "nothing there keeps a minimum" : "any device may lower it or overwrite it, so its changes need an order" });
       }
+      // Each field of an entry is kept as the same field declared on its own would be (declareGameValues).
       const forcing = sharedBy(path);
       if (!full) exactReads(path, forcing);
-      const always = !full;
-      if (fullKinds.includes(kind) || !always) {
+      if (fullKinds.includes(kind) || (full && (forcing.length || !lvarUnderFull(path, kind)))) {
         const value = sharedValue(inner, path, kind);
         for (let entry = 0; entry < room; ++entry) {
           sharedValues.push({ ...value, name: `${name}.${fixed?.[entry] ?? entry}.${field}`, nested: { name: path, entry } });

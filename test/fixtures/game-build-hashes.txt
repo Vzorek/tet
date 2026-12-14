@@ -62,14 +62,14 @@ flag-race message GAME1015 ts/games/flag-race/game.ts:22:22 The timeline holds a
 flag-race warning GAME1015 ts/games/flag-race/game.ts:22:22 Timeline event "bonus" may be pushed an unbounded number of times in one session (after award [game.ts:31] emit "bonus", a later root input can emit "bonus" again); once the timeline is full the root refuses further pushes and the game goes on without them.
 flag-race/class-1.js 205d5d2568b303c1449972f182266fea634f726932b3a0334b0ac03148b34116
 flag-race/class-2.js c309e0b7602e70b0ab333c544cb0699bec2543bcea51e89e46625eaaa43fc1cc
-flag-race/adapter-player-generic.js 45bb90dc4b9a66249a7fba5dfb6f9ed6382f6aadea51dfae55b61521d6bba3ec
-flag-race/adapter-player-semaphore.js 090581465f3e641827044d15970be1cdd638c1df74ad21fc2575311c121ae604
-flag-race/adapter-player-logic-v2.0.js 8788f0429e3e836026bd10e0c76db2450840d1057a23d8c46b3c8cba9172f083
-flag-race/adapter-player-logic-v2.1.js 8788f0429e3e836026bd10e0c76db2450840d1057a23d8c46b3c8cba9172f083
-flag-race/adapter-player-robodeck.js de21ce40774d4902d7e4e23e82dd42a1d1fa88cdb3b9397b2c76bebb753b0c7a
-flag-race/adapter-game-generic.js ee4aa56886af480783b750986079993bcf472ee337fa28333fcf02309beb0ed8
-flag-race/adapter-game-semaphore.js 1dc007125ae4585af1b4a5760c4ad41c49991c8194d85ebdb620b13b91c9ce81
-flag-race/package.bin 925ca3290317965b060928ba91174f60b948387044e85afff6c1261b3938b94d
+flag-race/adapter-player-generic.js 0758aacfe9de4560df480806d0ed9943dc997ed76614b326ab8de68efcae5b6a
+flag-race/adapter-player-semaphore.js b4f8f7a0d52dac326ed516ca4c251e0c91eef687b168e5ffd02df1bf22f56499
+flag-race/adapter-player-logic-v2.0.js 35343600f986c6e2a2c20b5f7d60644a114df5cbcaf8d839531b47f2d79186f9
+flag-race/adapter-player-logic-v2.1.js 35343600f986c6e2a2c20b5f7d60644a114df5cbcaf8d839531b47f2d79186f9
+flag-race/adapter-player-robodeck.js 079a745ac9672fcb09a79ccc476a43e106ea2bf872e21b0d2aa1c86967e173e6
+flag-race/adapter-game-generic.js 96ab35c23fbdc67f0e696beab001eca9cfd8388c71cf719641cea674a768cb4b
+flag-race/adapter-game-semaphore.js 6dc86f63f29844c237a37e41d8d3bf7a021998921f42350b3ab294b7ee8717b3
+flag-race/package.bin 7a0b14a185314e3487b33daf00232ff447013183532a3cc7f56e105e3c0533b5
 flag-race/setup-1.json 0881352e89c3c8ff595a5cbf19a58b6a5b60ff3f2164bd0b1ce08d81176cb9c7
 full-bench warning GAME1019 ts/games/full-bench/game.ts:48:22 Class panel's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 full-bench/class-1.js daab0fd7f7f001d0e01cfb55cb61fc61a91591681872d74271a1e262e048b111

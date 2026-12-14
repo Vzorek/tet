@@ -348,15 +348,15 @@ export function isRootClass(game: Game): boolean {
 /**
  * The first construct of a full package's class that the runtime does not run, if any. The devices play in `LocalPlay`,
  * whose carrier spreads environment Flags and GCounters as LVars under either kind of root. Under a full root the class
- * reader keeps a Max, the entries of `keyed` and `indexed` values, and a value the root class changes as shared values
+ * reader keeps a Max and a value the root class changes as shared values
  * (`lvarUnderFull` in device-class.ts, docs/state.md#how-a-value-is-kept), so these checks only guard that. A root class
  * may not contribute at all: the root would join it into its own LVar reads, which no device sees. `observe.global`
  * makes a value shared; a reaction's changes or tests of an LVar are not built, as no game with a full root runs them.
  */
 function fullRootConstruct(game: Game): { node?: ts.Node; message: string } | undefined {
   const name = game.classInfo?.name ?? "game";
-  const target = game.targets.find(item => item.kind === "max" || item.slots);
-  if (target) return { message: `${target.kind === "max" ? "Max" : "The entries of"} "${target.name}" of the game would be an LVar, which the devices of a full root do not carry.` };
+  const target = game.targets.find(item => item.kind === "max");
+  if (target) return { message: `Max "${target.name}" of the game would be an LVar, which the devices of a full root do not carry.` };
 
   if (isRootClass(game)) {
     const event = game.operations.find(item => item.contribution || item.apply.some(action => action.kind === "contribute"));
