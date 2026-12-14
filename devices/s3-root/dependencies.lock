@@ -8,9 +8,9 @@ dependencies:
       git: https://github.com/haberturdeur/bricks.git
       path: chronicler
       type: git
-    version: 51d6c763948129d4bb51a6a934ccfe9adeab062b
+    version: f4677cb4ce06264dd5aeb08448740e4db22d697c
   disnet:
-    component_hash: 043db5dd5fc1001c9c6e1d1892725dac2234b27cdeba694af91003f897d7afd1
+    component_hash: 8d969f1e70b50e47fab3dbfd8aab3d9dc53ee4bd425b5323757326632c44e863
     dependencies:
     - name: idf
       version: '>=5.4.0'
@@ -18,12 +18,12 @@ dependencies:
       name: utility
       path: utility
       require: public
-      version: 51d6c763948129d4bb51a6a934ccfe9adeab062b
+      version: f4677cb4ce06264dd5aeb08448740e4db22d697c
     source:
       git: https://github.com/haberturdeur/bricks.git
       path: disnet
       type: git
-    version: 51d6c763948129d4bb51a6a934ccfe9adeab062b
+    version: f4677cb4ce06264dd5aeb08448740e4db22d697c
   espressif/led_strip:
     component_hash: 027f68f2b57b0dca1d68dff6cc1139d9093825aa808c2bc3ca42bb2ce530fce9
     dependencies:
@@ -43,17 +43,17 @@ dependencies:
       name: haberturdeur/exceptions
       path: exceptions
       require: public
-      version: 51d6c763948129d4bb51a6a934ccfe9adeab062b
+      version: f4677cb4ce06264dd5aeb08448740e4db22d697c
     - git: https://github.com/haberturdeur/bricks.git
       name: utility
       path: utility
       require: public
-      version: 51d6c763948129d4bb51a6a934ccfe9adeab062b
+      version: f4677cb4ce06264dd5aeb08448740e4db22d697c
     source:
       git: https://github.com/haberturdeur/bricks.git
       path: events
       type: git
-    version: 51d6c763948129d4bb51a6a934ccfe9adeab062b
+    version: f4677cb4ce06264dd5aeb08448740e4db22d697c
   haberturdeur/exceptions:
     component_hash: 23e7448a15d853090b8c8df8571e476160f65cf3c16019f329a20495aca615c0
     dependencies:
@@ -63,7 +63,7 @@ dependencies:
       git: https://github.com/haberturdeur/bricks.git
       path: exceptions
       type: git
-    version: 51d6c763948129d4bb51a6a934ccfe9adeab062b
+    version: f4677cb4ce06264dd5aeb08448740e4db22d697c
   idf:
     source:
       type: idf
@@ -87,7 +87,7 @@ dependencies:
       git: https://github.com/haberturdeur/bricks.git
       path: mjaculus
       type: git
-    version: 51d6c763948129d4bb51a6a934ccfe9adeab062b
+    version: f4677cb4ce06264dd5aeb08448740e4db22d697c
   utility:
     component_hash: 1d7b8d8c5919870563aac8073a54bd59009129539854d7281153a6875526d775
     dependencies:
@@ -97,7 +97,7 @@ dependencies:
       git: https://github.com/haberturdeur/bricks.git
       path: utility
       type: git
-    version: 51d6c763948129d4bb51a6a934ccfe9adeab062b
+    version: f4677cb4ce06264dd5aeb08448740e4db22d697c
 direct_dependencies:
 - chronicler
 - disnet
@@ -105,6 +105,6 @@ direct_dependencies:
 - events
 - joltwallet/littlefs
 - mjaculus
-manifest_hash: 4849afee0d347d986a3ca27a6815e97cc5ec17a572f681d827a86c967073207c
+manifest_hash: 76479c7b72eac7b085e0d08942fc6d7750c66dd77ae276bc27793c602f9f5536
 target: esp32s3
 version: 3.0.0
