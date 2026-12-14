@@ -22,7 +22,7 @@ As an error: the build cannot have this here, or cannot see what it is. The mess
 
 ### GAME1004
 
-A [device adapter](screens.md) does not build: an unknown event, something a device cannot run, or a missing `defineAdapter`.
+A [device adapter](screens.md) does not build: an unknown event, a [reading](screens.md#readings) its device type does not have, something a device cannot run, or a missing `defineAdapter`.
 
 ### GAME1005
 

@@ -56,19 +56,27 @@ const semaphoreEvents: DeviceEventTable = Object.fromEntries([
 ]);
 
 /**
+ * The readings of each board, by the names its firmware's `reading(name)` answers (docs/screens.md#readings): a Logic
+ * board's buttons (devices/logic/inputs.hpp `buttons`), a RoboDeck's (devices/robodeck/inputs.hpp `buttons`), and the
+ * names the other boards' hardware tests for. ts/test/device-readings.test.ts checks them against those sources.
+ */
+const logicReadings = ["left", "right"].flatMap(cross => logicCrossButtons.map(button => `${cross}_${button}`));
+
+/**
  * What the repo's device types (devices) host and are guests of, the hardware events they make, by the names in
- * their firmware, with their parameters, and the roots they can be, as their `device.json` says. `generic` is any
- * device, so it is checked nowhere.
+ * their firmware, with their parameters, the readings a poll function may read, and the roots they can be, as their
+ * `device.json` says. `generic` is any device, so it is checked nowhere.
  */
 const deviceTypes: Readonly<Record<string, { hosts?: readonly string[]; guestOf?: readonly string[];
-  events?: DeviceEventTable; root?: readonly RootKind[] }>> = {
-  rg_box: { hosts: ["nfc"], events: { ...consoleEvents, primary: {}, secondary: {}, back: {}, tick: {} }, root: ["partial", "full-via-computer"] },
-  semaphore: { events: { ...consoleEvents, ...semaphoreEvents }, root: ["partial", "full-via-computer"] },
-  "s3-root": { events: consoleEvents, root: ["partial", "full", "full-via-computer"] },
-  "logic-v2.0": { events: logicEvents, root: ["partial", "full-via-computer"] },
-  "logic-v2.1": { events: logicEvents, root: ["partial", "full-via-computer"] },
-  robodeck: { events: robodeckEvents, root: ["partial", "full-via-computer"] },
-  card: { guestOf: ["nfc"] },
+  events?: DeviceEventTable; readings?: readonly string[]; root?: readonly RootKind[] }>> = {
+  rg_box: { hosts: ["nfc"], events: { ...consoleEvents, primary: {}, secondary: {}, back: {}, tick: {} }, readings: ["card", "audio"],
+    root: ["partial", "full-via-computer"] },
+  semaphore: { events: { ...consoleEvents, ...semaphoreEvents }, readings: ["sw1", "sw2", "battery"], root: ["partial", "full-via-computer"] },
+  "s3-root": { events: consoleEvents, readings: ["button", "battery"], root: ["partial", "full", "full-via-computer"] },
+  "logic-v2.0": { events: logicEvents, readings: logicReadings, root: ["partial", "full-via-computer"] },
+  "logic-v2.1": { events: logicEvents, readings: logicReadings, root: ["partial", "full-via-computer"] },
+  robodeck: { events: robodeckEvents, readings: ["boot", ...logicCrossButtons.slice(0, 4)], root: ["partial", "full-via-computer"] },
+  card: { guestOf: ["nfc"], readings: [] },
 };
 
 /**
@@ -90,6 +98,15 @@ export const rootKinds = (deviceType: string): readonly RootKind[] | undefined =
 export const canBeRoot = (deviceType: string, needs: "partial" | "full", computer = false): boolean => {
   const kinds = rootKinds(deviceType) ?? [];
   return needs === "partial" ? kinds.includes("partial") : kinds.includes("full") || (computer && kinds.includes("full-via-computer"));
+};
+
+/**
+ * The readings a poll function may read on a device type or family (docs/screens.md#readings), if it is one of the
+ * repo's: any name on `generic` and unknown types.
+ */
+export const deviceReadings = (name: string): readonly string[] | undefined => {
+  const readings = familyMembers(name).map(member => deviceTypes[member]?.readings);
+  return readings.every(item => item && item.join() === readings[0]!.join()) ? readings[0] : undefined;
 };
 
 /** The hardware events of a device type, with their parameters, if it is one of the repo's. */

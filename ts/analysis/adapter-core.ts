@@ -1,6 +1,6 @@
 import type { Message } from "esbuild";
 import ts from "typescript";
-import { deviceEvents, familyMembers, type DeviceEventTable } from "./device-types.js";
+import { deviceEvents, deviceReadings, familyMembers, type DeviceEventTable } from "./device-types.js";
 import { tableLine, type GameModel, type SetupKey } from "./game-model.js";
 import { resolve } from "./virtual-path.js";
 
@@ -318,7 +318,8 @@ export async function bundleAdapters(
       const files = new Set(bundled.inputs);
       const events = tables.guest ? undefined : deviceEvents(entry.deviceType);
       const words = new Set(bundled.code.match(/[A-Za-z_$][\w$]*/g));
-      for (const problem of eventUses(program, files, authoring, tables, events, uses, entry.deviceType, words)) diagnostics.push(problem);
+      const readings = tables.guest ? undefined : deviceReadings(entry.deviceType);
+      for (const problem of eventUses(program, files, authoring, tables, events, uses, entry.deviceType, words, readings)) diagnostics.push(problem);
     }
     const isolation = pollIsolation(bundled.code);
     for (const problem of isolation.problems) report(`Device adapter ${label}: ${problem}`, entry.node);
@@ -540,9 +541,11 @@ export function probeVerdict(calls: readonly string[], events?: readonly string[
 
 // `game.events.<name>` must name this class's event, with its recorded input count; the state's types name its values.
 // A handler's parameters (`EventParameters`) must be those its hardware event has, if the device type's events are known.
+// A poll's `hardware.read("<name>")` must name one of the device type's readings, if they are known.
 function eventUses(
   program: ts.Program, files: ReadonlySet<string>, authoring: ReadonlySet<string>, tables: AdapterTables,
   events?: DeviceEventTable, uses: ContextUse[] = [], deviceType?: string, words?: ReadonlySet<string>,
+  readings?: readonly string[],
 ): ts.Diagnostic[] {
   const checker = program.getTypeChecker();
   const result: ts.Diagnostic[] = [];
@@ -662,8 +665,22 @@ function eventUses(
     result.push(adapterDiagnostic("A device adapter reads the game's state, params, events and timers only by names its " +
       "code writes out: the build lists only those. Write the name out, game.state.local.<name>, or read an entry with get().", at));
   };
+  // A reading the board does not have stops the poll on it, where the simulator reads it as 0 (docs/screens.md#readings).
+  const checkReading = (call: ts.CallExpression): void => {
+    const method = call.expression;
+    const name = call.arguments[0];
+    if (!readings || !name || !ts.isPropertyAccessExpression(method) || method.name.text !== "read" ||
+        !isPart(method.expression, "HardwareReadings")) return;
+    const type = checker.getTypeAtLocation(name);
+    for (const item of type.isUnion() ? type.types : [type]) {
+      if (!item.isStringLiteral() || readings.includes(item.value)) continue;
+      result.push(adapterDiagnostic(`A device of type "${deviceType}" has no reading "${item.value}": it has ` +
+        `${readings.length ? readings.join(", ") : "none"}.`, name));
+    }
+  };
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "defineAdapter") checkType(node);
+    if (ts.isCallExpression(node)) checkReading(node);
     if (ts.isCallExpression(node)) checkBoard(node);
     if (ts.isElementAccessExpression(node) && isListed(node.expression)) checkComputed(node.argumentExpression, node);
     if (ts.isBindingElement(node) && node.propertyName && ts.isComputedPropertyName(node.propertyName) && isListed(node.parent)) {
