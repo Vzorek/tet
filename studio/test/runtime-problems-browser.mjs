@@ -23,7 +23,7 @@ defineAdapter<typeof player>(game => ({
  page.once('dialog',d=>d.accept());
  await page.locator('#import-project').setInputFiles({name:'runtime-fault.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(project))});
  await page.waitForFunction(()=>document.querySelector('#project-name').textContent==='Runtime diagnostics test');
- await page.locator('#build').click();await page.waitForFunction(()=>document.querySelector('#diagnostics').textContent.includes('Package:'),{},{timeout:120000});
+ await page.locator('#build').click();await page.waitForFunction(()=>document.querySelector('#diagnostics').textContent.includes('Ready to simulate or export.'),{},{timeout:120000});
  await page.locator('#trace-panel > summary').click();
  await page.locator('#run').click();await page.waitForFunction(()=>!document.querySelector('#trace').disabled);
  await page.getByRole('slider',{name:'Simulation time'}).fill('6000');await page.getByRole('slider',{name:'Simulation time'}).dispatchEvent('input');

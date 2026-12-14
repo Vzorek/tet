@@ -34,7 +34,7 @@ async function build() {
   await page.locator("#build").click();
   await page.waitForFunction(
     () =>
-      document.querySelector("#diagnostics").textContent.includes("Package:") ||
+      document.querySelector("#diagnostics").textContent.includes("Ready to simulate or export.") ||
       (!document.querySelector("#build").disabled &&
         !document
           .querySelector("#diagnostics")
@@ -42,7 +42,7 @@ async function build() {
     {},
     { timeout: 120000 },
   );
-  assert.match(await page.locator("#diagnostics").innerText(), /Package:/);
+  assert.match(await page.locator("#diagnostics").innerText(), /^package \d+ of 65536 bytes/m);
 }
 async function seek(time) {
   const slider = page.getByRole("slider", { name: "Simulation time" });

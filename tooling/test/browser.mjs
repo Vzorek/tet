@@ -91,7 +91,7 @@ try {
   await page.locator("#build").click();
   await page.waitForFunction(
     () =>
-      document.querySelector("#diagnostics").textContent.includes("Package:"),
+      document.querySelector("#diagnostics").textContent.includes("Ready to simulate or export."),
     {},
     { timeout: 120000 },
   );

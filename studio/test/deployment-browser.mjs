@@ -59,8 +59,8 @@ try {
   console.log('Actual Wasm serial connection, chooser gesture, logs and catalog refresh passed');
 
   await page.locator('#build').click();
-  await page.waitForFunction(()=>document.querySelector('#diagnostics').textContent.includes('Package:') || (!document.querySelector('#build').disabled && !document.querySelector('#diagnostics').textContent.startsWith('Press ▶')),{}, {timeout:120000});
-  assert.match(await page.locator('#diagnostics').innerText(),/Package:/);
+  await page.waitForFunction(()=>document.querySelector('#diagnostics').textContent.includes('Ready to simulate or export.') || (!document.querySelector('#build').disabled && !document.querySelector('#diagnostics').textContent.startsWith('Press ▶')),{}, {timeout:120000});
+  assert.match(await page.locator('#diagnostics').innerText(),/^package \d+ of 65536 bytes/m);
   await page.waitForFunction(()=>!document.querySelector('#install-root').disabled);
   await page.locator('#install-root').click();
   await page.waitForFunction(()=>document.querySelector('#root-status').textContent.startsWith('Installed package '),{}, {timeout:30000});
