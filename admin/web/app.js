@@ -1183,6 +1183,9 @@ function showRoots() {
   const device = host ? host.device : seen && { ...seen, gateway: seen.computer && seen.root, plays: seen.computer && seen.root && seen.plays, root: !seen.computer && seen.root };
   const gatewayUse = d => d.plays ? 'gateway-play' : 'gateway';
   const use = host ? host.use : seen?.root ? (seen.computer ? gatewayUse(seen) : 'root') : null;
+  // This computer is the root, but its board at the USB answers as an ordinary device again (`gateway 0`, or flashed
+  // anew): no use is marked, and picking its use again asks, then makes it the radio again (`useAs`).
+  const astray = !!host && !!device && !device.gateway && (use === 'gateway' || use === 'gateway-play');
   // Where the host does not say, the page serves one kind of root: the board's, or this computer's.
   const offered = host ? uses : seen ? [seen.computer ? gatewayUse(seen) : 'root'] : [];
   const detail = d => [t(d.gateway ? (d.plays ? 'isGatewayPlay' : 'isGateway') : d.root ? 'isRoot' : 'isOrdinary'), d.capability === 'full' ? t('fullRoot') : '', d.port ?? ''].filter(Boolean).join(' · ');
@@ -1193,10 +1196,10 @@ function showRoots() {
       Object.assign(iconButton('close', t('forgetRoot'), event => forgetRoot(event.currentTarget, gone)), { id: 'root-forget', disabled: busy })] : []));
   $('root-use').replaceChildren(...(device ? uses : []).map(as => {
     const item = make('button', '', { type: 'button', className: 'plain row', innerHTML: icons[{ root: 'plug', gateway: 'laptop', 'gateway-play': 'play' }[as]] });
-    item.setAttribute('role', 'radio'); item.setAttribute('aria-checked', use === as);
+    item.setAttribute('role', 'radio'); item.setAttribute('aria-checked', use === as && !astray);
     item.append(make('span', t({ root: 'useAsRoot', gateway: 'useAsGateway', 'gateway-play': 'useAsGatewayPlay' }[as])));
     item.disabled = busy || !offered.includes(as);
-    item.onclick = () => (use === as ? look(false, true) : !changeable ? notice(t('rootFixed'), true) : useAs(item, as, device));
+    item.onclick = () => (use === as && !astray ? look(false, true) : use === as || changeable ? useAs(item, as, device) : notice(t('rootFixed'), true));
     return item;
   }));
   $('root-why').hidden = !!device && changeable;
@@ -1215,13 +1218,15 @@ async function useAs(anchor, as, device) {
   const changes = as === 'root' ? !device.root || device.gateway : !device.gateway || !!device.plays !== (as === 'gateway-play');
   const question = { root: ['makeRootQ', 'makeRoot', 'makeRootLoss'], gateway: ['makeGatewayQ', 'makeGateway', 'makeRadioLoss'], 'gateway-play': ['makeGatewayPlayQ', 'makeGatewayPlay', 'makePlayLoss'] }[as];
   if (changes && !await ask(anchor, ...question.map(key => t(key)))) return;
+  // The root on this computer whose own board answers as an ordinary device: the same use again only makes it the radio again.
+  const again = !!host && host.use === as && !device.gateway && as !== 'root';
   lock(true);
   try {
-    if (host) await hostAsk({ op: 'use', as });
+    if (host && !again) await hostAsk({ op: 'use', as });
     // The device, or this computer once its gateway answers, then becomes the root as agreed: it may take some seconds.
     for (let tries = 0; tries < 20; tries++) {
       const result = await askRoot({ op: 'status' }).catch(() => null), o = result?.observed;
-      if (o) { if (!o.root) await askRoot({ op: 'make-root', mac: o.mac, session: o.session, running: o.running }); break; }
+      if (o) { if (!o.root || again) await askRoot({ op: 'make-root', mac: o.mac, session: o.session, running: o.running }); break; }
       await new Promise(resolve => setTimeout(resolve, 500));
     }
   } catch (error) { notice(error.message, true, error.detail); } finally { lock(false); }

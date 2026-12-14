@@ -1377,8 +1377,10 @@ RootResult RootProxy::execute(std::string_view form) {
 
         std::string object, warnings;
         if (op == "make-root") {
-            // In place: the device starts its node again as the root, and answers once it is (docs/console.md).
-            if (!observed.root)
+            // In place: the device starts its node again as the root, and answers once it is (docs/console.md). A root on
+            // a computer whose radio is not there is told too: if its own board answers as an ordinary device, the
+            // organizer agrees to make it the radio again.
+            if (!observed.root || (observed.computer && !observed.linked))
                 command(*console_, "root 1 now");
 
             acknowledged = true;

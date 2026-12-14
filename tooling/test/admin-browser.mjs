@@ -85,6 +85,24 @@ try {
   assert.equal((await status()).plays, true);
   assert.equal((await status()).mac, "080000000001");
 
+  // The board answers as an ordinary device again (`gateway 0` on its console): no use is marked, and the root waits for
+  // the organizer, who picks the same use again and agrees: the root tells the board `gateway 2` again.
+  const board = boards["/simulated/a"];
+  Object.assign(board, { gateway: false, plays: false });
+  const told = () => board.heard.filter((line) => line === "gateway 2").length;
+  const before = told();
+  await page.locator("#root-again").click();
+  await device.locator("small", { hasText: "Ordinary device" }).waitFor({ timeout: 15000 });
+  assert.equal(await page.locator("#root-use [aria-checked=true]").count(), 0);
+  assert.equal(told(), before, "the root does not take the board by itself");
+  await uses.nth(2).click();
+  await asking.waitFor();
+  assert.match(await asking.textContent(), /Make this board a gateway that plays\?/);
+  await asking.getByRole("button", { name: "Make it a gateway that plays" }).click();
+  await device.locator("small", { hasText: "Gateway that plays" }).waitFor({ timeout: 15000 });
+  await page.locator('#root-use [aria-checked=true]:has-text("Use as gateway and play")').waitFor({ timeout: 15000 });
+  assert.equal(told(), before + 1);
+
   // Unplugged, and another plugged in: the panel shows that one.
   boards["/simulated/a"].port?.close();
   delete boards["/simulated/a"];

@@ -115,7 +115,10 @@ the root's own identity, derived from the board's MAC.
   admin page makes it the gateway only once the organizer has picked it and agreed ([the root](admin.md#the-root)). Agreed
   (`root 1 now`), the board is told `gateway 1`, or `gateway 2` when the organizer chose a gateway that plays, which
   restarts it as one. A gateway of this root in the other mode is told the mode wanted (`ComputerRoot::Config::plays`),
-  at most every 10 s. The organizer decides; the root never takes a board by itself.
+  at most every 10 s. The organizer decides; the root never takes a board by itself, not even its own board when it
+  answers as an ordinary device again (after `gateway 0`, or flashed anew). The organizer picks its use again on the
+  admin page and agrees, also with a game made ready, since the root stays the same: `make-root` then sends `root 1 now`
+  to a root on a computer whose radio is not there, and the board is told its mode.
 - **Storage.** The root's journal and library are in the workspace, in `full-root/`. The journal is the file `journal`
   (32 MB), kept as Chronicler keeps a partition, every write written through and flushed each pass (`FilePartition`, with
   the partition API of `computer/flash/`). The library is the folder `library`, a file per object as on a board
