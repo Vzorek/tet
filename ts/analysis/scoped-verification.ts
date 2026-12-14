@@ -27,6 +27,8 @@ export interface ScopedOperationVerification {
   invariantConfluence: VerificationResult;
   guaranteedEffectPreservation: VerificationResult;
   predicateAlwaysTrue: VerificationResult;
+  /** Its guard holds for no value in the declared ranges, so it never runs; unknown for an input without a guard. */
+  predicateNeverTrue: VerificationResult;
   /** Broader domain needed by direct Game APIs, whose input state may violate declared bounds. */
   predicateTrueForAllU32Inputs: VerificationResult;
   /**
@@ -629,7 +631,7 @@ function emptyResult(game: GameModel, input: Input): ScopedOperationVerification
     preconditionStability: unavailable, commutativity: unavailable,
     invariantConfluence: unknown("Ordered replay has no modeled binary state merge or joint-reachability proof"),
     guaranteedEffectPreservation: unknown("Scalar state has no declared irreversible effect; authorization is a separate property"),
-    predicateAlwaysTrue: unavailable, predicateTrueForAllU32Inputs: unavailable, outputBounds: proven, predicateElided: false,
+    predicateAlwaysTrue: unavailable, predicateNeverTrue: unavailable, predicateTrueForAllU32Inputs: unavailable, outputBounds: proven, predicateElided: false,
   };
 }
 
@@ -658,11 +660,14 @@ async function verifySingleWriter(game: GameModel, input: Input, result: ScopedO
     property: "predicate-monotonicity", predicate: guard }, options);
   result.invariantPreservation = await implies(space, and(domain, guard, apply.valid), after, options);
   result.predicateAlwaysTrue = await implies(space, domain, guard, options);
+  // One more query, for a guard written that is not always true: whether it is never true.
+  result.predicateNeverTrue = input.predicates.length && result.predicateAlwaysTrue.status !== "proven"
+    ? await implies(space, domain, not(guard), options) : unknown("The input has no guard, or one that always holds");
   result.predicateTrueForAllU32Inputs = result.predicateAlwaysTrue.status === "proven"
     ? await implies(space, and(...space.elision), guard, options) : result.predicateAlwaysTrue;
   // What a callback chose is any value, so a counterexample through it is not one (docs/screens.md).
   const callback = runsCallback(input);
-  for (const key of ["predicateMonotonicity", "invariantPreservation", "predicateAlwaysTrue", "predicateTrueForAllU32Inputs"] as const) {
+  for (const key of ["predicateMonotonicity", "invariantPreservation", "predicateAlwaysTrue", "predicateNeverTrue", "predicateTrueForAllU32Inputs"] as const) {
     result[key] = callbackSafe(result[key], callback);
   }
 }
@@ -764,10 +769,10 @@ export async function verifyScopedPackage(classes: readonly GameModel[], options
       } catch (error) {
         if (error instanceof VerificationTimeout) throw error;
         const failed = unknown(error instanceof Error ? error.message : String(error));
-        result.predicateMonotonicity = result.invariantPreservation = result.preconditionStability = result.commutativity = result.predicateAlwaysTrue = result.predicateTrueForAllU32Inputs = failed;
+        result.predicateMonotonicity = result.invariantPreservation = result.preconditionStability = result.commutativity = result.predicateAlwaysTrue = result.predicateNeverTrue = result.predicateTrueForAllU32Inputs = failed;
       }
       // Random capture values are overapproximated independently; not every solver valuation need be seed-reachable.
-      for (const key of ["predicateMonotonicity", "invariantPreservation", "preconditionStability", "commutativity", "predicateAlwaysTrue", "predicateTrueForAllU32Inputs"] as const) {
+      for (const key of ["predicateMonotonicity", "invariantPreservation", "preconditionStability", "commutativity", "predicateAlwaysTrue", "predicateNeverTrue", "predicateTrueForAllU32Inputs"] as const) {
         result[key] = seedSafe(result[key], random || usesRandom([input]));
       }
       results.push(result);
@@ -893,8 +898,52 @@ async function verifyRoot(game: GameModel, all: readonly Input[], catalog: Catal
   return { deviceClass: game.classInfo?.name ?? "game", timelineEvents, fields };
 }
 
-/** Only eliminate a universally true predicate. Never promote authorization or scalar effects to a ledger contribution. */
+/** Warning: a guard the author wrote always holds, for every value in the declared ranges of what it reads. */
+export const alwaysHoldsCode = 1033;
+/** Warning: a guard holds for no value in the declared ranges, so its rule never runs; GAME1020's, as an arm's. */
+export const neverHoldsCode = 1020;
+
+/**
+ * Where each input of `verifyScopedPackage`'s order is written (an event's arm or rule, a request rule, a reaction), and
+ * whether it has a guard.
+ */
+function inputPlaces(game: GameModel): { node?: ts.Node; guarded: boolean }[] {
+  const rule = (node: ts.Node | undefined) => (arm: RuleArm) => ({ node, guarded: arm.predicates.length > 0 });
+  return [
+    ...game.operations.map(operation =>
+      ({ node: operation.armNode ?? operation.sourceNode, guarded: operationPredicates(game, operation).length > 0 })),
+    ...(game.requests ?? []).flatMap(request => ruleArms(request).map(rule(request.sourceNode))),
+    ...(game.reactions ?? []).flatMap(reaction => ruleArms(reaction).map(rule(reaction.sourceNode))),
+  ];
+}
+
+/**
+ * Drops an event's guard that holds for every u32 input, as it tests nothing, and tells what the
+ * verifier knows of each guard written: one that always holds within the declared ranges (GAME1033), one that never
+ * does (GAME1020), each at its rule or arm. Never promotes authorization or scalar effects to a ledger contribution.
+ */
 export function applyScopedVerification(game: GameModel, results: ScopedOperationVerification[], diagnostics: ts.Diagnostic[]): void {
+  for (const [index, { node, guarded }] of inputPlaces(game).entries()) {
+    const result = results[index];
+    if (!result || !node || !guarded) continue;
+    const report = (code: number, messageText: string) => diagnostics.push({
+      file: node.getSourceFile(), start: node.getStart(), length: node.getWidth(), source: "GAME", code,
+      category: ts.DiagnosticCategory.Warning, messageText,
+    });
+    const what = result.role === "reaction" ? `the reaction "${result.operation}"` : result.role === "request"
+      ? `the rule of request "${result.operation}"` : `"${result.operation}"`;
+    if (result.predicateAlwaysTrue.status === "proven") {
+      report(alwaysHoldsCode, `The condition of ${what} always holds: every value in the declared ranges of what it ` +
+        "reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.");
+    }
+    // An arm that GAME1020 already reports, at its condition, is not reported twice.
+    const reported = diagnostics.some(item => item.code === neverHoldsCode && item.file === node.getSourceFile() &&
+      item.start! < node.getEnd() && node.getStart() < item.start! + item.length!);
+    if (result.predicateNeverTrue.status === "proven" && !reported) {
+      report(neverHoldsCode, `The condition of ${what} never holds: no value in the declared ranges of what it reads ` +
+        "meets it, so it never runs.");
+    }
+  }
   for (const [index, operation] of game.operations.entries()) {
     const result = results[index];
     // Evaluating a seeded capture also validates context.id.sequence != 0.

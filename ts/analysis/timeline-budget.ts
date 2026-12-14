@@ -2,6 +2,7 @@ import ts from "typescript";
 import type { GameModel } from "./game-model.js";
 import { timelineBudget, timelineEventBytes, timelineShare } from "./partial-frames.js";
 import type { ScopedRootVerification } from "./scoped-verification.js";
+import { organizerPushes, pushBound } from "./rule-lifetime.js";
 
 export { timelineBudget, timelineEventBytes, timelineShare };
 
@@ -32,11 +33,12 @@ export function scheduleBytes(game: GameModel): number {
 /**
  * The timeline's information line and warnings (GAME1015), the game's schedule taken out of the bytes game events share
  * (`scheduleBytes`): how many of the widest events are guaranteed to fit, and
- * whether that is few; each type the root may push without a bound the verifier proves; and, when every type is
+ * whether that is few; each type the root may push more often than fits, or without a bound; and, when every type is
  * bounded, whether the bounded total may overflow. A type of which even one event cannot fit is the frame check's
- * error (GAME1013, `frameProblems`). The bound is `once`'s analysis: proven at most once, or unbounded.
+ * error (GAME1013, `frameProblems`). A type's bound is `once`'s analysis (proven at most once), else the counters that
+ * stop the root's rules that push it (`pushBound` of `rootClass`), else none.
  */
-export function timelineDiagnostics(game: GameModel, root: ScopedRootVerification | undefined): ts.Diagnostic[] {
+export function timelineDiagnostics(game: GameModel, root: ScopedRootVerification | undefined, rootClass?: GameModel): ts.Diagnostic[] {
   // The organizer's changes of runtime params are few, and refused when the timeline is full.
   const notes = (game.package?.timelineEvents ?? []).filter(item => !item.param);
   const out: ts.Diagnostic[] = [];
@@ -63,23 +65,37 @@ export function timelineDiagnostics(game: GameModel, root: ScopedRootVerificatio
       `to fit the timeline (fewer than ${timelineBudget.fewEvents}); once it is full the root refuses further pushes and ` +
       "the game goes on without them.");
   }
+  const refused = "once the timeline is full the root refuses further pushes and the game goes on without them.";
   let bounded = true;
+  let warned = false;
   let total = 0;
   for (const note of notes) {
     const result = root?.timelineEvents.find(item => item.timelineEvent === note.name);
     if (result?.emitters.length === 0) continue;
+    const size = timelineEventBytes(note);
     if (result?.once.status === "proven") {
-      total += timelineEventBytes(note);
+      total += size;
+      continue;
+    }
+    const limit = rootClass && pushBound(rootClass, note.code);
+    if (limit) {
+      total += limit.count * size;
+      if (limit.count * size <= share) continue;
+      warned = true;
+      report(note.sourceNode, ts.DiagnosticCategory.Warning, `Timeline event "${note.name}" may be pushed up to ${limit.count} times ` +
+        `in one session (${limit.rules.join("; ")}), ${size} bytes each; the timeline holds ${share} bytes${less}, about ` +
+        `${Math.floor(share / size)} of them: ${refused}`);
       continue;
     }
     bounded = false;
     const why = !result ? "the verifier did not run" : result.once.status === "disproven"
       ? `${result.once.counterexample.check}` : `unverified: ${result.once.reason}`;
+    const organizer = rootClass && organizerPushes(rootClass, note.code)
+      ? ` Only the organizer's inputs push it: about ${Math.floor(share / size)} fit.` : "";
     report(note.sourceNode, ts.DiagnosticCategory.Warning, `Timeline event "${note.name}" may be pushed an unbounded number of ` +
-      `times in one session (${why}); once the timeline is full the root refuses further pushes and the game goes on ` +
-      "without them.");
+      `times in one session (${why}); ${refused}${organizer}`);
   }
-  if (bounded && total > share) {
+  if (bounded && !warned && total > share) {
     report(undefined, ts.DiagnosticCategory.Warning, `The timeline events the root may push take up to ${total} bytes in one session; ` +
       `the timeline holds ${share}${less}, so the root may refuse some of them.`);
   }

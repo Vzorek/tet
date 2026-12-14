@@ -12,7 +12,7 @@ import {
 } from "./game-model.js";
 import { deviceLimits } from "./device-limits.js";
 import { familyMembers, interfaceNames } from "./device-types.js";
-import { unreachableArmCode, unreachableArms } from "./unreachable-arms.js";
+import { pendArmWarning, unreachableArmCode, unreachableArms } from "./unreachable-arms.js";
 import { frameProblems, partialFrames } from "./partial-frames.js";
 import { maxId } from "./layout.js";
 import { compareUtf8, stableSetupKey, utf8Length, type SetupKeyHash } from "./setup-keys.js";
@@ -3933,11 +3933,17 @@ function readClasses(
         ? [index] : []);
       const dead = taking.map(index => never.find(item => item.arm === index));
       if (!dead.every(item => item)) continue;
-      const covering = [...new Set(dead.flatMap(item => item!.covering))];
-      report(nodeOf(argOf(choice.call, 0)), unreachableArmCode, `Arm ${choice.index + 1} of this ${choice.kind} never runs: the build found no ` +
+      const message = (covering: string[]) => `Arm ${choice.index + 1} of this ${choice.kind} never runs: the build found no ` +
         `state where it holds${covering.length
-          ? ` and no earlier arm does (${covering.join("; ")}); only the first arm that holds runs` : ""}.`,
-      ts.DiagnosticCategory.Warning);
+          ? ` and no earlier arm does (${covering.join("; ")}); only the first arm that holds runs` : ""}.`;
+      report(nodeOf(argOf(choice.call, 0)), unreachableArmCode, message([...new Set(dead.flatMap(item => item!.covering))]),
+        ts.DiagnosticCategory.Warning);
+      // The search tries some values only: the warning stands once Z3 proves every arm that takes it never runs.
+      pendArmWarning(diagnostics[diagnostics.length - 1], async () => {
+        const proven = [];
+        for (const item of dead) proven.push(await item!.confirm());
+        return proven.every(item => item) ? message([...new Set(proven.flatMap(item => item!))]) : undefined;
+      });
     }
   }
   if (invariants && uploaded) metadata.invariants = invariants;

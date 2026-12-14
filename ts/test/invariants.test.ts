@@ -26,7 +26,7 @@ async function build(source: string, root = "full") {
         local: { ecto: number({ min: 0, max: 100 }, 10), token: number({ min: 0, max: 1 }, 0), seen: device() },
         ${root === "full" ? "global" : "neighborhood"}: { score: number(0) },
       } });
-      player.on("bust", player.state.local.ecto.add(1)).precondition(player.state.local.ecto.atMost(99));
+      player.on("bust", player.state.local.ecto.add(1));
       ${source.replaceAll("ROOT", root)}
     `);
     const out = join(dir, "out");

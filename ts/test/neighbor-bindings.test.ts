@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { buildGame, runGameDefinition } from "../analysis/game-build.js";
 import { readDeviceClasses } from "../analysis/device-class.js";
+import { settleArmWarnings } from "../analysis/unreachable-arms.js";
 import { neighborhoodPlan } from "../analysis/neighborhood.js";
 import { partialGameSource } from "../analysis/runtime-game.js";
 import { frameProblems } from "../analysis/partial-frames.js";
@@ -55,6 +56,8 @@ async function read(source: string): Promise<{ games?: GameModel[]; errors: stri
     const diagnostics: ts.Diagnostic[] = [];
     try {
       const games = readDeviceClasses(await runGameDefinition(program, [authoring]), diagnostics);
+      // An arm reported never to run is proven so by Z3 first, as the build does.
+      await settleArmWarnings(diagnostics);
       const text = (category: ts.DiagnosticCategory) => diagnostics.filter(item => item.category === category)
         .map(item => `${item.code} ${ts.flattenDiagnosticMessageText(item.messageText, "\n")}`);
       // Where each warning points: the source it spans.

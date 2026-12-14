@@ -46,7 +46,7 @@ Devices would seem to leave when one message is lost. Make `leaveAfter` at least
 
 ### GAME1015
 
-How many timeline events fit in a session, beside the most the game's schedule writes. As a warning: the root may send more, or the schedule alone may not fit. Then the rest are refused, and the game goes on; a schedule step that does not fit waits.
+How many timeline events fit in a session, beside the most the game's schedule writes. As a warning: the root may send more, or the schedule alone may not fit. Then the rest are refused, and the game goes on; a schedule step that does not fit waits. When a counter stops the rules that send a timeline event, the message says how many times they may, against how many fit; when only the organizer's inputs send it, how many presses fit ([how the build counts](compiler.md#what-the-build-tells-of-rules)).
 
 ### GAME1017
 
@@ -62,7 +62,7 @@ Your [JavaScript](screens.md#javascript-in-rules) uses something it cannot, or i
 
 ### GAME1020
 
-A `when` that never happens, as those before it always do first. Change their order.
+A `when` that never happens, as those before it always do first. Change their order. Or a rule's condition holds for no value in the declared ranges of what it reads, so the rule never runs.
 
 ### GAME1022
 
@@ -102,6 +102,14 @@ Tells of a field, param or list of a class that nothing reads (no rule, device a
 ### GAME1032
 
 Tells of a [transaction](rules.md#transactions) whose response tests a field or list that it also sets: while one trade's part is held, another's test must hold whether it settles or not, so the class takes such trades one at a time.
+
+### GAME1033
+
+A rule's condition always holds, for every value in the declared ranges of what it reads, such as `atLeast(0)` or `atMost` of the field's maximum. Remove it, or make it test what you meant: a write stops at its field's limits by itself.
+
+### GAME1034
+
+A rule stops working after so many times. Its condition needs a counter that only grows (only `add` writes it) to be at most a limit that its own `add` would carry past the counter's maximum, so after that many times the whole rule is refused, not just the add stopped. The message says how many. Drop the condition: the counter stops at its maximum by itself.
 
 ### GAME1090
 

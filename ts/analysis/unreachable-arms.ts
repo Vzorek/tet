@@ -1,3 +1,6 @@
+import type ts from "typescript";
+import type { Expr, FieldSort } from "../verification/model.js";
+import { verify } from "../verification/verifier.js";
 import { located, type Capture, type GameModel, type Operand, type Operation, type Predicate, type RecordPart, type SetupKey } from "./game-model.js";
 
 /**
@@ -9,8 +12,14 @@ export const unreachableArmCode = 1020;
 /** One branched event's arms (an encounter's binding, or an event's or tick's guards and match), by key, in order. */
 export type ArmBinding = { className: string; keys: string[] };
 
-/** Arm `arm` of `binding` never runs: the names of the earlier arms that can hold with it. */
-export type UnreachableArm = { binding: ArmBinding; arm: number; covering: string[] };
+/**
+ * Arm `arm` of `binding` may never run, as the search found no state where it does: the names of the earlier arms it
+ * found can hold with it. `confirm` asks Z3: the names of the earlier arms that can hold with it when it never runs,
+ * undefined when Z3 does not prove that it never runs.
+ */
+export type UnreachableArm = {
+  binding: ArmBinding; arm: number; covering: string[]; confirm: () => Promise<string[] | undefined>;
+};
 
 type Variable = { key: string; label: string; min: number; max: number; labels?: SetupKey["labels"]; mask?: boolean };
 type Term = { variable: string } | { value: number };
@@ -32,8 +41,8 @@ const negated = { ge: "lt", le: "gt", gt: "le", lt: "ge", eq: "ne", ne: "eq" } a
  * read. Setup values are unknown, so a param ranges over its declared bounds too. A guard reading what the build
  * cannot bound (timers, LVars, heard times, `has`) is taken as satisfiable, and an earlier arm with one as not
  * covering anything; if the search gives up, nothing is reported. The search tries bounds, constants ±1 and labels
- * only, so "never runs" means it found no state where the arm runs. Each one names the earlier arms that can hold with
- * it.
+ * only, so it finds most arms that run quickly; an arm it finds no state for is a candidate, which `confirm` proves with
+ * Z3 over every value in the bounds. Each one names the earlier arms that can hold with it.
  */
 export function unreachableArms(games: readonly GameModel[], bindings: readonly ArmBinding[], keys: readonly SetupKey[]):
   UnreachableArm[] {
@@ -45,18 +54,32 @@ export function unreachableArms(games: readonly GameModel[], bindings: readonly 
     const operations = binding.keys.map(key => game.operations.find(item => (item.key ?? item.name) === key)!);
 
     for (let k = 1; k < operations.length; ++k) {
-      if (search(games, game, keys, operations[k], operations.slice(0, k)) !== "disjoint") continue;
-      const covering = operations.slice(0, k).filter(earlier => search(games, game, keys, operations[k], [], earlier) !== "disjoint");
-      out.push({ binding, arm: k, covering: covering.map(located) });
+      const arm = problem(games, game, keys, operations[k], operations.slice(0, k));
+      if (solve(arm) !== "disjoint") continue;
+      const earlier = operations.slice(0, k);
+      const pairs = earlier.map(item => problem(games, game, keys, operations[k], [], item));
+      const covering = earlier.filter((_, index) => solve(pairs[index]) !== "disjoint");
+      // The search tries some values only; Z3 decides over every value in the bounds.
+      const confirm = async () => {
+        if (await exact(arm) !== "disjoint") return undefined;
+        const found: string[] = [];
+        for (const [index, item] of earlier.entries()) {
+          if (await exact(pairs[index]) !== "disjoint") found.push(located(item));
+        }
+        return found;
+      };
+      out.push({ binding, arm: k, covering: covering.map(located), confirm });
     }
   }
 
   return out;
 }
 
-/** Whether `arm` and every one of `also` can hold while none of `earlier` does; a state where they do. */
-function search(games: readonly GameModel[], game: GameModel, keys: readonly SetupKey[], arm: Operation,
-  earlier: readonly Operation[], ...also: Operation[]): "disjoint" | "unknown" | string[] {
+/** Whether `arm` and every one of `also` can hold while none of `earlier` does: the variables and constraints. */
+type Problem = { variables: Variable[]; constraints: Constraint[] } | "disjoint";
+
+function problem(games: readonly GameModel[], game: GameModel, keys: readonly SetupKey[], arm: Operation,
+  earlier: readonly Operation[], ...also: Operation[]): Problem {
   const variables = new Map<string, Variable>();
 
   const variable = (item: Variable) => {
@@ -185,20 +208,71 @@ function search(games: readonly GameModel[], game: GameModel, keys: readonly Set
     constraints.push({ kind: "any", of: all.map(negate) });
   }
 
-  const found = solve([...variables.values()], constraints);
-  if (found === "unknown" || found === "disjoint") return found;
-  return [...variables.values()].filter(item => !item.key.startsWith("size:") && item.key !== "neighbor")
-    .map(item => `${item.label} = ${show(item, found.get(item.key)!)}`);
+  return { variables: [...variables.values()], constraints };
 }
 
-function show(item: Variable, value: number): string {
-  if (value === selfId) return "this device";
-  if (value === counterpartId) return "another device";
-  return item.labels?.find(label => label.value === value)?.label ?? String(value);
+/** How much Z3 may do for one arm: far more than the few fields of a guard need. */
+const resourceLimit = 400_000;
+
+/**
+ * Whether `problem` has a solution, decided by Z3 over every value in the bounds: a mask variable is the sum of its 32
+ * bits. "unknown" when Z3 reaches its limit.
+ */
+async function exact(problem: Problem): Promise<"disjoint" | "satisfiable" | "unknown"> {
+  if (problem === "disjoint") return "disjoint";
+  const fields: Record<string, FieldSort> = { holds: "bool" };
+  const names = new Map(problem.variables.map((item, index) => [item.key, `v${index}`]));
+  const domain: Expr[] = [];
+  const int = (value: number): Expr => ({ kind: "int", value });
+  const variable = (key: string): Expr => ({ kind: "field", name: names.get(key)! });
+  const bits = new Map<string, Expr[]>();
+  for (const item of problem.variables) {
+    fields[names.get(item.key)!] = "int";
+    const value = variable(item.key);
+    domain.push({ kind: "ge", left: value, right: int(item.min) }, { kind: "le", left: value, right: int(item.max) });
+    if (!item.mask) continue;
+    const own = Array.from({ length: 32 }, (_, bit): Expr => {
+      fields[`${names.get(item.key)}b${bit}`] = "bool";
+      return { kind: "field", name: `${names.get(item.key)}b${bit}` };
+    });
+    bits.set(item.key, own);
+    const sum = own.reduce<Expr>((total, bit, index) =>
+      ({ kind: "add", left: total, right: { kind: "ite", condition: bit, then: int(2 ** index), else: int(0) } }), int(0));
+    domain.push({ kind: "eq", left: value, right: sum });
+  }
+  const term = (item: Term): Expr => "value" in item ? int(item.value) : variable(item.variable);
+  const encode = (constraint: Constraint): Expr => {
+    if (constraint.kind === "any") return { kind: "or", operands: constraint.of.map(encode) };
+    if (constraint.kind === "bit") {
+      const index = variable(constraint.index);
+      const at = (bit: number): Expr => ({ kind: "eq", left: index, right: int(bit) });
+      const mask = constraint.mask;
+      const set: Expr = { kind: "or", operands: Array.from({ length: 32 }, (_, bit): Expr[] => "value" in mask
+        ? Math.floor(mask.value / 2 ** bit) % 2 === 1 ? [at(bit)] : []
+        : [{ kind: "and", operands: [at(bit), bits.get(mask.variable)![bit]] }]).flat() };
+      return constraint.set ? set : { kind: "not", operand: set };
+    }
+    const left = variable(constraint.left), right = term(constraint.right);
+    return constraint.op === "ne" ? { kind: "not", operand: { kind: "eq", left, right } } : { kind: constraint.op, left, right };
+  };
+  // Proving the marker false after a step from any state where they hold proves that none does.
+  const result = await verify({
+    model: {
+      fields, invariant: { kind: "field", name: "holds" },
+      transitions: { test: {
+        precondition: { kind: "and", operands: [...domain, ...problem.constraints.map(encode)] },
+        assignments: { holds: { kind: "bool", value: false } },
+      } },
+    },
+    property: "invariant-preservation", operation: "test",
+  }, { resourceLimit });
+  return result.status === "proven" ? "disjoint" : result.status === "disproven" ? "satisfiable" : "unknown";
 }
 
 /** A backtracking search over each variable's candidate values: its bounds, the constants near them, small values. */
-function solve(variables: Variable[], constraints: Constraint[]): "disjoint" | "unknown" | Map<string, number> {
+function solve(problem: Problem): "disjoint" | "unknown" | Map<string, number> {
+  if (problem === "disjoint") return problem;
+  const { variables, constraints } = problem;
   const constants = new Set<number>([0, 1, 2]);
   const collect = (constraint: Constraint): void => {
     if (constraint.kind === "any") return constraint.of.forEach(collect);
@@ -260,4 +334,27 @@ function solve(variables: Variable[], constraints: Constraint[]): "disjoint" | "
 
   const result = search(0);
   return result === "unknown" ? "unknown" : result ? assignment : "disjoint";
+}
+
+/** GAME1020 warnings that wait for Z3 to prove that their arms never run: what each says once it does. */
+const pending = new WeakMap<ts.Diagnostic, () => Promise<string | undefined>>();
+
+/** Hold `diagnostic` until `settleArmWarnings`: `proof` gives its message once its arms are proven never to run. */
+export function pendArmWarning(diagnostic: ts.Diagnostic, proof: () => Promise<string | undefined>): void {
+  pending.set(diagnostic, proof);
+}
+
+/**
+ * Proves each held GAME1020 warning of `diagnostics` with Z3 (`pendArmWarning`): one proven gets its message, one not
+ * proven is taken out, as its arm may run after all.
+ */
+export async function settleArmWarnings(diagnostics: ts.Diagnostic[]): Promise<void> {
+  for (let index = diagnostics.length - 1; index >= 0; --index) {
+    const proof = pending.get(diagnostics[index]);
+    if (!proof) continue;
+    pending.delete(diagnostics[index]);
+    const message = await proof();
+    if (message === undefined) diagnostics.splice(index, 1);
+    else diagnostics[index].messageText = message;
+  }
 }

@@ -10,6 +10,7 @@ import type { SetupKeyHash } from "./setup-keys.js";
 import { partialGameSource } from "./runtime-game.js";
 import { bundleCallbacks, unwrappedCallbacks } from "./callbacks.js";
 import { readDeviceClasses } from "./device-class.js";
+import { settleArmWarnings } from "./unreachable-arms.js";
 import { readSetups, type BuiltSetup } from "./setup-file.js";
 import { argOf, callerMessage, callIn, entriesOf, itemsOf, literalOf, runDefinition, type Bundler, type Definition, type Expr as Given } from "./definition.js";
 import { arenaBytes, deviceLimitProblems, deviceLimits, tableBudgets } from "./device-limits.js";
@@ -21,6 +22,7 @@ import { interfaceProblems } from "./device-types.js";
 import { timelineDiagnostics } from "./timeline-budget.js";
 import { applyIgnores } from "./game-diagnostics.js";
 import { reachabilityFindings, unlinkedClasses, type Finding } from "./reachability.js";
+import { ruleLifetimeDiagnostics } from "./rule-lifetime.js";
 import { verifyScopedPackage, applyScopedVerification, applyRootVerification, type ScopedOperationVerification, type ScopedRootVerification } from "./scoped-verification.js";
 import { InvalidDefinition, InvalidDefinitions, maxRefusals, operationPredicates, ruleArms, type GameModel as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type SetupKey, type DeviceTypeBudget, type DistanceThreshold, type DeviceValues, type Late, type RootTimelineEvent } from "./game-model.js";
 
@@ -165,6 +167,7 @@ async function compileProgram(program: ts.Program, options: BuildOptions, host: 
     definition = await runDefinition(program, authoringFiles, host.build);
     classes = readDeviceClasses(definition, diagnostics,
       { setupKeyHash: options.setupKeyHash });
+    await settleArmWarnings(diagnostics);
     if (!classes) {
       const at = definition.roots[0]?.file;
       if (!at) throw new Error("The project has no TypeScript game source.");
@@ -191,11 +194,13 @@ async function compileProgram(program: ts.Program, options: BuildOptions, host: 
   const scopedPackage = await verifyScopedPackage(classes ?? [], { resourceLimit: options.resourceLimit });
   const verification = scopedPackage.classes.flat();
   for (const [index, scoped] of (classes ?? []).entries()) applyScopedVerification(scoped, scopedPackage.classes[index], diagnostics);
+  // Rules that a bounds-only guard on a counter that only grows stops after so many firings (GAME1031).
+  for (const scoped of classes ?? []) diagnostics.push(...ruleLifetimeDiagnostics(scoped));
   const rootClass = classes?.find(item => item.classInfo?.name === scopedPackage.root?.deviceClass);
   if (rootClass) applyRootVerification(rootClass, scopedPackage.root, diagnostics);
   // The timeline's budget, from the declared ranges and the bounds the verifier proved (GAME1015; GAME1013 for a type
   // of which not even one fits).
-  if (classes?.[0]) diagnostics.push(...timelineDiagnostics(classes[0], scopedPackage.root));
+  if (classes?.[0]) diagnostics.push(...timelineDiagnostics(classes[0], scopedPackage.root, rootClass));
   const rootVerification = scopedPackage.root;
   // Every package is built for the partial-root runtime, of the format version: with a full root, its devices play in `LocalPlay`
   // with global fields (docs/storage.md). Requests are partial-root only, refused while reading the classes.

@@ -69,7 +69,10 @@ function neighborhoodOf(bytes: Buffer, name: string) {
 test("by default a class that reads its own neighborhood values advertises every 5 s and hears for 20 s", async () => {
   const { errors, warnings, bytes } = await build(partialGoldenSource);
   // The organizer may award "bonus" any number of times, so the timeline budget warns of it (GAME1015).
-  assert.deepEqual([errors, warnings.filter(item => !item.startsWith("1015 "))], [[], []]);
+  // Its award's `open.atMost(1)` always holds, as open is at most 1 (GAME1033).
+  assert.deepEqual([errors, warnings.filter(item => !item.startsWith("1015 ") && !item.startsWith("1033 "))], [[], []]);
+  assert.deepEqual(warnings.filter(item => item.startsWith("1033 ")).map(item => item.split(" always")[0]),
+    ['1033 The condition of "award"']);
   assert.deepEqual(warnings.filter(item => item.startsWith("1015 ")).map(item => item.split(" (")[0]),
     ['1015 Timeline event "bonus" may be pushed an unbounded number of times in one session']);
   // Classes in name order: player 0, the game 1. Only the player reads a neighborhood value, a player's carrying.
@@ -88,7 +91,7 @@ export default definePackage({ classes: [player, scout],
     { listener: scout, neighbor: player },
   ], distance: { generic: { touch: -45, near: -65 }, badge: { touch: -40, near: -60 } } } });`));
   assert.deepEqual(errors, []);
-  const pairs = warnings.filter(item => !item.startsWith("1015 "));
+  const pairs = warnings.filter(item => !item.startsWith("1015 ") && !item.startsWith("1033 "));
   assert.equal(pairs.length, 2, pairs.join("\n"));
   assert.match(pairs[0]!, /^1014 The neighborhood pair scout hearing player has no effect/);
   assert.match(pairs[1]!, /^1014 player takes a player to have left after 5000 ms, under three of its 2000 ms/);
