@@ -7,6 +7,14 @@ export const gameCodes: readonly number[] = [
   1003, 1004, 1005, 1011, 1012, 1013, 1014, 1015, 1017, 1018, 1019, 1020, 1022, 1023, 1024, 1025, 1026, 1090,
 ];
 
+/** Where the docs of this Tet are read: the published repository's (studio/src/main.ts links its pages there too). */
+export const docsBase = "https://github.com/Vzorek/tet/blob/main/docs/";
+
+/** The section of docs/errors.md that explains a code of the build, `GAME1003`; none for TypeScript's own. */
+export function errorsDocs(code: number, source?: string): string | undefined {
+  return source === "GAME" && gameCodes.includes(code) ? `${docsBase}errors.md#game${code}` : undefined;
+}
+
 /** A `tet-ignore` comment that names no known code, or that quiets nothing (docs/errors.md#game1090). */
 export const ignoreCode = 1090;
 

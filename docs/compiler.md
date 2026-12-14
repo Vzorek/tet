@@ -46,7 +46,7 @@ Studio then plays the package on the runtime itself, built as WebAssembly from `
 - **`--proof-limit <n>`**: how much work Z3 may do; 0 for none.
 - **`--adapter <class>:<device type>=<file>`**: a screen from elsewhere.
 
-It prints each class's state layout, then the messages, then one line for each warning that a [`tet-ignore`](errors.md#ignoring-a-warning) comment quieted. `game-diagnostics.ts` reads those comments.
+It prints each class's state layout, then the messages, each with the places it relates to and the link to its code's section of [Errors and limits](errors.md#messages), then one line for each warning that a [`tet-ignore`](errors.md#ignoring-a-warning) comment quieted. `game-diagnostics.ts` lists the codes, links them, and reads those comments.
 
 ## The same bytes
 

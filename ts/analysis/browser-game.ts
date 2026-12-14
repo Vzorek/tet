@@ -3,6 +3,7 @@ import type { BuildOptions, BuildResult, Plugin } from "esbuild";
 import { adapterGame, bundleAdapters, probeVerdict, shim, synchronousOnly, type AdapterPlatform, type ContextUse } from "./adapter-core.js";
 import { unwrappedCallbacks } from "./callbacks.js";
 import { compileGame, type CompileResult, type GameCompilerHost } from "./game-compiler.js";
+import { errorsDocs } from "./game-diagnostics.js";
 import { dirname, extname, resolve } from "./virtual-path.js";
 import { initializeVerification } from "../verification/verifier.js";
 import type { RuntimePackage } from "./runtime-package.js";
@@ -19,6 +20,8 @@ export interface BrowserDiagnostic {
   length?: number;
   /** Where else it applies: the calls of the definition's helpers that led to it (docs/compiler.md). */
   related?: BrowserDiagnostic[];
+  /** The section of docs/errors.md that explains its code, for a code of the build. */
+  docs?: string;
 }
 
 export interface BrowserBuildOptions {
@@ -100,13 +103,13 @@ export async function buildBrowserGame(files: Readonly<Record<string, string>>, 
     return { diagnostics: [{ category: "error", code: "TS5083", message: `Cannot read virtual config ${configPath}.` }] };
   }
   if (configDiagnostics.some(item => item.category === ts.DiagnosticCategory.Error)) {
-    return { diagnostics: configDiagnostics.map(browserDiagnostic) };
+    return { diagnostics: configDiagnostics.map(item => browserDiagnostic(item)) };
   }
   const program = ts.createProgram(roots, compilerOptions, compilerHost);
   const diagnostics = [...configDiagnostics, ...ts.getPreEmitDiagnostics(program)];
   const authoring = resolve(options.authoringFileName ?? "/authoring.d.ts");
   if (diagnostics.some(item => item.category === ts.DiagnosticCategory.Error)) {
-    return { diagnostics: [...unwrappedCallbacks(program, [authoring]), ...diagnostics].map(browserDiagnostic) };
+    return { diagnostics: [...unwrappedCallbacks(program, [authoring]), ...diagnostics].map(item => browserDiagnostic(item)) };
   }
   try {
     // Fail explicitly on unavailable WASM rather than silently treating a missing solver as verified.
@@ -124,18 +127,18 @@ export async function buildBrowserGame(files: Readonly<Record<string, string>>, 
     }, diagnostics);
     const packageBytes = result.artifacts?.find(artifact => artifact.name === "package.bin")?.content;
     return {
-      diagnostics: result.diagnostics.map(browserDiagnostic), ...result.ignored ? { ignored: result.ignored.map(browserDiagnostic) } : {},
+      diagnostics: result.diagnostics.map(item => browserDiagnostic(item)), ...result.ignored ? { ignored: result.ignored.map(item => browserDiagnostic(item)) } : {},
       packageBytes: packageBytes as Uint8Array | undefined,
       metadata: result.runtimePackage, names: result.names, setups: result.setups, verification: result.verification, rootVerification: result.rootVerification,
     };
   } catch (error) {
-    return { diagnostics: [...diagnostics.map(browserDiagnostic), {
+    return { diagnostics: [...diagnostics.map(item => browserDiagnostic(item)), {
       category: "error", code: "GAME1003", message: `Browser compiler failed: ${error instanceof Error ? error.message : String(error)}`,
     }] };
   }
 }
 
-function browserDiagnostic(item: ts.Diagnostic): BrowserDiagnostic {
+function browserDiagnostic(item: ts.Diagnostic, related = false): BrowserDiagnostic {
   const position = item.file && item.start !== undefined ? item.file.getLineAndCharacterOfPosition(item.start) : undefined;
   return {
     category: item.category === ts.DiagnosticCategory.Error ? "error" : item.category === ts.DiagnosticCategory.Warning ? "warning"
@@ -144,7 +147,9 @@ function browserDiagnostic(item: ts.Diagnostic): BrowserDiagnostic {
     ...(item.file ? { file: item.file.fileName } : {}),
     ...(position ? { line: position.line + 1, column: position.character + 1 } : {}),
     start: item.start, length: item.length,
-    ...(item.relatedInformation?.length ? { related: item.relatedInformation.map(browserDiagnostic) } : {}),
+    ...(item.relatedInformation?.length ? { related: item.relatedInformation.map(place => browserDiagnostic(place, true)) } : {}),
+    ...(!related && errorsDocs(item.code, item.source)
+      ? { docs: errorsDocs(item.code, item.source) } : {}),
   };
 }
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -8,6 +8,7 @@ import ts from "typescript";
 import { buildGame, type BuildResult } from "../analysis/game-build.js";
 import type { BuildOptions } from "../analysis/game-compiler.js";
 import { formatDiagnostic } from "../analysis/project.js";
+import { errorsDocs, gameCodes } from "../analysis/game-diagnostics.js";
 import { partialGoldenSource } from "./partial-golden-source.js";
 
 // What the build says, and where (docs/errors.md): `tet-ignore` comments, and a place for every message.
@@ -132,5 +133,17 @@ export default definePackage({ root: "partial", classes: [player] });
     const text = said(once);
     assert.match(text, /error GAME1012: Timeline event "won" is declared once, but it is disproven: after win/);
     assert.match(text, /Counterexample:\n\s+before: open = 1, the test holds\n\s+after: open = 1, the test fails/, text);
+  });
+});
+
+test("each code of the build has its section in docs/errors.md, which each message links", async () => {
+  const doc = await readFile(new URL("../../../docs/errors.md", import.meta.url), "utf8");
+  const sections = [...doc.matchAll(/^### GAME(\d+)$/gm)].map(match => Number(match[1]));
+  assert.deepEqual(sections, [...gameCodes]);
+  assert.equal(errorsDocs(1025, "GAME"), "https://github.com/Vzorek/tet/blob/main/docs/errors.md#game1025");
+  assert.equal(errorsDocs(2322, undefined), undefined);
+  await project(async build => {
+    const loud = await build(ticking());
+    assert.match(said(loud), /warning GAME1025: [^\n]*\n  see https:\/\/github\.com\/Vzorek\/tet\/blob\/main\/docs\/errors\.md#game1025\n$/);
   });
 });

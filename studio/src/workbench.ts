@@ -396,7 +396,10 @@ export async function createWorkbench(
                           ? monaco.MarkerSeverity.Warning
                           : monaco.MarkerSeverity.Info,
                     message: d.message,
-                    code: d.code,
+                    // The code links its section of docs/errors.md in the hover.
+                    code: d.docs
+                      ? { value: d.code, target: monaco.Uri.parse(d.docs) }
+                      : d.code,
                     source: "TET",
                     startLineNumber: d.line,
                     endLineNumber: d.line,

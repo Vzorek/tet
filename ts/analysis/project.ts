@@ -1,5 +1,6 @@
 import { relative, resolve } from "node:path";
 import ts from "typescript";
+import { errorsDocs } from "./game-diagnostics.js";
 
 export function loadProject(project: string, overrides?: ts.CompilerOptions): { program?: ts.Program; diagnostics: readonly ts.Diagnostic[] } {
   const path = resolve(project);
@@ -46,7 +47,8 @@ export function loadProject(project: string, overrides?: ts.CompilerOptions): { 
 
 /**
  * A diagnostic as TypeScript prints one, `file(line,column): error CODE: message`, then each place it relates to on a
- * line of its own, indented (as where a helper was called, or the arms that cover one), so that none is lost.
+ * line of its own, indented (as where a helper was called, or the arms that cover one), so that none is lost; last, for a
+ * code of the build, the link to its section of docs/errors.md.
  */
 export function formatDiagnostic(diagnostic: ts.Diagnostic, base = ts.sys.getCurrentDirectory()): string {
   const host = {
@@ -64,5 +66,6 @@ export function formatDiagnostic(diagnostic: ts.Diagnostic, base = ts.sys.getCur
     const { line, character } = item.file.getLineAndCharacterOfPosition(item.start);
     return `  ${relative(base, item.file.fileName)}(${line + 1},${character + 1}): ${text}${ts.sys.newLine}`;
   });
-  return own + related.join("");
+  const docs = errorsDocs(diagnostic.code, diagnostic.source);
+  return own + related.join("") + (docs ? `  see ${docs}${ts.sys.newLine}` : "");
 }

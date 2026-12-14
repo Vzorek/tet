@@ -6,26 +6,82 @@ Each message points at the code it is about. One of a check on the whole package
 
 ## Messages
 
-- **`GAME1003`** as an error: the build cannot have this here, or cannot see what it is. The message says what to write instead. Most often:
-  - *"This predicate is not part of any event..."*: a test that nothing uses. Delete it, or give it to a rule.
-  - an `if` or `&&` on a field: use `guards()` or `all()`.
-- **`GAME1004`**: a [device adapter](screens.md) does not build: an unknown event, something a device cannot run, or a missing `defineAdapter`.
-- **`GAME1005`**: too big for a device, or something that cards cannot have. See [limits](#limits). As a warning: the build did not try whether the game fits in a device's memory.
-- **`GAME1011`**: this needs a full root, but the game says `root: "partial"`. The message names what needs it: among others each use that makes a value of the game a shared value, as a type a change may lower (`Bounded`, `Min`, `Latest`), a merge, `atMost` or `observe.global` of it ([how a value is kept](state.md#how-a-value-is-kept)). Or a rule touches the state of another class: read it through [`near`](rules.md#devices-near-each-other), change it in a [transaction](rules.md#transactions).
-- **`GAME1012`**: a timeline event is declared `once`, but may be sent twice. Let its rule remember that it was sent, and test that.
-- **`GAME1013`**: too long for one radio message. Give the numbers smaller ranges, or send fewer.
-- **`GAME1014`**: devices would seem to leave when one message is lost. Make `leaveAfter` at least three times `advertiseEvery`. Or `pairs` names two classes that have nothing to do with each other.
-- **`GAME1015`**: how many timeline events fit in a session, beside the most the game's schedule writes. As a warning: the root may send more, or the schedule alone may not fit. Then the rest are refused, and the game goes on; a schedule step that does not fit waits.
-- **`GAME1017`**: an invariant is wrong. A game with a partial root has none (`GAME1011`).
-- **`GAME1018`**: `onLeave` reads or trades with the device that left. It is gone: only its `id` is known. Do it in `onEnter`.
-- **`GAME1019`**: your [JavaScript](screens.md#javascript-in-rules) uses something it cannot, or is not wrapped in `run()`. As a warning: the build does not check what it does.
-- **`GAME1020`**: a `when` that never happens, as those before it always do first. Change their order.
-- **`GAME1022`**: tells which classes are hosts of a card.
-- **`GAME1023`**: two setup values have one name and different ranges. Rename one, or make them alike.
-- **`GAME1024`**: a [setup file](setups.md) does not fit the game: a value it does not have, or out of its range, a class that is not there, a value missing. The message says which.
-- **`GAME1025`**: a [tick](rules.md#classeveryperiod-action) fires more often than once a second. Each firing takes a journal record of its own; the message says how many bytes an hour, and how many hours of them a device's smallest journal (576 KB) holds, against `expectedHours`. A tick that changes a value other devices hear also sends each firing by radio. Make the period longer.
-- **`GAME1026`**: a class's own events always involve others, so `late: "atItsTimeIfAlone"`, of the pause or of a timeline event, will rarely place it at its time ([late entries](sessions.md#late-entries)). The message names the class and the rule: a tick or a timer that changes a value of the game, a neighborhood field, or starts or sends something, makes almost every stretch count whole; a button that does, every stretch in which it is pressed; a class whose only events are `onEnter` and `onLeave` is named too. Make the rule change only the class's local fields, or use `"atItsTime"`. A neighborhood field that other classes read only in a transaction's [message](rules.md#messages) is named with the advice to make it `local`: a message passes a local field on too.
-- **`GAME1090`**: a `tet-ignore` comment names no code, a code the build does not give, or quiets nothing. Remove it, or correct its code.
+Each code has its section here; the command line prints its link under each message, and Studio links it from the message.
+
+### GAME1003
+
+As an error: the build cannot have this here, or cannot see what it is. The message says what to write instead. Most often:
+
+- *"This predicate is not part of any event..."*: a test that nothing uses. Delete it, or give it to a rule.
+- an `if` or `&&` on a field: use `guards()` or `all()`.
+
+### GAME1004
+
+A [device adapter](screens.md) does not build: an unknown event, something a device cannot run, or a missing `defineAdapter`.
+
+### GAME1005
+
+Too big for a device, or something that cards cannot have. See [limits](#limits). As a warning: the build did not try whether the game fits in a device's memory.
+
+### GAME1011
+
+This needs a full root, but the game says `root: "partial"`. The message names what needs it: among others each use that makes a value of the game a shared value, as a type a change may lower (`Bounded`, `Min`, `Latest`), a merge, `atMost` or `observe.global` of it ([how a value is kept](state.md#how-a-value-is-kept)). Or a rule touches the state of another class: read it through [`near`](rules.md#devices-near-each-other), change it in a [transaction](rules.md#transactions).
+
+### GAME1012
+
+A timeline event is declared `once`, but may be sent twice. Let its rule remember that it was sent, and test that.
+
+### GAME1013
+
+Too long for one radio message. Give the numbers smaller ranges, or send fewer.
+
+### GAME1014
+
+Devices would seem to leave when one message is lost. Make `leaveAfter` at least three times `advertiseEvery`. Or `pairs` names two classes that have nothing to do with each other.
+
+### GAME1015
+
+How many timeline events fit in a session, beside the most the game's schedule writes. As a warning: the root may send more, or the schedule alone may not fit. Then the rest are refused, and the game goes on; a schedule step that does not fit waits.
+
+### GAME1017
+
+An invariant is wrong. A game with a partial root has none (`GAME1011`).
+
+### GAME1018
+
+`onLeave` reads or trades with the device that left. It is gone: only its `id` is known. Do it in `onEnter`.
+
+### GAME1019
+
+Your [JavaScript](screens.md#javascript-in-rules) uses something it cannot, or is not wrapped in `run()`. As a warning: the build does not check what it does.
+
+### GAME1020
+
+A `when` that never happens, as those before it always do first. Change their order.
+
+### GAME1022
+
+Tells which classes are hosts of a card.
+
+### GAME1023
+
+Two setup values have one name and different ranges. Rename one, or make them alike.
+
+### GAME1024
+
+A [setup file](setups.md) does not fit the game: a value it does not have, or out of its range, a class that is not there, a value missing. The message says which.
+
+### GAME1025
+
+A [tick](rules.md#classeveryperiod-action) fires more often than once a second. Each firing takes a journal record of its own; the message says how many bytes an hour, and how many hours of them a device's smallest journal (576 KB) holds, against `expectedHours`. A tick that changes a value other devices hear also sends each firing by radio. Make the period longer.
+
+### GAME1026
+
+A class's own events always involve others, so `late: "atItsTimeIfAlone"`, of the pause or of a timeline event, will rarely place it at its time ([late entries](sessions.md#late-entries)). The message names the class and the rule: a tick or a timer that changes a value of the game, a neighborhood field, or starts or sends something, makes almost every stretch count whole; a button that does, every stretch in which it is pressed; a class whose only events are `onEnter` and `onLeave` is named too. Make the rule change only the class's local fields, or use `"atItsTime"`. A neighborhood field that other classes read only in a transaction's [message](rules.md#messages) is named with the advice to make it `local`: a message passes a local field on too.
+
+### GAME1090
+
+A `tet-ignore` comment names no code, a code the build does not give, or quiets nothing. Remove it, or correct its code.
 
 ## Ignoring a warning
 

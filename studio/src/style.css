@@ -531,6 +531,27 @@ aside {
 .runtime-problem {
   border-left-color: #ed8e8e;
 }
+.diagnostic-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.diagnostic-line .diagnostic {
+  flex: 1;
+  width: auto;
+}
+.diagnostic-docs {
+  flex: none;
+  margin-top: 6px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  text-align: center;
+  line-height: 16px;
+  font-size: 12px;
+  text-decoration: none;
+}
 .diagnostic.related {
   margin: -4px 0 6px 16px;
   opacity: 0.85;

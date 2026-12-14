@@ -8,6 +8,8 @@ export interface BuildDiagnostic {
   message: string;
   /** Where else it applies: the calls of a helper that led to it, or the arms that cover one. */
   related?: BuildDiagnostic[];
+  /** The section of docs/errors.md that explains its code. */
+  docs?: string;
 }
 function messageText(value: unknown): string {
   if (typeof value === "string") return value;
@@ -43,6 +45,9 @@ export function normalizeDiagnostic(value: any): BuildDiagnostic {
     code: String(value.code ?? ""),
     message:
       messageText(value.message ?? value.messageText) || "Compiler diagnostic",
+    ...(typeof value.docs === "string" && /^https:\/\//.test(value.docs)
+      ? { docs: value.docs }
+      : {}),
     ...(Array.isArray(value.related) && value.related.length
       ? { related: value.related.map(normalizeDiagnostic) }
       : {}),
@@ -74,13 +79,26 @@ export function renderBuildDiagnostics(
   const location = (item: BuildDiagnostic) =>
     item.file ? `${item.file}:${item.line}:${item.column}` : "Build";
   for (const item of items) {
-    container.append(
-      button(
-        item,
-        "diagnostic " + item.severity,
-        `${item.severity.toUpperCase()} · ${location(item)}${item.code ? " · " + item.code : ""}\n${item.message}`,
-      ),
+    const row = button(
+      item,
+      "diagnostic " + item.severity,
+      `${item.severity.toUpperCase()} · ${location(item)}${item.code ? " · " + item.code : ""}\n${item.message}`,
     );
+    if (item.docs) {
+      // Its code's section of the docs, as an icon beside the message: a link cannot be inside the button.
+      const line = document.createElement("div");
+      line.className = "diagnostic-line";
+      const link = document.createElement("a");
+      link.className = "diagnostic-docs";
+      link.href = item.docs;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = "?";
+      link.title = `${item.code} in Errors and limits`;
+      link.setAttribute("aria-label", link.title);
+      line.append(row, link);
+      container.append(line);
+    } else container.append(row);
     // Each place it relates to, under it, to open as the diagnostic itself.
     for (const related of item.related ?? [])
       container.append(
