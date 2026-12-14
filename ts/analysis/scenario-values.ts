@@ -14,12 +14,12 @@ interface ScenarioDevice {
  * get them (`derivedValues` in setup-file.ts): each device with an `identifier` gets, of its class or, without one, of every class a
  * device may play, the position of its identifier in a list read by `setup.fromIdentifier`, and, for a graph the
  * scenario's values give as links (`"network": ["A-B", "B-C"]`), the bits of its node's neighbours. A list the
- * scenario does not give is the simulator's: "1", "2" and so on, as few as the game takes. A value the device gives
+ * scenario does not give is "1", "2" and so on, as few as the game takes, and joins the values. A value the device gives
  * itself must be the one worked out. The graphs leave the values, as they go to no device.
  * @throws Error Naming a link or a value that does not fit.
  */
 export function scenarioValues<S extends { values?: Record<string, unknown>; devices: readonly ScenarioDevice[] }>(
-  game: RuntimePackage, scenario: S): S {
+  game: RuntimePackage, scenario: S): S & { values?: Record<string, unknown> } {
   const values = scenario.values ?? {};
   const lists = new Map<string, readonly string[]>();
   for (const key of game.keys.filter(item => item.kind === "names")) {
@@ -76,6 +76,9 @@ export function scenarioValues<S extends { values?: Record<string, unknown>; dev
     }
     return Object.keys(out).length ? { ...device, values: { ...device.values, ...out } } : device;
   });
-  const kept = Object.fromEntries(Object.entries(values).filter(([name]) => !graphs.has(name)));
-  return { ...scenario, ...scenario.values ? { values: kept } : {}, devices };
+  // A list it does not give joins the values: the setup that Studio and `tet test --explore` make, as the admin page makes
+  // one, names it.
+  const kept = Object.fromEntries([...Object.entries(values).filter(([name]) => !graphs.has(name)),
+    ...[...lists].filter(([name]) => !Object.hasOwn(values, name))]);
+  return { ...scenario, ...Object.keys(kept).length || scenario.values ? { values: kept } : {}, devices };
 }

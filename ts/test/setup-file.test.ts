@@ -236,9 +236,10 @@ test("a scenario's devices get the values a setup tool works out, from their ide
   assert.throws(() => scenarioValues(game, { ...scenario, devices: [{ identifier: "A", values: { links: 3 } }] }),
     /A's links is 2, from its identifier and the scenario's values; it gives 3/);
   assert.throws(() => scenarioValues(game, { ...scenario, values: { ...scenario.values, network: ["A-D"] } }), /A-D is not a link of network/);
-  // Without the graph, the values a device gives stand.
-  assert.deepEqual(scenarioValues(game, { devices: [{ identifier: "1", values: { links: 7 } }] }).devices[0].values,
-    { links: 7, router: 0 });
+  // Without the graph, the values a device gives stand; the list the scenario does not give is "1", "2", in the values.
+  const bare = scenarioValues(game, { devices: [{ identifier: "1", values: { links: 7 } }] });
+  assert.deepEqual(bare.devices[0].values, { links: 7, router: 0 });
+  assert.deepEqual(bare.values, { routers: ["1", "2"] });
 });
 
 test("the build refuses a graph that does not fit, and a row that gives what the setup tool works out", async () => {

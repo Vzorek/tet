@@ -131,12 +131,8 @@ function plan(scenario, seed, seconds, { buttons, players }) {
  * players.ts. `{ ok, findings, neverAccepted, journal, timeline, inDoubt }` (docs/tet.md#tet-test-folder---explore).
  */
 export async function explore(module, built, files, { seeds, minutes, libraries }) {
-  const given = scenarioValues(built.metadata, validateScenario(JSON.parse(files["scenario.json"])));
-  // A list of names the scenario does not give is "1", "2" and so on, as few as the game takes, as the engine makes it for
-  // `tet test` (docs/tutorial.md#scenariojson); the setup that the admin's way makes needs it said.
-  const lists = (built.metadata?.keys ?? []).filter((key) => key.kind === "names" && !Object.hasOwn(given.values ?? {}, key.name))
-    .map((key) => [key.name, Array.from({ length: key.min }, (_, i) => String(i + 1))]);
-  const scenario = lists.length ? { ...given, values: { ...given.values, ...Object.fromEntries(lists) } } : given;
+  // With each list of names the scenario does not give, which the setup that the admin's way makes needs said.
+  const scenario = scenarioValues(built.metadata, validateScenario(JSON.parse(files["scenario.json"])));
   const buttons = buttonsOf(files);
   const source = files["players.ts"];
   const compiled = source
