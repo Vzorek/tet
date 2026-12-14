@@ -143,7 +143,25 @@ test_tooling() {
     node tooling/test/browser.mjs
 }
 
-# The admin: its service and host tests, the proxy against a simulated root, and the pages built as WebAssembly.
+# Starts the admin's service $1 with the pages $2 on a new workspace and a free port, runs the rest with ADMIN_URL, and
+# stops it.
+with_admin() {
+    local service=$1 web=$2 port workspace
+    shift 2
+    port=$(node -e "const s=require('net').createServer().listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close()})")
+    workspace=$(mktemp -d)
+    "$service" "$workspace" "$web" "$port" >/dev/null 2>&1 &
+    local server=$!
+    for _ in $(seq 100); do curl -sf "http://127.0.0.1:$port/" >/dev/null && break; sleep 0.2; done
+    ADMIN_URL="http://127.0.0.1:$port" "$@"
+    local status=$?
+    kill $server 2>/dev/null
+    rm -rf "$workspace"
+    return $status
+}
+
+# The admin: its service and host tests, the proxy against a simulated root, and the pages built as WebAssembly; with a
+# browser, both pages on a service of their own.
 test_admin() {
     local native=$work/admin-native wasm=$work/admin-wasm
     cmake -S admin -B "$native" -G Ninja && cmake --build "$native" -j4 &&
@@ -154,7 +172,8 @@ test_admin() {
 
     if [ $browser -eq 1 ]; then
         python3 admin/test/offline.py "$wasm/static" &&
-            python3 admin/test/root_service.py "$native/admin-service" "$wasm/web" --browser
+            python3 admin/test/root_service.py "$native/admin-service" "$wasm/web" --browser &&
+            with_admin "$native/admin-service" "$wasm/web" node admin/test/browser.mjs
     else
         echo "browser tests skipped: no browser"
         python3 admin/test/root_service.py "$native/admin-service" "$wasm/web"
@@ -182,7 +201,7 @@ build_firmware() {
 }
 
 export work logs browser
-export -f with_studio install_ts install_studio install_tooling build_studio build_tooling build_cpp test_cpp \
+export -f with_studio with_admin install_ts install_studio install_tooling build_studio build_tooling build_cpp test_cpp \
     test_ts test_docs test_studio test_tooling test_admin test_flasher build_firmware
 
 suite install-ts "$rest_cores" -- install_ts &

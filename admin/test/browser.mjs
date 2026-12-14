@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const url = process.env.ADMIN_URL || 'http://127.0.0.1:8787';
+// The format version every object carries (docs/storage.md#format-version).
+const formatVersion = Number((await readFile(new URL('../../include/bricks/tet/format.hpp', import.meta.url), 'utf8'))
+  .match(/format_version = (\d+);/)[1]);
 const browser = await chromium.launch({ headless:true, executablePath:process.env.CHROMIUM_PATH });
 try {
   for (const mode of ['browser','service']) {
@@ -31,10 +34,12 @@ try {
     await more(page,'Forest','Export');
     const download = await downloadPromise;
     const exported = await readFile(await download.path());
-    // A setup is 'S', its u16 number, then its u16 little-endian length-prefixed name; objects carry no format version byte.
+    // A setup is 'S', the u16 format version, its u16 number, then its u16 length-prefixed name, little endian
+    // (docs/storage.md#setup).
     const name = 'Forest ' + mode;
-    assert.equal(exported[0], 83); assert.equal(exported.readUInt16LE(3), name.length);
-    assert.equal(exported.subarray(5, 5 + name.length).toString(), name);
+    assert.equal(exported[0], 83); assert.equal(exported.readUInt16LE(1), formatVersion);
+    assert.ok(exported.readUInt16LE(3) >= 1); assert.equal(exported.readUInt16LE(5), name.length);
+    assert.equal(exported.subarray(7, 7 + name.length).toString(), name);
     await page.reload(); await page.locator('body[data-ready]').waitFor();
     assert.match(await page.locator('#setup-list').innerText(),/Forest/);
     await more(page,'Forest','Under another name');
