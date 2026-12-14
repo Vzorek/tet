@@ -18,6 +18,7 @@ import { tickCostCode, tickCostWarnings } from "./tick-cost.js";
 import { lateAloneCode, lateAloneWarnings } from "./late-alone.js";
 import { interfaceProblems } from "./device-types.js";
 import { timelineDiagnostics } from "./timeline-budget.js";
+import { applyIgnores } from "./game-diagnostics.js";
 import { verifyScopedPackage, applyScopedVerification, applyRootVerification, type ScopedOperationVerification, type ScopedRootVerification } from "./scoped-verification.js";
 import { InvalidDefinition, operationPredicates, ruleArms, type GameModel as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type SetupKey, type DeviceTypeBudget, type DistanceThreshold, type DeviceValues, type Late, type RootTimelineEvent } from "./game-model.js";
 
@@ -79,6 +80,8 @@ export interface GameArtifact {
 
 export interface CompileResult {
   diagnostics: readonly ts.Diagnostic[];
+  /** The warnings and information that `tet-ignore` comments quieted (docs/errors.md#ignoring-a-warning). */
+  ignored?: readonly ts.Diagnostic[];
   /** Each class's JS, the adapters, `invariants.js` when there are invariants, `package.bin`, then each setup's `setup-<number>.json`; none on errors. */
   artifacts?: readonly GameArtifact[];
   runtimePackage?: RuntimePackage;
@@ -119,6 +122,14 @@ function isError(diagnostic: ts.Diagnostic): boolean { return diagnostic.categor
  */
 export async function compileGame(program: ts.Program, options: BuildOptions, host: GameCompilerHost,
   compilerDiagnostics: readonly ts.Diagnostic[] = []): Promise<CompileResult> {
+  const result = await compileProgram(program, options, host, compilerDiagnostics);
+  // `tet-ignore` comments quiet warnings (docs/errors.md#ignoring-a-warning); an unused one is told only of a whole build.
+  const { diagnostics, ignored } = applyIgnores(program, result.diagnostics, !result.diagnostics.some(isError));
+  return { ...result, diagnostics, ...ignored.length ? { ignored } : {} };
+}
+
+async function compileProgram(program: ts.Program, options: BuildOptions, host: GameCompilerHost,
+  compilerDiagnostics: readonly ts.Diagnostic[]): Promise<CompileResult> {
   const authoringFiles = options.authoringFileName ? [resolve(options.authoringFileName)] : host.authoringFiles;
   if (compilerDiagnostics.some(isError)) {
     return { diagnostics: [...unwrappedCallbacks(program, authoringFiles), ...compilerDiagnostics] };

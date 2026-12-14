@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import { buildGame, type BuildResult } from "../analysis/game-build.js";
+import { formatDiagnostic } from "../analysis/project.js";
+
+// What the build says, and where (docs/errors.md): `tet-ignore` comments.
+
+const authoring = fileURLToPath(new URL("../../games/authoring.js", import.meta.url));
+const use = `import { definePackage, deviceClass, number } from ${JSON.stringify(authoring)};\n`;
+
+/** Builds each source as `game.ts` of one project, in turn. */
+async function project(run: (build: (source: string) => Promise<BuildResult>) => Promise<void>): Promise<void> {
+  const temp = await mkdtemp(join(tmpdir(), "tet-diagnostics-"));
+  try {
+    await writeFile(join(temp, "package.json"), '{"type":"module"}');
+    const config = join(temp, "tsconfig.json");
+    await writeFile(config, JSON.stringify({
+      compilerOptions: { strict: true, noEmit: true, target: "ES2022", module: "NodeNext", skipLibCheck: true },
+      include: ["game.ts"],
+    }));
+    let serial = 0;
+    await run(async source => {
+      await writeFile(join(temp, "game.ts"), use + source);
+      const out = join(temp, `out-${++serial}`);
+      await mkdir(out);
+      return buildGame(config, out, { resourceLimit: 0 });
+    });
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+}
+
+const said = (result: BuildResult) => result.diagnostics.map(item => formatDiagnostic(item)).join("");
+const codes = (items: readonly ts.Diagnostic[] | undefined) => (items ?? []).map(item => `${item.source ?? "TS"}${item.code}`);
+const lineOf = (item: ts.Diagnostic) => item.file!.getLineAndCharacterOfPosition(item.start!).line + 1;
+
+/** A class with a tick four times a second: a GAME1025 warning at the `every` (line 4 of game.ts, after the import). */
+const ticking = (before = "", after = "") => `const pack = deviceClass({ name: "pack", state: { local: { charge: number({ min: 0, max: 360 }, 60) } } });
+${before}
+pack.every(250, pack.state.local.charge.subtractClamped(1));${after}
+export default definePackage({ classes: [pack] });
+`;
+
+test("a tet-ignore on the line above or at its end quiets the warning it names, and the build lists it", async () => {
+  await project(async build => {
+    const loud = await build(ticking());
+    assert.deepEqual(codes(loud.diagnostics), ["GAME1025"], said(loud));
+    assert.equal(lineOf(loud.diagnostics[0]), 4);
+
+    const above = await build(ticking("// tet-ignore GAME1025 the bench test wants it fast\n// a note between"));
+    assert.deepEqual(codes(above.diagnostics), [], said(above));
+    assert.deepEqual(codes(above.ignored), ["GAME1025"]);
+    assert.ok(above.files.length, "the game is built");
+
+    const after = await build(ticking("", " /* tet-ignore GAME1025 */"));
+    assert.deepEqual(codes(after.diagnostics), [], said(after));
+    assert.deepEqual(codes(after.ignored), ["GAME1025"]);
+  });
+});
+
+test("a tet-ignore that quiets nothing, names an unknown code or none is a GAME1090 warning at the comment", async () => {
+  await project(async build => {
+    const other = await build(ticking("// tet-ignore GAME1015"));
+    assert.deepEqual(codes(other.diagnostics), ["GAME1025", "GAME1090"], said(other));
+    assert.match(said(other), /game\.ts\(3,1\): warning GAME1090: This tet-ignore quiets nothing: the build gives no warning GAME1015/);
+
+    const unknown = await build(ticking("// tet-ignore GAME1025 GAME4242 fast on purpose"));
+    assert.deepEqual(codes(unknown.diagnostics), ["GAME1090"], said(unknown));
+    assert.match(said(unknown), /names GAME4242, which the build does not give/);
+    assert.deepEqual(codes(unknown.ignored), ["GAME1025"]);
+
+    const bare = await build(ticking("// tet-ignore because"));
+    assert.deepEqual(codes(bare.diagnostics), ["GAME1025", "GAME1090"], said(bare));
+    assert.match(said(bare), /names no code/);
+
+    // A comment in a string is not one.
+    const text = await build(ticking(`const note = "// tet-ignore GAME1025";`));
+    assert.deepEqual(codes(text.diagnostics), ["GAME1025"], said(text));
+  });
+});
+
+test("a tet-ignore does not quiet an error, nor is it told unused in a build that stopped", async () => {
+  await project(async build => {
+    const result = await build(`const pack = deviceClass({ name: "pack", state: { local: { charge: number({ min: 0, max: 360 }, 60) } } });
+// tet-ignore GAME1003
+pack.every(50, pack.state.local.charge.subtractClamped(1));
+export default definePackage({ classes: [pack] });
+`);
+    assert.deepEqual(codes(result.diagnostics), ["GAME1003"], said(result));
+    assert.equal(result.ignored, undefined);
+  });
+});

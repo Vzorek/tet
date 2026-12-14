@@ -46,6 +46,8 @@ Studio then plays the package on the runtime itself, built as WebAssembly from `
 - **`--proof-limit <n>`**: how much work Z3 may do; 0 for none.
 - **`--adapter <class>:<device type>=<file>`**: a screen from elsewhere.
 
+It prints each class's state layout, then the messages, then one line for each warning that a [`tet-ignore`](errors.md#ignoring-a-warning) comment quieted. `game-diagnostics.ts` reads those comments.
+
 ## The same bytes
 
 A game gives the same package on every computer. `test/fixtures/game-build-hashes.txt` has the hash of each example; a change of the compiler that changes them must change the file.

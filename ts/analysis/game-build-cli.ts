@@ -39,6 +39,10 @@ async function main(): Promise<void> {
   });
   if (result.layouts) process.stdout.write(`${result.layouts}\n`);
   for (const diagnostic of result.diagnostics) process.stderr.write(formatDiagnostic(diagnostic));
+  // What `tet-ignore` comments quieted, one line each, so that it stays in sight.
+  for (const diagnostic of result.ignored ?? []) {
+    process.stderr.write(formatDiagnostic(diagnostic).split("\n")[0].replace(/: (warning|message|suggestion) GAME/, ": ignored GAME") + "\n");
+  }
   if (result.diagnostics.some(diagnostic => diagnostic.category === ts.DiagnosticCategory.Error)) process.exitCode = 1;
 }
 

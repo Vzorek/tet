@@ -41,6 +41,8 @@ export interface BrowserBuildOptions {
 
 export interface BrowserBuildResult {
   diagnostics: BrowserDiagnostic[];
+  /** The warnings that `tet-ignore` comments quieted (docs/errors.md#ignoring-a-warning). */
+  ignored?: BrowserDiagnostic[];
   packageBytes?: Uint8Array;
   metadata?: RuntimePackage;
   /** The names table's lines after its header (docs/compiler.md). */
@@ -122,7 +124,8 @@ export async function buildBrowserGame(files: Readonly<Record<string, string>>, 
     }, diagnostics);
     const packageBytes = result.artifacts?.find(artifact => artifact.name === "package.bin")?.content;
     return {
-      diagnostics: result.diagnostics.map(browserDiagnostic), packageBytes: packageBytes as Uint8Array | undefined,
+      diagnostics: result.diagnostics.map(browserDiagnostic), ...result.ignored ? { ignored: result.ignored.map(browserDiagnostic) } : {},
+      packageBytes: packageBytes as Uint8Array | undefined,
       metadata: result.runtimePackage, names: result.names, setups: result.setups, verification: result.verification, rootVerification: result.rootVerification,
     };
   } catch (error) {

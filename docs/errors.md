@@ -23,6 +23,18 @@ The build checks a game before it can run. What it says has a number, `GAME1005`
 - **`GAME1024`**: a [setup file](setups.md) does not fit the game: a value it does not have, or out of its range, a class that is not there, a value missing. The message says which.
 - **`GAME1025`**: a [tick](rules.md#classeveryperiod-action) fires more often than once a second. Each firing takes a journal record of its own; the message says how many bytes an hour, and how many hours of them a device's smallest journal (576 KB) holds, against `expectedHours`. A tick that changes a value other devices hear also sends each firing by radio. Make the period longer.
 - **`GAME1026`**: a class's own events always involve others, so `late: "atItsTimeIfAlone"`, of the pause or of a timeline event, will rarely place it at its time ([late entries](sessions.md#late-entries)). The message names the class and the rule: a tick or a timer that changes a value of the game, a neighborhood field, or starts or sends something, makes almost every stretch count whole; a button that does, every stretch in which it is pressed; a class whose only events are `onEnter` and `onLeave` is named too. Make the rule change only the class's local fields, or use `"atItsTime"`. A neighborhood field that other classes read only in a transaction's [message](rules.md#messages) is named with the advice to make it `local`: a message passes a local field on too.
+- **`GAME1090`**: a `tet-ignore` comment names no code, a code the build does not give, or quiets nothing. Remove it, or correct its code.
+
+## Ignoring a warning
+
+A comment `// tet-ignore GAME1025` quiets that warning or information where it applies: the comment at the end of a line quiets that line, a comment on a line of its own the next line of code. After the codes, the rest of the comment is free, for the reason:
+
+```ts
+// tet-ignore GAME1025 the bench test wants it fast
+pack.every(250, pack.state.local.charge.subtractClamped(1));
+```
+
+It names one or more codes, and quiets only those, on that line: there, or in a place that a message names beside its own, as where a helper was called. An error is never quiet: a game cannot be built with it. What was quieted is still listed after the build's messages, as `ignored`. A `tet-ignore` that quiets nothing in a build without errors is a `GAME1090` warning, so that none outlives its reason.
 
 ## Limits
 
