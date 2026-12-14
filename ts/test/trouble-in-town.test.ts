@@ -18,13 +18,15 @@ test("trouble in town: a station that missed a disaster drops what it made in it
   assert.deepEqual(played.failures, []);
   const of = (device: string) => played.changes.filter(change => change.split(", ")[1]?.startsWith(device + ":"));
 
-  // The Mill, out of reach from 8 s to 60 s, produced through the south's disaster (15 s to 45 s) and, back, drops
-  // the three units it made in it; then it shows the alarm as the root ordered it.
+  // The Mill, out of reach from 8 s to 60 s, produced through the south's events (15 s to 40 s and 33 s to 45 s) and,
+  // back, drops the three units it made in them; then it shows the alarm as the root ordered it.
   assert.ok(of("Mill").includes("52 s, Mill: alarm=1 supplies=5 clear"));
   assert.ok(of("Mill").includes("61 s, Mill: alarm=1 supplies=2 clear"));
-  assert.ok(of("Mill").includes("64 s, Mill: alarm=0 supplies=3 clear"));
-  // The Bakery, in the south and in reach, stopped at once.
+  assert.ok(of("Mill").includes("66 s, Mill: alarm=0 supplies=3 clear"));
+  // The Bakery, in the south and in reach, stopped at once, and stays stopped until the second event ends too.
   assert.ok(of("Bakery").includes("16 s, Bakery: alarm=0 supplies=1 disaster"));
+  assert.ok(of("Bakery").includes("46 s, Bakery: alarm=0 supplies=1 clear"));
+  assert.ok(!of("Bakery").some(change => /^4[1-5] s/.test(change)));
   // The board counts the Mill's task, made out of reach, once it hears it.
-  assert.ok(of("Square").includes("67 s, Square: red=2 blue=1 alarm=0"));
+  assert.ok(of("Square").includes("67 s, Square: teams=2,1,0,0 alarm=0"));
 });

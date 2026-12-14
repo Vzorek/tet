@@ -27,7 +27,7 @@ example games place on the system. Where the description leaves a detail open, t
 
 - The town is beset by recurring **disasters and weather events**.
 - They come at intervals known only to the organisers, and only the organisers trigger them.
-- Each lasts for a while, then ends.
+- Each lasts for a while, until the organisers end it.
 - They affect how stations behave. For example, an event stops a station's production of resources while it lasts.
 - A station knows which conditions are in effect now, also one that was out of reach when they began or ended.
 - A station that was out of reach when an event began, and so went on producing during it, discards what it produced
@@ -47,10 +47,10 @@ example games place on the system. Where the description leaves a detail open, t
 
 Guesses where the description is silent; each is a small choice, made so that it is easy to change.
 
-1. **Two teams.** The description does not say how many teams play; there are two, red and blue.
+1. **Up to four teams.** The description does not say how many teams play; up to four, each a number from 0 to 3.
 2. **A task is worth one point.** The description does not say how much a task adds.
-3. **A task is a button.** The stations' tasks are not described; completing one is pressing the team's button at the
-   station.
+3. **A task is a button.** The stations' tasks are not described; completing one is pressing a button at the station.
+   Each station is for one team, whose task its button completes.
 4. **Noise is the station's.** Which tasks are noisy is not said. Each station is quiet or noisy, and a task at a noisy
    station raises the alarm by the station's noise, the same for every task there.
 5. **Disabling a surveillance station lowers the alarm by one**, and can be done again and again: the description does
@@ -63,9 +63,8 @@ Guesses where the description is silent; each is a small choice, made so that it
    so that is the only effect: tasks can still be completed during an event.
 9. **Production.** What stations produce, and what for, is not said. Each ordinary station produces one unit of
    supplies every ten seconds, which it only shows.
-10. **Every event lasts as long.** An event's length is one setting of the game, the same for all events; the
-    organisers trigger each event, and it ends by itself. A second event in a district while one is on there lengthens
-    it.
+10. **The organisers end each event.** How an event's duration is set is not said. The organisers begin and end each
+    one; events that overlap in a district end one by one, and production there runs again when the last has ended.
 11. **Ambiguous alarm changes count in the order they happened.** The description names the ambiguity and does not
     settle it. Changes made out of reach count in the order of the time they were made, and the alarm stops at zero at
     each: a disabling that a station made at zero, before it heard of a noisy task completed earlier elsewhere, counts

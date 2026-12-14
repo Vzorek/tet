@@ -1,8 +1,11 @@
 import { defineAdapter } from "../authoring.js";
 import type { game } from "./game.js";
 
-// Device type "generic": the board in the square, and the organisers' disaster buttons.
+// Device type "generic": the board in the square, and the organisers' buttons that begin and end an event in a district.
 defineAdapter<typeof game>(game => ({
-  on: { disasterNorth: () => game.events.disasterNorth(), disasterSouth: () => game.events.disasterSouth() },
-  render: () => `red=${game.global.red.get()} blue=${game.global.blue.get()} alarm=${game.global.alarm.get()}`,
+  on: {
+    beginNorth: () => game.events.beginNorth(), beginSouth: () => game.events.beginSouth(),
+    endNorth: () => game.events.endNorth(), endSouth: () => game.events.endSouth(),
+  },
+  render: () => `teams=${[0, 1, 2, 3].map(team => game.global[`teams.${team}.points`].get()).join(",")} alarm=${game.global.alarm.get()}`,
 }));
