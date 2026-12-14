@@ -277,9 +277,8 @@ cards = sentCards = undefined; await poll();
 roster.list[2].nickname = 'Béďa'; roster.started = true;
 replies = [live('0000000000000007', [meet(3, B, 'leave')])];
 await poll();
-// After the start, one that plays keeps its class; one without a class can still be given one.
-assert.deepEqual([choiceOf(pat).disabled, choiceOf(waits).disabled, rowOf(pat).children[0].children[0].disabled], [true, undefined, true]);
-assert.match(choiceOf(pat).title, /plays already/);
+// After the start a class still changes.
+assert.deepEqual([choiceOf(pat).disabled, choiceOf(waits).disabled, rowOf(pat).children[0].children[0].disabled], [undefined, undefined, undefined]);
 assert.equal(rowOf(pat).children[0].children[1].children[1].children[0].textContent, 'Q7');
 roster.list[2].nickname = ''; preparing = false; $('map-choice').onchange();
 replies = [live('0000000000000007', [meet(3, B, 'leave')])];

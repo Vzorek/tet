@@ -31,7 +31,7 @@ Press **Prepare**, the wrench.
 
 Before step 1, pick the root if it is not picked yet ([the root](#the-root)).
 
-Only devices that nobody told what they are need step 4. A class can change until the game starts: for a device that has joined, the page asks first, and the device starts its new class over. Once the game has started, a device that plays keeps its class; one that comes later can still be given one.
+Only devices that nobody told what they are need step 4. A class can change at any time, also during the game: the page asks first, and the device starts its new class over.
 
 A device gets the setup, the game and its class only from the root, close by. To set up or fix a device, bring it near the root.
 
