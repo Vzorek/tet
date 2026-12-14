@@ -1,4 +1,4 @@
-import { definePackage, deviceClass, event, seconds, guards, all, absent, number, ring, stack, defineGame } from "../authoring.js";
+import { definePackage, deviceClass, event, seconds, guards, all, absent, number, ring, stack, defineGame } from "../../../ts/games/authoring.js";
 
 // The card trucks under corrections "liveCorrections" (docs/cards.md), without trades: the box's events, and its onEnter
 // and onLeave, are its own; the truck's events are final on the card, never corrected. The run may be paused.
@@ -72,7 +72,7 @@ export default definePackage({
   classes: [box, truck],
   deviceTypes: { reader: { hosts: ["nfc"] } },
   adapters: {
-    game: { laptop: "../card-trucks/game-laptop.ts" },
-    box: { reader: "../card-trucks/box-reader.ts" }, truck: { reader: "./truck-reader.ts" },
+    game: { laptop: "../card-trucks-inputs/game-laptop.ts" },
+    box: { reader: "../card-trucks-inputs/box-reader.ts" }, truck: { reader: "./truck-reader.ts" },
   },
 });

@@ -152,26 +152,26 @@ if (TET_BUILD_RUNTIME_TESTS)
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/trucks/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
-            --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/card-trucks/tsconfig.json
+            --project ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/card-trucks-inputs/tsconfig.json
             --out-dir ${BAYOU_JS_DIR}/trucks
-        DEPENDS game_build ${game_build_sources} ../ts/games/card-trucks/game.ts
-            ../ts/games/card-trucks/box-reader.ts ../ts/games/card-trucks/truck-reader.ts
-            ../ts/games/card-trucks/game-laptop.ts
+        DEPENDS game_build ${game_build_sources} fixtures/card-trucks-inputs/game.ts
+            fixtures/card-trucks-inputs/box-reader.ts fixtures/card-trucks-inputs/truck-reader.ts
+            fixtures/card-trucks-inputs/game-laptop.ts
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/trucks-partial/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
-            --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/card-trucks-partial/tsconfig.json
+            --project ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/card-trucks-partial-inputs/tsconfig.json
             --out-dir ${BAYOU_JS_DIR}/trucks-partial
-        DEPENDS game_build ${game_build_sources} ../ts/games/card-trucks-partial/game.ts
-            ../ts/games/card-trucks/box-reader.ts ../ts/games/card-trucks-partial/truck-reader.ts
+        DEPENDS game_build ${game_build_sources} fixtures/card-trucks-partial-inputs/game.ts
+            fixtures/card-trucks-inputs/box-reader.ts fixtures/card-trucks-partial-inputs/truck-reader.ts
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/trucks-always/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
-            --project ${CMAKE_CURRENT_SOURCE_DIR}/../ts/games/card-trucks-always/tsconfig.json
+            --project ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/card-trucks-always-inputs/tsconfig.json
             --out-dir ${BAYOU_JS_DIR}/trucks-always
-        DEPENDS game_build ${game_build_sources} ../ts/games/card-trucks-always/game.ts
-            ../ts/games/card-trucks/box-reader.ts ../ts/games/card-trucks-always/truck-reader.ts
-            ../ts/games/card-trucks/game-laptop.ts
+        DEPENDS game_build ${game_build_sources} fixtures/card-trucks-always-inputs/game.ts
+            fixtures/card-trucks-inputs/box-reader.ts fixtures/card-trucks-always-inputs/truck-reader.ts
+            fixtures/card-trucks-inputs/game-laptop.ts
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/publications/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js

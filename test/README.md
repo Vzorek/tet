@@ -61,7 +61,9 @@ and an artefact beside it, one beam cannot outpace an artefact's fade, two toget
 green, and two artefacts beamed at together are green at the same time, with nothing on the
 root to say so. `ts/test/ghostbuster.test.ts` checks the package and its rules.
 
-`bayou_host_tests` carries fake NTAG cards of the `card-trucks` example
+`bayou_host_tests` carries fake NTAG cards of the card trucks game, in its input-driven copies under
+`test/fixtures/card-trucks-inputs` (and `-partial-inputs`, `-always-inputs`; guest inputs and transactions a guest
+starts have no hardware trigger since the RG box's card plan was removed, so only these fixtures reach them),
 between two box hosts and an office root, full and partial: state continuity and the
 root's card views, removal during every write of a visit, a host dying before its
 record, host reboot, refused cards, a held card as its host's neighbor, and guest requests through a host's outbox until

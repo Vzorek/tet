@@ -1,4 +1,4 @@
-import { defineAdapter } from "../authoring.js";
+import { defineAdapter } from "../../../ts/games/authoring.js";
 import type { truck } from "./game.js";
 
 // Runs on a box during a visit; `host` is that box's id. Inputs are in capture-name order.

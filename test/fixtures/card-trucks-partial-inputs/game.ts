@@ -1,4 +1,4 @@
-import { definePackage, deviceClass, event, transaction, guards, all, absent, seconds, number, Sum, defineGame } from "../authoring.js";
+import { definePackage, deviceClass, event, transaction, guards, all, absent, seconds, number, Sum, defineGame } from "../../../ts/games/authoring.js";
 
 // The card trucks under a partial root (docs/cards.md): a truck's unload sends a request to the office, which the
 // visited box's outbox carries as its own. A box that has served reports each truck that docks. A truck buys wares
@@ -72,5 +72,5 @@ export default definePackage({
   root: "partial",
   classes: [box, truck],
   deviceTypes: { reader: { hosts: ["nfc"] } },
-  adapters: { box: { reader: "../card-trucks/box-reader.ts" }, truck: { reader: "./truck-reader.ts" } },
+  adapters: { box: { reader: "../card-trucks-inputs/box-reader.ts" }, truck: { reader: "./truck-reader.ts" } },
 });

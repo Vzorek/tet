@@ -52,10 +52,10 @@ It shows `cargo … delivered …`.
 
 `card-trucks` runs under a full root in the default mode (`corrections: "pausedCorrectionsOnly"`):
 each box sends the root a `V` record per visit, and the root keeps every card's views.
-[`card-trucks-partial`](../card-trucks-partial/game.ts) is the game under a partial root, with
+[`card-trucks-partial-inputs`](../../../test/fixtures/card-trucks-partial-inputs/game.ts), a test fixture, is the game under a partial root, with
 other rules for its boxes and trucks: an unload sends the office a `delivered` request through the
 box's outbox, a box that has served sends a `docked` request from its `onEnter`, and a truck may also
-`haggle`; its game.ts says the rest. It uses this directory's box adapter.
+`haggle`; its game.ts says the rest. It uses the box adapter of `test/fixtures/card-trucks-inputs`, the input-driven copy of this game that the host tests run.
 
 ## Playing it
 
