@@ -213,13 +213,13 @@ export const shop = deviceClass({
   state: { local: { gold: number({ min: 0, max: 9999 }, 0), stock: number({ min: 0, max: 50 }, 10) } },
 });
 
-player.on("buy", transaction({ onPart: "loss" })
+player.on("buy", transaction({ onPart: "assumeFailed" })
   .request(player.state.local.gold.atLeast(10), [player.state.local.gold.subtract(10), player.state.local.potions.add(1)])
   .response([shop.state.local.gold.add(10), shop.state.local.stock.subtract(1)]))
   .precondition(shop.near);
 ```
 
-- **`onPart`**: what may go wrong if they part in the middle: `"loss"`, the buyer pays for nothing: when in doubt things disappear, so a shop that never hears whether the buyer settled gives up its goods and keeps none of the gold; `"doubling"`, the buyer keeps the gold, though the shop got it too.
+- **`onPart`**: what a side does that cannot tell how the trade ended, when the two part in the middle: `"assumeFailed"`, it behaves exactly as if the trade failed and makes none of what it held back; `"assumeSucceeded"`, exactly as if it succeeded and makes all of it, numbers and other writes alike. The other side may have ended the other way, and neither mode promises more: under `"assumeFailed"` a shop that never hears whether the buyer settled keeps its goods and takes none of the gold, which the buyer paid for goods it has: the gold vanishes and the goods exist twice; under `"assumeSucceeded"` a buyer that never heard the shop's answer pays and takes the goods, which the shop never gave.
 - **`giveUpAfter`**: how long to wait for an answer; 20 seconds.
 - **`offer`**, **`answer`**: the trade's two [messages](#messages).
 - **`.request([<test>], <action>)`**, **`.response([<test>], <action>)`**: this device's half, and the neighbor's.
@@ -228,14 +228,14 @@ A transfer is a write in each half: the request subtracts, the response adds the
 
 A change past a field's limit refuses the trade. The request's changes are held back until the trade settles, so they are amounts of numbers (`add`, `subtract`, `set` of a number). A response that writes anything is held back too, until the other side confirms, and may write anything: numbers, a device id, `raise` a Flag, append to a list or a log, start or cancel a timer. A response that writes nothing ends when it accepts. Holding and what a reboot does to a held response: [architecture](architecture.md).
 
-A held response's numbers are reserved: the units it gives stay in their field, unshown, and no other rule may spend them; the room for what it adds, no rule may fill. Its other writes are held back unshown and made when the part settles, on the state as it then is, so a write the device made meanwhile comes first and the settle's lands last; a timer whose time passed while it was held fires right after. Several held parts may write one field at once, sets too: settled, each makes its writes in turn, so the later settle's set wins. They take at most 48 bytes of a response's writes that are not amounts, a device id 8, a timer 6, a Flag 3, a list's element 2 and its bytes; the build refuses more.
+A held response's numbers are reserved: the units it gives stay in their field, unshown, and no other rule may spend them; the room for what it adds, no rule may fill. Its other writes are held back unshown and made when the part settles, or in doubt as `onPart` assumes, on the state as it then is, so a write the device made meanwhile comes first and the settle's lands last; a timer whose time passed while it was held fires right after. Several held parts may write one field at once, sets too: settled, each makes its writes in turn, so the later settle's set wins. They take at most 48 bytes of a response's writes that are not amounts, a device id 8, a timer 6, a Flag 3, a list's element 2 and its bytes; the build refuses more.
 
 A test may not rely on what is held back: it holds only if it holds whether the held parts settle or not. A test of a field that held parts write other than by amounts is tried on the state as it is and with each combination of those parts settled, and passes only if it passes on all of them; a branch whose test holds on some and not on others refuses the event. This holds for other trades' responses and the device's own rules alike. So two buyers asking at once for a shop's one key, a Flag its response tests and raises, do not both get it: while the first buyer's part is held, the second's response test fails on the outcome where the first settles. A number's test reads it as it is: its reservation keeps the units it bounds from being spent twice. A device has at most 4 open transactions, so a test is tried at most 16 times.
 
 Two devices of one class trade too: the one whose rule starts it runs `request`, the other `response`. Each half names its own device's fields, so `player.state.local.gold` in `response` is the other's gold.
 
 ```ts
-player.onEnter(player.near, transaction({ onPart: "loss" })
+player.onEnter(player.near, transaction({ onPart: "assumeFailed" })
   .request(player.state.local.gold.atLeast(5), player.state.local.gold.subtract(5))
   .response(player.state.local.gold.add(5)));
 ```
@@ -255,7 +255,7 @@ export const shop = deviceClass({
     price: number({ min: 1, max: 20 }, 10) } },
 });
 
-const buy = transaction({ onPart: "loss",
+const buy = transaction({ onPart: "assumeFailed",
   offer: { level: player.state.local.level },
   answer: { price: shop.state.local.price, inStock: event.flag(shop.state.local.stock.atLeast(1)) } });
 player.on("buy", buy

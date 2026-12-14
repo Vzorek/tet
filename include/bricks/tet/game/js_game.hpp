@@ -2511,7 +2511,7 @@ class JsGame final {
             operation.max_merge = word(max_merge);
         }));
         // Partial-root runtime: this class takes side `role` (1 initiator, 2 responder) of transaction `type`, which
-        // ends in `mode` (0 loss, 1 doubling; plus 2 when the response writes, so that the responder holds its part
+        // ends in `mode` (0 assumeFailed, 1 assumeSucceeded; plus 2 when the response writes, so that the responder holds its part
         // back until the initiator confirms) when its sides part, waits `giveUpAfter` ms and has the other side in
         // class `counterpart`; `name`, the event that starts it, names it to the render of a failed trade, and is given
         // only for a side the render can be told of, an initiator's of a class that is not a guest:

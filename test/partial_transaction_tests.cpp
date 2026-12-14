@@ -1,13 +1,12 @@
-// Transactions between neighbors in games with a partial root, on the partial-packs example's `sale` (loss: a pack buys
-// 100 charge for 10 points at a charger) and `trap` (doubling: a ghost hands a pack its ectoplasm). Every scenario of
-// docs/architecture.md, asserted by conservation counts (loss never
-// doubles, doubling never loses); reboots, which abandon open transactions but for a
-// giving responder's held part, which a boot ends given up, the known double they allow, torn records and
+// Transactions between neighbors in games with a partial root, on the partial-packs example's `sale` (assumeFailed: a
+// pack buys 100 charge for 10 points at a charger) and `trap` (assumeSucceeded: a ghost hands a pack its ectoplasm).
+// Every scenario of docs/architecture.md, asserted by counts of what each side made: all of its part or none, by its
+// ending and mode, so units are lost or doubled only where one side made its part and the other did not; reboots,
+// which abandon open transactions but for a giving responder's held part, which a boot ends given up, torn records and
 // snapshots mid-transaction; the escrow ring and the responder table. Then reservations against the holders' own rules
-// on the barter test game (ts/games/barter: `swap`, doubling, and `sell`, loss, each writing in both halves): an
-// event that would eat into one is refused, clamps included; a `tip` that moves as many coins as its offer
-// says, over the radio. One randomized harness runs both games with loss,
-// partitions, walking and restarts, where loss doubles only what reboots allow.
+// on the barter test game (ts/games/barter: `swap`, assumeSucceeded, and `sell`, assumeFailed, each writing in both
+// halves): an event that would eat into one is refused, clamps included; a `tip` that moves as many coins as its offer
+// says, over the radio. One randomized harness runs both games with frame loss, partitions, walking and restarts.
 
 #include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/hardware.hpp"
@@ -309,8 +308,7 @@ struct World {
     std::size_t offers = 0, answers = 0, exchange_bytes = 0, adverts = 0;
     bool acks = true; ///< Whether the root is in reach and acknowledges requests.
     std::map<std::uint32_t, int> reboots; ///< Times each device went down.
-    long doubled_a = 0, doubled_b = 0;    ///< Units of the loss transfers that reboots may have doubled (`forget`).
-    long held_settled = 0;                ///< Reboots of a giving responder whose initiator had settled (`forget`).
+    long held_settled = 0; ///< Reboots of a giving responder whose initiator had settled (`forget`).
 
     explicit World(const Loader& load, bool barter = false, bool same = false) : load(load) {
         directory.barter = barter;
@@ -341,6 +339,10 @@ struct World {
         }
 
         throw std::runtime_error("no such device");
+    }
+
+    const Device& operator()(std::uint32_t owner) const {
+        return const_cast<World&>(*this)(owner);
     }
 
     bayou::DeviceTime time() const {
@@ -479,7 +481,7 @@ struct World {
         device.boot(load, directory);
     }
 
-    /// Cuts `device`'s power, counting what the reboot may double (`forget`).
+    /// Cuts `device`'s power, counting its held parts whose initiator had settled (`forget`).
     void down(Device& device) {
         if (device.up())
             forget(device);
@@ -488,51 +490,16 @@ struct World {
     }
 
     /**
-     * What a reboot of `device` may double in loss mode, since a boot abandons an initiator's open transactions:
-     * the units its open escrows reserve to give, which stay with it while the responder may already
-     * hold them. A responder that writes always holds its part back (a responder that ends at once writes nothing, so
-     * an offer that comes again doubles nothing). Its open part ends given up at boot from its held mark,
-     * which loses and doubles nothing beyond its mode; one whose initiator had settled is
-     * counted in `held_settled`, and in either mode nothing is lost. Doubling never loses across a reboot.
+     * Counts the parts `device` holds as a responder whose initiator had settled: a reboot ends them given up at boot
+     * from their held marks, so they make what the mode assumes, the initiator having made its half.
      */
     void forget(const Device& device) {
         ++reboots[device.owner];
-        const auto& play = *device.play;
 
-        for (const auto& escrow : play.transactions().escrows()) {
-            const auto& side = *device.game->transaction(escrow.type, escrow.role);
-
-            if (escrow.role == Role::Responder) {
+        for (const auto& escrow : device.play->transactions().escrows()) {
+            if (escrow.role == Role::Responder)
                 held_settled += credited(escrow.type, escrow.initiator, escrow.sequence);
-                continue;
-            }
-
-            if (side.mode != bayou::TransactionMode::Loss)
-                continue;
-
-            // What its request gives, held back.
-            for (const auto& change : escrow.changes.list()) {
-                if (!change.gives)
-                    continue;
-
-                const auto [a, b, c, d] = counters(device.type, change.value);
-                doubled_a += a ? static_cast<long>(change.units) : 0;
-                doubled_b += b ? static_cast<long>(change.units) : 0;
-            }
         }
-    }
-
-    /// Whether field `field` of class `type` counts in `count`'s `a`, `b` (the loss transfers), `c` and `d` (doubling).
-    std::array<bool, 4> counters(std::size_t type, std::uint8_t field) const {
-        if (directory.barter)
-            return {(type == Trader && field == Gold) || (type == Stall && field == StallGold),
-                    type == Stall && field == StallGems,
-                    (type == Trader && field == Coins) || (type == Stall && field == StallCoins),
-                    (type == Trader && field == Goods) || (type == Stall && field == StallGoods)};
-
-        return {(type == Pack && field == Points) || (type == Charger && field == Till),
-                type == Charger && field == Stock,
-                (type == Pack && field == Trapped) || (type == Ghost && field == Soul), false};
     }
 
     Play::Result press(Device& pack, const char* event = "buy") {
@@ -574,15 +541,55 @@ struct World {
     }
 
     /**
-     * Sums of the fields the transactions move, reserved units counted once. Partial-packs: `a` points (sale, loss), `b`
-     * stock (sale, loss), `c` ectoplasm (trap, doubling). Barter: `a` gold and `b` gems (sell, loss), `c` coins and
-     * `d` goods (swap, doubling), less what the holders' own rules made and plus what they used, as they count it.
+     * Sums of the fields the transactions move, reserved units counted once. Partial-packs: `a` points (sale), `b`
+     * stock (sale, assumeFailed), `c` ectoplasm (trap, assumeSucceeded). Barter: `a` gold and `b` gems (sell,
+     * assumeFailed), `c` coins and `d` goods (swap, assumeSucceeded), less what the holders' own rules made and plus what they used, as they count it.
      */
     struct Ledger {
         long a = 0, b = 0, c = 0, d = 0;
         long a0 = 0, b0 = 0, c0 = 0, d0 = 0;
-        long doubled_a = 0, doubled_b = 0; ///< What reboots may have doubled of `a` and `b` (`forget`).
+        long ea = 0, eb = 0, ec = 0, ed = 0; ///< What the endings' modes make of them (`expected`).
     };
+
+    /// What the initiator of `transaction` changes of the counts `a` to `d`; its responder changes the opposite.
+    std::array<long, 4> moves(std::uint8_t transaction) const {
+        if (directory.barter)
+            return transaction == sell ? std::array<long, 4>{-2, 1, 0, 0}
+                   : transaction == swap ? std::array<long, 4>{0, 0, -2, 1}
+                                         : std::array<long, 4>{};
+
+        return transaction == sale ? std::array<long, 4>{-10, 100, 0, 0}
+               : transaction == trap ? std::array<long, 4>{0, 0, -1, 0}
+                                     : std::array<long, 4>{};
+    }
+
+    /**
+     * The counts as the endings make them, all of a side's part or none (`Replay::lands`): a transaction whose initiator
+     * made its part and whose responder did not (one that cannot tell how it ended, under `assumeFailed`) moves what
+     * the initiator gives out of the counts and what it takes into them; the other way round, the opposite. An
+     * initiator that a reboot made forget its part made none of it; a responder may have ended once for each boot.
+     */
+    std::array<long, 4> expected() const {
+        std::map<std::tuple<std::uint8_t, std::uint32_t, std::uint32_t>, long> made; // Initiator's less responders'.
+
+        for (const auto& [key, report] : ledger) {
+            const auto initiator = World::initiator(key.first, report);
+            const auto& side = *(*this)(key.first).game->transaction(report.transaction, report.role);
+            made[{report.transaction, initiator, report.sequence}] +=
+                partial::Replay::lands(side, report.ending) ? (report.role == Role::Initiator ? 1 : -1) : 0;
+        }
+
+        std::array<long, 4> out{};
+
+        for (const auto& [id, net] : made) {
+            const auto move = moves(std::get<0>(id));
+
+            for (std::size_t i = 0; i < out.size(); ++i)
+                out[i] += net * move[i];
+        }
+
+        return out;
+    }
 
     /**
      * Counts every unit, whenever every device is up. Reserved units are still in the giver's field: one the receiver
@@ -646,17 +653,26 @@ struct World {
         if (!directory.barter)
             out.b += 100 * static_cast<long>(reported(sale, Role::Initiator, Ending::Settled));
 
-        out.doubled_a = doubled_a;
-        out.doubled_b = doubled_b;
+        const auto [ea, eb, ec, ed] = expected();
+        out.ea = out.a0 + ea;
+        out.eb = out.b0 + eb;
+        out.ec = out.c0 + ec;
+        out.ed = out.d0 + ed;
         return out;
     }
 
-    /// Loss never doubles a unit but for what reboots may have doubled, and doubling never loses one.
+    /**
+     * Every unit is where the endings put it, once no transaction is open: each side made all of its part or none, by
+     * its ending and mode, so what one side made and the other did not is the only unit lost or doubled. Neither mode
+     * promises more (docs/rules.md#transactions).
+     */
     Ledger conserve() {
         const auto counted = count();
-        require(counted.a <= counted.a0 + counted.doubled_a && counted.b <= counted.b0 + counted.doubled_b,
-                "loss never doubles but across a reboot");
-        require(counted.c >= counted.c0 && counted.d >= counted.d0, "doubling never loses, across reboots too");
+        const auto open = std::ranges::any_of(
+            devices, [](const auto& device) { return !device->play->transactions().escrows().empty(); });
+        require(open || (counted.a == counted.ea && counted.b == counted.eb && counted.c == counted.ec &&
+                         counted.d == counted.ed),
+                "each side makes all of its part or none, as its ending and mode say");
         return counted;
     }
 
@@ -739,8 +755,9 @@ void torn_visit_then_ending(const Loader& load) {
             "the pack journals its ending alone");
 }
 
-/// The offer is lost: in loss mode the points stay in escrow while they meet again, and a later meeting completes
-/// it; if they part past the give-up time, the points are lost. In doubling mode the ectoplasm comes back.
+/// The offer is lost: the points stay in escrow while they meet again, and a later meeting completes it. If they part
+/// past the give-up time, the pack cannot tell whether the charger accepted: `assumeFailed`, it keeps its points and
+/// has no charge. The ghost, `assumeSucceeded`, gives its ectoplasm as if the pack took it, so it is lost.
 void offer_lost(const Loader& load) {
     {
         World world(load);
@@ -771,11 +788,12 @@ void offer_lost(const Loader& load) {
         world.x[10] = 100; // They part.
         world.run(give_up_ms + 1000);
 
-        require(pack.escrows(sale, Role::Initiator) == 0 && pack[Points] == 20, "loss: the escrowed points are lost");
+        require(pack.escrows(sale, Role::Initiator) == 0 && pack[Points] == 30,
+                "assumeFailed: the pack keeps its points, as if the sale failed");
         require(charger[Till] == 0 && charger[Stock] == 100'000, "the charger never had them");
         require(world.reported(sale, Role::Initiator, Ending::GivenUp) == 1, "the pack reports the give-up");
         const auto counted = world.conserve();
-        require(counted.a == counted.a0 - 10, "10 points lost, none doubled");
+        require(counted.a == counted.a0 && counted.b == counted.b0, "nothing moved");
     }
 
     {
@@ -791,14 +809,15 @@ void offer_lost(const Loader& load) {
         world.x[30] = 100;
         world.run(give_up_ms + 1000);
 
-        require(ghost[Soul] == 1 && pack[Trapped] == 0, "doubling: the ectoplasm returns to the ghost");
+        require(ghost[Soul] == 0 && pack[Trapped] == 0, "assumeSucceeded: the ghost gives its ectoplasm, never taken");
         const auto counted = world.conserve();
-        require(counted.c == counted.c0, "nothing failed, nothing doubled");
+        require(counted.c == counted.c0 - 1, "the ectoplasm is lost");
     }
 }
 
-/// The accept is lost. Loss: the pack gives up and its points stay the charger's; a late accept gets abandoned and
-/// the charger's 100 charge are lost. Doubling: the ghost takes its ectoplasm back, the pack keeps it: doubled.
+/// The accept is lost. `assumeFailed`: the pack gives up and keeps its points; the charger, which cannot tell, gives up
+/// or answers a late accept abandoned, and makes none of its part: nothing moved. `assumeSucceeded`: the ghost gives
+/// up and gives its ectoplasm, the pack never confirmed takes it at its give-up: it moved.
 void accept_lost(const Loader& load) {
     {
         World world(load);
@@ -812,18 +831,17 @@ void accept_lost(const Loader& load) {
 
         require(world.press(pack) == Play::Result::Applied, "the pack buys");
         world.run(give_up_ms + 1000);
-        require(pack.escrows(sale, Role::Initiator) == 0 && pack[Points] == 20, "the pack gave up: points dropped");
-        require(charger[Till] == 0, "a loss charger's give-up never takes the points");
+        require(pack.escrows(sale, Role::Initiator) == 0 && pack[Points] == 30, "the pack gave up: points kept");
+        require(charger[Till] == 0, "the charger has not taken the points");
 
         world.drop = nullptr;
         world.run(give_up_ms + 1000);
-        require(charger.escrows(sale, Role::Responder) == 0 && charger[Stock] == 99'900 && charger[Till] == 0,
-                "the charger's escrow is gone: the 100 charge and the 10 points are lost");
+        require(charger.escrows(sale, Role::Responder) == 0 && charger[Stock] == 100'000 && charger[Till] == 0,
+                "the charger's escrow is gone: it makes none of its part");
         require(world.reported(sale, Role::Initiator, Ending::GivenUp) == 1, "the pack reports its give-up");
 
         const auto counted = world.conserve();
-        require(counted.a == counted.a0 - 10 && counted.b == counted.b0 - 100,
-                "loss: in doubt both halves vanish, nothing doubled");
+        require(counted.a == counted.a0 && counted.b == counted.b0, "assumeFailed: both sides as if it failed");
     }
 
     {
@@ -846,9 +864,9 @@ void accept_lost(const Loader& load) {
         require(world.until([&] { return charger.escrows(sale, Role::Responder) == 0; }),
                 "a late accept is answered abandoned");
         require(world.reported(sale, Role::Responder, Ending::Abandoned) == 1, "the charger reports abandoned");
-        require(charger[Stock] == 99'900 && charger[Till] == 0, "loss: the abandoned charge is dropped, no points taken");
+        require(charger[Stock] == 100'000 && charger[Till] == 0, "assumeFailed: the abandoned part makes nothing");
         const auto counted = world.conserve();
-        require(counted.a == counted.a0 - 10 && counted.b == counted.b0 - 100, "lost, never doubled");
+        require(counted.a == counted.a0 && counted.b == counted.b0, "nothing moved");
     }
 
     {
@@ -861,20 +879,21 @@ void accept_lost(const Loader& load) {
             return from.type == Pack && tag == partial::AnswerFrame::tag;
         };
         wear_down(world, pack, ghost);
-        // The pack's response writes, so it holds it back; never confirmed, it takes it at its give-up (doubling).
+        // The pack's response writes, so it holds it back; never confirmed, it takes it at its give-up (assumeSucceeded).
         require(world.until([&] { return pack[Trapped] == 1; }, give_up_ms + 5000), "the pack accepts the trap");
         require(pack[Busted] == 1, "and runs its rule's action");
         require(world.until([&] { return ghost.escrows(trap, Role::Initiator) == 0; }, give_up_ms + 2000),
                 "the ghost gives up");
 
-        require(ghost[Soul] == 1 && pack[Trapped] == 1, "doubling: the ectoplasm is on both sides");
+        require(ghost[Soul] == 0 && pack[Trapped] == 1, "assumeSucceeded: both sides as if it succeeded");
         const auto counted = world.conserve();
-        require(counted.c == counted.c0 + 1, "doubled, never lost");
+        require(counted.c == counted.c0, "the ectoplasm moved");
     }
 }
 
-/// The confirm is lost: the pack has its charge; the charger drops its escrow at its give-up time (loss: the charge
-/// went to the pack, the points it cannot tell were paid vanish). If they meet before, the pack confirms again.
+/// The confirm is lost: the pack has its charge; the charger, which cannot tell, gives up at its give-up time and makes
+/// none of its part (`assumeFailed`): the pack paid points the charger never took, and the charge is on both sides. If
+/// they meet before, the pack confirms again.
 void confirm_lost(const Loader& load) {
     {
         World world(load);
@@ -891,11 +910,12 @@ void confirm_lost(const Loader& load) {
         require(charger.escrows(sale, Role::Responder) == 1, "the charger waits for the confirm");
         world.run(give_up_ms + 1000);
 
-        require(charger.escrows(sale, Role::Responder) == 0 && charger[Stock] == 99'900 && charger[Till] == 0,
-                "loss: it drops the escrow and takes no points");
+        require(charger.escrows(sale, Role::Responder) == 0 && charger[Stock] == 100'000 && charger[Till] == 0,
+                "assumeFailed: it drops the escrow, keeps its charge and takes no points");
         require(world.reported(sale, Role::Responder, Ending::GivenUp) == 1, "and reports the give-up");
         const auto counted = world.conserve();
-        require(counted.a == counted.a0 - 10 && counted.b == counted.b0, "the paid points vanish, nothing doubled");
+        require(counted.a == counted.a0 - 10 && counted.b == counted.b0 + 100,
+                "the paid points vanish and the charge doubles");
     }
 
     {
@@ -972,8 +992,8 @@ void reboots(const Loader& load) {
 
     {
         // The pack restarts after its O, before its confirm: it forgot the sale, so the charger's resent accept gets
-        // abandoned, and loss drops the charger's reserved 100 charge, which the pack already has, and takes none of the
-        // points the pack paid: they vanish.
+        // abandoned, and assumeFailed makes none of the charger's part: it keeps the 100 charge, which the pack already
+        // has, and takes none of the points the pack paid: they vanish, the charge doubles.
         World world(load);
         auto& pack = world.add(Pack, 10, 0);
         auto& charger = world.add(Charger, 20, 1);
@@ -989,10 +1009,11 @@ void reboots(const Loader& load) {
         world.drop = nullptr;
         require(world.until([&] { return charger.escrows(sale, Role::Responder) == 0; }),
                 "the charger's resent accept is answered abandoned");
-        require(pack[Points] == 20 && charger[Till] == 0 && charger[Stock] == 99'900, "the pack paid once, the charger took nothing");
+        require(pack[Points] == 20 && charger[Till] == 0 && charger[Stock] == 100'000,
+                "the pack paid once, the charger made nothing");
         require(world.reported(sale, Role::Responder, Ending::Abandoned) == 1, "the charger reports abandoned");
         const auto counted = world.conserve();
-        require(counted.a == counted.a0 - 10 && counted.b == counted.b0, "the points vanish, nothing doubled");
+        require(counted.a == counted.a0 - 10 && counted.b == counted.b0 + 100, "the points vanish, the charge doubles");
     }
 
     {
@@ -1016,8 +1037,8 @@ void reboots(const Loader& load) {
                     charger.kinds().find('R') == std::string::npos,
                 "its held mark brings the part back, nothing applied");
         world.run(100);
-        require(charger.escrows(sale, Role::Responder) == 0 && charger[Till] == 0 && charger[Stock] == 99'900,
-                "the first expire ends it given up by its mode, loss: the charge dropped, no points taken");
+        require(charger.escrows(sale, Role::Responder) == 0 && charger[Till] == 0 && charger[Stock] == 100'000,
+                "the first expire ends it given up by its mode, assumeFailed: none of its part made");
     }
 }
 
@@ -1044,12 +1065,13 @@ struct Barter {
  * journals a held mark before its accept leaves ("Held mark"): a reboot between its accept and its ending brings the
  * part back at boot, nothing applied, and the first `expire` ends it given up by its mode, one ending journaled.
  *
- * - the accept is lost: the charger's give-up drops the 100 charge and, in loss mode, never takes the 10 points; the
- *   pack's resent offer gets the stored accept, and the pack settles: the points vanish;
- * - the accept is lost and they part: the pack gives up too, loss, so the charge and the points are lost;
- * - the accept arrived and the pack settled: the give-up drops the charge, which the pack has, and the points vanish.
- *   Loss never doubles: in doubt things disappear. In doubling mode (the barter `swap`) the stall takes the trader's 2 coins and keeps its
- *   good, which the trader has too: doubled, never lost.
+ * - the accept is lost: the charger's give-up, `assumeFailed`, makes none of its part: it keeps the 100 charge and
+ *   takes none of the 10 points; the pack's resent offer gets the stored accept, and the pack settles: the points
+ *   vanish and the charge doubles;
+ * - the accept is lost and they part: the pack gives up too, as if failed, so nothing moved;
+ * - the accept arrived and the pack settled: as the first.
+ *   Under `assumeSucceeded` (the barter `swap`) the stall's give-up at boot takes the trader's 2 coins and gives its
+ *   good, which the trader has: as settled.
  */
 void responder_reboot(const Loader& load, const Loader& barter) {
     for (int part = 0; part < 3; ++part) {
@@ -1084,18 +1106,19 @@ void responder_reboot(const Loader& load, const Loader& barter) {
                    world.reported(sale, role, Ending::Abandoned) + world.reported(sale, role, Ending::Refused);
         };
         const auto counted = world.conserve();
-        require(charger[Till] == 0 && charger[Stock] == 99'900 && pack[Points] == 20,
-                "the charger's give-up dropped the charge and took no points; the pack paid once");
+        require(charger[Till] == 0 && charger[Stock] == 100'000 && pack[Points] == (part == 1 ? 30 : 20),
+                "the charger's give-up made none of its part; the pack paid once, or not at all once they parted");
         require(endings(Role::Responder) == 1 && world.reported(sale, Role::Responder, Ending::GivenUp) == 1 &&
                     endings(Role::Initiator) == 1 && std::ranges::count(charger.kinds(), 'R') == 1,
                 "each side ends once, the charger given up");
 
         if (part == 1)
-            require(world.reported(sale, Role::Initiator, Ending::GivenUp) == 1 && counted.a == counted.a0 - 10 &&
-                        counted.b == counted.b0 - 100,
-                    "the pack gave up too: loss, the charge and the points lost");
+            require(world.reported(sale, Role::Initiator, Ending::GivenUp) == 1 && counted.a == counted.a0 &&
+                        counted.b == counted.b0,
+                    "the pack gave up too: as if failed on both sides, nothing moved");
         else
-            require(counted.a == counted.a0 - 10 && counted.b == counted.b0, "the points vanish, nothing doubled");
+            require(counted.a == counted.a0 - 10 && counted.b == counted.b0 + 100,
+                    "the points vanish, the charge doubles");
     }
 
     Barter b(barter);
@@ -1108,11 +1131,11 @@ void responder_reboot(const Loader& load, const Loader& barter) {
     world.run(100);
     world.drop = nullptr;
     world.run(1000);
-    require(stall.escrows(swap, Role::Responder) == 0 && stall[StallCoins] == 2 && stall[StallGoods] == 10 &&
+    require(stall.escrows(swap, Role::Responder) == 0 && stall[StallCoins] == 2 && stall[StallGoods] == 9 &&
                 std::ranges::count(stall.kinds(), 'R') == 1,
-            "doubling: the stall's give-up at boot takes the 2 coins and keeps its good");
+            "assumeSucceeded: the stall's give-up at boot takes the 2 coins and gives its good");
     const auto counted = world.conserve();
-    require(counted.c == counted.c0 && counted.d == counted.d0 + 1, "the good doubled, no coin lost");
+    require(counted.c == counted.c0 && counted.d == counted.d0, "as settled: nothing lost or doubled");
 }
 
 /**
@@ -1198,10 +1221,8 @@ void torn_records(const Loader& load) {
         world.restart(charger);
         world.run(2000);
         require(pack[Points] == 20 && charger.escrows(sale, Role::Responder) == 0, "the pack paid once");
-        require((charger[Till] == 10 && charger[Stock] == 99'900) || (charger[Till] == 0 && charger[Stock] == 100'000) ||
-                    (charger[Till] == 0 && charger[Stock] == 99'900 &&
-                     world.reported(sale, Role::Responder, Ending::GivenUp) == 1),
-                "the charger's ending applied whole, or not at all, or its part given up at boot, by loss");
+        require((charger[Till] == 10 && charger[Stock] == 99'900) || (charger[Till] == 0 && charger[Stock] == 100'000),
+                "the charger's ending applied whole, or not at all: lost, or given up at boot under assumeFailed");
         world.conserve();
     }
 }
@@ -1378,7 +1399,7 @@ void tables(const Loader& load) {
     world.run(give_up_ms + 100);
     require(charger.escrows(sale, Role::Responder) == 0, "every escrow was given up");
     require(world.reported(sale, Role::Responder, Ending::GivenUp) == 4 && charger[Till] == 0,
-            "each ending journaled, loss: taking no points");
+            "each ending journaled, assumeFailed: taking no points");
     require(offers.send(15, 1) == Play::Result::Applied, "once entries have expired, the sixth initiator is taken");
     require(offers.send(10, 5, world.game) == Play::Result::Applied, "a late offer is journaled");
     owed = offers.owed();
@@ -1386,7 +1407,7 @@ void tables(const Loader& load) {
 
     const auto counted = world.count();
     require(counted.a == counted.a0, "the initiators are not playing, and the four endings took no points");
-    require(counted.b == counted.b0 - 400, "four escrows given up: loss drops their charge");
+    require(counted.b == counted.b0, "four escrows given up: assumeFailed keeps their charge");
 
     // The state replays exactly. The tables are RAM, but 15's held mark brings its open part back
     // and the responder's endings rebuild the table, so a duplicate gets the stored accept.
@@ -1502,8 +1523,8 @@ void snapshots(const Loader& load) {
                 "both held parts, opened before the P, are back from their marks after it");
         world.run(100);
         require(charger.escrows(sale, Role::Responder) == 0 && charger[Till] == 0 &&
-                    charger[Stock] == 99'800 && world.reported(sale, Role::Responder, Ending::GivenUp) == 2,
-                "and end given up at the first expire, loss: the charge dropped, no points taken");
+                    charger[Stock] == 100'000 && world.reported(sale, Role::Responder, Ending::GivenUp) == 2,
+                "and end given up at the first expire, assumeFailed: none of their parts made");
     }
 }
 
@@ -1545,9 +1566,9 @@ std::size_t reports(const World& world) {
 
 /**
  * A randomized run of `world`'s devices, seeded `seed`: they walk a line `width` long, frames are lost, links cut,
- * devices restarted, and `act` plays each device's own inputs at random from its roll. Whenever every device is up,
- * loss never doubled and doubling never lost but for what reboots allow (`World::forget`); after the network heals,
- * every escrow has ended. Returns the final count.
+ * devices restarted, and `act` plays each device's own inputs at random from its roll. Whenever every device is up and
+ * no transaction is open, every unit is where the endings put it (`World::conserve`); after the network heals, every
+ * escrow has ended. Returns the final count.
  */
 World::Ledger random_play(World& world, unsigned seed, int steps, int width,
                           const std::function<void(Device&, unsigned roll)>& act) {
@@ -1644,7 +1665,7 @@ World::Ledger random_play(World& world, unsigned seed, int steps, int width,
  * rules add to and take from the fields their open transactions reserve.
  */
 void property(const Loader& load, const Loader& barter, unsigned seeds) {
-    long lost_a = 0, lost_b = 0, doubled_c = 0, doubled_d = 0, allowed = 0, held_settled = 0, transactions = 0;
+    long lost_a = 0, lost_b = 0, doubled_c = 0, doubled_d = 0, held_settled = 0, transactions = 0;
     long settled = 0;
     long refused_spends = 0;
 
@@ -1653,7 +1674,6 @@ void property(const Loader& load, const Loader& barter, unsigned seeds) {
         lost_b += counted.b0 - counted.b;
         doubled_c += counted.c - counted.c0;
         doubled_d += counted.d - counted.d0;
-        allowed += counted.doubled_a + counted.doubled_b;
         held_settled += world.held_settled;
         transactions += static_cast<long>(reports(world));
 
@@ -1682,11 +1702,10 @@ void property(const Loader& load, const Loader& barter, unsigned seeds) {
     }
 
     std::cout << "property, partial-packs: " << seeds << " seeds, " << transactions << " transactions, " << settled
-              << " settled; net lost " << lost_a << " points and " << lost_b << " charge (loss, less what reboots "
-              << "doubled, at most " << allowed << " units allowed), net doubled " << doubled_c
-              << " ectoplasm (doubling); " << held_settled
+              << " settled; net " << -lost_a << " points and " << -lost_b << " charge (sale, assumeFailed), net "
+              << doubled_c << " ectoplasm (trap, assumeSucceeded), each where the endings put it; " << held_settled
               << " giving responders rebooted after their initiator settled\n";
-    lost_a = lost_b = doubled_c = doubled_d = allowed = held_settled = transactions = settled = 0;
+    lost_a = lost_b = doubled_c = doubled_d = held_settled = transactions = settled = 0;
 
     for (unsigned seed = 1; seed <= seeds; ++seed) {
         World world(barter, true);
@@ -1721,16 +1740,17 @@ void property(const Loader& load, const Loader& barter, unsigned seeds) {
     }
 
     std::cout << "property, barter: " << seeds << " seeds, " << transactions << " transactions, " << settled
-              << " settled, " << refused_spends << " own spends refused for reserved units; doubling net doubled "
-              << doubled_c << " coins and " << doubled_d << " goods; loss net lost " << lost_a << " gold and " << lost_b
-              << " gems (less what reboots doubled, at most " << allowed << " units allowed); " << held_settled
+              << " settled, " << refused_spends << " own spends refused for reserved units; net " << doubled_c
+              << " coins and " << doubled_d << " goods (swap, assumeSucceeded), net " << -lost_a << " gold and "
+              << -lost_b << " gems (sell, assumeFailed), each where the endings put it; " << held_settled
               << " giving responders rebooted after their initiator settled\n";
 }
 
 /**
  * The gap reservations close. Units that left a field into escrow came back on a refund only up
- * to the field's maximum, so a doubling transaction whose holder's own rules filled the field meanwhile lost them.
- * Now they never leave: the holder's rule fills only the room there is, and the give-up adds nothing back.
+ * to the field's maximum, so a transaction whose holder's own rules filled the field meanwhile lost them.
+ * Now they never leave: the holder's rule fills only the room there is, and the give-up, `assumeSucceeded`, gives the
+ * reserved coins and takes the good as if the swap succeeded.
  */
 void refund_at_maximum(const Loader& load) {
     Barter b(load);
@@ -1746,11 +1766,13 @@ void refund_at_maximum(const Loader& load) {
     require(world.press(trader, "earn") == Play::Result::Refused, "and no further");
 
     world.run(give_up_ms + 1000);
-    require(trader.escrows(swap, Role::Initiator) == 0 && trader[Coins] == 20 && trader.out(Coins) == 0,
-            "doubling: the give-up drops the reservation; nothing is added back, so nothing stops at the maximum");
+    require(trader.escrows(swap, Role::Initiator) == 0 && trader[Coins] == 18 && trader[Goods] == 1 &&
+                trader.out(Coins) == 0,
+            "assumeSucceeded: the give-up gives the 2 reserved coins and takes the good");
     require(world.reported(swap, Role::Initiator, Ending::GivenUp) == 1, "reported as a give-up");
     const auto counted = world.conserve();
-    require(counted.c == counted.c0 && counted.d == counted.d0, "no coin lost");
+    require(counted.c == counted.c0 - 2 && counted.d == counted.d0 + 1,
+            "the stall never heard it: the coins are lost, the good doubled");
 }
 
 /**
@@ -1869,9 +1891,10 @@ void reserved_room(const Loader& load) {
 }
 
 /**
- * The confirm is lost in a transaction that writes both ways. Doubling (`swap`): the trader has the good, the stall
- * keeps its reserved good past its give-up time, which its own rules could not spend: doubled, never lost. Loss
- * (`sell`): the stall's gem vanishes at its give-up time; the trader has it: nothing lost or doubled.
+ * The confirm is lost in a transaction that writes both ways; the stall's own rules cannot spend its reserved unit
+ * meanwhile. `assumeSucceeded` (`swap`): at its give-up the stall gives its good and takes the 2 coins, as the trader
+ * settled: nothing lost or doubled. `assumeFailed` (`sell`): the stall keeps its gem and takes no gold, which the
+ * trader paid and has: the gold vanishes and the gem doubles.
  */
 void confirm_lost_both_ways(const Loader& load) {
     for (const auto type : {swap, sell}) {
@@ -1901,19 +1924,20 @@ void confirm_lost_both_ways(const Loader& load) {
         const auto counted = world.conserve();
 
         if (doubling) {
-            require(stall[given] == 1, "doubling: the stall keeps its good");
-            require(counted.c == counted.c0 && counted.d == counted.d0 + 1, "the good doubled, never lost");
+            require(stall[given] == 0 && stall[StallCoins] == 2, "assumeSucceeded: the stall gives its good, takes the coins");
+            require(counted.c == counted.c0 && counted.d == counted.d0, "as settled: nothing lost or doubled");
         } else {
-            require(stall[given] == 0 && stall[StallGold] == 0,
-                    "loss: the stall's gem goes, as the trader has it, and it takes no gold");
-            require(counted.a == counted.a0 - 2 && counted.b == counted.b0, "the 2 gold vanish, nothing doubled");
+            require(stall[given] == 1 && stall[StallGold] == 0,
+                    "assumeFailed: the stall keeps its gem and takes no gold");
+            require(counted.a == counted.a0 - 2 && counted.b == counted.b0 + 1, "the 2 gold vanish, the gem doubles");
         }
     }
 }
 
 /**
  * The crash table of a transaction in two halves (docs/architecture.md): either side
- * leaves or dies at each step. `vend` (loss) and `ward` (doubling) give the stall 2 of the trader's coins for a good.
+ * leaves or dies at each step. `vend` (assumeFailed) and `ward` (assumeSucceeded) give the stall 2 of the trader's
+ * coins for a good.
  * A failure changes no game state: the trader's render is told why (`Device::failure`), in RAM, gone at a reboot.
  */
 void crash_table(const Loader& load) {
@@ -1964,7 +1988,8 @@ void crash_table(const Loader& load) {
             b.press(b.trader, event);
             b.world.x[10] = 100;
             settle(b);
-            require(holds(b.trader, b.stall, loses ? 8 : 10, 0, Why::NoAnswer, 0), "the trader gives up by its mode, told");
+            require(holds(b.trader, b.stall, loses ? 10 : 8, loses ? 0 : 1, Why::NoAnswer, 0),
+                    "the trader gives up by its mode, told");
         }
         { // The trader dies before the stall hears it.
             Barter b(load);
@@ -2005,14 +2030,14 @@ void crash_table(const Loader& load) {
             settle(b);
             b.world.run(give_up_ms + 1000);
 
-            // What the trader shows, coins then goods; what the stall shows, coins then goods. A part given up by mode:
-            // under loss a side gives what it gives and takes nothing, under doubling it takes and gives nothing. A dead
-            // trader forgets its part; a dead stall ends its held part given up at boot, and its record answers the offer
-            // again; nothing failing, the accept comes once the drop ends.
+            // What the trader shows, coins then goods; what the stall shows, coins then goods. A part given up by mode
+            // makes none of its half under assumeFailed and all of it under assumeSucceeded. A dead trader forgets its
+            // part; a dead stall ends its held part given up at boot, and its record answers the offer again; nothing
+            // failing, the accept comes once the drop ends.
             using Shown = std::array<unsigned, 4>;
             const std::array<Shown, 4> outcome = loses
-                ? std::array<Shown, 4>{Shown{8, 0, 0, 9}, Shown{10, 0, 0, 9}, Shown{8, 1, 0, 9}, Shown{8, 1, 2, 9}}
-                : std::array<Shown, 4>{Shown{10, 0, 2, 10}, Shown{10, 0, 2, 10}, Shown{8, 1, 2, 10}, Shown{8, 1, 2, 9}};
+                ? std::array<Shown, 4>{Shown{10, 0, 0, 10}, Shown{10, 0, 0, 10}, Shown{8, 1, 0, 10}, Shown{8, 1, 2, 9}}
+                : std::array<Shown, 4>{Shown{8, 1, 2, 9}, Shown{10, 0, 2, 9}, Shown{8, 1, 2, 9}, Shown{8, 1, 2, 9}};
             const auto shown = [&] { return Shown{b.trader[Coins], b.trader[Goods], b.stall[StallCoins], b.stall[StallGoods]}; };
             require(shown() == outcome[part] && b.trader.failure() == (part == 0 ? std::optional(Why::NoAnswer) : none),
                     "a held half ends by its mode unless the accept arrives; the trader told why");
@@ -2155,8 +2180,8 @@ void messages(const Loader& load) {
         require(declines == 2, "two declines were lost");
         require(b.trader[Coins] == 3 && b.stall[StallCoins] == 0 && b.stall[ZPrice] == 9, "the resent decline ends it");
     }
-    { // The decline never comes: the stall gives its part up by its mode, as for a lost confirm; a loss stall gives
-      // only its own units and never takes the price, so nothing doubles.
+    { // The decline never comes: the stall gives its part up by its mode, as for a lost confirm; assumeFailed, it
+      // makes none of it and never takes the price.
         Barter b(load);
         b.press(b.stall, "zdear");
         b.press(b.trader, "spend", 7);
@@ -2254,8 +2279,8 @@ void held_back(const Loader& load) {
         require(b.trader.play->correct(correction) == Play::Result::Applied && b.trader[Coins] == 1, "corrected");
         b.press(b.trader, "tap");
         b.world.run(give_up_ms + 1000);
-        require(b.trader[Coins] == 0 && b.trader.failure() == tet::FailedTrade::Why::NoAnswer,
-                "the transaction takes what is left, and the render is told");
+        require(b.trader[Coins] == 1 && b.trader.failure() == tet::FailedTrade::Why::NoAnswer,
+                "the transaction, given up as if it failed, takes nothing, and the render is told");
         require(round() == Play::Result::Applied && b.trader[Coins] == 0, "then the round begins");
         require(b.world.press(b.trader, "pay") == Play::Result::Applied, "and transactions start again");
     }
@@ -2312,11 +2337,11 @@ void held_back(const Loader& load) {
 }
 
 /**
- * A held response writes what is not an amount (barter `zzkeep`, loss, and `zzkept`, doubling): the stall sells its one
- * key, raising `zzsold`, setting the buyer's id, appending to its log and starting its bell, all held back and unshown
- * until the trader confirms, made when the part settles, dropped when it is declined; in doubt (given up, also after a
- * reboot while held) as `Replay::in_doubt` says, which waits for the owner's decision. A test of a field a held part
- * writes holds only if it holds on every outcome: a second buyer's response and the stall's own rules are refused
+ * A held response writes what is not an amount (barter `zzkeep`, assumeFailed, and `zzkept`, assumeSucceeded): the
+ * stall sells its one key, raising `zzsold`, setting the buyer's id, appending to its log and starting its bell, all
+ * held back and unshown until the trader confirms, made when the part settles, dropped when it is declined; in doubt
+ * (given up, also after a reboot while held) all made under assumeSucceeded and none under assumeFailed
+ * (`Replay::lands`). A test of a field a held part writes holds only if it holds on every outcome: a second buyer's response and the stall's own rules are refused
  * meanwhile (docs/rules.md#transactions).
  */
 void held_writes(const Loader& load) {
@@ -2346,7 +2371,7 @@ void held_writes(const Loader& load) {
 
         {
             Barter probe(load);
-            doubt = partial::Replay::in_doubt(*probe.stall.game->transaction(type, Role::Responder));
+            doubt = partial::Replay::lands(*probe.stall.game->transaction(type, Role::Responder), Ending::GivenUp);
         }
 
         { // Made: held and unshown, then made at the settle; the bell, whose time passed while held, rings right after.
@@ -2407,13 +2432,14 @@ void held_writes(const Loader& load) {
             b.world.drop = nullptr;
             b.world.run(give_up_ms + 4000);
             require(b.stall.escrows(type, Role::Responder) == 0 && b.trader[Key] == 1, "given up at boot; the trader settled");
-            require(written(b.stall, doubt, b.trader.owner, doubt ? 1 : 0), "its writes as the doubt rule says");
+            require(written(b.stall, doubt, b.trader.owner, doubt ? 1 : 0), "its writes as its mode assumes");
             b.world.restart(b.stall);
             require(written(b.stall, doubt, b.trader.owner, doubt ? 1 : 0), "replayed alike");
         }
         // The crash table's rows of the held writes: the stall's accept lost, they part (0), the trader dies (1), the
-        // stall dies (2), or nothing fails (3). The trader's key comes when the accept does: a stall that rebooted does
-        // not answer the offer again, as its accept carried an answer, which its ending no longer holds.
+        // stall dies (2), or nothing fails (3). The trader's key comes when the accept does, or at its give-up as its
+        // mode assumes: a stall that rebooted does not answer the offer again, as its accept carried an answer, which
+        // its ending no longer holds.
         for (const auto part : {0, 1, 2, 3}) {
             Barter b(load);
             b.world.drop = [](const Device& from, std::uint8_t tag, Kind) {
@@ -2432,8 +2458,10 @@ void held_writes(const Loader& load) {
             b.world.drop = nullptr;
             b.world.run(2 * give_up_ms + 2000);
             const auto made = part == 3 || doubt;
-            require(written(b.stall, made, b.trader.owner, made ? 1 : 0) && b.trader[Key] == (part == 3 ? 1u : 0u),
-                    "a held part's writes are made when it settles, and in doubt as the doubt rule says");
+            const auto key = part == 3 || (doubt && part != 1);
+            require(written(b.stall, made, b.trader.owner, made ? 1 : 0) && b.trader[Key] == (key ? 1u : 0u),
+                    "a held part's writes are made when it settles, and in doubt as its mode assumes; the trader's key "
+                    "too, unless a reboot made it forget its part");
         }
     }
 

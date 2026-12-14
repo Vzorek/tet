@@ -70,7 +70,7 @@ shop.on("room", [till.addClamped(minus(stock.max, stock)), stock.subtractClamped
 });
 
 test("a computed message entry stops at its declared min and max", async () => {
-  const { games, errors } = await read(`const buy = transaction({ onPart: "loss",
+  const { games, errors } = await read(`const buy = transaction({ onPart: "assumeFailed",
   offer: { room: event.u32(0, 8, minus(buyer.state.local.bag.max, buyer.state.local.bag)) },
   answer: { n: event.u32(1, 5, least(stock, 9)) } });
 buyer.on("buy", buy.request(buyer.state.local.bag.add(buy.answer.n)).response(stock.subtract(buy.offer.room))).precondition(shop.near);`);

@@ -1672,7 +1672,7 @@ export function readDeviceClasses(
    * in the order the rules are read. `words` are what its offer carries, by what reads them (`wordOf`).
    */
   type DeclaredTransaction = {
-    call: Call; name: string; code: number; initiator: object; responder: object; onPart: "loss" | "doubling"; giveUpAfter: number;
+    call: Call; name: string; code: number; initiator: object; responder: object; onPart: "assumeFailed" | "assumeSucceeded"; giveUpAfter: number;
     data: Capture[]; words: Map<string, Capture>;
     /**
      * Its two messages, each entry a word after the data (the offer's, then the answer's): `passOn` a field of its
@@ -2896,8 +2896,8 @@ export function readDeviceClasses(
       const options = properties(argOf(call, 0), ["onPart", "giveUpAfter", "offer", "answer"], "transaction options");
       const onPartNode = options.get("onPart");
       const onPart = literalOf(onPartNode);
-      if (onPart !== "loss" && onPart !== "doubling") {
-        fail(onPartNode ?? call, 'A transaction declares onPart: "loss" or "doubling", its only failure when the two part midway.');
+      if (onPart !== "assumeFailed" && onPart !== "assumeSucceeded") {
+        fail(onPartNode ?? call, 'A transaction declares onPart: "assumeFailed" or "assumeSucceeded", what a side that cannot tell how it ended assumes.');
       }
       const giveUpNode = options.get("giveUpAfter");
       const giveUpAfter = giveUpNode ? milliseconds(giveUpNode) : defaultGiveUpAfter;

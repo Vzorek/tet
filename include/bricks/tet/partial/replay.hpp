@@ -124,38 +124,17 @@ class Replay {
         run(played, state, {.entry = Game::Entry::Event, .code = event.code, .values = event.values}, Game::Phases::Merge);
     }
 
-    /**
-     * Of the `changes` that `side` of a transaction held back, those that its part makes when it ends with `ending`.
-     * An initiator: all when it settled; when it gave up or was abandoned in loss mode, or the
-     * responder answered abandoned, what leaves it; else none. A responder that accepted: all when it settled; when
-     * it did not (given up or abandoned: it cannot tell a lost confirm from a lost decline), in loss mode only what
-     * leaves it, so that loss never doubles, and in doubling mode only what comes to it. A declined part, on either
-     * side: none.
-     */
-    static Changes made(const Side& side, const Changes& changes, Ending ending) {
-        if (ending == Ending::Settled)
-            return changes;
-
-        if (ending == Ending::Refused || ending == Ending::Declined)
-            return {};
-
-        const auto doubling = side.mode == bayou::TransactionMode::Doubling;
-
-        if (side.role == bayou::TransactionRole::Responder)
-            return changes.only(!doubling);
-
-        return doubling && ending == Ending::GivenUp ? Changes{} : changes.only(true);
-    }
-
-    /// Of what `side` held back, what its part makes when it ends with `ending`: its changes by `made`, and its other
-    /// writes if they land (`lands`).
+    /// Of what `side` held back, what its part makes when it ends with `ending`: all of it if it lands (`lands`), else
+    /// none.
     static Part made(const Side& side, const Part& part, Ending ending) {
-        return {.changes = made(side, part.changes, ending), .writes = lands(side, ending) ? part.writes : Writes{}};
+        return lands(side, ending) ? part : Part{};
     }
 
     /**
-     * Whether the writes of values that are not amounts that `side` held back land when its part ends with `ending`:
-     * when it settled; never when it was refused or declined; in doubt (given up or abandoned) as `in_doubt` says.
+     * Whether what `side` of a transaction held back, its numbers' changes and its other writes alike, is made when its
+     * part ends with `ending`: when it settled; never when it was refused or declined; and when it cannot tell how the
+     * trade ended (given up, or abandoned), as its mode assumes: all of it under `AssumeSucceeded`, none under
+     * `AssumeFailed`. The other side may have ended the other way: then what moved exists on both sides or on neither.
      */
     static bool lands(const Side& side, Ending ending) {
         if (ending == Ending::Settled)
@@ -164,17 +143,7 @@ class Replay {
         if (ending == Ending::Refused || ending == Ending::Declined)
             return false;
 
-        return in_doubt(side);
-    }
-
-    /**
-     * Whether a part given up or abandoned, which cannot tell whether the other side settled, makes its held writes of
-     * values that are not amounts. PENDING a decision: until then, in doubling mode
-     * they land and in loss mode they are dropped. Numbers keep the rule by direction (`made`), which this does not
-     * touch.
-     */
-    static bool in_doubt(const Side& side) {
-        return side.mode == bayou::TransactionMode::Doubling;
+        return side.mode == bayou::TransactionMode::AssumeSucceeded;
     }
 
     /// Whether `side` holds its part back until it ends: an initiator, and a responder whose response writes or whose

@@ -463,7 +463,7 @@ export const buyer = deviceClass({ name: "buyer", state: {
   global: { fame: number({ min: 0, max: 9 }, 0) },
 } });
 const stand = stall.near;
-buyer.on("buy", transaction({ onPart: "loss" })
+buyer.on("buy", transaction({ onPart: "assumeFailed" })
   .request(run(() => true), run(({ local, global }) => { local.coins -= 10; local.thanks = 1; if (local.coins > 50) global.fame = 1; }))
   .response(stall.state.local.till.add(10))).precondition(stand);
 buyer.on("show", run(({ global }) => { global.fame = 2; }));
@@ -492,7 +492,7 @@ export const stall = deviceClass({ name: "stall", state: { local: { till: number
 export const other = deviceClass({ name: "other", state: { local: { x: number({ min: 0, max: 9 }, 0) } } });
 export const player = deviceClass({ name: "player", state: { local: { gold: number({ min: 0, max: 9 }, 5) } } });
 const stand = stall.near, peer = other.near;
-const sale = () => transaction({ onPart: "loss" }).response(stall.state.local.till.add(1));
+const sale = () => transaction({ onPart: "assumeFailed" }).response(stall.state.local.till.add(1));
 ${body}
 export default definePackage({ ${options}, classes: [other, player, stall] });
 `;
@@ -556,7 +556,7 @@ export const player = deviceClass({
   state: { local: { gold: number({ min: 0, max: 999 }, 0) }, neighborhood: { carrying: number({ min: 0, max: 5 }, 0) } },
 });
 const stand = stall.near;
-const sale = () => transaction({ onPart: "loss" }).response(stall.state.local.till.add(1));
+const sale = () => transaction({ onPart: "assumeFailed" }).response(stall.state.local.till.add(1));
 ${body}
 export default definePackage({ root: "partial", classes: [player, stall] });
 `;
@@ -572,7 +572,7 @@ player.onLeave(stall.near, run(({ local, physical }) => { local.gold = physical.
 const near = player.input("sum", { most: player.far.max(player.state.neighborhood.carrying) });
 player.on(near, run(({ local, inputs }) => { local.gold = inputs.most + 30; }));
 player.on("hot", player.state.local.gold.set(9)).precondition(run(({ physical }) => physical.heat > 50));
-player.on("buy", transaction({ onPart: "loss" }).request(run(() => true), run(({ local }) => { local.gold = 1; }))
+player.on("buy", transaction({ onPart: "assumeFailed" }).request(run(() => true), run(({ local }) => { local.gold = 1; }))
   .response(run(({ local }) => local.till < 9), run(({ local }) => { local.till = 9; }))).precondition(stand);`));
   assert.deepEqual(errors, []);
   const game = games!.find(item => item.classInfo?.name === "player")!;
@@ -933,7 +933,7 @@ test("a callback that acts on its neighbor needs one bound, and a half with a ca
   assert.match(await build('player.on("e", run(({ local, neighbor }) => { local.gold = neighbor.state.open; }));'), /binds no neighbor/);
   assert.match(await build('player.on("e", run(({ local, neighbor }) => { local.gold = neighbor.state.open; })).precondition(absent(stand));'), /not with absent\(\)/);
   assert.equal(await build('player.on("e", run(({ local }) => { local.gold = 1; }));'), "");
-  const response = (half: string) => build(`player.on("e", transaction({ onPart: "loss" }).response(${half})).precondition(stand);`);
+  const response = (half: string) => build(`player.on("e", transaction({ onPart: "assumeFailed" }).response(${half})).precondition(stand);`);
   assert.match(await response("run(({ local }) => local.till < 3)"), /response with a JS callback takes a condition and an action/);
   assert.equal(await response("run(() => true), run(({ local }) => { local.till = 1; })"), "");
 });

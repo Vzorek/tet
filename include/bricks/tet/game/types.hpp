@@ -120,8 +120,9 @@ enum class Observation : std::uint8_t {
 /// Which side of a transaction a class takes: the initiator starts it, the responder answers.
 enum class TransactionRole : std::uint8_t { Initiator = 1, Responder = 2 };
 
-/// What a side's held changes become when the sides part midway: what leaves goes (`Loss`), or what comes stays (`Doubling`).
-enum class TransactionMode : std::uint8_t { Loss = 0, Doubling = 1 };
+/// What a side that cannot tell how its trade ended (given up or abandoned) makes of what it held back: none of it, as if
+/// the trade failed (`AssumeFailed`), or all of it, as if it succeeded (`AssumeSucceeded`) (docs/rules.md#transactions).
+enum class TransactionMode : std::uint8_t { AssumeFailed = 0, AssumeSucceeded = 1 };
 
 /**
  * @brief One side of a transaction as its class registered it (partial-root runtime): its type, role, failure mode,
@@ -144,7 +145,7 @@ struct TransactionSide {
 
     std::uint8_t type = 0;
     TransactionRole role = TransactionRole::Initiator;
-    TransactionMode mode = TransactionMode::Loss;
+    TransactionMode mode = TransactionMode::AssumeFailed;
     std::uint32_t give_up_ms = 0;
     std::uint32_t counterpart_class = 0; ///< The package class index of the other side.
     bool writes = false; ///< The response writes something, which it holds back until the initiator confirms.

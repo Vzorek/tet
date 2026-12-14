@@ -225,7 +225,7 @@ charger.onLeave(card, self => self.state.neighborhood.level.set(card.state.neigh
   assert.deepEqual((await radio(`player.onLeave(charger.far.where(charger.state.neighborhood.open.atLeast(1)),
   (self, open) => self.state.local.seen.set(open.id));`)).errors, [], "a where on onLeave");
   // Nor does it trade with the neighbor that left: a transaction's start there is refused as a read.
-  const traded = await read(game(`player.onLeave(charger, () => transaction({ onPart: "loss" }).request(player.state.local.charge.subtract(1)).response(charger.state.local.secret.add(1)));`, `, root: "partial"`));
+  const traded = await read(game(`player.onLeave(charger, () => transaction({ onPart: "assumeFailed" }).request(player.state.local.charge.subtract(1)).response(charger.state.local.secret.add(1)));`, `, root: "partial"`));
   assert.deepEqual([traded.errors, traded.code],
     [["onLeave sees only the neighbor's id: start a transaction with it in onEnter."], 1018], "a start in onLeave");
 });
@@ -326,9 +326,9 @@ charger.every(seconds(2), charger.state.neighborhood.level.set(card.near.sum(car
 
   // Nothing writes the card outside its visit, and what it does not show is not read.
   const enter = "charger.onEnter(card, self => self.state.neighborhood.open.set(1));\n";
-  assert.match((await held(`${enter}charger.on("take", transaction({ onPart: "loss" })
+  assert.match((await held(`${enter}charger.on("take", transaction({ onPart: "assumeFailed" })
   .request(charger.state.local.secret.add(1)).response(card.state.local.secret.subtract(1))).precondition(card.near);`)).errors.join(), /A guest changes only in its visit/);
-  assert.match((await held(`${enter}charger.on("take", transaction({ onPart: "loss" })
+  assert.match((await held(`${enter}charger.on("take", transaction({ onPart: "assumeFailed" })
   .request(charger.state.local.secret.add(1))).precondition(card.near);`)).errors.join(), /A guest changes only in its visit/);
   assert.match((await held(`${enter}charger.on("peek", charger.state.local.secret.set(card.near.state.secret));`)).errors.join(),
     /'secret' does not exist/);
@@ -552,7 +552,7 @@ player.on(told, guards().when(elapsed(5000), player.state.local.charge.add(told.
 player.on(later, player.state.local.charge.set(0));
 player.on("ask", ask.send({ n: 1 }));
 const ch = charger.far;
-const sale = transaction({ onPart: "loss", giveUpAfter: seconds(9) })
+const sale = transaction({ onPart: "assumeFailed", giveUpAfter: seconds(9) })
   .request(player.state.local.charge.add(1))
   .response(charger.state.local.stock.atLeast(5), guards().when(charger.state.local.stock.atLeast(20), charger.state.local.stock.subtract(2))
     .else([]));
@@ -582,8 +582,8 @@ export default definePackage({ classes: [player, charger], root: "partial" });
 
   // What a rule's record does not hold stays refused, with the reason.
   const problem = async (body: string) => (await read(root(body))).errors.join("\n");
-  assert.match(await problem(`player.on("b", transaction({ onPart: "loss" }).request(later.start(1000))).precondition(ch);`), /held back/);
-  assert.match(await problem(`player.on("b", transaction({ onPart: "loss" }).response(elapsed(5000), charger.state.local.stock.add(1))).precondition(ch);`), /no game time/);
+  assert.match(await problem(`player.on("b", transaction({ onPart: "assumeFailed" }).request(later.start(1000))).precondition(ch);`), /held back/);
+  assert.match(await problem(`player.on("b", transaction({ onPart: "assumeFailed" }).response(elapsed(5000), charger.state.local.stock.add(1))).precondition(ch);`), /no game time/);
   assert.match(await problem(`player.on(told, guards().else(player.state.local.charge.add(1)));`), /already|one reaction|twice/);
 });
 

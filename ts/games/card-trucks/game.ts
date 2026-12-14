@@ -66,7 +66,7 @@ const { cargo } = truck.state.neighborhood;
 const loaded = least(box.state.local.wares, cargo.max);
 const visit = () => {
   const t = transaction({
-    onPart: "loss",
+    onPart: "assumeFailed",
     offer: { load: event.u32(0, 6, loaded), seen: box.state.neighborhood.seen },
     answer: { unloaded: cargo },
   });
@@ -77,7 +77,7 @@ const visit = () => {
 };
 
 // A truck buys one ware from the box it is on, into its cargo, a trade of its own.
-truck.on("buy", transaction({ onPart: "loss" })
+truck.on("buy", transaction({ onPart: "assumeFailed" })
   .request(cargo.add(1)).response(box.state.local.wares.subtract(1))).precondition(box.touch);
 
 // A truck that enters with more than 3 cargo is laden. The box counts its departures, which see only the truck's id, by seen, the cargo of the last truck that entered; and the

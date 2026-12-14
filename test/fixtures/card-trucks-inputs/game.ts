@@ -76,10 +76,10 @@ truck.on("inspect", [truck.state.local.inspections.add(1), truck.state.local.wat
 // A laden truck keeps its wares; one with none refuses rather than give none.
 // The truck says in its answer how many it gives, the least of its wares and two, and gives them; the box takes them.
 const given = least(truck.state.local.wares, 2);
-const offered = transaction({ onPart: "loss", answer: { n: event.u32(0, 2, given) } });
+const offered = transaction({ onPart: "assumeFailed", answer: { n: event.u32(0, 2, given) } });
 const trade = offered.request(box.state.local.wares.add(offered.answer.n))
   .response(all(truck.state.neighborhood.cargo.atMost(10), truck.state.local.wares.atLeast(1)), truck.state.local.wares.subtract(given));
-truck.on("buy", transaction({ onPart: "loss" })
+truck.on("buy", transaction({ onPart: "assumeFailed" })
   .request(truck.state.local.wares.add(1)).response(box.state.local.wares.subtract(1))).precondition(box.touch);
 // A truck that enters with more than 10 cargo is laden. The box counts its departures, which see only the truck's id,
 // by seen, the cargo of the last truck that entered; and the trucks that dock after a laden one. Each arm is an event

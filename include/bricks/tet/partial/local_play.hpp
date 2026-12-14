@@ -54,8 +54,7 @@ namespace bricks::tet::partial {
  * and a boot starts with none, the reserved units still in their fields, but for a holding
  * responder's (its response writes, or the initiator may decline): its `H` held mark, which applies nothing, holds the
  * offer and what the response read, from which the boot makes the part's changes again, and brings the part back to end
- * given up by its mode: in loss mode it makes only what leaves it, so loss never doubles; in doubling mode only what
- * comes to it.
+ * given up by its mode: `assumeFailed` makes none of it, `assumeSucceeded` all of it (`Replay::lands`).
  *
  * A class with global fields (a game with a full root in the default mode) is their only writer, as of every other
  * field: an action applies all its writes or none, each clamping to its bounds, and nothing from the root

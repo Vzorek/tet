@@ -89,7 +89,7 @@ test("a neighborhood field other classes read only in a transaction's message: t
   // A message passes a local field on as well; a field no resident reads over the radio need not be in the beacon.
   const body = (radio: string) => `export const shop = deviceClass({ name: "shop", state: { local: { seen: number({ min: 0, max: 1 }, 0) } } });
 farm.on("raise", farm.state.neighborhood.flag.set(1));
-const tell = transaction({ onPart: "loss", offer: { flag: farm.state.neighborhood.flag } });
+const tell = transaction({ onPart: "assumeFailed", offer: { flag: farm.state.neighborhood.flag } });
 farm.on("tell", tell.response(shop.state.local.seen.set(tell.offer.flag))).precondition(shop.near);
 ${radio}`;
   const [only] = warnings(await read(game(body(""), "", `, { late: "atItsTimeIfAlone" }`)));

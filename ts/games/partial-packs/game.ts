@@ -12,9 +12,9 @@ import {
 // every pack, which shields itself if its battery holds at least 20 %.
 //
 // Two transactions change both sides (docs/rules.md). A pack buys 100 charge for
-// 10 points at an open charger near it when its `buy` button is pressed (`sale`, loss: what a broken-off sale moved may
-// vanish, never exist twice). A ghost worn down to no health by a beaming pack hands that pack its ectoplasm (`trap`,
-// doubling: better a ghost counted twice than a bust lost).
+// 10 points at an open charger near it when its `buy` button is pressed (`sale`, assumeFailed: a side in doubt sells
+// nothing). A ghost worn down to no health by a beaming pack hands that pack its ectoplasm (`trap`, assumeSucceeded:
+// a side in doubt takes it as handed over).
 export const game = defineGame({
   state: {
     local: { storms: number({ min: 0, max: 1000 }, 0) },
@@ -90,18 +90,18 @@ pack.on("alarm", warn.send({ level: 3 })).precondition(pack.state.local.shots.at
 pack.on(storm, pack.state.local.shielded.set(1))
   .precondition(all(pack.physical.battery.atLeast(20), pack.state.local.shielded.atMost(0)));
 
-// Transaction, loss: a pack buys 100 charge for 10 points at an open charger near it.
+// Transaction, assumeFailed: a pack buys 100 charge for 10 points at an open charger near it.
 const shop = charger.near.where(charger.state.neighborhood.open.atLeast(1));
-pack.on("buy", transaction({ onPart: "loss" })
+pack.on("buy", transaction({ onPart: "assumeFailed" })
   .request([pack.state.local.points.subtract(10), pack.state.local.charge.add(100)])
   .response(charger.state.neighborhood.open.atLeast(1), [charger.state.local.till.add(10), charger.state.local.stock.subtract(100)]))
   .precondition(all(shop, pack.state.local.points.atLeast(10), pack.state.local.charge.atMost(260)));
 
 // A beaming pack in reach wears a ghost down; once it has no health, the ghost hands that pack its ectoplasm.
-// Transaction, doubling: a broken-off trap may leave the ecto with both, and the ghost's next release tries again.
+// Transaction, assumeSucceeded: a broken-off trap may leave the ecto with both, or with neither.
 const buster = pack.far.where(pack.state.neighborhood.beam.atLeast(1));
 ghost.every(seconds(1), ghost.state.local.health.subtract(1)).precondition(all(buster, ghost.state.local.health.atLeast(1)));
-ghost.every(seconds(1), transaction({ onPart: "doubling" })
+ghost.every(seconds(1), transaction({ onPart: "assumeSucceeded" })
   .request(ghost.state.local.soul.subtract(1))
   .response(pack.state.local.trapped.atMost(7), [pack.state.local.trapped.add(1), pack.state.local.busted.add(1)]))
   .precondition(all(buster, ghost.state.local.health.atMost(0), ghost.state.local.soul.atLeast(1)));

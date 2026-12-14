@@ -127,7 +127,7 @@ test("transactions build under either setting of corrections", async () => {
   const source = (options: string) => `
     export const ghost = deviceClass({ name: "ghost", state: { local: { soul: number({ min: 0, max: 5 }, 5) } } });
     const near = ghost.near;
-    player.on("give", transaction({ onPart: "loss", giveUpAfter: seconds(30) })
+    player.on("give", transaction({ onPart: "assumeFailed", giveUpAfter: seconds(30) })
       .request(player.state.local.ecto.subtract(1)).response(ghost.state.local.soul.add(1))).precondition(all(near, player.state.local.ecto.atLeast(1)));
     export default definePackage({ root: "full", classes: [player, ghost]${options} });`;
   // Classes are coded by name: ghost 1, player 2, the game 3; the player initiates against class index 0, the ghost.

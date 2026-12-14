@@ -104,7 +104,7 @@ player.on("mine", player.state.local.station.clear())
   assert.match(source, /n\.set\(4, 0\);/, "clear");
   // A response that writes holds its changes back until the initiator confirms, an id too, as a write.
   const kept = await read(game(`
-player.on("buy", transaction({ onPart: "loss" }).request(player.state.local.coins.subtract(1))
+player.on("buy", transaction({ onPart: "assumeFailed" }).request(player.state.local.coins.subtract(1))
   .response(dock.state.neighborhood.owner.set(player.id))).precondition(all(dock.far, player.state.local.coins.atLeast(1)));`));
   assert.deepEqual(kept.errors, []);
   assert.equal(player.operations.find(item => item.name === "claim")!.captures![0]!.id, true, "event.device() is an id");

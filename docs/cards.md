@@ -24,7 +24,7 @@ box.provisions(truck);
 
 truck.onEnter(box, (self, host) => guards().when(host.state.open.atLeast(1), self.state.local.visits.add(1)));
 const fits = least(least(box.state.local.goods, 5), minus(truck.state.local.load.max, truck.state.local.load));
-const load = transaction({ onPart: "loss", answer: { n: event.u32(0, 5, fits) } });
+const load = transaction({ onPart: "assumeFailed", answer: { n: event.u32(0, 5, fits) } });
 truck.on("load", load.request(truck.state.local.load.add(load.answer.n)).response(box.state.local.goods.subtract(fits)))
   .precondition(box.touch);
 ```

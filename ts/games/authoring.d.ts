@@ -274,8 +274,12 @@ export declare function most(a: U32Operand, b: U32Operand): Computed;
 /** `x`, but not below `lo` nor above `hi`: `most(lo, least(x, hi))`. */
 export declare function clamp(x: U32Operand, lo: U32Operand, hi: U32Operand): Computed;
 
-/** What a transaction ends in when the two neighbors part midway: what it changes may vanish, or exist on both sides. */
-export type OnPart = "loss" | "doubling";
+/**
+ * What a side does that cannot tell how the trade ended, when the two neighbors part midway: it makes none of what it
+ * held back, as if the trade failed (`"assumeFailed"`), or all of it, as if it succeeded (`"assumeSucceeded"`). The
+ * other side may have ended the other way, so things may vanish or exist on both sides in either mode.
+ */
+export type OnPart = "assumeFailed" | "assumeSucceeded";
 declare const messageSpecBrand: unique symbol;
 /** An entry of a transaction's message that its sender computes (`event.u32(min, max, value)`, `event.flag(test)`). */
 export interface MessageSpec { readonly [messageSpecBrand]: true }
@@ -289,7 +293,7 @@ export interface MessageValue extends Captured<number> {
 }
 export type MessageValues<M extends MessageMap> = { readonly [K in keyof M]: MessageValue };
 export interface TransactionOptions<O extends MessageMap = {}, A extends MessageMap = {}> {
-  /** Required: the only failure it may end in when its two sides part midway. */
+  /** Required: what a side that cannot tell how the trade ended assumes, when its two sides part midway. */
   readonly onPart: OnPart;
   /**
    * Game time in ms after which a side stops waiting for the other and settles its part by `onPart`; `seconds(1)`
@@ -332,7 +336,7 @@ export interface Transaction<O extends MessageMap = {}, A extends MessageMap = {
   response(action: Handler): Transaction<O, A>;
   response(condition: Guard, action: Handler): Transaction<O, A>;
 }
-/** A transaction with the neighbor its rule binds: `player.onEnter(shop.near, transaction({ onPart: "loss" }).request(...).response(...))`. */
+/** A transaction with the neighbor its rule binds: `player.onEnter(shop.near, transaction({ onPart: "assumeFailed" }).request(...).response(...))`. */
 export declare function transaction<const O extends MessageMap = {}, const A extends MessageMap = {}>(
   options: TransactionOptions<O, A>): Transaction<O, A>;
 

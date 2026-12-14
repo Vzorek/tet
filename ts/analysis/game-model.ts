@@ -286,7 +286,7 @@ export type RuleArm = { predicates: number[]; apply: Action[] };
  * (always), the initiator's optional `settled`. A trade that fails runs nothing.
  */
 export type TransactionRole = {
-  name: string; code: number; role: "initiator" | "responder"; onPart: "loss" | "doubling"; giveUpAfter: number;
+  name: string; code: number; role: "initiator" | "responder"; onPart: "assumeFailed" | "assumeSucceeded"; giveUpAfter: number;
   counterpart: number;
   /** Whether the responder's half writes anything: it then holds its part back until the initiator confirms. */
   writes: boolean;

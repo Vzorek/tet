@@ -98,18 +98,6 @@ class Changes {
         return false;
     }
 
-    /// Those that leave a value, or those that arrive.
-    Changes only(bool gives) const {
-        Changes out;
-
-        for (const auto& change : list()) {
-            if (change.gives == gives)
-                out.add(change);
-        }
-
-        return out;
-    }
-
     std::vector<std::uint8_t> encode() const {
         std::vector<std::uint8_t> out(m_count * change_bytes);
         bayou::detail::PacketWriter writer(out);

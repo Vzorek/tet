@@ -124,7 +124,7 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
   }
   // Physical fields by index, with their ranges: a polled value is clamped to its range before it is recorded.
   for (const [index, field] of (game.physical ?? []).entries()) lines.push(`  api.physical(${index}, ${field.min}, ${field.max});`);
-  // Its parts in transactions, by code: role (1 initiator, 2 responder), failure mode (0 loss, 1 doubling, plus 2 when
+  // Its parts in transactions, by code: role (1 initiator, 2 responder), failure mode (0 assumeFailed, 1 assumeSucceeded, plus 2 when
   // the response writes), give-up time and the counterpart's class index; the data's ranges.
   for (const part of parts) {
     const role = part.role === "initiator" ? 1 : 2;
@@ -133,7 +133,7 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     // the device's memory.
     const named = part.role === "initiator" && !game.guest;
     // The mode's bit 1: the response writes, so the responder holds its part back until the initiator confirms.
-    const mode = (part.onPart === "loss" ? 0 : 1) | (part.writes ? 2 : 0);
+    const mode = (part.onPart === "assumeFailed" ? 0 : 1) | (part.writes ? 2 : 0);
     lines.push(`  api.transaction(${part.code}, ${role}, ${mode}, ${part.giveUpAfter}, ${part.counterpart}` +
       `${named ? `, ${JSON.stringify(part.name.slice(part.name.indexOf(".") + 1))}` : ""});`);
     for (const datum of part.data) lines.push(`  api.transactionData(${part.code}, ${role}, ${datum.min}, ${datum.max}, ${datum.count});`);

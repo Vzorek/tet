@@ -113,7 +113,7 @@ game.on("e", run(({ api }) => { api.set.last(1); }));`);
   await refused(hp, 'a.on("e", run(({ api }) => { api.read.hp(); }));', /No value of the game "hp"/);
   // Only what may change one has it in its api.
   await refused(hp, `export const b = deviceClass({ name: "b", state: { local: { m: number({ min: 0, max: 9 }, 0) } } });
-a.on("e", transaction({ onPart: "loss" }).request(run(() => true), run(({ api }) => { api.add.hp(1); })).response(b.state.local.m.add(1))).precondition(b.near);`,
+a.on("e", transaction({ onPart: "assumeFailed" }).request(run(() => true), run(({ api }) => { api.add.hp(1); })).response(b.state.local.m.add(1))).precondition(b.near);`,
   /No value of the game that adds "hp"/, "classes: [a, b]");
   await refused(hp, 'game.on("e", run(({ global }) => { global.hp = 1; }));', /Property 'hp' does not exist/);
 });
@@ -210,10 +210,10 @@ test("a transaction changes none in its halves, but one beside it", async () => 
   const start = (half: string) => `export const b = deviceClass({ name: "b", state: { local: { m: number({ min: 0, max: 9 }, 0) } } });
 a.onEnter(b, ${half});`;
   const options = "classes: [a, b]", refusedHere = /A transaction's halves change their own two devices: change a value of the game beside it/;
-  await refused(hp, start('transaction({ onPart: "loss" }).request(a.state.local.n.add(1)).response(v.hp.add(1))'), refusedHere, options);
-  await refused(hp, start('transaction({ onPart: "loss" }).request([a.state.local.n.add(1), v.hp.add(1)])'), refusedHere, options);
-  await refused(hp, start('transaction({ onPart: "loss" }).request(a.state.local.n.add(1)).response(v.hp.atLeast(1), [])'), refusedHere, options);
-  const { errors, a } = await build(hp, start('[transaction({ onPart: "loss" }).request(v.hp.atLeast(1), a.state.local.n.add(1)).response(b.state.local.m.add(1)), v.hp.add(2)]'), options);
+  await refused(hp, start('transaction({ onPart: "assumeFailed" }).request(a.state.local.n.add(1)).response(v.hp.add(1))'), refusedHere, options);
+  await refused(hp, start('transaction({ onPart: "assumeFailed" }).request([a.state.local.n.add(1), v.hp.add(1)])'), refusedHere, options);
+  await refused(hp, start('transaction({ onPart: "assumeFailed" }).request(a.state.local.n.add(1)).response(v.hp.atLeast(1), [])'), refusedHere, options);
+  const { errors, a } = await build(hp, start('[transaction({ onPart: "assumeFailed" }).request(v.hp.atLeast(1), a.state.local.n.add(1)).response(b.state.local.m.add(1)), v.hp.add(2)]'), options);
   assert.deepEqual(errors, []);
   assert.ok(a.includes("n.set(0, 2, 4);") && a.includes("n.start(1") && a.includes("!(n.read(0, 5) < 1)"), a);
 });

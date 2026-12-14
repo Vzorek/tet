@@ -182,12 +182,12 @@ const { load: aboard } = truck.state.local;
 type Stock = typeof f.local.stock1;
 const unload = (into: Stock) => {
   const fits = least(aboard, minus(into.max, into));
-  const t = transaction({ onPart: "loss", answer: { n: event.u32(0, aboard.max, fits) } });
+  const t = transaction({ onPart: "assumeFailed", answer: { n: event.u32(0, aboard.max, fits) } });
   return t.request(aboard.subtract(t.answer.n)).response(into.add(fits));
 };
 const load = (from: Stock) => {
   const fits = least(from, minus(aboard.max, aboard));
-  const t = transaction({ onPart: "loss", answer: { n: event.u32(0, aboard.max, fits) } });
+  const t = transaction({ onPart: "assumeFailed", answer: { n: event.u32(0, aboard.max, fits) } });
   return t.request(aboard.add(t.answer.n)).response(from.subtract(fits));
 };
 const loadSource = load(source.state.local.stockOut);
@@ -199,7 +199,7 @@ const unload2Sink = unload(s.local.stock2);
 const unload3Sink = unload(s.local.stock3);
 
 // A crash, one transaction too: the truck's intactness for one of the router's crashes, which the router shows.
-const crash = (crashes: typeof f.local.crashes) => transaction({ onPart: "loss" })
+const crash = (crashes: typeof f.local.crashes) => transaction({ onPart: "assumeFailed" })
   .request(truck.state.local.intact.subtract(1)).response(crashes.add(1));
 const crashSource = crash(source.state.local.crashes);
 const crashFactory = crash(f.local.crashes);

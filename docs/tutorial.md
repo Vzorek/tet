@@ -45,7 +45,7 @@ export const player = deviceClass({
 });
 player.on("chop", player.state.local.wood.add(1)).precondition(absent(fire.near));
 
-player.onEnter(fire.near, transaction({ onPart: "loss" })
+player.onEnter(fire.near, transaction({ onPart: "assumeFailed" })
   .request(player.state.local.wood.atLeast(1), player.state.local.wood.subtract(1))
   .response(fire.state.local.heat.add(game.params.warmth)));
 
