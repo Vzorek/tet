@@ -223,11 +223,12 @@ player.on("buy", transaction({ onPart: "loss" })
 - **`giveUpAfter`**: how long to wait for an answer; 20 seconds.
 - **`offer`**, **`answer`**: the trade's two [messages](#messages).
 - **`.request([<test>], <action>)`**, **`.response([<test>], <action>)`**: this device's half, and the neighbor's.
-- **`.move(<from>, <to>, <n>)`**: moves an amount between two fields; instead of halves, or beside them.
 
-A half changes only numbers; a `move` only those in `local` state. A change past a field's limit refuses the trade.
+A transfer is a write in each half: the request subtracts, the response adds the same amount, or the other way round. An amount one side computes and the other needs goes in a [message](#messages): to move as much as fits, the responder answers with the least of what there is and the room, and gives that; the request takes the answer's number ([a card's example](cards.md)).
 
-Two devices of one class trade too: the one whose rule starts it runs `request`, the other `response`. Each half names its own device's fields, so `player.state.local.gold` in `response` is the other's gold. A `move` goes from this device's field to the other's.
+A change past a field's limit refuses the trade. The request's changes are held back until the trade settles. A response that writes anything is held back too, until the other side confirms, so its changes are amounts of numbers (`add`, `subtract`, `set` of a number); a response that writes nothing ends when it accepts. Holding and what a reboot does to a held response: [architecture](architecture.md).
+
+Two devices of one class trade too: the one whose rule starts it runs `request`, the other `response`. Each half names its own device's fields, so `player.state.local.gold` in `response` is the other's gold.
 
 ```ts
 player.onEnter(player.near, transaction({ onPart: "loss" })
@@ -253,9 +254,9 @@ export const shop = deviceClass({
 const buy = transaction({ onPart: "loss",
   offer: { level: player.state.local.level },
   answer: { price: shop.state.local.price, inStock: event.flag(shop.state.local.stock.atLeast(1)) } });
-player.on("buy", buy.move(player.state.local.gold, shop.state.local.gold, buy.answer.price)
-  .request(buy.answer.inStock.atLeast(1), player.state.local.potions.add(1))
-  .response(buy.offer.level.atLeast(2), shop.state.local.stock.subtract(1)))
+player.on("buy", buy
+  .request(buy.answer.inStock.atLeast(1), [player.state.local.gold.subtract(buy.answer.price), player.state.local.potions.add(1)])
+  .response(buy.offer.level.atLeast(2), [shop.state.local.gold.add(shop.state.local.price), shop.state.local.stock.subtract(1)]))
   .precondition(shop.near);
 ```
 

@@ -57,5 +57,5 @@ test("a class at every device limit fits, one more of each is refused", () => {
   assert.deepEqual(messages({ events: deviceLimits.events + 1 }),
     ["Class player has 65 events, request rules, reactions and transaction rules; a device accepts at most 64"]);
   assert.deepEqual(messages({ captures: deviceLimits.captures + 1 }),
-    ["Class player has 65 captures in all events, request rules, reactions and transaction rules; a device accepts at most 64"]);
+    ["Class player has 97 captures in all events, request rules, reactions and transaction rules; a device accepts at most 96"]);
 });

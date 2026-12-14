@@ -241,7 +241,7 @@ the responder table's duplicates, stale answers, silence when full and expiry; t
 ring giving up its oldest, and the table rebuilt at boot; and snapshots written
 mid-transaction, which replay with no escrow and are followed by the open parts' held marks. On the barter test game
 ([`ts/games/barter`](../ts/games/barter/game.ts): `swap`, doubling, and `sell`, loss,
-each with legs both ways) it checks
+each writing in both halves) it checks
 [reservations](../docs/architecture.md) against the holders' own
 rules: a doubling give-up after the holder's rule filled the field loses nothing;
 `subtract` cannot spend reserved units, and a merged tick whose `subtractClamped` or

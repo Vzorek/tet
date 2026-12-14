@@ -274,7 +274,7 @@ export declare function most(a: U32Operand, b: U32Operand): Computed;
 /** `x`, but not below `lo` nor above `hi`: `most(lo, least(x, hi))`. */
 export declare function clamp(x: U32Operand, lo: U32Operand, hi: U32Operand): Computed;
 
-/** What a transaction ends in when the two neighbors part midway: what it moves may vanish, or exist on both sides. */
+/** What a transaction ends in when the two neighbors part midway: what it changes may vanish, or exist on both sides. */
 export type OnPart = "loss" | "doubling";
 declare const messageSpecBrand: unique symbol;
 /** An entry of a transaction's message that its sender computes (`event.u32(min, max, value)`, `event.flag(test)`). */
@@ -323,20 +323,13 @@ export interface Transaction<O extends MessageMap = {}, A extends MessageMap = {
   request(condition: Guard, action: Handler): Transaction<O, A>;
   /**
    * The neighbor's half, its own rule on its own fields, written on its class: it refuses when the condition fails or
-   * a write passes a field's limit, and else saves. It reads its physical state too, sends no request and starts no timer.
+   * a write passes a field's limit. What it changes is held back, reserved and unshown, until the initiator confirms:
+   * so it changes amounts, numbers and counters. It reads its physical state too, sends no request and starts no timer.
+   * A transfer is a write in each half, the amount carried by a message: `request(stock.subtract(t.answer.n))`,
+   * `response(cargo.add(...))`.
    */
   response(action: Handler): Transaction<O, A>;
   response(condition: Guard, action: Handler): Transaction<O, A>;
-  /**
-   * Moves `amount` units from a local `number` field of one side to one of the other. The giver must hold them and the
-   * receiver have room; until it settles they stay in the giver's field, reserved.
-   */
-  move(from: U32Field<"local">, to: U32Field<"local">, amount: U32Operand): Transaction<O, A>;
-  /**
-   * Moves as much as fits, never refusing: no more than the giver holds above its minimum, the receiver has room for
-   * or `most` says, perhaps nothing. Only between a guest and its host: a visit holds both sides' states.
-   */
-  moveUpTo(from: U32Field<"local">, to: U32Field<"local">, most?: U32Operand): Transaction<O, A>;
 }
 /** A transaction with the neighbor its rule binds: `player.onEnter(shop.near, transaction({ onPart: "loss" }).request(...).response(...))`. */
 export declare function transaction<const O extends MessageMap = {}, const A extends MessageMap = {}>(

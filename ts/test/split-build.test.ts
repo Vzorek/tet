@@ -128,21 +128,21 @@ test("transactions build under either setting of corrections", async () => {
     export const ghost = deviceClass({ name: "ghost", state: { local: { soul: number({ min: 0, max: 5 }, 5) } } });
     const near = ghost.near;
     player.on("give", transaction({ onPart: "loss", giveUpAfter: seconds(30) })
-      .move(player.state.local.ecto, ghost.state.local.soul, 1)).precondition(all(near, player.state.local.ecto.atLeast(1)));
+      .request(player.state.local.ecto.subtract(1)).response(ghost.state.local.soul.add(1))).precondition(all(near, player.state.local.ecto.atLeast(1)));
     export default definePackage({ root: "full", classes: [player, ghost]${options} });`;
   // Classes are coded by name: ghost 1, player 2, the game 3; the player initiates against class index 0, the ghost.
   const split = await build(source(""), 2);
   assert.equal(split.errors, "");
-  assert.match(split.logic, /api\.transaction\(1, 1, 0, 30000, 0, "give"\);/);
+  assert.match(split.logic, /api\.transaction\(1, 1, 2, 30000, 0, "give"\);/);
   assert.ok(!split.logic.includes("phase === 2"), split.logic);
 
   // Its rules write local fields only.
-  const global = await build(source("").replace("ghost.state.local.soul, 1)", "ghost.state.local.soul, 1).request(player.state.global.score.add(1))"));
+  const global = await build(source("").replace(".request(player.state.local.ecto.subtract(1))", ".request([player.state.local.ecto.subtract(1), player.state.global.score.add(1)])"));
   assert.match(global.errors, /A transaction's rules write local fields only/);
 
   const always = await build(source(`, corrections: "liveCorrections"`), 2);
   assert.equal(always.errors, "");
-  assert.match(always.logic, /api\.transaction\(1, 1, 0, 30000, 0, "give"\);/);
+  assert.match(always.logic, /api\.transaction\(1, 1, 2, 30000, 0, "give"\);/);
 });
 
 test("every journal record fits one uplink event, 1,427 bytes (GAME1013)", () => {

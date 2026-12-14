@@ -1010,8 +1010,8 @@ void random_draws() {
  * The full-root class of `views`: local `ecto` (a u16), global `score` (at most 3) and `late`. `bust` reads the
  * shared value `lights` with `observe.global`, guarded on it, and adds to ecto and score; `copy`, guarded on score, sets
  * late to score and adds to score and ecto; the `drain` tick adds to ecto and late every second. Its reaction to
- * timeline event 1 branches: on a score it adds to ecto, else to score; its rule as the responder of transaction 1, whose leg brings it one ecto, adds
- * 30,000 ecto for each point of score.
+ * timeline event 1 branches: on a score it adds to ecto, else to score; its rule as the responder of transaction 1 adds one
+ * ecto and 30,000 for each point of score.
  */
 const std::string views_logic = R"(
     (function(n) {
@@ -1021,7 +1021,6 @@ const std::string views_logic = R"(
         n.field([2, 0, 255, 0, 0, 0, 65539, 0, 0, 3, 1, 3]);
         n.field([4, 0, 0, 1], 3);
         n.transaction(1, 2, 0, 5000, 0);
-        n.leg(1, 2, 0, 1, 0, 0, 0);
         n.event(1, true, 0, 255, 0, 255, 0);
         n.observe(1, 1, 0, 1, 8, 0, 0, 0);
         n.event(2, true, 0, 255, 0, 255, 0);
@@ -1039,7 +1038,7 @@ const std::string views_logic = R"(
             if (event === 3) { n.add(0, 1); n.add(2, 1); }
             if (event === 6) n.add(0, 1);
             if (event === 7) n.add(1, 1);
-            if (event === 8) n.add(0, n.read(1) * 30000);
+            if (event === 8) n.add(0, 1 + n.read(1) * 30000);
             return true;
         });
     })(__mjaculusModules["tet-bayou"]);
@@ -1130,7 +1129,7 @@ void views() {
         require(view.actual() == live && play.state() == live && view.sequence() == sequence);
     }
 
-    // A responder's rule, applied twice: once on score 0 and once on score 3, which makes its 90,000 ecto break the
+    // A responder's rule, applied twice: once on score 0 and once on score 3, which makes its 90,001 ecto break the
     // bound on the device, so it never acted there; the view replays both as the device ran them.
     partial::DeviceView answers(game, 5, 2);
     partial::LocalRecords::Bytes bytes;
@@ -1150,7 +1149,7 @@ void views() {
     for (const auto& record : {ending(true), bust, bust, bust, ending(false)})
         answers.admit(record);
 
-    require(game.value(answers.actual(), Score) == 3 && game.value(answers.actual(), Ecto) == 5 &&
+    require(game.value(answers.actual(), Score) == 3 && game.value(answers.actual(), Ecto) == 4 &&
             answers.sequence() == 6 && answers.covered() == 4);
 }
 

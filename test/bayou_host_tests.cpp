@@ -922,7 +922,7 @@ void truck_reads_its_box(Field& field) {
 /**
  * A visit resolves a transaction between the truck and its box whole: the truck's `buy` takes a ware from the box (host
  * to guest, started by the guest's event), and the box's `onEnter` takes up to two from a truck that docks (guest to
- * host, `moveUpTo`): its most of 2 fits down to the 1 ware the truck has; a truck with none refuses. Wares are conserved over a session of visits; the root's views of the boxes and of the card agree with both
+ * host, the least of the truck's wares and 2, which the box answers): it fits down to the 1 ware the truck has; a truck with none refuses. Wares are conserved over a session of visits; the root's views of the boxes and of the card agree with both
  * endings, and so does a box's replay after a reboot.
  */
 void transactions_within_a_visit(Field& field) {

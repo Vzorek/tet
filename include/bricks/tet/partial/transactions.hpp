@@ -25,8 +25,7 @@ enum class Ending : std::uint8_t { Settled = 0, Refused = 1, GivenUp = 2, Abando
 
 /**
  * @brief What one side of a transaction changes in its own state once the other agrees: for each number or counter, by
- * `Game::value`'s index, the units that leave it (`gives`) or arrive in it. Its legs and its rule's action together, held
- * back as differences, so that what the device does meanwhile keeps its effect
+ * `Game::value`'s index, the units that leave it (`gives`) or arrive in it. Its half's writes, held back as differences, so that what the device does meanwhile keeps its effect
  * (docs/architecture.md).
  */
 class Changes {
@@ -444,7 +443,7 @@ class Transactions {
  * and replay has no reservations to tell). In the journal
  * there follows what the part changes: the `Changes` this side held back, or for a responder that holds nothing the
  * physical values its action read, as replay runs it again; the outbox takes the report alone. The initiator's id is the sender's or the
- * counterpart's, the mode and the legs the type's. Bytes: the type; flags (b0 responder, b1–b3 the `Ending`, b4
+ * counterpart's, the mode the type's. Bytes: the type; flags (b0 responder, b1–b3 the `Ending`, b4
  * acted, b5 within a visit: docs/cards.md); the u32 sequence; the counterpart's 6-byte
  * id; the words at their widths, zeros to 48 bytes. See docs/full-root.md.
  */

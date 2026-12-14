@@ -120,32 +120,22 @@ enum class Observation : std::uint8_t {
 /// Which side of a transaction a class takes: the initiator starts it, the responder answers.
 enum class TransactionRole : std::uint8_t { Initiator = 1, Responder = 2 };
 
-/// What a side's reserved units become when the sides part midway: taken out (`Loss`) or kept (`Doubling`).
+/// What a side's held changes become when the sides part midway: what leaves goes (`Loss`), or what comes stays (`Doubling`).
 enum class TransactionMode : std::uint8_t { Loss = 0, Doubling = 1 };
 
 /**
  * @brief One side of a transaction as its class registered it (partial-root runtime): its type, role, failure mode,
- * how long it waits, the other side's class, its legs, the data the initiator sends, and its two messages: the offer
+ * how long it waits, the other side's class, whether the response writes, the data the initiator sends, and its two messages: the offer
  * the initiator sends with the data and the answer the responder sends with its accept.
  *
  * The transaction's words are its data, then its offer, then its answer, each value at its width. A message entry that
  * passes a field of its sender on names it (`Datum::field`, the index + 1), so that the sender sends it with its open
- * reservations applied. A leg names this side's field: `gives` when the units leave it, otherwise they arrive in it. It
- * moves its literal `amount`, or the word `datum` (from 1, counted over data, offer and answer) says how many; an `up_to`
- * leg moves as much as fits, at most that word, which then holds what moved. Legs keep their declaration order on both
- * sides. An initiator whose request reads the answer tests it again at the accept (`checked`); one whose amounts read
+ * reservations applied. A transfer is a write in each half, its amount carried by a message: there is no native move.
+ * An initiator whose request reads the answer tests it again at the accept (`checked`); one whose amounts read
  * it (`late`) reserves at the start only what it knows then, its amounts at the answer entries' minimums, and makes
  * the true amounts when the accept comes, in the step that settles. See docs/rules.md.
  */
 struct TransactionSide {
-    struct Leg {
-        std::uint8_t field = 0;
-        std::uint32_t amount = 0;
-        bool gives = false;
-        std::uint8_t datum = 0;
-        bool up_to = false;
-    };
-
     struct Datum {
         std::uint32_t min = 0;
         std::uint32_t max = 0;
@@ -157,19 +147,14 @@ struct TransactionSide {
     TransactionMode mode = TransactionMode::Loss;
     std::uint32_t give_up_ms = 0;
     std::uint32_t counterpart_class = 0; ///< The package class index of the other side.
-    std::uint8_t leg_count = 0;
-    std::array<Leg, device_limits::transaction_legs> legs{};
+    bool writes = false; ///< The response writes something, which it holds back until the initiator confirms.
     std::uint8_t data_count = 0;
     std::array<Datum, device_limits::transaction_data> data{};
     std::uint8_t offer_count = 0;
     std::array<Datum, device_limits::transaction_message> offer{};
     std::uint8_t answer_count = 0;
     std::array<Datum, device_limits::transaction_message> answer{};
-    bool late = false; ///< An initiator's: its request's action or its legs take amounts from the answer.
-
-    std::span<const Leg> leg_list() const {
-        return std::span(legs).first(leg_count);
-    }
+    bool late = false; ///< An initiator's: its request's action takes amounts from the answer.
 
     std::span<const Datum> data_list() const {
         return std::span(data).first(data_count);
@@ -255,48 +240,17 @@ struct TransactionSide {
         return index ? at : Placement{};
     }
 
-    /// The units `leg` moves, with `words` the transaction's words at their widths.
-    std::uint32_t units(const Leg& leg, std::span<const std::uint8_t> words) const {
-        const auto at = datum(leg);
-        return !leg.datum                   ? leg.amount
-               : at.offset + at.width <= words.size() ? static_cast<std::uint32_t>(load_value(words, at))
-                                                      : 0;
-    }
-
-    /// Sets the units `leg` moves to `units`, in its word in `words`.
-    void set_units(const Leg& leg, std::span<std::uint8_t> words, std::uint32_t units) const {
-        const auto at = datum(leg);
-
-        if (leg.datum && at.offset + at.width <= words.size())
-            store_value(words, at, units);
-    }
-
-    /// Whether the other side gives anything, so that it holds an escrow until this side confirms.
-    bool receives() const {
-        return std::any_of(legs.begin(), legs.begin() + leg_count, [](const Leg& leg) { return !leg.gives; });
-    }
-
-    /// Whether this side gives anything.
-    bool gives() const {
-        return std::any_of(legs.begin(), legs.begin() + leg_count, [](const Leg& leg) { return leg.gives; });
-    }
-
     /// Whether the initiator's request reads the answer, so that it may decline at the accept.
     bool checked() const {
         return answer_count != 0;
     }
 
     /**
-     * Whether the responder holds its part back until the initiator says how it ended: when it gives, and when the
-     * initiator may decline. Then the initiator always answers its accept.
+     * Whether the responder holds its part back until the initiator says how it ended: when its response writes
+     * anything, and when the initiator may decline. Then the initiator always answers its accept.
      */
     bool responder_holds() const {
-        return checked() || (role == TransactionRole::Responder ? gives() : receives());
-    }
-
-    /// Where `leg`'s word lies in the words, or nowhere (width 0).
-    Placement datum(const Leg& leg) const {
-        return place(leg.datum);
+        return checked() || writes;
     }
 };
 

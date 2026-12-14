@@ -124,22 +124,6 @@ class Replay {
         run(played, state, {.entry = Game::Entry::Event, .code = event.code, .values = event.values}, Game::Phases::Merge);
     }
 
-    /// Moves `side`'s legs in `state`, with `data` the transaction's: takes its giving legs out of their fields
-    /// (`give`), adds its receiving legs (`take`).
-    static void move(const Game& game, State& state, const Side& side, std::span<const std::uint8_t> data, bool give,
-                     bool take) {
-        for (const auto& leg : side.leg_list()) {
-            const auto at = game.value(state, leg.field);
-            const auto& field = game.field(leg.field);
-            const auto units = side.units(leg, data);
-
-            if (leg.gives && give)
-                game.assign(state, leg.field, at >= std::uint64_t{field.min} + units ? at - units : field.min);
-            else if (!leg.gives && take)
-                game.assign(state, leg.field, std::min<std::uint64_t>(at + units, field.max));
-        }
-    }
-
     /**
      * Of the `changes` that `side` of a transaction held back, those that its part makes when it ends with `ending`.
      * An initiator: all when it settled; when it gave up or was abandoned in loss mode, or the
@@ -163,7 +147,7 @@ class Replay {
         return doubling && ending == Ending::GivenUp ? Changes{} : changes.only(true);
     }
 
-    /// Whether `side` holds its part back until it ends: an initiator, and a responder that gives or whose
+    /// Whether `side` holds its part back until it ends: an initiator, and a responder whose response writes or whose
     /// initiator may decline (`TransactionSide::responder_holds`).
     static bool holds(const Side& side) {
         return side.role == bayou::TransactionRole::Initiator || side.responder_holds();
@@ -313,7 +297,7 @@ class Replay {
 
     /**
      * An `R` record of type 0, a part's ending: the changes it holds; or, of a responder that held nothing back and
-     * accepted, the initiator's legs and its rule's action, if it applied live, on the data and then the physical values
+     * accepted, its rule's action, if it applied live, on the data and then the physical values
      * the record holds. A held responder's declined ending, which only ends its held mark, changes nothing.
      */
     void ending(Played& played, const Outbox::Request& request) const {
@@ -342,8 +326,6 @@ class Replay {
 
             changes.apply(m_game, moved);
         } else if (report->ending == Ending::Settled) {
-            move(m_game, moved, *side, report->data, false, true);
-
             if (report->acted) {
                 std::vector<std::uint8_t> values(report->data.begin(), report->data.begin() + side->sent_bytes());
                 values.insert(values.end(), rest.begin(), rest.end());

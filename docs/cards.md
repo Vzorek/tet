@@ -23,10 +23,13 @@ export const truck = deviceClass({
 box.provisions(truck);
 
 truck.onEnter(box, (self, host) => guards().when(host.state.open.atLeast(1), self.state.local.visits.add(1)));
-truck.on("load", transaction({ onPart: "loss" }).moveUpTo(box.state.local.goods, truck.state.local.load, 5)).precondition(box.touch);
+const fits = least(least(box.state.local.goods, 5), minus(truck.state.local.load.max, truck.state.local.load));
+const load = transaction({ onPart: "loss", answer: { n: event.u32(0, 5, fits) } });
+truck.on("load", load.request(truck.state.local.load.add(load.answer.n)).response(box.state.local.goods.subtract(fits)))
+  .precondition(box.touch);
 ```
 
-A truck counts its visits to open boxes. With `load`, it takes up to 5 goods from the box, as many as there are.
+A truck counts its visits to open boxes. With `load`, it takes up to 5 goods from the box, as many as there are and fit: the box answers how many and gives them.
 
 ## Declaring
 

@@ -495,7 +495,7 @@ export function createAuthoring(): Authoring {
    * its options declare them, are on every chain of it: `t.offer.gold`.
    */
   function transaction(chain: object, first = chain): object {
-    for (const name of ["request", "move", "moveUpTo", "response"]) {
+    for (const name of ["request", "response"]) {
       Object.defineProperty(chain, name, { value: (...args: unknown[]) => transaction(record(`Transaction.${name}`, args, chain), first) });
     }
     const options = codecs(callOf(first)?.args[0]);

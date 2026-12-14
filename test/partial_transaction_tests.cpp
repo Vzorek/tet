@@ -4,8 +4,8 @@
 // doubles, doubling never loses); reboots, which abandon open transactions but for a
 // giving responder's held part, which a boot ends given up, the known double they allow, torn records and
 // snapshots mid-transaction; the escrow ring and the responder table. Then reservations against the holders' own rules
-// on the barter test game (ts/games/barter: `swap`, doubling, and `sell`, loss, each with legs both ways): an
-// event that would eat into one is refused, clamps included; a `tip` whose leg moves as many coins as its data word
+// on the barter test game (ts/games/barter: `swap`, doubling, and `sell`, loss, each writing in both halves): an
+// event that would eat into one is refused, clamps included; a `tip` that moves as many coins as its offer
 // says, over the radio. One randomized harness runs both games with loss,
 // partitions, walking and restarts, where loss doubles only what reboots allow.
 
@@ -308,7 +308,7 @@ struct World {
     std::size_t offers = 0, answers = 0, exchange_bytes = 0, adverts = 0;
     bool acks = true; ///< Whether the root is in reach and acknowledges requests.
     std::map<std::uint32_t, int> reboots; ///< Times each device went down.
-    long doubled_a = 0, doubled_b = 0;    ///< Units of the loss legs that reboots may have doubled (`forget`).
+    long doubled_a = 0, doubled_b = 0;    ///< Units of the loss transfers that reboots may have doubled (`forget`).
     long held_settled = 0;                ///< Reboots of a giving responder whose initiator had settled (`forget`).
 
     explicit World(const Loader& load, bool barter = false, bool same = false) : load(load) {
@@ -487,8 +487,8 @@ struct World {
     /**
      * What a reboot of `device` may double in loss mode, since a boot abandons an initiator's open transactions:
      * the units its open escrows reserve to give, which stay with it while the responder may already
-     * hold them; and the legs of an initiator whose offer it accepted and ended at once, as that offer may still come
-     * again. A giving responder's open part ends given up at boot from its held mark,
+     * hold them. A responder that writes always holds its part back (a responder that ends at once writes nothing, so
+     * an offer that comes again doubles nothing). Its open part ends given up at boot from its held mark,
      * which loses and doubles nothing beyond its mode; one whose initiator had settled is
      * counted in `held_settled`, and in either mode nothing is lost. Doubling never loses across a reboot.
      */
@@ -496,41 +496,30 @@ struct World {
         ++reboots[device.owner];
         const auto& play = *device.play;
 
-        // Adds the legs of `side` that give (`gives`) or receive to the doubled counts.
-        const auto allow = [&](const bayou::TransactionSide& side, bool gives) {
-            for (const auto& leg : side.leg_list()) {
-                if (leg.gives != gives)
-                    continue;
-
-                const auto [a, b, c, d] = counters(device.type, leg.field);
-                doubled_a += a ? static_cast<long>(leg.amount) : 0;
-                doubled_b += b ? static_cast<long>(leg.amount) : 0;
-            }
-        };
-
         for (const auto& escrow : play.transactions().escrows()) {
             const auto& side = *device.game->transaction(escrow.type, escrow.role);
 
-            if (escrow.role == Role::Responder)
+            if (escrow.role == Role::Responder) {
                 held_settled += credited(escrow.type, escrow.initiator, escrow.sequence);
-            else if (side.mode == bayou::TransactionMode::Loss)
-                allow(side, true);
-        }
+                continue;
+            }
 
-        for (const auto& entry : play.transactions().resolved()) {
-            if (!entry.accepted || entry.give_up <= game)
+            if (side.mode != bayou::TransactionMode::Loss)
                 continue;
 
-            for (std::uint8_t type = 1; type <= 2; ++type) {
-                const auto* side = device.game->transaction(type, Role::Responder);
+            // What its request gives, held back.
+            for (const auto& change : escrow.changes.list()) {
+                if (!change.gives)
+                    continue;
 
-                if (side && side->mode == bayou::TransactionMode::Loss && !side->gives())
-                    allow(*side, false);
+                const auto [a, b, c, d] = counters(device.type, change.value);
+                doubled_a += a ? static_cast<long>(change.units) : 0;
+                doubled_b += b ? static_cast<long>(change.units) : 0;
             }
         }
     }
 
-    /// Whether field `field` of class `type` counts in `count`'s `a`, `b` (the loss legs), `c` and `d` (doubling).
+    /// Whether field `field` of class `type` counts in `count`'s `a`, `b` (the loss transfers), `c` and `d` (doubling).
     std::array<bool, 4> counters(std::size_t type, std::uint8_t field) const {
         if (directory.barter)
             return {(type == Trader && field == Gold) || (type == Stall && field == StallGold),
@@ -562,7 +551,7 @@ struct World {
         return count;
     }
 
-    /// Whether `responder` took the legs of transaction (`initiator`, `sequence`): its responder table says it
+    /// Whether `responder` took its half of transaction (`initiator`, `sequence`): its responder table says it
     /// accepted it, and its part has ended, as a responder applies nothing before its ending.
     bool took(std::uint32_t responder, std::uint32_t initiator, std::uint32_t sequence) {
         const auto& book = (*this)(responder).play->transactions();
@@ -571,7 +560,7 @@ struct World {
     }
 
     /// Whether the initiator of transaction (`initiator`, `sequence`) of type `transaction` credited the responder's
-    /// legs, as it reports.
+    /// half, as it reports.
     bool credited(std::uint8_t transaction, std::uint32_t initiator, std::uint32_t sequence) const {
         return std::ranges::any_of(ledger, [&](const auto& entry) {
             const auto& [key, report] = entry;
@@ -638,7 +627,7 @@ struct World {
                 out.d0 += 10;
             } else if (d.type == Pack) {
                 out.a += d[Points] - 10 * taken(sale);
-                out.c += d[Trapped];
+                out.c += d[Trapped] + taken(trap);
                 out.a0 += 30;
             } else if (d.type == Charger) {
                 out.a += d[Till] + 10 * taken(sale);
@@ -831,7 +820,7 @@ void accept_lost(const Loader& load) {
 
         const auto counted = world.conserve();
         require(counted.a == counted.a0 - 10 && counted.b == counted.b0 - 100,
-                "loss: in doubt both legs vanish, nothing doubled");
+                "loss: in doubt both halves vanish, nothing doubled");
     }
 
     {
@@ -869,7 +858,8 @@ void accept_lost(const Loader& load) {
             return from.type == Pack && tag == partial::AnswerFrame::tag;
         };
         wear_down(world, pack, ghost);
-        require(world.until([&] { return pack[Trapped] == 1; }, 5000), "the pack accepts the trap");
+        // The pack's response writes, so it holds it back; never confirmed, it takes it at its give-up (doubling).
+        require(world.until([&] { return pack[Trapped] == 1; }, give_up_ms + 5000), "the pack accepts the trap");
         require(pack[Busted] == 1, "and runs its rule's action");
         require(world.until([&] { return ghost.escrows(trap, Role::Initiator) == 0; }, give_up_ms + 2000),
                 "the ghost gives up");
@@ -1807,8 +1797,8 @@ void reserved_units(const Loader& load) {
 }
 
 /**
- * A leg moves as many units as its data word says, over the radio: the trader's `tip` starts with 3 coins, its escrow
- * reserves those 3, the offer carries the word to the stall, and both sides move 3 at their endings.
+ * A transfer moves as many units as its offer says, over the radio: the trader's `tip` takes 3 coins, its escrow
+ * reserves those 3, the offer carries the number to the stall, and both sides write 3 at their endings.
  */
 void data_word_over_radio(const Loader& load) {
     Barter b(load);
@@ -1818,7 +1808,7 @@ void data_word_over_radio(const Loader& load) {
     world.drop = [](const Device&, std::uint8_t tag, Kind) { return tag == partial::OfferFrame::tag; };
 
     b.press(trader, "tip");
-    require(trader[Coins] == 10 && trader.out(Coins) == 3, "the tip reserves the 3 coins its data word says");
+    require(trader[Coins] == 10 && trader.out(Coins) == 3, "the tip reserves the 3 coins its offer says");
 
     world.drop = nullptr;
     require(world.until([&] { return trader.escrows(tip, Role::Initiator) == 0 && stall.escrows(tip, Role::Responder) == 0; }),
@@ -1876,7 +1866,7 @@ void reserved_room(const Loader& load) {
 }
 
 /**
- * The confirm is lost in a transaction with legs both ways. Doubling (`swap`): the trader has the good, the stall
+ * The confirm is lost in a transaction that writes both ways. Doubling (`swap`): the trader has the good, the stall
  * keeps its reserved good past its give-up time, which its own rules could not spend: doubled, never lost. Loss
  * (`sell`): the stall's gem vanishes at its give-up time; the trader has it: nothing lost or doubled.
  */
@@ -1992,14 +1982,14 @@ void crash_table(const Loader& load) {
             require(holds(b.trader, b.stall, 8, 1, none, 2), "the offer comes again");
         }
 
-        for (const auto part : {0, 1, 2, 3}) { // The stall saved, its answer lost.
+        for (const auto part : {0, 1, 2, 3}) { // The stall holds its half, its answer lost.
             Barter b(load);
             b.world.drop = [](const Device& from, std::uint8_t tag, Kind) {
                 return from.type == Stall && tag == partial::AnswerFrame::tag;
             };
             b.press(b.trader, event);
-            require(b.world.until([&] { return b.stall[StallCoins] == 2; }), "the stall saves its half");
-            require(holds(b.trader, b.stall, 10, 0, none, 2), "the trader does not know");
+            require(b.world.until([&] { return b.stall.escrows(type, Role::Responder) == 1; }), "the stall holds its half");
+            require(holds(b.trader, b.stall, 10, 0, none, 0), "neither shows it");
 
             if (part == 0)
                 b.world.x[10] = 100; // They part.
@@ -2010,14 +2000,21 @@ void crash_table(const Loader& load) {
 
             b.world.drop = nullptr;
             settle(b);
-            const auto once = part >= 2;
-            require(once ? holds(b.trader, b.stall, 8, 1, none, 2)
-                         : holds(b.trader, b.stall, part == 0 && loses ? 8 : 10, 0, part == 0 ? std::optional(Why::NoAnswer) : none, 2),
-                    "parting ends it by its mode, told; a dead trader forgets it; the stall's record answers the offer again");
+            b.world.run(give_up_ms + 1000);
+
+            // What the trader shows, coins then goods; what the stall shows, coins then goods. A part given up by mode:
+            // under loss a side gives what it gives and takes nothing, under doubling it takes and gives nothing. A dead
+            // trader forgets its part; a dead stall ends its held part given up at boot, and its record answers the offer
+            // again; nothing failing, the accept comes once the drop ends.
+            using Shown = std::array<unsigned, 4>;
+            const std::array<Shown, 4> outcome = loses
+                ? std::array<Shown, 4>{Shown{8, 0, 0, 9}, Shown{10, 0, 0, 9}, Shown{8, 1, 0, 9}, Shown{8, 1, 2, 9}}
+                : std::array<Shown, 4>{Shown{10, 0, 2, 10}, Shown{10, 0, 2, 10}, Shown{8, 1, 2, 10}, Shown{8, 1, 2, 9}};
+            const auto shown = [&] { return Shown{b.trader[Coins], b.trader[Goods], b.stall[StallCoins], b.stall[StallGoods]}; };
+            require(shown() == outcome[part] && b.trader.failure() == (part == 0 ? std::optional(Why::NoAnswer) : none),
+                    "a held half ends by its mode unless the accept arrives; the trader told why");
             b.world.restart(b.trader);
-            require(once ? holds(b.trader, b.stall, 8, 1, none, 2)
-                         : holds(b.trader, b.stall, part == 0 && loses ? 8 : 10, 0, none, 2),
-                    "replayed alike; what the render was told is gone");
+            require(shown() == outcome[part] && !b.trader.failure(), "replayed alike; what the render was told is gone");
         }
         { // Either dies once both saved.
             Barter b(load);
@@ -2173,7 +2170,7 @@ void messages(const Loader& load) {
 }
 
 /// A request changes the trader by what it did at the start, whatever it is made of, and nothing can take that away
-/// meanwhile; so does the stall's half beside a move that takes from it.
+/// meanwhile; so does the stall's half, which takes from it.
 void held_back(const Loader& load) {
     const auto idle = [](Barter& b) {
         b.world.run(2 * give_up_ms);
@@ -2295,7 +2292,7 @@ void held_back(const Loader& load) {
         b.press(b.trader, "mix");
         require(b.world.until([&] { return b.stall.escrows(mix, Role::Responder) == 1; }), "the stall accepts");
         require(b.stall[StallGoods] == 10 && b.stall.out(StallGoods) == 5 && b.stall.out(StallGems) == 1,
-                "its half and the move are held back");
+                "its half is held back");
         b.press(b.stall, "use", 5);
         require(b.world.press(b.stall, "use") == Play::Result::Refused, "and not its to use");
 
@@ -2305,7 +2302,7 @@ void held_back(const Loader& load) {
         b.world.drop = nullptr;
         idle(b);
         require(b.trader[Goods] == 5 && b.trader[Gems] == 1 && b.stall[StallGoods] == 0 && b.stall[StallGems] == 4,
-                "both halves and the move, also from the held mark of a stall that rebooted");
+                "both halves, also from the held mark of a stall that rebooted");
         b.world.restart(b.stall);
         require(b.stall[StallGoods] == 0 && b.stall[StallGems] == 4, "replayed alike");
     }

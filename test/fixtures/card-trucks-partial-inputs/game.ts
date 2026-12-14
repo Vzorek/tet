@@ -63,7 +63,8 @@ box.onEnter(truck, self => guards()
     .request(self.state.local.wares.subtract(1))
     .response(truck.state.neighborhood.cargo.subtract(1)))
   .when(self.state.local.served.atLeast(1), docked.send({ n: 1 })));
-truck.on("buy", transaction({ onPart: "loss" }).move(box.state.local.wares, truck.state.local.wares, 1)).precondition(box.touch);
+truck.on("buy", transaction({ onPart: "loss" })
+  .request(truck.state.local.wares.add(1)).response(box.state.local.wares.subtract(1))).precondition(box.touch);
 truck.on("haggle", transaction({ onPart: "loss" })
   .request([truck.state.neighborhood.cargo.subtract(1), truck.state.local.wares.add(1)])
   .response(box.state.local.wares.subtract(1))).precondition(box.touch);

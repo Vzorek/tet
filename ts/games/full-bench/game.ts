@@ -50,7 +50,7 @@ panel.on("spin", run(({ local, api }) => {
   api.add.pot(1);
 }));
 panel.on("pay", transaction({ onPart: "loss" })
-  .move(panel.state.local.coins, stall.state.local.coins, 1))
+  .request(panel.state.local.coins.subtract(1)).response(stall.state.local.coins.add(1)))
   .precondition(stall.far.where(stall.state.neighborhood.open.atLeast(1)));
 panel.onEnter(stall.far, panel.state.local.met.add(1));
 panel.onLeave(stall.far, panel.state.local.left.add(1));

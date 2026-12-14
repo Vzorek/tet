@@ -119,20 +119,18 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
   }
   // Physical fields by index, with their ranges: a polled value is clamped to its range before it is recorded.
   for (const [index, field] of (game.physical ?? []).entries()) lines.push(`  api.physical(${index}, ${field.min}, ${field.max});`);
-  // Its parts in transactions, by code: role (1 initiator, 2 responder), failure mode (0 loss, 1 doubling), give-up
-  // time and the counterpart's class index; its own field of each leg, whether it gives, the data word that gives its
-  // amount (0: the literal) and whether it moves only as much as fits; the data's ranges.
+  // Its parts in transactions, by code: role (1 initiator, 2 responder), failure mode (0 loss, 1 doubling, plus 2 when
+  // the response writes), give-up time and the counterpart's class index; the data's ranges.
   for (const part of parts) {
     const role = part.role === "initiator" ? 1 : 2;
     // Its name for the render of a failed trade, the event that starts it: only where a render is told of one, on the
     // initiator's side of a class that is not a guest (a guest has no screen). Every byte of the logic counts against
     // the device's memory.
     const named = part.role === "initiator" && !game.guest;
-    lines.push(`  api.transaction(${part.code}, ${role}, ${part.onPart === "loss" ? 0 : 1}, ${part.giveUpAfter}, ${part.counterpart}` +
+    // The mode's bit 1: the response writes, so the responder holds its part back until the initiator confirms.
+    const mode = (part.onPart === "loss" ? 0 : 1) | (part.writes ? 2 : 0);
+    lines.push(`  api.transaction(${part.code}, ${role}, ${mode}, ${part.giveUpAfter}, ${part.counterpart}` +
       `${named ? `, ${JSON.stringify(part.name.slice(part.name.indexOf(".") + 1))}` : ""});`);
-    for (const leg of part.legs) {
-      lines.push(`  api.leg(${part.code}, ${role}, ${leg.field}, ${leg.amount}, ${Number(leg.gives)}, ${leg.datum ?? 0}, ${Number(!!leg.upTo)});`);
-    }
     for (const datum of part.data) lines.push(`  api.transactionData(${part.code}, ${role}, ${datum.min}, ${datum.max}, ${datum.count});`);
     // Its messages' entries, offer (1) then answer (2): the range, and the field its sender passes on (its index + 1).
     for (const [message, list] of [[1, part.offer ?? []], [2, part.answer ?? []]] as const) {
@@ -236,8 +234,8 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     for (const action of entry.apply) lines.push(`      ${partialStatement(action, game, mode)}`);
     // A postcondition, on the shared values as the action leaves them.
     for (const test of entry.post ?? []) lines.push(`      n.read(${test.code - 1}, ${test.test === "atMost" ? 9 : 8}, ${operand(test)});`);
-    // The transaction's legs move natively, after the action; its data follow in capture-name order. A field among them is
-    // as the rule left it, which is what the request reads too (n.read(field, 6)).
+    // The transaction's data follow in capture-name order. A field among them is as the rule left it, which is what the
+    // request reads too (n.read(field, 6)).
     // A message's entry that is a test is 1 when it holds.
     const datum = (item: Operand) => item.holds ? `((${item.holds.map(index => partialGuard(game.predicates[index - 1], game, mode)).join(" && ") || "true"}) ? 1 : 0)`
       : item.valueField ? `n.read(${item.valueField - 1}, 6)` : operand(item);

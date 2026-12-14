@@ -310,9 +310,9 @@ class JsGame final {
     /// A class's state: its values at their widths and offsets (docs/storage.md).
     using State = std::array<std::uint8_t, device_limits::state_bytes>;
     using Payload = std::array<std::uint8_t, device_limits::payload_bytes>;
-    // 24 KiB on the MCU. Host words are wider; this is an arena budget only,
-    // not a claim about whole-device RAM (bindings and replicas add overhead).
-    static constexpr std::size_t arena_bytes = 6144 * sizeof(JSWord);
+    // 28 KiB on the MCU, as the routing game's sink with its truck guests needs about 26.3 KiB. Host words are wider;
+    // this is an arena budget only, not a claim about whole-device RAM (bindings and replicas add overhead).
+    static constexpr std::size_t arena_bytes = 7168 * sizeof(JSWord);
     /// Bytes of a partial-root runtime record's values after its code: at most a datagram.
     static constexpr std::size_t max_record_bytes = max_datagram_bytes;
     using RecordBytes = std::span<std::uint8_t, max_record_bytes>;
@@ -339,7 +339,7 @@ class JsGame final {
     enum class Outcome : std::uint8_t { Applied, Refused, Failed };
 
     /// What `execute` runs: the guard, then the action; the guard alone (`Applied` when it holds, the state
-    /// unchanged); the action alone, as a responder runs its rule's action after it moved the legs; or the event's merge.
+    /// unchanged); the action alone, as a responder runs its rule's action after its guard; or the event's merge.
     enum class Phases : std::uint8_t { Both, Guard, Action, Merge };
 
     /// What makes a class event: its device's hardware or schedule (`None`), or a neighbor entering or leaving the
@@ -473,9 +473,6 @@ class JsGame final {
 
         if (!m_configured || !m_handler)
             throw std::runtime_error("incomplete Bayou game logic");
-
-        if (!legs_fit_data())
-            throw std::runtime_error("invalid transaction leg");
 
         m_phase = Phase::Adapter;
 
@@ -1906,24 +1903,6 @@ class JsGame final {
         return static_cast<std::uint64_t>(value);
     }
 
-    /**
-     * Each leg's word of data, offer or answer, registered after the legs, is one its side declares, rather than a word
-     * that reads as 0;
-     * an up-to leg's word may be 0, as fitting it to what the sides can move may make it.
-     */
-    bool legs_fit_data() const {
-        for (const auto& side : std::span(m_transactions).first(m_transaction_count)) {
-            for (const auto& leg : side.leg_list()) {
-                const auto datum = side.word(leg.datum);
-
-                if (leg.datum != 0 && (!datum || (leg.up_to && datum->min != 0)))
-                    return false;
-            }
-        }
-
-        return true;
-    }
-
     void registration(Phase phase) const {
         if (m_phase == Phase::Sealed)
             throw std::runtime_error("game registration is sealed");
@@ -2415,7 +2394,8 @@ class JsGame final {
             operation.max_merge = word(max_merge);
         }));
         // Partial-root runtime: this class takes side `role` (1 initiator, 2 responder) of transaction `type`, which
-        // ends in `mode` (0 loss, 1 doubling) when its sides part, waits `giveUpAfter` ms and has the other side in
+        // ends in `mode` (0 loss, 1 doubling; plus 2 when the response writes, so that the responder holds its part
+        // back until the initiator confirms) when its sides part, waits `giveUpAfter` ms and has the other side in
         // class `counterpart`; `name`, the event that starts it, names it to the render of a failed trade, and is given
         // only for a side the render can be told of, an initiator's of a class that is not a guest:
         // transaction(type, role, mode, giveUpAfter, counterpart[, name]). Before the class's events.
@@ -2425,38 +2405,17 @@ class JsGame final {
             const auto code = word(type);
             const auto side = word(role);
             if (m_abi != partial_abi || m_entry_count != 0 || m_transaction_count == m_transactions.size() ||
-                code == 0 || code > 0xff || side < 1 || side > 2 || word(mode) > 1 || word(give_up) == 0 ||
+                code == 0 || code > 0xff || side < 1 || side > 2 || word(mode) > 3 || word(give_up) == 0 ||
                 word(counterpart) > 0xff || transaction(code, static_cast<TransactionRole>(side)))
                 throw std::runtime_error("invalid transaction descriptor");
 
             m_transaction_names[m_transaction_count] = name.isUndefined() ? std::string{} : name.to<std::string>();
             m_transactions[m_transaction_count++] = {.type = static_cast<std::uint8_t>(code),
                                                      .role = static_cast<TransactionRole>(side),
-                                                     .mode = static_cast<TransactionMode>(word(mode)),
+                                                     .mode = static_cast<TransactionMode>(word(mode) & 1),
                                                      .give_up_ms = word(give_up),
-                                                     .counterpart_class = word(counterpart)};
-        }));
-        // Partial-root runtime: the next leg of the transaction side registered last, on this side's scalar field
-        // `field`, which gives `amount` units (gives 1) or receives them (0), or as many as data word `datum` (from 1)
-        // says, at most that many if `up_to`: leg(type, role, field, amount, gives, datum, up_to). One leg per field, so
-        // that each leg's check of what its field holds covers all the side moves on it.
-        module.addExport("leg", ff.newFunction([this](double type, double role, double field, double amount,
-                                                      double gives, double datum, double up_to) {
-            registration(Phase::Logic);
-            auto* side = last_transaction(word(type), word(role));
-            const auto index = word(field);
-            if (!side || side->leg_count == side->legs.size() || index >= m_field_count || m_fields[index].readonly ||
-                (word(amount) == 0) == (word(datum) == 0) ||
-                word(datum) > side->data.size() + side->offer.size() + side->answer.size() || word(gives) > 1 ||
-                word(up_to) > 1 || (word(up_to) == 1 && word(datum) == 0) ||
-                std::ranges::any_of(side->leg_list(), [&](const auto& leg) { return leg.field == index; }))
-                throw std::runtime_error("invalid transaction leg");
-
-            side->legs[side->leg_count++] = {.field = static_cast<std::uint8_t>(index),
-                                             .amount = word(amount),
-                                             .gives = word(gives) == 1,
-                                             .datum = static_cast<std::uint8_t>(word(datum)),
-                                             .up_to = word(up_to) == 1};
+                                                     .counterpart_class = word(counterpart),
+                                                     .writes = (word(mode) & 2) != 0};
         }));
         // Partial-root runtime: the next word of the transaction side registered last: its range, one value at a time
         // (`count` 1). A data value, in capture-name order: transactionData(type, role, min, max, count). After the
@@ -2498,7 +2457,7 @@ class JsGame final {
         // responder's: its rule (0), whose captures are the data and the offer and then its physical reads, or its
         // making of its answer (1), whose action calls `reply`, with the data and the offer: respond(code, type, part).
         // The initiator's: its action when it settled (0), or its test of its request on the answer (1, or 2 when its
-        // request's action or its legs take amounts from the answer, so that it makes them at the accept); both
+        // request's action takes amounts from the answer, so that it makes them at the accept); both
         // capture the data, the offer and the answer: settled(code, type, part). Two exports for the four, as each
         // export costs the device memory.
         module.addExport("respond", ff.newFunction([this](double code, double type, jac::Value part) {

@@ -282,15 +282,14 @@ export type Operation = {
 export type RuleArm = { predicates: number[]; apply: Action[] };
 /**
  * A class's part in one transaction (docs/rules.md): its role, the failure mode,
- * the counterpart class (package class index), its own field of each leg in declaration order (0-based scalar field
- * index; `gives` when it is the leg's `from`), the transaction's data, and the rules it runs: the responder's `respond`
+ * the counterpart class (package class index), whether the response writes, the transaction's data, and the rules it runs: the responder's `respond`
  * (always), the initiator's optional `settled`. A trade that fails runs nothing.
  */
 export type TransactionRole = {
   name: string; code: number; role: "initiator" | "responder"; onPart: "loss" | "doubling"; giveUpAfter: number;
   counterpart: number;
-  /** A leg's amount is the literal `amount`, or data word `datum` (from 1); `upTo`: at most that, as much as fits. */
-  legs: { field: number; amount: number; gives: boolean; datum?: number; upTo?: boolean }[];
+  /** Whether the responder's half writes anything: it then holds its part back until the initiator confirms. */
+  writes: boolean;
   data: Capture[];
   /**
    * Its messages, the words after the data: the offer the initiator sends, the answer the responder sends with its
@@ -303,7 +302,7 @@ export type TransactionRole = {
   reply?: Operand[];
   /**
    * The initiator's, of a type with an answer: the tests of its request that read the answer, tested when the accept
-   * comes; `late` when its request or its legs take amounts from the answer, made then too.
+   * comes; `late` when its request takes amounts from the answer, made then too.
    */
   check?: { predicates: number[]; late: boolean };
   settled?: { apply: Action[]; arms?: RuleArm[] };
@@ -479,7 +478,7 @@ export class InvalidDefinition extends Error {
 
 /**
  * The ways a rule runs, each with every predicate it needs: its arms, after the rule's own guard, or the rule itself.
- * A responder's own guard is read before the legs move and its arms after the initiator's came in.
+ * A responder's own guard is read before its half writes and its arms after the initiator's came in.
  */
 export function ruleArms(rule: { predicates?: number[]; apply: Action[]; arms?: RuleArm[] }): RuleArm[] {
   const predicates = rule.predicates ?? [];

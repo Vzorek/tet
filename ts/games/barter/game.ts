@@ -4,10 +4,10 @@ import {
 
 // A test game for transactions whose giving fields the holders' own rules also change
 // (docs/rules.md), used by partial_transaction_tests. A trader swaps 2
-// coins for 1 of a stall's goods (`swap`, doubling) and sells 2 gold for 1 of its gems (`sell`, loss): legs both ways
-// in both modes. Each side's own events add to and take from the fields it gives, counting what they did, so a test
+// coins for 1 of a stall's goods (`swap`, doubling) and sells 2 gold for 1 of its gems (`sell`, loss): a transfer both
+// ways in both modes, a write in each half. Each side's own events add to and take from the fields it gives, counting what they did, so a test
 // can count every unit; the trader's `drip` tick takes coins with a clamp while it leaks, its `pour` tick adds goods with
-// a clamp while tapped. A `tip` (loss) moves as many coins as the trader's field says, which the offer carries.
+// a clamp while tapped. A `tip` (loss) gives as many coins as the trader's field says, which the offer carries.
 // `zquote` and `zstock` carry messages: the stall's answer names its price, which the trader pays when the accept comes,
 // or says whether it has stock, and the trader's offer passes its wealth on.
 export const game = defineGame({ state: { global: { trades: Sum() } } });
@@ -67,18 +67,17 @@ trader.every(seconds(1), trader.state.local.goods.addClamped(300)).precondition(
 const counter = stall.near.where(stall.state.neighborhood.open.atLeast(1));
 const open = stall.state.neighborhood.open.atLeast(1);
 trader.on("swap", transaction({ onPart: "doubling" })
-  .move(trader.state.local.coins, stall.state.local.coins, 2)
-  .move(stall.state.local.goods, trader.state.local.goods, 1)
-  .response(open, []))
+  .request([trader.state.local.coins.subtract(2), trader.state.local.goods.add(1)])
+  .response(open, [stall.state.local.coins.add(2), stall.state.local.goods.subtract(1)]))
   .precondition(all(counter, trader.state.local.coins.atLeast(2)));
 trader.on("sell", transaction({ onPart: "loss" })
-  .move(trader.state.local.gold, stall.state.local.gold, 2)
-  .move(stall.state.local.gems, trader.state.local.gems, 1)
-  .response(open, []))
+  .request([trader.state.local.gold.subtract(2), trader.state.local.gems.add(1)])
+  .response(open, [stall.state.local.gold.add(2), stall.state.local.gems.subtract(1)]))
   .precondition(all(counter, trader.state.local.gold.atLeast(2)));
-trader.on("tip", transaction({ onPart: "loss" })
-  .move(trader.state.local.coins, stall.state.local.coins, trader.state.local.tip)
-  .response(open, []))
+const tip = transaction({ onPart: "loss", offer: { tip: trader.state.local.tip } });
+trader.on("tip", tip
+  .request(trader.state.local.coins.subtract(trader.state.local.tip))
+  .response(open, stall.state.local.coins.add(tip.offer.tip)))
   .precondition(all(counter, trader.state.local.coins.atLeast(3)));
 
 // The same trade as `swap` in two halves, each side changing its own fields alone, in both modes; the trader's screen
@@ -98,12 +97,11 @@ trader.on("clip", transaction({ onPart: "loss" })
   .request([trader.state.local.coins.subtractClamped(5), trader.state.local.goods.add(1)]).response(open, paid)).precondition(counter);
 trader.on("coax", transaction({ onPart: "loss" })
   .request(run(() => true), run(({ local }) => { if (local.coins >= 5) local.coins -= 5; })).response(open, paid)).precondition(counter);
-// A move from the stall, so that its half too is held back until the trader confirms.
+// Gems from the stall beside goods: its half too is held back until the trader confirms.
 trader.on("mix", transaction({ onPart: "loss" })
-  .move(stall.state.local.gems, trader.state.local.gems, 1)
-  .request(trader.state.local.goods.add(5)).response(open, stall.state.local.goods.subtract(5))).precondition(counter);
-// No move, and a value the response reads in the offer, which another step of the rule changes: both halves read what
-// it left.
+  .request([trader.state.local.goods.add(5), trader.state.local.gems.add(1)])
+  .response(open, [stall.state.local.goods.subtract(5), stall.state.local.gems.subtract(1)])).precondition(counter);
+// A value the response reads in the offer, which another step of the rule changes: both halves read what it left.
 const bid = transaction({ onPart: "loss", offer: { bid: trader.state.local.zbid } });
 trader.on("zbid", [trader.state.local.zbid.set(1), bid
   .request(trader.state.local.coins.subtract(trader.state.local.zbid)).response(open, stall.state.local.coins.add(bid.offer.bid))]).precondition(counter);
@@ -111,9 +109,10 @@ trader.on("zbid", [trader.state.local.zbid.set(1), bid
 trader.on("zhalt", transaction({ onPart: "loss" }).request(run(() => true), run(({ local }) => { local.zwho = 1; })))
   .precondition(counter);
 // The stall's price comes in its answer, a local field passed on: the trader pays it when the accept comes, and declines
-// when it no longer has the coins.
+// when it no longer has the coins; the stall takes its own price, which its answer said.
 const quote = transaction({ onPart: "loss", answer: { price: stall.state.local.zprice } });
-trader.on("zquote", quote.move(trader.state.local.coins, stall.state.local.coins, quote.answer.price).response(open, []))
+trader.on("zquote", quote.request(trader.state.local.coins.subtract(quote.answer.price))
+  .response(open, stall.state.local.coins.add(stall.state.local.zprice)))
   .precondition(counter);
 // Whether the stall has stock comes as a test in its answer, the trader's wealth in its offer: the trader declines when
 // it has none (the stall's clamped take lets it accept even then, so that the trader's test decides), the stall

@@ -464,8 +464,8 @@ export const buyer = deviceClass({ name: "buyer", state: {
 } });
 const stand = stall.near;
 buyer.on("buy", transaction({ onPart: "loss" })
-  .move(buyer.state.local.coins, stall.state.local.till, 10)
-  .request(run(() => true), run(({ local, global }) => { local.thanks = 1; if (local.coins > 60) global.fame = 1; }))).precondition(stand);
+  .request(run(() => true), run(({ local, global }) => { local.coins -= 10; local.thanks = 1; if (local.coins > 50) global.fame = 1; }))
+  .response(stall.state.local.till.add(10))).precondition(stand);
 buyer.on("show", run(({ global }) => { global.fame = 2; }));
 buyer.on("earn", run(({ local }) => { local.coins = 70; }));
 export default definePackage({ classes: [stall, buyer] });
@@ -492,7 +492,7 @@ export const stall = deviceClass({ name: "stall", state: { local: { till: number
 export const other = deviceClass({ name: "other", state: { local: { x: number({ min: 0, max: 9 }, 0) } } });
 export const player = deviceClass({ name: "player", state: { local: { gold: number({ min: 0, max: 9 }, 5) } } });
 const stand = stall.near, peer = other.near;
-const sale = () => transaction({ onPart: "loss" }).move(player.state.local.gold, stall.state.local.till, 1);
+const sale = () => transaction({ onPart: "loss" }).response(stall.state.local.till.add(1));
 ${body}
 export default definePackage({ ${options}, classes: [other, player, stall] });
 `;
@@ -556,7 +556,7 @@ export const player = deviceClass({
   state: { local: { gold: number({ min: 0, max: 999 }, 0) }, neighborhood: { carrying: number({ min: 0, max: 5 }, 0) } },
 });
 const stand = stall.near;
-const sale = () => transaction({ onPart: "loss" }).move(player.state.local.gold, stall.state.local.till, 1);
+const sale = () => transaction({ onPart: "loss" }).response(stall.state.local.till.add(1));
 ${body}
 export default definePackage({ root: "partial", classes: [player, stall] });
 `;
@@ -572,7 +572,7 @@ player.onLeave(stall.near, run(({ local, physical }) => { local.gold = physical.
 const near = player.input("sum", { most: player.far.max(player.state.neighborhood.carrying) });
 player.on(near, run(({ local, inputs }) => { local.gold = inputs.most + 30; }));
 player.on("hot", player.state.local.gold.set(9)).precondition(run(({ physical }) => physical.heat > 50));
-player.on("buy", sale().request(run(() => true), run(({ local }) => { local.gold = 1; }))
+player.on("buy", transaction({ onPart: "loss" }).request(run(() => true), run(({ local }) => { local.gold = 1; }))
   .response(run(({ local }) => local.till < 9), run(({ local }) => { local.till = 9; }))).precondition(stand);`));
   assert.deepEqual(errors, []);
   const game = games!.find(item => item.classInfo?.name === "player")!;
@@ -933,7 +933,7 @@ test("a callback that acts on its neighbor needs one bound, and a half with a ca
   assert.match(await build('player.on("e", run(({ local, neighbor }) => { local.gold = neighbor.state.open; }));'), /binds no neighbor/);
   assert.match(await build('player.on("e", run(({ local, neighbor }) => { local.gold = neighbor.state.open; })).precondition(absent(stand));'), /not with absent\(\)/);
   assert.equal(await build('player.on("e", run(({ local }) => { local.gold = 1; }));'), "");
-  const response = (half: string) => build(`player.on("e", sale().response(${half})).precondition(stand);`);
+  const response = (half: string) => build(`player.on("e", transaction({ onPart: "loss" }).response(${half})).precondition(stand);`);
   assert.match(await response("run(({ local }) => local.till < 3)"), /response with a JS callback takes a condition and an action/);
   assert.equal(await response("run(() => true), run(({ local }) => { local.till = 1; })"), "");
 });
@@ -1072,14 +1072,14 @@ test("the build loads each class in the devices' engine with each of its adapter
   const engine = join(directory, "tet_simulator.mjs");
   const loads: string[] = [];
   (globalThis as any).tetLoads = loads;
-  await writeFile(engine, 'export default () => ({ loadLogic: (classes, bytes) => { globalThis.tetLoads.push(`${classes.map(item => !!item[0] && !!item[1])} ${bytes}`); return classes.length > 1 && bytes < 25000 ? "SyntaxError: not enough memory" : ""; } });');
+  await writeFile(engine, 'export default () => ({ loadLogic: (classes, bytes) => { globalThis.tetLoads.push(`${classes.map(item => !!item[0] && !!item[1])} ${bytes}`); return classes.length > 1 && bytes < 29000 ? "SyntaxError: not enough memory" : ""; } });');
   const before = process.env.TET_ENGINE;
   process.env.TET_ENGINE = engine;
   try {
     const result = await buildGame(join(here, "../../games/card-trucks/tsconfig.json"), join(directory, "out"));
-    assert.deepEqual([...new Set(loads)].filter(item => item.endsWith(" 24576")).sort(), ["true 24576", "true,true 24576"]);
+    assert.deepEqual([...new Set(loads)].filter(item => item.endsWith(" 28672")).sort(), ["true 28672", "true,true 28672"]);
     assert.match(result.diagnostics.map(item => ts.flattenDiagnosticMessageText(item.messageText, " ")).join(),
-      /needs about 24\.\d KiB of memory with its adapter and its guests \(truck\), and has 24\.0 KiB/);
+      /needs about 28\.\d KiB of memory with its adapter and its guests \(truck\), and has 28\.0 KiB/);
   } finally {
     if (before === undefined) delete process.env.TET_ENGINE; else process.env.TET_ENGINE = before;
     await rm(directory, { recursive: true });
@@ -1097,7 +1097,7 @@ test("the build names the device type whose adapter's first render fails in the 
     const result = await buildGame(join(here, "../../games/flag-race/tsconfig.json"), join(directory, "out"));
     const messages = result.diagnostics.map(item => ts.flattenDiagnosticMessageText(item.messageText, " "));
     assert.deepEqual(messages.filter(item => /render/.test(item)).map(item => item.replace(/\d+\.\d KiB/, "N KiB")),
-      ["Class player does not render on a device of type robodeck: it needs about N KiB of memory with its adapter, and has 24.0 KiB"]);
+      ["Class player does not render on a device of type robodeck: it needs about N KiB of memory with its adapter, and has 28.0 KiB"]);
   } finally {
     if (before === undefined) delete process.env.TET_ENGINE; else process.env.TET_ENGINE = before;
     await rm(directory, { recursive: true });

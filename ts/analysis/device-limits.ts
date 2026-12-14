@@ -19,7 +19,7 @@ export const deviceLimits = {
   targets: 8,
   events: 64,
   /** Capture definitions over all events of one class (`device_limits::captures`). */
-  captures: 64,
+  captures: 96,
   /** Entries of one `keyed` or `indexed` value of the game. */
   entries: 16,
   /** Values of the game of one package: the first page of the root's answer holds all of them. */
@@ -41,7 +41,7 @@ export const deviceLimits = {
 } as const;
 
 /** The engine's memory for a class's logic and its adapter (`JsGame::arena_bytes`), and for the guest classes it hosts. */
-export const arenaBytes = 24 * 1024;
+export const arenaBytes = 28 * 1024;
 
 export interface DeviceLimitProblem {
   /** The declaration to report at, when the build knows it. */

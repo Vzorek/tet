@@ -20,9 +20,11 @@ inline constexpr std::size_t events = 64;
 /// mark byte and the recorded values at their widths. One compact checkpoint still holds
 /// 16 worst-case operations with it (`session.hpp` asserts it). See docs/errors.md.
 inline constexpr std::size_t payload_bytes = 96;
-/// Capture definitions of one class over all its events. The routing game's truck, whose visit is 23 `onEnter` arms each
-/// binding its router and reading its values, needs 63 (ts/games/routing-game/README.md).
-inline constexpr std::size_t captures = 64;
+/// Capture definitions of one class over all its events and transaction rules. The routing game's truck needs 91: its
+/// visit is 23 `onEnter` arms, each binding its router and reading its values (63), and each of its 7 cargo transactions
+/// has a request and an accept check that read the answer's amount and the word it sends (28). A capture costs about
+/// 82 B of RAM in each loaded class.
+inline constexpr std::size_t captures = 96;
 /// Entries of one `keyed` or `indexed` value of the game.
 inline constexpr std::size_t entries = 16;
 /// Values of the game of one package: the first page of the root's answer holds all of them, eight bytes each
@@ -48,9 +50,7 @@ inline constexpr std::size_t neighborhood_bytes = 8192;
 /// A neighbor entry without its beacon's bytes (`partial::Neighborhood::Neighbor`).
 inline constexpr std::size_t neighbor_bytes = 26;
 
-/// Legs of one transaction, each moving an amount from a field of one side to a field of the other.
-inline constexpr std::size_t transaction_legs = 4;
-/// Values of one side that a transaction holds back changes of, its legs' fields included.
+/// Values of one side that a transaction holds back changes of.
 inline constexpr std::size_t transaction_changes = 8;
 /// Data values one transaction carries from its initiator to its responder, and their bytes at most, four each.
 inline constexpr std::size_t transaction_data = 4;

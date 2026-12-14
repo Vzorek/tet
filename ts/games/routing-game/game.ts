@@ -1,5 +1,6 @@
 import {
-  all, definePackage, deviceClass, gameTime, guards, match, setup, transaction, number, log, time, Sum, Flag, defineGame,
+  all, definePackage, deviceClass, event, gameTime, guards, least, match, minus, setup, transaction, number, log, time, Sum, Flag,
+  defineGame,
 } from "../authoring.js";
 
 /*
@@ -175,21 +176,34 @@ export const truck = deviceClass({
 });
 
 // The cargo of a visit, one transaction with the router: the whole load into the storage of the input that takes its
-// colour, or as much as fits from the output's storage, up to the truck's capacity.
-const cargo = () => transaction({ onPart: "loss" });
+// colour, as much as fits, or as much as the output's storage has, up to the truck's room (its capacity, the declared max
+// of `load`). The router says in its answer how many; the truck writes that, the router the same least of the two.
 const { load: aboard } = truck.state.local;
-const loadSource = cargo().moveUpTo(source.state.local.stockOut, aboard);
-const unload1Factory = cargo().moveUpTo(aboard, f.local.stock1);
-const unload2Factory = cargo().moveUpTo(aboard, f.local.stock2);
-const loadFactory = cargo().moveUpTo(f.local.stockOut, aboard);
-const unload1Sink = cargo().moveUpTo(aboard, s.local.stock1);
-const unload2Sink = cargo().moveUpTo(aboard, s.local.stock2);
-const unload3Sink = cargo().moveUpTo(aboard, s.local.stock3);
+type Stock = typeof f.local.stock1;
+const unload = (into: Stock) => {
+  const fits = least(aboard, minus(into.max, into));
+  const t = transaction({ onPart: "loss", answer: { n: event.u32(0, aboard.max, fits) } });
+  return t.request(aboard.subtract(t.answer.n)).response(into.add(fits));
+};
+const load = (from: Stock) => {
+  const fits = least(from, minus(aboard.max, aboard));
+  const t = transaction({ onPart: "loss", answer: { n: event.u32(0, aboard.max, fits) } });
+  return t.request(aboard.add(t.answer.n)).response(from.subtract(fits));
+};
+const loadSource = load(source.state.local.stockOut);
+const unload1Factory = unload(f.local.stock1);
+const unload2Factory = unload(f.local.stock2);
+const loadFactory = load(f.local.stockOut);
+const unload1Sink = unload(s.local.stock1);
+const unload2Sink = unload(s.local.stock2);
+const unload3Sink = unload(s.local.stock3);
 
 // A crash, one transaction too: the truck's intactness for one of the router's crashes, which the router shows.
-const crashSource = cargo().move(truck.state.local.intact, source.state.local.crashes, 1);
-const crashFactory = cargo().move(truck.state.local.intact, f.local.crashes, 1);
-const crashSink = cargo().move(truck.state.local.intact, s.local.crashes, 1);
+const crash = (crashes: typeof f.local.crashes) => transaction({ onPart: "loss" })
+  .request(truck.state.local.intact.subtract(1)).response(crashes.add(1));
+const crashSource = crash(source.state.local.crashes);
+const crashFactory = crash(f.local.crashes);
+const crashSink = crash(s.local.crashes);
 
 /*
  * A visit, decided by the truck in the order of RULES.md: its one `enter` at each router class (a paused run refuses the

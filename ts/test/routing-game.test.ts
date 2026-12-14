@@ -54,13 +54,15 @@ test("the routing game builds for a full root in the default mode, with truck gu
     assert.match(truck, /!bit\(\(\(n\.read\(\d+, 2, 0\) >>> 0\) & 31\), n\.capture\(\d+, 0\)\)/);
     assert.match(truck, /n\.set\(0, n\.capture\(\d+, 0\) \+ Math\.min\(65535, Math\.floor\(n\.eventTime\(\) \/ 1000\)\) \* 32 \+ n\.read\(\d+\) \* 2097152 \+ n\.read\(\d+\) \* 16777216, 0\)/);
     // The truck's visit is its one `enter` at each router class, an arm of its guards and match an event, tried in
-    // order: at a source five, at a factory and the sink nine. The crash is arm 0. Each cargo leg moves as much as
-    // fits, at most its data word. The arms' reads, 63 captures, fit a class's 64. Names stay off the device.
+    // order: at a source five, at a factory and the sink nine. The crash is arm 0. Each cargo transaction moves as much
+    // as fits: the router answers how many, which the truck's request writes. The arms' reads are 63 captures; with the
+    // cargo's request and accept check, 28 more, they fit a class's 96. Names stay off the device.
     assert.equal(truck.match(/api\.encounter\(\d+, 1, \d+\);/g)?.length, 23);
     assert.equal(truck.match(/api\.observe\(/g)?.length, 63);
     assert.match(truck, /api\.encounter\(19, 1, 0\);/);
     assert.doesNotMatch(truck, /enter_|enter\(/);
-    assert.equal(truck.match(/api\.leg\(.*\);/g)?.length, 10);
+    assert.equal(truck.match(/api\.transaction\(/g)?.length, 10);
+    assert.equal(truck.match(/api\.transactionData\(\d+, 1, 0, \d+, 1, 2/g)?.length, 7, "each cargo's answer, how many");
     // The colour against the router's.
     assert.match(truck, /n\.read\(0\) === n\.capture\(\d+, 0\)/);
 

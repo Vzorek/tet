@@ -16,9 +16,8 @@ export const player = deviceClass({
 });
 
 player.on("give", transaction({ onPart: "loss" })
-  .move(player.state.local.gold, player.state.local.gold, 5)
-  .request(player.state.local.given.atMost(98), player.state.local.given.add(1))
-  .response(player.state.local.got.atMost(98), player.state.local.got.add(1)))
+  .request(player.state.local.given.atMost(98), [player.state.local.gold.subtract(5), player.state.local.given.add(1)])
+  .response(player.state.local.got.atMost(98), [player.state.local.gold.add(5), player.state.local.got.add(1)]))
   .precondition(all(player.near.where(player.state.neighborhood.open.atLeast(1)), player.state.local.gold.atLeast(5)));
 
 export default definePackage({ root: "partial", classes: [player], adapters: { player: { generic: "./player-generic.ts" } } });

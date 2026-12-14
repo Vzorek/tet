@@ -93,9 +93,8 @@ pack.on(storm, pack.state.local.shielded.set(1))
 // Transaction, loss: a pack buys 100 charge for 10 points at an open charger near it.
 const shop = charger.near.where(charger.state.neighborhood.open.atLeast(1));
 pack.on("buy", transaction({ onPart: "loss" })
-  .move(pack.state.local.points, charger.state.local.till, 10)
-  .move(charger.state.local.stock, pack.state.local.charge, 100)
-  .response(charger.state.neighborhood.open.atLeast(1), []))
+  .request([pack.state.local.points.subtract(10), pack.state.local.charge.add(100)])
+  .response(charger.state.neighborhood.open.atLeast(1), [charger.state.local.till.add(10), charger.state.local.stock.subtract(100)]))
   .precondition(all(shop, pack.state.local.points.atLeast(10), pack.state.local.charge.atMost(260)));
 
 // A beaming pack in reach wears a ghost down; once it has no health, the ghost hands that pack its ectoplasm.
@@ -103,8 +102,8 @@ pack.on("buy", transaction({ onPart: "loss" })
 const buster = pack.far.where(pack.state.neighborhood.beam.atLeast(1));
 ghost.every(seconds(1), ghost.state.local.health.subtract(1)).precondition(all(buster, ghost.state.local.health.atLeast(1)));
 ghost.every(seconds(1), transaction({ onPart: "doubling" })
-  .move(ghost.state.local.soul, pack.state.local.trapped, 1)
-  .response(pack.state.local.trapped.atMost(7), pack.state.local.busted.add(1)))
+  .request(ghost.state.local.soul.subtract(1))
+  .response(pack.state.local.trapped.atMost(7), [pack.state.local.trapped.add(1), pack.state.local.busted.add(1)]))
   .precondition(all(buster, ghost.state.local.health.atMost(0), ghost.state.local.soul.atLeast(1)));
 
 export default definePackage({ classes: [charger, ghost, pack, tent], root: "partial",

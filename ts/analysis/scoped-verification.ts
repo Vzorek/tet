@@ -276,12 +276,8 @@ function reserveVars(game: GameModel, space: Space, state: readonly Expr[]): Res
         : bin("le", bin("add", state[field], value), int(max)));
       reserve[kind][field] = value;
     };
-    for (const leg of part.legs) {
-      if (leg.gives) hold("out", leg.field);
-      else if (part.role === "initiator") hold("in", leg.field);
-    }
-    // What a request changes, and a response beside a move that takes from its side.
-    const held = part.role === "initiator" ? part.settled : part.legs.some(leg => leg.gives) || part.answer?.length ? part.respond : undefined;
+    // What a request changes, and a response that holds its part back.
+    const held = part.role === "initiator" ? part.settled : part.writes || part.answer?.length ? part.respond : undefined;
     for (const action of (held ? ruleArms({ predicates: [], ...held }) : []).flatMap(arm => arm.apply)) {
       const changed = action.kind === "callback" ? game.fields.flatMap((item, index) => item.section === "state" && item.codecKind === "number" &&
           callbackWrites(game, [action], item.scope) ? [index] : [])

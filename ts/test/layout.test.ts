@@ -94,10 +94,7 @@ player.onEnter(dock.touch, (self, at) => guards().when(self.state.local.station.
 player.on(card, player.state.local.station.set(card.host)).precondition(player.state.local.station.absent());
 player.on("mine", player.state.local.station.clear())
   .precondition(all(player.state.local.station.present(), player.state.local.station.is(self.id) as never));
-const buy = dock.far;
-player.on("buy", transaction({ onPart: "loss" }).move(player.state.local.coins, dock.state.local.stock, 1)
-  .response(dock.state.neighborhood.owner.set(player.id)))
-  .precondition(all(buy, player.state.local.coins.atLeast(1)));`));
+`));
   assert.deepEqual(built.errors, []);
   const player = named(built.games!, "player");
   const source = partialGameSource(player, []);
@@ -105,8 +102,11 @@ player.on("buy", transaction({ onPart: "loss" }).move(player.state.local.coins, 
   assert.match(source, /return n\.read\(4\) === 0;/, "absent");
   assert.match(source, /return n\.read\(4\) !== 0 && n\.read\(4\) === n\.self\(\);/, "present and is self");
   assert.match(source, /n\.set\(4, 0\);/, "clear");
-  const dockSource = partialGameSource(named(built.games!, "dock"), []);
-  assert.match(dockSource, /n\.set\(\d, n\.counterpart\(\)\);/, "the responder keeps its counterpart's id");
+  // A response that writes holds its changes back until the initiator confirms, and an id is no amount to hold back.
+  const kept = await read(game(`
+player.on("buy", transaction({ onPart: "loss" }).request(player.state.local.coins.subtract(1))
+  .response(dock.state.neighborhood.owner.set(player.id))).precondition(all(dock.far, player.state.local.coins.atLeast(1)));`));
+  assert.match(kept.errors.join(), /A response's changes are held back until the other side answers, as amounts/);
   assert.equal(player.operations.find(item => item.name === "claim")!.captures![0]!.id, true, "event.device() is an id");
 });
 

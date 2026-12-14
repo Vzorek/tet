@@ -1,5 +1,5 @@
 import {
-  definePackage, deviceClass, event, all, absent, guards, seconds, transaction, number, Sum, defineGame,
+  definePackage, least, deviceClass, event, all, absent, guards, seconds, transaction, number, Sum, defineGame,
 } from "../authoring.js";
 
 // The office is the root's class: under a full root it keeps the views of every device, the trucks' too. The
@@ -74,10 +74,13 @@ truck.on("inspect", [truck.state.local.inspections.add(1), truck.state.local.wat
 // Wares change hands within a visit, each trade whole (docs/cards.md): a box takes up to two wares from each truck
 // that docks, as many as it has, and a truck buys one from the box it visits.
 // A laden truck keeps its wares; one with none refuses rather than give none.
-const trade = transaction({ onPart: "loss" })
-  .moveUpTo(truck.state.local.wares, box.state.local.wares, 2)
-  .response(all(truck.state.neighborhood.cargo.atMost(10), truck.state.local.wares.atLeast(1)), []);
-truck.on("buy", transaction({ onPart: "loss" }).move(box.state.local.wares, truck.state.local.wares, 1)).precondition(box.touch);
+// The truck says in its answer how many it gives, the least of its wares and two, and gives them; the box takes them.
+const given = least(truck.state.local.wares, 2);
+const offered = transaction({ onPart: "loss", answer: { n: event.u32(0, 2, given) } });
+const trade = offered.request(box.state.local.wares.add(offered.answer.n))
+  .response(all(truck.state.neighborhood.cargo.atMost(10), truck.state.local.wares.atLeast(1)), truck.state.local.wares.subtract(given));
+truck.on("buy", transaction({ onPart: "loss" })
+  .request(truck.state.local.wares.add(1)).response(box.state.local.wares.subtract(1))).precondition(box.touch);
 // A truck that enters with more than 10 cargo is laden. The box counts its departures, which see only the truck's id,
 // by seen, the cargo of the last truck that entered; and the trucks that dock after a laden one. Each arm is an event
 // of its own, which the root replays.
