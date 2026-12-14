@@ -178,16 +178,16 @@ const shop = `
 const proving = { resourceLimit: 10_000_000 };
 
 test("a rule that makes or destroys a conserved field alone breaks it; moving it between them does not", async () => {
-  const { errors } = await build(`${shop}
+  const { warnings } = await build(`${shop}
     player.on("dig", player.state.local.ecto.add(1));
     shop.on("save", [shop.state.local.gold.subtract(5), shop.state.local.bank.add(5)])
       .precondition(all(shop.state.local.gold.atLeast(5), shop.state.local.bank.atMost(995)));
     export default definePackage({ root: "full", classes: [player, shop], invariants: [
       invariant("ecto", conserved(player.state.local.ecto, shop.state.local.gold, shop.state.local.bank)),
     ] });`, "full", proving);
-  assert.match(errors, /game\.ts\(\d+,\d+\): error GAME1035: Breaks invariant "ecto": bust changes the total of player\.ecto, shop\.gold, shop\.bank on one device alone/);
-  assert.match(errors, /game\.ts\(\d+,\d+\): error GAME1035: Breaks invariant "ecto": dig changes the total/);
-  assert.doesNotMatch(errors, /save/);
+  assert.match(warnings, /game\.ts\(\d+,\d+\): warning GAME1035: Breaks invariant "ecto": bust changes the total of player\.ecto, shop\.gold, shop\.bank on one device alone/);
+  assert.match(warnings, /game\.ts\(\d+,\d+\): warning GAME1035: Breaks invariant "ecto": dig changes the total/);
+  assert.doesNotMatch(warnings, /GAME1035: Breaks invariant "ecto": save/);
 });
 
 test("a transaction whose halves move as much keeps a conserved total; one whose message entry stops short does not", async () => {
@@ -202,27 +202,28 @@ test("a transaction whose halves move as much keeps a conserved total; one whose
     ] });`;
   const balanced = await build(trade("shop.state.local.price"), "full", proving);
   const short = await build(trade("event.u32(0, 5, shop.state.local.price)"), "full", proving);
-  assert.doesNotMatch(balanced.errors, /coins/);
+  assert.doesNotMatch(balanced.warnings, /coins/);
   assert.match(balanced.flow, /^trade buyer\.enter_shop keeps buyer\.coins \+ shop\.gold \(proven\)$/m);
-  assert.match(short.errors, /GAME1035: Breaks invariant "coins": transaction buyer\.enter_shop, settled, changes the total of buyer\.coins, shop\.gold\. Let one half take what the other gives\. A message entry stops at its min and max/);
+  assert.equal(short.errors, "");
+  assert.match(short.warnings, /GAME1035: Breaks invariant "coins": transaction buyer\.enter_shop, settled, changes the total of buyer\.coins, shop\.gold\. Let one half take what the other gives\. A message entry stops at its min and max/);
   assert.doesNotMatch(short.flow, /^trade /m);
 });
 
 test("exactlyOne: held by one device at the start, passed only in a transaction", async () => {
   const token = (field: string) => `player.state.local.${field}`;
-  const { errors } = await build(`
+  const { warnings } = await build(`
     player.on("drop", ${token("token")}.set(0)).precondition(${token("token")}.atLeast(1));
     player.onEnter(player.near, transaction({ onPart: "assumeFailed" })
       .request(${token("token")}.atLeast(1), ${token("token")}.subtract(1)).response(${token("token")}.add(1)));
     export default definePackage({ root: "full", classes: [player], invariants: [invariant("one", exactlyOne(${token("token")}))] });`,
   "full", proving);
-  assert.match(errors, /GAME1035: Breaks invariant "one": drop changes who holds player\.token on one device alone/);
-  assert.doesNotMatch(errors, /enter_player/);
+  assert.match(warnings, /GAME1035: Breaks invariant "one": drop changes who holds player\.token on one device alone/);
+  assert.doesNotMatch(warnings, /enter_player/);
 
   const nobody = await build(`
     export const king = deviceClass({ name: "king", state: { local: { crown: number({ min: 0, max: 5 }, 0) } } });
     export default definePackage({ root: "full", classes: [player, king], invariants: [invariant("king", exactlyOne(king.state.local.crown))] });`);
-  assert.match(nobody.errors, /GAME1035: Invariant "king" does not hold at the start: king\.crown starts at 0 on every device, so none holds it/);
+  assert.match(nobody.warnings, /warning GAME1035: Invariant "king" does not hold at the start: king\.crown starts at 0 on every device, so none holds it/);
 
   const fromSetup = (links: string) => build(`
     export const king = deviceClass({ name: "king", state: { local: { crown: number(setup.number({ min: 0, max: 1 })) } } });
@@ -231,16 +232,16 @@ test("exactlyOne: held by one device at the start, passed only in a transaction"
     const king = setup.materialize(rules.king);
     ${links}
     export default setup;` });
-  assert.equal((await fromSetup(`king.linkByName("A", { crown: 1 }); king.linkByName("B", { crown: 0 });`)).errors, "");
-  assert.match((await fromSetup(`king.linkByName("A", { crown: 1 }); king.linkByName("B", { crown: 1 });`)).errors,
+  assert.doesNotMatch((await fromSetup(`king.linkByName("A", { crown: 1 }); king.linkByName("B", { crown: 0 });`)).warnings, /GAME1035/);
+  assert.match((await fromSetup(`king.linkByName("A", { crown: 1 }); king.linkByName("B", { crown: 1 });`)).warnings,
     /GAME1035: Invariant "king" does not hold at the start of setup 2 \(court\): 2 of its devices of class king start with king\.crown other than 0/);
 });
 
-test("a comparison that holds for no devices is refused", async () => {
+test("a comparison that holds for no devices is refused; a rule that breaks an invariant is only a warning", async () => {
   const { errors } = await build(`export default definePackage({ root: "full", classes: [player], invariants: [
     invariant("cap", total(player.state.local.ecto).atMost(-5)),
     invariant("fine", total(player.state.local.ecto).atMost(5)),
   ] });`);
-  assert.match(errors, /GAME1035: Invariant "cap" never holds: its left side is at least 0 and its right side -5/);
+  assert.match(errors, /error GAME1035: Invariant "cap" never holds: its left side is at least 0 and its right side -5/);
   assert.doesNotMatch(errors, /fine/);
 });

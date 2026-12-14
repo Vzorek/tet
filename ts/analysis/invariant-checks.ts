@@ -10,7 +10,10 @@ import type { BuiltSetup } from "./setup-file.js";
 // What the build proves of a game's declared invariants against its rules (docs/rules.md#invariants), and the flow of
 // its numbers for the build printout: which rules raise each field, which lower it, and which trades keep a total.
 
-/** GAME1035: a rule or the start breaks a declared invariant, or the invariant never holds. */
+/**
+ * GAME1035: a rule or the start breaks a declared invariant (a warning: invariants are advisory, the root reports what
+ * breaks them), or the invariant never holds (an error: the declaration itself is wrong).
+ */
 export const invariantRulesCode = 1035;
 
 /** A problem at a rule, or at the invariant itself (`node` undefined). */
@@ -19,8 +22,10 @@ export interface InvariantProblem {
   /** The invariant's declaration, shown beside a problem at a rule. */
   declaration: ts.Node;
   message: string;
-  /** A warning: the build could not tell, as the rule does what it does not model. */
+  /** The build could not tell, as the rule does what it does not model: "May break". */
   unsure?: boolean;
+  /** An error: the invariant can never hold, whatever the devices hold. Every other problem is a warning. */
+  malformed?: boolean;
 }
 
 type Game = GameModel;
@@ -437,7 +442,7 @@ function neverHolds(games: readonly Game[], invariant: Extract<DeclaredInvariant
     : left[0] <= right[1] && right[0] <= left[1];
   if (can) return [];
   const span = ([lo, hi]: Interval) => lo === hi ? `${lo}` : hi === Infinity ? `at least ${lo}` : `${lo} to ${hi}`;
-  return [{ declaration: invariant.node, message: `Invariant "${invariant.name}" never holds: its left side is ` +
+  return [{ declaration: invariant.node, malformed: true, message: `Invariant "${invariant.name}" never holds: its left side is ` +
     `${span(left)} and its right side ${span(right)}, whatever the devices hold.` }];
 }
 

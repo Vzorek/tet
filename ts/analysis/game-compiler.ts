@@ -341,7 +341,7 @@ async function compileProgram(program: ts.Program, options: BuildOptions, host: 
   const setups = definition ? readSetups(definition, runtimePackage, diagnostics) : [];
   // The declared invariants against the rules and the setups (docs/rules.md#invariants).
   for (const problem of await invariantProblems(games, setups, options.resourceLimit)) {
-    diagnostics.push({ ...diagnostic(problem.node ?? problem.declaration, invariantRulesCode, problem.message, !problem.unsure),
+    diagnostics.push({ ...diagnostic(problem.node ?? problem.declaration, invariantRulesCode, problem.message, !!problem.malformed),
       ...problem.node ? { relatedInformation: [{ ...diagnostic(problem.declaration, invariantRulesCode, "The invariant."),
         category: ts.DiagnosticCategory.Message }] } : {} });
   }

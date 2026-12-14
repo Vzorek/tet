@@ -113,7 +113,7 @@ A rule stops working after so many times. Its condition needs a counter that onl
 
 ### GAME1035
 
-A rule breaks an [invariant](rules.md#invariants), or it never holds. At a rule: it changes a `conserved` total, or who holds an `exactlyOne` field, on one device alone; move it in a transaction. At a transaction: its two halves do not move as much, often because a message entry stops at its max. At the invariant: a comparison that holds for no devices, or an `exactlyOne` field that no device, or more than one, holds at the start. As a warning: the rule does what the build cannot see into, such as JavaScript.
+A rule breaks an [invariant](rules.md#invariants), or it never holds. At a rule: it changes a `conserved` total, or who holds an `exactlyOne` field, on one device alone; move it in a transaction. At a transaction: its two halves do not move as much, often because a message entry stops at its max. At the invariant: an `exactlyOne` field that no device, or more than one, holds at the start. These are warnings: invariants are advisory, and the root reports a break while the game plays. Its message says "may break" where the rule does what the build cannot see into, such as JavaScript. As an error: a comparison that holds for no devices, whatever they hold.
 
 ### GAME1090
 
