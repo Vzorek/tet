@@ -531,6 +531,10 @@ aside {
 .runtime-problem {
   border-left-color: #ed8e8e;
 }
+.diagnostic.related {
+  margin: -4px 0 6px 16px;
+  opacity: 0.85;
+}
 .diagnostic:disabled {
   opacity: 1;
   cursor: default;

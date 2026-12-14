@@ -6,6 +6,8 @@ export interface BuildDiagnostic {
   severity: "error" | "warning" | "info";
   code: string;
   message: string;
+  /** Where else it applies: the calls of a helper that led to it, or the arms that cover one. */
+  related?: BuildDiagnostic[];
 }
 function messageText(value: unknown): string {
   if (typeof value === "string") return value;
@@ -41,6 +43,9 @@ export function normalizeDiagnostic(value: any): BuildDiagnostic {
     code: String(value.code ?? ""),
     message:
       messageText(value.message ?? value.messageText) || "Compiler diagnostic",
+    ...(Array.isArray(value.related) && value.related.length
+      ? { related: value.related.map(normalizeDiagnostic) }
+      : {}),
   };
 }
 export function renderBuildDiagnostics(
@@ -51,14 +56,11 @@ export function renderBuildDiagnostics(
   onError: (e: unknown) => void,
 ) {
   container.replaceChildren();
-  for (const item of items) {
+  const button = (item: BuildDiagnostic, className: string, text: string) => {
     const row = document.createElement("button");
     row.type = "button";
-    row.className = "diagnostic " + item.severity;
-    const location = item.file
-      ? `${item.file}:${item.line}:${item.column}`
-      : "Build";
-    row.textContent = `${item.severity.toUpperCase()} · ${location}${item.code ? " · " + item.code : ""}\n${item.message}`;
+    row.className = className;
+    row.textContent = text;
     row.disabled = !item.file || !Object.hasOwn(files, item.file);
     row.title = row.disabled
       ? "Diagnostic has no editable project source location"
@@ -67,7 +69,27 @@ export function renderBuildDiagnostics(
       if (item.file)
         void navigate(item.file, item.line, item.column).catch(onError);
     };
-    container.append(row);
+    return row;
+  };
+  const location = (item: BuildDiagnostic) =>
+    item.file ? `${item.file}:${item.line}:${item.column}` : "Build";
+  for (const item of items) {
+    container.append(
+      button(
+        item,
+        "diagnostic " + item.severity,
+        `${item.severity.toUpperCase()} · ${location(item)}${item.code ? " · " + item.code : ""}\n${item.message}`,
+      ),
+    );
+    // Each place it relates to, under it, to open as the diagnostic itself.
+    for (const related of item.related ?? [])
+      container.append(
+        button(
+          related,
+          "diagnostic related " + item.severity,
+          `↳ ${location(related)} · ${related.message}`,
+        ),
+      );
   }
 }
 export function runtimeProblems(

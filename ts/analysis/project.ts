@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { relative, resolve } from "node:path";
 import ts from "typescript";
 
 export function loadProject(project: string, overrides?: ts.CompilerOptions): { program?: ts.Program; diagnostics: readonly ts.Diagnostic[] } {
@@ -44,14 +44,25 @@ export function loadProject(project: string, overrides?: ts.CompilerOptions): { 
   return { program, diagnostics: [...configErrors, ...parsed.errors, ...ts.getPreEmitDiagnostics(program)] };
 }
 
+/**
+ * A diagnostic as TypeScript prints one, `file(line,column): error CODE: message`, then each place it relates to on a
+ * line of its own, indented (as where a helper was called, or the arms that cover one), so that none is lost.
+ */
 export function formatDiagnostic(diagnostic: ts.Diagnostic, base = ts.sys.getCurrentDirectory()): string {
   const host = {
     getCanonicalFileName: (file: string) => file,
     getCurrentDirectory: () => base,
     getNewLine: () => ts.sys.newLine,
   };
-  const formatted = ts.formatDiagnostic(diagnostic, host);
-  return diagnostic.source === "GAME"
+  const formatted = ts.formatDiagnostic({ ...diagnostic, relatedInformation: undefined }, host);
+  const own = diagnostic.source === "GAME"
     ? formatted.replace(` TS${diagnostic.code}: `, ` GAME${diagnostic.code}: `)
     : formatted;
+  const related = (diagnostic.relatedInformation ?? []).map(item => {
+    const text = ts.flattenDiagnosticMessageText(item.messageText, ts.sys.newLine + "    ");
+    if (!item.file || item.start === undefined) return `  ${text}${ts.sys.newLine}`;
+    const { line, character } = item.file.getLineAndCharacterOfPosition(item.start);
+    return `  ${relative(base, item.file.fileName)}(${line + 1},${character + 1}): ${text}${ts.sys.newLine}`;
+  });
+  return own + related.join("");
 }

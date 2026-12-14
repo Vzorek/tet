@@ -111,3 +111,26 @@ test("a message of a check on the whole package points at the class it names, el
     assert.match(said(table), /game\.ts\(19,23\): error GAME1005: Class player's neighbor table on device type generic holds no neighbor/);
   });
 });
+
+test("the command line prints where a helper was called, and a counterexample state by state", async () => {
+  await project(async build => {
+    const helper = await build(`const pack = deviceClass({ name: "pack", state: { local: { charge: number({ min: 0, max: 360 }, 60) } } });
+const drain = (name: string, by: number) => pack.on(name, pack.state.local.charge.subtractClamped(by));
+drain("ok", 1);
+drain("bad", -1);
+export default definePackage({ classes: [pack] });
+`);
+    assert.match(said(helper), /game\.ts\(3,\d+\): error GAME1003: .*\n  [^\n]*game\.ts\(5,1\): Called from here/, said(helper));
+
+    const once = await build(`import { defineGame } from ${JSON.stringify(authoring)};
+const game = defineGame({ state: { local: { open: number({ min: 0, max: 1 }, 1) } } });
+const won = game.timelineEvent("won", {}, { once: true });
+game.on("win", won.send({})).precondition(game.state.local.open.atLeast(1));
+const player = deviceClass({ name: "player" });
+export default definePackage({ root: "partial", classes: [player] });
+`, true, { resourceLimit: undefined });
+    const text = said(once);
+    assert.match(text, /error GAME1012: Timeline event "won" is declared once, but it is disproven: after win/);
+    assert.match(text, /Counterexample:\n\s+before: open = 1, the test holds\n\s+after: open = 1, the test fails/, text);
+  });
+});

@@ -2,7 +2,7 @@
 
 The build checks a game before it can run. What it says has a number, `GAME1005`. An *error* stops the build, a *warning* does not, an *information* just tells. A number beginning with `TS` is a mistake in the TypeScript.
 
-Each message points at the code it is about. One of a check on the whole package, such as its size or whether a class loads on a device, points at the declaration of the class it names, else at `definePackage`.
+Each message points at the code it is about. One of a check on the whole package, such as its size or whether a class loads on a device, points at the declaration of the class it names, else at `definePackage`. Under a message come the other places it concerns: where a helper that went wrong was called, the `when`s that always come first. A proof that failed shows its counterexample, a state on each line, the class's values by name. Studio lists each place under its message, to open it.
 
 ## Messages
 

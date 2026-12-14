@@ -402,6 +402,20 @@ export async function createWorkbench(
                     endLineNumber: d.line,
                     startColumn: d.column,
                     endColumn: d.column + d.length,
+                    relatedInformation: (d.related ?? []).flatMap((r) =>
+                      r.file && Object.hasOwn(project.files, r.file)
+                        ? [
+                            {
+                              resource: uri(r.file),
+                              message: r.message,
+                              startLineNumber: r.line,
+                              endLineNumber: r.line,
+                              startColumn: r.column,
+                              endColumn: r.column + r.length,
+                            },
+                          ]
+                        : [],
+                    ),
                   },
                 },
               ]

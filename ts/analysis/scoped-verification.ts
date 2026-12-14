@@ -1,5 +1,5 @@
 import ts from "typescript";
-import type { Expr, FieldSort, SemanticModel, StateTransition, VerificationOptions, VerificationResult } from "../verification/model.js";
+import type { Expr, FieldSort, SemanticModel, StateTransition, VerificationCounterexample, VerificationOptions, VerificationResult } from "../verification/model.js";
 import { verify, VerificationTimeout } from "../verification/verifier.js";
 import {
   callbackEffects,
@@ -917,13 +917,31 @@ export function applyRootVerification(game: GameModel, root: ScopedRootVerificat
     if (!result.declaredOnce || result.once.status === "proven") continue;
     const node = game.package?.timelineEvents?.find(item => item.name === result.timelineEvent)?.sourceNode;
     const detail = result.once.status === "disproven"
-      ? `it is disproven: ${result.once.counterexample.check}. Counterexample: ${JSON.stringify(result.once.counterexample.states)}`
+      ? `it is disproven: ${result.once.counterexample.check}.`
       : result.callbacks ? `that is not verified: the root class's JS callbacks (${result.callbacks.join(", ")}) may push it any number of times, ` +
         "or change what its guard reads" : `it is unverified: ${result.once.reason}`;
     diagnostics.push({
       file: node?.getSourceFile(), start: node?.getStart(), length: node?.getWidth(), source: "GAME",
       category: result.callbacks ? ts.DiagnosticCategory.Warning : ts.DiagnosticCategory.Error, code: onceCode,
-      messageText: `Timeline event "${result.timelineEvent}" is declared once, but ${detail}`,
+      messageText: result.once.status === "disproven" ? {
+        messageText: `Timeline event "${result.timelineEvent}" is declared once, but ${detail}`, category: ts.DiagnosticCategory.Error,
+        code: onceCode, next: [{ messageText: counterexampleText(game, result.once.counterexample), category: ts.DiagnosticCategory.Message, code: onceCode }],
+      } : `Timeline event "${result.timelineEvent}" is declared once, but ${detail}`,
     });
   }
+}
+
+/**
+ * A counterexample of the verifier, as an author reads it: each state the check compares on a line, `before: open = 1,
+ * test holds`, the class's fields by name (`s<index>` in the solver), its test (`holds`) said in words.
+ */
+export function counterexampleText(game: GameModel, counterexample: VerificationCounterexample): string {
+  const value = (key: string, item: boolean | string) => {
+    if (key === "holds") return `the test ${item ? "holds" : "fails"}`;
+    const field = /^s(\d+)$/.exec(key);
+    const name = field ? game.fields[Number(field[1])]?.name ?? key : key;
+    return `${name} = ${item}`;
+  };
+  return ["Counterexample:", ...Object.entries(counterexample.states).map(([state, values]) =>
+    `  ${state}: ${Object.entries(values).map(([key, item]) => value(key, item)).join(", ") || "any state"}`)].join("\n");
 }

@@ -39,6 +39,15 @@ test("compiler diagnostics normalize both source formats and preserve chained ex
   );
   assert.equal(normalizeDiagnostic({ line: NaN, column: -2 }).line, 1);
 });
+test("a compiler diagnostic keeps the places it relates to, each normalized as one", () => {
+  const d = normalizeDiagnostic({
+    file: "/game.ts", line: 4, column: 3, category: "error", code: "GAME1003", message: "Bad amount",
+    related: [{ file: "/game.ts", line: 7, column: 1, category: "information", code: "GAME1003", message: "Called from here." }],
+  });
+  assert.deepEqual(d.related, [{
+    file: "game.ts", line: 7, column: 1, length: 1, severity: "info", code: "GAME1003", message: "Called from here.",
+  }]);
+});
 test("runtime problem list preserves device identity without inventing source locations", () => {
   assert.deepEqual(
     runtimeProblems([
