@@ -6,6 +6,7 @@
 #include "support/recording_hardware.hpp"
 #include "../computer/root_console.hpp"
 #include "bricks/tet/device_identifier.hpp"
+#include "bricks/tet/journal_sizes.hpp"
 #include "support/schwi_common.hpp"
 
 #include <algorithm>
@@ -95,8 +96,8 @@ struct Resident {
     std::function<void(std::size_t)> on_objective_reached;
     std::uint64_t now = 0;
     std::uint64_t booted = 0;
-    // As on a device: a 576 KiB journal (docs/storage.md).
-    esp_partition_t journal{144 * 4096};
+    /// As on its board: the root's journal for the root, else the device's own (`journal_sizes`, docs/storage.md).
+    esp_partition_t journal;
     bricks::tet::MemoryFileStore library_files{64 * 4096};
     std::mt19937_64 random;
     std::unique_ptr<Powered> powered;
@@ -109,8 +110,11 @@ struct Resident {
     /// Parts of trades given up by its boots before this one, by `TransactionMode` (`LocalPlay::given_up`).
     std::array<std::uint64_t, 2> given_up{};
 
-    Resident(DeviceConfig device, std::size_t index, std::uint32_t seed)
-        : config(std::move(device)), index(index), random((std::uint64_t{seed} << 32) + index) {}
+    /// `required` is the root the game requires, for the size of the root's journal.
+    Resident(DeviceConfig device, std::size_t index, std::uint32_t seed, RootType required)
+        : config(std::move(device)), index(index),
+          journal(journal_sizes::journal_bytes(config.device_type, index == 0, required)),
+          random((std::uint64_t{seed} << 32) + index) {}
 
     Node* node() const {
         return powered ? powered->node.get() : nullptr;
@@ -370,7 +374,7 @@ struct Engine::Impl {
         if (!device.identifier.empty() && !valid_device_identifier(device.identifier))
             throw std::invalid_argument("an identifier is 1 to 12 ASCII letters, digits, '-' or '_'");
 
-        added = std::make_unique<Resident>(device, i, scenario.seed);
+        added = std::make_unique<Resident>(device, i, scenario.seed, index.required_root);
         macs.push_back(device.mac);
         devices.push_back(sim.add_device(type));
         sim.set_position(devices.back(), {.x = device.x, .y = device.y});
@@ -812,7 +816,8 @@ std::string Engine::read_frame() const {
         if (!powered) {
             out << ",\"status\":" << (resident.config.device ? "\"Off\"" : "\"None\"") << ",\"problem\":\"\",\"active\":false,\"provisioning\":false,\"error\":null,\"shown\":null,\"told\":null,\"renderWarnings\":[],\"lit\":{},\"renders\":0,"
                    "\"inputsAccepted\":0,\"framesSent\":"
-                << resident.frames << ",\"journalWritten\":" << resident.journal.bytes_written << ",\"givenUp\":["
+                << resident.frames << ",\"journalWritten\":" << resident.journal.bytes_written
+                << ",\"journalBytes\":" << resident.journal.size << ",\"givenUp\":["
                 << resident.given_up[0] << ',' << resident.given_up[1]
                 << "],\"state\":[],\"fields\":[],\"classIndex\":null}";
             continue;
@@ -850,6 +855,7 @@ std::string Engine::read_frame() const {
         out << "}"
             << ",\"renders\":" << node._renders << ",\"inputsAccepted\":" << node._events
             << ",\"framesSent\":" << resident.frames << ",\"journalWritten\":" << resident.journal.bytes_written
+                << ",\"journalBytes\":" << resident.journal.size
             << ",\"givenUp\":["
             << resident.given_up[0] + resident.given_up_now(bayou::TransactionMode::AssumeFailed) << ','
             << resident.given_up[1] + resident.given_up_now(bayou::TransactionMode::AssumeSucceeded)

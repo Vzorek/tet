@@ -12,34 +12,6 @@ import {
   validateScenario,
 } from "../dist/shared.mjs";
 
-/**
- * Journal bytes by board (docs/storage.md): `device`, the device's own `tet_journal`, and `root`, the `tet_root_journal` it
- * keeps while it is the root, as each board's `devices/<board>/partitions.csv` sizes them.
- */
-export const JOURNALS = {
-  semaphore: { device: 0x90000, root: 0xd0000 },
-  "logic-v2.0": { device: 0x90000, root: 0xd0000 },
-  "logic-v2.1": { device: 0x90000, root: 0xd0000 },
-  robodeck: { device: 0x90000, root: 0xd0000 },
-  rg_box: { device: 0x90000, root: 0x90000 },
-  "s3-root": { device: 0x100000, root: 0x9e0000 },
-};
-/** The journal of a root on a computer (`ComputerRoot::Config::journal_bytes`, docs/full-root.md#on-a-computer). */
-export const COMPUTER_JOURNAL_BYTES = 32 * 1024 * 1024;
-
-/**
- * The journal that a device of `deviceType` has, against which its bytes an hour are measured, as GAME1025 measures a tick's:
- * the root's, if it is the `root` of a game with a `requiredRoot` of "partial" or "full", else the device's own. A full root
- * runs alone only on an `s3-root`, so on another board it runs on a computer, with that board as its gateway. A device type that
- * is no board, as `generic` or one a game names, may be any board that can be it: it has the smallest journal of them.
- */
-export function journalBytes(deviceType, { root = false, requiredRoot = "partial" } = {}) {
-  const board = JOURNALS[deviceType];
-  if (!root) return board ? board.device : Math.min(...Object.values(JOURNALS).map((b) => b.device));
-  if (requiredRoot !== "full") return board ? board.root : Math.min(...Object.values(JOURNALS).map((b) => b.root));
-  if (deviceType === "s3-root" || !board) return Math.min(JOURNALS["s3-root"].root, COMPUTER_JOURNAL_BYTES);
-  return COMPUTER_JOURNAL_BYTES;
-}
 /** The hours a session lasts unless `definePackage` says `expectedHours`, as the build takes them. */
 const DEFAULT_HOURS = 8;
 /** Seconds a device's problem lasts before it is a finding: one after a boot passes sooner. */
@@ -245,8 +217,8 @@ export async function explore(module, built, files, { seeds, minutes, libraries 
       let failed = 0, succeeded = 0;
       for (const d of game.frame.devices) {
         const perHour = Math.round(((d.journalWritten ?? 0) - (written[d.index] ?? 0)) / hours);
-        // The simulator's root is its first device.
-        const capacity = journalBytes(d.deviceType, { root: d.index === 0, requiredRoot: built.metadata?.requiredRoot });
+        // The journal its board has, as the engine gives it (`journal_sizes.hpp`, docs/storage.md).
+        const capacity = d.journalBytes;
         const lasts = perHour ? +(capacity / perHour).toFixed(1) : null;
         // The journal that fills soonest.
         if (perHour && (journal.hours === undefined || lasts < journal.hours))

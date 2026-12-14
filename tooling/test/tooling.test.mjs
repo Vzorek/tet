@@ -904,18 +904,60 @@ test("the CLI refuses --session and --port where they do not belong", async (t) 
   await assert.rejects(readFile(join(ws.root, ".tet/sessions/agent/session.json")), { code: "ENOENT" });
 });
 
-test("tet test --explore measures each journal by the size its board's partition table gives it", async () => {
-  const { JOURNALS, COMPUTER_JOURNAL_BYTES, journalBytes } = await import("../src/explore.mjs");
-  for (const [board, sizes] of Object.entries(JOURNALS)) {
+test("each simulated journal has the size its board's partition table gives it", async () => {
+  const { default: factory } = await import("../dist/web/wasm/tet_simulator.js");
+  const engine = await factory({ print: () => {}, printErr: () => {} });
+  const at = (type, root, full) => engine.journalBytes(type, root, full);
+  for (const board of ["semaphore", "logic-v2.0", "logic-v2.1", "robodeck", "rg_box", "s3-root"]) {
     const folder = board.startsWith("logic") ? "logic" : board;
     const table = await readFile(new URL(`../../devices/${folder}/partitions.csv`, import.meta.url), "utf8");
     const size = (name) => Number(table.match(new RegExp(`^${name},[^,]*,[^,]*,[^,]*,(0x[0-9A-Fa-f]+)`, "m"))[1]);
-    assert.deepEqual(sizes, { device: size("tet_journal"), root: size("tet_root_journal") }, board);
+    assert.equal(at(board, false, false), size("tet_journal"), board);
+    assert.equal(at(board, false, true), size("tet_journal"), board);
+    assert.equal(at(board, true, false), size("tet_root_journal"), board);
+    // A full root runs alone only on an s3-root; on another board, on a computer.
+    assert.equal(at(board, true, true), board === "s3-root" ? size("tet_root_journal") : 32 * 1024 * 1024, board);
   }
-  const computer = await readFile(new URL("../../computer/computer_root.hpp", import.meta.url), "utf8");
-  assert.equal(COMPUTER_JOURNAL_BYTES, eval(computer.match(/journal_bytes = ([^;]+);/)[1]));
-  assert.equal(journalBytes("generic"), 576 * 1024);
-  assert.equal(journalBytes("generic", { root: true, requiredRoot: "full" }), 0x9e0000);
-  assert.equal(journalBytes("semaphore", { root: true, requiredRoot: "full" }), COMPUTER_JOURNAL_BYTES);
-  assert.equal(journalBytes("semaphore", { root: true, requiredRoot: "partial" }), 832 * 1024);
+  // A device type that is no board has the smallest journal of those it could be.
+  assert.equal(at("generic", false, true), 0x90000);
+  assert.equal(at("generic", true, false), 0x90000);
+  assert.equal(at("generic", true, true), 0x9e0000);
+});
+test("a simulated full root keeps more than 576 KB in its journal", async (t) => {
+  const ws = await fixture(t),
+    { project } = await ws.read();
+  for (const name of ["player-generic.ts", "players.ts"]) delete project.files[name];
+  // Six ticks of the root's own fields every 100 ms fill a 576 KB journal in under 20 minutes.
+  const ticks = Array.from({ length: 6 }, (_, i) => `t${i}`);
+  project.files["game.ts"] = `import { defineGame, definePackage, number } from "./authoring.js";
+
+export const game = defineGame({ state: { local: { ${ticks.map((name) => `${name}: number({ min: 0, max: 100000 }, 0)`).join(", ")} } } });
+${ticks.map((name) => `game.every(100, game.state.local.${name}.add(1));`).join("\n")}
+
+export default definePackage({ root: "full", classes: [], adapters: { game: { generic: "./game-generic.ts" } } });
+`;
+  project.files["game-generic.ts"] = `import { defineAdapter } from "./authoring.js";
+import type { game } from "./game.js";
+
+defineAdapter<typeof game>(game => ({ on: {}, render: (_event, api) => api.text("Ticks: " + game.state.local.t0.get()) }));
+`;
+  project.files["setup.ts"] = `import { createSetup } from "./authoring.js";
+import * as rules from "./game.js";
+
+export default createSetup(rules, { number: 1, name: "Alone" });
+`;
+  const scenario = JSON.parse(project.files["scenario.json"]);
+  scenario.duration = 30 * 60 * 1000;
+  scenario.devices = scenario.devices.filter((device) => device.className === "game");
+  scenario.actions = [{ time: 1000, type: "command", name: "start" }];
+  project.files["scenario.json"] = JSON.stringify(scenario);
+  project.files["expectations.json"] = "[]";
+  const run = await runProject(project, { simulate: true });
+  assert.equal(run.ok, true, JSON.stringify(run.failures ?? run.diagnostics));
+  const root = run.frame.devices[0];
+  // A generic full root has the smallest journal a full root has, an s3-root's.
+  assert.equal(root.journalBytes, 0x9e0000);
+  assert.ok(root.journalWritten > 576 * 1024, String(root.journalWritten));
+  assert.equal(root.error, null);
+  assert.equal(root.shown, "Ticks: " + (30 * 60 - 1) * 10);
 });

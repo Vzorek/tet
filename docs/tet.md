@@ -158,11 +158,8 @@ A seed of ten minutes takes seconds. The result, in JSON:
     (`threw`);
   - `journal`: a device whose journal took more bytes an hour than its journal holds for the session's
     `expectedHours`, 8 unless `definePackage` says: GAME1025 estimates this for a tick at build, this measures what play
-    writes, snapshots and all ([the journal](storage.md#the-journal)). Its journal is its board's, by its `deviceType`
-    ([sizes](storage.md)): the root's journal for the scenario's first device, the root, else the device's own. A full root
-    on a board other than an `s3-root` runs on a computer, with a journal of 32 MB. A `deviceType` that is no board, as
-    `generic` or one the game names, has the smallest journal of the boards it could be: 576 KB for a device, 576 KB for
-    a partial root, an `s3-root`'s 9.9 MB for a full root (`journalBytes` in `tooling/src/explore.mjs`);
+    writes, snapshots and all ([the journal](storage.md#the-journal)). Its journal is the one the simulator gives it, as
+    its board has ([in the simulator](storage.md#in-the-simulator));
   - `players`: `players.ts` threw;
   - `engine`: the game could not be made ready, or the engine failed.
 - **`neverAccepted`**: the rules, and the arms of a [`guards()`](rules.md#guardswhentest-actionelseaction), that applied
@@ -180,7 +177,7 @@ A seed of ten minutes takes seconds. The result, in JSON:
   matters in play.
 
 Any finding fails it, with a code other than 0; `neverAccepted`, `journal`, `timeline` and `inDoubt` only inform. It runs on demand, and over a game of the tooling's tests in their suite, never at build: it takes seconds to
-minutes. The engine counts what it reports (`coverage`, `journalWritten`, `givenUp`, `timelineBytes` and `violations`
+minutes. The engine counts what it reports (`coverage`, `journalWritten`, `journalBytes`, `givenUp`, `timelineBytes` and `violations`
 in `simulator/engine.cpp`, by `bayou::applied_probe` and `LocalPlay::given_up`); `explore` in `tooling/src/explore.mjs`
 plays the seeds.
 

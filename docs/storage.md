@@ -27,6 +27,15 @@ journal 832 KB on a `semaphore`, a Logic board and a `robodeck`, 576 KB on an `r
 the files of a folder, `library`, counted as 2 MB, in the workspace's `full-root/`
 ([on a computer](full-root.md#on-a-computer)).
 
+### In the simulator
+
+A simulated device has one journal, of the size its board has, by its `deviceType`: the root's journal for the root, the
+scenario's first device, else the device's own. A full root runs alone only on an `s3-root`; on another board it runs on a
+computer, with a journal of 32 MB. A `deviceType` that is no board, as `generic` or one the game names, has the smallest
+journal of the boards it could be: 576 KB for a device or a partial root, an `s3-root`'s 9.9 MB for a full root. The
+sizes are in `include/bricks/tet/journal_sizes.hpp`, which the simulator, the computer's root and `tet test --explore`
+(by the engine's `journalBytes`) take them from; `tooling.test.mjs` compares them with the boards' `partitions.csv`.
+
 ## The library
 
 Games, setups and the root's notes are *objects* (`objects.hpp`). Its first byte is its kind, and the next two its [format version](#format-version). A game never changes; its id is the first 8 bytes of its SHA-256, so every device can check what it got. A setup's id is its number (`setup_id`), and notes have the number of their setup (`notes_id`): one stored under a number already used replaces the old one (`stored_id`, `Library::put`). What the current session needs is never thrown away: its setup and game are pinned (`Library::pin`). When a new object does not fit, the library drops the game used least recently that is not pinned, then the next, until it fits; setups and notes are never dropped, so a library full of them refuses the new object (`Library::put`). A device whose library refuses the setup or the game it fetched for the session stops with the hard error `StorageFull` ("library full: …"), and does not fetch that object again until the register or its library changes (`Replicator::full`); `wipelib` makes room.

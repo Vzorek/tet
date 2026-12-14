@@ -2,6 +2,7 @@
 #include "bricks/admin/core.hpp"
 #include "bricks/admin/root.hpp"
 #include "bricks/tet/game/js_game.hpp"
+#include "bricks/tet/journal_sizes.hpp"
 #include "support/recording_hardware.hpp"
 #include <emscripten/bind.h>
 #include <emscripten/val.h>
@@ -369,6 +370,13 @@ class TetSimulator {
 std::string inspect_package(const std::string& hex) {
     return browser_call([&] { return Engine::inspect_package(Engine::decode_hex(hex)); });
 }
+
+/// The bytes of the journal a simulated device of `device_type` has, the root's if it is the `root` of a game that requires
+/// a `full` one (`journal_sizes::journal_bytes`).
+double journal_bytes(const std::string& device_type, bool root, bool full) {
+    return static_cast<double>(bricks::tet::journal_sizes::journal_bytes(
+        device_type, root, full ? bricks::tet::RootType::Full : bricks::tet::RootType::Partial));
+}
 } // namespace
 
 namespace {
@@ -485,5 +493,6 @@ EMSCRIPTEN_BINDINGS(tet_simulator) {
         .function("coverage", &TetSimulator::coverage);
     emscripten::function("adminExecute", &admin_execute);
     emscripten::function("inspectPackage", &inspect_package);
+    emscripten::function("journalBytes", &journal_bytes);
     emscripten::function("loadLogic", &load_logic);
 }

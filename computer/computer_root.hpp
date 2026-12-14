@@ -2,6 +2,7 @@
 // A full root on a computer, such as the admin service on a laptop or phone, with a board at its USB as its radio
 // (docs/full-root.md#on-a-computer). Build it with computer/flash on the include path, before bricks' chronicler/host_flash.
 
+#include "bricks/tet/journal_sizes.hpp"
 #include "bricks/tet/node.hpp"
 #include "bricks/tet/radio/gateway.hpp"
 #include "bricks/tet/render_api.hpp"
@@ -140,7 +141,7 @@ class ComputerRoot {
     struct Config {
         std::filesystem::path directory;
         /// The journal, a multiple of 4096.
-        std::size_t journal_bytes = 32 * 1024 * 1024;
+        std::size_t journal_bytes = journal_sizes::computer;
         /// The library's files, counted in blocks of 4096 as on a board.
         std::size_t library_bytes = 2 * 1024 * 1024;
         /// The class the root declares, as `class` on a board's console; empty: none.
