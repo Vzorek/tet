@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import ts from "typescript";
 import { buildGame } from "./game-build.js";
 import { formatDiagnostic } from "./project.js";
+import { errorsDocs, internalCode, internalMessage } from "./game-diagnostics.js";
 
 const usage = "Usage: node game-build-cli.js --project <tsconfig.json> --out-dir <directory> " +
   "[--proof-limit <n>] [--name <name>] [--revision <u32>] [--adapter <class>:<device-type>=<path>]...";
@@ -30,13 +31,22 @@ async function main(): Promise<void> {
   }
   const revision = values.revision === undefined ? 1 : Number(values.revision);
   if (!Number.isInteger(revision) || revision < 0 || revision > 0xffff_ffff) throw Error("--revision requires a u32");
-  const result = await buildGame(values.project, values["out-dir"], {
+  const options = {
     resourceLimit,
     package: {
       name: values.name ?? basename(dirname(resolve(values.project))), revision,
       adapters: (values.adapter ?? []).map(adapterFlag),
     },
-  });
+  };
+  let result: Awaited<ReturnType<typeof buildGame>>;
+  try {
+    result = await buildGame(values.project, values["out-dir"], options);
+  } catch (error) {
+    // A failure inside the build is Tet's, not the game's (docs/errors.md#game1099).
+    process.stderr.write(`error GAME${internalCode}: ${internalMessage(error)}\n  see ${errorsDocs(internalCode, "GAME")}\n`);
+    process.exitCode = 1;
+    return;
+  }
   if (result.layouts) process.stdout.write(`${result.layouts}\n`);
   for (const diagnostic of result.diagnostics) process.stderr.write(formatDiagnostic(diagnostic));
   // What `tet-ignore` comments quieted, one line each, so that it stays in sight.

@@ -111,6 +111,23 @@ test("browser compiler refuses an unproven once timeline event through the share
   assert.equal(result.rootVerification?.timelineEvents[0].once.status, "disproven");
 });
 
+test("a failure inside the browser compiler is Tet's GAME1099, not the author's GAME1003, and links its docs", async () => {
+  const files = {
+    "/authoring.d.ts": authoring, "/verification/model.ts": model,
+    "/game.ts": `import { definePackage, deviceClass, number } from "./authoring.js";
+      const player = deviceClass({ name: "player", state: { local: { n: number({ min: 0, max: 9 }, 0) } } });
+      player.on("tap", player.state.local.n.add(1));
+      export default definePackage({ classes: [player] });`,
+  };
+  const result = await buildBrowserGame(files, { ...options, resourceLimit: 0, loadLogic: () => { throw new Error("engine crashed"); } });
+  assert.equal(result.packageBytes, undefined);
+  const internal = result.diagnostics.filter(item => item.code === "GAME1099");
+  assert.equal(internal.length, 1, JSON.stringify(result.diagnostics));
+  assert.equal(internal[0].message, "The build failed inside Tet, not because of your game: engine crashed. Please report it, with the game.");
+  assert.equal(internal[0].docs, "https://github.com/Vzorek/tet/blob/main/docs/errors.md#game1099");
+  assert.ok(!result.diagnostics.some(item => item.code === "GAME1003"));
+});
+
 test("browser adapter bundling preserves type checking, synchronous restriction and game isolation", async () => {
   const baseline = await example("partial-counter");
   const path = "/games/partial-counter/player-generic.ts";

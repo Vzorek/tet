@@ -3,7 +3,7 @@ import type { BuildOptions, BuildResult, Plugin } from "esbuild";
 import { adapterGame, bundleAdapters, probeVerdict, shim, synchronousOnly, type AdapterPlatform, type ContextUse } from "./adapter-core.js";
 import { unwrappedCallbacks } from "./callbacks.js";
 import { compileGame, type CompileResult, type GameCompilerHost } from "./game-compiler.js";
-import { errorsDocs } from "./game-diagnostics.js";
+import { errorsDocs, internalCode, internalMessage } from "./game-diagnostics.js";
 import { dirname, extname, resolve } from "./virtual-path.js";
 import { initializeVerification } from "../verification/verifier.js";
 import type { RuntimePackage } from "./runtime-package.js";
@@ -132,8 +132,9 @@ export async function buildBrowserGame(files: Readonly<Record<string, string>>, 
       metadata: result.runtimePackage, names: result.names, setups: result.setups, verification: result.verification, rootVerification: result.rootVerification,
     };
   } catch (error) {
+    // Not the author's mistake, so not GAME1003: the compiler's own (docs/errors.md#game1099).
     return { diagnostics: [...diagnostics.map(item => browserDiagnostic(item)), {
-      category: "error", code: "GAME1003", message: `Browser compiler failed: ${error instanceof Error ? error.message : String(error)}`,
+      category: "error", code: `GAME${internalCode}`, message: internalMessage(error), docs: errorsDocs(internalCode, "GAME"),
     }] };
   }
 }

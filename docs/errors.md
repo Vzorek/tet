@@ -84,6 +84,10 @@ A class's own events always involve others, so `late: "atItsTimeIfAlone"`, of th
 
 A `tet-ignore` comment names no code, a code the build does not give, or quiets nothing. Remove it, or correct its code.
 
+### GAME1099
+
+The build failed inside Tet, not because of the game: a bug in Tet. The message gives the build's own words. Please report it, with the game.
+
 ## Ignoring a warning
 
 A comment `// tet-ignore GAME1025` quiets that warning or information where it applies: the comment at the end of a line quiets that line, a comment on a line of its own the next line of code. After the codes, the rest of the comment is free, for the reason:
