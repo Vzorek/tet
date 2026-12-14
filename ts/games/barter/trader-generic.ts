@@ -24,6 +24,8 @@ defineAdapter<typeof trader>(game => ({
     zhalt: () => game.events.zhalt(),
     zquote: () => game.events.zquote(),
     zstock: () => game.events.zstock(),
+    zzkeep: () => game.events.zzkeep(),
+    zzkept: () => game.events.zzkept(),
   },
   // What did not come about is the screen's alone: a failed trade changes no state.
   context: { failures: 0, last: "" },

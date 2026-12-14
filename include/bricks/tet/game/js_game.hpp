@@ -188,6 +188,9 @@ class Effects {
 
     /// In replay, event `code` follows, which a device made at session clock `made`.
     virtual void made(std::uint32_t, std::uint8_t) {}
+
+    /// The rule wrote a value that is not an amount (`JsGame::quantity`), after the write.
+    virtual void wrote(const Write&) {}
 };
 
 /**
@@ -554,6 +557,72 @@ class JsGame final {
 
         const std::size_t end = index + 1 < m_field_count ? m_fields[index + 1].offset : m_field_bytes;
         return {.offset = m_fields[index].offset, .width = static_cast<std::uint8_t>(end - m_fields[index].offset)};
+    }
+
+    /**
+     * Whether value `index` changes by amounts, which a transaction holds back as a difference: a number field, or a
+     * Sum's component. A device id, a Flag field, a scheduled event's due time and a Flag or Max component are written
+     * whole, and their writes are told to `Effects::wrote` (docs/rules.md#transactions).
+     */
+    bool quantity(std::size_t index) const {
+        if (index >= m_field_count)
+            return m_lvars[component_of(index - m_field_count).first].kind == LvarKind::Counter;
+
+        return !m_fields[index].whole && placement(index).width <= 4;
+    }
+
+    /// Bytes of the value `write` carries, as a held part records it: a field's or a component's width, a container
+    /// element's whole bytes, or none. Nothing if `write` names no value or container of this class.
+    std::optional<std::size_t> write_bytes(const Write& write) const {
+        using Kind = Write::Kind;
+        const auto value = write.kind == Kind::Set || write.kind == Kind::Raise || write.kind == Kind::Max;
+
+        if (value ? write.target >= m_field_count + m_component_count || quantity(write.target) ||
+                        (write.kind != Kind::Set) != (write.target >= m_field_count)
+                  : write.target >= m_containers.size() || write.kind > Kind::Put)
+            return std::nullopt;
+
+        if (write.kind == Kind::Set || write.kind == Kind::Max)
+            return placement(write.target).width;
+
+        if (write.kind == Kind::Append || write.kind == Kind::Put)
+            return (std::size_t{m_containers[write.target].bits} + 7) / 8;
+
+        return 0;
+    }
+
+    /// Makes `write` again on `state`, as the rule made it: false, and `state` as it may be, if it no longer applies (a
+    /// full stack, an empty list's pop, a value its width cannot hold).
+    bool apply(State& state, const Write& write) const {
+        using Kind = Write::Kind;
+
+        if (!write_bytes(write))
+            return false;
+
+        switch (write.kind) {
+        case Kind::Set:
+            return assign(state, write.target, write.value);
+        case Kind::Raise:
+            return assign(state, write.target, 1);
+        case Kind::Max:
+            return assign(state, write.target, std::max(value(state, write.target), write.value));
+        case Kind::Append:
+            return container::append(state, m_containers[write.target], write.value);
+        case Kind::Pop:
+            return container::pop(state, m_containers[write.target]);
+        case Kind::Clear:
+            container::clear(state, m_containers[write.target]);
+            return true;
+        case Kind::Put:
+            return container::put(state, m_containers[write.target], write.at, write.value);
+        }
+
+        return false;
+    }
+
+    /// The class's containers, in their order, which `Write::target` names.
+    std::span<const ContainerLayout> containers() const {
+        return m_containers;
     }
 
     /// Bytes of this class's state; the rest of a `State` stays zero.
@@ -1376,8 +1445,8 @@ class JsGame final {
      * record.
      */
     std::optional<Call> respond(std::uint32_t type, std::span<const std::uint8_t> values, RecordBytes out,
-                                const Reads* reads = nullptr) const {
-        return typed(Entry::Respond, type, values, 0, out, reads);
+                                const Reads* reads = nullptr, std::uint32_t game_time = 0) const {
+        return typed(Entry::Respond, type, values, game_time, out, reads);
     }
 
     /**
@@ -1431,7 +1500,11 @@ class JsGame final {
         const auto& event = m_events[*index];
         const std::size_t data = event.input_bytes - event.observed_bytes;
 
-        if (values.size() != event.input_bytes && (values.size() != data || !reads))
+        // Its inputs, with its game time if it is timed (a held mark's response, docs/storage.md), or its data alone
+        // with `reads`.
+        const auto whole = values.size() == values_bytes(event);
+
+        if (values.size() != event.input_bytes && !whole && (values.size() != data || !reads))
             return std::nullopt;
 
         std::ranges::copy(values, out.begin());
@@ -1443,7 +1516,7 @@ class JsGame final {
                 store_value(out, m_captures[observation.capture].at(0), reads->physical(observation.code));
         }
 
-        if (event.timed)
+        if (event.timed && !whole)
             store_value(out, {.offset = event.input_bytes, .width = 4}, game_time);
 
         return Call{.entry = entry, .code = type, .values = out.first(values_bytes(event))};
@@ -1501,8 +1574,9 @@ class JsGame final {
         ++m_logic_calls;
         const auto code = static_cast<std::uint32_t>(*index + 1);
         const auto guarded = phases == Phases::Both || phases == Phases::Guard;
-        // A guard that read a container past its size is false (docs/storage.md).
-        if (guarded && (!handle(code, 0) || !m_valid))
+        // A guard that read a container past its size is false (docs/storage.md). It holds only if it holds on every
+        // outcome of what open transactions hold back.
+        if (guarded && tested(code, true) != true)
             return Outcome::Refused;
 
         if (phases == Phases::Guard)
@@ -1543,15 +1617,53 @@ class JsGame final {
         if (entry.arm_count == 0)
             return code;
 
+        // An arm whose test holds on some outcomes of what open transactions hold back and not on others refuses the
+        // rule, so that replay, which knows of none, takes the arm the device took.
         for (std::uint32_t arm = entry.next_arm; arm < std::uint32_t{entry.next_arm} + entry.arm_count; ++arm) {
-            m_valid = true;
-            ++m_logic_calls;
+            const auto holds = tested(arm);
 
-            if (handle(arm, 0) && m_valid)
-                return arm;
+            if (holds != false)
+                return holds ? std::optional(arm) : std::nullopt;
         }
 
         return std::nullopt;
+    }
+
+    /**
+     * The guard of handler `code` on the state before the running event and on each of the context's outcomes
+     * (`Outcomes`): true if it holds on all of them, false if on none, nothing if it differs. `counted`: its first run was counted in `logic_calls` already.
+     */
+    std::optional<bool> tested(std::uint32_t code, bool counted = false) {
+        const auto once = [&] {
+            m_valid = true;
+            m_logic_calls += counted ? 0 : 1;
+            counted = false;
+            const auto holds = handle(code, 0) && m_valid;
+            m_valid = true;
+            return holds;
+        };
+
+        const auto holds = once();
+        const auto* outcomes = m_context.outcomes;
+
+        if (!outcomes)
+            return holds;
+
+        const auto* before = m_before;
+        State outcome{};
+        std::optional<bool> out = holds;
+
+        for (std::size_t i = 0; i < outcomes->count() && out; ++i) {
+            outcome = *before;
+            outcomes->make(i, outcome);
+            m_before = &outcome;
+
+            if (once() != holds)
+                out.reset();
+        }
+
+        m_before = before;
+        return out;
     }
 
     /// Logic registers first and is sealed before the device adapter runs, so the device adapter cannot add or replace
@@ -1564,6 +1676,7 @@ class JsGame final {
         bool readonly = false;
         FieldScope scope = FieldScope::Local;
         std::uint8_t offset = 0; ///< Its first byte in the state; it ends where the next field begins.
+        bool whole = false;      ///< Written whole, never by amounts: a Flag, or a scheduled event's due time.
     };
 
     static constexpr std::uint16_t no_due_field = 0xffff;
@@ -2117,7 +2230,10 @@ class JsGame final {
                 return;
             }
 
-            if (!kind.isUndefined()) {
+            // A scalar field written whole (6): a Flag, which a held write sets rather than adds to.
+            const auto whole = !kind.isUndefined() && word(kind.to<double>()) == 6;
+
+            if (!kind.isUndefined() && !whole) {
                 const ContainerLayout layout{.kind = static_cast<ContainerKind>(word(kind.to<double>())),
                                              .capacity = static_cast<std::uint8_t>(at(0)),
                                              .bits = static_cast<std::uint8_t>(at(1)),
@@ -2141,6 +2257,7 @@ class JsGame final {
                 throw std::runtime_error("field capacity or ordering");
 
             m_fields[index] = read_definition(data);
+            m_fields[index].whole = whole;
             place(data, m_fields[index], 1);
             m_field_bytes = m_state_bytes;
             ++m_field_count;
@@ -2534,6 +2651,7 @@ class JsGame final {
                 throw std::runtime_error("invalid schedule descriptor");
 
             operation.due_field = static_cast<std::uint16_t>(field);
+            m_fields[field].whole = true;
         }));
         // The root class's last event is the organizer's change of a runtime param, which pushes timeline event `type`:
         // param(event, type, [name, start]).
@@ -3287,13 +3405,23 @@ class JsGame final {
             throw std::runtime_error("container mutation outside action or bounds");
 
         const auto& layout = m_containers[index];
-        if (kind == 2)
-            return container::clear(*m_state, layout);
+        const Write write{.kind = kind == 0   ? Write::Kind::Append
+                                  : kind == 1 ? Write::Kind::Pop
+                                  : kind == 2 ? Write::Kind::Clear
+                                              : Write::Kind::Put,
+                          .target = static_cast<std::uint8_t>(index),
+                          .at = static_cast<std::uint8_t>(kind == 3 ? at : 0),
+                          .value = kind == 0 || kind == 3 ? value : 0};
 
-        if (!(kind == 0   ? container::append(*m_state, layout, value)
-              : kind == 1 ? container::pop(*m_state, layout)
-                          : container::put(*m_state, layout, at, value)))
+        if (kind == 2)
+            container::clear(*m_state, layout);
+        else if (!(kind == 0   ? container::append(*m_state, layout, value)
+                   : kind == 1 ? container::pop(*m_state, layout)
+                               : container::put(*m_state, layout, at, value)))
             m_valid = false;
+
+        if (m_valid && m_effects)
+            m_effects->wrote(write);
     }
 
     /// Words of a line of the callback table (`m_callbacks`), or of another list.
@@ -4090,6 +4218,9 @@ class JsGame final {
 
         if (m_valid && !assign(*m_state, index, value))
             m_valid = false;
+
+        if (m_valid && m_effects && m_abi == partial_abi && !param && !quantity(index))
+            m_effects->wrote({.kind = Write::Kind::Set, .target = static_cast<std::uint8_t>(index), .value = value});
     }
 
     /// Whether writes to field `index` clamp to its bounds: a number's, in the partial-root runtime; a device id is not
@@ -4208,6 +4339,23 @@ class JsGame final {
                     lvar.kind == LvarKind::Max    ? std::max(component, value)
                     : lvar.kind == LvarKind::Flag ? 1u
                                                   : component + value);
+
+        if (m_effects && lvar.kind != LvarKind::Counter)
+            m_effects->wrote({.kind = lvar.kind == LvarKind::Max ? Write::Kind::Max : Write::Kind::Raise,
+                              .target = static_cast<std::uint8_t>(m_field_count + component_index(target, index)),
+                              .value = value});
+    }
+
+    /// The index among the own components (`component`) of `target`'s slot `slot`.
+    std::size_t component_index(std::uint32_t target, std::uint32_t slot) const {
+        std::size_t index = slot;
+
+        for (std::size_t i = 0; i < target; ++i) {
+            if (m_lvars[i].component != no_component)
+                index += m_lvars[i].slots;
+        }
+
+        return index;
     }
 
     /// A request (`Entry::Request`) or timeline event (`Entry::Reaction`) from a partial-root runtime action, in its

@@ -71,9 +71,10 @@ constexpr std::uint32_t give_up_ms = 20'000;
 /// the transactions; the stall's advertised `open`.
 constexpr std::size_t Stall = 0, Trader = 1;
 enum StallWord : std::size_t { StallCoins, StallGems, StallGold, StallGoods, Made, StallOpen, Used };
-enum StallZWord : std::size_t { ZPrice = 7, ZStock };
-enum TraderWord : std::size_t { Coins, Earned, Gems, Gold, Goods, Leaking, Spent, Tapped, Tip, Wealth, Bid, Who };
-constexpr std::uint8_t mix = 3, sell = 5, swap = 6, tip = 7, vend = 8, ward = 9, quote = 13, stock = 14; // Coded in the order the rules are read, by name.
+enum StallZWord : std::size_t { ZPrice = 7, ZStock, ZBuyer, ZRang, ZSeen, ZSold };
+enum TraderWord : std::size_t { Coins, Earned, Gems, Gold, Goods, Leaking, Spent, Tapped, Tip, Wealth, Bid, Who, Key };
+constexpr std::uint8_t mix = 3, sell = 5, swap = 6, tip = 7, vend = 8, ward = 9, quote = 13, stock = 14, keep = 15,
+                       kept = 16; // Coded in the order the rules are read, by name.
 constexpr std::uint32_t stall_open_code = 0x10006;
 
 /// The teammates test game's codes: its one class, its state words in name order, and its one transaction.
@@ -424,7 +425,7 @@ struct World {
         }
     }
 
-    /// 100 ms: each device ticks (unless paused), gives up what is past its time, reports, advertises and exchanges.
+    /// 100 ms: each device ticks and fires its due timers (unless paused), gives up what is past its time, reports, advertises and exchanges.
     void step() {
         now += 100;
         game += paused ? 0 : 100;
@@ -434,8 +435,10 @@ struct World {
                 continue;
 
             powered(*device, [&] {
-                if (!paused)
+                if (!paused) {
                     device->play->tick(time());
+                    device->play->due(time());
+                }
 
                 device->play->expire(time());
             });
@@ -2308,6 +2311,176 @@ void held_back(const Loader& load) {
     }
 }
 
+/**
+ * A held response writes what is not an amount (barter `zzkeep`, loss, and `zzkept`, doubling): the stall sells its one
+ * key, raising `zzsold`, setting the buyer's id, appending to its log and starting its bell, all held back and unshown
+ * until the trader confirms, made when the part settles, dropped when it is declined; in doubt (given up, also after a
+ * reboot while held) as `Replay::in_doubt` says, which waits for the owner's decision. A test of a field a held part
+ * writes holds only if it holds on every outcome: a second buyer's response and the stall's own rules are refused
+ * meanwhile (docs/rules.md#transactions).
+ */
+void held_writes(const Loader& load) {
+    const auto log = [](const Device& stall) {
+        return bayou::container::size(stall.play->state(), stall.game->containers()[0]);
+    };
+    // The stall's writes, all made or none: the Flag, the buyer, the log, the bell's ring by `rang`.
+    const auto written = [&](const Device& stall, bool made, std::uint32_t buyer, unsigned rang) {
+        return stall[ZSold] == (made ? 1u : 0u) && stall[ZBuyer] == (made ? buyer : 0u) &&
+               log(stall) == (made ? 1u : 0u) && stall[ZRang] == rang &&
+               (!made || bayou::container::element(stall.play->state(), stall.game->containers()[0], 0) == 7);
+    };
+    const auto confirms = [](const Device&, std::uint8_t tag, Kind kind) {
+        return tag == partial::AnswerFrame::tag && (kind == Kind::Confirm || kind == Kind::Decline);
+    };
+
+    {
+        Barter b(load);
+        require(b.stall.game->placement(ZBuyer).width == 6 && b.stall.game->field(ZSold).max == 1 &&
+                    !b.stall.game->quantity(ZSold) && !b.stall.game->quantity(ZBuyer) && b.stall.game->quantity(ZRang),
+                "the barter stall's words");
+    }
+
+    for (const auto type : {keep, kept}) {
+        const auto* event = type == keep ? "zzkeep" : "zzkept";
+        bool doubt = false;
+
+        {
+            Barter probe(load);
+            doubt = partial::Replay::in_doubt(*probe.stall.game->transaction(type, Role::Responder));
+        }
+
+        { // Made: held and unshown, then made at the settle; the bell, whose time passed while held, rings right after.
+            Barter b(load);
+            b.world.drop = confirms;
+            b.press(b.trader, event);
+            require(b.world.until([&] { return b.stall.escrows(type, Role::Responder) == 1; }), "the stall holds its half");
+            require(written(b.stall, false, 0, 0), "held back, unshown");
+            require(b.world.press(b.stall, "zzfill") == Play::Result::Refused &&
+                        b.world.press(b.stall, "zzlook") == Play::Result::Refused,
+                    "its own rules that test what the held part writes are refused meanwhile");
+            b.world.run(4000);
+            require(b.stall[ZRang] == 0, "the bell waits for the settle");
+            b.world.drop = nullptr;
+            require(b.world.until([&] { return b.stall.escrows(type, Role::Responder) == 0; }), "the part settles");
+            b.world.run(1500);
+            require(written(b.stall, true, b.trader.owner, 1) && b.trader[Key] == 1, "made, and the bell rang");
+
+            for (const auto again : {false, true}) {
+                if (again)
+                    b.world.restart(b.stall);
+
+                require(written(b.stall, true, b.trader.owner, 1), "replayed alike from the ending's writes");
+            }
+        }
+        { // Unmade: the trader declines on the stall's price, so the stall drops its writes.
+            Barter b(load);
+            b.press(b.stall, "zdear");
+            b.press(b.trader, "spend", 2);
+            b.world.drop = confirms;
+            b.press(b.trader, event);
+            require(b.world.until([&] { return b.stall.escrows(type, Role::Responder) == 1; }), "the stall holds its half");
+            b.world.drop = nullptr;
+            require(b.world.until([&] { return b.stall.escrows(type, Role::Responder) == 0; }), "the part ends");
+            b.world.run(4000);
+            require(written(b.stall, false, 0, 0) && b.trader[Key] == 0, "declined: nothing written, no bell");
+            require(b.world.press(b.stall, "zzfill") == Play::Result::Applied, "and its own rules pass again");
+            b.world.restart(b.stall);
+            require(written(b.stall, false, 0, 0) && b.stall[ZSeen] == 1, "replayed alike");
+        }
+        for (const auto snapshot : {false, true}) { // A reboot while held ends the part in doubt.
+            Barter b(load);
+            b.world.drop = confirms;
+
+            if (snapshot)
+                b.stall.play->snapshot_every = 1;
+
+            b.press(b.trader, event);
+            require(b.world.until([&] { return b.stall.escrows(type, Role::Responder) == 1; }), "the stall holds its half");
+
+            // Past a snapshot the held mark is journaled again with its writes.
+            if (snapshot)
+                b.press(b.stall, "make");
+
+            // The first expire after the boot gives it up, before a confirm the trader still owes comes.
+            b.world.restart(b.stall);
+            b.world.run(500);
+            b.world.drop = nullptr;
+            b.world.run(give_up_ms + 4000);
+            require(b.stall.escrows(type, Role::Responder) == 0 && b.trader[Key] == 1, "given up at boot; the trader settled");
+            require(written(b.stall, doubt, b.trader.owner, doubt ? 1 : 0), "its writes as the doubt rule says");
+            b.world.restart(b.stall);
+            require(written(b.stall, doubt, b.trader.owner, doubt ? 1 : 0), "replayed alike");
+        }
+        // The crash table's rows of the held writes: the stall's accept lost, they part (0), the trader dies (1), the
+        // stall dies (2), or nothing fails (3). The trader's key comes when the accept does: a stall that rebooted does
+        // not answer the offer again, as its accept carried an answer, which its ending no longer holds.
+        for (const auto part : {0, 1, 2, 3}) {
+            Barter b(load);
+            b.world.drop = [](const Device& from, std::uint8_t tag, Kind) {
+                return from.type == Stall && tag == partial::AnswerFrame::tag;
+            };
+            b.press(b.trader, event);
+            require(b.world.until([&] { return b.stall.escrows(type, Role::Responder) == 1; }), "the stall holds its half");
+
+            if (part == 0)
+                b.world.x[10] = 100;
+            else if (part == 1)
+                b.world.restart(b.trader);
+            else if (part == 2)
+                b.world.restart(b.stall);
+
+            b.world.drop = nullptr;
+            b.world.run(2 * give_up_ms + 2000);
+            const auto made = part == 3 || doubt;
+            require(written(b.stall, made, b.trader.owner, made ? 1 : 0) && b.trader[Key] == (part == 3 ? 1u : 0u),
+                    "a held part's writes are made when it settles, and in doubt as the doubt rule says");
+        }
+    }
+
+    { // Two buyers, one key: the second response's test fails on the outcome where the first settles.
+        World world(load, true);
+        auto& first = world.add(Trader, 10, 0);
+        auto& second = world.add(Trader, 11, 0);
+        auto& stall = world.add(Stall, 20, 1);
+        world.start();
+        world.run(2000);
+        world.drop = confirms;
+        require(world.press(first, "zzkeep") == Play::Result::Applied, "the first buyer asks");
+        require(world.until([&] { return stall.escrows(keep, Role::Responder) == 1; }), "the stall holds the key for it");
+        require(world.press(second, "zzkeep") == Play::Result::Applied, "the second asks");
+        require(world.until([&] { return second.escrows(keep, Role::Initiator) == 0; }), "and is answered");
+        require(second.failure() == tet::FailedTrade::Why::Refused && stall.escrows(keep, Role::Responder) == 1,
+                "refused while the first is held");
+        world.drop = nullptr;
+        require(world.until([&] { return stall.escrows(keep, Role::Responder) == 0; }), "the first settles");
+        require(stall[ZSold] == 1 && stall[ZBuyer] == first.owner && first[Key] == 1 && second[Key] == 0,
+                "only one key leaves");
+    }
+    { // Two held parts that set one field and append to one log (`zzkept` tests nothing): a test of the field holds only
+      // if it holds on each of the 4 outcomes; at the settles both appends land and the later set wins.
+        World world(load, true);
+        auto& first = world.add(Trader, 10, 0);
+        auto& second = world.add(Trader, 11, 0);
+        auto& stall = world.add(Stall, 20, 1);
+        world.start();
+        world.run(2000);
+        world.drop = confirms;
+        require(world.press(first, "zzkept") == Play::Result::Applied, "the first buys");
+        require(world.until([&] { return stall.escrows(kept, Role::Responder) == 1; }), "held");
+        require(world.press(second, "zzkept") == Play::Result::Applied, "the second buys");
+        require(world.until([&] { return stall.escrows(kept, Role::Responder) == 2; }), "both held at once");
+        require(stall[ZBuyer] == 0 && world.press(stall, "zzlook") == Play::Result::Refused,
+                "a test of the field, true as committed, is refused for the outcomes where a set lands");
+        world.drop = nullptr;
+        require(world.until([&] { return stall.escrows(kept, Role::Responder) == 0; }), "both settle");
+        const auto buyer = stall[ZBuyer];
+        require((buyer == first.owner || buyer == second.owner) && first[Key] == 1 && second[Key] == 1 && log(stall) == 2,
+                "the later settle's value, and both appends");
+        world.restart(stall);
+        require(stall[ZBuyer] == buyer && log(stall) == 2, "replayed alike");
+    }
+}
+
 } // namespace
 
 /**
@@ -2421,6 +2594,7 @@ int main(int argc, char** argv) {
     confirm_lost_both_ways(barter);
     crash_table(barter);
     held_back(barter);
+    held_writes(barter);
     answer_frames();
     messages(barter);
 

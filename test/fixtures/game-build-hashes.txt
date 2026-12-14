@@ -1,12 +1,12 @@
-barter message GAME1015 ts/games/barter/game.ts:125:22 The timeline holds at least 193 timeline events of the widest type, "round" (7 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
-barter warning GAME1015 ts/games/barter/game.ts:125:22 Timeline event "round" may be pushed an unbounded number of times in one session (after again [game.ts:126] emit "round", a later root input can emit "round" again); once the timeline is full the root refuses further pushes and the game goes on without them.
-barter warning GAME1019 ts/games/barter/game.ts:99:16 Class trader's JS callbacks (6) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
-barter/class-1.js d3a4659ba383abc8fe29a5139b16890bea19b71e5822b0ca15785d2765c9a4a6
-barter/class-2.js 7baf1dc6352824ab30f6de01e7a7cfc9434e201f501ffdbcaf0d406fc48223cd
+barter message GAME1015 ts/games/barter/game.ts:150:22 The timeline holds at least 193 timeline events of the widest type, "round" (7 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
+barter warning GAME1015 ts/games/barter/game.ts:150:22 Timeline event "round" may be pushed an unbounded number of times in one session (after again [game.ts:151] emit "round", a later root input can emit "round" again); once the timeline is full the root refuses further pushes and the game goes on without them.
+barter warning GAME1019 ts/games/barter/game.ts:105:16 Class trader's JS callbacks (6) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
+barter/class-1.js 8f705cd7b0a6f3934cc0bf79d6df03a86a1e66712e5c32f7945bda8e02e3939c
+barter/class-2.js 2e4494553e81fd913de05a3654a9ca3e2f96cddb7aadfbcb3737ead2f9a2660c
 barter/class-3.js 91fdc326b5873ce09ac4012d85942145acbe81693300aad0c3b35141f496fb68
-barter/adapter-stall-generic.js b6248fb5ab954ef433b73aabb4f33c70e6c636e5d9b98a0d67ca2e24ff500b61
-barter/adapter-trader-generic.js c9261401df8a0eec0683bdc4dc11419c21d2daf7275fb81a99ef2e5d728a9a4a
-barter/package.bin 23c907ead26045c37de2f3af189dc49c3ee26b13dde8b7677ce685593212a2f0
+barter/adapter-stall-generic.js 6bfc1a235f6aad54a2bd8144ed830d252d37916239781dc59fd02e32bb51cab0
+barter/adapter-trader-generic.js e3c241a81217ed7ac9e90257a6451f73c9ad278fdd5251e10e3875f09d4f88d0
+barter/package.bin 1c163f545eb7a340f221276cc6dac1ebf56e5dae48307f07f8c920379b08845a
 callbacks warning GAME1019 ts/games/callbacks/game.ts:30:42 Class player's JS callbacks (4) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 callbacks/class-1.js 42577c09ab2909328d11fbbb5921549b5661b5ac046fe369ae3823ce16def796
 callbacks/class-2.js ad273d01a38d3b3935902bf1d012503523257d36e8003cc28c8d855fd404838a
@@ -211,18 +211,18 @@ snake/adapter-game-logic-v2.0.js 4c9aa40ee01978678dbb18f1241512c2244635ddb8e89cf
 snake/adapter-game-logic-v2.1.js 4c9aa40ee01978678dbb18f1241512c2244635ddb8e89cffd98b552ef473bcc8
 snake/package.bin 27561abf4a5207ada60da0aa455fd9d27e34e08abd20f8b0fe8d3e1c1ef8aa78
 snake/setup-1.json faa777204ce068c5891a5b9246d1f4f96f3bba433db877d42ac822e5d9d537e9
-stress-games/quest/class-1.js f6449b747253952bb87f91d0782cadda7e6f1f9485f44e3feeb3ef76f3f06a2f
-stress-games/quest/class-2.js 614ad31f38607fb270611ac97debe82f00f2f68da1f40f325796f1f2152b6b62
+stress-games/quest/class-1.js 7aa03d3428db902f7b85c5308e3bf5e34ee7fb9f37382c1b8ff8192c69bbf96a
+stress-games/quest/class-2.js b4d1e3e1775e37dfcc72f0afd684c6dde3052a9291fb0298023fc55f3bd29762
 stress-games/quest/class-3.js 75f3df03131a6f2861c3e77cd519dcc4782d7fbcac8aa8f28f9375fe130d6cd5
-stress-games/quest/package.bin 15ac7ad1b97fa5688b438845249da6b97989535f535749da7f855187ab71a308
-stress-games/survival/class-1.js e4723d366d1448e97e93a675d9460145b08bcca60f51313846e6223c2185789a
-stress-games/survival/class-2.js 6420e66ed0bb09d43affff801a435ecfc2ecd3f7cfe3619a91c292f89e2478da
+stress-games/quest/package.bin 7011451e38d287760303457a2401619f9c903998ef1d4d00df760fa5809a5486
+stress-games/survival/class-1.js 811ec4704881bff99bf4bd31d377dcecc3621078189dae7d9326722224562876
+stress-games/survival/class-2.js ea7fa03792318298919eeeda04372d471176d3bdc5b463d338d53b5f90573955
 stress-games/survival/class-3.js a6cd5b2698ada136eef66c03d5123b1c70d3e5a7c24dd8f5e564294bfb67b730
-stress-games/survival/package.bin fefaa2aa7dbc19ce595b370f667a3f333ce5beea8e3be2a813893ee13f72e40d
-stress-games/territory/class-1.js cb8f7f57ab8d88a087038e5612e876a13cfb4b3f61ad46851540f884925e59be
-stress-games/territory/class-2.js add982761c910bfc6f0c2c5319896a33c23fb85c1ac84c863666593d220ece7e
+stress-games/survival/package.bin fafe9ff763df5815f24c59d8c72bd3f299f1c178cd77126276d02ce7ce38a547
+stress-games/territory/class-1.js 11cbcffd4616bf5d89ac37bc4476f3dc5c35e6abc5120295d2c3e3c8214bb129
+stress-games/territory/class-2.js 4238c035fc2f2d99203ca42a98b77fac16ccb4b87e14959469aadc388164defa
 stress-games/territory/class-3.js faef75b1c35b0714bb972d7580fb029ea22cab90449f7ea8b7a4e3c90a1dd971
-stress-games/territory/package.bin 777d907296b84929357495f414f08c161c5c60c922e9257fbde75b0e34df2266
+stress-games/territory/package.bin 2ed2b28e4fb2da5bc3fa6e3d5aef7c121b7eb15e93e5bbad48a6c823bd6cfe90
 teammates/class-1.js ed450c3a045dbfabc88b2977871e73a6a7fcf18510da14bd0eab18aaad1e430c
 teammates/class-2.js ad273d01a38d3b3935902bf1d012503523257d36e8003cc28c8d855fd404838a
 teammates/adapter-player-generic.js dcc1b1a71d93fa37d136fdc22f328bc254f0857d45098892cc64d3ce9d977297

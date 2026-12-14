@@ -189,6 +189,7 @@ class Host {
         std::vector<shared::Part> parts;
         std::vector<std::uint8_t> answer; ///< A responder's answer entry's answer (`replied`).
         bool replied = false;
+        std::vector<Write> writes; ///< What it wrote of values that are not amounts, in order (`Effects::wrote`).
 
         void request(std::uint32_t type, std::span<const std::uint8_t> data) override {
             requests.push_back({type, {data.begin(), data.end()}});
@@ -205,6 +206,10 @@ class Host {
 
         void share(const shared::Part& part) override {
             parts.push_back(part);
+        }
+
+        void wrote(const Write& write) override {
+            writes.push_back(write);
         }
 
         void reply(std::uint32_t, std::span<const std::uint8_t> values) override {

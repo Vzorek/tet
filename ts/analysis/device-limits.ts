@@ -36,8 +36,10 @@ export const deviceLimits = {
   neighborhoodBytes: 8192,
   neighborBytes: 26,
   transactionBytes: 2048,
-  transactionTableBytes: 828,
+  transactionTableBytes: 1036,
   initiatorBytes: 15,
+  /** Bytes of the writes one held part of a transaction holds back of values that are not amounts (`held_write_bytes`). */
+  heldWriteBytes: 48,
 } as const;
 
 /** The engine's memory for a class's logic and its adapter (`JsGame::arena_bytes`), and for the guest classes it hosts. */

@@ -24,6 +24,7 @@ test("the build's device limits are the firmware's", async () => {
     transactionBytes: constants.get("transaction_bytes"),
     transactionTableBytes: constants.get("transaction_table_bytes"),
     initiatorBytes: constants.get("initiator_bytes"),
+    heldWriteBytes: constants.get("held_write_bytes"),
   }, deviceLimits);
 });
 

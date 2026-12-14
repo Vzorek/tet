@@ -2966,13 +2966,13 @@ export function readDeviceClasses(
         }
         carry(action.value, request, false);
       }
-      // A response that writes anything holds it back until the initiator confirms (docs/rules.md#transactions).
+      // A response that writes anything holds it back until the initiator confirms, any write
+      // (docs/rules.md#transactions).
       let writes = false;
       if (response) {
         const { condition, action } = halfOf(response);
         for (const item of [condition, action]) carry(item?.value, response, true);
         writes = flatten(action, step => step, maxElements, () => undefined).length > 0;
-        if (writes) holdsBack(action.value, response);
       }
 
       // Its messages: the offer, computed here in the initiator's event after the data; the answer, declared here and
@@ -3046,7 +3046,7 @@ export function readDeviceClasses(
     }
 
     /**
-     * Refuses a change that a half holding its changes back cannot hold (docs/architecture.md):
+     * Refuses a change that a request, which holds its changes back as differences, cannot hold (docs/architecture.md):
      * only a number's or a counter's is a difference. A JS callback's is found when it runs.
      */
     function holdsBack(value: unknown, half: Call, seen = new Set<unknown>()): void {
@@ -3061,6 +3061,23 @@ export function readDeviceClasses(
       }
       for (const item of call.args) holdsBack(item, half, seen);
       holdsBack(call.owner, half, seen);
+    }
+
+    /** The bytes `apply` may hold back of writes that are not amounts (`deviceLimits.heldWriteBytes`), as the runtime encodes them. */
+    function heldWriteBytes(apply: readonly Action[]): number {
+      return apply.reduce((sum, item) => {
+        const field = item.kind === "set" ? game.fields[item.code - 1] : undefined;
+        const container = item.kind === "append" || item.kind === "put" || item.kind === "pop" || item.kind === "clear"
+          ? game.containers?.[item.code - 1] : undefined;
+        const target = item.kind === "contribute" ? game.targets[item.code - 1] : undefined;
+        if (field && (field.codecKind === "device" || field.codecKind === "flag" || field.name.endsWith("__due"))) {
+          return sum + 2 + (field.codecKind === "device" ? 6 : field.codecKind === "flag" ? 1 : 4);
+        }
+        if (item.kind === "schedule") return sum + 6;
+        if (container) return sum + 2 + (item.kind === "put" ? 1 : 0) + (item.kind === "append" || item.kind === "put" ? Math.ceil(container.bits / 8) : 0);
+        if (target && target.kind !== "counter") return sum + 2 + (target.kind === "max" ? 4 : 0);
+        return sum;
+      }, 0);
     }
 
     /**
@@ -3103,9 +3120,9 @@ export function readDeviceClasses(
       switch (kind) {
         case "Timer.start": case "Timer.cancel": {
           // A reaction schedules from the game time its device records in the L record.
-          if (kind === "Timer.start" && (context === "rule" || context === "transaction")) {
-            fail(call, `${context === "rule" ? "Request" : "A transaction's"} rules start no timer: their record holds no ` +
-              "game time to count from; they may cancel one.");
+          // A response records the game time it accepted at, and a request starts none (`holdsBack`).
+          if (kind === "Timer.start" && context === "rule") {
+            fail(call, "Request rules start no timer: their record holds no game time to count from; they may cancel one.");
           }
           const timer = callOf(call.owner)!;
           if (timer.owner !== definition) fail(call, "A rule starts and cancels its own class's timers.");
@@ -3630,14 +3647,15 @@ export function readDeviceClasses(
         ...(timed ? { timed } : {}), ...(physical.length ? { physical } : {}) });
     }
 
-    // Events and reactions may start a timer.
-    for (const name of dueFields.keys()) {
-      if (!scheduled.has(name)) {
-        fail(callOf(events.get(names.find(key => eventOf(key) === name)!)!.args[0])!, `Nothing starts the timer "${name}": no event or reaction has ${name}.start(ms).`);
+    // Events, reactions and responses may start a timer: checked once the transactions' parts are lowered.
+    return () => {
+      transactionParts();
+      for (const name of dueFields.keys()) {
+        if (!scheduled.has(name)) {
+          fail(callOf(events.get(names.find(key => eventOf(key) === name)!)!.args[0])!, `Nothing starts the timer "${name}": no event, reaction or response has ${name}.start(ms).`);
+        }
       }
-    }
-
-    return () => transactionParts();
+    };
 
     /**
      * This class's parts in transactions, by code and role: the responder's rule, the initiator's on a yes and on an
@@ -3690,6 +3708,13 @@ export function readDeviceClasses(
             ...apply.filter(item => item.kind === "contribute").map(item => `lvar ${item.code} ${JSON.stringify(item.slot)}`)]);
           if (held && changed.size > maxTransactionChanges) {
             fail(action, `A transaction's half changes at most ${maxTransactionChanges} values; this one changes ${changed.size}.`);
+          }
+          // Its writes of values that are not amounts ride in its held mark and its ending, as the runtime encodes
+          // them (`partial::Writes`): a kind and a target byte, a put's element, and the value at its bytes.
+          const bytes = heldWriteBytes(apply);
+          if (response && bytes > deviceLimits.heldWriteBytes) {
+            fail(action, `A response holds back at most ${deviceLimits.heldWriteBytes} bytes of writes that are not amounts ` +
+              `(device ids, Flags, timers, lists, logs); this one may hold ${bytes}.`);
           }
           if (apply.some(item => writes.includes(item.kind) && game.fields[item.code - 1]?.scope === "global")) {
             fail(action, "A transaction's rules write local fields only: a global write there is refused for now.");

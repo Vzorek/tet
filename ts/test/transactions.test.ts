@@ -380,6 +380,21 @@ test("a half changes no value of the game under either root, but the event besid
   }
 });
 
+test("a response may write anything: held back, a timer's start records the time it accepted at", async () => {
+  const { games, errors } = await read(game(`const bell = charger.timer("bell");
+charger.on(bell, charger.state.local.last.set(1));
+pack.on("buy", transaction({ onPart: "loss" }).request(pack.state.local.points.subtract(1))
+  .response([charger.state.local.zflag.raise(), bell.start(seconds(2)),
+    ${Array(13).fill("charger.state.local.zflag.raise()").join(", ")}])).precondition(shop);`));
+  assert.deepEqual(errors, []);
+  const charger = named(games!, "charger");
+  assert.equal(part(games!, "charger").writes, true, "it holds its part back");
+  const source = partialGameSource(charger, []);
+  const respond = /api\.respond\((\d+), 1\);/.exec(source)!;
+  assert.match(source, new RegExp(`api\\.recordTime\\(${respond[1]}\\);`), "the response records its game time");
+  assert.match(source, /api\.field\(\[[\d,]+\], 6\);/, "the Flag is written whole");
+});
+
 test("the build refuses transactions outside the rules", async () => {
   const on = (chain: string, condition = "shop", options = `onPart: "loss"`) =>
     `pack.on("buy", transaction({ ${options} })${chain}).precondition(${condition});`;
@@ -396,7 +411,8 @@ test("the build refuses transactions outside the rules", async () => {
     // What a half holds back is amounts; a half of which nothing is held back may change anything.
     [on(".request(pack.state.local.seen.set(shop.id))"), /A request's changes are held back until the other side answers, as amounts/],
     [on(".request(pack.state.local.log.append(1))"), /A request's changes are held back/],
-    [on(".response(charger.state.local.zflag.raise())"), /A response's changes are held back/],
+    // A response holds any write back, those that are no amounts up to 48 bytes: a Flag's raise takes 3.
+    [on(`.response([${Array(17).fill("charger.state.local.zflag.raise()").join(", ")}])`), /A response holds back at most 48 bytes/],
     [on(".response([])"), /This transaction does nothing/],
     [on(".response([]).response([])" + request), /A transaction has one response/],
     [on(".request(guards().when(pack.state.local.points.atLeast(1), pack.state.local.points.subtract(1)))"), /A request does not branch/],

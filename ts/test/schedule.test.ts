@@ -128,7 +128,7 @@ player.on("arm", alarm.start(seconds(5))).precondition(player.state.local.rings.
 player.on(alarm, ring).precondition(player.state.local.rings.atLeast(0));
 `), "");
   assert.match(await buildErrors(`player.on(player.timer("ring"), ring);\n`),
-    /Nothing starts the timer "ring": no event or reaction has ring\.start\(ms\)/);
+    /Nothing starts the timer "ring": no event, reaction or response has ring\.start\(ms\)/);
   // One whose rule branches, and one that is only cancelled.
   assert.match(await buildErrors(`player.on(player.timer("ring"), guards().when(player.state.local.rings.atLeast(1), ring).else(ring));\n`),
     /Nothing starts the timer "ring"/);

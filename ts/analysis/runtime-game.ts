@@ -44,13 +44,17 @@ export function ownComponents(game: GameModel): number[] {
  * responder's rule then the physical values it reads.
  */
 export function transactionRules(game: GameModel): { kind: "respond" | "answer" | "settled" | "check"; code: number;
-  captures: Capture[]; predicates: number[]; apply: Action[]; arms?: RuleArm[]; reply?: Operand[]; late?: boolean }[] {
+  captures: Capture[]; predicates: number[]; apply: Action[]; arms?: RuleArm[]; reply?: Operand[]; late?: boolean;
+  timed?: boolean }[] {
   return (game.transactions ?? []).flatMap(part => {
     const sent = [...part.data, ...part.offer ?? []];
     const all = [...sent, ...part.answer ?? []];
     return [
+      // A response that starts a timer or stamps a log's time records the game time it accepted at.
       ...part.respond ? [{ kind: "respond" as const, code: part.code, captures: [...sent, ...part.respond.physical ?? []],
-        predicates: part.respond.predicates, apply: part.respond.apply, arms: part.respond.arms }] : [],
+        predicates: part.respond.predicates, apply: part.respond.apply, arms: part.respond.arms,
+        timed: [part.respond, ...part.respond.arms ?? []].some(rule => rule.apply.some(item =>
+          item.kind === "schedule" || !!item.record?.some(entry => entry.time))) }] : [],
       ...part.reply ? [{ kind: "answer" as const, code: part.code, captures: sent, predicates: [], apply: [], reply: part.reply }] : [],
       ...part.settled ? [{ kind: "settled" as const, code: part.code, captures: all, predicates: [], ...part.settled }] : [],
       ...part.check ? [{ kind: "check" as const, code: part.code, captures: all, predicates: part.check.predicates, apply: [],
@@ -94,7 +98,8 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
   ];
   const layout = layoutOf(game);
   for (const [index, field] of game.fields.entries()) {
-    lines.push(`  api.field(${JSON.stringify(definition(game, field, index, placed(layout, index)))});`);
+    // A Flag is written whole (6): a transaction holds its raise back as a write, not an amount.
+    lines.push(`  api.field(${JSON.stringify(definition(game, field, index, placed(layout, index)))}${field.codecKind === "flag" ? ", 6" : ""});`);
   }
   containerFields(game, layout, lines);
   const ownList = ownComponents(game);
@@ -205,7 +210,7 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     const part = { respond: "respond", answer: "respond", settled: "settled", check: "settled" }[rule.kind];
     const which = rule.kind === "answer" ? ", 1" : rule.kind === "check" ? `, ${rule.late ? 2 : 1}` : "";
     lines.push(`  api.${part}(${entry}, ${rule.code}${which});`);
-    define(entry, rule.captures, false);
+    define(entry, rule.captures, !!rule.timed);
     addRule(rule, transactionMode);
     if (rule.reply) entries[entry - 1].reply = { code: rule.code, args: rule.reply };
   }

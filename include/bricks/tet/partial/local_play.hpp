@@ -729,13 +729,14 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         auto candidate = m_state;
         std::vector<std::uint8_t> words(offered.begin(), offered.end());
         std::vector<std::uint8_t> physical; // What the response read of the device: its held mark keeps it.
+        Writes writes;                      // What it writes of values that are not amounts.
 
         if (offer.give_up > time.game) {
             Live reads(m_interactions, time);
             std::optional<Game::Call> call;
 
             try {
-                call = m_game.respond(offer.type, offered, m_values, &reads);
+                call = m_game.respond(offer.type, offered, m_values, &reads, time.game);
             } catch (const std::runtime_error&) {
                 call.reset(); // A failed poll refuses, like a false guard.
             }
@@ -745,7 +746,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
             if (accepted) {
                 words.insert(words.end(), answer->begin(), answer->end());
-                accepted = decide(m_game, candidate, *call, context(0, initiator), reads);
+                accepted = decide(m_game, candidate, *call, context(0, initiator), reads, &writes);
             }
 
             if (accepted) {
@@ -768,9 +769,9 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         // A refused part did not happen: it journals nothing. An accepted part that holds nothing back journals its
         // ending before it answers; one that holds its part back journals its held mark.
         const auto ends = !accepted || !Replay::holds(*side);
-        const auto changes = ends ? Changes{} : Changes::between(m_game, m_state, candidate);
+        const auto held = ends ? Part{} : Part{.changes = Changes::between(m_game, m_state, candidate), .writes = writes};
 
-        if (accepted && (ends ? !finish(report, changes, time) : !hold(report, physical)))
+        if (accepted && (ends ? !finish(report, held, time) : !hold(report, physical)))
             return Result::Full;
 
         m_book.resolve(
@@ -786,7 +787,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
         // Applies nothing until its ending: its escrow holds its changes back, and its
         // accept goes out with the escrow's resends.
-        m_book.add(held_escrow(report, changes, later(time.game, side->give_up_ms)));
+        m_book.add(held_escrow(report, held, later(time.game, side->give_up_ms)));
         return Result::Applied;
     }
 
@@ -1103,6 +1104,51 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     std::optional<TickRun<Firing>> m_merge; ///< The open run of tick firings, applied but not journaled, if any.
     std::uint32_t m_made = 0;               ///< The session clock at the open run's first period.
     Transactions m_book;              ///< Escrows, closed and resolved transactions, answers owed.
+
+    /**
+     * The outcomes a live rule's tests must also hold on (`bayou::Outcomes`): of the open parts that hold back writes
+     * of values that are not amounts, each combination of them settled, those writes made in the parts' order on the
+     * state; numbers are bounded by their reservation instead. Replay has none: a rule whose test held on every outcome
+     * held on the state. At most `escrows` parts, so 2^4 − 1 outcomes besides the state.
+     */
+    class HeldOutcomes final : public bayou::Outcomes {
+      public:
+        HeldOutcomes(const Game& game, const Transactions& book) : m_game(game), m_book(book) {}
+
+        std::size_t count() const override {
+            return (std::size_t{1} << parts()) - 1;
+        }
+
+        void make(std::size_t index, std::span<std::uint8_t> state) const override {
+            const auto settled = index + 1;
+            std::size_t part = 0;
+            State made{};
+            std::ranges::copy(state.first(made.size()), made.begin());
+
+            for (const auto& escrow : m_book.escrows()) {
+                if (escrow.writes.empty())
+                    continue;
+
+                if ((settled >> part++) & 1)
+                    escrow.writes.apply(m_game, made);
+            }
+
+            std::ranges::copy(made, state.begin());
+        }
+
+      private:
+        static_assert(bayou::device_limits::escrows <= 4, "a test holds on at most 16 outcomes");
+
+        const Game& m_game;
+        const Transactions& m_book;
+
+        std::size_t parts() const {
+            return static_cast<std::size_t>(std::ranges::count_if(
+                m_book.escrows(), [](const Transactions::Escrow& escrow) { return !escrow.writes.empty(); }));
+        }
+    };
+
+    HeldOutcomes m_outcomes{m_game, m_book}; ///< What `context` gives a live rule's tests besides the state.
     Reserve m_reserve;                ///< What a rule run sees reserved (`context`).
     bool m_event_waits = false;       ///< The next timeline event waits for the open transactions: none is added.
     std::uint32_t m_failures = 0;           ///< Trades this device started that failed (`failures`).
@@ -1148,10 +1194,10 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
     /// Stages the ending of this device's part `report` of a transaction with a visit's guest, which makes `changes`,
     /// reading `reads`, as its next record.
-    void stage(Report report, const Changes& changes, const bayou::Reads& reads) {
+    void stage(Report report, const Part& part, const bayou::Reads& reads) {
         Candidate ending{.state = current()};
         report.visit = true;
-        const auto rest = ended(ending.state, report, changes, reads, ahead());
+        const auto rest = ended(ending.state, report, part, reads, ahead());
         const auto encoded = report.encode();
         std::vector<std::uint8_t> data(encoded.begin(), encoded.end());
         data.insert(data.end(), rest.begin(), rest.end());
@@ -1196,12 +1242,13 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         std::optional<Game::Call> call;
 
         try {
-            call = m_game.respond(start.type, sent, m_values, &*m_visit);
+            call = m_game.respond(start.type, sent, m_values, &*m_visit, m_visit->time.game);
         } catch (const std::runtime_error&) {
             call.reset(); // A failed poll refuses, like a false guard.
         }
 
-        auto accepted = answer && call && decide(m_game, trial, *call, own, *m_visit);
+        Writes writes;
+        auto accepted = answer && call && decide(m_game, trial, *call, own, *m_visit, &writes);
         const auto declined = accepted && (!changes || !tested(guest.game, guest.slot.state, *theirs, start.type, data,
                                                                guest.context(m_owner)));
         accepted = accepted && !declined;
@@ -1214,7 +1261,10 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         report.ending = Ending::Settled;
         report.sequence = guest.slot.events;
         report.counterpart = guest.card;
-        stage(report, Replay::holds(*side) ? Changes::between(m_game, current(), trial) : Changes{}, *m_visit);
+        stage(report,
+              Replay::holds(*side) ? Part{.changes = Changes::between(m_game, current(), trial), .writes = writes}
+                                   : Part{},
+              *m_visit);
 
         // The guest's part takes the next card event number, as any run of its logic.
         changes->apply(guest.game, guest.slot.state);
@@ -1284,7 +1334,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         report.role = Role::Initiator;
         report.ending = Ending::Settled;
         report.counterpart = guest.card;
-        stage(report, *changes, *m_visit);
+        stage(report, {.changes = *changes}, *m_visit);
         return true;
     }
 
@@ -1344,7 +1394,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                 .owner_identity = m_owner,
                 .outgoing = std::span(m_reserve.out).first(m_game.field_count()),
                 .incoming = std::span(m_reserve.in).first(m_game.field_count()),
-                .counterpart = counterpart};
+                .counterpart = counterpart,
+                .outcomes = m_outcomes.count() ? &m_outcomes : nullptr};
     }
 
     /**
@@ -1399,6 +1450,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         auto free = context();
         free.outgoing = {};
         free.incoming = {};
+        free.outcomes = nullptr;
 
         try {
             const auto reaction = m_game.reaction(type, data, game_time, m_values, &live);
@@ -1519,7 +1571,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
      * action, within its fields' bounds and what `context` reserves. If so `state` is what it left.
      */
     static bool decide(Game& game, State& state, const Game::Call& call, const bayou::ExecutionContext& context,
-                       const bayou::Reads& reads) {
+                       const bayou::Reads& reads, Writes* writes = nullptr) {
         auto probe = state;
         bayou::Host::Held sent;
 
@@ -1528,14 +1580,15 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
         auto exact = context;
         exact.exact = true;
-        return conclude(game, state, call, exact, reads, Game::Phases::Action);
+        return conclude(game, state, call, exact, reads, Game::Phases::Action, writes);
     }
 
     /**
      * What the part `report` of an initiator of `game` changes if the other side agrees: its request run once, on a copy
      * of `state`, its event's result. Nothing if that cannot apply: a write past a field's bounds, or of
      * what other open transactions reserve.
-     * @throws std::runtime_error If it changes what cannot be held back (`Changes::between`).
+     * @throws HardError With `Error::Logic` if it writes a value that is not an amount (a JS callback's, which the build
+     * does not see): a request's changes are amounts only.
      */
     static std::optional<Changes> requested(Game& game, const State& state, const Report& report,
                                             bayou::ExecutionContext context) {
@@ -1550,8 +1603,13 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         const auto call = game.outcome(Game::Entry::Settled, report.transaction, data,
                                        Game::RecordBytes(values.data(), values.size()));
 
-        if (call && !conclude(game, after, *call, context, Replay::Recorded{}, Game::Phases::Both))
+        Writes writes;
+
+        if (call && !conclude(game, after, *call, context, Replay::Recorded{}, Game::Phases::Both, &writes))
             return std::nullopt;
+
+        if (!writes.empty())
+            throw HardError(Error::Logic, "a transaction holds back a change that is no number's");
 
         return Changes::between(game, state, after);
     }
@@ -1657,7 +1715,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
      * physical values it reads now. `report.acted` says whether an action applied: one that breaks a bound or eats
      * into a reservation is skipped. Returns what its record holds after the report.
      */
-    std::vector<std::uint8_t> ended(State& state, Report& report, const Changes& changes, const bayou::Reads& reads,
+    std::vector<std::uint8_t> ended(State& state, Report& report, const Part& held, const bayou::Reads& reads,
                                     std::uint32_t ahead = 0) {
         const auto& part = side(report.transaction, report.role);
         const auto data = std::span(report.data).first(part.sent_bytes());
@@ -1665,7 +1723,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         report.acted = false;
 
         if (Replay::holds(part)) {
-            const auto made = Replay::made(part, changes, report.ending);
+            const auto made = Replay::made(part, held, report.ending);
             made.apply(m_game, state);
 
             // Its own escrow reserves nothing for its action, as its part has ended: what it reserved, which an
@@ -1699,13 +1757,16 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
     /// Runs action `call` of `game` on `state` with `context`: applied only if it keeps its bounds and sends nothing.
     static bool conclude(Game& game, State& state, const Game::Call& call, const bayou::ExecutionContext& context,
-                         const bayou::Reads& reads, Game::Phases phases) {
+                         const bayou::Reads& reads, Game::Phases phases, Writes* writes = nullptr) {
         auto after = state;
         bayou::Host::Held sent;
 
         if (game.execute(after, call, context, reads, sent, phases) != Game::Outcome::Applied ||
             !sent.requests.empty() || !sent.starts.empty())
             return false;
+
+        if (writes)
+            *writes = Writes::of(game, sent.writes);
 
         state = after;
         return true;
@@ -1716,14 +1777,14 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
      * journal has no room: the part stays open. It stays on this device: the outbox never sees it, and under a full
      * root the record uplink carries the record.
      */
-    bool finish(Report report, const Changes& changes, bayou::DeviceTime time) {
+    bool finish(Report report, const Part& part, bayou::DeviceTime time) {
         if (m_full)
             return false;
 
         m_staged.reset();
         auto candidate = m_state;
         Live reads(m_interactions, time);
-        const auto rest = ended(candidate, report, changes, reads);
+        const auto rest = ended(candidate, report, part, reads);
         const auto encoded = report.encode();
         typename Outbox::Request request{.type = Report::type, .data = {encoded.begin(), encoded.end()}};
         request.data.insert(request.data.end(), rest.begin(), rest.end());
@@ -1752,7 +1813,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
         if (!trace)
             reserve(m_reserve, escrow.changes, false);
-        else if (!finish(reported(escrow, ending), escrow.changes, time))
+        else if (!finish(reported(escrow, ending), {.changes = escrow.changes, .writes = escrow.writes}, time))
             return false;
 
         m_book.remove(escrow.role, escrow.initiator, escrow.sequence);
@@ -1794,7 +1855,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
      * `sequence`: its response's action on the offer and the `physical` values it read, as it ran when it accepted.
      * @throws std::runtime_error If it no longer applies.
      */
-    Changes remade(const State& state, std::uint32_t sequence, const Report& report,
+    Part remade(const State& state, std::uint32_t sequence, const Report& report,
                    std::span<const std::uint8_t> physical) {
         const auto& part = side(report.transaction, Role::Responder);
         std::vector<std::uint8_t> values(report.data.begin(),
@@ -1814,11 +1875,11 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                          Game::Outcome::Applied)
             throw std::runtime_error("a held part no longer applies");
 
-        return Changes::between(m_game, state, after);
+        return {.changes = Changes::between(m_game, state, after), .writes = Writes::of(m_game, sent.writes)};
     }
 
     /// The escrow of a responder's part `report` that holds it back, which gives up at game time `deadline`.
-    Transactions::Escrow held_escrow(const Report& report, const Changes& changes, std::uint32_t deadline) const {
+    Transactions::Escrow held_escrow(const Report& report, const Part& part, std::uint32_t deadline) const {
         return {.type = report.transaction,
                 .role = Role::Responder,
                 .initiator = report.counterpart,
@@ -1827,7 +1888,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                 .deadline = deadline,
                 .data_bytes = static_cast<std::uint8_t>(side(report.transaction, Role::Responder).word_bytes()),
                 .data = report.data,
-                .changes = changes};
+                .changes = part.changes,
+                .writes = part.writes};
     }
 
     /// The forms of an `H` record, the byte after its report: the response's reads, or its changes past a snapshot.
@@ -1850,9 +1912,9 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
      * Journals a held part again after a snapshot, with the `changes` it holds: the state its response read is behind
      * the snapshot, which a boot no longer replays, so recomputing them there would read a later state.
      */
-    bool hold(const Report& report, const Changes& changes) {
+    bool hold(const Report& report, const Part& part) {
         std::vector<std::uint8_t> bytes{held_changes};
-        const auto encoded = changes.encode();
+        const auto encoded = part.encode();
         bytes.insert(bytes.end(), encoded.begin(), encoded.end());
         return append_held(report, bytes);
     }
@@ -2363,7 +2425,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
         for (const auto& escrow : m_book.escrows()) {
             if (escrow.role == Role::Responder)
-                hold(reported(escrow, Ending::GivenUp), escrow.changes);
+                hold(reported(escrow, Ending::GivenUp), {.changes = escrow.changes, .writes = escrow.writes});
         }
     }
 
@@ -2518,7 +2580,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                     if (index >= after)
                         held.push_back(held_escrow(*report,
                                                    rest[0] == held_changes
-                                                       ? Changes::decode(m_game, rest.subspan(1))
+                                                       ? Part::decode(m_game, rest.subspan(1))
                                                        : remade(played.state, played.sequence, *report, rest.subspan(1)),
                                                    0));
 

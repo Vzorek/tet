@@ -147,6 +147,36 @@ class Replay {
         return doubling && ending == Ending::GivenUp ? Changes{} : changes.only(true);
     }
 
+    /// Of what `side` held back, what its part makes when it ends with `ending`: its changes by `made`, and its other
+    /// writes if they land (`lands`).
+    static Part made(const Side& side, const Part& part, Ending ending) {
+        return {.changes = made(side, part.changes, ending), .writes = lands(side, ending) ? part.writes : Writes{}};
+    }
+
+    /**
+     * Whether the writes of values that are not amounts that `side` held back land when its part ends with `ending`:
+     * when it settled; never when it was refused or declined; in doubt (given up or abandoned) as `in_doubt` says.
+     */
+    static bool lands(const Side& side, Ending ending) {
+        if (ending == Ending::Settled)
+            return true;
+
+        if (ending == Ending::Refused || ending == Ending::Declined)
+            return false;
+
+        return in_doubt(side);
+    }
+
+    /**
+     * Whether a part given up or abandoned, which cannot tell whether the other side settled, makes its held writes of
+     * values that are not amounts. PENDING a decision: until then, in doubling mode
+     * they land and in loss mode they are dropped. Numbers keep the rule by direction (`made`), which this does not
+     * touch.
+     */
+    static bool in_doubt(const Side& side) {
+        return side.mode == bayou::TransactionMode::Doubling;
+    }
+
     /// Whether `side` holds its part back until it ends: an initiator, and a responder whose response writes or whose
     /// initiator may decline (`TransactionSide::responder_holds`).
     static bool holds(const Side& side) {
@@ -296,7 +326,7 @@ class Replay {
     }
 
     /**
-     * An `R` record of type 0, a part's ending: the changes it holds; or, of a responder that held nothing back and
+     * An `R` record of type 0, a part's ending: what it made of its held part (`Part`), its changes and writes; or, of a responder that held nothing back and
      * accepted, its rule's action, if it applied live, on the data and then the physical values
      * the record holds. A held responder's declined ending, which only ends its held mark, changes nothing.
      */
@@ -319,12 +349,12 @@ class Replay {
         const auto rest = data.subspan(Report::bytes);
 
         if (holds(*side)) {
-            const auto changes = Changes::decode(m_game, rest);
+            const auto part = Part::decode(m_game, rest);
 
-            if (strict && changes.clamps(m_game, moved))
+            if (strict && part.changes.clamps(m_game, moved))
                 throw std::runtime_error("a device's transaction gives more than it holds");
 
-            changes.apply(m_game, moved);
+            part.apply(m_game, moved);
         } else if (report->ending == Ending::Settled) {
             if (report->acted) {
                 std::vector<std::uint8_t> values(report->data.begin(), report->data.begin() + side->sent_bytes());

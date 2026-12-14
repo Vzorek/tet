@@ -323,8 +323,9 @@ export interface Transaction<O extends MessageMap = {}, A extends MessageMap = {
   request(condition: Guard, action: Handler): Transaction<O, A>;
   /**
    * The neighbor's half, its own rule on its own fields, written on its class: it refuses when the condition fails or
-   * a write passes a field's limit. What it changes is held back, reserved and unshown, until the initiator confirms:
-   * so it changes amounts, numbers and counters. It reads its physical state too, sends no request and starts no timer.
+   * a write passes a field's limit. What it changes is held back and unshown until the initiator confirms: numbers
+   * reserved, other writes (ids, Flags, lists, logs, timers) made when it settles, at most 48 bytes of them. It reads its
+   * physical state too and sends no request.
    * A transfer is a write in each half, the amount carried by a message: `request(stock.subtract(t.answer.n))`,
    * `response(cargo.add(...))`.
    */

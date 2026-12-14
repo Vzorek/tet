@@ -254,6 +254,36 @@ struct TransactionSide {
     }
 };
 
+/**
+ * @brief One write of a rule to a value that is not an amount (partial-root runtime): a field set whole (a device id, a
+ * Flag, a timer's due time), a Flag or Max component raised, or a container changed. `JsGame` tells each to
+ * `Effects::wrote`, so that a transaction's held response can make it again when its part settles (docs/rules.md).
+ * `target` is the value's index (`JsGame::value`) for `Set`, `Raise` and `Max`, the container's for the others; `at`
+ * the element of a `Put`.
+ */
+struct Write {
+    enum class Kind : std::uint8_t { Set = 0, Raise = 1, Max = 2, Append = 3, Pop = 4, Clear = 5, Put = 6 };
+
+    Kind kind = Kind::Set;
+    std::uint8_t target = 0;
+    std::uint8_t at = 0;
+    std::uint64_t value = 0;
+
+    bool operator==(const Write&) const = default;
+};
+
+/**
+ * @brief The states a rule's tests must also hold on (partial-root runtime): its device's state as it is, with each
+ * combination of the writes its open transactions hold back made, but the numbers', which their reservation bounds
+ * instead (docs/rules.md#transactions). `make` writes outcome `index`, from 0 below `count`, into `state`.
+ */
+class Outcomes {
+  public:
+    virtual ~Outcomes() = default;
+    virtual std::size_t count() const = 0;
+    virtual void make(std::size_t index, std::span<std::uint8_t> state) const = 0;
+};
+
 enum class Reason : std::uint8_t { None, DependencyCheck, Late };
 struct ExecutionContext {
     OperationId id{};
@@ -275,6 +305,8 @@ struct ExecutionContext {
     /// Partial-root runtime: a write past its field's bounds fails the action instead of clamping, where a
     /// transaction's other side can still be refused.
     bool exact = false;
+    /// Partial-root runtime: the other states the rule's tests must hold on, besides the state itself; none if null.
+    const Outcomes* outcomes = nullptr;
 };
 
 struct Watermark {

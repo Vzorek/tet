@@ -1,5 +1,5 @@
 import {
-  definePackage, deviceClass, all, seconds, run, transaction, device, number, Sum, defineGame, event,
+  definePackage, deviceClass, all, seconds, run, transaction, device, number, Sum, Flag, ring, defineGame, event,
 } from "../authoring.js";
 
 // A test game for transactions whose giving fields the holders' own rules also change
@@ -24,6 +24,11 @@ export const stall = deviceClass({
       used: number({ min: 0, max: 1_000_000 }, 0),
       zprice: number({ min: 1, max: 9 }, 4),
       zstock: number({ min: 0, max: 5 }, 1),
+      zzbuyer: device(),
+      zzlog: ring(4, { min: 0, max: 9 }),
+      zzrang: number({ min: 0, max: 9 }, 0),
+      zzseen: number({ min: 0, max: 9 }, 0),
+      zzsold: Flag(),
     },
     neighborhood: { open: number({ min: 0, max: 1 }, 1) },
   },
@@ -49,6 +54,7 @@ export const trader = deviceClass({
       tip: number({ min: 1, max: 5 }, 3),
       zbid: number({ min: 1, max: 9 }, 3),
       zwho: device(),
+      zzkey: number({ min: 0, max: 2 }, 0),
     },
     neighborhood: { wealth: number({ min: 0, max: 20 }, 10) },
   },
@@ -121,6 +127,25 @@ const stock = transaction({ onPart: "loss", offer: { wealth: trader.state.neighb
   answer: { inStock: event.flag(stall.state.local.zstock.atLeast(1)) } });
 trader.on("zstock", stock.request(stock.answer.inStock.atLeast(1), trader.state.local.goods.add(1))
   .response(stock.offer.wealth.atLeast(5), stall.state.local.zstock.subtractClamped(1))).precondition(counter);
+// A held response that writes what is not an amount (docs/rules.md#transactions): the buyer's id, a Flag the stall
+// raises as it sells, a log entry and a timer, all held back until the trader confirms. `zzkeep` sells the one key: its
+// response tests the Flag, so a second buyer is refused while the first is held; `zzkept` does not test it, so that
+// several traders' parts may hold the same writes at once. The trader declines at the accept when it has fewer coins
+// than the stall's price, so that a test can end the part unmade.
+const bell = stall.timer("zzbell");
+stall.on(bell, stall.state.local.zzrang.add(1));
+const key = (onPart: "loss" | "doubling", test: typeof open) => {
+  const t = transaction({ onPart, answer: { price: stall.state.local.zprice } });
+  const writes = [stall.state.local.zzbuyer.set(trader.id), stall.state.local.zzsold.raise(),
+    stall.state.local.zzlog.append(7), bell.start(seconds(2))];
+  return t.request(trader.state.local.coins.atLeast(t.answer.price), trader.state.local.zzkey.add(1))
+    .response(test, writes);
+};
+trader.on("zzkeep", key("loss", stall.state.local.zzsold.atMost(0))).precondition(counter);
+trader.on("zzkept", key("doubling", open)).precondition(counter);
+// The stall's own rules that test what a held response writes.
+stall.on("zzlook", stall.state.local.zzseen.add(1)).precondition(stall.state.local.zzbuyer.absent());
+stall.on("zzfill", stall.state.local.zzseen.add(1)).precondition(stall.state.local.zzsold.atMost(0));
 // A round begins again, also for a trader that holds coins back.
 export const round = game.timelineEvent("round", {});
 game.on("again", round.send({}));

@@ -53,8 +53,8 @@ class Changes {
     }
 
     /**
-     * What turns `before` into `after`, two states of `game`.
-     * @throws HardError If that is no sum of differences: a device id, a list, a Flag or a Max changed.
+     * What turns `before` into `after`, two states of `game`, in the values that change by amounts
+     * (`Game::quantity`); the others' writes a held part keeps as `Writes`.
      */
     template <class Game>
     static Changes between(const Game& game, const typename Game::State& before, const typename Game::State& after) {
@@ -63,24 +63,13 @@ class Changes {
         for (std::size_t i = 0; i < game.field_count() + game.component_count(); ++i) {
             const auto from = game.value(before, i), to = game.value(after, i);
 
-            if (from == to)
+            if (from == to || !game.quantity(i))
                 continue;
-
-            const auto counts = i < game.field_count() || counter(game.component(i - game.field_count()).kind);
-
-            if (!counts || game.placement(i).width > 4)
-                throw HardError(Error::Logic, "a transaction holds back a change that is no number's");
 
             out.add({.value = static_cast<std::uint8_t>(i),
                      .gives = to < from,
                      .units = static_cast<std::uint32_t>(to < from ? from - to : to - from)});
         }
-
-        auto made = before;
-        out.apply(game, made);
-
-        if (made != after)
-            throw HardError(Error::Logic, "a transaction holds back a change that is no number's");
 
         return out;
     }
@@ -156,9 +145,149 @@ class Changes {
   private:
     std::uint8_t m_count = 0;
     std::array<Change, capacity> m_changes{};
+};
 
-    static bool counter(bayou::LvarKind kind) {
-        return kind == bayou::LvarKind::Counter;
+/**
+ * @brief What one side of a transaction writes of its own values that are not amounts (`Game::quantity`): a device id
+ * or a Flag field set, a timer started or cancelled, a Flag or Max component raised, a container changed. Held back
+ * with its part as the writes themselves, in order, and made again on the state as it is when the part settles, so
+ * that what the device does meanwhile keeps its effect and the settle's write lands last (docs/rules.md#transactions).
+ *
+ * Encoded as it is kept, `held_write_bytes` at most: for each write its kind, its target, for a `Put` the element, and
+ * the value at the bytes the target holds (`Game::write_bytes`).
+ */
+class Writes {
+  public:
+    static constexpr std::size_t max_bytes = bayou::device_limits::held_write_bytes;
+
+    bool empty() const {
+        return m_bytes == 0;
+    }
+
+    bool operator==(const Writes&) const = default;
+
+    std::span<const std::uint8_t> encode() const {
+        return std::span(m_data).first(m_bytes);
+    }
+
+    /**
+     * The writes `list` of `game`, in order.
+     * @throws HardError With `Error::Logic` if they take more than `max_bytes` (a JS callback's, which the build does
+     * not count) or name nothing of `game`.
+     */
+    template <class Game> static Writes of(const Game& game, std::span<const bayou::Write> list) {
+        Writes out;
+
+        for (const auto& write : list) {
+            const auto bytes = game.write_bytes(write);
+            const auto size = 2 + (write.kind == bayou::Write::Kind::Put ? 1 : 0) + bytes.value_or(0);
+
+            if (!bytes || out.m_bytes + size > max_bytes)
+                throw HardError(Error::Logic, "a held part of a transaction writes more than it can hold back");
+
+            out.m_data[out.m_bytes++] = static_cast<std::uint8_t>(write.kind);
+            out.m_data[out.m_bytes++] = write.target;
+
+            if (write.kind == bayou::Write::Kind::Put)
+                out.m_data[out.m_bytes++] = write.at;
+
+            for (std::size_t i = 0; i < *bytes; ++i)
+                out.m_data[out.m_bytes++] = static_cast<std::uint8_t>(write.value >> (8 * i));
+        }
+
+        return out;
+    }
+
+    /// Calls `visit` with each write, in order. False if `bytes` are not writes of `game`.
+    template <class Game, class Visit>
+    static bool each(const Game& game, std::span<const std::uint8_t> bytes, Visit visit) {
+        std::size_t at = 0;
+
+        while (at < bytes.size()) {
+            if (bytes.size() - at < 2 || bytes[at] > static_cast<std::uint8_t>(bayou::Write::Kind::Put))
+                return false;
+
+            bayou::Write write{.kind = static_cast<bayou::Write::Kind>(bytes[at]), .target = bytes[at + 1]};
+            at += 2;
+
+            if (write.kind == bayou::Write::Kind::Put) {
+                if (at == bytes.size())
+                    return false;
+
+                write.at = bytes[at++];
+            }
+
+            const auto size = game.write_bytes(write);
+
+            if (!size || bytes.size() - at < *size)
+                return false;
+
+            for (std::size_t i = 0; i < *size; ++i)
+                write.value |= std::uint64_t{bytes[at++]} << (8 * i);
+
+            visit(write);
+        }
+
+        return true;
+    }
+
+    /// @throws std::runtime_error If `bytes` are not writes of `game`, or more than `max_bytes`.
+    template <class Game> static Writes decode(const Game& game, std::span<const std::uint8_t> bytes) {
+        if (bytes.size() > max_bytes || !each(game, bytes, [](const bayou::Write&) {}))
+            throw std::runtime_error("malformed writes of a transaction");
+
+        Writes out;
+        std::ranges::copy(bytes, out.m_data.begin());
+        out.m_bytes = static_cast<std::uint8_t>(bytes.size());
+        return out;
+    }
+
+    /// Makes the writes again in `state`, in order; one that no longer applies (a full stack) is skipped.
+    template <class Game> void apply(const Game& game, typename Game::State& state) const {
+        each(game, encode(), [&](const bayou::Write& write) {
+            auto made = state;
+
+            if (game.apply(made, write))
+                state = made;
+        });
+    }
+
+  private:
+    std::uint8_t m_bytes = 0;
+    std::array<std::uint8_t, max_bytes> m_data{};
+};
+
+/**
+ * @brief What one side's part of a transaction holds back: the differences of its amounts, which it reserves, and its
+ * other writes. As a held mark past a snapshot and an ending carry it: the bytes of the changes, the changes, then the
+ * writes.
+ */
+struct Part {
+    Changes changes{};
+    Writes writes{};
+
+    std::vector<std::uint8_t> encode() const {
+        const auto changed = changes.encode();
+        const auto written = writes.encode();
+        std::vector<std::uint8_t> out{static_cast<std::uint8_t>(changed.size())};
+        out.insert(out.end(), changed.begin(), changed.end());
+        out.insert(out.end(), written.begin(), written.end());
+        return out;
+    }
+
+    /// @throws std::runtime_error If `bytes` are not a part of `game`.
+    template <class Game> static Part decode(const Game& game, std::span<const std::uint8_t> bytes) {
+        if (bytes.empty() || bytes[0] > bytes.size() - 1)
+            throw std::runtime_error("malformed part of a transaction");
+
+        return {.changes = Changes::decode(game, bytes.subspan(1, bytes[0])),
+                .writes = Writes::decode(game, bytes.subspan(1 + std::size_t{bytes[0]}))};
+    }
+
+    /// Makes it in `state`: the changes, then the writes.
+    template <class Game> void apply(const Game& game, typename Game::State& state) const {
+        changes.apply(game, state);
+        writes.apply(game, state);
     }
 };
 
@@ -203,6 +332,7 @@ class Transactions {
         /// The transaction's words at their widths: its data and offer, and once a responder made it, the answer.
         std::array<std::uint8_t, bayou::device_limits::transaction_word_bytes> data{};
         Changes changes{};
+        Writes writes{}; ///< Its writes of values that are not amounts, made when it settles.
         Packed<std::uint64_t> next_ms = 0; ///< RAM: when to send its offer or accept next.
         std::uint32_t backoff_ms = 0;      ///< RAM: the wait after that send.
 
@@ -232,7 +362,7 @@ class Transactions {
         bool operator==(const Resolved&) const = default;
     };
 
-    static_assert(sizeof(Escrow) == 132 && sizeof(Closed) == 11 && sizeof(Resolved) == 15);
+    static_assert(sizeof(Escrow) == 184 && sizeof(Closed) == 11 && sizeof(Resolved) == 15);
 
     /// RAM of the tables for `initiators` entries in the responder table, as the device type's budget counts it.
     static constexpr std::size_t bytes(std::size_t initiators) {
