@@ -46,11 +46,12 @@ export const player = deviceClass({
 
 const dock = charger.near.where(charger.state.neighborhood.open.atLeast(1));
 // A player's first three arrivals count on the base, later ones only on the player; its first two departures and the
-// rest are separate events, so its journal tells them apart. Each arm is an event of its own.
+// rest are separate events, so its journal tells them apart. Each arm is an event of its own. Every arrival keeps its
+// station; `docked` stops at its maximum.
 player.onEnter(dock, (self, station) => guards()
   .when(self.state.local.docked.atMost(2),
     [self.state.local.docked.add(1), self.state.local.station.set(station.id), game.state.global.arrivals.add(1)])
-  .when(self.state.local.docked.atMost(999), [self.state.local.docked.add(1), self.state.local.station.set(station.id)]));
+  .else([self.state.local.docked.add(1), self.state.local.station.set(station.id)]));
 player.onLeave(dock, self => guards().when(self.state.local.undocked.atMost(1), self.state.local.undocked.add(1))
   .when(self.state.local.undocked.atMost(999), self.state.local.undocked.add(1)));
 
