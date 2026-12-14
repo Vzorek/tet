@@ -124,8 +124,8 @@ are events the _game_ can react to.
 **Transaction**:
 An explicit exchange between two _neighbors_ that changes the state of both. It
 either settles on both sides or, when they part midway, ends in the failure mode its
-_designer_ declared for it: loss (what was moved may vanish) or doubling (it may
-exist on both sides), never the other. The word is for exchanges between neighbors only:
+_designer_ declared for it: loss (what was moved may vanish: in doubt, things
+disappear) or doubling (it may exist on both sides), never the other. The word is for exchanges between neighbors only:
 a _device_'s exchanges with the _root_ (requests, uploads, publications, _corrections_) are
 not transactions. A transaction that is refused or declined did not happen: neither side
 changes or records anything.

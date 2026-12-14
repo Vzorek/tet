@@ -1816,13 +1816,16 @@ class JsGame final {
     }
 
     /**
-     * Each leg's data word, registered after the legs, is one its side declares, rather than a word that reads as 0;
+     * Each leg's word of data, offer or answer, registered after the legs, is one its side declares, rather than a word
+     * that reads as 0;
      * an up-to leg's word may be 0, as fitting it to what the sides can move may make it.
      */
     bool legs_fit_data() const {
         for (const auto& side : std::span(m_transactions).first(m_transaction_count)) {
             for (const auto& leg : side.leg_list()) {
-                if (leg.datum > side.data_count || (leg.up_to && side.data[leg.datum - 1].min != 0))
+                const auto datum = side.word(leg.datum);
+
+                if (leg.datum != 0 && (!datum || (leg.up_to && datum->min != 0)))
                     return false;
             }
         }

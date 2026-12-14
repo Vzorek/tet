@@ -116,11 +116,12 @@ const quote = transaction({ onPart: "loss", answer: { price: stall.state.local.z
 trader.on("zquote", quote.move(trader.state.local.coins, stall.state.local.coins, quote.answer.price).response(open, []))
   .precondition(counter);
 // Whether the stall has stock comes as a test in its answer, the trader's wealth in its offer: the trader declines when
-// it has none, the stall refuses a poor trader.
+// it has none (the stall's clamped take lets it accept even then, so that the trader's test decides), the stall
+// refuses a poor trader.
 const stock = transaction({ onPart: "loss", offer: { wealth: trader.state.neighborhood.wealth },
   answer: { inStock: event.flag(stall.state.local.zstock.atLeast(1)) } });
 trader.on("zstock", stock.request(stock.answer.inStock.atLeast(1), trader.state.local.goods.add(1))
-  .response(stock.offer.wealth.atLeast(5), stall.state.local.zstock.subtract(1))).precondition(counter);
+  .response(stock.offer.wealth.atLeast(5), stall.state.local.zstock.subtractClamped(1))).precondition(counter);
 // A round begins again, also for a trader that holds coins back.
 export const round = game.timelineEvent("round", {});
 game.on("again", round.send({}));

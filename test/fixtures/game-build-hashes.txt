@@ -1,12 +1,12 @@
-barter message GAME1015 ts/games/barter/game.ts:125:22 The timeline holds at least 193 timeline events of the widest type, "round" (7 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
-barter warning GAME1015 ts/games/barter/game.ts:125:22 Timeline event "round" may be pushed an unbounded number of times in one session (after again [game.ts:126] emit "round", a later root input can emit "round" again); once the timeline is full the root refuses further pushes and the game goes on without them.
+barter message GAME1015 ts/games/barter/game.ts:126:22 The timeline holds at least 193 timeline events of the widest type, "round" (7 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
+barter warning GAME1015 ts/games/barter/game.ts:126:22 Timeline event "round" may be pushed an unbounded number of times in one session (after again [game.ts:127] emit "round", a later root input can emit "round" again); once the timeline is full the root refuses further pushes and the game goes on without them.
 barter warning GAME1019 ts/games/barter/game.ts:100:16 Class trader's JS callbacks (6) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
-barter/class-1.js 52f74784ca5ff80b611baa9a56adac6709cc411b9f34fca8df269108cb52b3d0
+barter/class-1.js 394efe98c870ac6af79e4d35e7293ba66ac6258c87379f8fdb9cf9b5d1621ed3
 barter/class-2.js e33350a4e716c07a14d91af3e9fb70570c36e82f57e62157a929ab2b90d39a93
 barter/class-3.js 91fdc326b5873ce09ac4012d85942145acbe81693300aad0c3b35141f496fb68
 barter/adapter-stall-generic.js be5dc750baa01b715d534f632ee33b8c2fc829bd3d689e9face9a15810bb5dc1
 barter/adapter-trader-generic.js 4e5c1e3d4c3acaa251084561b192c5efdf2974e9e6470b520c8bab956c7ffb61
-barter/package.bin c78b456f2426bcb07840654867e998f4595d10acd921e2d33eedbcd98825731f
+barter/package.bin fcea015240f6ac544e1e197eeba5b288136bdede15c3ee42e16c0149ed834514
 callbacks warning GAME1019 ts/games/callbacks/game.ts:30:42 Class player's JS callbacks (4) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 callbacks/class-1.js 42577c09ab2909328d11fbbb5921549b5661b5ac046fe369ae3823ce16def796
 callbacks/class-2.js ad273d01a38d3b3935902bf1d012503523257d36e8003cc28c8d855fd404838a

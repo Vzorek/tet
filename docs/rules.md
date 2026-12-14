@@ -200,7 +200,7 @@ player.on("buy", transaction({ onPart: "loss" })
   .precondition(shop.near);
 ```
 
-- **`onPart`**: what may go wrong if they part in the middle: `"loss"`, the buyer pays for nothing; `"doubling"`, the buyer keeps the gold, though the shop got it too.
+- **`onPart`**: what may go wrong if they part in the middle: `"loss"`, the buyer pays for nothing: when in doubt things disappear, so a shop that never hears whether the buyer settled gives up its goods and keeps none of the gold; `"doubling"`, the buyer keeps the gold, though the shop got it too.
 - **`giveUpAfter`**: how long to wait for an answer; 20 seconds.
 - **`offer`**, **`answer`**: the trade's two [messages](#messages).
 - **`.request([<test>], <action>)`**, **`.response([<test>], <action>)`**: this device's half, and the neighbor's.

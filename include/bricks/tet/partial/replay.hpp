@@ -143,8 +143,10 @@ class Replay {
     /**
      * Of the `changes` that `side` of a transaction held back, those that its part makes when it ends with `ending`.
      * An initiator: all when it settled; when it gave up or was abandoned in loss mode, or the
-     * responder answered abandoned, what leaves it; else none. A responder that accepted: all, but what leaves it stays
-     * when a doubling part did not settle. A declined part, on either side: none.
+     * responder answered abandoned, what leaves it; else none. A responder that accepted: all when it settled; when
+     * it did not (given up or abandoned: it cannot tell a lost confirm from a lost decline), in loss mode only what
+     * leaves it, so that loss never doubles, and in doubling mode only what comes to it. A declined part, on either
+     * side: none.
      */
     static Changes made(const Side& side, const Changes& changes, Ending ending) {
         if (ending == Ending::Settled)
@@ -156,7 +158,7 @@ class Replay {
         const auto doubling = side.mode == bayou::TransactionMode::Doubling;
 
         if (side.role == bayou::TransactionRole::Responder)
-            return doubling ? changes.only(false) : changes;
+            return changes.only(!doubling);
 
         return doubling && ending == Ending::GivenUp ? Changes{} : changes.only(true);
     }

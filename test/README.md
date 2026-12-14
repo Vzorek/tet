@@ -231,8 +231,9 @@ protocol](../docs/architecture.md)) on the example's
 `sale` (loss) and `trap` (doubling), with packs, chargers and ghosts on a simulated line
 whose frames a test can drop: the normal sale; a lost offer, accept and confirm in both
 modes; a refusal; a request a broken-off visit staged, which the next ending does not send; a restart after each record, a responder's restart between its accept
-and its ending (its held mark brings the part back to end given up by its mode, the
-initiator's units credited, one ending journaled; in both modes) and its ending torn at
+and its ending (its held mark brings the part back to end given up by its mode, under loss
+its own units dropped and the initiator's never credited, under doubling the initiator's credited, one ending
+journaled) and its ending torn at
 each of its first four flash writes; two packs at one charger and one pack's sales in order; a pause; a new session;
 the responder table's duplicates, stale answers, silence when full and expiry; the escrow
 ring giving up its oldest, and the table rebuilt at boot; and snapshots written
@@ -246,7 +247,7 @@ rules: a doubling give-up after the holder's rule filled the field loses nothing
 both modes; the crash table, where a failure changes no state and leaves no record, only the render told; the `0xc6`
 frame with an accept's answer and a decline; and messages (`zquote`, `zstock`): a price from the answer paid at the
 accept, one above what the trader holds or that its own rules spent meanwhile declined, a test of the answer, and a
-lost, resent and never-repeated decline. One randomized harness (20 seeds by default each) runs both games with
+lost, resent and never-repeated decline, and a decline that never comes, where a loss stall's give-up takes no price. One randomized harness (20 seeds by default each) runs both games with
 walking, loss, cut links and restarts, the barter holders' rules adding to and taking from
 reserved fields. Every case counts the units on both sides, reserved units
 once: loss never doubles but for what an initiator's reboot allows, doubling never loses,

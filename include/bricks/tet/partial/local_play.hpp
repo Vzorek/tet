@@ -52,7 +52,8 @@ namespace bricks::tet::partial {
  * report to the root. A responder applies nothing until its ending: its accept is RAM, and the
  * ending applies the initiator's legs, its rule's action and its own legs at once. Open transactions live in RAM only,
  * and a boot starts with none, the reserved units still in their fields, but for a giving
- * responder's: its `H` held mark, which applies nothing, brings the part back at boot to end given up by its mode.
+ * responder's: its `H` held mark, which applies nothing, brings the part back at boot to end given up by its mode: in loss mode it drops what leaves it and takes none of the
+ * initiator's legs, so loss never doubles; in doubling mode it takes the initiator's legs and keeps its own.
  *
  * A class with global fields (a game with a full root in the default mode) is their only writer, as of every other
  * field: an action applies all its writes or none, each clamping to its bounds, and nothing from the root
