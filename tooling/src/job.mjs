@@ -15,6 +15,8 @@ async function run({ project, simulate: simulated, scenario, trace, names }) {
     diagnostics: built.diagnostics,
     packageBytes: built.packageBytes,
     setups: built.setups,
+    // What takes the package's bytes, against the 64 KiB a device caches (docs/compiler.md#package-size).
+    ...(built.sizes && { sizes: built.sizes }),
     // What an agent session's simulation needs besides: the names table, and the metadata it works out the scenario's values from.
     ...(names && { names: built.names ?? "", metadata: built.metadata }),
   };

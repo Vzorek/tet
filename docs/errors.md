@@ -26,7 +26,7 @@ A [device adapter](screens.md) does not build: an unknown event, something a dev
 
 ### GAME1005
 
-Too big for a device, or something that cards cannot have. See [limits](#limits). As a warning: the build did not try whether the game fits in a device's memory.
+Too big for a device, or something that cards cannot have. See [limits](#limits). A package past 64 KB is reported at `definePackage`, with what takes its bytes ([package size](compiler.md#package-size)). As a warning: the build did not try whether the game fits in a device's memory, as it had no devices' engine; `tet` and Studio have one.
 
 ### GAME1011
 
@@ -112,7 +112,7 @@ A game:
 - 64 setup values, counted over all classes
 - 64 steps of the [schedule](rules.md#schedule)
 - 255 [values of the game](state.md#values-of-the-game) and [counts of devices](state.md#other-devices) together, at most 177 of them values of the game. This is a known limitation: all values of the game travel in the first frame of the root's answer.
-- 64 KB, once built
+- 64 KB, once built; every build says how much of it it takes, and by what ([package size](compiler.md#package-size))
 
 A class:
 

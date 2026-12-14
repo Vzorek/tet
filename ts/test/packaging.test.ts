@@ -11,6 +11,7 @@ import { es5Violations } from "../analysis/adapter-core.js";
 import { buildGame, type BuildResult } from "../analysis/game-build.js";
 import type { BuildOptions } from "../analysis/game-compiler.js";
 import { formatVersion } from "../analysis/format.js";
+import { formatSizes } from "../analysis/package-size.js";
 import { formatDiagnostic } from "../analysis/project.js";
 import { capacityProblems, encodeRuntimePackage, maxPackageSize, packageLimits, type RuntimePackage } from "../analysis/runtime-package.js";
 import { fnv1a32, stableSetupKey } from "../analysis/setup-keys.js";
@@ -393,6 +394,51 @@ test("packages over the 64 KiB cache object limit fail the build", () => {
   const fill = (size: number) => ({ ...base, classes: [{ ...base.classes[0], logic: "x".repeat(size) }] });
   assert.equal(encodeRuntimePackage(fill(maxPackageSize - overhead)).length, maxPackageSize);
   assert.throws(() => encodeRuntimePackage(fill(maxPackageSize - overhead + 1)), /65537 bytes; the cache limit is 65536 bytes/);
+});
+
+test("the build says what takes the package's bytes, and past 64 KiB where and by what", async () => {
+  const run = `import { run } from ${JSON.stringify(authoring)};\n`;
+  const game = (text: number) => run + `const text = ${JSON.stringify("t".repeat(text))};
+export const player = deviceClass({ name: "player", state: { local: { n: number({ min: 0, max: 100 }, 0) } } });
+player.on("read", run(({ local }) => { local.n = text.length % 100; }));
+export default definePackage({ root: "partial", classes: [player] });
+`;
+  await project({ "game.ts": game(100) }, async build => {
+    const { result, output, report } = await build();
+    assert.ok(result.files.length, report);
+    const sizes = result.sizes!;
+    assert.equal(sizes.total, (await readFile(join(output, "package.bin"))).length);
+    assert.equal(sizes.limit, maxPackageSize);
+    // The game's own class, the root, beside the player.
+    assert.deepEqual(sizes.classes.map(item => item.name), ["player", "game"]);
+    assert.equal(sizes.classes.reduce((sum, item) => sum + item.logic, 0) + sizes.invariants + sizes.rest, sizes.total);
+    assert.match(formatSizes(sizes), /^package \d+ of 65536 bytes \(\d+%\)\n  class player: \d+ bytes\n/);
+  });
+  // Eight classes, each small enough for a device's memory, together past 64 KiB.
+  const classes = Array.from({ length: 8 }, (_, i) => `c${i}`);
+  const many = run + `const text = ${JSON.stringify("t".repeat(8500))};
+${classes.map(name => `export const ${name} = deviceClass({ name: "${name}", state: { local: { n: number({ min: 0, max: 100 }, 0) } } });
+${name}.on("read", run(({ local }) => { local.n = text.length % 100; }));`).join("\n")}
+export default definePackage({ root: "partial", classes: [${classes.join(", ")}] });
+`;
+  await project({ "game.ts": many }, async build => {
+    const { result, report } = await build();
+    assert.deepEqual(result.files, []);
+    assert.match(report, /game\.ts\(20,1\): error GAME1005: The package is \d+ bytes, past the 65536 \(64 KiB\) a device caches:\n/);
+    assert.match(report, /caches:\n(  class c\d: \d{4} bytes\n){8}  class game: \d+ bytes\n/);
+  });
+});
+
+test("a helper's error is printed with the calls that led to it", async () => {
+  await project({ "game.ts": `export const player = deviceClass({ name: "player", state: { local: { n: number({ min: 0, max: 100 }, 0) } } });
+function reward(name: string, k: number) { player.on(name, player.state.local.n.add(k)); }
+reward("mine", 1);
+reward("dig", -1);
+export default definePackage({ root: "partial", classes: [player] });
+` }, async build => {
+    const { report } = await build();
+    assert.match(report, /game\.ts\(3,\d+\): error GAME1003: [^\n]*\n  [^\n]*game\.ts\(5,1\): Called from here\.\n/);
+  });
 });
 
 test("the build refuses packages beyond the index capacities a device decodes", () => {

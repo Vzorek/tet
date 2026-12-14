@@ -170,7 +170,8 @@ export const scheduleClocks = ["gameTime", "after", "sinceStart"] as const;
 /** How a late timeline entry is taken, as the package numbers it (`Late` in include/bricks/tet/root_type.hpp). */
 const lateCodes = { now: 0, atItsTimeIfAlone: 1, atItsTime: 2 } as const;
 
-export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
+/** The package's bytes; past `limit`, the 64 KiB a device caches unless the caller checks it, an error. */
+export function encodeRuntimePackage(game: RuntimePackage, limit = maxPackageSize): Uint8Array {
   const problems = capacityProblems(game);
   if (problems.length) throw Error(problems.join("; "));
   const out = new Writer();
@@ -291,7 +292,7 @@ export function encodeRuntimePackage(game: RuntimePackage): Uint8Array {
   }
 
   const result = out.bytes();
-  if (result.length > maxPackageSize) {
+  if (result.length > limit) {
     throw Error(`Package is ${result.length} bytes; the cache limit is ${maxPackageSize} bytes (64 KiB)`);
   }
   return result;

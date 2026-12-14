@@ -576,8 +576,10 @@ test("an agent session stops a step that takes over 10 seconds, and says why", a
 });
 
 test("an engine that stops while a session's game loads says so", async (t) => {
-  // Its process ends as it takes up players.ts; the build's, which reads it too, goes on.
-  const root = await project(t, (text) => 'if ((globalThis as any).process.argv[1].endsWith("session-engine.mjs")) (globalThis as any).process.exit(3);\n' + text);
+  // Its process ends as it takes up players.ts; the build's, which reads it too, goes on. The build's own globals shadow
+  // `process` (docs/compiler.md#running-the-definition); code made of a string reaches the real one.
+  const root = await project(t, (text) => 'const real = Function("return globalThis")() as any;\n' +
+    'if (real.process.argv[1].endsWith("session-engine.mjs")) real.process.exit(3);\n' + text);
   const session = new SimulatedSession(new Workspace(root), join(root, ".tet/sessions/crash"));
   t.after(() => session.close());
   await assert.rejects(session.answer("run"), /The simulation's engine stopped while it loaded the game/);

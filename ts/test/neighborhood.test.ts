@@ -32,8 +32,10 @@ async function build(source: string) {
       name: "nbhd", revision: 1, adapters: [{ className: "player", deviceType: "generic", path: join(dir, "adapter.js") }],
     } });
     // Messages only, never the diagnostics themselves: their source nodes make a failing assert's diff huge.
+    // Not whether the classes fit a device, which only a build without the devices' engine says.
     const messages = (category: ts.DiagnosticCategory) => result.diagnostics.filter(item => item.category === category)
-      .map(item => `${item.code} ${ts.flattenDiagnosticMessageText(item.messageText, "\n")}`);
+      .map(item => `${item.code} ${ts.flattenDiagnosticMessageText(item.messageText, "\n")}`)
+      .filter(item => !item.startsWith("1005 Not checked:"));
     const bin = result.files.find(file => file.endsWith("package.bin"));
     return { errors: messages(ts.DiagnosticCategory.Error), warnings: messages(ts.DiagnosticCategory.Warning),
       report: result.diagnostics.map(item => formatDiagnostic(item)).join(""), bytes: bin ? await readFile(bin) : undefined,

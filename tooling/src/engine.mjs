@@ -20,8 +20,16 @@ const bundler = readFile(require.resolve("esbuild-wasm/esbuild.wasm")).then(
       worker: false,
     }),
 );
+// The devices' engine, which `tet test` plays a game in: with it the build tries whether each class loads and renders on a
+// device, as Studio's does (docs/errors.md#limits). One instance serves every build of the process.
+let devices;
+const engine = () =>
+  (devices ??= import("../dist/web/wasm/tet_simulator.js").then(({ default: factory }) =>
+    factory({ print: () => {}, printErr: (s) => process.stderr.write(s + "\n") }),
+  ));
 export async function compile(project) {
   await bundler;
+  const loader = await engine();
   const lib = dirname(require.resolve("typescript/lib/lib.es2022.d.ts"));
   const libraries = Object.fromEntries(
     await Promise.all(
@@ -58,6 +66,7 @@ export async function compile(project) {
       name: config.name,
       revision: config.revision,
       platform: { build: esbuild.build, probe: probeAdapter },
+      loadLogic: (classes, arenaBytes, deviceType) => loader.loadLogic(classes, arenaBytes, deviceType ?? ""),
     },
   );
 }

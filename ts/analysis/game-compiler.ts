@@ -2,7 +2,8 @@ import { fieldWidth, formatLayout, layoutOf, targetWidth } from "./layout.js";
 import ts from "typescript";
 import type { Expr, VerificationQuery, VerificationResult } from "../verification/model.js";
 import { verify } from "../verification/verifier.js";
-import { capacityProblems, encodeRuntimePackage, type DeviceTypeSettings, type RuntimePackage } from "./runtime-package.js";
+import { capacityProblems, encodeRuntimePackage, maxPackageSize, type DeviceTypeSettings, type RuntimePackage } from "./runtime-package.js";
+import { formatSizes, packageSizes, type PackageSizes } from "./package-size.js";
 import { adapterTables, checkNames, type AdapterBundleOptions, type AdapterEntry, type AdapterTables, type BundledAdapter } from "./adapter-core.js";
 import { resolve } from "./virtual-path.js";
 import type { SetupKeyHash } from "./setup-keys.js";
@@ -97,6 +98,8 @@ export interface CompileResult {
   names?: string;
   /** The setups of the project's setup files (setup-file.ts), each also an artifact `setup-<number>.json`. */
   setups?: readonly BuiltSetup[];
+  /** What takes the package's bytes, once it is encoded: also when it is too big (docs/compiler.md#package-size). */
+  sizes?: PackageSizes;
 }
 
 function diagnostic(node: ts.Node, code: number, messageText: string, required = true): ts.DiagnosticWithLocation {
@@ -249,8 +252,8 @@ async function compileProgram(program: ts.Program, options: BuildOptions, host: 
         : rendering ? error.slice("render: ".length) : error}`));
     }
   }
-  // Without the engine, a warning for the classes likeliest not to fit: those with callbacks, and hosts with their guests.
-  if (!host.loadLogic && games.some(g => g.callbacks?.length || g.guest)) {
+  // Without the engine, a warning: any class may not fit, its rules alone (docs/errors.md#limits).
+  if (!host.loadLogic) {
     diagnostics.push({ ...packageDiagnostic("Not checked: whether the game's classes load and fit on a device. Build " +
       "Studio's engine (studio/scripts/build-wasm.mjs), or name it in TET_ENGINE."), category: ts.DiagnosticCategory.Warning });
   }
@@ -298,10 +301,18 @@ async function compileProgram(program: ts.Program, options: BuildOptions, host: 
   }
   let bytes: Uint8Array;
   try {
-    bytes = encodeRuntimePackage(runtimePackage);
+    bytes = encodeRuntimePackage(runtimePackage, Infinity);
   } catch (error) {
     diagnostics.push(packageDiagnostic(error instanceof Error ? error.message : String(error)));
     return { diagnostics, verification, rootVerification };
+  }
+  // Past what a device caches, the error says what takes the bytes, at the package's declaration (docs/compiler.md#package-size).
+  const sizes = packageSizes(runtimePackage, bytes.length);
+  if (bytes.length > maxPackageSize) {
+    const at = definition?.roots[0]?.statement;
+    const message = `The package is ${bytes.length} bytes, past the ${maxPackageSize} (64 KiB) a device caches:\n${formatSizes(sizes).split("\n").slice(1).join("\n")}`;
+    diagnostics.push(at ? diagnostic(at, 1005, message) : packageDiagnostic(message));
+    return { diagnostics, verification, rootVerification, sizes };
   }
   const artifacts: GameArtifact[] = [
     ...games.map((g, index) => ({ name: g.classInfo ? `class-${g.classInfo.code}.js` : "game.js", content: sources[index] })),
@@ -318,7 +329,7 @@ async function compileProgram(program: ts.Program, options: BuildOptions, host: 
   const printout = [...games.map(g => formatLayout(g.classInfo?.name ?? "game", layoutOf(g)) +
     (g.literals ?? []).map(({ name, value }) => `\n  param ${name} = ${value}, fixed at build`).join("")),
     ...budgets.printout ? [budgets.printout] : []].join("\n");
-  return { diagnostics, artifacts, runtimePackage, verification, rootVerification, layouts: printout,
+  return { diagnostics, artifacts, runtimePackage, verification, rootVerification, layouts: printout, sizes,
     names: namesTable(games, shared?.keys ?? [], shared?.shared ?? [], shared?.devices), setups };
 }
 

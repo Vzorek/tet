@@ -32,7 +32,10 @@ async function project(run: (build: (source: string, imports?: boolean, options?
       await writeFile(join(temp, "game.ts"), (imports ? use : "") + source);
       const out = join(temp, `out-${++serial}`);
       await mkdir(out);
-      return buildGame(config, out, { resourceLimit: 0, ...options });
+      // Without Studio's engine, every build warns that the classes' fit was not checked: not what these tests are about.
+      const result = await buildGame(config, out, { resourceLimit: 0, ...options });
+      const unchecked = (item: ts.Diagnostic) => item.code === 1005 && /^Not checked/.test(ts.flattenDiagnosticMessageText(item.messageText, " "));
+      return { ...result, diagnostics: result.diagnostics.filter(item => !unchecked(item)) };
     }, temp);
   } finally {
     await rm(temp, { recursive: true, force: true });

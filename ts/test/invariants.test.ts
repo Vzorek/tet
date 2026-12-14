@@ -31,8 +31,9 @@ async function build(source: string, root = "full") {
     `);
     const out = join(dir, "out");
     const result = await buildGame(join(dir, "tsconfig.json"), out, { resourceLimit: 0 });
-    const format = (category: number) =>
-      result.diagnostics.filter(item => item.category === category).map(item => formatDiagnostic(item)).join("");
+    // Not whether the classes fit a device, which only a build without the devices' engine says.
+    const format = (category: number) => result.diagnostics.filter(item => item.category === category &&
+      !String(item.messageText).startsWith("Not checked:")).map(item => formatDiagnostic(item)).join("");
     const bundle = result.files.find(file => file.endsWith("invariants.js"));
     const bytes = result.files.length ? await readFile(join(out, "package.bin")) : undefined;
     return { errors: format(1), warnings: format(0), bundle: bundle && await readFile(bundle, "utf8"), bytes };

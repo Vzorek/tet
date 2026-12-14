@@ -21,8 +21,8 @@ test("GhostBuster builds for a partial root, without portals or a win; none of i
       "class-1.js", "class-2.js", "class-3.js", "class-4.js", "class-5.js", "package.bin",
     ]);
 
-    // Its callbacks are all it reports.
-    assert.deepEqual(result.diagnostics.map(d => d.code), [1019, 1019]);
+    // Its callbacks are all it reports; and without the devices' engine, that whether it fits was not checked.
+    assert.deepEqual(result.diagnostics.filter(d => !String(d.messageText).startsWith("Not checked:")).map(d => d.code), [1019, 1019]);
 
     // Package header: 'G', u16 format version, str16 name, u32 revision, u8 pause, u8 root, ...
     const bytes = Buffer.from(await readFile(join(out, "package.bin")));

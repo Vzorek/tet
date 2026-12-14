@@ -2,6 +2,7 @@ import { basename, dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import ts from "typescript";
 import { buildGame } from "./game-build.js";
+import { formatSizes } from "./package-size.js";
 import { formatDiagnostic } from "./project.js";
 import { errorsDocs, internalCode, internalMessage } from "./game-diagnostics.js";
 
@@ -48,6 +49,7 @@ async function main(): Promise<void> {
     return;
   }
   if (result.layouts) process.stdout.write(`${result.layouts}\n`);
+  if (result.sizes) process.stdout.write(`${formatSizes(result.sizes)}\n`);
   for (const diagnostic of result.diagnostics) process.stderr.write(formatDiagnostic(diagnostic));
   // What `tet-ignore` comments quieted, one line each, so that it stays in sight.
   for (const diagnostic of result.ignored ?? []) {

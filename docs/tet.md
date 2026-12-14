@@ -84,7 +84,7 @@ one session a port, beside the person's `tet studio` and other sessions of the f
 
 ### `tet build [folder]`
 
-[Checks](errors.md) the game and its [setups](setups.md), and writes `.tet/game.tet`, the file to [install](admin.md#prepare), and each setup to `.tet/setups/<number>.json`, for the admin page. Only Studio checks that the game fits in a device's memory.
+[Checks](errors.md) the game and its [setups](setups.md), and writes `.tet/game.tet`, the file to [install](admin.md#prepare), and each setup to `.tet/setups/<number>.json`, for the admin page. As Studio does, it loads each class into the devices' engine, the one `tet test` plays in, to check that it fits in a device's memory and renders. Its JSON says what the package's bytes go to, as `sizes`: `total` and `limit` (65536), each class's `logic`, each adapter's `code`, the `invariants` and the `rest` ([package size](compiler.md#package-size)).
 
 ### `tet bundle [folder]`
 

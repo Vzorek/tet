@@ -24,6 +24,7 @@ import { validateProject, type Project } from "./project";
 import { keysOfRows, scenarioMistakes } from "./scenario";
 import { scenarioValues } from "../../ts/analysis/scenario-values";
 import type { RuntimePackage } from "../../ts/analysis/runtime-package";
+import { formatSizes } from "../../ts/analysis/package-size";
 import { IsolatedWorker } from "../simulator/isolated.js";
 import { buttonsOf, valuesOf } from "../simulator/game.js";
 import { bundleLimit, bundleTooLarge, readyFirst, withRevision, writeBundle } from "../../admin/web/setups.js";
@@ -477,8 +478,9 @@ async function compile(give: boolean): Promise<Built> {
       );
       // A setup changed in the Editor drops what Prepare changed in it (docs/app.md).
       void app.built(builtSetups, give).catch((e) => status(String(e), true));
+      // What takes the package's bytes, as `tet build` prints it (docs/compiler.md#package-size).
       el("diagnostics").textContent +=
-        `\nPackage: ${packageBytes.length} bytes. Ready to simulate or export.`;
+        `\n${r.sizes ? formatSizes(r.sizes) : `Package: ${packageBytes.length} bytes.`}\nReady to simulate or export.`;
       el("dirty").textContent =
         sources() === builtSources ? "Built source" : "Source changed";
     } else {

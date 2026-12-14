@@ -123,10 +123,11 @@ test("tet test switches a device on at its joinsAt and off at its leavesAt, coun
 test("an error or a problem that expectations.json is about passes; one it is not about fails", async (t) => {
   const ws = await fixture(t),
     { project } = await ws.read();
-  // Each player's screen fails: each is a device with an error, and a problem that says what failed.
+  // Each player's screen fails once the game has run: each is a device with an error, and a problem that says what failed.
+  // At its start, where the build renders it once (docs/errors.md#limits), it does not.
   project.files["player-generic.ts"] = project.files["player-generic.ts"].replace(
     "render(_event, api) {",
-    "render(_event, api) {\n    throw new Error(\"Deliberate render failure\");",
+    "render(_event, api) {\n    if (game.time.get() > 0) throw new Error(\"Deliberate render failure\");",
   );
   project.files["expectations.json"] = "[]";
   const unexpected = await runProject(project, { simulate: true });
@@ -253,8 +254,10 @@ test("a game's code reaches nothing but the build", async (t) => {
   const nested = `const w = process.getBuiltinModule("node:worker_threads"); new w.Worker(new URL("data:text/javascript," + encodeURIComponent(${JSON.stringify(write)})), { execArgv: [] });`;
   // No game here, so no setup of one either.
   delete project.files["setup.ts"];
+  // The definition's own globals shadow the host's (docs/compiler.md#running-the-definition); code made of a string reaches
+  // the real ones, so what confines it is the build's process.
   project.files["game.ts"] = `
-const { process, fetch, URL } = globalThis as any;
+const { process, fetch, URL } = Function("return globalThis")() as any;
 const module = (name: string) => process.getBuiltinModule("node:" + name);
 const { Worker } = module("worker_threads");
 const told: string[] = [];
@@ -556,8 +559,14 @@ test("CLI returns failing exit status and writes successful artifacts", async (t
     "--project",
     join(ws.root, "tsconfig.json"),
   ]);
-  await exec(process.execPath, [cli, "build", ws.root, "--json"]);
-  assert.ok((await readFile(join(ws.root, ".tet/game.tet"))).length > 0);
+  const built = JSON.parse((await exec(process.execPath, [cli, "build", ws.root, "--json"])).stdout);
+  const bytes = (await readFile(join(ws.root, ".tet/game.tet"))).length;
+  assert.ok(bytes > 0);
+  // The engine tried the game on a device: nothing says it was not checked; and what takes the package's bytes.
+  assert.ok(!built.diagnostics.some((d) => /^Not checked/.test(d.message)), JSON.stringify(built.diagnostics));
+  assert.equal(built.sizes.total, bytes);
+  assert.equal(built.sizes.limit, 65536);
+  assert.ok(built.sizes.classes.length > 0 && built.sizes.classes.every((c) => c.logic > 0));
   // The setup file, as the admin page loads it.
   assert.deepEqual(
     JSON.parse(await readFile(join(ws.root, ".tet/setups/1.json"), "utf8")),

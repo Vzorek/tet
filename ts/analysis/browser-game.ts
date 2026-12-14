@@ -54,6 +54,8 @@ export interface BrowserBuildResult {
   setups?: CompileResult["setups"];
   verification?: CompileResult["verification"];
   rootVerification?: CompileResult["rootVerification"];
+  /** What takes the package's bytes (docs/compiler.md#package-size). */
+  sizes?: CompileResult["sizes"];
 }
 
 /** Compiles an in-memory project with the filesystem build's compiler (game-compiler.ts), Z3 proofs and package encoder. */
@@ -130,6 +132,7 @@ export async function buildBrowserGame(files: Readonly<Record<string, string>>, 
       diagnostics: result.diagnostics.map(item => browserDiagnostic(item)), ...result.ignored ? { ignored: result.ignored.map(item => browserDiagnostic(item)) } : {},
       packageBytes: packageBytes as Uint8Array | undefined,
       metadata: result.runtimePackage, names: result.names, setups: result.setups, verification: result.verification, rootVerification: result.rootVerification,
+      sizes: result.sizes,
     };
   } catch (error) {
     // Not the author's mistake, so not GAME1003: the compiler's own (docs/errors.md#game1099).
