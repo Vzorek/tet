@@ -1356,7 +1356,9 @@ export interface DeviceApis {
   readonly "robodeck": RoboDeckApi;
 }
 /** The render API of device type `T`, the text alone for an adapter that names none. */
-export type RenderApi<T> = T extends keyof DeviceApis ? DeviceApis[T] : TextApi;
+// [T] extends [undefined] first: without strictNullChecks undefined extends every type, and a bare T would pick
+// DeviceApis[undefined], unknown.
+export type RenderApi<T> = [T] extends [undefined] ? TextApi : T extends keyof DeviceApis ? DeviceApis[T] : TextApi;
 /**
  * A device adapter: what each hardware event makes, and the render, which calls its device type's API to set what the
  * device shows and plays.
@@ -1397,6 +1399,7 @@ export type AdapterResult = AdapterInput | undefined | void;
 export type AdapterHandlers<C, T extends DeviceType | undefined> =
   [AdapterClassOf<C> extends { readonly [classTypingBrand]?: infer B } ? NonNullable<B> : never] extends [{ readonly guest: true }]
     ? { readonly [event: string]: (now: number, host: DeviceId | undefined, ctx: AdapterContext) => AdapterResult }
+    : [T] extends [undefined] ? { readonly [event: string]: (now: number, parameters: EventParameters, ctx: AdapterContext) => AdapterResult }
     : T extends DeviceType ? { readonly [E in keyof DeviceEvents[T]]?: (now: number, parameters: DeviceEvents[T][E], ctx: AdapterContext) => AdapterResult }
     : { readonly [event: string]: (now: number, parameters: EventParameters, ctx: AdapterContext) => AdapterResult };
 /** A device type or family whose hardware events the build knows. */
