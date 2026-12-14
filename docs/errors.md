@@ -109,7 +109,7 @@ A rule's condition always holds, for every value in the declared ranges of what 
 
 ### GAME1034
 
-A rule stops working after so many times. Its condition needs a counter that only grows (only `add` writes it) to be at most a limit that its own `add` would carry past the counter's maximum, so after that many times the whole rule is refused, not just the add stopped. The message says how many. Drop the condition: the counter stops at its maximum by itself.
+A rule stops working after so many times. Its condition needs a counter that only grows (only `add` writes it) to be at most a limit that its own `add` would carry past the counter's maximum, so after that many times the whole rule is refused, not just the add stopped. The message says how many. Drop the condition: the counter stops at its maximum by itself. From 10,000 times on, as an information: few sessions get that far.
 
 ### GAME1035
 

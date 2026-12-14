@@ -92,6 +92,18 @@ export default definePackage({ root: "partial", classes: [player] });\n`);
   ]);
 });
 
+test("a rule that stops only after 10,000 firings or more is told as an information (GAME1034)", async () => {
+  const found = await build(`${counter("taps: number({ min: 0, max: 100000 }, 0), rings: number({ min: 0, max: 9999 }, 0)")}
+player.on("tap", s.taps.add(1)).precondition(s.taps.atMost(99999));
+player.on("ring", s.rings.add(1)).precondition(s.rings.atMost(9998));
+export default definePackage({ root: "partial", classes: [player] });\n`);
+  const lifetimes = found.filter(item => item.code === 1034).map(item => [item.at, ts.DiagnosticCategory[item.category]]);
+  assert.deepEqual(lifetimes.sort(), [
+    ["s.rings.atMost(9998)", "Warning"],
+    ["s.taps.atMost(99999)", "Message"],
+  ]);
+});
+
 test("a counter that stops the root's rule bounds how often it pushes (GAME1015)", async () => {
   const root = (rule: string) => `const game = defineGame({ state: { local: { n: number({ min: 0, max: 1000 }, 0) } } });
 export const scored = game.timelineEvent("scored", { v: event.u32(0, 4294967295) });

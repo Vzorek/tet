@@ -3,8 +3,14 @@ import {
   callbackEffects, callbackWrites, located, operationPredicates, ruleArms, type Action, type Field, type GameModel, type Operand, type Predicate,
 } from "./game-model.js";
 
-/** Warning: a guard on a counter that only grows (or only shrinks) stops its own rule after so many firings. */
+/**
+ * A guard on a counter that only grows (or only shrinks) stops its own rule after so many firings: a warning, an
+ * information from `quietFirings` on, which a session rarely reaches.
+ */
 export const ruleLifetimeCode = 1034;
+
+/** From this many firings on, a rule's end is told as an information: few sessions see it. */
+export const quietFirings = 10_000;
 
 /** Which way every write of a field moves it: `up` (only `add`s), `down` (only `subtract`s). */
 export type Direction = "up" | "down";
@@ -163,7 +169,8 @@ export function ruleLifetimeDiagnostics(game: GameModel): ts.Diagnostic[] {
         `${field.name} at most ${first.limit}. After that ${then}`;
     out.push({
       file: rule.node.getSourceFile(), start: rule.node.getStart(), length: rule.node.getWidth(), source: "GAME",
-      code: ruleLifetimeCode, category: ts.DiagnosticCategory.Warning,
+      code: ruleLifetimeCode,
+      category: first.firings >= quietFirings ? ts.DiagnosticCategory.Message : ts.DiagnosticCategory.Warning,
       messageText: `${what} ${runs}. A write stops at its field's bounds by itself, so the guard is not needed: drop it, ` +
         `and ${field.name} stops at ${field.max}.`,
     });
