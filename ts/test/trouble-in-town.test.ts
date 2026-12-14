@@ -18,15 +18,18 @@ test("trouble in town: a station that missed a disaster drops what it made in it
   assert.deepEqual(played.failures, []);
   const of = (device: string) => played.changes.filter(change => change.split(", ")[1]?.startsWith(device + ":"));
 
-  // The Mill, out of reach from 8 s to 60 s, produced through the south's events (15 s to 40 s and 33 s to 45 s) and,
-  // back, drops the three units it made in them; then it shows the alarm as the root ordered it.
+  // The Mill, out of reach from 8 s to 60 s, produced through the south's event (15 s, ended early at 40 s) and,
+  // back, drops the two units it made in it; then it shows the alarm as the root ordered it.
   assert.ok(of("Mill").includes("52 s, Mill: alarm=1 supplies=5 clear"));
-  assert.ok(of("Mill").includes("61 s, Mill: alarm=1 supplies=2 clear"));
-  assert.ok(of("Mill").includes("66 s, Mill: alarm=0 supplies=3 clear"));
-  // The Bakery, in the south and in reach, stopped at once, and stays stopped until the second event ends too.
+  assert.ok(of("Mill").includes("61 s, Mill: alarm=1 supplies=3 clear"));
+  assert.ok(of("Mill").includes("64 s, Mill: alarm=0 supplies=4 clear"));
+  // The Bakery, in the south and in reach, stopped at once; a second begin there while on was refused, and the
+  // organisers' end at 40 s started it again.
   assert.ok(of("Bakery").includes("16 s, Bakery: alarm=0 supplies=1 disaster"));
-  assert.ok(of("Bakery").includes("46 s, Bakery: alarm=0 supplies=1 clear"));
-  assert.ok(!of("Bakery").some(change => /^4[1-5] s/.test(change)));
+  assert.ok(of("Bakery").includes("41 s, Bakery: alarm=0 supplies=1 clear"));
+  // The north's event, begun at 50 s, ended by itself after the setup's 30 s.
+  assert.ok(of("Smithy").includes("51 s, Smithy: alarm=0 supplies=4 disaster"));
+  assert.ok(of("Smithy").includes("81 s, Smithy: alarm=2 supplies=4 clear"));
   // The board counts the Mill's task, made out of reach, once it hears it.
-  assert.ok(of("Square").includes("67 s, Square: teams=2,1,0,0 alarm=0"));
+  assert.ok(of("Square").includes("67 s, Square: teams 0:2 1:1 alarm=0"));
 });

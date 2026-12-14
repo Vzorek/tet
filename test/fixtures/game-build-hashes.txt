@@ -249,16 +249,16 @@ timers/class-2.js ad273d01a38d3b3935902bf1d012503523257d36e8003cc28c8d855fd40483
 timers/adapter-player-generic.js 1a88838920f3b54c4e658ddf40feb0dafb7a9837d984b2c4b9bedf618368a268
 timers/adapter-player-s3-root.js 32369c5a3e65767d6d7eba9e41c9c6d535ccb892b6d56e82ef4618313e56f1d1
 timers/package.bin cd4fdc49701ca77f679cc307e78980cadf7745b26decc9ba7c0163efb7905e35
-trouble-in-town message GAME1015 ts/games/trouble-in-town/game.ts:19:23 The timeline holds at least 169 timeline events of the widest type, "begins" (8 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
-trouble-in-town warning GAME1015 ts/games/trouble-in-town/game.ts:19:23 Timeline event "begins" may be pushed an unbounded number of times in one session (after beginNorth [game.ts:23] emit "begins", a later root input can emit "begins" again); once the timeline is full the root refuses further pushes and the game goes on without them.
-trouble-in-town warning GAME1015 ts/games/trouble-in-town/game.ts:20:21 Timeline event "ends" may be pushed an unbounded number of times in one session (after endNorth [game.ts:25] emit "ends", a later root input can emit "ends" again); once the timeline is full the root refuses further pushes and the game goes on without them.
-trouble-in-town/class-1.js 3c95e69e36f4b21437ee4e7384c2e669821f8ebea1addefcd0f90dca62789e82
-trouble-in-town/class-2.js 429d70af8c74deac36b1cc888e3f886f0a1de696ff929ff1a6909608ae77cdb2
-trouble-in-town/class-3.js 23abee0e15519fa4c25335aa8c14d123f4f7b0dbb355f99efb0ef3e25f280b38
-trouble-in-town/adapter-game-generic.js f9a3238f74324548ce86641d25195a93a159d654aff0bc4989084b1a9dc774c5
-trouble-in-town/adapter-station-generic.js 6304a97964c837800d7fc5790ddb3f7a104bf96e0ae327a0e919b37982e8b463
-trouble-in-town/adapter-surveillance-generic.js 531d25ed525ba44225728c16c606a3b33854f0955c5d284d803273869d1793ea
-trouble-in-town/package.bin 644fcd84435c5b091d83ba251eec7f0d21d21c873ea30e929be2da63a5fe292c
+trouble-in-town message GAME1015 ts/games/trouble-in-town/game.ts:26:23 The timeline holds at least 169 timeline events of the widest type, "begins" (8 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
+trouble-in-town warning GAME1015 ts/games/trouble-in-town/game.ts:26:23 Timeline event "begins" may be pushed an unbounded number of times in one session (after beginNorth [game.ts:33] emit "begins", a later root input can emit "begins" again); once the timeline is full the root refuses further pushes and the game goes on without them.
+trouble-in-town warning GAME1015 ts/games/trouble-in-town/game.ts:27:21 Timeline event "ends" may be pushed an unbounded number of times in one session (after endNorth [game.ts:35] emit "ends", a later root input can emit "ends" again); once the timeline is full the root refuses further pushes and the game goes on without them.
+trouble-in-town/class-1.js 581fd718a506a0103266a43cf10282fc1dd83f3363959ac6066e8720dcf8a3ff
+trouble-in-town/class-2.js d6b1577682a4cac94b453a439dd75b88df373a526f957d5910484d713d9a06ed
+trouble-in-town/class-3.js f48c0547285aa29a14db0fac50d1bddce80bbf2de758caa1e357446517463b07
+trouble-in-town/adapter-game-generic.js 849351ead598b70ef554693aa1ee3139118153e38e40da2e9d0e9228aff1c1ca
+trouble-in-town/adapter-station-generic.js a4a8c8339eb05510ecc7d024095b51857415d3701517deeb023aad59f8059816
+trouble-in-town/adapter-surveillance-generic.js f9e0977c7b4c980a8d53ae316b7fc486fa3e29b9008bfc487eff302855b09606
+trouble-in-town/package.bin 966ea8d8662be1531ca6cb79a42a530dc7c894a9d0818292107544532733df01
 widths/class-1.js 566f8ed95bc8de440808a9e6a94fa2d020021cfbeeb969e9477abb8953f4cf11
 widths/class-2.js ad273d01a38d3b3935902bf1d012503523257d36e8003cc28c8d855fd404838a
 widths/package.bin 027dba1a9ad7bf2949eff30d8c325cb3aae2c5ccd850dfca8f9f8b9e9aab3939

@@ -2,6 +2,7 @@
   "seed": 7,
   "duration": 90000,
   "field": { "width": 80, "height": 60 },
+  "values": { "disasterLength": 30000, "teamNames": ["Rebels", "Smugglers"] },
   "devices": [
     { "name": "Square", "className": "game", "x": 40, "y": 30 },
     { "name": "Bakery", "className": "station", "x": 35, "y": 30, "values": { "team": 0, "district": 1, "noise": 0 } },
@@ -21,7 +22,7 @@
     { "time": 30000, "type": "input", "device": 4, "name": "disable" },
     { "time": 33000, "type": "input", "device": 0, "name": "beginSouth" },
     { "time": 40000, "type": "input", "device": 0, "name": "endSouth" },
-    { "time": 45000, "type": "input", "device": 0, "name": "endSouth" },
+    { "time": 50000, "type": "input", "device": 0, "name": "beginNorth" },
     { "time": 60000, "type": "move", "device": 3, "x": 40, "y": 38 },
     { "time": 70000, "type": "input", "device": 2, "name": "task" }
   ]
