@@ -121,6 +121,22 @@ only: a restart or a new image hears everyone again, so no board carries the ben
 
 All devices of a field need the same version of Tet.
 
+## Colour and marking
+
+Every device may keep a colour, 0 to 255, and a marking, 0 to 65535, as a card's persistent page has them
+([cards](cards.md#which-card-is-what)): what is painted or stuck on it, such as a red box with the number 17. A setup can
+then link it by them, as it links cards ([setups](setups.md#a-setup-file)), and the admin page shows them beside its
+name in the list of devices.
+
+- **Set**: `marker <colour> <marking>` on its [console](console.md#marker-colour-markingoff), `marker off` to forget them.
+  Both are set together, as on a card's page.
+- **Kept**: in NVS, key `marker` of the namespace `tet`, beside its class (`devices/common/marker_console.hpp`), so they
+  stay across restarts and new firmware, and go with `wipe` only as NVS does.
+- **Told**: in the device's advertisements and joins, after its name (`Replicator::set_marker`, `JoinFrame::marker`); the
+  root lists them in `devices` ([console](console.md#devices-index)).
+- **Matched**: a device takes the setup row of its MAC first, then that of its name, then the first row of its colour or
+  marking (`Setup::device_row`).
+
 ## Recovery
 
 Every device recovers the same way (`devices/common/recovery.hpp`):

@@ -203,14 +203,54 @@ void sort_values(std::vector<bricks::tet::Setup::Value>& values) {
     std::sort(values.begin(), values.end(), [](auto& a, auto& b) { return a.key < b.key; });
 }
 
+/// Reads `colour=N` and `marking=N` words from `token` on into `row`, each at most once; leaves `token` at the next word.
+void marker_words(std::istringstream& words, std::string& token, bricks::tet::Setup::Row& row, std::uint8_t also) {
+    using Row = bricks::tet::Setup::Row;
+    while (token.starts_with("colour=") || token.starts_with("marking=")) {
+        const auto colour = token.starts_with("colour=");
+        const auto bit = colour ? Row::colour_match : Row::marking_match;
+        if (row.match & bit)
+            throw std::runtime_error("A row has colour= and marking= each at most once");
+
+        const auto n = number(std::string_view(token).substr(colour ? 7 : 8));
+        if (n > (colour ? 0xffu : 0xffffu))
+            throw std::runtime_error("A colour fits 0-255 and a marking 0-65535");
+
+        row.match |= bit | also;
+        if (colour)
+            row.colour = static_cast<std::uint8_t>(n);
+        else
+            row.marking = static_cast<std::uint16_t>(n);
+
+        if (!(words >> token))
+            throw std::runtime_error("A row by colour or marking names a class after them");
+    }
+}
+
 /**
  * One device row, `MAC|name=NAME [class] [key=value ...]`: the device whose MAC or persistent name it names plays the
- * class, else the one it declares, with the values (docs/storage.md). Or `manual class`: the organizer links devices to
- * the class by hand (docs/setups.md).
+ * class, else the one it declares, with the values (docs/storage.md). Or `[colour=N] [marking=N] class [key=value ...]`:
+ * the devices of that colour and/or marking play the class. Or `manual class`: the organizer links devices to the class
+ * by hand (docs/setups.md).
  */
 bricks::tet::Setup::Row device_row(std::istringstream& row, const std::string& first, Keys& keys) {
     using Row = bricks::tet::Setup::Row;
     Row device;
+    if (first.starts_with("colour=") || first.starts_with("marking=")) {
+        auto token = first;
+        marker_words(row, token, device, Row::device_marker);
+        if (token.find('=') != std::string::npos)
+            throw std::runtime_error("A row by colour or marking names a class after them");
+
+        text(token, 64);
+        device.class_name = token;
+        while (row >> token)
+            keys.add(token, device.values);
+
+        sort_values(device.values);
+        return device;
+    }
+
     if (first == "manual") {
         std::string extra;
         if (!(row >> device.class_name) || row >> extra)
@@ -326,6 +366,7 @@ bricks::tet::Setup deployment_setup(const Setup& s) {
     std::string line;
     std::set<std::uint64_t> macs;
     std::set<std::string> names, manual;
+    std::size_t marked = 0;
     while (std::getline(input, line)) {
         std::istringstream row(line);
         std::string first;
@@ -341,10 +382,12 @@ bricks::tet::Setup deployment_setup(const Setup& s) {
             continue;
         }
 
-        if (device.match == Row::mac_match ? !macs.insert(device.id).second : !names.insert(device.name).second)
+        if (device.match & Row::device_marker)
+            ++marked;
+        else if (device.match == Row::mac_match ? !macs.insert(device.id).second : !names.insert(device.name).second)
             throw std::runtime_error("A device MAC or name is listed twice");
 
-        if (macs.size() + names.size() > 32)
+        if (macs.size() + names.size() + marked > 32)
             throw std::runtime_error("More than 32 device rows");
 
         result.rows.push_back(std::move(device));

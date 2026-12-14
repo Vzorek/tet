@@ -18,6 +18,7 @@ player.linkByName("A", { team: "Foxes" });
 player.linkByName("B", { team: "Owls" });
 
 const charger = setup.materialize(rules.charger);
+charger.linkByMarker({ colour: 1, marking: 4 }, { power: 2 });
 charger.linkManually();
 
 const truck = setup.materialize(rules.truck);
@@ -39,10 +40,15 @@ export default setup;
 - A device class links devices:
   - **`linkByName(name, values)`**: the device given that persistent name ([devices](devices.md)), 1 to 12 letters,
     digits, `-` or `_`.
+  - **`linkByColour(colour, values)`**, **`linkByMarking(marking, values)`** and **`linkByMarker({ colour, marking },
+    values)`**: every device of that [colour and marking](devices.md#colour-and-marking), as for cards below.
   - **`linkManually()`**: the organizer links devices to the class by hand, on the [admin page](admin.md). A setup
     that links any class so offers only those classes there; one that links none offers every class a device can play.
   - **`linkByMac(mac, values)`**: the device with that MAC, 12 hexadecimal digits. A fallback, for a device that has
-    no name.
+    no name, colour or marking.
+
+  A device takes the link of its MAC first, else of its name, else the first link of its colour or marking, in the
+  order the file calls them.
 - A guest class links [cards](cards.md#which-card-is-what). A card takes the link of its number first, else the first
   link of its colour or marking, in the order the file calls them:
   - **`linkByColour(colour, values)`**, **`linkByMarking(marking, values)`** and **`linkByMarker({ colour, marking },
@@ -102,7 +108,7 @@ A mistake is `GAME1024`, at the call and value that are wrong.
   "name": "Foxes and owls",
   "game": "flag-race",
   "values": "teamNames=Foxes,Owls rounds=3",
-  "devices": "name=A player team=0\nname=B player team=1\nmanual charger",
+  "devices": "name=A player team=0\nname=B player team=1\ncolour=1 marking=4 charger power=2\nmanual charger",
   "cards": "colour=2 truck load=3\ncolour=5 marking=17 truck load=1\nuid=0a0b0c0d0e0f truck load=0"
 }
 ```

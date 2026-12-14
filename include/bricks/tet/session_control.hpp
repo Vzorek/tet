@@ -855,8 +855,8 @@ struct RegisterSummary {
  * stores one on it.
  *
  * Wire format, little endian: the tag, u32 session, the 6-byte id, u8 class index, u8 setup row, u8 flags (bit 0: the
- * organizer stored a class on it; bit 1: it started over in this session and was not admitted since), str8 device
- * type, str8 persistent name.
+ * organizer stored a class on it; bit 1: it started over in this session and was not admitted since; bit 2: it has a
+ * colour and marking), str8 device type, str8 persistent name, and with bit 2 u8 colour, u16 marking.
  */
 struct JoinFrame {
     static constexpr std::uint8_t tag = 0xc3;
@@ -870,6 +870,7 @@ struct JoinFrame {
     bool fresh = false;  ///< Its journal started over in this session, after an admission it no longer plays.
     std::string type{};
     std::string name{};
+    std::optional<Marker> marker{}; ///< Its own colour and marking.
 
     std::vector<std::uint8_t> encode() const {
         std::vector<std::uint8_t> out{tag};
@@ -877,9 +878,15 @@ struct JoinFrame {
         detail::put(out, id, device_id_bytes);
         out.push_back(class_index);
         out.push_back(row);
-        out.push_back(static_cast<std::uint8_t>(stored | fresh << 1));
+        out.push_back(static_cast<std::uint8_t>(stored | fresh << 1 | marker.has_value() << 2));
         detail::put_string(out, type, 1);
         detail::put_string(out, name, 1);
+
+        if (marker) {
+            detail::put(out, marker->colour, 1);
+            detail::put(out, marker->marking, 2);
+        }
+
         return out;
     }
 
@@ -898,8 +905,13 @@ struct JoinFrame {
             out.fresh = (flags & 2) != 0;
             out.type = in.get_string(1);
             out.name = in.get_string(1);
+
+            if (flags & 4)
+                out.marker = Marker{.colour = static_cast<std::uint8_t>(in.get(1)),
+                                    .marking = static_cast<std::uint16_t>(in.get(2))};
+
             const auto valid =
-                out.id != 0 && flags <= 3 && in.remaining() == 0 && valid_device_type(out.type) && valid_device_identifier(out.name);
+                out.id != 0 && flags <= 7 && in.remaining() == 0 && valid_device_type(out.type) && valid_device_identifier(out.name);
             return valid ? std::optional(std::move(out)) : std::nullopt;
         } catch (const std::runtime_error&) {
             return std::nullopt;

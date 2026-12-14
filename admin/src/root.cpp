@@ -499,8 +499,7 @@ std::string devices(RootConsole& root, std::chrono::milliseconds budget) {
         }
 
         constexpr std::string_view states[] = {"waiting", "linked", "joined", "known"};
-        // A root from before guests says nothing of the card on a device's reader.
-        if ((words.size() != 13 && words.size() != 18) || std::ranges::find(states, words[4]) == std::end(states))
+        if (words.size() != 20 || std::ranges::find(states, words[4]) == std::end(states))
             throw malformed;
 
         const auto text = [&](std::size_t at) { return quote(words[at] == "-" ? "" : words[at]); };
@@ -510,7 +509,10 @@ std::string devices(RootConsole& root, std::chrono::milliseconds budget) {
                 ",\"heard\":" + (words[7] == "-" ? "null" : decimal(words[7])) + ",\"name\":" + text(8) +
                 ",\"map\":" + quote(from_hex(words[9])) + ",\"x\":" + decimal(words[10]) +
                 ",\"y\":" + decimal(words[11]) + ",\"nickname\":" + quote(from_hex(words[12]));
-        if (words.size() == 18 && words[13] != "-") {
+        // Its own colour and marking, which identify it as a card's do (docs/devices.md#colour-and-marking).
+        if (words[18] != "-")
+            list += ",\"marker\":{\"colour\":" + decimal(words[18]) + ",\"marking\":" + decimal(words[19]) + "}";
+        if (words[13] != "-") {
             const auto value = [&](std::size_t at) { return words[at] == "-" ? "null" : decimal(words[at]); };
             list += ",\"guest\":{\"id\":" + quote(hex(number(words[13], 16), 12)) + ",\"class\":" + text(14) +
                     ",\"colour\":" + value(15) + ",\"marking\":" + value(16) + ",\"seen\":" + decimal(words[17]) + "}";

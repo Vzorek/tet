@@ -1,4 +1,5 @@
-// A device's persistent name (docs/sessions.md): its advertisement, and the setup rows that match it.
+// A device's persistent name (docs/sessions.md) and its own colour and marking (docs/devices.md): its advertisement, its
+// join, and the setup rows that match it.
 #include "bricks/tet/setup_validation.hpp"
 #include "support/recording_hardware.hpp"
 
@@ -71,6 +72,27 @@ void advertisements() {
     }
 
     require(refused, "an invalid name is refused");
+
+    a.set_marker(tet::Marker{.colour = 2, .marking = 0x1234});
+    const auto marked = advertise(a, 4000);
+    require(marked.size() == named.size() + 3, "a colour and marking take three bytes more");
+    require(root.replicator()._peers.at(2).marker == tet::Marker{.colour = 2, .marking = 0x1234} &&
+                root.replicator()._peers.at(2).identifier == "A",
+            "the colour and marking heard, beside the name");
+    a.set_marker(std::nullopt);
+    advertise(a, 5000);
+    require(!root.replicator()._peers.at(2).marker, "and forgotten");
+}
+
+/// A join says the device's colour and marking, if it has them.
+void joins() {
+    tet::JoinFrame frame{.session = 7, .id = 0x0200'0000'0001, .class_index = 1, .row = 2, .type = "semaphore", .name = "A"};
+    const auto plain = frame.encode();
+    require(tet::JoinFrame::read(plain)->marker == std::nullopt, "without them");
+    frame.marker = tet::Marker{.colour = 255, .marking = 65535};
+    const auto marked = frame.encode();
+    require(marked.size() == plain.size() + 3 && tet::JoinFrame::read(marked)->marker == frame.marker, "with them");
+    require(!tet::JoinFrame::read(std::span(marked).first(marked.size() - 1)), "a truncated join is refused");
 }
 
 /// A device's row: one naming its MAC, else one naming its persistent name; the rows round-trip and are checked.
@@ -115,6 +137,18 @@ void rows() {
     require(setup.device_row(3, "B") == 1, "a MAC row before a name row");
     require(setup.device_row(4, "B") == 0 && !setup.device_row(4, "") && !setup.device_row(4, "C"), "by name");
 
+    // Rows by a device's own colour and marking: after its MAC and its name, the first that fits; a card's never.
+    auto marked = setup;
+    marked.rows.push_back({.match = Row::device_marker | Row::marking_match, .marking = 9, .class_name = "sink"});
+    marked.rows.push_back({.match = Row::device_marker | Row::colour_match, .colour = 2, .class_name = "factory"});
+    require(tet::decode_setup(tet::encode(marked)) == marked && marked.rows[4].device() && !marked.rows[3].device(),
+            "device rows by colour and marking round-trip");
+    const tet::Marker two_nine{.colour = 2, .marking = 9}, two_one{.colour = 2, .marking = 1}, five{.colour = 5, .marking = 5};
+    require(marked.device_row(4, "", two_nine) == 4 && marked.device_row(4, "", two_one) == 5 &&
+                !marked.device_row(4, "", five) && !marked.device_row(4, ""),
+            "by colour or marking, the first that fits, not a card's");
+    require(marked.device_row(4, "B", two_nine) == 0 && marked.device_row(3, "", two_nine) == 1, "after name and MAC");
+
     const auto codes = [](const tet::Setup& setup) {
         std::vector<Code> out;
 
@@ -143,6 +177,11 @@ void rows() {
 
     twice.rows[1] = {.match = Row::name_match, .name = "no spaces"};
     require(codes(twice) == std::vector{Code::Row}, "a name in the name alphabet");
+
+    twice.rows[1] = {.match = Row::device_marker | Row::colour_match, .colour = 1};
+    require(codes(twice) == std::vector{Code::Row}, "a row of devices by colour names their class");
+    twice.rows[1] = {.match = Row::device_marker, .class_name = "factory"};
+    require(std::ranges::count(codes(twice), Code::Row) == 1, "and has a colour or a marking");
 
     // A row's values and the game's are each at most 64, but a device resolves at most 64 of them together.
     auto many = setup;
@@ -212,6 +251,7 @@ void manual() {
 int main() {
     names();
     advertisements();
+    joins();
     rows();
     manual();
     std::cout << "device identifier tests passed\n";

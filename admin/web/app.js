@@ -471,15 +471,16 @@ function download(bytes, name) {
 /// Where a setup the core refused is wrong, for its owner to find the line; '' leaves it to the core's own words.
 function rowProblem(fields) {
   const seen = new Map();
-  for (const [field, title, valid] of [['assignments', 'lineDevices', /^([0-9a-f]{12}|name=[\w-]{1,12}|manual)$/i], ['cards', 'lineCards', /^(uid=[0-9a-f]{12}|colour=\d+|marking=\d+)$/i]]) {
+  for (const [field, title, valid] of [['assignments', 'lineDevices', /^([0-9a-f]{12}|name=[\w-]{1,12}|colour=\d+|marking=\d+|manual)$/i], ['cards', 'lineCards', /^(uid=[0-9a-f]{12}|colour=\d+|marking=\d+)$/i]]) {
     for (const [i, line] of (fields[field] || '').split('\n').entries()) {
       // A manual row, `manual <class>`, is told apart by its class.
       const [first, ...rest] = line.trim().split(/\s+/), where = t(title, { n: i + 1 }), key = (first === 'manual' ? line.trim() : first).toLowerCase();
       if (!first) continue;
-      // Where the class stands, if there is one: a card always needs it, after what it is told by.
-      const card = field === 'cards', words = [first, ...rest], at = card ? words.findIndex((word, n) => n && !/^(colour|marking)=/i.test(word)) : 1;
+      // Where the class stands, if there is one: a card, and a device by its colour or marking, always need it, after what they are told by.
+      const marked = /^(colour|marking)=/i.test(first), card = field === 'cards' || marked, words = [first, ...rest];
+      const at = marked ? words.findIndex((word, n) => n && !/^(colour|marking)=/i.test(word)) : 1;
       const bad = words.find((word, n) => n && (word.includes('=') ? !/^[^=]+=\d+$/.test(word) : n !== at));
-      const say = !valid.test(first) ? t(card ? 'notCard' : 'notDevice', { word: first })
+      const say = !valid.test(first) ? t(field === 'cards' ? 'notCard' : 'notDevice', { word: first })
         : card && (at < 0 || words[at].includes('=')) ? t('needsClass', { word: first })
         : bad ? t('notValue', { word: bad })
         : !/^(colour|marking)/.test(key) && seen.has(key) ? t('already', { word: first, n: seen.get(key) }) : '';
@@ -594,8 +595,8 @@ function shownSetup() {
 /// The workspace's setup whose map icons the map shows: that of the devices shown, kept for it and its sessions (docs/admin.md#map-icons).
 function iconSetup() { const shown = shownSetup(); return shown && state.setups.find(s => s.id === shown.id) || null; }
 function rowsOf(setup) {
-  // A manual row names no device.
-  return (setup?.assignments || '').split('\n').map(line => line.trim().split(/\s+/)).filter(words => words[0] && words[0] !== 'manual').map(words => ({
+  // A manual row names no device, nor does one by colour or marking name one device.
+  return (setup?.assignments || '').split('\n').map(line => line.trim().split(/\s+/)).filter(words => words[0] && !/^(manual|colour=|marking=)/.test(words[0])).map(words => ({
     id: /^[0-9a-f]{12}$/i.test(words[0]) ? words[0].toLowerCase() : '', name: words[0].startsWith('name=') ? words[0].slice(5) : '',
     class: words[1] && !words[1].includes('=') ? words[1] : '', values: words.slice(1).filter(word => word.includes('=')).join('  '),
   }));

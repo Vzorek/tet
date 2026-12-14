@@ -327,7 +327,7 @@ void placed(Field& field) {
     const auto line = field.console("devices 3");
     require(line.starts_with("TET OK devices 4 0001 0 020000000003 joined altar "),
             ("the device's line: " + line).c_str());
-    require(line.find(" generic ") != std::string::npos && line.ends_with(" - 686f6d65 9c4 2710 4272c3a16e61 - - - - -"),
+    require(line.find(" generic ") != std::string::npos && line.ends_with(" - 686f6d65 9c4 2710 4272c3a16e61 - - - - - - -"),
             ("with its place and nickname: " + line).c_str());
     require(field.node(Root).device().state().session == session, "in the same session");
 }
@@ -795,8 +795,25 @@ void said_by_radio(Field& field) {
 
     for (int at = 0; at < 3; ++at) {
         const auto line = field.console("devices " + std::to_string(at));
-        require(std::ranges::count(line, ' ') == 20 && line.find('\n') == std::string::npos, "one line of 21 words");
+        require(std::ranges::count(line, ' ') == 22 && line.find('\n') == std::string::npos, "one line of 23 words");
     }
+
+    // A device's own colour and marking, as its join says them, end its line.
+    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
+        n.receive(mac(25),
+                  tet::JoinFrame{.session = session, .id = mac(25), .class_index = tet::JoinFrame::no_class,
+                                 .type = "generic", .marker = tet::Marker{.colour = 2, .marking = 0x11}}
+                      .encode(),
+                  local);
+    });
+    bool marked = false;
+
+    for (int at = 0; at < 8; ++at) {
+        const auto line = field.console("devices " + std::to_string(at));
+        marked |= line.find(" " + field.text(25) + " waiting ") != std::string::npos && line.ends_with(" 2 11");
+    }
+
+    require(marked, "its colour and marking listed");
 
     require(!field.node(Root).library().contains(tet::notes_id(field.setup)), "no notes yet");
     require(field.console("link altar " + field.text(24)).find("has no device adapter for door") != std::string::npos &&

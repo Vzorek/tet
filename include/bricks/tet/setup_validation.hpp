@@ -60,7 +60,7 @@ inline std::string key_name(const PackageIndex& index, std::uint32_t key) {
 
 /**
  * The value of identifier key `key` for what `row` matched: for a device row matched by name, the value of the label
- * of that name; for a card row matched by colour, the colour, if a label has it. Nothing for any other row.
+ * of that name; for a device or card row matched by colour, the colour, if a label has it. Nothing for any other row.
  */
 inline std::optional<std::uint32_t> identifier_value(const PackageIndex::Key& key, const Setup::Row* row) {
     using Row = Setup::Row;
@@ -254,9 +254,9 @@ inline std::vector<SetupProblem> join_problems(const PackageIndex& index, std::u
 /**
  * @brief Every problem that keeps a setup from being played with a game: the game-wide values must hold exactly the
  * game's game-wide keys, in range, and each row
- * must match by one identifier: a device row by MAC or name alone, naming a resident class or none, a card row by UID
- * alone or by colour and/or marking, naming a guest class and holding exactly its keys, or be a manual row of a class
- * that can be linked (`decode_setup` refuses a MAC,
+ * must match by one identifier: a device row by MAC or name alone, naming a resident class or none, or by colour and/or
+ * marking, naming a resident class; a card row by UID alone or by colour and/or marking, naming a guest class and
+ * holding exactly its keys; or be a manual row of a class that can be linked (`decode_setup` refuses a MAC,
  * name or UID listed twice), and no row may give more setup values with the game's and its identifier's than a device
  * resolves (`bayou::max_setup_entries`). Each device checks its own class and row with `join_problems`, the root's included.
  */
@@ -303,11 +303,15 @@ inline std::vector<SetupProblem> validate_setup(const PackageIndex& index, const
                            .text = "row " + std::to_string(at) + ": " + text});
         };
         const auto alone = row.match == Row::mac_match || row.match == Row::name_match || row.match == Row::uid_match;
-        const auto label = row.match && !(row.match & ~(Row::colour_match | Row::marking_match));
+        const auto marks = row.match & (Row::colour_match | Row::marking_match);
+        const auto label = marks && !(row.match & ~(Row::colour_match | Row::marking_match | Row::device_marker));
         const auto manual = row.match == Row::manual_match;
 
         if (!alone && !label && !manual)
             add(Code::Row, "a row matches by a MAC, a name or a UID alone, or by colour and/or marking, or is manual");
+
+        if ((row.match & Row::device_marker) && row.class_name.empty())
+            add(Code::Row, "a row of devices by colour or marking names their class");
 
         if (manual && (!row.values.empty() || !linkable(index, row.class_name))) {
             add(Code::Row, "a manual row names a class that devices can be linked to, without values");

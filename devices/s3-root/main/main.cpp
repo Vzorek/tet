@@ -21,6 +21,7 @@
 #include "../../common/session_console.hpp"
 #include "../../common/gateway_mode.hpp"
 #include "../../common/library_files.hpp"
+#include "../../common/marker_console.hpp"
 #include "../../common/radio_power.hpp"
 #include "../../common/recovery.hpp"
 
@@ -763,6 +764,9 @@ class Console {
 
             store_text("linked", "");
             store_text("class", class_name);
+        } else if (name == "marker") {
+            // `marker <colour> <marking>` keeps the device's own colour and marking, by which setups may link it.
+            marker_console::command(*m_node, in);
         } else if (name == "label") {
             // `label <colour> <marking>` labels each card the reader reads next; `label off` ends it.
             corrections_console::label(*m_node, in);
@@ -884,6 +888,7 @@ class Console {
             failures().record(error, session, static_cast<std::uint32_t>(now_ms()), problem);
         };
         node.set_stored_class(load_text("linked"));
+        node.set_marker(marker_console::load());
         node.on_link = [](const std::string& class_name) { store_text("linked", class_name); };
         node.on_blink = [&leds] {
             leds.start(now_ms());

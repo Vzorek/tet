@@ -347,6 +347,7 @@ struct ListedDevice {
     std::string type{};
     std::optional<std::uint64_t> heard_ms{}; ///< The local time.
     std::string name{};                      ///< Its persistent name.
+    std::optional<Marker> marker{};          ///< Its own colour and marking.
     std::optional<Notes::Place> place{};
     std::string nickname{};
 

@@ -1,8 +1,18 @@
 #pragma once
 
+#include <cstdint>
 #include <string_view>
 
 namespace bricks::tet {
+
+/// A device's own colour and marking, as a card's persistent page has them (docs/devices.md#colour-and-marking): by
+/// them a setup may link it.
+struct Marker {
+    std::uint8_t colour = 0;
+    std::uint16_t marking = 0;
+
+    bool operator==(const Marker&) const = default;
+};
 
 // Human-assigned discovery alias; never used as transport or journal identity.
 inline bool valid_device_identifier(std::string_view value) {

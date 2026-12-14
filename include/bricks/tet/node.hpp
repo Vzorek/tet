@@ -194,6 +194,14 @@ class Node {
     }
 
     /**
+     * @brief Sets this device's own colour and marking, by which a setup row may match it after its MAC and its name
+     * (docs/devices.md#colour-and-marking); none: unset.
+     */
+    void set_marker(const std::optional<Marker>& marker) {
+        m_replicator.set_marker(marker);
+    }
+
+    /**
      * @brief The class the organizer stored on this device, which it plays in a game that has it, before its row's
      * and the one it declares (docs/sessions.md); empty: none. The firmware keeps it across boots (`on_link`).
      */
@@ -237,7 +245,7 @@ class Node {
         if (!played.empty())
             self = Admission{.id = m_mac,
                              .class_index = static_cast<std::uint8_t>(*index.find_class(played)),
-                             .row = stored.device_row(m_mac, m_replicator.identifier()).value_or(Admission::no_row)};
+                             .row = stored.device_row(m_mac, m_replicator.identifier(), m_replicator.marker()).value_or(Admission::no_row)};
 
         const auto number = m_device.begin_session(*game, setup, m_library.content_hash(setup_id(setup)),
                                                    m_root_capability, local_ms, self);
@@ -335,8 +343,8 @@ class Node {
         std::vector<ListedDevice> out;
 
         for (const auto id : ids) {
-            const auto [type, name, heard_ms] = known(id);
-            ListedDevice device{.id = id, .type = type, .heard_ms = heard_ms, .name = name};
+            const auto [type, name, heard_ms, marker] = known(id);
+            ListedDevice device{.id = id, .type = type, .heard_ms = heard_ms, .name = name, .marker = marker};
             const auto* said = notes.device(id);
             const auto* admission = control.admission(id);
             const auto heard = m_heard.find(id);
@@ -406,7 +414,7 @@ class Node {
                 throw std::runtime_error("device " + detail::hex_number(id, 12) + " is not known");
 
             if (!class_name.empty()) {
-                const auto row = setup.device_row(id, known->name);
+                const auto row = setup.device_row(id, known->name, known->marker);
 
                 for (const auto& problem : join_problems(index, m_mac, id, row ? setup.row(*row) : nullptr, known->type,
                                                          class_name)) {
@@ -1134,7 +1142,8 @@ class Node {
                                          .stored = !m_node.stored().empty(),
                                          .fresh = m_node.fresh(),
                                          .type = m_node.m_device_type,
-                                         .name = m_node.m_replicator.identifier()}
+                                         .name = m_node.m_replicator.identifier(),
+                                         .marker = m_node.m_replicator.marker()}
                                    .encode();
             std::copy(bytes.begin(), bytes.end(), output.begin());
             return {.bytes = bytes.size(), .nearby = false};
@@ -1157,6 +1166,7 @@ class Node {
         std::uint64_t at_ms = 0;
         std::uint64_t waiting_session = 0; ///< The session it last waited in, or 0.
         bool stored = false;               ///< Its last join said that it has a class stored on it.
+        std::optional<Marker> marker{};
     };
 
     /// The card on a device's reader as the root heard.
@@ -1395,13 +1405,16 @@ class Node {
         return m_current.emplace(std::move(out));
     }
 
-    /// Root: a device's type, persistent name and when it was heard, from its joins, else from its advertisements.
-    std::tuple<std::string, std::string, std::optional<std::uint64_t>> known(DeviceId id) const {
+    /**
+     * Root: a device's type, persistent name, when it was heard, and its colour and marking, from its joins, else from
+     * its advertisements.
+     */
+    std::tuple<std::string, std::string, std::optional<std::uint64_t>, std::optional<Marker>> known(DeviceId id) const {
         if (const auto heard = m_heard.find(id); heard != m_heard.end())
-            return {heard->second.type, heard->second.name, heard->second.at_ms};
+            return {heard->second.type, heard->second.name, heard->second.at_ms, heard->second.marker};
 
         if (const auto peer = m_replicator._peers.find(id); peer != m_replicator._peers.end())
-            return {peer->second.device_type, peer->second.identifier, peer->second.heard_ms};
+            return {peer->second.device_type, peer->second.identifier, peer->second.heard_ms, peer->second.marker};
 
         return {};
     }
@@ -2001,13 +2014,13 @@ class Node {
 
     /// The setup row that matches this device by its MAC or its persistent name, or none.
     const Setup::Row* own_row(const Setup& setup) const {
-        const auto index = setup.device_row(m_mac, m_replicator.identifier());
+        const auto index = setup.device_row(m_mac, m_replicator.identifier(), m_replicator.marker());
         return index ? setup.row(*index) : nullptr;
     }
 
     /// This device's class and setup row, as it tells the root.
     Admission own_admission(const PackageIndex& index, const Setup& setup) const {
-        const auto row = setup.device_row(m_mac, m_replicator.identifier());
+        const auto row = setup.device_row(m_mac, m_replicator.identifier(), m_replicator.marker());
         return {.id = m_mac,
                 .class_index = static_cast<std::uint8_t>(*index.find_class(own_class(index, setup))),
                 .row = row.value_or(Admission::no_row)};
@@ -2041,7 +2054,8 @@ class Node {
 
         const auto waits = frame.class_index == JoinFrame::no_class ? control.session : 0;
         m_heard[frame.id] = {
-            .type = frame.type, .name = frame.name, .at_ms = local_ms, .waiting_session = waits, .stored = frame.stored};
+            .type = frame.type, .name = frame.name, .at_ms = local_ms, .waiting_session = waits, .stored = frame.stored,
+            .marker = frame.marker};
 
         const auto& [number, version, setup, notes, index] = current();
         const auto* said = notes.device(frame.id);

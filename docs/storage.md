@@ -71,7 +71,7 @@ Numbers are little endian. `strN` is a length in N bits and then UTF-8 text. `va
 ```
 'S'  u16 format version  u16 number  str16 name  str16 game  values the game's
 u8 lists × { u32 key, u8 names × str8 }
-u16 rows × { u8 match (bit 0 MAC, 1 name, 2 UID, 3 colour, 4 marking; 6 alone: manual),
+u16 rows × { u8 match (bit 0 MAC, 1 name, 2 UID, 3 colour, 4 marking, 5 of a device; 6 alone: manual),
              [6 B MAC or UID] [str8 name] [u8 colour] [u16 marking],
              str8 class, values }
 ```

@@ -1818,24 +1818,24 @@ type SetupGameParams<M> = {
   [K in keyof M]: M[K] extends { readonly timelineEvent: unknown; readonly request: unknown } & GameTyping<infer I> ? NonNullable<I> : never
 }[keyof M];
 type SetupClassTyping<C> = C extends { readonly [classTypingBrand]?: infer T } ? NonNullable<T> : never;
-/** A colour and marking: a card's persistent page. */
+/** A colour and marking: a card's persistent page, or a device's own (docs/devices.md#colour-and-marking). */
 export interface SetupMarker { readonly colour: number; readonly marking: number }
-/** The link calls of a guest class by its cards' persistent page: by a colour (0 to 255), a marking (0 to 65535), or both. */
+/** The link calls of every class: by a colour (0 to 255), a marking (0 to 65535), or both. */
 export interface MarkerLinks<I> {
-  /** Every card of this colour, 0 to 255, that no earlier link takes. */
+  /** Every device or card of this colour, 0 to 255, that no earlier link takes. */
   linkByColour(colour: number, values?: SetupValues<I>): void;
-  /** Every card of this marking, 0 to 65535, that no earlier link takes. */
+  /** Every device or card of this marking, 0 to 65535, that no earlier link takes. */
   linkByMarking(marking: number, values?: SetupValues<I>): void;
-  /** Every card of this colour and marking that no earlier link takes. */
+  /** Every device or card of this colour and marking that no earlier link takes. */
   linkByMarker(marker: SetupMarker, values?: SetupValues<I>): void;
 }
 /** A device class in a setup (`setup.materialize`): the devices that play it, with their values. */
-export interface MaterializedDevice<I> {
+export interface MaterializedDevice<I> extends MarkerLinks<I> {
   /** The device given this persistent name (docs/devices.md): 1 to 12 letters, digits, `-` or `_`. */
   linkByName(name: string, values?: SetupValues<I>): void;
   /** Offered to the organizer, who links devices to it by hand on the admin page. */
   linkManually(): void;
-  /** The device with this MAC, 12 hexadecimal digits: a fallback, for a device with no name. */
+  /** The device with this MAC, 12 hexadecimal digits: a fallback, for a device with no name, colour or marking. */
   linkByMac(mac: string, values?: SetupValues<I>): void;
 }
 /** A guest class in a setup (`setup.materialize`): the cards that play it, with their values. */

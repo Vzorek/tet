@@ -22,8 +22,8 @@ export interface BuiltSetup {
   /** `key=value` and `names=A,B` words. */
   values: string;
   /**
-   * One device row a line: `name=NAME|MAC class [key=value ...]`, or `manual class` for a class the organizer links by
-   * hand.
+   * One device row a line: `name=NAME|[colour=N] [marking=N]|MAC class [key=value ...]`, or `manual class` for a class
+   * the organizer links by hand.
    */
   devices: string;
   /** One card row a line: `uid=UID|[colour=N] [marking=N] class [key=value ...]`. */
@@ -308,9 +308,9 @@ function readSetup(setupCall: Call, definition: Definition, game: RuntimePackage
       }
       continue;
     }
-    if (guest ? link.method === "linkByName" || link.method === "linkByMac" : !["linkByName", "linkByMac"].includes(link.method)) {
+    if (guest ? link.method === "linkByName" || link.method === "linkByMac" : link.method === "linkByUid") {
       problem({ call: link.call, path: [] }, guest ? `Class ${link.className} is a guest class: link its cards by uid, colour or marking.`
-        : `Class ${link.className} is no guest class: link its devices by name or MAC.`);
+        : `Class ${link.className} is no guest class: link its devices by name, colour, marking or MAC.`);
       continue;
     }
     let match: string[] | undefined;
@@ -345,7 +345,7 @@ function readSetup(setupCall: Call, definition: Definition, game: RuntimePackage
     const rowWords = rowValues(link, link.call.args[1], deviceName, valuesAtLink);
     (guest ? cards : devices).push([...match, link.className, ...rowWords].join(" "));
   }
-  if (devices.length - manual.size > maxRows) problem({ call: setupCall, path: [] }, `A setup links at most ${maxRows} devices by name or MAC.`);
+  if (devices.length - manual.size > maxRows) problem({ call: setupCall, path: [] }, `A setup links at most ${maxRows} devices by name, colour, marking or MAC.`);
   if (cards.length > maxRows) problem({ call: setupCall, path: [] }, `A setup links at most ${maxRows} cards by uid, colour or marking.`);
 
   return { file, number: number as number, name: name as string, game: game.name, values: words.join(" "),

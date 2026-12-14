@@ -87,7 +87,7 @@ class Root:
         self.waiting = {}  # Devices without a class, by id: dicts of type, name, at (time.monotonic).
         self.joining = {}  # Those that were given one, by id: when they join (time.monotonic).
         self.guests = {}  # The card on a device's reader, by the device's id: dicts of id, class, colour, marking, at (time.monotonic).
-        self.guest_words = True  # Not: from before the console said so.
+        self.markers = {}  # A device's own colour and marking, by MAC.
         self.params = []  # The game's runtime params: lists of name, value, min, max.
         self.shared = []  # The game's shared values. An organizer's change past 1000 is refused.
         self.changes = 0  # How often the organizer changed them.
@@ -281,7 +281,7 @@ class Root:
             klass = self.classes[p['class']] if p else d.get('link') or '-'
             heard = format(int((time.monotonic() - w['at']) * 1000), 'x') if w else '-'
             place = d.get('place') or ('', 0, 0)
-            return f"{head} {mac:012x} {state} {klass} {(w or p or {}).get('type', '-')} {heard} {(w or p or {}).get('name', '-')} {hex_(place[0])} {place[1]:x} {place[2]:x} {hex_(d.get('nickname', ''))}" + self.guest(mac)
+            return f"{head} {mac:012x} {state} {klass} {(w or p or {}).get('type', '-')} {heard} {(w or p or {}).get('name', '-')} {hex_(place[0])} {place[1]:x} {place[2]:x} {hex_(d.get('nickname', ''))}" + self.guest(mac) + self.marker(mac)
         klass, macs = (words[0], words[1:]) if op == 'link' else ('', words)
         macs = [int(mac, 16) for mac in macs]
         if op == 'blink':
@@ -412,8 +412,11 @@ class Root:
         if e.get('step') is not None: self.mark(e['step'], cancel=False)
         return ['TET OK cancel 0']
 
+    def marker(self, mac):
+        m = self.markers.get(mac)
+        return f' {m[0]:x} {m[1]:x}' if m else ' - -'
+
     def guest(self, mac):
-        if not self.guest_words: return ''
         g = self.guests.get(mac)
         if not g or time.monotonic() - g['at'] > 150: return ' - - - - -'
         number = lambda value: '-' if value is None else format(value, 'x')

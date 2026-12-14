@@ -54,6 +54,8 @@ test("a setup file becomes the setup form's rows, with names and labels as numbe
     setup.setParams({ rounds: 3, teamNames: ["Foxes", "Owls"] });
     const player = setup.materialize(rules.player);
     player.linkByName("A", { team: "Owls", captain: true, level: "mid" });
+    player.linkByMarker({ colour: 3, marking: 17 }, { team: 0, captain: false, level: 0 });
+    player.linkByColour(4, { team: 1, captain: false, level: "high" });
     player.linkManually();
     player.linkByMac("02:00:00:00:00:01", { team: 0, captain: false, level: 0 });
   ` });
@@ -62,7 +64,8 @@ test("a setup file becomes the setup form's rows, with names and labels as numbe
   assert.match(name, /^tet-setup-/);
   assert.deepEqual(setup, {
     number: 4, name: "two-teams", values: "teamNames=Foxes,Owls rounds=3",
-    devices: ["name=A player team=1 captain=1 level=1", "manual player", "020000000001 player team=0 captain=0 level=0"].join("\n"),
+    devices: ["name=A player team=1 captain=1 level=1", "colour=3 marking=17 player team=0 captain=0 level=0",
+      "colour=4 player team=1 captain=0 level=2", "manual player", "020000000001 player team=0 captain=0 level=0"].join("\n"),
     cards: "",
   });
 });
@@ -76,7 +79,7 @@ test("the build refuses a setup that does not fit the game, where it is wrong", 
       player.linkByName("A", { team: "Wolves", captain: true, level: "top" });
       player.linkByName("B");
       player.linkByName("toolongforaname", { colour: 1 } as never);
-      (player as any).linkByColour(1);
+      player.linkByColour(300);
       player.linkByName("A");
       player.linkManually();
       player.linkManually();
@@ -88,7 +91,7 @@ test("the build refuses a setup that does not fit the game, where it is wrong", 
   });
   assert.deepEqual(built.files, {});
   assert.deepEqual(built.errors.sort(), [
-    "a.ts: Class player is no guest class: link its devices by name or MAC.",
+    "a.ts: A colour is from 0 to 255.",
     "a.ts: A device's name is 1 to 12 letters, digits, '-' or '_'.",
     "a.ts: Class player is linked by hand twice.",
     "a.ts: Class player needs captain in its values.",
@@ -138,7 +141,7 @@ test("guest classes link cards, in the order of the calls", async () => {
     (setup.materialize(rules.box) as any).linkByUid("0a0b0c0d0e0f");
   ` }, cardGame);
   assert.deepEqual(wrong.errors.sort(), [
-    "cards.ts: Class box is no guest class: link its devices by name or MAC.",
+    "cards.ts: Class box is no guest class: link its devices by name, colour, marking or MAC.",
     "cards.ts: Class truck is a guest class: link its cards by uid, colour or marking.",
   ]);
   // TypeScript knows them apart too, and the values a class takes.
@@ -152,6 +155,31 @@ test("guest classes link cards, in the order of the calls", async () => {
   assert.match(errors, /Property 'linkByName' does not exist on type 'MaterializedGuest/);
   assert.match(errors, /Property 'linkByUid' does not exist on type 'MaterializedDevice/);
   assert.match(errors, /Type 'true' is not assignable/);
+});
+
+test("a class that reads its identifier is linked by a name or a colour among its labels", async () => {
+  const lettered = `import { definePackage, deviceClass, setup, number } from ${authoring};
+export const box = deviceClass({ name: "box", state: { local: {
+  letter: number({ min: 0, max: 9 }, setup.fromIdentifier("letter", { values: { A: 0, B: 1 } })), n: number({ min: 0, max: 9 }, 0),
+} } });
+box.on("go", box.state.local.n.add(1)).precondition(box.state.local.n.atMost(8));
+export default definePackage({ root: "full", classes: [box] });
+`;
+  const built = await build({ "letters.ts": `
+    const setup = createSetup(rules, { number: 1 });
+    const box = setup.materialize(rules.box);
+    box.linkByName("A");
+    box.linkByMarker({ colour: 1, marking: 4 });
+  ` }, lettered);
+  assert.deepEqual(built.errors, []);
+  assert.equal(JSON.parse(built.files["setup-1.json"]).devices, "name=A box\ncolour=1 marking=4 box");
+  const wrong = await build({ "letters.ts": `
+    const setup = createSetup(rules, { number: 1 });
+    const box = setup.materialize(rules.box);
+    box.linkByName("C");
+    box.linkByMarking(4);
+  ` }, lettered);
+  assert.equal(wrong.errors.filter(error => /reads letter from the name or colour it is linked by/.test(error)).length, 2);
 });
 
 // A fixed network (setup.graph): its nodes a list the setup gives, its links pairs of them, which the setup tool expands

@@ -390,8 +390,10 @@ with service() as (root, request, port):
     guest = devices[a]['guest']
     assert guest.pop('seen') < 5000 and guest == {'id': '0a0b0c0d0e0f', 'class': 'truck', 'colour': 2, 'marking': 17}, devices
     assert [devices[b]['guest'][k] for k in ('class', 'colour', 'marking')] == ['', None, None]
-    root.guest_words = False
-    assert 'guest' not in listed()[0][a]
+    # A device's own colour and marking, which identify it.
+    root.markers[int(a, 16)] = (2, 0x11)
+    devices, _ = listed()
+    assert devices[a]['marker'] == {'colour': 2, 'marking': 17} and 'marker' not in devices[b], devices
     # Another setup has notes of its own.
     assert ask('create', setup='0002')[0] == 200
     devices, body = listed()

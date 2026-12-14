@@ -32,12 +32,12 @@ A message goes to the neighbors, to everyone (*flooded*), or toward the root, wh
 
 | Message | Contains | Sent |
 | --- | --- | --- |
-| `'A'` offer | version, id, device type, whether it is a root, name | to neighbors, every 2 s |
+| `'A'` offer | version, id, device type, whether it is a root, name, colour and marking | to neighbors, every 2 s |
 | `'W'` want | what it wants, which pieces are missing | to the root, as a neighbor |
 | `'K'` piece | of what, its size, the number, the bytes | by the root, to neighbors, when asked |
 | `'R'` register | see [sessions](sessions.md#the-register) | flooded by the root at a command; to neighbors for 10 s after a new command, and to a neighbor that is behind |
 | `'r'` summary | the register's counter, session and root, the sender's clock, the latest clock it knows of, how many devices from the root's clock it is | to neighbors, 0.1 to 2 s apart (Trickle), once the register is 10 s old; to ask a neighbor that is ahead |
-| `0xc3` join | session, id, class, setup row, whether a class is stored on it, whether it started over, device type, name | to the root |
+| `0xc3` join | session, id, class, setup row, whether a class is stored on it, whether it started over, device type, name, colour and marking | to the root |
 | `0xcb` link | session, what, then for a class, none or blink the device's id (and the class); for joined each device's id, class and owner number, up to 130 | joined: flooded by the root, gathered for half a second; the rest to neighbors |
 | `0xcc` card | session, the card's id, class and label, the last correction written to it | to the root, by its host: once a card has lain on its reader for 2 s, then each minute while it stays; twice, 10 s apart, once it is gone |
 

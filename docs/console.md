@@ -86,6 +86,12 @@ The class it asks for when it joins a game, from the next restart; none without 
 
 `rg_box` only. Sets, clears or only prints its persistent name: `TET IDENTIFIER <name>`. Up to 12 letters, digits, `-` or `_`.
 
+### `marker [<colour> <marking>|off]`
+
+Every device type. Sets, clears or only prints the device's own [colour and marking](devices.md#colour-and-marking):
+`TET MARKER <colour> <marking>`, or `TET MARKER off`. Decimal: a colour up to 255, a marking up to 65535; anything else is
+refused.
+
 ### `label <colour> <marking>`
 
 Labels each card read next, one marking higher each time. `label off` ends it. Decimal: a colour up to 255, a marking up to 65535; anything else is refused.
@@ -158,7 +164,7 @@ Restarts. The only answer is `TET RESTARTING`.
 
 ```
 TET OK devices <count> <setup> <started> <mac> <state> <class> <type> <heard> <name>
-    <map> <x> <y> <nickname> <card> <card class> <colour> <marking> <card heard>
+    <map> <x> <y> <nickname> <card> <card class> <colour> <marking> <card heard> <own colour> <own marking>
 ```
 
 on one line. Past the last: `TET OK devices <count> <setup> <started> 0`. `-` stands for what is unknown or empty.
@@ -168,6 +174,7 @@ on one line. Past the last: `TET OK devices <count> <setup> <started> 0`. `-` st
 - **`state`**: `joined`, `linked` (has a class, has not joined yet), `waiting` (wants a class) or `known` (only in the root's notes).
 - **`heard`**, **`card heard`**: how many ms ago.
 - **`map`**, **`nickname`**: UTF-8 bytes as hexadecimal digits.
+- **`own colour`**, **`own marking`**: the device's own [colour and marking](devices.md#colour-and-marking), `- -` if it has none.
 
 ### `classes [<type>]`
 
@@ -338,7 +345,7 @@ The admin service that runs the root itself ([on a computer](full-root.md#on-a-c
 - **`TET ERROR <Name>`**: a hard error stopped the game.
 - **`TET WARNING <text>`**: a new warning, the game goes on ([troubleshooting](troubleshooting.md#a-warning)); empty when it is over.
 - **`TET FAIL <reason>`**: an unexpected error reached the main loop; the game stops with the hard error `Internal` (`Memory` for a failed allocation) until a new session ([recovery](devices.md#recovery)).
-- **`TET NVS <error>: erased`**: at boot, NVS could not be read and was erased: whether it is the root, its class and its name are gone.
+- **`TET NVS <error>: erased`**: at boot, NVS could not be read and was erased: whether it is the root, its class, its name, and its colour and marking are gone.
 - **`TET BLINK`**: the organizer asked it to show itself. Not on `rg_box`.
 
 ## If the device does not boot

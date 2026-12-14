@@ -67,8 +67,8 @@ export function bundleGame(bundle: ReturnType<typeof readBundle>, source: string
   const setup = bundle.setups.find((one) => one.ready) ?? bundle.setups[0];
   const own = setup?.prepared ?? setup;
   const values = Object.fromEntries((own?.values ?? "").split(/\s+/).filter((word) => word.includes("=")).map((word) => word.split(/=(.*)/s).slice(0, 2)));
-  // A manual row (`manual <class>`) names no device.
-  const rows = (own?.devices ?? "").split("\n").map((line) => line.trim().split(/\s+/)).filter((words) => words[0] && words[0] !== "manual");
+  // A manual row (`manual <class>`) names no device, nor does one by colour or marking name one device.
+  const rows = (own?.devices ?? "").split("\n").map((line) => line.trim().split(/\s+/)).filter((words) => words[0] && !/^(manual|colour=|marking=)/.test(words[0]));
   const devices = rows.slice(0, 31).map(([first, ...rest], at) => {
     const className = rest[0] && !rest[0].includes("=") ? rest.shift() : undefined;
     const mac = first.startsWith("name=") ? undefined : first.toLowerCase();

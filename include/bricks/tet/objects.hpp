@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bricks/tet/device_identifier.hpp"
 #include "bricks/tet/package.hpp"
 #include "bricks/tet/sha256.hpp"
 #include "bricks/tet/wire.hpp"
@@ -31,7 +32,8 @@ enum class ObjectKind : std::uint8_t {
  * does not learn of the new one (docs/sessions.md).
  *
  * A row matches devices or cards by an inherent identifier and gives them a class and values (docs/storage.md): a device
- * by its MAC or its persistent name, a card by its UID or by its persistent page's colour and/or marking. A device plays
+ * by its MAC, its persistent name or its colour and/or marking, a card by its UID or by its persistent page's colour
+ * and/or marking. A device plays
  * the class the organizer stored on it, else its row's, else the one it declares; a card no row matches gets its host's
  * default. A manual row matches nothing: it offers its class to the organizer, who links devices to it by hand; a
  * setup with none offers every class (docs/setups.md).
@@ -40,7 +42,8 @@ enum class ObjectKind : std::uint8_t {
  * info,
  * u8 lists x {u32 key, u8 names x str8 name}, u16 rows x {u8 match, [6 B MAC or UID], [str8 name], [u8 colour], [u16 marking], str8 class, values};
  * values are u8 x {u32 key, u32 value}. A row's match bits say which of MAC (b0), name (b1), UID (b2), colour (b3) and
- * marking (b4) follow, in that order: one of MAC, name or UID alone, or colour and/or marking; b6 alone is a manual row.
+ * marking (b4) follow, in that order: one of MAC, name or UID alone, or colour and/or marking, with b5 for a device's;
+ * b6 alone is a manual row.
  */
 struct Setup {
     static constexpr std::size_t max_values = 64; ///< Per row and for `info`, as `bayou::max_setup_entries`.
@@ -59,8 +62,8 @@ struct Setup {
      */
     struct Row {
         static constexpr std::uint8_t mac_match = 1, name_match = 2, uid_match = 4, colour_match = 8,
-                                      marking_match = 16, manual_match = 64;
-        static constexpr std::uint8_t device_matches = mac_match | name_match | manual_match;
+                                      marking_match = 16, device_marker = 32, manual_match = 64;
+        static constexpr std::uint8_t device_matches = mac_match | name_match | device_marker | manual_match;
 
         std::uint8_t match = 0;
         std::uint64_t id = 0; ///< A device's MAC, or a card's id: its UID's six serial bytes.
@@ -94,9 +97,12 @@ struct Setup {
     std::vector<Names> names{}; ///< The lists of names, each at most 32 names of 1 to 32 bytes.
     std::vector<Row> rows{};    ///< In the order a host tries them for a card, after a row naming the card's UID.
 
-    /// The row of the device with MAC `mac` and persistent name `device_name` (empty: none): one naming its MAC, else
-    /// one naming its name.
-    std::optional<std::uint8_t> device_row(std::uint64_t mac, std::string_view device_name) const {
+    /**
+     * The row of the device with MAC `mac`, persistent name `device_name` (empty: none) and colour and marking `marker`:
+     * one naming its MAC, else one naming its name, else the first of its colour and/or marking.
+     */
+    std::optional<std::uint8_t> device_row(std::uint64_t mac, std::string_view device_name,
+                                           const std::optional<Marker>& marker = std::nullopt) const {
         const auto find = [&](auto matches) -> std::optional<std::uint8_t> {
             const auto it = std::find_if(rows.begin(), rows.end(), matches);
             return it == rows.end() ? std::nullopt : std::optional(static_cast<std::uint8_t>(it - rows.begin()));
@@ -105,10 +111,19 @@ struct Setup {
         if (const auto found = find([&](const Row& row) { return row.match == Row::mac_match && row.id == mac; }))
             return found;
 
-        if (device_name.empty())
+        if (!device_name.empty()) {
+            if (const auto found =
+                    find([&](const Row& row) { return row.match == Row::name_match && row.name == device_name; }))
+                return found;
+        }
+
+        if (!marker)
             return std::nullopt;
 
-        return find([&](const Row& row) { return row.match == Row::name_match && row.name == device_name; });
+        return find([&](const Row& row) {
+            return (row.match & Row::device_marker) && (!(row.match & Row::colour_match) || row.colour == marker->colour) &&
+                   (!(row.match & Row::marking_match) || row.marking == marker->marking);
+        });
     }
 
     /**
@@ -387,7 +402,7 @@ inline Setup decode_setup(std::span<const std::uint8_t> bytes) {
         using Row = Setup::Row;
         Row row{.match = static_cast<std::uint8_t>(in.get(1))};
 
-        if (row.match > 31 && row.match != Row::manual_match)
+        if (row.match > 63 && row.match != Row::manual_match)
             throw std::runtime_error("invalid setup row match");
 
         if (row.match & (Row::mac_match | Row::uid_match))
