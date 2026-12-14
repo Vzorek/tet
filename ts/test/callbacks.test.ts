@@ -1137,7 +1137,7 @@ test("a callback pushes at most once an event, and a once event it alone leaves 
     const { root } = await verifyScopedPackage(games!, { resourceLimit: 10_000_000 });
     const diagnostics: ts.Diagnostic[] = [];
     applyRootVerification(games!.find(item => item.package)!, root, diagnostics);
-    return { base: run(games!.find(item => item.classInfo?.root)!), found: diagnostics.map(item => `${ts.DiagnosticCategory[item.category]}: ${item.messageText}`) };
+    return { base: run(games!.find(item => item.classInfo?.root)!), found: diagnostics.map(item => `${ts.DiagnosticCategory[item.category]}: ${ts.flattenDiagnosticMessageText(item.messageText, "\n")}`) };
   };
   const twice = await check('game.on("twice", run(({ api }) => { api.send.won({ by: 1 }); api.send.won({ by: 2 }); }));');
   assert.throws(() => twice.base.event("twice"), /at most one push/);
