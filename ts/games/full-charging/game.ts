@@ -63,11 +63,11 @@ export const pack = deviceClass({
 
 const dock = charger.near.where(charger.state.neighborhood.open.atLeast(1));
 // A pack's arrivals after its first count as returns, and its departures after a return as partings: each arm is an
-// event of its own, which the root replays (docs/rules.md).
+// event of its own, which the root replays (docs/rules.md). Every arrival keeps its station; the counts stop at their
+// maximum.
 pack.onEnter(dock, (self, station) => guards()
   .when(self.state.local.docked.atMost(0), [self.state.local.docked.add(1), self.state.local.station.set(station.id)])
-  .when(all(self.state.local.docked.atMost(999), self.state.local.returns.atMost(999)),
-    [self.state.local.docked.add(1), self.state.local.station.set(station.id), self.state.local.returns.add(1)]));
+  .else([self.state.local.docked.add(1), self.state.local.station.set(station.id), self.state.local.returns.add(1)]));
 pack.onLeave(dock, self => guards()
   .when(all(self.state.local.returns.atMost(0), self.state.local.undocked.atMost(999)), self.state.local.undocked.add(1))
   .when(all(self.state.local.undocked.atMost(999), self.state.local.parted.atMost(999)),

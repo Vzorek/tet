@@ -94,14 +94,14 @@ full-charging warning GAME1031 ts/games/full-charging/game.ts:69:9 This arm runs
 full-charging warning GAME1031 ts/games/full-charging/game.ts:72:9 This arm runs at most 1000 times in a session: it adds 1 to undocked, which starts at 0 and only grows (organizer corrections aside), and its guard needs undocked at most 999. After that the arms after it are tried instead. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and undocked stops at 1000.
 full-charging warning GAME1031 ts/games/full-charging/game.ts:73:9 This arm runs at most 1000 times in a session: it adds 1 to undocked, which starts at 0 and only grows (organizer corrections aside), and its guard needs undocked at most 999. After that no arm runs. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and undocked stops at 1000.
 full-charging/class-1.js 1199394df10db4279f78f21d647df8dfccbaac9d8d080827f716a793c6c94bcb
-full-charging/class-2.js 827d5ff4ca0bc031bc7e9e7ca8682a18dd0d263048f46b710bbc26d1f340acdb
+full-charging/class-2.js 35db12c9f1d94ad357fe04b5a3eed20489b6504fa8dc662d16b700843c5d0073
 full-charging/class-3.js d79676c4c803ceb3838d8dcad1615ed80ac13641e055f8e9ab9d4427d616851c
 full-charging/adapter-game-generic.js 15282cc6cbabb21902efde46394d49b30de959b41e620f361498ad715678a5c1
 full-charging/adapter-game-s3-root.js d1cb15ecb5faf149d0377b6f8952bfae9b4db7c6380caa39b09e5336b811730c
 full-charging/adapter-charger-generic.js 59e59bb0d901e6a21edd96f8713e4dd0ad3d88eb9606385e6f9fe119466cd7c7
 full-charging/adapter-pack-generic.js a62377311f1d6c5d28fee8557d9650c8143175fad9b034befb272ed65e1969c8
 full-charging/invariants.js e073dc83c3b55c3c2637218779ad392742ff28d7bc37466cc8ba733b2ec95d84
-full-charging/package.bin 9b271ff8e6e1ce9f02d936b528349e080bbdf2bdcb3b2d877fe3ba4a33da16dc
+full-charging/package.bin 161fc11e09eb31da369d274a379df2022f57e27e13101e24ca2c939ec64db642
 full-claims message GAME1015 ts/games/full-claims/game.ts:15:22 The timeline holds at least 150 timeline events of the widest type, "round" (9 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
 full-claims message GAME1031 ts/games/full-claims/game.ts:24:11 Nothing changes stack "path" of class "player": it stays as it starts.
 full-claims warning GAME1015 ts/games/full-claims/game.ts:15:22 Timeline event "round" may be pushed an unbounded number of times in one session (after call [game.ts:17] emit "round", a later root input can emit "round" again); once the timeline is full the root refuses further pushes and the game goes on without them.
