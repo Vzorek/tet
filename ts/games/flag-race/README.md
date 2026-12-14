@@ -11,7 +11,8 @@ team has 10 points a player's `claim` sends the request `claim`; the root
 applies the first one to arrive while the race is `open`, closes it and pushes a timeline event `won`
 (`once`, proven by `open`), and every player's reaction records the winner (`winner`, `oneOf(teamNames)`). The organizer's
 `award` button is a root event: it gives a team 5 points and pushes a timeline event `bonus` with its
-number, which every player counts; it works while paused too.
+number, which every player counts; it works while paused too. No count limits the awards: the timeline does, which
+holds about 135 bonuses ([GAME1015](../../../docs/errors.md)); once it is full the root refuses more.
 
 Device adapters: `generic` for host tests (`pick`, `score`, `claim`; `award-red`, `award-blue` on
 the root), and `semaphore` for the bench console's two buttons: on a player `tap` scores
