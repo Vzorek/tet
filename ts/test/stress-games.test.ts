@@ -140,7 +140,7 @@ const errors = [
       owner.on("spend", action).precondition(owner.state.local.ore.atLeast(1) && owner.state.local.energy.atLeast(1));
       export default definePackage({ root: "full", classes: [owner] });
     `,
-    expected: /support only static expressions/,
+    expected: /`&&` on a test or value of the game is decided once/,
   },
 ];
 

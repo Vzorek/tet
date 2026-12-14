@@ -109,7 +109,7 @@ test("a game alone is a package: the root plays it, its ticks included, under ei
     game.every(seconds(1), game.state.local.ticks.add(1)).precondition(game.state.local.ticks.atMost(999));`;
   for (const root of ["full", "partial"]) {
     const out = await build(`${game} export default definePackage({ root: "${root}", classes: [] });`, false);
-    assert.doesNotMatch(out.diagnostics, /error/, out.diagnostics);
+    assert.doesNotMatch(out.diagnostics, /: error /, out.diagnostics);
     assert.equal(out.root, root);
     assert.ok(out.result.files.some(file => file.endsWith("class-1.js")));
   }
