@@ -1,8 +1,8 @@
 import ts from "typescript";
 import type { BuildOptions, BuildResult, Plugin } from "esbuild";
-import { callOf, createAuthoring, refOf, siteError, type Call, type Trace } from "./authoring.js";
-import { closureName, rewriteClosures, topLevelName, type Closure } from "./closures.js";
-import { InvalidDefinition } from "./game-model.js";
+import { callOf, createAuthoring, decidedAt, decidedMessage, refOf, siteError, type Call, type Trace } from "./authoring.js";
+import { closureName, conditionName, rewriteClosures, topLevelName, type Closure } from "./closures.js";
+import { InvalidDefinition, Refusals } from "./game-model.js";
 import { dirname, extname, resolve } from "./virtual-path.js";
 
 // Runs a game's definition (docs/compiler.md): esbuild bundles the project's root files
@@ -65,17 +65,18 @@ export async function runDefinition(program: ts.Program, authoringFiles: readonl
     .map(file => [resolve(file.fileName), file]));
   const authoring = new Set(authoringFiles.map(file => resolve(file)));
   const checker = program.getTypeChecker();
-  refuseRuntimeConditions([...sources.values()], checker, authoring);
+  // What the scan cannot tell by type, the run tests: each condition whose value may be a framework one.
+  const conditions = refuseRuntimeConditions([...sources.values()], checker, authoring);
   // A file that only registers a device adapter is not part of the definition: the adapter is bundled on its own.
   const rootFiles = program.getRootFileNames().map(name => sources.get(resolve(name)))
     .filter(file => file !== undefined && !adapterOnly(file, checker, authoring)) as ts.SourceFile[];
   const fallback = rootFiles[0] ?? [...sources.values()][0];
   if (!fallback) throw new Error("The project has no TypeScript game source.");
-  const { api, trace, runCallbacks, running, close } = createAuthoring();
+  const { api, trace, runCallbacks, running, close, decide, decided } = createAuthoring();
 
   const functions: ts.Node[] = [];
   const closures = new WeakMap<object, Closure>();
-  const rewritten = new Map([...sources].map(([path, file]) => [path, rewriteClosures(file, path, checker, functions)]));
+  const rewritten = new Map([...sources].map(([path, file]) => [path, rewriteClosures(file, path, checker, functions, conditions)]));
   const variables = new Map<string, Record<string, () => unknown>>();
 
   const candidate = (path: string): string | undefined => {
@@ -141,7 +142,12 @@ export async function runDefinition(program: ts.Program, authoringFiles: readonl
   };
   const code = withLexicalDeclarations(output.outputFiles!.find(file => file.path.endsWith(".js"))!.text, sourceOf);
   const shadows = deterministicGlobals();
-  const parameters = [libraryName, closureName, topLevelName, ...Object.keys(shadows)];
+  // `Boolean` as a function (`[x].filter(Boolean)`) refuses a framework value as the wrapped conditions do.
+  shadows.Boolean = new Proxy(Boolean, { apply: (target, self, args: unknown[]) => {
+    decide(args[0]);
+    return Reflect.apply(target, self, args);
+  } });
+  const parameters = [libraryName, closureName, topLevelName, conditionName, ...Object.keys(shadows)];
   const offset = lineOffset(parameters);
 
   const calls = new Map<Call, ts.Node>();
@@ -199,7 +205,10 @@ export async function runDefinition(program: ts.Program, authoringFiles: readonl
         closures.set(value, { node: functions[index], read });
         return value;
       }, (path: string, readers: Record<string, () => unknown>) => { variables.set(path, readers); },
-      ...Object.values(shadows));
+      (value: unknown, index: number) => {
+        decide(value, index);
+        return value;
+      }, ...Object.values(shadows));
     runCallbacks();
   } catch (error) {
     failure = { error };
@@ -209,6 +218,14 @@ export async function runDefinition(program: ts.Program, authoringFiles: readonl
     errorClass.prepareStackTrace = stackSettings.prepare;
   }
   const changed = restoreBuiltins(builtins);
+  // A decision on a framework value, also one the definition caught, is refused where it was made: a wrapped condition,
+  // else the code that turned the value into a primitive or called Boolean.
+  const first = decided[0];
+  if (first) {
+    const index = decidedAt(first) ?? -1;
+    const at = index >= 0 ? conditions[index] : located(first) ?? exportStatement(fallback) ?? fallback;
+    throw new InvalidDefinition(at, decidedMessage, undefined, callersOf(first));
+  }
   if (failure) {
     const { error } = failure;
     const thrown = error instanceof Error ? error : new Error(String(error));
@@ -350,11 +367,17 @@ function logicalAdvice(operator: ts.SyntaxKind): string {
  * assignments), the condition of an `if`, `?:`, `while`, `do` or `for`, a prefix operator such as `!`, an equality or
  * ordering comparison, a `switch` and its cases, and a template string. A predicate, action or handle is an object, so
  * each would take one way when the definition runs, whatever the game's state, and the build would never see the other.
- * Found by type, so a const, a helper or a callback cannot hide it; a value typed `any` or by an unconstrained type
- * parameter can. A comparison with `undefined` or `null` is allowed: it asks whether a helper was given a value. A
- * function in `run(...)` is a JS callback, which runs on the devices: what it uses of the framework, callbacks.ts refuses.
+ * Found by type, so a const, a helper or a callback cannot hide it. A comparison with `undefined` or `null` is allowed:
+ * it asks whether a helper was given a value; so is an equality between two device classes (or the game), a choice the
+ * build makes. A function in `run(...)` is a JS callback, which runs on the devices: what it uses of the framework,
+ * callbacks.ts refuses. Every refusal is reported, up to `maxRefusals`.
+ *
+ * A value typed `any`, `unknown`, `object` or by an unconstrained type parameter may hold a framework value the types do
+ * not show: such a condition (or `!` operand, or left side of `&&`, `||` or `??`, or `switch` subject or case) is returned,
+ * for the run to test (closures.ts wraps it). Where such a value is compared, or turned into a string, the run refuses
+ * it as it converts it (authoring.ts).
  */
-function refuseRuntimeConditions(files: readonly ts.SourceFile[], checker: ts.TypeChecker, authoring: ReadonlySet<string>): void {
+function refuseRuntimeConditions(files: readonly ts.SourceFile[], checker: ts.TypeChecker, authoring: ReadonlySet<string>): ts.Expression[] {
   const logical = new Set([ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken,
     ts.SyntaxKind.AmpersandAmpersandEqualsToken, ts.SyntaxKind.BarBarEqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken]);
   const equality = new Set([ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.EqualsEqualsEqualsToken,
@@ -362,11 +385,15 @@ function refuseRuntimeConditions(files: readonly ts.SourceFile[], checker: ts.Ty
   const ordering = new Set([ts.SyntaxKind.LessThanToken, ts.SyntaxKind.LessThanEqualsToken, ts.SyntaxKind.GreaterThanToken,
     ts.SyntaxKind.GreaterThanEqualsToken]);
   const declared = (declaration: ts.Declaration) => authoring.has(resolve(declaration.getSourceFile().fileName));
+  const brandOf = (declaration: ts.Declaration) => {
+    const name = ts.getNameOfDeclaration(declaration);
+    return name && ts.isComputedPropertyName(name) && ts.isIdentifier(name.expression) && declared(declaration)
+      ? name.expression.text : undefined;
+  };
   // A framework value's type carries one of authoring.d.ts's brands; a device id is a number, and stays one.
   const branded = (declaration: ts.Declaration) => {
-    const name = ts.getNameOfDeclaration(declaration);
-    return !!name && ts.isComputedPropertyName(name) && ts.isIdentifier(name.expression) && name.expression.text !== "deviceIdBrand" &&
-      declared(declaration);
+    const brand = brandOf(declaration);
+    return !!brand && brand !== "deviceIdBrand";
   };
   // The neighbor of an encounter's callback, which is not the class it meets, carries no brand.
   const party = (symbol: ts.Symbol | undefined) =>
@@ -374,9 +401,36 @@ function refuseRuntimeConditions(files: readonly ts.SourceFile[], checker: ts.Ty
   const framework = (type: ts.Type): boolean => type.isUnionOrIntersection() ? type.types.some(framework)
     : party(type.symbol) || checker.getPropertiesOfType(type).some(property => property.declarations?.some(branded));
   const isFramework = (node: ts.Expression) => framework(checker.getTypeAtLocation(node));
+  // A device class or the game: comparing two of them chooses between declarations, not between states.
+  const declaration = (type: ts.Type): boolean => type.isUnion() ? type.types.every(declaration)
+    : checker.getPropertiesOfType(type).some(property => property.declarations?.some(item =>
+      brandOf(item) === "classTypingBrand" || brandOf(item) === "gameTypingBrand"));
+  const isDeclaration = (node: ts.Expression) => declaration(checker.getTypeAtLocation(node));
+  // A type that may hold a framework value its declaration does not show.
+  const opaque = (type: ts.Type): boolean => {
+    if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.NonPrimitive)) return true;
+    if (type.flags & ts.TypeFlags.TypeParameter) {
+      const constraint = checker.getBaseConstraintOfType(type);
+      return !constraint || constraint === type || opaque(constraint);
+    }
+    if (type.isUnion()) return type.types.some(opaque);
+    if (type.isIntersection()) return type.types.every(opaque);
+    return false;
+  };
   const absent = (input: ts.Expression) => {
     const node = unwrap(input);
     return node.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(node) && node.text === "undefined");
+  };
+  /** The expression whose truthiness or identity `node` decides on, if any. */
+  const tested = (node: ts.Node): ts.Expression[] => {
+    if (ts.isIfStatement(node) || ts.isWhileStatement(node) || ts.isDoStatement(node) || ts.isSwitchStatement(node) ||
+      ts.isCaseClause(node)) return [node.expression];
+    if (ts.isConditionalExpression(node)) return [node.condition];
+    if (ts.isForStatement(node)) return node.condition ? [node.condition] : [];
+    if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) return [node.operand];
+    if (ts.isBinaryExpression(node) && [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken,
+      ts.SyntaxKind.QuestionQuestionToken].includes(node.operatorToken.kind)) return [node.left];
+    return [];
   };
   /** The part of `node` that decides on a framework value. */
   const decision = (node: ts.Node): ts.Node | undefined => {
@@ -388,6 +442,7 @@ function refuseRuntimeConditions(files: readonly ts.SourceFile[], checker: ts.Ty
     if (!ts.isBinaryExpression(node)) return;
     const operator = node.operatorToken.kind;
     if (!ordering.has(operator) && !(equality.has(operator) && !absent(node.left) && !absent(node.right))) return;
+    if (equality.has(operator) && isDeclaration(node.left) && isDeclaration(node.right)) return;
     return isFramework(node.left) || isFramework(node.right) ? node : undefined;
   };
   /** A function written in `run(...)`. */
@@ -398,19 +453,29 @@ function refuseRuntimeConditions(files: readonly ts.SourceFile[], checker: ts.Ty
     const callee = ts.isCallExpression(called) ? checker.getResolvedSignature(called)?.declaration : undefined;
     return !!callee && declared(callee) && ts.isFunctionDeclaration(callee) && callee.name?.text === "run";
   };
+  const refusals = new Refusals();
+  const conditions: ts.Expression[] = [];
+  // What is refused is not looked into again: the code around it and beside it is.
+  const refused = new Set<ts.Node>();
+  const refuse = (node: ts.Node, message: string) => {
+    refused.add(node);
+    refusals.attempt(() => { throw new InvalidDefinition(node, message); });
+  };
   const visit = (node: ts.Node): void => {
-    if (isCallback(node)) return;
+    if (isCallback(node) || refused.has(node)) return;
     if (ts.isBinaryExpression(node) && logical.has(node.operatorToken.kind) && (isFramework(node.left) || isFramework(node.right))) {
-      throw new InvalidDefinition(node, logicalAdvice(node.operatorToken.kind));
+      return refuse(node, logicalAdvice(node.operatorToken.kind));
     }
     const decided = decision(node);
     if (decided) {
-      throw new InvalidDefinition(decided, "A condition on game state is decided on the device, but this is decided once, when the " +
-        "build runs the definition: use guards or match.");
-    }
+      refuse(decided, decidedMessage);
+      if (decided === node) return;
+    } else conditions.push(...tested(node).filter(item => opaque(checker.getTypeAtLocation(item))));
     ts.forEachChild(node, visit);
   };
   for (const file of files) visit(file);
+  refusals.checkpoint();
+  return conditions;
 }
 
 /**

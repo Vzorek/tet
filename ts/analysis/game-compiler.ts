@@ -20,7 +20,7 @@ import { interfaceProblems } from "./device-types.js";
 import { timelineDiagnostics } from "./timeline-budget.js";
 import { applyIgnores } from "./game-diagnostics.js";
 import { verifyScopedPackage, applyScopedVerification, applyRootVerification, type ScopedOperationVerification, type ScopedRootVerification } from "./scoped-verification.js";
-import { InvalidDefinition, operationPredicates, ruleArms, type GameModel as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type SetupKey, type DeviceTypeBudget, type DistanceThreshold, type DeviceValues, type Late, type RootTimelineEvent } from "./game-model.js";
+import { InvalidDefinition, InvalidDefinitions, maxRefusals, operationPredicates, ruleArms, type GameModel as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type SetupKey, type DeviceTypeBudget, type DistanceThreshold, type DeviceValues, type Late, type RootTimelineEvent } from "./game-model.js";
 
 const maxU32 = 0xffff_ffff;
 const maxTableSize = 32;
@@ -164,10 +164,17 @@ async function compileProgram(program: ts.Program, options: BuildOptions, host: 
     }
   } catch (error) {
     if (!(error instanceof InvalidDefinition)) throw error;
-    const related = [...error.notes, ...error.related.map(node => ({ node, message: callerMessage }))];
-    diagnostics.push({ ...diagnostic(error.node, error.code, error.message), ...related.length ? {
-      relatedInformation: related.map(({ node, message }) => ({ ...diagnostic(node, error.code, message), category: ts.DiagnosticCategory.Message })),
-    } : {} });
+    // Every refusal of the stage that refused (docs/errors.md).
+    for (const refusal of error instanceof InvalidDefinitions ? error.all : [error]) {
+      const related = [...refusal.notes, ...refusal.related.map(node => ({ node, message: callerMessage }))];
+      diagnostics.push({ ...diagnostic(refusal.node, refusal.code, refusal.message), ...related.length ? {
+        relatedInformation: related.map(({ node, message }) => ({ ...diagnostic(node, refusal.code, message), category: ts.DiagnosticCategory.Message })),
+      } : {} });
+    }
+    if (error instanceof InvalidDefinitions && error.capped) {
+      diagnostics.push({ ...packageDiagnostic(`The build stopped after ${maxRefusals} errors.`), code: 1003,
+        category: ts.DiagnosticCategory.Message });
+    }
     return { diagnostics };
   }
   read.push(...classes ?? []);
@@ -189,21 +196,18 @@ async function compileProgram(program: ts.Program, options: BuildOptions, host: 
   if (unbuilt && !partial) {
     const message = `${unbuilt.message} A game with a full root cannot have it (docs/state.md).`;
     diagnostics.push(unbuilt.node ? diagnostic(unbuilt.node, 1003, message) : packageDiagnostic(message));
-    return { diagnostics, verification, rootVerification };
   }
 
-  if (diagnostics.some(isError)) return { diagnostics, verification, rootVerification };
+  // What is measured needs only the classes as read, not what was proved: past an error of the proofs, the limits,
+  // adapters and callbacks are checked all the same, and the build stops after them (docs/errors.md).
   const games = classes;
   // Capacity errors share GAME1005 with the package index limits.
   const layouts = games.map(cardLayout);
   const requests = games.flatMap(g => g.requests ?? []);
   const limits = [...games.flatMap(g => deviceLimitProblems(g, requests)),
     ...layouts.flatMap(layout => layout.problems), ...provisionProblems(games)];
-  if (limits.length) {
-    diagnostics.push(...limits.map(problem =>
-      problem.node ? diagnostic(problem.node, 1005, problem.message) : packageDiagnostic(problem.message)));
-    return { diagnostics, verification, rootVerification };
-  }
+  diagnostics.push(...limits.map(problem =>
+    problem.node ? diagnostic(problem.node, 1005, problem.message) : packageDiagnostic(problem.message)));
   const metadata = options.package ?? { name: host.defaultPackageName, revision: 1 };
   const shared = games[0].package;
   const logicFiles = program.getSourceFiles()

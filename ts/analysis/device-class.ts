@@ -5,7 +5,7 @@ import {
   argOf, argsOf, callIn, entriesOf, itemsOf, literalOf, locAt, ownerOf, type Definition, type Expr,
 } from "./definition.js";
 import {
-  InvalidDefinition, applications, callbackPartNames, containerActions, ruleArms, type CallbackEffect, type CallbackPart, type Action, type AdapterDeclaration, type Application, type Callback, type Capture, type Container, type RecordPart, type DeviceTypeBudget, type EnvironmentInitializer, type FieldScope,
+  InvalidDefinition, InvalidDefinitions, Refusals, applications, callbackPartNames, containerActions, ruleArms, type CallbackEffect, type CallbackPart, type Action, type AdapterDeclaration, type Application, type Callback, type Capture, type Container, type RecordPart, type DeviceTypeBudget, type EnvironmentInitializer, type FieldScope,
   type ArithmeticOp, type Initializer, type GameModel, type NeighborCondition, type NeighborhoodDeclaration, type ObservationKind, type Operand,
   type Operation, type PackageMetadata, type PhysicalField, type ScheduleStep, type Predicate, type TransactionRole,
   type Corrections, type Late, lates, type RuleArm, type RootTimelineEvent, type SetupKey, type SetupSource, type SharedValue, type DeviceValues, type NamesList, type Nested, sharedKinds, sharedOperations, type Target,
@@ -128,12 +128,38 @@ type Where = Expr | Call | ts.Node | undefined;
 
 /**
  * The device classes a definition built (docs/compiler.md), as game models; undefined when
- * no root file default-exports a package or device classes.
+ * no root file default-exports a package or device classes. Throws its refusals, every one of a stage of the reading
+ * (InvalidDefinitions): each class, field and rule is read on its own, past one refused before it, and what
+ * builds on a stage waits until the stage has none.
  */
 export function readDeviceClasses(
   definition: Definition, diagnostics: ts.Diagnostic[], readOptions: DeviceClassOptions = {},
 ): GameModel[] | undefined {
+  const refusals = new Refusals();
+  try {
+    const classes = readClasses(definition, diagnostics, readOptions, refusals);
+    refusals.checkpoint();
+    return classes;
+  } catch (error) {
+    if (error instanceof InvalidDefinitions) throw error;
+    if (error instanceof InvalidDefinition) refusals.keep(error);
+    // Past a refusal, the reading goes on with less than the game declares: what fails for that has been refused.
+    refusals.checkpoint();
+    throw error;
+  }
+}
+
+function readClasses(
+  definition: Definition, diagnostics: ts.Diagnostic[], readOptions: DeviceClassOptions, refusals: Refusals,
+): GameModel[] | undefined {
   const definition_ = definition;
+  /** Runs one class's, field's or rule's reading: a refusal in it is kept, and the reading goes on with the next. */
+  const attempt = <T>(body: () => T): T | undefined => refusals.attempt(body);
+  /**
+   * Ends a stage of the reading that refused something since `from` refusals: the next one builds on it. What was
+   * refused before, the stage does not build on.
+   */
+  const checkpoint = (from = 0) => refusals.checkpoint(from);
   const isClass = (value: unknown) => !!callIn(value, "DeviceClass");
   const exportsClasses = (value: unknown) =>
     !!callIn(value, "definePackage") || (Array.isArray(value) ? value : [value]).some(isClass);
@@ -178,7 +204,7 @@ export function readDeviceClasses(
   let invariantsNode: Expr | undefined;
   let scheduleNode: Expr | undefined;
   for (const problem of definition.trace.problems) {
-    fail({ value: undefined, at: locAt(problem.site, problem.arg < 0 ? [] : [{ arg: problem.arg }]) }, problem.message);
+    attempt(() => fail({ value: undefined, at: locAt(problem.site, problem.arg < 0 ? [] : [{ arg: problem.arg }]) }, problem.message));
   }
   if (wrapper) {
     if (wrapper.args.length !== 1) fail(wrapper, "definePackage requires one static object.");
@@ -189,30 +215,39 @@ export function readDeviceClasses(
     scheduleNode = options.get("schedule");
     neighborhoodNode = options.get("neighborhood");
     deviceTypesNode = options.get("deviceTypes");
-    const root = options.get("root");
-    const value = root ? literalOf(root) : "full";
-    if (value !== "partial" && value !== "full") fail(root ?? wrapper, "Package root must be partial or full.");
-    declaredRoot = value;
+    // Each option on its own.
+    attempt(() => {
+      const root = options.get("root");
+      const value = root ? literalOf(root) : "full";
+      if (value !== "partial" && value !== "full") fail(root ?? wrapper, "Package root must be partial or full.");
+      declaredRoot = value;
+    });
     reconciliationNode = options.get("corrections");
     const remote = reconciliationNode && literalOf(reconciliationNode);
-    if (reconciliationNode && !reconciliations.includes(remote as Corrections)) {
-      fail(reconciliationNode, 'Package corrections must be "pausedCorrectionsOnly" or "liveCorrections".');
-    }
-    reconciliation = remote as Corrections | undefined;
+    attempt(() => {
+      if (reconciliationNode && !reconciliations.includes(remote as Corrections)) {
+        fail(reconciliationNode, 'Package corrections must be "pausedCorrectionsOnly" or "liveCorrections".');
+      }
+      reconciliation = remote as Corrections | undefined;
+    });
     const lateNode = options.get("late");
-    if (lateNode) latePause = lateOf(properties(lateNode, ["pause"], "late").get("pause"));
-    const hoursNode = options.get("expectedHours");
-    const hours = hoursNode && literalOf(hoursNode);
-    if (hoursNode && !(Number.isInteger(hours) && (hours as number) >= 1 && (hours as number) <= 255)) {
-      fail(hoursNode, "Package expectedHours must be a whole number of hours from 1 to 255.");
-    }
-    expectedHours = hours as number | undefined;
+    if (lateNode) attempt(() => { latePause = lateOf(properties(lateNode, ["pause"], "late").get("pause")); });
+    attempt(() => {
+      const hoursNode = options.get("expectedHours");
+      const hours = hoursNode && literalOf(hoursNode);
+      if (hoursNode && !(Number.isInteger(hours) && (hours as number) >= 1 && (hours as number) <= 255)) {
+        fail(hoursNode, "Package expectedHours must be a whole number of hours from 1 to 255.");
+      }
+      expectedHours = hours as number | undefined;
+    });
     const mergeNode = options.get("autoMergeAfter");
     if (mergeNode) {
-      autoMergeAfter = milliseconds(mergeNode);
-      if (autoMergeAfter < 1000 || autoMergeAfter > maxAutoMergeAfter || autoMergeAfter % 1000) {
-        fail(mergeNode, "Package autoMergeAfter is whole seconds from seconds(1) to minutes(1440).");
-      }
+      attempt(() => {
+        autoMergeAfter = milliseconds(mergeNode);
+        if (autoMergeAfter < 1000 || autoMergeAfter > maxAutoMergeAfter || autoMergeAfter % 1000) {
+          fail(mergeNode, "Package autoMergeAfter is whole seconds from seconds(1) to minutes(1440).");
+        }
+      });
     }
     adaptersNode = options.get("adapters");
     if (reconciliationNode && reconciliation !== "pausedCorrectionsOnly") {
@@ -577,7 +612,7 @@ export function readDeviceClasses(
 
   // Each class the definition makes, also one its package does not list, has a name of its own.
   const named = new Map<unknown, Call>();
-  for (const cls of definition.trace.classes) {
+  for (const cls of definition.trace.classes) attempt(() => {
     const call = callOf(cls)!;
     const name = cls === gameClass ? "game" : literalOf(nameNodeOf(cls));
     const other = typeof name === "string" ? named.get(name) : undefined;
@@ -592,27 +627,28 @@ export function readDeviceClasses(
         undefined, [{ where: other, message: `The first device class named "${name}".` }]);
     }
     named.set(name, call);
-  }
+  });
 
   // What the definition called, in call order: every device class must be the package's, and every call have its arity.
-  for (const call of definition.trace.calls) {
+  for (const call of definition.trace.calls) attempt(() => {
     const kind = call.kind;
     if (kind === "DeviceClass") {
       if (!eventsByClass.has(definition.trace.classes.find(item => callOf(item) === call)!)) fail(call, "List each device class in the game package's classes.");
       if (call.args.length !== 1) fail(call, "deviceClass takes one object: its name, its options and its fields.");
-      continue;
+      return;
     }
     const arity = arities.get(kind);
     // event.u32(min, max, value) is an entry of a transaction's message, which its transaction checks.
     const entry = kind === "event.u32" && call.args.length === 3;
     if (arity !== undefined && call.args.length !== arity && !entry) fail(call, `${kind} requires ${arity} arguments.`);
-  }
-  const stray = unusedRecords(definition.trace, exported.exports.default);
-  if (stray) {
+  });
+  // A call the library refused is left out of the statements, so what it was given may look unused.
+  const stray = definition.trace.problems.length ? undefined : unusedRecords(definition.trace, exported.exports.default);
+  if (stray) attempt(() => {
     fail(stray, `This ${stray.kind === "run" ? "JS callback" : actionKinds.has(stray.kind) ? "action" : /^(Reach|observe)\./.test(stray.kind) ? "read of other devices" : "predicate"} is not part of any event, reaction, transaction ` +
       "or invariant: the definition made it, and nothing it declares uses it.");
-  }
-  for (const call of definition.trace.statements) {
+  });
+  for (const call of definition.trace.statements) attempt(() => {
     const kind = call.kind;
     if (kind === "DeviceClass.on") registerRule(call);
     if (kind === "DeviceClass.every" || kind === "DeviceClass.onEnter" || kind === "DeviceClass.onLeave") register(call);
@@ -620,9 +656,9 @@ export function readDeviceClasses(
     if (kind === "DeviceClass.timelineEvent" || kind === "DeviceClass.request") declareRootMember(call, kind);
     if (kind === "DeviceClass.provisions") provisionCalls.push(call);
     if (kind === "DeviceClass.invariant") invariantCalls.push(call);
-  }
+  });
 
-  for (const call of definition.trace.statements) {
+  for (const call of definition.trace.statements) attempt(() => {
     const name = () => literalOf(argOf(call, 0));
     const what = call.kind === "DeviceClass.input" ? "input" : call.kind === "DeviceClass.timer" ? "timer" : undefined;
     if (what && !definition.trace.statements.some(item => item.kind === "DeviceClass.on" && callOf(item.args[0]) === call)) {
@@ -631,7 +667,7 @@ export function readDeviceClasses(
     if (call.kind === "DeviceClass.request" && !requestRules.has(call)) {
       fail(call, `Request "${name()}" has no rule: say what the root does for it, with game.on(request, action).`);
     }
-  }
+  });
 
   function frameworkCall(input: Expr | undefined, kind: string, message: string): Call {
     const call = callIn(input?.value, kind);
@@ -923,7 +959,7 @@ export function readDeviceClasses(
   }
 
   if (constructors.length > maxEntries) fail(exportNode, `At most ${maxEntries} device classes are supported.`);
-  const classes = constructors.map(definition => {
+  const classes = constructors.map(definition => attempt(() => {
     const call = callOf(definition)!;
     if (definition === gameClass) return { definition, call, name: "game", schema: properties(argOf(call, 0), ["params", "state"], "a game"), guest: undefined };
     const schema = properties(argOf(call, 0), ["name", "guest", "params", "physical", "state"], "a device class");
@@ -933,11 +969,13 @@ export function readDeviceClasses(
     if (typeof isGuest !== "boolean") fail(guestNode, "A device class's guest is true or false.");
     const guest = isGuest ? { node: guestNode!, hosts: [] as string[] } : undefined;
     return { definition, call, name, schema, guest };
-  }).sort((a, b) => Number(a.definition === gameClass) - Number(b.definition === gameClass) || (a.name < b.name ? -1 : 1)); // the game last
+  })).filter(item => item !== undefined).sort((a, b) => Number(a.definition === gameClass) - Number(b.definition === gameClass) || (a.name < b.name ? -1 : 1)); // the game last
+  // Every class, its name and its schema: what the rest is read against.
+  if (classes.length < constructors.length) checkpoint();
   const names = new Set(classes.map(item => item.name));
 
   // A guest's hosts are the residents with an onEnter between them, whichever class declares it.
-  for (const call of definition.trace.statements.filter(item => item.kind === "DeviceClass.onEnter")) {
+  for (const call of definition.trace.statements.filter(item => item.kind === "DeviceClass.onEnter")) attempt(() => {
     const met = encounterTarget(argOf(call, 0)!, "onEnter").cls;
     const [one, other] = [call.owner, met].map(cls => classes.find(item => item.definition === cls));
     for (const [guest, host] of [[one, other], [other, one]]) {
@@ -945,25 +983,26 @@ export function readDeviceClasses(
       if (host.guest) fail(argOf(call, 0), `"${host.name}" is itself a guest class; a guest's host must be a resident.`);
       if (!guest.guest.hosts.includes(host.name)) guest.guest.hosts.push(host.name);
     }
-  }
-  for (const { name, guest } of classes) {
-    if (!guest) continue;
+  });
+  for (const { name, guest } of classes) attempt(() => {
+    if (!guest) return;
     if (!guest.hosts.length) {
       fail(guest.node, `Guest class "${name}" has no host: a guest's hosts are the classes with an onEnter between them, either way.`);
     }
     guest.hosts.sort();
     report(nodeOf(guest.node), guestHostsCode, `Guest class "${name}" is hosted by ${guest.hosts.map(host => `"${host}"`).join(", ")}.`,
       ts.DiagnosticCategory.Message);
-  }
+  });
   type RuntimeParam = { call: Call; min: number; max: number; value: number; fields: { game: GameModel; code: number }[] };
   /** The runtime params by the name the organizer knows them by: `x` of the game, or `class.x` of one class. */
   const runtimeParams = new Map<string, RuntimeParam>();
   for (const call of reactionCalls) {
-    if (call.owner === gameClass) fail(call, "A class of devices reacts to a timeline event, not the game, which sends it.");
+    if (call.owner === gameClass) attempt(() => fail(call, "A class of devices reacts to a timeline event, not the game, which sends it."));
   }
 
   /** The game's values, every one by name, until the kind of root is known. */
   const gameValues: { name: string; codec: Call; factory: string; game: GameModel; fieldCode(): number }[] = [];
+  const beforeFields = refusals.found.length;
   const games = classes.map(({ definition, call, name, schema, guest }, index) => {
     const isGame = definition === gameClass;
     const classInfo = { name, code: index + 1, root: isGame };
@@ -974,28 +1013,32 @@ export function readDeviceClasses(
         node: nodeOf(guest.node),
       };
     }
-    for (const call of provisionCalls.filter(call => call.owner === definition)) {
+    for (const call of provisionCalls.filter(call => call.owner === definition)) attempt(() => {
       const guest = classes.findIndex(item => item.definition === argOf(call, 0)?.value);
       if (guest < 0) fail(argOf(call, 0), "provisions names an exported device class.");
       (game.provisions ??= []).push({ guest, node: nodeOf(call) });
-    }
+    });
     const physicalNode = schema.get("physical");
-    if (physicalNode) game.physical = physicalFields(physicalNode, name, !!guest);
+    if (physicalNode) attempt(() => { game.physical = physicalFields(physicalNode, name, !!guest); });
     let fieldCode = 0;
-    const gameCodecs = gameParams();
-    const groups = stateGroups(schema.get("state"), isGame);
+    const gameCodecs = attempt(gameParams) ?? new Map<string, Expr>();
+    const groups = attempt(() => stateGroups(schema.get("state"), isGame)) ?? new Map<string, { scope: FieldScope; codec: Expr }>();
     for (const section of ["params", "state"] as const) {
       const input = isGame && section === "params" ? undefined : schema.get(section);
       if (section === "params" && !input && !gameCodecs.size) continue;
       const own = section === "state" ? new Map([...groups].map(([name, item]) => [name, item.codec]))
         : input ? entriesOf(input) : new Map<string, Expr>();
-      if (!own) fail(input, `Declare a device class's ${section} as a static object of codecs.`);
+      if (!own) {
+        attempt(() => fail(input, `Declare a device class's ${section} as a static object of codecs.`));
+        continue;
+      }
       const codecs = new Map(own);
       for (const [name, codec] of section === "params" ? gameCodecs : []) {
-        if (codecs.has(name)) fail(own.get(name), `Param "${name}" is also a param of the game.`);
-        codecs.set(name, codec);
+        if (codecs.has(name)) attempt(() => fail(own.get(name), `Param "${name}" is also a param of the game.`));
+        else codecs.set(name, codec);
       }
-      for (const name of [...codecs.keys()].sort()) {
+      // Each field on its own.
+      for (const name of [...codecs.keys()].sort()) attempt(() => {
         const input = codecs.get(name)!;
         gameState = isGame && section === "state";
         gameField = gameState || section === "params" && gameCodecs.get(name) === input;
@@ -1004,7 +1047,7 @@ export function readDeviceClasses(
           const runtimeParam = callIn(input.value)?.kind.startsWith("runtime.");
           if (runtimeParam && guest) {
             // A guest hears no timeline: a game-wide one is the other classes' only.
-            if (gameField) continue;
+            if (gameField) return;
             fail(input, "A guest class has no runtime params: a card hears no change.");
           }
           if (typeof input.value === "number") (game.literals ??= []).push({ name, value: u32(input, "literal param") });
@@ -1016,7 +1059,7 @@ export function readDeviceClasses(
             if (!runtimeParams.has(label)) runtimeParams.set(label, { call: callIn(input.value)!, min: min!, max: max!, value, fields: [] });
             runtimeParams.get(label)!.fields.push({ game, code: game.fields.length });
           }
-          continue;
+          return;
         }
         const codec = callIn(input.value);
         const factory = codec?.kind.replace(/^state\./, "");
@@ -1027,12 +1070,12 @@ export function readDeviceClasses(
             fail(codec, `The game's global state has no ${factory}: it holds ${[...sharedKinds, "keyed", "indexed"].sort().join(", ")}.`);
           }
           gameValues.push({ name, codec, factory, game, fieldCode: () => ++fieldCode });
-          continue;
+          return;
         }
         if (factory === "ring" || factory === "stack" || factory === "array" || factory === "log") {
           if (scope !== "local") fail(codec, `A ${factory} is only in the group local.`);
           (game.containers ??= []).push(factory === "log" ? log(codec, name) : container(codec, name, factory));
-          continue;
+          return;
         }
         if (factory === "time") fail(codec, "A time is a field of a log's record: log(8, { when: time(), ... }).");
         if (factory === "keyed" || factory === "indexed") fail(codec, `Only the game's global state holds ${factory} values.`);
@@ -1057,7 +1100,7 @@ export function readDeviceClasses(
             fullOnly.push({ node: nodeOf(codec), what: `global field "${name}"`, why: "games with a partial root have no global scope" });
           }
           if (game.fields.length > maxEntries) fail(codec, `At most ${maxEntries} fields are supported per class.`);
-          continue;
+          return;
         }
         if (factory === "device") {
           // A device id (docs/state.md): none at first, six bytes in the state.
@@ -1068,7 +1111,7 @@ export function readDeviceClasses(
             fullOnly.push({ node: nodeOf(codec), what: `global field "${name}"`, why: "games with a partial root have no global scope" });
           }
             if (game.fields.length > maxEntries) fail(codec, `At most ${maxEntries} fields are supported per class.`);
-          continue;
+          return;
         }
         // A device's own Flag and Sum are numbers from 0 to 1 and from 0 up: it alone changes them (docs/state.md).
         const codecKind = factory === "Flag" ? "flag" : "number";
@@ -1093,12 +1136,14 @@ export function readDeviceClasses(
         game.fields.push({ name, scope, section, initializer: init, ownerClass: classInfo.code, fieldCode: ++fieldCode,
           codecKind, min, max, value: init.kind === "literal" ? init.value : min });
         if (game.fields.length > maxEntries) fail(codec, `At most ${maxEntries} fields are supported per class.`);
-      }
+      });
     }
     gameField = gameState = false;
     return { definition, game };
   });
   declareGameValues();
+  // Every field: what the rules are read against. A rule refused as it was registered is not among them.
+  checkpoint(beforeFields);
 
   /**
    * What makes the value of the game `name` (`<value>.<field>` in an entry) a shared value, by how the rules use it
@@ -1176,10 +1221,10 @@ export function readDeviceClasses(
   function declareGameValues(): void {
     const full = declaredRoot === "full";
     gameField = gameState = true;
-    for (const { name, codec, factory, game, fieldCode } of gameValues) {
+    for (const { name, codec, factory, game, fieldCode } of gameValues) attempt(() => {
       if (factory === "keyed" || factory === "indexed") {
         declareNested(name, codec, factory, game, full, fieldCode);
-        continue;
+        return;
       }
       const kind = sharedKinds.find(kind => kind === factory);
       if (kind && fullKinds.includes(kind)) {
@@ -1191,7 +1236,7 @@ export function readDeviceClasses(
       if (kind && (fullKinds.includes(kind) || (full && (forcing.length || !lvarUnderFull(name, kind))))) {
         sharedValues.push(sharedValue(codec, name, kind));
         tooManyShared(codec);
-        continue;
+        return;
       }
       const metadata = { name, scope: "environment" as const, section: "state" as const, ownerClass: game.classInfo!.code, fieldCode: fieldCode() };
       if (!kind) fail(codec, `The game's global state has no ${factory}.`);
@@ -1204,7 +1249,7 @@ export function readDeviceClasses(
       const init = ranged && !initial ? { kind: "literal" as const, value: min }
         : initializer(initial, kind === "Flag" ? "flag" : kind === "Sum" ? "counter" : "number", min, max, name);
       game.targets.push({ ...metadata, initializer: init, ...ranged ? { kind: "max", min, max } : { kind: kind === "Flag" ? "flag" : "counter" } });
-    }
+    });
     gameField = gameState = false;
     for (const { game } of games) {
       if (game.targets.length > maxEntries) fail(gameCall, `At most ${maxEntries} values that only grow are supported in one group.`);
@@ -3276,17 +3321,26 @@ export function readDeviceClasses(
 
     // An event or tick whose action branches with guards or match is an event per arm, as an encounter is;
     // its dependency guards every arm.
-    for (const [name, event] of [...events]) {
+    // Each event on its own: one refused is left out from then on, with the arms it made.
+    const refusedEvents = new Set<string>();
+    const forEvent = <T>(name: string, body: () => T): T | undefined => {
+      const before = new Set(events.keys());
+      const read = refusedEvents.has(name) ? undefined : attempt(() => ({ value: body() }));
+      if (read) return read.value;
+      refusedEvents.add(name);
+      for (const key of events.keys()) if (!before.has(key)) refusedEvents.add(key);
+    };
+    for (const [name, event] of [...events]) forEvent(name, () => {
       const kind = event.kind;
-      if (kind !== "DeviceClass.on" && kind !== "DeviceClass.every") continue;
+      if (kind !== "DeviceClass.on" && kind !== "DeviceClass.every") return;
       const { action, tick } = shape(event, name);
       const found = arms(action);
-      if (!found.some(arm => arm.choices.length)) continue;
+      if (!found.some(arm => arm.choices.length)) return;
       events.delete(name);
       branch({ owner: definition, call: event, event: name, arms: [] }, name, found, text => tick ? tickLabel(tick.period, text ?? nodeOf(action).getText())
         : text === undefined ? name : `${name}(${text})`, events);
       if (events.size > maxEntries) fail(event, `At most ${maxEntries} events are supported, each arm of a guards or match one.`);
-    }
+    });
 
     /** A tick's name, as the build's output shows it: `every(1 s, <the start of its source>)`. */
     function tickLabel(period: Expr, text: string): string {
@@ -3327,15 +3381,16 @@ export function readDeviceClasses(
       return { period, maxMerge };
     }
 
-    const names = [...events.keys()].sort();
-    const shapes = new Map(names.map(name => [name, shape(events.get(name)!, name)]));
+    const shapes = new Map<string, ReturnType<typeof shape>>();
+    for (const name of [...events.keys()].sort()) forEvent(name, () => shapes.set(name, shape(events.get(name)!, name)));
+    const names = [...shapes.keys()];
     /** `conditions`: those of the guards that are the rule's precondition. */
     type Dependency = { dependency: Where; guards: Guard[]; conditions: ReadonlySet<Guard> };
     /** The neighbor each event binds, its `cls.near`. */
     const bound = new Map<string, unknown>();
     /** The `random.capture` each event draws from. */
     const drawn = new Map<string, Expr>();
-    const dependencies = new Map(names.flatMap((name): [string, Dependency][] => {
+    const dependencies = new Map(names.flatMap((name): [string, Dependency][] => forEvent(name, (): [string, Dependency][] => {
       const { dependency, action, merge, arm, encounter } = shapes.get(name)!;
       const node: Where = dependency ?? events.get(name)!;
       // The neighbor a rule uses must be there: that is its first condition, unless it says absent(cls.near).
@@ -3354,7 +3409,7 @@ export function readDeviceClasses(
       if (found.reach) bound.set(name, found.reach);
       if (found.draws) drawn.set(name, { value: found.draws, at: { call: callOf(found.draws)!, path: [] } });
       return guards.length ? [[name, { dependency: node, guards, conditions }]] : [];
-    }));
+    }) ?? []));
     /** The event an arm's key belongs to, by its registered name: the arms of a scheduled event share its due time. */
     const eventOf = (key: string) => armOf(definition, key)?.branched.event ?? key;
     /** An event's human-facing name: an arm's from its conditions (`branch`), else its key, the name it was given. */
@@ -3370,9 +3425,9 @@ export function readDeviceClasses(
     // fields, so replay, checkpoints and recovery carry it like any state. 0 means nothing is pending.
     const dueFields = new Map<string, number>();
     let nextFieldCode = Math.max(0, ...[...game.fields, ...game.targets].map(item => item.fieldCode ?? 0));
-    for (const name of names) {
+    for (const name of names) forEvent(name, () => {
       const uses = (dependencies.get(name)?.guards ?? []).filter((guard): guard is Call => guardKind(guard) === "due");
-      if (!uses.length || dueFields.has(eventOf(name))) continue;
+      if (!uses.length || dueFields.has(eventOf(name))) return;
       // Field names a designer declares cannot contain "__", so this name never collides with a declared one.
       game.fields.push({
         name: `${eventOf(name)}__due`, scope: "local", section: "state", initializer: { kind: "literal", value: 0 },
@@ -3382,12 +3437,12 @@ export function readDeviceClasses(
         fail(uses[0], `At most ${maxEntries} scalar fields are supported per class, due times of scheduled events included.`);
       }
       dueFields.set(eventOf(name), game.fields.length);
-    }
+    });
     const scheduled = new Set<string>();
 
     // The root class's own events (organizer inputs) run on the root, where its state has one writer.
     const eventContext: Context = definition === gameClass ? "root" : "event";
-    for (const name of names) {
+    for (const name of names) forEvent(name, () => {
       lowering = eventOf(name);
       const event = events.get(name)!;
       const { captures: inputNode, post, action, merge, applier, encounter, tick: tickNode, arm } = shapes.get(name)!;
@@ -3415,7 +3470,7 @@ export function readDeviceClasses(
         const stable = stableContribution(action);
         if (stable) {
           game.operations.push({ name, predicate: 0, apply: [], reconcile: [], contribution: stable, sourceNode: nodeOf(event) });
-          continue;
+          return;
         }
       }
       const judged = merge;
@@ -3562,15 +3617,16 @@ export function readDeviceClasses(
         ...(tick ? { tick, periodNode: nodeOf(tickNode!.period) } : {}),
         ...(starts.length ? { start: { code: starts[0].code, owner: starts[0].capture!, args: starts[0].args ?? [] } } : {}),
       });
-    }
+    });
     // The arms of a branched event or tick, chained in their order: the runtime makes the first whose guard holds.
     for (const branched of branchedEvents.filter(item => item.owner === definition && !item.encounter)) {
       const codes = branched.arms.map(({ key }) => game.operations.findIndex(item => item.key === key) + 1);
+      if (codes.includes(0)) continue; // refused
       for (let i = 1; i < codes.length; ++i) game.operations[codes[i - 1] - 1].next = codes[i];
     }
 
     // The root class's request rules.
-    for (const request of requests.filter(item => item.call.owner === definition)) {
+    for (const request of requests.filter(item => item.call.owner === definition)) attempt(() => {
       const captures: Binding = {
         call: request.call, slots: new Map(request.captures.map(item => [item.name, { list: !!item.list, descriptor: item }])),
         matches: ref => !!ref.data && callOf(ref.binding) === request.call,
@@ -3584,11 +3640,11 @@ export function readDeviceClasses(
       (game.requests ??= []).push({
         name: request.name, code: request.code, captures: request.captures, ...rule, sourceNode: nodeOf(request.call),
       });
-    }
+    });
 
     // The game's schedule (docs/rules.md#schedule): each step's action, clock and time, and for a step that sends a
     // timeline event, the root's event that sends it as one of its rules would.
-    if (definition === gameClass && scheduleNode) {
+    if (definition === gameClass && scheduleNode) attempt(() => {
       const items = itemsOf(scheduleNode);
       if (!items) fail(scheduleNode, "Give the schedule as an array of steps.");
       if (items.length > maxScheduleSteps) fail(scheduleNode, `A schedule has at most ${maxScheduleSteps} steps.`);
@@ -3644,10 +3700,10 @@ export function readDeviceClasses(
         return { action: action as ScheduleStep["action"], clock: timing.kind as ScheduleStep["clock"], seconds,
           ...(key !== undefined ? { key } : {}), prepared };
       });
-    }
+    });
 
     // This device class's reactions, one per timeline event.
-    for (const call of reactionCalls.filter(item => item.owner === definition)) {
+    for (const call of reactionCalls.filter(item => item.owner === definition)) attempt(() => {
       const { call: noteCall, timelineEvent } = declared(timelineEvents, argOf(call, 0), "timeline event");
       if (game.reactions?.some(item => item.timelineEvent === timelineEvent.code)) {
         fail(call, `Class "${game.classInfo!.name}" already reacts to "${timelineEvent.name}".`);
@@ -3664,14 +3720,14 @@ export function readDeviceClasses(
       const physical = [...captures.slots.values()].map(slot => slot.descriptor).filter(item => item.observe?.kind === "physical");
       (game.reactions ??= []).push({ timelineEvent: timelineEvent.code, ...rule, sourceNode: nodeOf(call),
         ...(timed ? { timed } : {}), ...(physical.length ? { physical } : {}) });
-    }
+    });
 
     // Events, reactions and responses may start a timer: checked once the transactions' parts are lowered.
     return () => {
       transactionParts();
       for (const name of dueFields.keys()) {
         if (!scheduled.has(name)) {
-          fail(callOf(events.get(names.find(key => eventOf(key) === name)!)!.args[0])!, `Nothing starts the timer "${name}": no event, reaction or response has ${name}.start(ms).`);
+          attempt(() => fail(callOf(events.get(names.find(key => eventOf(key) === name)!)!.args[0])!, `Nothing starts the timer "${name}": no event, reaction or response has ${name}.start(ms).`));
         }
       }
     };
@@ -3683,8 +3739,8 @@ export function readDeviceClasses(
     function transactionParts(): void {
     for (const tx of transactions.filter(item => item.initiator === definition || item.responder === definition)) {
     const same = tx.initiator === tx.responder;
-    for (const role of ["initiator", "responder"] as const) {
-      if ((role === "initiator" ? tx.initiator : tx.responder) !== definition) continue;
+    for (const role of ["initiator", "responder"] as const) attempt(() => {
+      if ((role === "initiator" ? tx.initiator : tx.responder) !== definition) return;
       const other = games.find(item => item.definition === (role === "initiator" ? tx.responder : tx.initiator))!.game;
       /** Which message a rule labelled `label` reads: the response the offer, the request and its test the answer. */
       const readable = (label: string) => label === "Response" || label === "Answer" ? "offer" : label === "Request" || label === "Check" ? "answer" : undefined;
@@ -3774,7 +3830,7 @@ export function readDeviceClasses(
       };
       if (role === "initiator" && tx.settled) part.settled = outcome(tx.settled, "Request");
       (game.transactions ??= []).push(part);
-    }
+    });
     }
     }
   }
@@ -3782,19 +3838,25 @@ export function readDeviceClasses(
   // Merge actions and events without one, judged once the package's kind and corrections are known.
 
   const unmerged: { node: ts.Node; name: string; game: GameModel; tick: boolean; encounter: boolean }[] = [];
-  const lowered = games.map(({ definition, game }) => {
+  const read = games.map(({ definition, game }) => {
     game.package = metadata;
     const reads = [...game.fields, ...game.targets]
       .flatMap(field => field.initializer?.kind === "bundle" ? [field.initializer.key] : []);
     game.requiredKeys = [...new Set(reads)].sort((a, b) => a - b);
     // A class's only targets are the game's values that only grow; a guest has no radio and never sees them.
     game.targets = game.guest ? [] : [...environmentTargets];
-    if (game.targets.length > maxEntries) fail(callOf(definition), `At most ${maxEntries} values of the game that only grow are supported.`);
-    return { game, parts: lowerEvents(definition, game) };
-  }).map(({ game, parts }) => {
-    parts();
+    return { game, parts: attempt(() => {
+      if (game.targets.length > maxEntries) fail(callOf(definition), `At most ${maxEntries} values of the game that only grow are supported.`);
+      return lowerEvents(definition, game);
+    }) };
+  });
+  // Every class's rules: what the transactions' parts are read against.
+  checkpoint();
+  const lowered = read.map(({ game, parts }) => {
+    attempt(() => parts!());
     return game;
   });
+  checkpoint();
   for (const [label, param] of runtimeParams) changeParam(label, param);
 
   // One owner per relationship: the class whose onEnter, onLeave or tick binds another owns their
@@ -3803,11 +3865,11 @@ export function readDeviceClasses(
   const owns = (item: Operation) => !item.encounter && !item.tick ? []
     : (item.captures ?? []).flatMap(slot => slot.observe?.kind === "neighbor" && !(item.tick && lowered[slot.observe.code].guest) ? [slot.observe.code] : []);
   for (const [code, game] of lowered.entries()) {
-    for (const item of game.operations) {
+    for (const item of game.operations) attempt(() => {
       const other = owns(item).find(other => other !== code && lowered[other].operations.some(back => owns(back).includes(code)));
       if (other !== undefined) fail(item.sourceNode, `Classes "${game.classInfo!.name}" and "${lowered[other].classInfo!.name}" ` +
         "both bind each other in onEnter, onLeave or a tick: one class owns their relationship, and starts a transaction when both sides change.");
-    }
+    });
   }
 
   markAdvertised(lowered);
@@ -3827,12 +3889,12 @@ export function readDeviceClasses(
     report(problem.node ?? exportNode, problem.code ?? frameSizeCode, problem.message, ts.DiagnosticCategory.Error);
   }
   // Only a full root holds every device's state to check them against.
-  const invariants = invariantBundle({
+  const invariants = attempt(() => invariantBundle({
     definition, fail,
     classes: games.map(({ definition, game }) =>
       ({ definition, name: game.classInfo!.name, fields: game.fields, guest: !!game.guest })),
     shared: sharedValues, root: "game",
-  }, invariantCalls, invariantsNode);
+  }, invariantCalls, invariantsNode));
   oneEncounterPerBinding();
   // An arm the author wrote that never runs: every arm of the event that takes it never does, as the arms before them
   // hold whenever they do. It is reported at its own condition, once.
@@ -3890,11 +3952,11 @@ export function readDeviceClasses(
    */
   function oneEncounterPerBinding(): void {
     const seen = new Set<string>();
-    for (const branched of branchedEvents.filter(item => item.encounter)) {
+    for (const branched of branchedEvents.filter(item => item.encounter)) attempt(() => {
       const owner = games.find(({ definition }) => definition === branched.owner)?.game;
       const operation = owner?.operations.find(item => item.key === branched.arms[0].key);
       const observe = operation?.captures?.find(item => item.observe?.kind === "neighbor")?.observe;
-      if (!owner || !observe) continue;
+      if (!owner || !observe) return;
       const met = games.find(({ game }) => game.classInfo!.code - 1 === observe.code)?.game;
       const visit = !!owner.guest || !!met?.guest;
       const key = [owner.classInfo!.code, branched.encounter, observe.code,
@@ -3905,7 +3967,7 @@ export function readDeviceClasses(
           ? " (a visit's binding is its class alone)" : ", range and where (no range is far)"}; branch inside it with guards or match.`);
       }
       seen.add(key);
-    }
+    });
   }
 
   /**

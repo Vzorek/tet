@@ -484,6 +484,57 @@ export class InvalidDefinition extends Error {
     readonly notes: readonly { node: ts.Node; message: string }[] = []) { super(message); }
 }
 
+/** The most refusals one build reports (docs/errors.md): it stops at the next one. */
+export const maxRefusals = 50;
+
+/** The refusals of one stage of a build, in the order they were found; the first is the error itself. */
+export class InvalidDefinitions extends InvalidDefinition {
+  /** `capped`: the build stopped at `maxRefusals`, and there may be more. */
+  constructor(readonly all: readonly InvalidDefinition[], readonly capped = false) {
+    super(all[0].node, all[0].message, all[0].code, all[0].related, all[0].notes);
+  }
+}
+
+/**
+ * Collects refusals so that one build reports several (docs/errors.md): code that refuses by throwing InvalidDefinition
+ * runs in `attempt`, which keeps the refusal and goes on past it, and `checkpoint` ends the stage by throwing what was
+ * kept. One place is refused once: a later refusal at the same source is dropped, as it most likely follows from the
+ * first.
+ */
+export class Refusals {
+  readonly found: InvalidDefinition[] = [];
+  private readonly places = new Set<string>();
+
+  /** Runs `body`; what it refuses is kept, and `undefined` returned. */
+  attempt<T>(body: () => T): T | undefined {
+    try {
+      return body();
+    } catch (error) {
+      if (error instanceof InvalidDefinitions || !(error instanceof InvalidDefinition)) throw error;
+      this.keep(error);
+      return undefined;
+    }
+  }
+
+  /** Keeps a refusal; at `maxRefusals`, the stage ends. */
+  keep(error: InvalidDefinition): void {
+    const node = error.node;
+    const place = `${node.getSourceFile().fileName}:${node.getStart()}:${node.end}`;
+    if (this.places.has(place)) return;
+    this.places.add(place);
+    this.found.push(error);
+    if (this.found.length >= maxRefusals) throw new InvalidDefinitions(this.found, true);
+  }
+
+  /** Whether anything was refused. */
+  get any(): boolean { return this.found.length > 0; }
+
+  /** Ends the stage if anything was refused, past the first `from`: what follows would build on what was refused. */
+  checkpoint(from = 0): void {
+    if (this.found.length > from) throw new InvalidDefinitions(this.found);
+  }
+}
+
 /**
  * The ways a rule runs, each with every predicate it needs: its arms, after the rule's own guard, or the rule itself.
  * A responder's own guard is read before its half writes and its arms after the initiator's came in.

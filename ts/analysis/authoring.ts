@@ -38,6 +38,17 @@ export type Ref =
   | { readonly kind: "message"; readonly transaction: object; readonly message: "offer" | "answer"; readonly name: string }
   | { readonly kind: "self" };
 
+/** What the build says where the definition decides on a framework value as it runs (definition.ts). */
+export const decidedMessage = "A condition on game state is decided on the device, but this is decided once, when the build runs the " +
+  "definition: use guards or match.";
+/** The key, on such an error, of the index of the condition the build wrapped (closures.ts), or -1 for none. */
+const decidedKey = Symbol("tet.decided");
+
+/** Of an error the run threw where the definition decided on a framework value: the wrapped condition's index, or -1. */
+export function decidedAt(error: unknown): number | undefined {
+  return typeof error === "object" && error !== null ? (error as { [decidedKey]?: number })[decidedKey] : undefined;
+}
+
 /** A check the API makes as it is called, which the reader reports at `site` (argument `arg`). */
 export interface Problem { readonly site: Error; readonly arg: number; readonly message: string }
 
@@ -135,6 +146,13 @@ export interface Authoring {
   running(): Call | undefined;
   /** Ends the run: the definition runs synchronously, and what it calls after it returned goes to `trace.late`. */
   close(): void;
+  /**
+   * Refuses a framework value where the run decides on it, during the run: throws, and keeps, an error at the caller,
+   * `condition` the index of the wrapped condition (closures.ts) it was tested in, if any.
+   */
+  decide(value: unknown, condition?: number): void;
+  /** What `decide` threw, also what the definition caught. */
+  readonly decided: readonly Error[];
 }
 
 /** A new authoring API and the trace it records into. */
@@ -143,6 +161,16 @@ export function createAuthoring(): Authoring {
   let closed = false;
   let running: Call | undefined;
   const callbacks: { call: Call; run(): unknown }[] = [];
+  const decided: Error[] = [];
+
+  function decide(value: unknown, condition = -1): void {
+    if (closed || (!callOf(value) && !refOf(value))) return;
+    const error = siteError();
+    error.message = decidedMessage;
+    Object.defineProperty(error, decidedKey, { value: condition });
+    decided.push(error);
+    throw error;
+  }
 
   /** Where the definition is: in a callback, also where its encounter was registered, as if it had been called there. */
   function here(): Error {
@@ -187,6 +215,14 @@ export function createAuthoring(): Authoring {
   }
 
   function withMethods<T extends object>(target: T, methods: Methods): T {
+    // Every record and handle stands for what the devices decide: one turned into a number or a string as the definition
+    // runs (a comparison, arithmetic, a template, a key) is refused, whatever its type said.
+    if (!Object.hasOwn(target, Symbol.toPrimitive)) {
+      Object.defineProperty(target, Symbol.toPrimitive, { value: (hint: string) => {
+        decide(target);
+        return hint === "number" ? NaN : "[object Object]";
+      } });
+    }
     for (const [name, kind] of Object.entries(methods)) {
       Object.defineProperty(target, name, { value: (...args: unknown[]) => record(kind, args, target), enumerable: false });
     }
@@ -585,5 +621,6 @@ export function createAuthoring(): Authoring {
     },
     running: () => running,
     close: () => { closed = true; },
+    decide, decided,
   };
 }

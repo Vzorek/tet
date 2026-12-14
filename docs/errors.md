@@ -4,6 +4,8 @@ The build checks a game before it can run. What it says has a number, `GAME1005`
 
 Each message points at the code it is about. One of a check on the whole package, such as its size or whether a class loads on a device, points at the declaration of the class it names, else at `definePackage`. Under a message come the other places it concerns: where a helper that went wrong was called, the `when`s that always come first. A proof that failed shows its counterexample, a state on each line, the class's values by name. Studio lists each place under its message, to open it.
 
+One build reports every error of the [step](compiler.md#steps) that found one, and of the steps that do not build on it, up to 50; then it says that it stopped. Each class, field and rule is read on its own, so a mistake in one does not hide one in another. A mistake that others would build on, such as a class or a field, stops the reading of the rules until it is fixed, so that an error is not reported for what follows from it. The same place is reported once. The proofs and the measurements are independent: a game refused for a proof is still measured.
+
 ## Messages
 
 Each code has its section here; the command line prints its link under each message, and Studio links it from the message.
@@ -13,7 +15,7 @@ Each code has its section here; the command line prints its link under each mess
 As an error: the build cannot have this here, or cannot see what it is. The message says what to write instead. Most often:
 
 - *"This predicate is not part of any event..."*: a test that nothing uses. Delete it, or give it to a rule.
-- an `if`, `?:`, `&&` or `||` on a test or value of the game: the build decides it once, when it runs the definition, never on the device. Use `all()` for a rule that needs both tests, `guards()` for one that chooses.
+- an `if`, `?:`, `&&` or `||` on a test or value of the game: the build decides it once, when it runs the definition, never on the device. Use `all()` for a rule that needs both tests, `guards()` for one that chooses. The build finds it by type, and, where the type does not say (`any`, `unknown`, a type parameter), as the definition runs: there a field, test or action in a condition, compared, turned into a string or given to `Boolean` (`[x].filter(Boolean)`) is refused too. Comparing two classes (`cls === shop`) is allowed: it chooses between declarations.
 - a duplicate event, timeline event, request or class name: the message names where the first is.
 
 ### GAME1004

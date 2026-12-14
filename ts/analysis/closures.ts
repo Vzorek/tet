@@ -11,17 +11,32 @@ export const closureName = "__tetClosure";
 /** The definition's global that registers a file's top-level variables: the file's path, the readers. */
 export const topLevelName = "__tetTopLevel";
 
+/** The definition's global that tests a condition whose value may be a framework one: the value, the condition's index. */
+export const conditionName = "__tetCondition";
+
 /** A function made while the definition ran: where it is written, and the enclosing locals it names, read now. */
 export interface Closure { node: ts.Node; read: () => Record<string, unknown> }
 
 /** A source file as the definition runs it: `original` maps a position of `text` back to the file. */
 export interface Rewritten { text: string; original: (line: number, column: number) => number }
 
-/** Rewrites `file` to register its functions, which join `functions`, and its top-level variables under `path`. */
-export function rewriteClosures(file: ts.SourceFile, path: string, checker: ts.TypeChecker, functions: ts.Node[]): Rewritten {
+/**
+ * Rewrites `file` to register its functions, which join `functions`, and its top-level variables under `path`, and to
+ * pass each of `conditions` in it through the run's test, by its index (definition.ts `refuseRuntimeConditions`).
+ */
+export function rewriteClosures(file: ts.SourceFile, path: string, checker: ts.TypeChecker, functions: ts.Node[],
+  conditions: readonly ts.Node[] = []): Rewritten {
   const inserts: { at: number; text: string }[] = [];
+  const tested = new Map(conditions.filter(item => item.getSourceFile() === file).map(item => [item, conditions.indexOf(item)]));
   let last = "\n";
   const visit = (node: ts.Node): void => {
+    // Around everything else at its start and end: a condition may itself be a function.
+    const condition = tested.get(node);
+    if (condition !== undefined) inserts.push({ at: node.getStart(file), text: `${conditionName}((` });
+    visitNode(node);
+    if (condition !== undefined) inserts.push({ at: node.end, text: `), ${condition})` });
+  };
+  const visitNode = (node: ts.Node): void => {
     // `export default function () {}` is written in place too.
     const unnamed = ts.isFunctionDeclaration(node) && !node.name && !!node.body;
     const written = unnamed || ((ts.isArrowFunction(node) || ts.isFunctionExpression(node)) &&

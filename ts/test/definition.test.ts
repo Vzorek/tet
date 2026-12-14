@@ -107,6 +107,85 @@ p.on("y", arm(p.state.local.a.add(1), p.state.local.a.atMost(9)));
 p.onEnter(q, (self, other) => hard ? guards().when(other.state.open.atLeast(1), ${then}) : ${otherwise});${end}`);
 });
 
+test("a framework value the types do not show is refused where the run decides on it", async () => {
+  const rich = `const rich: any = p.state.local.a.atLeast(50);\np.on("x", p.state.local.a.add(1)).precondition(rich);\n`;
+  // The author's code, and what is refused in it.
+  const cases: [string, string][] = [
+    [`${rich}if (rich) p.on("y", p.state.local.a.add(1));`, "rich"],
+    [`${rich}p.on("y", !rich ? p.state.local.a.add(1) : p.state.local.b.add(1));`, "rich"],
+    [`${rich}p.on(rich || "y", p.state.local.a.add(1));`, "rich"],
+    [`function either<T>(test: T, a: () => void) { if (test) a(); }\n${rich}either(rich, () => p.on("y", p.state.local.a.add(1)));`, "test"],
+    [`const held: unknown = p.state.local.a.atLeast(50);\nif (held) p.on("y", p.state.local.a.add(1));\np.on("x", p.state.local.a.add(1)).precondition(p.state.local.a.atLeast(50));`, "held"],
+    [`${rich}try { if (rich) p.on("y", p.state.local.a.add(1)); } catch {}`, "rich"],
+    [`${rich}p.on([rich].filter(Boolean).length ? "y" : "z", p.state.local.a.add(1));`, "[rich].filter(Boolean)"],
+  ];
+  const start = head;
+  for (const [body, text] of cases) {
+    const error = await refused(start + body + tail);
+    assert.equal(error.message, decided, body);
+    assert.equal(error.text, text, body);
+  }
+  // Compared or turned into a string, as the run converts it.
+  for (const body of [`${rich}p.on(rich < 3 ? "y" : "z", p.state.local.a.add(1));`, `${rich}p.on(\`y${"$"}{rich}\`, p.state.local.a.add(1));`]) {
+    assert.equal((await refused(start + body + tail)).message, decided, body);
+  }
+  // The caller of a helper that decides.
+  const generic = start + cases[3][0] + tail;
+  const error = await refused(generic);
+  assert.deepEqual(error.related?.map(item => generic.slice(item.start, item.start! + item.length!)),
+    [`either(rich, () => p.on("y", p.state.local.a.add(1)))`]);
+  // An ordinary value typed any is no framework value.
+  await builds(`${head}const many: any = 2;\nif (many) p.on("y", p.state.local.a.add(1));\np.on("x", [many].filter(Boolean).length ? p.state.local.a.add(1) : p.state.local.b.add(1));${tail}`);
+});
+
+test("comparing device classes chooses between declarations, in the build", async () => {
+  await builds(`import { definePackage, deviceClass, number } from "./authoring.js";
+export const player = deviceClass({ name: "player", state: { local: { gold: number({ min: 0, max: 100 }, 10) } } });
+export const shop = deviceClass({ name: "shop", state: { local: { gold: number({ min: 0, max: 100 }, 10) } } });
+for (const cls of [player, shop]) cls.on("dig", cls.state.local.gold.add(cls === shop ? 2 : 1));
+export default definePackage({ root: "partial", classes: [player, shop] });
+`);
+});
+
+test("a build reports every mistake of a step, each where it is written", async () => {
+  const errors = async (game: string) => {
+    const result = await compile(game);
+    assert.equal(result.packageBytes, undefined);
+    return result.diagnostics.filter(item => item.category === "error")
+      .map(item => [item.message, game.slice(item.start, item.start! + item.length!)]);
+  };
+  // Fields of two classes and an option of the package.
+  const fields = `import { definePackage, deviceClass, number } from "./authoring.js";
+export const p = deviceClass({ name: "p", state: { local: { a: number({ min: 0, max: 100 }, 200), b: number({ min: 5, max: 1 }, 0) } } });
+export const q = deviceClass({ name: "q", state: { local: { c: number({ min: 0, max: 9 }, 10) } } });
+p.on("e", p.state.local.a.add(1));
+q.on("e", q.state.local.c.add(1));
+export default definePackage({ root: "partial", expectedHours: 0, classes: [p, q] });
+`;
+  assert.deepEqual(await errors(fields), [
+    ["Package expectedHours must be a whole number of hours from 1 to 255.", "0"],
+    ["The initial field value is 200, outside 0 through 100: it must be a literal integer from 0 through 100.", "200"],
+    ["The integer codec maximum is 1, outside 5 through 4294967295: it must be a literal integer from 5 through 4294967295.", "1"],
+    ["The initial field value is 10, outside 0 through 9: it must be a literal integer from 0 through 9.", "10"],
+  ]);
+  // Rules of one class, each read on its own; the next step waits for them.
+  const rules = head + `p.on("e", p.state.local.a.add(1)).precondition(p.state.local.a.atLeast(1)).precondition(p.state.local.a.atLeast(2));
+p.on("f", p.state.local.a.add(1));
+p.on("f", p.state.local.b.add(1));
+p.every(10, p.state.local.a.add(1));` + tail;
+  const found = await errors(rules);
+  assert.equal(found.length, 3, JSON.stringify(found));
+  // Conditions on framework values, each one.
+  const conditions = await errors(head + `const g = p.state.local.a.atMost(9) && p.state.local.b.atMost(5);
+const h = p.state.local.a.atMost(9) || p.state.local.b.atMost(5);
+p.on("e", p.state.local.a.add(1)).precondition(g);
+p.on("f", p.state.local.a.add(1)).precondition(h);` + tail);
+  assert.deepEqual(conditions.map(([message]) => message), [
+    "`&&` on a test or value of the game is decided once, when the build runs the definition, never on the device. For a rule that needs both tests, write all(a, b).",
+    "`||` on a test or value of the game is decided once, when the build runs the definition, never on the device. For a rule that runs when either test holds, give it an arm for each with guards().",
+  ]);
+});
+
 test("an encounter's callback: what it makes and drops, returns wrong or throws is reported inside it", async () => {
   const cases: [string, string, RegExp][] = [
     ["p.onEnter(p, self => { self.state.local.b.add(1); return self.state.local.a.add(1); });", "self.state.local.b.add(1)", /not part of any event/],
