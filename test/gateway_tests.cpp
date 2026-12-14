@@ -76,7 +76,6 @@ void records() {
                                .target = mesh::broadcast(),
                                .kind = mesh::Kind::Root,
                                .ttl = 9,
-                               .hops = 2,
                                .priority = 5,
                                .received_at_ms = 99,
                                .rssi = std::int8_t{-71},
@@ -85,7 +84,7 @@ void records() {
     require(line.size() <= gateway::line_bytes, "the longest message fits a line");
     const auto back = gateway::decode_heard(std::string_view(line).substr(7));
     require(back && back->id == heard.id && back->target == heard.target && back->kind == heard.kind &&
-                back->ttl == 9 && back->hops == 2 && back->priority == 5 && back->rssi == std::int8_t{-71} &&
+                back->ttl == 9 && back->priority == 5 && back->rssi == std::int8_t{-71} &&
                 back->payload == payload,
             "a message heard comes back whole");
     require(back->received(1234).received_at_ms == 1234, "on the computer's clock");
@@ -224,7 +223,7 @@ void playing() {
     carry();
     require(network.priorities == std::vector<std::uint8_t>{2}, "the root's message goes to the air");
     require(played.size() == 1 && played[0].id.origin == gateway::station(gateway::root_identity(mac)) &&
-                played[0].rssi == gateway::local_rssi && played[0].hops == 0 && played[0].kind == mesh::Kind::Flood &&
+                played[0].rssi == gateway::local_rssi && played[0].kind == mesh::Kind::Flood &&
                 played_payloads[0] == std::vector<std::uint8_t>{5, 6} && played[0].received_at_ms == now - 20,
             "and to the device the board plays, from the root, next to it");
 

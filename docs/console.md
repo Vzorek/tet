@@ -312,9 +312,9 @@ endian inside.
   than it had room for, and 1 for a gateway, 2 for one that also plays. The root's identity is the MAC with the bit `02` of
   its first byte flipped.
 - **`TET RX <base64>`**: from the board, by itself, a message its mesh delivered: sender (6 bytes), its boot (2), number
-  (4), target (6), kind, TTL left, hops, priority, 1 and the strength in dBm when it was heard straight from its sender
+  (4), target (6), kind, TTL left, priority, 1 and the strength in dBm when it was heard straight from its sender
   (else 0 and 0), then the payload. Only while the computer spoke in the last 2 s. A gateway that plays also writes one
-  for each message of its own device, from its MAC, boot 0, with no hop and -20 dBm.
+  for each message of its own device, from its MAC, boot 0, with its TTL as sent and -20 dBm.
 
 In gateway mode, `status` prints `TET STATUS mac=<mac> root=0 gateway=1 format=<n> computer=<0|1> received=<n> free=<n> dropped=<n>
 uptime=<ms> radio=<dBm> hear=<...> loss=<n> heap=<bytes> reset=<n>`; other commands but `gateway`, `restart`, `isolate`,

@@ -44,7 +44,7 @@ inline constexpr std::uint64_t heartbeat_ms = 500;
 /// board for this long, the computer counts its radio lost.
 inline constexpr std::uint64_t silent_ms = 2000;
 /// A record's fixed part: what the mesh said of a message heard, and how to send one.
-inline constexpr std::size_t heard_header_bytes = 24;
+inline constexpr std::size_t heard_header_bytes = 23;
 inline constexpr std::size_t send_header_bytes = 9;
 /// The longest line either side writes: a full message's record in base64, and its prefix.
 inline constexpr std::size_t line_bytes = 16 + 4 * ((heard_header_bytes + mesh::payload_bytes + 2) / 3);
@@ -139,14 +139,13 @@ struct Heard {
     mesh::StationId target;
     mesh::Kind kind = mesh::Kind::Neighborhood;
     std::uint8_t ttl = 0;
-    std::uint8_t hops = 0;
     std::uint8_t priority = 0;
     std::optional<std::int8_t> rssi;
     std::vector<std::uint8_t> payload;
 
     /// As the network would have delivered it on the computer, at `local_ms` of its clock.
     mesh::Received received(std::uint64_t local_ms) const {
-        return {.id = id, .target = target, .kind = kind, .ttl = ttl, .hops = hops, .priority = priority,
+        return {.id = id, .target = target, .kind = kind, .ttl = ttl, .priority = priority,
                 .received_at_ms = local_ms, .rssi = rssi, .payload = payload};
     }
 };
@@ -185,7 +184,7 @@ inline mesh::StationId station(std::span<const std::uint8_t> in, std::size_t at)
 
 } // namespace detail
 
-/// `TET RX <base64>`: origin, boot, sequence, target, kind, TTL, hops, priority, whether there is a strength and the
+/// `TET RX <base64>`: origin, boot, sequence, target, kind, TTL, priority, whether there is a strength and the
 /// strength, then the payload; little endian.
 inline std::string encode_heard(const mesh::Received& message) {
     std::vector<std::uint8_t> bytes;
@@ -196,7 +195,6 @@ inline std::string encode_heard(const mesh::Received& message) {
     detail::put(bytes, message.target);
     bytes.push_back(static_cast<std::uint8_t>(message.kind));
     bytes.push_back(message.ttl);
-    bytes.push_back(message.hops);
     bytes.push_back(message.priority);
     bytes.push_back(message.rssi ? 1 : 0);
     bytes.push_back(static_cast<std::uint8_t>(message.rssi.value_or(0)));
@@ -218,11 +216,10 @@ inline std::optional<Heard> decode_heard(std::string_view text) {
     out.target = detail::station(in, 12);
     out.kind = static_cast<mesh::Kind>(in[18]);
     out.ttl = in[19];
-    out.hops = in[20];
-    out.priority = in[21];
+    out.priority = in[20];
 
-    if (in[22])
-        out.rssi = static_cast<std::int8_t>(in[23]);
+    if (in[21])
+        out.rssi = static_cast<std::int8_t>(in[22]);
 
     out.payload.assign(in.begin() + heard_header_bytes, in.end());
     return out;
@@ -411,7 +408,6 @@ template <class Network> class Board {
                 .target = options.target,
                 .kind = options.kind,
                 .ttl = options.ttl,
-                .hops = 0,
                 .priority = options.priority,
                 .received_at_ms = now,
                 .rssi = local_rssi,
