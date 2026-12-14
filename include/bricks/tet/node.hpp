@@ -294,13 +294,16 @@ class Node {
         return m_device.state().setup;
     }
 
-    /// Root: the classes of the loaded game an organizer may store on a device of that type (none: of any).
+    /**
+     * Root: the classes of the loaded game an organizer may store on a device of that type (none: of any), those its
+     * setup links by hand (`Setup::manual`).
+     */
     std::vector<std::string> linkable_classes(const std::optional<std::string>& device_type) const {
-        const auto& index = current().index;
+        const auto& [number, version, setup, notes, index] = current();
         std::vector<std::string> out;
 
         for (const auto& type : index.classes) {
-            if (linkable(index, type.name, device_type))
+            if (linkable(index, type.name, device_type, &setup))
                 out.push_back(type.name);
         }
 
@@ -388,7 +391,7 @@ class Node {
         auto [number, version, setup, notes, index] = current();
         const auto before = notes;
 
-        if (!class_name.empty() && !linkable(index, class_name))
+        if (!class_name.empty() && !linkable(index, class_name, std::nullopt, &setup))
             throw std::runtime_error("class " + class_name + " cannot be linked");
 
         const auto listed = listed_devices();

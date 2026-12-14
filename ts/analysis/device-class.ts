@@ -271,7 +271,7 @@ export function readDeviceClasses(
   }
 
   const arities = new Map([
-    ["definePackage", 1], ["defineSetup", 2], ["defineGame", 1], ["setup.fromIdentifier", 2], ["setup.random.u32", 2],
+    ["definePackage", 1], ["createSetup", 2], ["Setup.setParams", 1], ["Setup.materialize", 1], ["Materialized.linkManually", 0], ["defineGame", 1], ["setup.fromIdentifier", 2], ["setup.random.u32", 2],
     ["elapsed", 1],
     ["DeviceClass.timer", 1], ["Timer.start", 1], ["Timer.cancel", 0], ["DeviceClass.provisions", 1], ["physical.number", 1], ["physical.Flag", 0],
     ["random.u32", 2], ["random.list", 2], ["random.capture", 1], ["CapturedList.at", 1],

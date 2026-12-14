@@ -205,11 +205,22 @@ void sort_values(std::vector<bricks::tet::Setup::Value>& values) {
 
 /**
  * One device row, `MAC|name=NAME [class] [key=value ...]`: the device whose MAC or persistent name it names plays the
- * class, else the one it declares, with the values (docs/storage.md).
+ * class, else the one it declares, with the values (docs/storage.md). Or `manual class`: the organizer links devices to
+ * the class by hand (docs/setups.md).
  */
 bricks::tet::Setup::Row device_row(std::istringstream& row, const std::string& first, Keys& keys) {
     using Row = bricks::tet::Setup::Row;
     Row device;
+    if (first == "manual") {
+        std::string extra;
+        if (!(row >> device.class_name) || row >> extra)
+            throw std::runtime_error("A manual row names one class: manual CLASS");
+
+        text(device.class_name, 64);
+        device.match = Row::manual_match;
+        return device;
+    }
+
     if (first.starts_with("name=")) {
         device.match = Row::name_match;
         device.name = first.substr(5);
@@ -314,7 +325,7 @@ bricks::tet::Setup deployment_setup(const Setup& s) {
     std::istringstream input(s.assignments);
     std::string line;
     std::set<std::uint64_t> macs;
-    std::set<std::string> names;
+    std::set<std::string> names, manual;
     while (std::getline(input, line)) {
         std::istringstream row(line);
         std::string first;
@@ -322,6 +333,14 @@ bricks::tet::Setup deployment_setup(const Setup& s) {
             continue;
 
         auto device = device_row(row, first, keys);
+        if (device.match == Row::manual_match) {
+            if (!manual.insert(device.class_name).second)
+                throw std::runtime_error("A class is linked by hand twice");
+
+            result.rows.push_back(std::move(device));
+            continue;
+        }
+
         if (device.match == Row::mac_match ? !macs.insert(device.id).second : !names.insert(device.name).second)
             throw std::runtime_error("A device MAC or name is listed twice");
 

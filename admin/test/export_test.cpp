@@ -139,6 +139,18 @@ int main(int argc, char** argv) {
 
     assert(execute("", "op=save-setup&revision=0&id=&name=A&game=demo&assignments=&info=duty").status == 400);
 
+    // A manual row offers its class to the organizer, who links devices to it by hand (docs/setups.md).
+    auto manual = execute("", "op=save-setup&revision=0&id=&name=A&game=demo&assignments=name%3DB+source%0Amanual+charger");
+    assert(manual.changed);
+    auto manual_setup = decode(execute(manual.snapshot, "op=export-setup&revision=1&id=setup-1"));
+    assert(manual_setup.rows.size() == 2 && manual_setup.rows[1].match == Row::manual_match);
+    assert(manual_setup.rows[1].class_name == "charger" && manual_setup.rows[1].device());
+    assert(manual_setup.manual("charger") && !manual_setup.manual("source"));
+    for (auto row : {"manual", "manual+a+b", "manual+a+team%3D1", "manual+a%0Amanual+a"}) {
+        auto r = execute("", std::string("op=save-setup&revision=0&id=&name=A&game=demo&assignments=") + row);
+        assert(r.status == 400 && !r.changed);
+    }
+
     // A list of names for setup.names: `key=Name,Name`.
     auto teams = execute("", "op=save-setup&revision=0&id=&name=A&game=demo&assignments=&info=duty%3D2+teamNames%3DFoxes%2COwls");
     assert(teams.changed);

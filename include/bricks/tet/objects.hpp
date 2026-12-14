@@ -33,13 +33,14 @@ enum class ObjectKind : std::uint8_t {
  * A row matches devices or cards by an inherent identifier and gives them a class and values (docs/storage.md): a device
  * by its MAC or its persistent name, a card by its UID or by its persistent page's colour and/or marking. A device plays
  * the class the organizer stored on it, else its row's, else the one it declares; a card no row matches gets its host's
- * default.
+ * default. A manual row matches nothing: it offers its class to the organizer, who links devices to it by hand; a
+ * setup with none offers every class (docs/setups.md).
  *
  * Wire format, little endian: 'S', u16 format version (`format_version`), u16 number, str16 name, str16 game, values
  * info,
  * u8 lists x {u32 key, u8 names x str8 name}, u16 rows x {u8 match, [6 B MAC or UID], [str8 name], [u8 colour], [u16 marking], str8 class, values};
  * values are u8 x {u32 key, u32 value}. A row's match bits say which of MAC (b0), name (b1), UID (b2), colour (b3) and
- * marking (b4) follow, in that order: one of MAC, name or UID alone, or colour and/or marking.
+ * marking (b4) follow, in that order: one of MAC, name or UID alone, or colour and/or marking; b6 alone is a manual row.
  */
 struct Setup {
     static constexpr std::size_t max_values = 64; ///< Per row and for `info`, as `bayou::max_setup_entries`.
@@ -58,8 +59,8 @@ struct Setup {
      */
     struct Row {
         static constexpr std::uint8_t mac_match = 1, name_match = 2, uid_match = 4, colour_match = 8,
-                                      marking_match = 16;
-        static constexpr std::uint8_t device_matches = mac_match | name_match;
+                                      marking_match = 16, manual_match = 64;
+        static constexpr std::uint8_t device_matches = mac_match | name_match | manual_match;
 
         std::uint8_t match = 0;
         std::uint64_t id = 0; ///< A device's MAC, or a card's id: its UID's six serial bytes.
@@ -69,7 +70,7 @@ struct Setup {
         std::string class_name{}; ///< Empty in a device row: the device plays the class it declares.
         std::vector<Value> values{};
 
-        /// A row that matches devices, not cards.
+        /// A row of devices, not cards: one that matches devices, or a manual one.
         bool device() const {
             return (match & device_matches) != 0;
         }
@@ -108,6 +109,16 @@ struct Setup {
             return std::nullopt;
 
         return find([&](const Row& row) { return row.match == Row::name_match && row.name == device_name; });
+    }
+
+    /**
+     * Whether the organizer may link class `name` by hand: a manual row names it, or the setup has no manual row
+     * (docs/setups.md).
+     */
+    bool manual(std::string_view name) const {
+        const auto is_manual = [](const Row& row) { return row.match == Row::manual_match; };
+        return std::ranges::none_of(rows, is_manual) ||
+               std::ranges::any_of(rows, [&](const Row& row) { return is_manual(row) && row.class_name == name; });
     }
 
     /// Row `index`, or none for `Admission::no_row` or an index past the rows.
@@ -376,7 +387,7 @@ inline Setup decode_setup(std::span<const std::uint8_t> bytes) {
         using Row = Setup::Row;
         Row row{.match = static_cast<std::uint8_t>(in.get(1))};
 
-        if (row.match > 31)
+        if (row.match > 31 && row.match != Row::manual_match)
             throw std::runtime_error("invalid setup row match");
 
         if (row.match & (Row::mac_match | Row::uid_match))
@@ -394,12 +405,14 @@ inline Setup decode_setup(std::span<const std::uint8_t> bytes) {
         row.class_name = in.get_string(1);
         row.values = detail::read_setup_values(in);
         const auto alone = row.match == Row::mac_match || row.match == Row::name_match || row.match == Row::uid_match;
-        const auto twice = alone && std::ranges::any_of(out.rows, [&](const Row& other) {
-                               return other.match == row.match && other.id == row.id && other.name == row.name;
-                           });
+        const auto twice = std::ranges::any_of(out.rows, [&](const Row& other) {
+            return other.match == row.match &&
+                   (alone ? other.id == row.id && other.name == row.name
+                          : row.match == Row::manual_match && other.class_name == row.class_name);
+        });
 
         if (twice)
-            throw std::runtime_error("identifier listed twice in a setup");
+            throw std::runtime_error("identifier or manual class listed twice in a setup");
 
         out.rows.push_back(std::move(row));
     }

@@ -170,10 +170,10 @@ import type { game } from "./game.js";
 
 defineAdapter<typeof game>(game => ({ on: {}, render: (_event, api) => api.text(game.paused.get() ? "Paused" : "Ticks: " + game.state.local.ticks.get()) }));
 `;
-  project.files["setup.ts"] = `import { defineSetup } from "./authoring.js";
+  project.files["setup.ts"] = `import { createSetup } from "./authoring.js";
 import * as rules from "./game.js";
 
-export default defineSetup(rules, { number: 1, name: "Alone", devices: [] });
+export default createSetup(rules, { number: 1, name: "Alone" });
 `;
   const scenario = JSON.parse(project.files["scenario.json"]);
   scenario.duration = 10000;

@@ -171,13 +171,14 @@ void pick_problems(const PackageIndex& index, const Setup& setup, const Setup::V
 
 /**
  * Whether an organizer may link class `name` to a device of type `device_type` (none: some type): a class with a
- * device adapter for it that is neither a guest's nor the game's (docs/sessions.md).
+ * device adapter for it that is neither a guest's nor the game's, and that `setup` offers by hand (`Setup::manual`;
+ * none: any) (docs/sessions.md).
  */
 inline bool linkable(const PackageIndex& index, std::string_view name,
-                     const std::optional<std::string>& device_type = std::nullopt) {
+                     const std::optional<std::string>& device_type = std::nullopt, const Setup* setup = nullptr) {
     const auto at = index.find_class(name);
 
-    if (!at || index.classes[*at].guest || index.classes[*at].root)
+    if (!at || index.classes[*at].guest || index.classes[*at].root || (setup && !setup->manual(name)))
         return false;
 
     return std::ranges::any_of(index.adapters, [&](const auto& adapter) {
@@ -254,7 +255,8 @@ inline std::vector<SetupProblem> join_problems(const PackageIndex& index, std::u
  * @brief Every problem that keeps a setup from being played with a game: the game-wide values must hold exactly the
  * game's game-wide keys, in range, and each row
  * must match by one identifier: a device row by MAC or name alone, naming a resident class or none, a card row by UID
- * alone or by colour and/or marking, naming a guest class and holding exactly its keys (`decode_setup` refuses a MAC,
+ * alone or by colour and/or marking, naming a guest class and holding exactly its keys, or be a manual row of a class
+ * that can be linked (`decode_setup` refuses a MAC,
  * name or UID listed twice), and no row may give more setup values with the game's and its identifier's than a device
  * resolves (`bayou::max_setup_entries`). Each device checks its own class and row with `join_problems`, the root's included.
  */
@@ -302,9 +304,15 @@ inline std::vector<SetupProblem> validate_setup(const PackageIndex& index, const
         };
         const auto alone = row.match == Row::mac_match || row.match == Row::name_match || row.match == Row::uid_match;
         const auto label = row.match && !(row.match & ~(Row::colour_match | Row::marking_match));
+        const auto manual = row.match == Row::manual_match;
 
-        if (!alone && !label)
-            add(Code::Row, "a row matches by a MAC, a name or a UID alone, or by colour and/or marking");
+        if (!alone && !label && !manual)
+            add(Code::Row, "a row matches by a MAC, a name or a UID alone, or by colour and/or marking, or is manual");
+
+        if (manual && (!row.values.empty() || !linkable(index, row.class_name))) {
+            add(Code::Row, "a manual row names a class that devices can be linked to, without values");
+            continue;
+        }
 
         if (row.match == Row::name_match && (row.name.empty() || !valid_device_identifier(row.name)))
             add(Code::Row, "a name is 1 to 12 ASCII letters, digits, '-' or '_'");

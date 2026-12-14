@@ -22,7 +22,7 @@ It is in `ts/analysis/`; `compileGame` in `game-compiler.ts` does all after the 
 4. **Prove.** The solver Z3 tries to prove things of each event (`scoped-verification.ts`): that a test is always true, that an event is sent at most once.
 5. **Measure.** Limits of devices (`device-limits.ts`), of one radio message (`partial-frames.ts`), of the timeline (`timeline-budget.ts`), of the journal for ticks under a second apart (`tick-cost.ts`), of a card (`card-layout.ts`), and each class is loaded into a device's JavaScript engine: in Studio, and by the command above when Studio's simulator is built, but not by `tet`.
 6. **Write.** Rules become JavaScript for mQuickJS (`runtime-game.ts`), screens are bundled (`adapter-core.ts`), and all goes into a [package](storage.md#game) (`runtime-package.ts`), which starts with the [format version](storage.md#format-version) of this Tet (`format.ts`).
-7. **Setups.** Each `defineSetup` of the project's [setup files](setups.md), which run with the game in step 2, is checked against the package's setup values and classes, and becomes `setup-<number>.json` (`setup-file.ts`).
+7. **Setups.** Each `createSetup` of the project's [setup files](setups.md), which run with the game in step 2, is checked with its `setParams` and link calls against the package's setup values and classes, and becomes `setup-<number>.json` (`setup-file.ts`).
 
 NOTE: building a game runs its code on your computer.
 

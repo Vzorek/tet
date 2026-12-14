@@ -96,6 +96,11 @@ const elementMethods: Methods = {
 const observed: Methods = { atLeast: "ObservedValue.atLeast" };
 const stale: Methods = { atLeast: "ObservedValue.atLeast", heardWithin: "Stale.heardWithin" };
 
+/** A class's link calls in a setup file (setup-file.ts). */
+const materializedMethods: Methods = Object.fromEntries(
+  ["linkByName", "linkByMac", "linkByColour", "linkByMarking", "linkByMarker", "linkByUid", "linkManually"]
+    .map(name => [name, `Materialized.${name}`]));
+
 /** How many stack frames a call site keeps: the call, and the helpers that led to it. */
 const siteFrames = 32;
 
@@ -531,8 +536,13 @@ export function createAuthoring(): Authoring {
     // The game itself is a class, the root's (device-class.ts).
     defineGame: (...args: unknown[]) => new DeviceClass("defineGame", args),
     definePackage: declaration("definePackage"),
-    // A setup file's (setup-file.ts): its rows are plain data, read after the game is built.
-    defineSetup: (...args: unknown[]) => record("defineSetup", args, undefined, {}, {}, true),
+    // A setup file's (setup-file.ts): its values and link calls, read after the game is built.
+    createSetup: (...args: unknown[]) => {
+      const setup = record("createSetup", args, undefined, { setParams: "Setup.setParams" }, {}, true);
+      return Object.defineProperty(setup, "materialize", {
+        value: (...more: unknown[]) => record("Setup.materialize", more, setup, materializedMethods), enumerable: false,
+      });
+    },
     run: plainCall("run"), sequence: plainCall("sequence"), guards: (...args: unknown[]) => arms(record("guards", args)),
     match: (...args: unknown[]) => arms(record("match", args), typeof args[0] === "object" && args[0] ? oneOfNames.get(args[0]) : undefined),
     all: plainCall("all"), elapsed: plainCall("elapsed"),

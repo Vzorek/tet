@@ -187,18 +187,18 @@ export default definePackage({
   },
 });
 `,
-      "setup.ts": `import { defineSetup } from "./authoring.js";
+      "setup.ts": `import { createSetup } from "./authoring.js";
 import * as rules from "./game.js";
 
-// What the organizer loads on the admin page: the boxes named A and B are players.
-export default defineSetup(rules, {
-  number: 1,
-  name: "Discovery trail",
-  devices: [
-    { name: "A", class: "player" },
-    { name: "B", class: "player" },
-  ],
-});
+// What the organizer loads on the admin page: the boxes named A and B are players, and the organizer links more by hand.
+const setup = createSetup(rules, { number: 1, name: "Discovery trail" });
+
+const player = setup.materialize(rules.player);
+player.linkByName("A");
+player.linkByName("B");
+player.linkManually();
+
+export default setup;
 `,
       "game-generic.ts": `import { defineAdapter } from "./authoring.js";
 import type { game } from "./game.js";

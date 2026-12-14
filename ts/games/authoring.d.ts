@@ -1814,38 +1814,59 @@ export type SetupInput<V> = V extends SetupValue<infer T>
 /** Setup values by name: the params' typed, other names (state that starts from the setup) as the build checks them. */
 export type SetupValues<I, Extra = never> = { readonly [K in keyof I as I[K] extends number ? never : K]?: SetupInput<I[K]> }
   & { readonly [name: string]: number | string | boolean | Extra | undefined };
-type SetupClassOf<M> = M extends { readonly default: { readonly classes: readonly (infer C)[] } }
-  ? C extends { readonly [classTypingBrand]?: infer T } ? NonNullable<T> : never : never;
 type SetupGameParams<M> = {
   [K in keyof M]: M[K] extends { readonly timelineEvent: unknown; readonly request: unknown } & GameTyping<infer I> ? NonNullable<I> : never
 }[keyof M];
-/** A row of a device: matched by its MAC (12 hex digits) or the persistent name it was given; its class, if not its own. */
-export type SetupDevice<M> = ({ readonly mac: string; readonly name?: never } | { readonly name: string; readonly mac?: never })
-  & ((SetupClassOf<M> extends infer C ? C extends { name: infer N; guest: false; params: infer I }
-    ? { readonly class: N; readonly values?: SetupValues<I> } : never : never)
-    | { readonly class?: undefined; readonly values?: SetupValues<Record<never, never>> });
-/** A row of cards: matched by a card's number (12 hex digits, without the `04` at its start), or by colour and/or marking. */
-export type SetupCard<M> = ({ readonly uid: string; readonly colour?: never; readonly marking?: never }
-  | { readonly uid?: never; readonly colour?: number; readonly marking?: number })
-  & (SetupClassOf<M> extends infer C ? C extends { name: infer N; guest: true; params: infer I }
-    ? { readonly class: N; readonly values?: SetupValues<I> } : never : never);
-/** What `defineSetup` takes. */
-export interface SetupDeclaration<M> {
+type SetupClassTyping<C> = C extends { readonly [classTypingBrand]?: infer T } ? NonNullable<T> : never;
+/** A colour and marking: a card's persistent page. */
+export interface SetupMarker { readonly colour: number; readonly marking: number }
+/** The link calls of a guest class by its cards' persistent page: by a colour (0 to 255), a marking (0 to 65535), or both. */
+export interface MarkerLinks<I> {
+  /** Every card of this colour, 0 to 255, that no earlier link takes. */
+  linkByColour(colour: number, values?: SetupValues<I>): void;
+  /** Every card of this marking, 0 to 65535, that no earlier link takes. */
+  linkByMarking(marking: number, values?: SetupValues<I>): void;
+  /** Every card of this colour and marking that no earlier link takes. */
+  linkByMarker(marker: SetupMarker, values?: SetupValues<I>): void;
+}
+/** A device class in a setup (`setup.materialize`): the devices that play it, with their values. */
+export interface MaterializedDevice<I> {
+  /** The device given this persistent name (docs/devices.md): 1 to 12 letters, digits, `-` or `_`. */
+  linkByName(name: string, values?: SetupValues<I>): void;
+  /** Offered to the organizer, who links devices to it by hand on the admin page. */
+  linkManually(): void;
+  /** The device with this MAC, 12 hexadecimal digits: a fallback, for a device with no name. */
+  linkByMac(mac: string, values?: SetupValues<I>): void;
+}
+/** A guest class in a setup (`setup.materialize`): the cards that play it, with their values. */
+export interface MaterializedGuest<I> extends MarkerLinks<I> {
+  /** The card with this number: 12 hexadecimal digits, without the `04` at its start. */
+  linkByUid(uid: string, values?: SetupValues<I>): void;
+}
+export type Materialized<C> = SetupClassTyping<C> extends { guest: infer G; params: infer I }
+  ? [G] extends [true] ? MaterializedGuest<I> : MaterializedDevice<I> : never;
+/** What `createSetup` takes besides the game. */
+export interface SetupOptions {
   /** 1 to 65535: devices know the setup by it. */
   readonly number: number;
   /** Shown on the admin page; the file's name without it. */
   readonly name?: string;
-  /** The game's values, the lists of names of `setup.names` and the links of `setup.graph`: `{ rounds: 3, teamNames: ["Foxes", "Owls"] }`. */
-  readonly values?: SetupValues<[SetupGameParams<M>] extends [never] ? Record<never, never> : SetupGameParams<M>, readonly string[]>;
-  /** Devices with values of their own; the first row that matches a device counts. */
-  readonly devices?: readonly SetupDevice<M>[];
-  /** Cards, as a host tries them: a row with the card's number first, else the first that fits. */
-  readonly cards?: readonly SetupCard<M>[];
 }
-export interface SetupDefinition { readonly [setupDefinitionBrand]: true }
+/** A setup of the game (`createSetup`), which its file exports. */
+export interface Setup<M> {
+  /**
+   * The game's values, the lists of names of `setup.names` and the links of `setup.graph`:
+   * `setup.setParams({ rounds: 3, teamNames: ["Foxes", "Owls"] })`.
+   */
+  setParams(values: SetupValues<[SetupGameParams<M>] extends [never] ? Record<never, never> : SetupGameParams<M>, readonly string[]>): void;
+  /** A class of the game, to link devices or cards to it: `const player = setup.materialize(rules.player)`. */
+  materialize<C extends { readonly [classTypingBrand]?: unknown }>(cls: C): Materialized<C>;
+  readonly [setupDefinitionBrand]: true;
+}
 /**
  * A setup of the game whose module is `rules`: `import * as rules from "./game.js"`, then
- * `export default defineSetup(rules, { number: 1, values: { rounds: 3 }, devices: [{ name: "A", class: "player" }] })`.
- * The build checks it against the game and writes it to `.tet/setups/<number>.json`, for the admin page.
+ * `const setup = createSetup(rules, { number: 1 })`, its values, `setup.setParams({ rounds: 3 })`, and its links,
+ * `setup.materialize(rules.player).linkByName("A", { team: "Foxes" })`; the file ends `export default setup`. The build
+ * checks it against the game and writes it to `.tet/setups/<number>.json`, for the admin page (docs/setups.md).
  */
-export declare function defineSetup<M>(rules: M, setup: SetupDeclaration<NoInfer<M>>): SetupDefinition;
+export declare function createSetup<M>(rules: M, options: SetupOptions): Setup<M>;

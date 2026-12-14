@@ -7,36 +7,49 @@ A setup is a TypeScript file beside the game: `setup.ts`, or one file for each i
 ## A setup file
 
 ```ts
-import { defineSetup } from "./authoring.js";
+import { createSetup } from "./authoring.js";
 import * as rules from "./game.js";
 
-export default defineSetup(rules, {
-  number: 1,
-  name: "Foxes and owls",
-  values: { rounds: 3, teamNames: ["Foxes", "Owls"] },
-  devices: [
-    { name: "A", class: "player", values: { team: "Foxes" } },
-    { mac: "020000000001", class: "charger" },
-  ],
-  cards: [
-    { colour: 2, class: "truck", values: { load: 3 } },
-    { uid: "0a0b0c0d0e0f", class: "truck" },
-  ],
-});
+const setup = createSetup(rules, { number: 1, name: "Foxes and owls" });
+setup.setParams({ rounds: 3, teamNames: ["Foxes", "Owls"] });
+
+const player = setup.materialize(rules.player);
+player.linkByName("A", { team: "Foxes" });
+player.linkByName("B", { team: "Owls" });
+
+const charger = setup.materialize(rules.charger);
+charger.linkManually();
+
+const truck = setup.materialize(rules.truck);
+truck.linkByColour(2, { load: 3 });
+truck.linkByMarker({ colour: 5, marking: 17 }, { load: 1 });
+truck.linkByUid("0a0b0c0d0e0f", { load: 0 });
+
+export default setup;
 ```
 
-- **`number`**: 1 to 65535. Two setups of one game have different numbers.
-- **`name`**: what the admin page shows. Without it, the name of the file.
-- **`values`**: the values of `defineGame`'s `params`, each list of [`setup.names`](rules.md), and the links of each
-  [graph](#graphs), by its name.
-- **`devices`**: one row for each device that needs its own values or class.
-  - **`name`**: the name the device was given ([devices](devices.md)), 1 to 12 letters, digits, `-` or `_`. Or **`mac`**: its MAC, 12 hexadecimal digits.
-  - **`class`**: the class it plays. Without it, the device plays the class it has.
-  - **`values`**: its class's setup values.
-- **`cards`**: rows for [cards](cards.md#which-card-is-what). A card takes the row with its number first, else the first row with its colour or marking.
-  - **`uid`**: the card's number, 12 hexadecimal digits without the `04` at its start. Or **`colour`** (0 to 255) and **`marking`** (0 to 65535), one or both.
-  - **`class`**: a guest class. It is needed.
-  - **`values`**: its class's setup values.
+- **`createSetup(rules, { number, name })`**: the setup of the game whose module is `rules`. `number` is 1 to 65535; two
+  setups of one game have different numbers. `name` is what the admin page shows; without it, the name of the file. The
+  file exports what it returns.
+- **`setup.setParams({ ... })`**: the game's values, once: the values of `defineGame`'s `params`, each list of
+  [`setup.names`](rules.md), and the links of each [graph](#graphs), by its name.
+- **`setup.materialize(<class>)`**: a class of the game, to link devices or cards to it, once for each class. Its link
+  calls each take the class's setup values, as an object, after what they link by. TypeScript checks their names and
+  values, and offers a guest class only the calls of cards, and a device class only those of devices.
+- A device class links devices:
+  - **`linkByName(name, values)`**: the device given that persistent name ([devices](devices.md)), 1 to 12 letters,
+    digits, `-` or `_`.
+  - **`linkManually()`**: the organizer links devices to the class by hand, on the [admin page](admin.md). A setup
+    that links any class so offers only those classes there; one that links none offers every class a device can play.
+  - **`linkByMac(mac, values)`**: the device with that MAC, 12 hexadecimal digits. A fallback, for a device that has
+    no name.
+- A guest class links [cards](cards.md#which-card-is-what). A card takes the link of its number first, else the first
+  link of its colour or marking, in the order the file calls them:
+  - **`linkByColour(colour, values)`**, **`linkByMarking(marking, values)`** and **`linkByMarker({ colour, marking },
+    values)`**: by the colour (0 to 255), the marking (0 to 65535), or both, of the card's persistent page.
+  - **`linkByUid(uid, values)`**: the card's number, 12 hexadecimal digits without the `04` at its start.
+
+A device that no link names plays the class it has, or waits for the organizer to give it one.
 
 A value is a number, or one of the names its param gives: a label of `setup.number(range, { values })`, `true` or `false` for `setup.Flag()`, a name of the list of a `setup.key`. A name of a list has no spaces or commas.
 
@@ -46,36 +59,38 @@ A `setup.graph(<names>, { edges: { max } })` of the game ([rules](rules.md#param
 names of a list. The setup gives its links as pairs, each link working both ways:
 
 ```ts
-values: { routers: ["A", "B", "C"], network: ["A-B", "B-C"] },
-devices: [{ name: "A", class: "router" }, { name: "B", class: "router" }, { name: "C", class: "router" }],
+setup.setParams({ routers: ["A", "B", "C"], network: ["A-B", "B-C"] });
+const router = setup.materialize(rules.router);
+router.linkByName("A");
+router.linkByName("B");
+router.linkByName("C");
 ```
 
-A row does not give the values that come from it; the setup tool works them out for the row (`derivedValues` in
+A link does not give the values that come from it; the setup tool works them out for its row (`derivedValues` in
 `ts/analysis/setup-file.ts`) and writes them in it, as the admin page takes them:
 
-- **`setup.fromIdentifier(<name>, <names>)`**: the position of the row's name in the list, from 0. The row must match by
-  a name of the list.
-- **`<graph>.neighbours(<node>)`**: a bit for each name linked to the row's node, bit `i` for the `i`-th name: `B` above
-  gets `5`, for `A` and `C`.
-
-A row without a class gets the values of every class a device may play that reads them, for whichever it plays; a
-name that is in none of their lists gets none.
+- **`setup.fromIdentifier(<name>, <names>)`**: the position of the device's name in the list, from 0. The device must
+  be linked by a name of the list.
+- **`<graph>.neighbours(<node>)`**: a bit for each name linked to the device's node, bit `i` for the `i`-th name: `B`
+  above gets `5`, for `A` and `C`.
 
 The graph itself goes to no device: each device has only its own row. On the admin page these are values of the rows
 like any other, which the organizer may change by hand.
 
 ## What the build checks
 
-TypeScript checks the names of classes, and the values of params. `tet build` then checks that the setup fits the game, as the root does:
+TypeScript checks the classes, the link calls each may make, and the values of params. `tet build` then checks that the
+setup fits the game, as the root does:
 
 - every value is one the game has, in its range;
-- the game gets all its values, and each class with a class in its row gets all of its own;
+- the game gets all its values, and each link all of its class's;
+- no two links name the same device, card, colour or marking, and no class is materialized or linked by hand twice;
 - each list of names has as many names as `setup.names({ min, max })` allows, all different;
 - each graph's links are pairs of its names, none twice (either way round), none from a name to itself, at most its
   `edges.max`;
-- a class that reads `setup.fromIdentifier` matches by a name or colour among its labels.
+- a class that reads `setup.fromIdentifier` is linked by a name or colour among its labels.
 
-A mistake is `GAME1024`, at the row and value that are wrong. A device row without a class can only be checked when the device joins.
+A mistake is `GAME1024`, at the call and value that are wrong.
 
 ## What the build writes
 
@@ -86,13 +101,15 @@ A mistake is `GAME1024`, at the row and value that are wrong. A device row witho
   "number": 1,
   "name": "Foxes and owls",
   "game": "flag-race",
-  "values": "rounds=3 teamNames=Foxes,Owls",
-  "devices": "name=A player team=0\n020000000001 charger",
-  "cards": "colour=2 truck load=3\nuid=0a0b0c0d0e0f truck"
+  "values": "teamNames=Foxes,Owls rounds=3",
+  "devices": "name=A player team=0\nname=B player team=1\nmanual charger",
+  "cards": "colour=2 truck load=3\ncolour=5 marking=17 truck load=1\nuid=0a0b0c0d0e0f truck load=0"
 }
 ```
 
-These are the rows of the setup form on the admin page. Values that have names are numbers here.
+These are the rows of the setup form on the admin page, a link a row, in the order of the calls. Values that have names
+are numbers here. `manual charger` is the row of `linkManually()`: a row that matches no device, which the organizer may
+also write by hand. The admin page keeps the rows as the organizer changes them; they do not go back into the file.
 
 ## Bundles
 

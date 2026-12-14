@@ -164,11 +164,55 @@ void rows() {
     require(counted(many) == 1, "65 setup values together are refused");
 }
 
+/// Manual rows: a setup that has them offers only their classes to link by hand; one without, every class.
+void manual() {
+    using Row = tet::Setup::Row;
+    using Code = tet::SetupProblem::Code;
+    tet::PackageIndex index;
+    index.classes = {{.name = "game", .root = true, .owner_scoped = false},
+                     {.name = "player", .root = false, .owner_scoped = false},
+                     {.name = "charger", .root = false, .owner_scoped = false}};
+    index.adapters = {{.class_index = 1, .device_type = "generic"}, {.class_index = 2, .device_type = "generic"}};
+    tet::Setup setup{.number = 1, .name = "round", .game = "g"};
+
+    require(tet::linkable(index, "player", "generic", &setup) && tet::linkable(index, "charger", "generic", &setup),
+            "without manual rows, every class");
+
+    setup.rows = {{.match = Row::name_match, .name = "A", .class_name = "player"},
+                  {.match = Row::manual_match, .class_name = "charger"}};
+    require(tet::decode_setup(tet::encode(setup)) == setup, "a manual row round-trips");
+    require(setup.rows[1].device() && !setup.device_row(1, "") && setup.device_row(1, "A") == 0, "and matches no device");
+    require(!tet::linkable(index, "player", "generic", &setup) && tet::linkable(index, "charger", "generic", &setup) &&
+                !tet::linkable(index, "charger", "door", &setup) && tet::linkable(index, "player"),
+            "with one, only its classes, for a type that runs them");
+    require(tet::validate_setup(index, setup).empty(), "a valid manual row");
+
+    auto bad = setup;
+    bad.rows[1].class_name = "game";
+    require(tet::validate_setup(index, bad).size() == 1 && tet::validate_setup(index, bad)[0].code == Code::Row,
+            "the game's class is not linked by hand");
+    bad.rows[1] = {.match = Row::manual_match, .class_name = "charger", .values = {{.key = 1, .value = 1}}};
+    require(tet::validate_setup(index, bad).size() == 1, "nor given values in its manual row");
+
+    bad.rows[1] = {.match = Row::manual_match, .class_name = "charger"};
+    bad.rows.push_back(bad.rows[1]);
+    bool refused = false;
+
+    try {
+        tet::decode_setup(tet::encode(bad));
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+
+    require(refused, "a class is linked by hand once");
+}
+
 } // namespace
 
 int main() {
     names();
     advertisements();
     rows();
+    manual();
     std::cout << "device identifier tests passed\n";
 }
