@@ -903,3 +903,19 @@ test("the CLI refuses --session and --port where they do not belong", async (t) 
   assert.match(await cli("studio", ws.root, "--no-open", "--session", "agent", "--port", "/nonexistent/tty"), /^An agent session has no root: --port is for the person's tet studio/);
   await assert.rejects(readFile(join(ws.root, ".tet/sessions/agent/session.json")), { code: "ENOENT" });
 });
+
+test("tet test --explore measures each journal by the size its board's partition table gives it", async () => {
+  const { JOURNALS, COMPUTER_JOURNAL_BYTES, journalBytes } = await import("../src/explore.mjs");
+  for (const [board, sizes] of Object.entries(JOURNALS)) {
+    const folder = board.startsWith("logic") ? "logic" : board;
+    const table = await readFile(new URL(`../../devices/${folder}/partitions.csv`, import.meta.url), "utf8");
+    const size = (name) => Number(table.match(new RegExp(`^${name},[^,]*,[^,]*,[^,]*,(0x[0-9A-Fa-f]+)`, "m"))[1]);
+    assert.deepEqual(sizes, { device: size("tet_journal"), root: size("tet_root_journal") }, board);
+  }
+  const computer = await readFile(new URL("../../computer/computer_root.hpp", import.meta.url), "utf8");
+  assert.equal(COMPUTER_JOURNAL_BYTES, eval(computer.match(/journal_bytes = ([^;]+);/)[1]));
+  assert.equal(journalBytes("generic"), 576 * 1024);
+  assert.equal(journalBytes("generic", { root: true, requiredRoot: "full" }), 0x9e0000);
+  assert.equal(journalBytes("semaphore", { root: true, requiredRoot: "full" }), COMPUTER_JOURNAL_BYTES);
+  assert.equal(journalBytes("semaphore", { root: true, requiredRoot: "partial" }), 832 * 1024);
+});

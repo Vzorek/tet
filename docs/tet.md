@@ -156,9 +156,13 @@ A seed of ten minutes takes seconds. The result, in JSON:
     is no finding;
   - `invariant`: one of the game's [invariants](rules.md#invariants) that did not hold on the full root, or threw
     (`threw`);
-  - `journal`: a device whose journal took more bytes an hour than a 576 KB journal holds for the session's
+  - `journal`: a device whose journal took more bytes an hour than its journal holds for the session's
     `expectedHours`, 8 unless `definePackage` says: GAME1025 estimates this for a tick at build, this measures what play
-    writes, snapshots and all ([the journal](storage.md#the-journal));
+    writes, snapshots and all ([the journal](storage.md#the-journal)). Its journal is its board's, by its `deviceType`
+    ([sizes](storage.md)): the root's journal for the scenario's first device, the root, else the device's own. A full root
+    on a board other than an `s3-root` runs on a computer, with a journal of 32 MB. A `deviceType` that is no board, as
+    `generic` or one the game names, has the smallest journal of the boards it could be: 576 KB for a device, 576 KB for
+    a partial root, an `s3-root`'s 9.9 MB for a full root (`journalBytes` in `tooling/src/explore.mjs`);
   - `players`: `players.ts` threw;
   - `engine`: the game could not be made ready, or the engine failed.
 - **`neverAccepted`**: the rules, and the arms of a [`guards()`](rules.md#guardswhentest-actionelseaction), that applied
@@ -167,8 +171,8 @@ A seed of ten minutes takes seconds. The result, in JSON:
   once its action applied, also when its event was then refused for want of room, and a transaction's check once it
   held. A change of a runtime param is not listed, as the organizer does nothing here; a reaction to a timeline event
   that only the organizer's step of the [schedule](rules.md#schedule) sends is, for the same reason.
-- **`journal`**: the most bytes an hour that a device's journal took, with the `device`, the `seed`, the `hours` a 576 KB
-  journal holds of them and the `expectedHours`.
+- **`journal`**: the journal that fills soonest: the bytes an hour that the `device` wrote, the `seed`, the `capacity` of
+  its journal in bytes, the `hours` it holds of them and the `expectedHours`.
 - **`timeline`**: the most bytes of the session's [timeline](sessions.md#the-timeline) used, of its `capacity`, with the
   `seed`.
 - **`inDoubt`**: the parts of [trades](rules.md#transactions) that a device gave up, which settled by their mode as
