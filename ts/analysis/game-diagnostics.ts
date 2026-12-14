@@ -78,10 +78,11 @@ function readIgnores(program: ts.Program): { ignores: Ignore[]; problems: ts.Dia
       }
       if (ignore.codes.length) ignores.push(ignore);
     };
+    // Every token too, not only nodes: a comment after a comma or a bracket follows no node's end.
     const visit = (node: ts.Node) => {
       for (const range of ts.getLeadingCommentRanges(text, node.pos) ?? []) comment(range);
       for (const range of ts.getTrailingCommentRanges(text, node.end) ?? []) comment(range);
-      ts.forEachChild(node, visit);
+      for (const child of node.getChildren(file)) visit(child);
     };
     visit(file);
     for (const range of ts.getLeadingCommentRanges(text, file.endOfFileToken.pos) ?? []) comment(range);

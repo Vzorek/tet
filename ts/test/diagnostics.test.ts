@@ -67,6 +67,12 @@ test("a tet-ignore on the line above or at its end quiets the warning it names, 
     const after = await build(ticking("", " /* tet-ignore GAME1025 */"));
     assert.deepEqual(codes(after.diagnostics), [], said(after));
     assert.deepEqual(codes(after.ignored), ["GAME1025"]);
+
+    // At the end of a line that ends in a comma, as an item of a list: the comment follows a token, not a node.
+    const listed = await build(ticking().replace("pack.every(250, pack.state.local.charge.subtractClamped(1));",
+      "const ticks = [pack.every(250, pack.state.local.charge.subtractClamped(1)), // tet-ignore GAME1025 in a list\n];"));
+    assert.deepEqual(codes(listed.diagnostics), [], said(listed));
+    assert.deepEqual(codes(listed.ignored), ["GAME1025"]);
   });
 });
 
