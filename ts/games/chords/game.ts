@@ -17,9 +17,9 @@ export const player = deviceClass({
 });
 
 export const chord = player.input("chord", { buttons: event.u32(0, 31) });
-player.on(chord, [player.state.local.buttons.set(chord.buttons), player.state.local.chords.add(1), game.state.global.plays.add(1)])
-  .precondition(player.state.local.chords.atMost(999));
-player.on("strum", [player.state.local.strums.add(1), game.state.global.plays.add(1)]).precondition(player.state.local.strums.atMost(999));
+// The player's counts stop at their maximum; the chord still records its buttons and counts in `plays`.
+player.on(chord, [player.state.local.buttons.set(chord.buttons), player.state.local.chords.add(1), game.state.global.plays.add(1)]);
+player.on("strum", [player.state.local.strums.add(1), game.state.global.plays.add(1)]);
 
 export default definePackage({ classes: [player], root: "full",
   adapters: { player: { generic: "./player-generic.ts", logic: "./player-logic.ts" }, game: { generic: "./game-generic.ts" } } });
