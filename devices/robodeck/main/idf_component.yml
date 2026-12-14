@@ -8,20 +8,20 @@ dependencies:
   buttons:
     git: https://github.com/haberturdeur/bricks.git
     path: buttons
-    version: f4677cb4ce06264dd5aeb08448740e4db22d697c
+    version: f33ea108c066bf7c2a2190baa22d56a2c20baf79
   chronicler:
     git: https://github.com/haberturdeur/bricks.git
     path: chronicler
-    version: f4677cb4ce06264dd5aeb08448740e4db22d697c
+    version: f33ea108c066bf7c2a2190baa22d56a2c20baf79
   disnet:
     git: https://github.com/haberturdeur/bricks.git
     path: disnet
-    version: f4677cb4ce06264dd5aeb08448740e4db22d697c
+    version: f33ea108c066bf7c2a2190baa22d56a2c20baf79
   events:
     git: https://github.com/haberturdeur/bricks.git
     path: events
-    version: f4677cb4ce06264dd5aeb08448740e4db22d697c
+    version: f33ea108c066bf7c2a2190baa22d56a2c20baf79
   mjaculus:
     git: https://github.com/haberturdeur/bricks.git
     path: mjaculus
-    version: f4677cb4ce06264dd5aeb08448740e4db22d697c
+    version: f33ea108c066bf7c2a2190baa22d56a2c20baf79

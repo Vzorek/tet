@@ -32,9 +32,9 @@ dependencies:
       git: https://github.com/haberturdeur/bricks.git
       path: chronicler
       type: git
-    version: f4677cb4ce06264dd5aeb08448740e4db22d697c
+    version: f33ea108c066bf7c2a2190baa22d56a2c20baf79
   disnet:
-    component_hash: 8d969f1e70b50e47fab3dbfd8aab3d9dc53ee4bd425b5323757326632c44e863
+    component_hash: 2a9a26b3e6cfafbe0bf7b1db5a9345db032713adcd88cc3305fc67dd2814e0e6
     dependencies:
     - name: idf
       version: '>=5.4.0'
@@ -42,12 +42,12 @@ dependencies:
       name: utility
       path: utility
       require: public
-      version: f4677cb4ce06264dd5aeb08448740e4db22d697c
+      version: f33ea108c066bf7c2a2190baa22d56a2c20baf79
     source:
       git: https://github.com/haberturdeur/bricks.git
       path: disnet
       type: git
-    version: f4677cb4ce06264dd5aeb08448740e4db22d697c
+    version: f33ea108c066bf7c2a2190baa22d56a2c20baf79
   espressif/esp_lcd_touch:
     component_hash: 3f85a7d95af876f1a6ecca8eb90a81614890d0f03a038390804e5a77e2caf862
     dependencies:
@@ -67,17 +67,17 @@ dependencies:
       name: haberturdeur/exceptions
       path: exceptions
       require: public
-      version: f4677cb4ce06264dd5aeb08448740e4db22d697c
+      version: f33ea108c066bf7c2a2190baa22d56a2c20baf79
     - git: https://github.com/haberturdeur/bricks.git
       name: utility
       path: utility
       require: public
-      version: f4677cb4ce06264dd5aeb08448740e4db22d697c
+      version: f33ea108c066bf7c2a2190baa22d56a2c20baf79
     source:
       git: https://github.com/haberturdeur/bricks.git
       path: events
       type: git
-    version: f4677cb4ce06264dd5aeb08448740e4db22d697c
+    version: f33ea108c066bf7c2a2190baa22d56a2c20baf79
   haberturdeur/exceptions:
     component_hash: 23e7448a15d853090b8c8df8571e476160f65cf3c16019f329a20495aca615c0
     dependencies:
@@ -87,7 +87,7 @@ dependencies:
       git: https://github.com/haberturdeur/bricks.git
       path: exceptions
       type: git
-    version: f4677cb4ce06264dd5aeb08448740e4db22d697c
+    version: f33ea108c066bf7c2a2190baa22d56a2c20baf79
   idf:
     source:
       type: idf
@@ -120,7 +120,7 @@ dependencies:
       git: https://github.com/haberturdeur/bricks.git
       path: mfrc522
       type: git
-    version: f4677cb4ce06264dd5aeb08448740e4db22d697c
+    version: f33ea108c066bf7c2a2190baa22d56a2c20baf79
   mjaculus:
     component_hash: e46c24e6998c806cc1c4e5c4b5a027ee4f3050b30364d9760ddb26f75830d1b2
     dependencies:
@@ -130,7 +130,7 @@ dependencies:
       git: https://github.com/haberturdeur/bricks.git
       path: mjaculus
       type: git
-    version: f4677cb4ce06264dd5aeb08448740e4db22d697c
+    version: f33ea108c066bf7c2a2190baa22d56a2c20baf79
   utility:
     component_hash: 1d7b8d8c5919870563aac8073a54bd59009129539854d7281153a6875526d775
     dependencies:
@@ -140,7 +140,7 @@ dependencies:
       git: https://github.com/haberturdeur/bricks.git
       path: utility
       type: git
-    version: f4677cb4ce06264dd5aeb08448740e4db22d697c
+    version: f33ea108c066bf7c2a2190baa22d56a2c20baf79
 direct_dependencies:
 - atanisoft/esp_lcd_touch_xpt2046
 - chronicler
@@ -151,6 +151,6 @@ direct_dependencies:
 - lvgl/lvgl
 - mfrc522
 - mjaculus
-manifest_hash: e77041d5d6077576cdd94f72ad7cb79257789a3843cf38fb25ef253728f30ab7
+manifest_hash: 3626b8a2ba1b61b97c78ddbb606db164e90b5e2a7e638a662791a0bc2f2489c1
 target: esp32
 version: 3.0.0
