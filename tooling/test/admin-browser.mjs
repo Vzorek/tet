@@ -36,7 +36,8 @@ try {
   const uses = page.locator("#root-use [role=radio]");
   assert.deepEqual(
     (await uses.allTextContents()).map((text) => text.trim()),
-    ["Use as root", "Use as gateway: this computer is the root"],
+    ["Use as root", "Use as gateway: this computer is the root",
+      "Use as gateway and play: this computer is the root, and the device plays too"],
   );
   assert.equal(await page.locator("#root-use [aria-checked=true]").count(), 0);
   assert.equal(boards["/simulated/a"].heard.filter((line) => line !== "status").length, 0);
