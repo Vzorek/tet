@@ -1,24 +1,28 @@
 #!/usr/bin/env bash
 # Builds and tests all of Tet at once, each suite beside the others (docs/development.md#all-tests):
 #
-#     scripts/test-all.sh [--keep] [--name <name>] [--cpus <first>-<last>]
+#     scripts/test-all.sh [--keep] [--browser] [--name <name>] [--cpus <first>-<last>]
 #
 # Needs Node.js, CMake, Ninja, Python 3, Emscripten (emcmake on PATH) and ESP-IDF (idf.py on PATH, or IDF_PATH). Builds in
 # $TET_TEST_ROOT/<name> (/tmp/$USER-tet/<branch> by default), on the cores given (0-47), and deletes the builds at the end
-# unless --keep; the logs stay in <name>/logs. Prints a table of suites, results and times; exits 1 if any failed.
+# unless --keep; the logs stay in <name>/logs. Prints a table of suites, results and times; exits 1 if any failed. Without
+# a browser, the suites with browser tests run the rest and show as "partial (no browser)"; with --browser (or
+# TET_REQUIRE_BROWSER=1), it refuses to start instead.
 set -u
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 name=$(git -C "$repo" rev-parse --abbrev-ref HEAD 2>/dev/null || echo tet)
 keep=0
+require_browser=${TET_REQUIRE_BROWSER:-0}
 cpus=${TET_CPUS:-0-47}
 
 while [ $# -gt 0 ]; do
     case $1 in
     --keep) keep=1 ;;
+    --browser) require_browser=1 ;;
     --name) name=$2; shift ;;
     --cpus) cpus=$2; shift ;;
-    *) echo "usage: $0 [--keep] [--name <name>] [--cpus <first>-<last>]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--keep] [--browser] [--name <name>] [--cpus <first>-<last>]" >&2; exit 2 ;;
     esac
     shift
 done
@@ -52,6 +56,11 @@ if (cd "$repo" && node -e "import(process.env.PLAYWRIGHT_MODULE || 'playwright')
     browser=1
 fi
 
+if [ $browser -eq 0 ] && [ "$require_browser" = 1 ]; then
+    echo "no browser: --browser needs Playwright (PLAYWRIGHT_MODULE) and Chromium (CHROMIUM_PATH) that launch" >&2
+    exit 1
+fi
+
 # Runs suite $1 on cores $2 once the suites after `--` passed; its output goes to logs/$1.log.
 suite() {
     local suite=$1 cores=$2 status start
@@ -72,12 +81,20 @@ suite() {
     done
 
     start=$(date +%s)
-    (cd "$repo" && taskset -c "$cores" nice bash -c '"$@"' "$suite" "$@") >"$logs/$suite.log" 2>&1
+    (cd "$repo" && TET_SUITE=$suite taskset -c "$cores" nice bash -c '"$@"' "$suite" "$@") >"$logs/$suite.log" 2>&1
     status=$?
     local result=passed
     [ $status -eq 0 ] || result=failed
+    # A suite that passed without its browser tests is partial; the suites after it take it as passed.
+    [ $status -eq 0 ] && [ -e "$work/state/$suite.no-browser" ] && result=partial
     echo "$suite $result $(($(date +%s) - start))" >>"$work/results"
-    echo $result >"$work/state/$suite"
+    echo "${result/partial/passed}" >"$work/state/$suite"
+}
+
+# Says that the running suite leaves out its browser tests, $1 what they are: it shows as partial.
+no_browser() {
+    echo "$1 skipped: no browser"
+    touch "$work/state/$TET_SUITE.no-browser"
 }
 
 # Starts Studio's built page on a free port, runs the command with STUDIO_URL, and stops it.
@@ -130,7 +147,7 @@ test_docs() { node --test ts/dist/test/docs.test.js; }
 
 test_studio() {
     npm --prefix studio test || return 1
-    [ $browser -eq 1 ] || { echo "browser tests skipped: no browser"; return 0; }
+    [ $browser -eq 1 ] || { no_browser "browser tests"; return 0; }
     npm --prefix studio run test:simulator || return 1
 
     for test in browser explorer examples menu projects scenario deployment-browser runtime-problems definition-diagnostics editor-imports; do
@@ -139,8 +156,8 @@ test_studio() {
 }
 test_tooling() {
     npm --prefix tooling test || return 1
-    [ $browser -eq 1 ] || { echo "browser test skipped: no browser"; return 0; }
-    node tooling/test/browser.mjs
+    [ $browser -eq 1 ] || { no_browser "browser tests"; return 0; }
+    node tooling/test/browser.mjs && node tooling/test/admin-browser.mjs
 }
 
 # Starts the admin's service $1 with the pages $2 on a new workspace and a free port, runs the rest with ADMIN_URL, and
@@ -175,7 +192,7 @@ test_admin() {
             python3 admin/test/root_service.py "$native/admin-service" "$wasm/web" --browser &&
             with_admin "$native/admin-service" "$wasm/web" node admin/test/browser.mjs
     else
-        echo "browser tests skipped: no browser"
+        no_browser "browser tests"
         python3 admin/test/root_service.py "$native/admin-service" "$wasm/web"
     fi
 }
@@ -184,7 +201,7 @@ test_admin() {
 # from this Studio build.
 test_flasher() {
     python3 scripts/firmware_test.py || return 1
-    [ $browser -eq 1 ] || { echo "page test skipped: no browser"; return 0; }
+    [ $browser -eq 1 ] || { no_browser "page test"; return 0; }
     python3 scripts/firmware.py --builds "$work/flasher-builds" -j4 build "$work/flasher-stage" --dirty &&
         python3 scripts/firmware.py site "$work/flasher-site" "$work/flasher-stage" --bench --studio studio/dist &&
         node flasher/test/page.mjs "$work/flasher-site"
@@ -201,7 +218,7 @@ build_firmware() {
 }
 
 export work logs browser
-export -f with_studio with_admin install_ts install_studio install_tooling build_studio build_tooling build_cpp test_cpp \
+export -f no_browser with_studio with_admin install_ts install_studio install_tooling build_studio build_tooling build_cpp test_cpp \
     test_ts test_docs test_studio test_tooling test_admin test_flasher build_firmware
 
 suite install-ts "$rest_cores" -- install_ts &
@@ -229,9 +246,12 @@ done
 
 wait
 
-printf '\n%-24s %-8s %8s\n' suite result seconds
-sort "$work/results" | while read -r suite result seconds; do printf '%-24s %-8s %8s\n' "$suite" "$result" "$seconds"; done
-printf '%-24s %-8s %8s\n' "(wall time)" "" "$(($(date +%s) - began))"
+printf '\n%-24s %-21s %8s\n' suite result seconds
+sort "$work/results" | while read -r suite result seconds; do
+    [ "$result" = partial ] && result="partial (no browser)"
+    printf '%-24s %-21s %8s\n' "$suite" "$result" "$seconds"
+done
+printf '%-24s %-21s %8s\n' "(wall time)" "" "$(($(date +%s) - began))"
 echo "logs: $logs"
 
 if [ $keep -eq 0 ]; then

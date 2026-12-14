@@ -81,7 +81,8 @@ Each release:
 
 1. Set the version in both places, `devices/VERSION` and `version` in `tooling/package.json` (and `tooling/package-lock.json`),
    and commit.
-2. Run [all tests](#all-tests) on that commit.
+2. Run [all tests](#all-tests) on that commit with `--browser`, on a machine where Playwright and Chromium launch, so that
+   the browser tests run too.
 3. Push it to `main`, so that the tag is on a branch of GitHub.
 4. Tag it and push the tag:
 
@@ -160,21 +161,26 @@ Most tests that end in `schwi_tests` play whole games on a simulated radio, Schw
 ## All tests
 
 ```sh
-scripts/test-all.sh [--keep] [--name <name>] [--cpus 0-47]
+scripts/test-all.sh [--keep] [--browser] [--name <name>] [--cpus 0-47]
 ```
 
 Builds and runs all of the above at once, as a change is tested before it is merged: the runtime's `ctest`, the compiler's
 tests in six shards, these pages' links, Studio, `tet`, the admin (native and WebAssembly), the flasher's script, and
 every firmware in `devices/`. It builds what the tests need first, by itself: the packages of `npm ci`, Studio's engine
 and page, `tooling/dist`, the C++ tests. It needs what [Needs](#needs) lists but Java, with Emscripten and ESP-IDF in its
-environment (or `IDF_PATH` set). The browser tests run when Playwright and Chromium can be found (`PLAYWRIGHT_MODULE`,
-`CHROMIUM_PATH`); without them the rest runs and says so in the suites' logs.
+environment (or `IDF_PATH` set).
+
+The browser tests run when Playwright and Chromium can be launched (`PLAYWRIGHT_MODULE`, `CHROMIUM_PATH`): Studio's
+(`test:simulator` and its pages), `tet`'s (`tooling/test/browser.mjs` and `admin-browser.mjs`), the admin's (`offline.py`,
+`root_service.py --browser`, `admin/test/browser.mjs`) and the flasher's page. Without a browser the rest of those suites
+runs, and each of them shows as `partial (no browser)`, which does not fail the run. With `--browser`, or
+`TET_REQUIRE_BROWSER=1`, a missing browser is an error: it stops before building anything.
 
 It stays on the cores given, 48 by default: 16 for the C++ tests, 8 for the compiler's tests and Studio's engine, 20 for
 the firmwares, 4 each and a sixth on the first's, 4 for the rest; with fewer, all share them. The builds go to `$TET_TEST_ROOT/<name>`
 (`/tmp/$USER-tet/<branch>` by default), each suite's output to `logs/<suite>.log` there. At the end it prints each suite
-with its result and time, and the wall time, deletes the builds unless `--keep`, and fails if a suite failed or could
-not run because one it needs failed.
+with its result (`passed`, `partial (no browser)`, `failed`, or `blocked`) and time, and the wall time, deletes the builds
+unless `--keep`, and fails if a suite failed or could not run because one it needs failed.
 
 ## Diagrams
 
