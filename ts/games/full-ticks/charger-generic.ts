@@ -5,6 +5,6 @@ import type { charger } from "./game.js";
 defineAdapter<typeof charger>(game => ({
   on: {},
   render(_event, api) {
-    api.text(`open=${game.state.open.get()}`);
+    api.text(`open=${game.state.neighborhood.open.get()}`);
   },
 }));

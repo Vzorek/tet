@@ -9,6 +9,6 @@ defineAdapter<typeof game>(game => ({
   },
   render(_event, api) {
     const paused = game.paused.get();
-    api.text(JSON.stringify({ paused, open: game.state.open.get(), awards: game.state.awards.get() }));
+    api.text(JSON.stringify({ paused, open: game.state.local.open.get(), awards: game.state.local.awards.get() }));
   },
 }));

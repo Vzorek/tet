@@ -10,6 +10,6 @@ defineAdapter<typeof player, "logic">(game => ({
     right_enter_clicked: () => game.events.strum(),
   },
   render(_event, api) {
-    for (let x = 0; x < 5; x++) api.status.set(x, game.state.buttons.get() & (1 << x) ? 0x00ff00 : 0);
+    for (let x = 0; x < 5; x++) api.status.set(x, game.state.local.buttons.get() & (1 << x) ? 0x00ff00 : 0);
   },
 }));

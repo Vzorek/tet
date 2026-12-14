@@ -14,18 +14,18 @@ defineAdapter<typeof game>(game => ({
   },
   render(_event, api) {
     const paused = game.paused.get();
-    const body = cells(game.state.body);
-    const playing = game.state.playing.get();
-    const rounds = game.state.rounds.get();
+    const body = cells(game.state.local.body);
+    const playing = game.state.local.playing.get();
+    const rounds = game.state.local.rounds.get();
     let text = "";
     for (let cell = 0; cell < 100; cell++) {
       const at = body.indexOf(cell);
       text += rounds === 0 ? "." : at === body.length - 1 ? (playing ? "@" : "x") : at >= 0 ? (playing ? "o" : "x")
-        : playing && cell === game.state.food.get() ? "*" : ".";
+        : playing && cell === game.state.local.food.get() ? "*" : ".";
       if (cell % 10 === 9) text += "\n";
     }
     const state = paused ? "paused" : playing ? "playing" : rounds ? "over" : "ready";
-    api.text(text + state + " score " + game.state.score.get() + " best " + game.state.best.get() +
-      " body " + body.join(",") + " food " + game.state.food.get());
+    api.text(text + state + " score " + game.state.local.score.get() + " best " + game.state.local.best.get() +
+      " body " + body.join(",") + " food " + game.state.local.food.get());
   },
 }));

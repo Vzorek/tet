@@ -19,23 +19,42 @@ export interface AdapterEntry {
   node?: ts.Node;
 }
 
-/** What a device adapter can name: its own class's events and readable fields. */
+/**
+ * Where a value is and how an adapter reads it, `[index, kind]`: a field's index and 0 for a number, 1 for a Flag, 2 for
+ * a container; an LVar's target index and 3, or 4 for a class's own Flag; a shared value's slot and 5.
+ */
+export type AdapterRead = [number, number];
+
+/** A `keyed` or `indexed` value of the game, as an adapter reads it (`game.state.global.teams`, docs/screens.md). */
+export interface AdapterEntries {
+  /** How many entries there may be. */
+  room: number;
+  /** The setup key of the list of setup names that names the entries, if the setup does. */
+  list?: number;
+  /** Their names, if the game fixes them. */
+  fixed?: string[];
+  /** Fixed names the adapter reads as properties, `teams.red`. */
+  named?: string[];
+  /** Each field: an LVar's [target index, 3 or 4], whose slot is the entry; or [the first entry's slot, 5], one slot an entry. */
+  fields: Record<string, AdapterRead>;
+}
+
+/** What a device adapter can name: its own class's events, and the state its device has, in the groups of the rules. */
 export interface AdapterTables {
   className: string;
   /** By event: its code and its inputs, a 6-byte id one input like any other. */
   events: Record<string, [number, number]>;
-  /** Field name -> [native field index, 1 for a flag]; a container's -> [its index, 2]. */
-  params: Record<string, [number, number]>;
-  state: Record<string, [number, number]>;
-  /**
-   * The class's own Flags and Sums by name -> [target index, 4 for a flag, else 3], which the adapter reads as `state`.
-   */
-  lvars: Record<string, [number, number]>;
-  /**
-   * The game's values by name -> [slot, 5] or, as an LVar, [target index, 3] (docs/state.md), which a guest shows none of.
-   * An entry of a `keyed` or `indexed` value is `<value>.<name or index>.<field>`, as an LVar [target index, 3, entry].
-   */
-  global: Record<string, [number, number] | [number, number, number]>;
+  /** By name; a `setup.key` param of a list of setup names has the list's setup key third, for its `name()`. */
+  params: Record<string, AdapterRead | [number, number, number]>;
+  /** The class's own state by group, its own Flags and Sums among it; `global` also has the game's values. */
+  local: Record<string, AdapterRead>;
+  neighborhood: Record<string, AdapterRead>;
+  /** A guest's has none of the game's values: it shows none (docs/state.md). */
+  global: Record<string, AdapterRead>;
+  /** The game's `keyed` and `indexed` values by name, which a guest shows none of. */
+  entries: Record<string, AdapterEntries>;
+  /** A name of the class's `global` state that is also a value of the game's: an adapter could not tell them apart. */
+  clash?: string;
   /** Its device adapters run on its hosts, whose screens name a card's events (docs/screens.md). */
   guest: boolean;
   /** Its scheduled events by name -> the field of their due time. */
@@ -65,7 +84,7 @@ export interface BundledAdapter {
 
 export function adapterTables(game: GameModel): AdapterTables {
   const tables: AdapterTables = {
-    className: game.classInfo?.name ?? "game", events: {}, params: {}, state: {}, lvars: {}, global: {},
+    className: game.classInfo?.name ?? "game", events: {}, params: {}, local: {}, neighborhood: {}, global: {}, entries: {},
     guest: game.guest !== undefined,
     scheduled: {}, physical: (game.physical ?? []).map(field => field.name),
   };
@@ -78,25 +97,62 @@ export function adapterTables(game: GameModel): AdapterTables {
     const inputs = (operation.captures ?? []).filter(capture => capture.payloadWord && !capture.observe);
     tables.events[operation.event ?? operation.name] = [index + 1, inputs.reduce((sum, capture) => sum + capture.count, 0)];
   }
+  const keys = game.package?.keys ?? [];
+  const listKey = (name: string | undefined) => keys.find(key => key.kind === "names" && key.name === name)?.key;
+  const group = (scope: string | undefined) => scope === "neighborhood" || scope === "global" ? tables[scope] : tables.local;
   for (const [index, field] of game.fields.entries()) {
+    const kind = Number(field.codecKind === "flag");
     if (field.name.endsWith("__due")) tables.scheduled[field.name.slice(0, -"__due".length)] = index;
-    tables[field.section ?? "state"][field.name] = [index, Number(field.codecKind === "flag")];
+    else if (field.section === "params") {
+      const list = listKey(field.names);
+      tables.params[field.name] = list === undefined ? [index, kind] : [index, kind, list];
+    } else group(field.scope)[field.name] = [index, kind];
   }
-  for (const [index, container] of (game.containers ?? []).entries()) tables.state[container.name] = [index, 2];
+  for (const [index, container] of (game.containers ?? []).entries()) tables.local[container.name] = [index, 2];
+  const nested = (value: string): AdapterEntries => {
+    const declared = game.package?.nested?.find(item => item.name === value);
+    const list = listKey(declared?.list);
+    return tables.entries[value] ??= { room: declared?.room ?? 0, ...list !== undefined ? { list } : {},
+      ...declared?.fixed ? { fixed: declared.fixed } : {}, fields: {} };
+  };
+  const shown = (name: string, read: AdapterRead): void => {
+    if (name in tables.global) tables.clash ??= name;
+    tables.global[name] = read;
+  };
   for (const [index, target] of game.targets.entries()) {
-    if (target.scope === "environment") {
-      if (!target.slots) tables.global[target.name] = [index, 3];
-      else {
-        const [value, field] = [target.name.slice(0, target.name.indexOf(".")), target.name.slice(target.name.indexOf(".") + 1)];
-        const fixed = game.package?.nested?.find(item => item.name === value)?.fixed;
-        for (let entry = 0; entry < target.slots; ++entry) tables.global[`${value}.${fixed?.[entry] ?? entry}.${field}`] = [index, 3, entry];
-      }
-    } else tables.lvars[target.name] = [index, target.kind === "flag" ? 4 : 3];
+    if (target.scope !== "environment") group(target.scope)[target.name] = [index, target.kind === "flag" ? 4 : 3];
+    else if (tables.guest) continue;
+    else if (!target.slots) shown(target.name, [index, 3]);
+    else {
+      const [value, field] = [target.name.slice(0, target.name.indexOf(".")), target.name.slice(target.name.indexOf(".") + 1)];
+      nested(value).fields[field] = [index, 3];
+    }
   }
   if (!tables.guest) {
-    for (const [index, { name }] of (game.package?.shared ?? []).entries()) tables.global[name] = [index, 5];
+    for (const [index, { name, nested: entry }] of (game.package?.shared ?? []).entries()) {
+      if (!entry) shown(name, [index, 5]);
+      else if (entry.entry === 0) nested(entry.name.slice(0, entry.name.indexOf("."))).fields[entry.name.slice(entry.name.indexOf(".") + 1)] = [index, 5];
+    }
   }
   return tables;
+}
+
+/**
+ * The tables of one bundle: only the events, values, entries and timers whose names its code writes out, as a word
+ * anywhere in it, so that a device makes nothing for what its adapter never reads (docs/screens.md). A name the code
+ * only computes, `state["in" + i]`, is not listed, and reads undefined.
+ */
+export function readTables(tables: AdapterTables, code: string): AdapterTables {
+  const words = new Set(code.match(/[A-Za-z_$][\w$]*/g));
+  const pick = <T>(record: Record<string, T>): Record<string, T> =>
+    Object.fromEntries(Object.entries(record).filter(([name]) => words.has(name)));
+  const entries: Record<string, AdapterEntries> = {};
+  for (const [name, value] of Object.entries(pick(tables.entries))) {
+    const named = value.fixed?.filter(item => words.has(item));
+    entries[name] = { ...value, fields: pick(value.fields), ...named?.length ? { named } : {} };
+  }
+  return { ...tables, events: pick(tables.events), params: pick(tables.params), local: pick(tables.local),
+    neighborhood: pick(tables.neighborhood), global: pick(tables.global), entries, scheduled: pick(tables.scheduled) };
 }
 
 // Has the runtime make the device adapter's `game` (`JsGame::adapter_game`) and registers its functions: `adapter` (`on`,
@@ -114,13 +170,23 @@ export function defineAdapter(factory) {
 export function definePoll(poll) { __tet.poller(poll, __tetClass); }
 `;
 
-/** A class's tables as the runtime reads them (`JsGame::adapter_game`). */
+/**
+ * A class's tables as the runtime reads them (`JsGame::adapter_game`), a line each, its words separated by tabs:
+ * `events <name> <code>`; `local`, `neighborhood` or `global`, then `<name> <index> <kind>` (`AdapterRead`); `params`
+ * the same and a list's setup key; `entries <value> <room> <list's setup key, or 0> <fixed names...>`, then
+ * `entry <value> <field> <index> <kind>` for each field and `named <value> <name>` for each fixed name read as a
+ * property; `scheduled <name> <field>`; `physical <names...>`.
+ */
 export function tableText(tables: AdapterTables): string {
   return [
     ...Object.entries(tables.events).map(([name, [code]]) => ["events", name, code]),
-    ...Object.entries({ ...tables.state, ...tables.lvars }).map(([name, entry]) => ["state", name, ...entry]),
-    ...Object.entries(tables.params).map(([name, entry]) => ["params", name, ...entry]),
-    ...Object.entries(tables.global).map(([name, entry]) => ["global", name, ...entry]),
+    ...(["local", "neighborhood", "global", "params"] as const).flatMap(part =>
+      Object.entries(tables[part]).map(([name, entry]) => [part, name, ...entry])),
+    ...Object.entries(tables.entries).flatMap(([name, value]) => [
+      ["entries", name, value.room, value.list ?? 0, ...value.fixed ?? []],
+      ...Object.entries(value.fields).map(([field, entry]) => ["entry", name, field, ...entry]),
+      ...(value.named ?? []).map(item => ["named", name, item]),
+    ]),
     ...Object.entries(tables.scheduled).map(([name, field]) => ["scheduled", name, field]),
     ...tables.physical.length ? [["physical", ...tables.physical]] : [],
   ].map(tableLine).join("\n");
@@ -128,33 +194,60 @@ export function tableText(tables: AdapterTables): string {
 
 /**
  * The `game` the runtime makes of `text` (`tableText`), for a bundle loaded outside it; `native` has the `read`, `lvar`
- * and `gameTime` it uses, `gameLeft` if it knows of a scheduled pause, `paused` if the game is, and `guest` the guest on the reader. It names nothing of this module: the browser's probe sends its source to a worker.
+ * and `gameTime` it uses, `gameLeft` if it knows of a scheduled pause, `paused` if the game is, `guest` the guest on the
+ * reader, and `names` a list of setup names by its setup key. It names nothing of this module: the browser's probe sends
+ * its source to a worker.
  */
 export function adapterGame(text: string,
   native: { read(...at: number[]): any; lvar?(index: number, slot: number): number; gameTime(): number;
-    gameLeft?(): number | undefined; paused?(): boolean; guest?(): object | undefined }): any {
+    gameLeft?(): number | undefined; paused?(): boolean; guest?(): object | undefined;
+    names?(list: number): readonly string[] | undefined }): any {
   const due: Record<string, number> = {};
-  const game: any = { events: {}, state: {}, params: {}, global: {}, time: { get: () => native.gameTime() },
+  const state: any = {};
+  const game: any = { events: {}, state, params: {}, time: { get: () => native.gameTime() },
     left: { get: () => native.gameLeft?.() },
     paused: { get: () => native.paused?.() ?? false }, provisioning: { get: () => false }, guest: { get: () => native.guest?.() },
     scheduled: (name: string) => {
       if (!(name in due)) throw new Error("No timer " + name);
       return { get: () => native.read(due[name]) || undefined };
     } };
+  const value = (at: number, kind: number, slot = 0): any => kind === 2
+    ? { size: () => native.read(at, 0, 0), at: (i: number) => native.read(at, 1, i), last: () => native.read(at, 2, 0),
+      has: (v: number) => native.read(at, 3, v) }
+    : { get: () => kind === 5 ? native.read(at + slot, 5) : kind === 4 ? native.lvar!(at, slot) !== 0
+      : kind === 3 ? native.lvar!(at, slot) : kind === 1 ? native.read(at) !== 0 : native.read(at) };
+  const entries: Record<string, { room: number; list: number; fixed: string[]; fields: [string, number, number][] }> = {};
+  // Without the setup's names (the build's render check), a list's entries are its room's, by index.
+  const given = (of: { list: number; fixed: string[] }) => of.fixed.length || !of.list ? undefined : native.names?.(of.list);
+  const names = (of: { room: number; list: number; fixed: string[] }): readonly string[] => of.fixed.length ? of.fixed
+    : given(of) ?? Array.from({ length: of.room }, (_, i) => String(i));
+  const entry = (of: { fields: [string, number, number][] }, slot: number): any =>
+    Object.fromEntries(of.fields.map(([field, at, kind]) => [field, value(at, kind, slot)]));
+  const slotOf = (of: { room: number; list: number; fixed: string[] }, key: number | string): number => {
+    const known = names(of);
+    // A name without the setup's reads the first entry, as a value the setup would give reads 0; a device has them.
+    const found = typeof key === "string" ? known.indexOf(key) : key;
+    const slot = found === -1 && of.list && !of.fixed.length && !given(of) ? 0 : found;
+    if (!Number.isInteger(slot) || slot < 0 || slot >= Math.min(known.length, of.room)) throw new Error("No entry " + key);
+    return slot;
+  };
   for (const line of text.split("\n")) {
-    const [part, name, code, kind, slot] = line.split("\t");
-    const at = Number(code);
+    const [part, name, ...words] = line.split("\t");
+    const [at, kind] = words.map(Number);
     if (part === "events") game.events[name] = (...inputs: number[]) => [at, ...inputs];
     else if (part === "scheduled") due[name] = at;
-    else if (part !== "state" && part !== "params" && part !== "global") continue;
-    else if (kind === "5") game[part][name] = { get: () => native.read(at, 5) };
-    else if (kind === "2") {
-      game[part][name] = { size: () => native.read(at, 0, 0), at: (i: number) => native.read(at, 1, i),
-        last: () => native.read(at, 2, 0), has: (v: number) => native.read(at, 3, v) };
-    } else if (kind === "3" || kind === "4") {
-      const entry = Number(slot ?? 0);
-      game[part][name] = { get: () => kind === "4" ? native.lvar!(at, entry) !== 0 : native.lvar!(at, entry) };
-    } else game[part][name] = { get: () => kind === "1" ? native.read(at) !== 0 : native.read(at) };
+    else if (part === "local" || part === "neighborhood" || part === "global") (state[part] ??= {})[name] = value(at, kind);
+    else if (part === "params") {
+      game.params[name] = value(at, kind);
+      if (words[2] !== undefined) game.params[name].name = () => native.names?.(Number(words[2]))?.[native.read(at)];
+    } else if (part === "entries") {
+      const of = entries[name] = { room: at, list: kind, fixed: words.slice(2), fields: [] };
+      (state.global ??= {})[name] = {
+        get: (key: number | string) => entry(of, slotOf(of, key)),
+        entries: () => names(of).slice(0, of.room).map((item, index) => ({ name: item, index, value: entry(of, index) })),
+      };
+    } else if (part === "entry") entries[name].fields.push([words[0], Number(words[1]), Number(words[2])]);
+    else if (part === "named") state.global[name][words[0]] = entry(entries[name], entries[name].fixed.indexOf(words[0]));
   }
   return game;
 }
@@ -188,6 +281,11 @@ export async function bundleAdapters(
       report(`${path} is the device adapter of class "${owner}"; class "${entry.className}" cannot use it.`, entry.node);
     }
     owners.set(path, entry.className);
+    const clash = byClass.get(entry.className)?.clash;
+    if (clash !== undefined) {
+      report(`Device adapter ${label}: class "${entry.className}" has a global field "${clash}", and the game a value ` +
+        `"${clash}": its adapter would read both as game.state.global.${clash}. Rename one.`, entry.node);
+    }
   }
   if (diagnostics.length) return { adapters: [], diagnostics };
 
@@ -232,7 +330,7 @@ export async function bundleAdapters(
         entry.node);
     }
     if (isolation.problems.length || tables.physical.length !== 0 !== isolation.polls) continue;
-    const code = lower(`(function () {\n${prelude(tables)}${bundled.code}})();\n`);
+    const code = lower(`(function () {\n${prelude(readTables(tables, bundled.code))}${bundled.code}})();\n`);
     const syntax = es5Violations(code);
     if (syntax.length) {
       report(`Device adapter ${label} does not lower to ES5: ${syntax.join(", ")}.`, entry.node);
@@ -252,7 +350,7 @@ export async function bundleAdapters(
 }
 
 function prelude(tables: AdapterTables): string {
-  return `// Device adapter for class ${tables.className}; tables name only this class's events and fields.\n` +
+  return `// Device adapter for class ${tables.className}; tables name only what it reads of this class and the game.\n` +
     `var __tetClass = ${JSON.stringify(tableText(tables))};\n`;
 }
 
@@ -412,9 +510,8 @@ export function probeVerdict(calls: readonly string[], events?: readonly string[
   }
 }
 
-// `game.events.<name>` must name this class's event, with its recorded input count, and `game.global.<name>` a value of
-// the game that this class shows. A handler's parameters (`EventParameters`) must be those its hardware event has, if
-// the device type's events are known.
+// `game.events.<name>` must name this class's event, with its recorded input count; the state's types name its values.
+// A handler's parameters (`EventParameters`) must be those its hardware event has, if the device type's events are known.
 function eventUses(
   program: ts.Program, files: ReadonlySet<string>, authoring: ReadonlySet<string>, tables: AdapterTables,
   events?: DeviceEventTable, uses: ContextUse[] = [], deviceType?: string,
@@ -437,12 +534,6 @@ function eventUses(
         call.arguments.length !== entry[1]) {
       result.push(adapterDiagnostic(`Event "${name}" of class "${tables.className}" takes ${entry[1]} recorded inputs.`, call));
     }
-  };
-  const checkShared = (access: ts.Node, name: string): void => {
-    if (name in tables.global) return;
-    result.push(adapterDiagnostic(tables.guest
-      ? `Class "${tables.className}" does not show value "${name}" of the game: a guest knows none.`
-      : `The game has no value "${name}".`, access));
   };
   // The hardware event whose handler `node` is in: the name of the `on` member that holds the function around it.
   const handlerOf = (node: ts.Node): string | undefined => {
@@ -532,7 +623,6 @@ function eventUses(
       : ts.isBindingElement(node) ? [node.parent, (node.propertyName ?? node.name).getText()] : [];
     if (from && name !== undefined) {
       if (!ts.isBindingElement(node) && isPart(from, "AdapterEvents")) check(node, name);
-      if (isPart(from, "AdapterShared")) checkShared(node, name);
       if (events && isPart(from, "EventParameters")) checkParameter(node, name);
       if (!ts.isBindingElement(node) && isPart(from, "AdapterContext")) uses.push({ name, kind: written(node), node, declared: declaredAround(node) });
     }

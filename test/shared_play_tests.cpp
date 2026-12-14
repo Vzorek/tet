@@ -29,7 +29,7 @@ constexpr tet::DeviceId own = 2, other = 3;
 /// An altar's device adapter that hits only a boss of more than 500, whose slot is 0.
 constexpr const char* gated_adapter = R"((function () {
     var api = __mjaculusModules["tet-bayou"], game = api.game("events\thit\t1\nglobal\thp\t0\t5");
-    api.adapter(function () { return game.global.hp.get() > 500 ? game.events.hit() : undefined; }, {});
+    api.adapter(function () { return game.state.global.hp.get() > 500 ? game.events.hit() : undefined; }, {});
     api.renderer(function () {}, {});
 })();)";
 constexpr std::size_t hits = 4; ///< The altar's state field, after the four params.

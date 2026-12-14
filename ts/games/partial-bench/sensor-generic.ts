@@ -5,6 +5,6 @@ import type { sensor } from "./game.js";
 defineAdapter<typeof sensor>(game => ({
   on: { ping: () => game.events.ping() },
   render(_event, api) {
-    api.text(`${game.state.pings.get()}`);
+    api.text(`${game.state.local.pings.get()}`);
   },
 }));

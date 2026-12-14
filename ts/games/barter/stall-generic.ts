@@ -11,7 +11,7 @@ defineAdapter<typeof stall>(game => ({
     zzfill: () => game.events.zzfill(),
   },
   render(_event, api) {
-    api.text(`coins=${game.state.coins.get()} gold=${game.state.gold.get()} goods=${game.state.goods.get()} ` +
-      `gems=${game.state.gems.get()}`);
+    api.text(`coins=${game.state.local.coins.get()} gold=${game.state.local.gold.get()} goods=${game.state.local.goods.get()} ` +
+      `gems=${game.state.local.gems.get()}`);
   },
 }));

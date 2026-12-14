@@ -5,6 +5,6 @@ import type { truck } from "./game.js";
 defineAdapter<typeof truck>(game => ({
   on: { buy: () => game.events.buy() },
   render(_event, api) {
-    api.text(`cargo ${game.state.cargo.get()} delivered ${game.state.delivered.get()}`);
+    api.text(`cargo ${game.state.neighborhood.cargo.get()} delivered ${game.state.local.delivered.get()}`);
   },
 }));

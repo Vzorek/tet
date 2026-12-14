@@ -101,11 +101,11 @@ test("flag-race's RoboDeck adapter draws each of eight teams and winners in the 
 
   for (let team = 0; team < 8; team++) {
     const playing = make({ params: { team: value(team) }, paused: value(false),
-      state: { finished: value(0), winner: value(0), carrying: value(1) } });
+      state: { local: { finished: value(0), winner: value(0) }, neighborhood: { carrying: value(1) } } });
     assert.deepEqual(drawn(playing), ["fill(0)", `rect(0,0,64,6,${list[team]})`, `rect(14,14,4,44,${0xffffff})`,
       `rect(18,14,32,20,${list[team]})`], `team ${team}`);
     const won = make({ params: { team: value(0) }, paused: value(false),
-      state: { finished: value(1), winner: value(team), carrying: value(0) } });
+      state: { local: { finished: value(1), winner: value(team) }, neighborhood: { carrying: value(0) } } });
     assert.deepEqual(drawn(won), [`fill(${list[team]})`], `winner ${team}`);
   }
 });

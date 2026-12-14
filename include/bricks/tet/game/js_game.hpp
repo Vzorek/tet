@@ -1061,6 +1061,22 @@ class JsGame final {
     }
 
     /**
+     * Keeps the lists of setup names that the device adapter reads, of `lists` (`Setup::names`: each a `key` and its
+     * `names`): those that name the entries of a value it reads (`entries()`), or a `setup.key` param's (`name()`).
+     * Only those are kept on the device, and only for a game whose adapter reads them (docs/screens.md).
+     */
+    template <class Lists> void setup_names(const Lists& lists) {
+        m_setup_names.clear();
+
+        for (const auto& list : lists) {
+            const auto reads = std::ranges::any_of(m_entries, [&](const auto& item) { return item.list == list.key; }) ||
+                               std::ranges::any_of(m_key_params, [&](const auto& item) { return item.second == list.key; });
+            if (reads)
+                m_setup_names.emplace_back(list.key, list.names);
+        }
+    }
+
+    /**
      * Makes the render's `api`: an object that `bind`, the board's hand-written binding, fills with the device type's
      * methods (`RenderApi`). Without a render, nothing. Once per loaded class, before its first render.
      */
@@ -1129,9 +1145,10 @@ class JsGame final {
     }
 
     /**
-     * The device's own state as `name=value` pairs, separated by spaces, in the order of its adapter's tables: a number
-     * or a Flag (0 or 1), the class's own Flags and Sums as this device knows them, and a container as its size, `#n`.
-     * Empty without a device adapter. For the console's `state` (docs/console.md).
+     * The device's state that its adapter reads, as `name=value` pairs, separated by spaces, in the order of its
+     * adapter's tables: a number or a Flag (0 or 1), the class's own Flags and Sums and the game's values kept as LVars as
+     * this device knows them, and a container as its size, `#n`. Empty without a device adapter. For the console's
+     * `state` (docs/console.md).
      */
     std::string state_text(const State& state) {
         if (!m_adapter_tables)
@@ -1141,16 +1158,21 @@ class JsGame final {
         Invocation active(*this, snapshot, std::uint32_t{0});
         std::string out;
 
-        table_lines(*m_adapter_tables, "state", [&](Words line) {
-            const auto name = line.next();
-            const auto index = line.index();
-            const auto kind = line.index();
-            const auto value = kind == 2   ? container::size(snapshot, m_containers.at(index))
-                               : kind >= 3 ? lvar_value(index, 0)
-                                           : load_value(snapshot, placement(index));
-            out += (out.empty() ? "" : " ") + name + "=" + (kind == 2 ? "#" : "") + std::to_string(value);
-            return false;
-        });
+        for (const char* group : adapter_groups) {
+            table_lines(*m_adapter_tables, group, [&](Words line) {
+                const auto name = line.next();
+                const auto index = line.index();
+                const auto kind = line.index();
+                if (kind == 5)
+                    return false;
+
+                const auto value = kind == 2   ? container::size(snapshot, m_containers.at(index))
+                                   : kind >= 3 ? lvar_value(index, 0)
+                                               : load_value(snapshot, placement(index));
+                out += (out.empty() ? "" : " ") + name + "=" + (kind == 2 ? "#" : "") + std::to_string(value);
+                return false;
+            });
+        }
 
         return out;
     }
@@ -1877,6 +1899,18 @@ class JsGame final {
     std::vector<std::string> m_physical_names; ///< The physical fields it gives, in index order.
     std::optional<jac::Function> m_poller; ///< The device adapter's poll function, if it has one.
     std::vector<std::pair<std::string_view, jac::Value>> m_names; ///< Strings the render is given, made once.
+    /// A `keyed` or `indexed` value of the game as the device adapter reads it (`adapter_game`).
+    struct AdapterEntries {
+        std::string name;
+        std::uint32_t room = 0;
+        std::uint32_t list = 0;           ///< The setup key of the list of setup names that names its entries; 0: none.
+        std::vector<std::string> fixed{}; ///< Its names, if the game fixes them.
+        std::vector<std::tuple<std::string, std::uint32_t, std::uint32_t>> fields{}; ///< Each field's name, index and kind.
+    };
+    std::vector<AdapterEntries> m_entries;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> m_key_params; ///< A `setup.key` param's field and its list's key.
+    /// The lists of setup names the device adapter reads, by setup key (`setup_names`).
+    std::vector<std::pair<std::uint32_t, std::vector<std::string>>> m_setup_names;
     std::bitset<Events> m_later{}; ///< By code less one: an arm after the first of a branched event or tick.
     std::array<Definition, Fields> m_fields{};
     std::array<Definition, Targets> m_target_definitions{};
@@ -3528,8 +3562,9 @@ class JsGame final {
         Size, At, Last, Has, Append, Pop, Clear, Set,
         Message, Schedule, Cancel, Change, Contribute, Read, Time,
         Number, Flag, GameTime, Event, Sense, LvarNumber, LvarFlag, Shared, Scheduled, Due, GameLeft,
-        Paused, Provisioning, GuestOn
+        Paused, Provisioning, GuestOn, EntryGet, Entries, KeyName
     };
+    static_assert(static_cast<std::uint32_t>(Method::KeyName) < 32, "a method takes the low 5 bits of a function's magic");
     static constexpr std::array container_methods{"size", "at", "last", "has", "append", "pop", "clear", "set"};
     /// An adapter's read of an LVar's entry: its slot above the target index, in the `of` of `native_method`. A class has
     /// at most 32 LVars (5 bits) and an entry at most 16 slots, so `of` stays within the 16-bit magic of a JS function.
@@ -3547,38 +3582,98 @@ class JsGame final {
     }
 
     /**
-     * A device adapter's `game`. `tables` is what adapter-core.ts `tableText` writes: lines of tab-separated words, an
-     * event's `events`, its name and code; a field's `state` or `params`, its name, its index and whether it
-     * is a number (0), a Flag (1), a container (2), an LVar's number (3) or an LVar's Flag (4); a value of the
-     * game's `global`, its name and its LVar's index and 3, or its slot and 5; `scheduled`, an event's
-     * name and the field of its due time; and `physical`, then the names of the physical fields.
+     * A device adapter's `game`. `tables` is what adapter-core.ts `tableText` writes, only what the adapter reads: lines
+     * of tab-separated words, an event's `events`, its name and code; the device's state in the groups of the rules,
+     * `local`, `neighborhood` or `global`, a name, an index and its kind (`adapter_value`); `params` the same, and for a
+     * `setup.key` param of setup names its list's setup key; a `keyed` or `indexed` value of the game's `entries`, its
+     * name, room, list's setup key (0: none) and fixed names, then `entry` for each field (its value, name, index and
+     * kind) and `named` for each fixed name read as a property; `scheduled`, an event's name and the field of its due
+     * time; and `physical`, then the names of the physical fields.
      */
     jac::Value adapter_game(const std::string& tables) {
         const auto context = m_seat.machine().context();
         const auto game = jac::Object::create(context);
+        const auto state = jac::Object::create(context);
+        js_set(game, "state", state.getVal());
 
-        for (const char* part : {"events", "state", "params", "global"}) {
-            const auto members = jac::Object::create(context);
-            js_set(game, part, members.getVal());
-            table_lines(tables, part, [&](Words line) {
+        const auto events = jac::Object::create(context);
+        js_set(game, "events", events.getVal());
+        table_lines(tables, "events", [&](Words line) {
+            const auto name = line.next();
+            events.set(name, native_method(Method::Event, line.index()));
+            return false;
+        });
+
+        // A group only if the adapter reads something of it.
+        std::array<std::optional<jac::Object>, adapter_groups.size()> groups;
+        const auto group = [&](std::size_t at) -> const jac::Object& {
+            if (!groups[at]) {
+                groups[at] = jac::Object::create(context);
+                js_set(state, adapter_groups[at], groups[at]->getVal());
+            }
+
+            return *groups[at];
+        };
+
+        for (std::size_t at = 0; at < adapter_groups.size(); ++at) {
+            table_lines(tables, adapter_groups[at], [&](Words line) {
                 const auto name = line.next();
                 const auto index = line.index();
-                if (line.done()) {
-                    members.set(name, native_method(Method::Event, index));
-                    return false;
-                }
-
-                constexpr std::array kinds{Method::Number,     Method::Flag,     Method::Size,
-                                           Method::LvarNumber, Method::LvarFlag, Method::Shared};
-                const auto kind = kinds.at(line.index());
-
-                // An entry of a `keyed` or `indexed` LVar names its slot after the kind: target index and slot share `of`.
-                const auto slot = line.done() ? 0 : line.index();
-                const auto of = kind == Method::LvarNumber || kind == Method::LvarFlag ? index | slot << lvar_slot_shift : index;
-                members.set(name, kind == Method::Size ? container_object(index, false) : value_object(kind, of));
+                group(at).set(name, adapter_value(index, line.index()));
                 return false;
             });
         }
+
+        const auto params = jac::Object::create(context);
+        js_set(game, "params", params.getVal());
+        table_lines(tables, "params", [&](Words line) {
+            const auto name = line.next();
+            const auto index = line.index();
+            const auto value = adapter_value(index, line.index());
+
+            // A `setup.key` param of setup names also gives its name.
+            if (!line.done()) {
+                m_key_params.emplace_back(index, line.index());
+                value.set("name", native_method(Method::KeyName, static_cast<std::uint32_t>(m_key_params.size() - 1)));
+            }
+
+            params.set(name, value);
+            return false;
+        });
+
+        std::vector<jac::Object> values;
+        table_lines(tables, "entries", [&](Words line) {
+            auto& entries = m_entries.emplace_back(AdapterEntries{.name = line.next()});
+            entries.room = line.index();
+            entries.list = line.index();
+
+            while (!line.done())
+                entries.fixed.push_back(line.next());
+
+            const auto of = static_cast<std::uint32_t>(m_entries.size() - 1);
+            const auto& value = values.emplace_back(jac::Object::create(context));
+            value.set("get", native_method(Method::EntryGet, of));
+            value.set("entries", native_method(Method::Entries, of));
+            group(2).set(entries.name, value);
+            return false;
+        });
+
+        table_lines(tables, "entry", [&](Words line) {
+            auto& entries = adapter_entries(line.next());
+            auto field = line.next();
+            const auto index = line.index();
+            entries.fields.push_back({std::move(field), index, line.index()});
+            return false;
+        });
+
+        table_lines(tables, "named", [&](Words line) {
+            const auto& entries = adapter_entries(line.next());
+            const auto name = line.next();
+            const auto found = std::ranges::find(entries.fixed, name);
+            const auto of = static_cast<std::uint32_t>(&entries - m_entries.data());
+            values.at(of).set(name, entry_object(of, static_cast<std::uint32_t>(found - entries.fixed.begin())));
+            return false;
+        });
 
         table_lines(tables, "scheduled", [&](Words line) {
             auto name = line.next();
@@ -3595,6 +3690,109 @@ class JsGame final {
         js_set(game, "provisioning", value_object(Method::Provisioning).getVal());
         js_set(game, "guest", value_object(Method::GuestOn).getVal());
         return game;
+    }
+
+    /// The groups of a device adapter's `game.state`, as the rules name them.
+    static constexpr std::array adapter_groups{"local", "neighborhood", "global"};
+
+    /**
+     * What an adapter reads of value `index` of `kind`: a field's number (0) or Flag (1), a container (2), an LVar's
+     * number (3) or Flag (4), its slot `slot`, or a shared value (5), `slot` slots after `index`.
+     */
+    jac::Object adapter_value(std::uint32_t index, std::uint32_t kind, std::uint32_t slot = 0) {
+        constexpr std::array kinds{Method::Number,     Method::Flag,     Method::Size,
+                                   Method::LvarNumber, Method::LvarFlag, Method::Shared};
+        const auto method = kinds.at(kind);
+
+        if (method == Method::Size)
+            return container_object(index, false);
+
+        // An entry of a `keyed` or `indexed` LVar names its slot above the target index: both share `of`.
+        const auto lvar = method == Method::LvarNumber || method == Method::LvarFlag;
+        return value_object(method, method == Method::Shared ? index + slot : lvar ? index | slot << lvar_slot_shift : index);
+    }
+
+    AdapterEntries& adapter_entries(const std::string& name) {
+        const auto found = std::ranges::find(m_entries, name, &AdapterEntries::name);
+        if (found == m_entries.end())
+            throw std::runtime_error("invalid adapter table");
+
+        return *found;
+    }
+
+    /// The setup's names of list `list`, if the device was given them (`setup_names`).
+    const std::vector<std::string>* setup_list(std::uint32_t list) const {
+        const auto found = std::ranges::find(m_setup_names, list, &std::pair<std::uint32_t, std::vector<std::string>>::first);
+        return found == m_setup_names.end() ? nullptr : &found->second;
+    }
+
+    /// How many entries value `entries` has: its fixed names, the setup's names of its list, or its room.
+    std::uint32_t entry_count(const AdapterEntries& entries) const {
+        if (!entries.fixed.empty())
+            return static_cast<std::uint32_t>(entries.fixed.size());
+
+        const auto* names = entries.list ? setup_list(entries.list) : nullptr;
+        return names ? std::min(static_cast<std::uint32_t>(names->size()), entries.room) : entries.room;
+    }
+
+    /// The name of entry `slot`: a fixed one, the setup's, or for an `indexed` value its index.
+    std::string entry_name(const AdapterEntries& entries, std::uint32_t slot) const {
+        if (!entries.fixed.empty())
+            return entries.fixed.at(slot);
+
+        const auto* names = entries.list ? setup_list(entries.list) : nullptr;
+        return names ? names->at(slot) : std::to_string(slot);
+    }
+
+    /// The entry `key` names, by its place or its name.
+    std::uint32_t entry_slot(const AdapterEntries& entries, const jac::Value& key) const {
+        const auto count = entry_count(entries);
+
+        if (key.isNumber()) {
+            const auto at = key.template to<double>();
+            if (at >= 0 && at < count && std::floor(at) == at)
+                return static_cast<std::uint32_t>(at);
+        } else if (key.isString()) {
+            const auto name = key.toString();
+            for (std::uint32_t slot = 0; slot < count; ++slot) {
+                if (entry_name(entries, slot) == name)
+                    return slot;
+            }
+
+            // No setup at all, as the build's render check: a name the setup would give reads the first entry, as
+            // a value the setup would give reads 0. A device always has its setup's names.
+            if (entries.fixed.empty() && entries.list && !setup_list(entries.list) && count > 0)
+                return 0;
+        }
+
+        throw std::runtime_error("no entry " + key.toString() + " of " + entries.name);
+    }
+
+    /// Entry `slot` of value `of`: an object of its fields.
+    jac::Object entry_object(std::uint32_t of, std::uint32_t slot) {
+        const auto out = jac::Object::create(m_seat.machine().context());
+
+        for (const auto& [name, index, kind] : m_entries.at(of).fields)
+            out.set(name, adapter_value(index, kind, slot));
+
+        return out;
+    }
+
+    /// `entries()` of value `of`: `{ name, index, value }` of each entry, in order.
+    jac::Array entry_list(std::uint32_t of) {
+        const auto context = m_seat.machine().context();
+        const auto out = jac::Array::create(context);
+        const auto& entries = m_entries.at(of);
+
+        for (std::uint32_t slot = 0; slot < entry_count(entries); ++slot) {
+            const auto item = jac::Object::create(context);
+            item.set("name", entry_name(entries, slot));
+            item.set("index", static_cast<double>(slot));
+            item.set("value", entry_object(of, slot));
+            out.set(slot, item);
+        }
+
+        return out;
     }
 
     /// An object whose `get` gives a value.
@@ -3946,6 +4144,16 @@ class JsGame final {
             return jac::Value::from(context, m_provisioning);
         case Method::GuestOn:
             return m_guest && *m_guest ? guest_object(**m_guest) : jac::Value::undefined(context);
+        case Method::EntryGet:
+            return entry_object(container, entry_slot(m_entries.at(container), a));
+        case Method::Entries:
+            return entry_list(container);
+        case Method::KeyName: {
+            const auto [field, list] = m_key_params.at(container);
+            const auto* names = setup_list(list);
+            const auto at = operand(field);
+            return names && at < names->size() ? jac::Value::from(context, (*names)[at]) : jac::Value::undefined(context);
+        }
         case Method::Event: {
             if (container == 0 || container > m_event_count || arguments.size() != m_events[container - 1].adapter_inputs)
                 throw std::runtime_error("event " + std::to_string(container) + " given the wrong number of inputs");

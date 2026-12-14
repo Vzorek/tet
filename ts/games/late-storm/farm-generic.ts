@@ -7,5 +7,5 @@ defineAdapter<typeof farm>(game => ({
     harvest: () => game.events.harvest(),
     call: () => game.events.call(),
   },
-  render(_event, api) { const paused = game.paused.get(); api.text(`${paused ? "paused " : ""}grain=${game.state.grain.get()} stormy=${game.state.stormy.get()}`); },
+  render(_event, api) { const paused = game.paused.get(); api.text(`${paused ? "paused " : ""}grain=${game.state.local.grain.get()} stormy=${game.state.local.stormy.get()}`); },
 }));

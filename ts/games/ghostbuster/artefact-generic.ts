@@ -12,8 +12,8 @@ defineAdapter<typeof artefact>(game => ({
     enter: () => game.events.empty(),
   },
   render(_event, api) {
-    const charge = game.state.charge.get();
-    api.text(`${charge * 100 >= game.params.goal.get() * game.params.capacity.get() ? "green" : "red"} charge=${charge} chargeRate=${game.state.chargeRate.get()} ` +
-      `beams=${game.state.beams.get()} drainRate=${game.state.drainRate.get()}`);
+    const charge = game.state.local.charge.get();
+    api.text(`${charge * 100 >= game.params.goal.get() * game.params.capacity.get() ? "green" : "red"} charge=${charge} chargeRate=${game.state.local.chargeRate.get()} ` +
+      `beams=${game.state.local.beams.get()} drainRate=${game.state.local.drainRate.get()}`);
   },
 }));

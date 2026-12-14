@@ -8,6 +8,6 @@ defineAdapter<typeof game>(game => ({
     "award-blue": () => game.events.award(1),
   },
   render(_event, api) {
-    api.text(`open=${game.state.open.get()} awards=${game.state.awards.get()}`);
+    api.text(`open=${game.state.local.open.get()} awards=${game.state.local.awards.get()}`);
   },
 }));

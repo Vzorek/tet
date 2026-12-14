@@ -1,9 +1,9 @@
 import { defineAdapter } from "../authoring.js";
-import type { stall } from "./game.js";
+import type { stall, game } from "./game.js";
 
 // The bench console (devices/semaphore): `tap` hits.
-defineAdapter<typeof stall>(game => ({
+defineAdapter<[typeof stall, typeof game]>(game => ({
   on: { tap: () => game.events.hit() },
-  render: (_event, api) => api.text(JSON.stringify({ paused: game.paused.get(), hp: game.global.hp.get(), pot: game.global.pot.get(),
-    hits: game.state.hits.get(), coins: game.state.coins.get() })),
+  render: (_event, api) => api.text(JSON.stringify({ paused: game.paused.get(), hp: game.state.global.hp.get(), pot: game.state.global.pot.get(),
+    hits: game.state.local.hits.get(), coins: game.state.local.coins.get() })),
 }));

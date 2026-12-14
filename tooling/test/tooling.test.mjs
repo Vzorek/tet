@@ -168,7 +168,7 @@ export default definePackage({ classes: [], adapters: { game: { generic: "./game
   project.files["game-generic.ts"] = `import { defineAdapter } from "./authoring.js";
 import type { game } from "./game.js";
 
-defineAdapter<typeof game>(game => ({ on: {}, render: (_event, api) => api.text(game.paused.get() ? "Paused" : "Ticks: " + game.state.ticks.get()) }));
+defineAdapter<typeof game>(game => ({ on: {}, render: (_event, api) => api.text(game.paused.get() ? "Paused" : "Ticks: " + game.state.local.ticks.get()) }));
 `;
   project.files["setup.ts"] = `import { defineSetup } from "./authoring.js";
 import * as rules from "./game.js";

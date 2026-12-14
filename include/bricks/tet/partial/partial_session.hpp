@@ -167,6 +167,7 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
         m_game = bayou::load_class<Game>(*index, code, own->class_index,
                                          index->adapter_range(own->class_index, m_resident.device_type), engine);
         m_game->bind(m_resident.bind);
+        m_game->setup_names(m_setup.names);
         m_slots = lvar_slots(*m_game);
         m_carrier = std::make_unique<StateCarrier>(m_resident.random, m_slots, plan);
 

@@ -10,6 +10,6 @@ defineAdapter<typeof player>(game => ({
   },
   render(_event, api) {
     const paused = game.paused.get();
-    api.text(`${paused ? "paused " : ""}ecto=${game.state.ecto.get()} score=${game.state.score.get()}`);
+    api.text(`${paused ? "paused " : ""}ecto=${game.state.local.ecto.get()} score=${game.state.global.score.get()}`);
   },
 }));

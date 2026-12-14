@@ -261,12 +261,13 @@ test("an invariant reads one in the game's state", async () => {
   assert.deepEqual(broken(1000, 1), ["not whole", "damage", "as made"]);
 });
 
-test("a class's adapter shows one, by its name", async () => {
-  const show = (name: string) => `import { defineAdapter } from ${JSON.stringify(authoring)};
-import type { a } from "./game.js";
-defineAdapter<typeof a>(game => ({ on: {}, render: (_event, api) => api.text("" + ${name}) }));`;
+test("a class's adapter shows one, by its name, once it names the game", async () => {
+  const show = (name: string, adapter = "[typeof a, typeof game]") => `import { defineAdapter } from ${JSON.stringify(authoring)};
+import type { a, game } from "./game.js";
+defineAdapter<${adapter}>(game => ({ on: {}, render: (_event, api) => api.text("" + ${name}) }));`;
   const of = (cls: string) => `adapters: { ${cls}: { generic: "./view.ts" } }`;
-  assert.deepEqual((await build(hp, "", of("a"), show("game.global.hp.get()"))).errors, []);
-  await refused(hp, "", /The game has no value "ph"/, of("a"), show("game.global.ph.get()"));
-  assert.deepEqual((await build(hp, "", of("game"), show("(({ global: { hp } }) => hp.get())(game)"))).errors, []);
+  assert.deepEqual((await build(hp, "", of("a"), show("game.state.global.hp.get()"))).errors, []);
+  await refused(hp, "", /Property 'ph' does not exist/, of("a"), show("game.state.global.ph.get()"));
+  await refused(hp, "", /Property 'global' does not exist/, of("a"), show("game.state.global.hp.get()", "typeof a"));
+  assert.deepEqual((await build(hp, "", of("game"), show("(({ global: { hp } }) => hp.get())(game.state)", "typeof game"))).errors, []);
 });

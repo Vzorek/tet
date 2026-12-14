@@ -11,18 +11,18 @@ const white = 0xffffff;
 
 defineAdapter<typeof player, "robodeck">(game => ({
   on: {
-    boot: () => game.state.carrying.get() ? game.events.claim() : game.events.pick(),
+    boot: () => game.state.neighborhood.carrying.get() ? game.events.claim() : game.events.pick(),
     up_pressed: () => game.events.score(),
   },
   render(_event, api) {
     const paused = game.paused.get();
     const team = colours[game.params.team.get()];
-    if (game.state.finished.get()) {
-      api.panel.fill(colours[game.state.winner.get()]);
+    if (game.state.local.finished.get()) {
+      api.panel.fill(colours[game.state.local.winner.get()]);
     } else {
       api.panel.fill(0);
       api.panel.rect(0, 0, 64, 6, team);
-      if (game.state.carrying.get() && !paused) {
+      if (game.state.neighborhood.carrying.get() && !paused) {
         api.panel.rect(14, 14, 4, 44, white);
         api.panel.rect(18, 14, 32, 20, team);
       }

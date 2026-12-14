@@ -6,6 +6,6 @@ defineAdapter<typeof player>(game => ({
   on: { claim: () => game.events.claim() },
   render(_event, api) {
     const paused = game.paused.get();
-    api.text(`${paused ? "paused " : ""}heard=${game.state.heard.get()} last=${game.state.last.get()}`);
+    api.text(`${paused ? "paused " : ""}heard=${game.state.local.heard.get()} last=${game.state.local.last.get()}`);
   },
 }));

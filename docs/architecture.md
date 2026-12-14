@@ -94,6 +94,7 @@ Code and hardware:
 - **Arithmetic.** A class's code carries the functions of [arithmetic](rules.md#arithmetic) (`__s`, `__div`, `__mod`, `__w`) only if its rules or a message it makes compute with `plus`, `minus`, `times`, `div` or `mod`, or write a computed number; `least`, `most` and `clamp` are `Math.min` and `Math.max`. `arithmeticFunctions` (`runtime-game.ts`).
 - **Trade names.** A transaction side's name, which the render of a failed trade gets, is in the code only for an initiator of a class that is not a guest: no other side's failure is rendered. The code's bytes and each function the runtime exports cost every class memory, so a transaction's words share one export (`transactionData`) and its four parts two (`respond`, `settled`). `partialGameSource` (`runtime-game.ts`), `JsGame::install`.
 - **Physical state.** The adapter's poll runs only when a rule reads a physical value and the hardware changed since. `polled` (`partial/interactions.hpp`).
+- **Adapter reads.** An adapter's tables list only the state, entries, params, events and timers whose names its code writes out, and the device makes an object for each of those only; it keeps the setup's names only of a list whose entries or `setup.key` param it reads. `readTables` (`adapter-core.ts`), `JsGame::adapter_game`, `JsGame::setup_names`; [screens](screens.md#the-devices-state).
 
 The state carrier's Trickle runs in every session, also for a class with no LVar and nothing to advertise.
 

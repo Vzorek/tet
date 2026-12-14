@@ -5,6 +5,6 @@ import type { ghost } from "./game.js";
 defineAdapter<typeof ghost>(game => ({
   on: {},
   render(_event, api) {
-    api.text(`health=${game.state.health.get()} soul=${game.state.soul.get()}`);
+    api.text(`health=${game.state.local.health.get()} soul=${game.state.local.soul.get()}`);
   },
 }));

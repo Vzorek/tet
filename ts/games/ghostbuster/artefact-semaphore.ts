@@ -15,7 +15,7 @@ defineAdapter<typeof artefact, "semaphore">(game => ({
     chord: () => game.events.empty(),
   },
   render(_event, api) {
-    const value = game.state.charge.get(), capacity = game.params.capacity.get();
+    const value = game.state.local.charge.get(), capacity = game.params.capacity.get();
     charge(api.leds, value, capacity, value * 100 >= game.params.goal.get() * capacity ? 0x00ff00 : 0xff0000);
   },
 }));

@@ -1,15 +1,15 @@
 import type { AdapterGame } from "../authoring.js";
-import type { sink } from "./game.js";
+import type { sink, game as routing } from "./game.js";
 import { ready, timeUp, type Router } from "./router-view.js";
 
 /** The sink as its adapters show it: up to three inputs, each against what a run needs. */
-export function sinkView(game: AdapterGame<typeof sink>): Router {
-  const { params, state } = game;
-  const busy = state.busy.get();
+export function sinkView(game: AdapterGame<[typeof sink, typeof routing]>): Router {
+  const { params, state: { local, neighborhood, global } } = game;
+  const busy = local.busy.get();
   const inputs = [
-    { colour: state.in1.get(), stock: state.stock1.get(), amount: params.in1Amount.get() },
-    { colour: state.in2.get(), stock: state.stock2.get(), amount: params.in2Amount.get() },
-    { colour: state.in3.get(), stock: state.stock3.get(), amount: params.in3Amount.get() },
+    { colour: neighborhood.in1.get(), stock: local.stock1.get(), amount: params.in1Amount.get() },
+    { colour: neighborhood.in2.get(), stock: local.stock2.get(), amount: params.in2Amount.get() },
+    { colour: neighborhood.in3.get(), stock: local.stock3.get(), amount: params.in3Amount.get() },
   ];
   return {
     role: "sink",
@@ -18,9 +18,9 @@ export function sinkView(game: AdapterGame<typeof sink>): Router {
     duration: params.duration.get(),
     busy: busy > 0,
     // Read only by a render: the adapter's events read no LVar, no due time and no clock.
-    get completed() { return state.completed.get(); },
-    crashes: state.crashes.get(),
-    get won() { return game.global.won.get() > 0; },
+    get completed() { return global.completed.get(); },
+    crashes: local.crashes.get(),
+    get won() { return global.won.get() > 0; },
     ready: ready(busy, inputs),
     get due() { return game.scheduled("finish").get(); },
     get left() { return game.left.get(); },

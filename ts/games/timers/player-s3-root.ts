@@ -7,6 +7,6 @@ defineAdapter<typeof player>(game => ({
   on: { tap: () => game.events.open() },
   render(_event, api) {
     const paused = game.paused.get();
-    api.text(JSON.stringify({ paused, opened: game.state.opened.get(), score: game.state.score.get() }));
+    api.text(JSON.stringify({ paused, opened: game.state.global.opened.get(), score: game.state.global.score.get() }));
   },
 }));

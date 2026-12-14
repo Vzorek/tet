@@ -34,7 +34,7 @@ defineAdapter<typeof trader>(game => ({
       ctx.failures += 1;
       ctx.last = `${event.trade} ${event.failure}`;
     }
-    api.text(`coins=${game.state.coins.get()} gold=${game.state.gold.get()} goods=${game.state.goods.get()} ` +
-      `gems=${game.state.gems.get()} failed=${ctx.failures}${ctx.last ? ` (${ctx.last})` : ""}`);
+    api.text(`coins=${game.state.local.coins.get()} gold=${game.state.local.gold.get()} goods=${game.state.local.goods.get()} ` +
+      `gems=${game.state.local.gems.get()} failed=${ctx.failures}${ctx.last ? ` (${ctx.last})` : ""}`);
   },
 }));

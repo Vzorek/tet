@@ -7,6 +7,6 @@ defineAdapter<typeof game>(game => ({
   on: { tap: () => game.events.warn() },
   render(_event, api) {
     const paused = game.paused.get();
-    api.text(JSON.stringify({ paused, storms: game.state.storms.get() }));
+    api.text(JSON.stringify({ paused, storms: game.state.local.storms.get() }));
   },
 }));

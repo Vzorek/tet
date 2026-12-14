@@ -16,7 +16,7 @@ import type { player } from "./game.js";
 
 defineAdapter<typeof player>(game => ({
   on: { tap: () => game.events.jump() },
-  render: (event, api) => api.text(game.paused.get() ? "Paused" : "Power: " + game.state.power.get()),
+  render: (event, api) => api.text(game.paused.get() ? "Paused" : "Power: " + game.state.local.power.get()),
 }));
 ```
 
@@ -61,7 +61,7 @@ Sets what the device shows and plays, by calling `api`, its device type's method
 
 ```
 render: (event, api) => {
-  api.leds.fill(game.state.power.get() > 50 ? 0x00ff00 : 0xff0000);
+  api.leds.fill(game.state.local.power.get() > 50 ? 0x00ff00 : 0xff0000);
 }
 ```
 
@@ -78,16 +78,38 @@ A render runs on a copy of the state that is thrown away: what it does is never 
 
 It may read:
 
-- **`game.state.<field>.get()`**: the class's own state. A list has `size()`, `at(<index>)`, `last()`, `has(<value>)`.
+- **`game.state`**: the device's state, in the groups and with the names of the rules, typed as the game declares it ([below](#the-devices-state)).
 - **`game.params.<name>.get()`**: its params, and the game's: a class's adapter has those too, though its types name
-  only the class's.
-- **`game.global.<name>.get()`**: a [value of the game](state.md#values-of-the-game); a `Flag` is 1 once raised. A field of an [entry](state.md#entries) is `game.global["<value>.<name or index>.<field>"]`.
+  only the class's. A `setup.key` param of a [list the setup gives](state.md#entries) also has `name()`, its name in the setup's list.
 - **`game.time.get()`**: how long the game has run, in ms.
 - **`game.left.get()`**: how much game time is left, in ms like `game.time`, until a scheduled pause stops the game, by this device's clock: one the organizer [scheduled](sessions.md#scheduled-starts-and-pauses), or a prepared one of the [schedule](rules.md#schedule); `undefined` while none is scheduled. For a countdown.
 - **`game.scheduled("<timer>").get()`**: when a timer ends, in game time; `undefined` while it is not running.
 - **`game.paused.get()`**: whether the game takes no input: loaded but not started, or paused. How a paused game looks is the adapter's.
 - **`game.provisioning.get()`**: whether the organizer [prepares](sessions.md#provisioning) the game: for example, how to prepare a card.
 - **`game.guest.get()`**: the [card](cards.md) on a host's reader, `{ type, id, refused }`: its id once a visit read it, why the visit refused it if it did; `undefined` while none is there.
+
+### The device's state
+
+`game.state` is what the device has, as the rules name it: `game.state.local.power.get()` for `player.state.local.power`.
+
+- **`local`**, **`neighborhood`**, **`global`**: the class's own state, each group as the class declares it; the root's adapter, the game's, has the game's `local`. A number reads as a number, a `Flag` of its own as true or false, a `Sum` of its own as the device knows it. A list has `size()`, `at(<index>)`, `last()`, `has(<value>)`.
+- **The [values of the game](state.md#values-of-the-game)**, in `global` beside the class's own, once the adapter names the game after the class: `defineAdapter<[typeof station, typeof game]>`. A number each, a `Flag` 1 once raised. The game's own adapter has them by its type; a guest's has none.
+- **[Entries](state.md#entries)**: as in the rules, `teams.get(<key>).points.get()`, the key an entry's place from 0 or its name; with fixed names also `teams.red`. `teams.entries()` lists every entry in order, `{ name, index, value }`: its name the setup's for a list the setup gives, its index for an `indexed` value. A key past the entries, or a name the list lacks, stops the game with `Logic`. The build's render check has no setup: there a list's entries are its room's, named by index, and a name reads the first, as a value a setup would give reads 0.
+
+```
+defineAdapter<typeof game>(game => ({
+  on: {},
+  render: (event, api) => {
+    let board = "";
+    for (const team of game.state.global.teams.entries()) board += ` ${team.name}:${team.value.points.get()}`;
+    api.text("teams" + board);    // teams Rebels:2 Smugglers:1
+  },
+}));
+```
+
+The build lists, for each adapter, only the values, entries, params, events and timers whose names its code writes out (`readTables` in `ts/analysis/adapter-core.ts`), and the device makes nothing for the rest: a game pays only for what its adapters read. So a name only computed, `state.local["stock" + i]`, reads undefined: write the names out. The adapter keeps a copy of the setup's names only of a list whose entries or `setup.key` param it reads, from the setup the device holds: at most 32 names of at most 32 bytes, at most 16 for the entries of a value (`JsGame::setup_names`).
+
+The device's state is one object, typed and grouped as the game declares it, so that the rules and the screens read it alike: before, the class's own state was flat, and the game's values an untyped map by name, whose entries were strings such as `"teams.0.points"`, without the setup's names. A class's adapter names the game for its values, as a class's type does not know its game.
 
 ### The context
 
@@ -128,7 +150,7 @@ On a board, the root's glow, a hard error and the organizer's blink go over what
 ```
 render: (event, api) => {
   api.screen.title("Pump");
-  api.screen.body("Water: " + game.state.water.get());
+  api.screen.body("Water: " + game.state.local.water.get());
   api.screen.button("primary", "Pump", !game.paused.get());
   api.screen.button("back", "Stop");
 }
@@ -155,7 +177,7 @@ The build makes the adapter once for each type, `adapter-player-logic-v2.0.js` a
 
 ```
 render: (event, api) => {
-  for (let x = 0; x < 10; x++) api.display.set(x, 9, x < game.state.power.get() / 10 ? 0x00ff00 : 0);  // a bar
+  for (let x = 0; x < 10; x++) api.display.set(x, 9, x < game.state.local.power.get() / 10 ? 0x00ff00 : 0);  // a bar
   api.status.set(0, game.paused.get() ? 0x0000ff : 0);
 }
 ```
@@ -174,7 +196,7 @@ A `robodeck` has a 64×64 LED panel.
 ```
 render: (event, api) => {
   api.panel.fill(0);
-  api.panel.rect(0, 60, game.state.power.get() * 64 / 100, 4, 0x00ff00);  // a bar that grows
+  api.panel.rect(0, 60, game.state.local.power.get() * 64 / 100, 4, 0x00ff00);  // a bar that grows
 }
 ```
 

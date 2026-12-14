@@ -10,7 +10,7 @@
   { "action": 10, "accepted": true },
   { "action": 11, "accepted": true },
   { "action": 13, "accepted": true },
-  { "device": 0, "field": "shown", "equals": "teams 0:2 1:2 alarm=2" },
+  { "device": 0, "field": "shown", "equals": "teams Rebels:2 Smugglers:2 alarm=2" },
   { "device": 1, "field": "shown", "equals": "alarm=2 supplies=6 clear" },
   { "device": 2, "field": "shown", "equals": "alarm=2 supplies=5 clear" },
   { "device": 3, "field": "shown", "equals": "alarm=2 supplies=6 clear" },

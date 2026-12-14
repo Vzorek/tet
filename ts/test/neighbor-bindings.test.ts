@@ -724,7 +724,7 @@ test("the charging example builds, with its encounter events out of the device a
       .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
     assert.deepEqual(errors, []);
     const adapter = await readFile(join(dir, "adapter-player-generic.js"), "utf8");
-    assert.match(adapter, /"events\\tdraw\\t1\\nevents\\thome\\t4\\nevents\\tsurvey\\t7\\nevents\\twatch\\t8\\nstate\\t/);
+    assert.match(adapter, /"events\\tdraw\\t1\\nevents\\thome\\t4\\nevents\\tsurvey\\t7\\nevents\\twatch\\t8\\nlocal\\t/);
     assert.doesNotMatch(adapter, /\\t(enter|leave)_/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

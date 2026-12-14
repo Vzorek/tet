@@ -6,7 +6,7 @@ import type { pack } from "./game.js";
 defineAdapter<typeof pack>(game => ({
   on: {},
   render(_event, api) {
-    api.text(`charge=${game.state.charge.get()} beam=${game.state.beam.get()}`);
+    api.text(`charge=${game.state.local.charge.get()} beam=${game.state.neighborhood.beam.get()}`);
   },
 }));
 

@@ -54,7 +54,7 @@ Prints one line, `TET STATUS <field>=<value> ...`, and no `TET OK`. Numbers are 
 
 ### `state`
 
-Prints one line, `TET STATE <name>=<value> ...`: the class's own state as this device has it, in the order of its device adapter's tables. A number as it is, a Flag 0 or 1, a list as its size, `#<n>`. Nothing after `TET STATE` without a game, or without a device adapter. What the device shows is the board's: a render [calls](screens.md#what-a-device-can-do) its API and returns nothing to print.
+Prints one line, `TET STATE <name>=<value> ...`: the state this device has of what its device adapter reads, in the order of the adapter's tables ([screens](screens.md#the-devices-state)): its class's own, and the game's values kept as LVars. A number as it is, a Flag 0 or 1, a list as its size, `#<n>`. Nothing after `TET STATE` without a game, or without a device adapter. What the device shows is the board's: a render [calls](screens.md#what-a-device-can-do) its API and returns nothing to print.
 
 ### `peers`
 

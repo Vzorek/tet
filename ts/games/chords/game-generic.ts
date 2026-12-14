@@ -5,6 +5,6 @@ import type { game } from "./game.js";
 defineAdapter<typeof game>(game => ({
   on: {},
   render(_event, api) {
-    api.text(`plays=${game.global.plays.get()}`);
+    api.text(`plays=${game.state.global.plays.get()}`);
   },
 }));

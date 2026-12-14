@@ -133,9 +133,11 @@ test("the routing game's rg_box adapters render the box screen and make only sta
         } },
       };
       const code = await readFile(join(out, file), "utf8");
-      const tables: Record<string, Record<string, number[]>> = { state: {}, params: {}, events: {}, global: {} };
+      // The device's state of every group by name in `state`, the class's and the game's `global` also in `global`.
+      const tables: Record<string, Record<string, number[]>> = { state: {}, params: {}, events: {}, global: {}, scheduled: {} };
       for (const line of (JSON.parse(code.match(/var __tetClass = (.*);/m)![1]) as string).split("\n")) {
         const [part, name, ...entry] = line.split("\t");
+        if (part === "local" || part === "neighborhood" || part === "global") tables.state[name] = entry.map(Number);
         if (tables[part]) tables[part][name] = entry.map(Number);
       }
       runInNewContext(code, context);
@@ -172,7 +174,7 @@ test("the routing game's rg_box adapters render the box screen and make only sta
     // Running, the bar counts down to the rules' own due time of `finish`, which a restart keeps; nothing finishes by
     // hand, the rules schedule it. The completed runs are the class's Sum.
     a.values.set(a.tables.state.busy[0], 1);
-    a.values.set(a.tables.state.finish__due[0], 2500);
+    a.values.set(a.tables.scheduled.finish[0], 2500);
     a.clock.now = 500;
     assert.equal((a.render(false)).status!.countdownSeconds, 2);
     a.clock.now = 1600;

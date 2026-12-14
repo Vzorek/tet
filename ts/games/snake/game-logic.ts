@@ -19,8 +19,8 @@ defineAdapter<typeof game, "logic">(game => {
     render(_event, api) {
       const paused = game.paused.get();
       const { display, status } = picture({
-        body: cells(game.state.body), food: game.state.food.get(), playing: game.state.playing.get(),
-        rounds: game.state.rounds.get(), score: game.state.score.get(),
+        body: cells(game.state.local.body), food: game.state.local.food.get(), playing: game.state.local.playing.get(),
+        rounds: game.state.local.rounds.get(), score: game.state.local.score.get(),
       }, paused);
       for (let i = 0; i < 100; i++) api.display.set(i % 10, Math.floor(i / 10), parseInt(display[i], 16));
       for (let i = 0; i < 5; i++) api.status.set(i, parseInt(status[i], 16));

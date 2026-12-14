@@ -8,6 +8,6 @@ defineAdapter<typeof player>(game => ({
     strum: () => game.events.strum(),
   },
   render(_event, api) {
-    api.text(`buttons=${game.state.buttons.get()} chords=${game.state.chords.get()} strums=${game.state.strums.get()}`);
+    api.text(`buttons=${game.state.local.buttons.get()} chords=${game.state.local.chords.get()} strums=${game.state.local.strums.get()}`);
   },
 }));

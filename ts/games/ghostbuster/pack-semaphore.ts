@@ -8,7 +8,7 @@ import { charge } from "./semaphore-screen.js";
 defineAdapter<typeof pack, "semaphore">(game => ({
   on: {},
   render(_event, api) {
-    charge(api.leds, game.state.charge.get(), game.params.capacity.get(), game.state.beam.get() ? 0x4b6432 : 0xff0000);
+    charge(api.leds, game.state.local.charge.get(), game.params.capacity.get(), game.state.neighborhood.beam.get() ? 0x4b6432 : 0xff0000);
   },
 }));
 

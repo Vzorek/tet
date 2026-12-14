@@ -11,6 +11,6 @@ defineAdapter<typeof player>(game => ({
   render(_event, api) {
     const paused = game.paused.get();
     const team = game.params.team.get() === 0 ? "red" : "blue";
-    api.text(`${paused ? "paused " : ""}${team} ${gauge(game.state.health.get(), 100)} ${game.state.score.get()}`);
+    api.text(`${paused ? "paused " : ""}${team} ${gauge(game.state.local.health.get(), 100)} ${game.state.global.score.get()}`);
   },
 }));

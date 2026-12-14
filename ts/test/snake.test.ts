@@ -136,7 +136,7 @@ async function leds(state: { body?: number[]; rounds: number; playing: number; s
   const field = (name: string) => name === "body" ? ring(state.body ?? []) : { get: () => (state as unknown as Record<string, number>)[name] };
   let render: (event: object, api: object, ctx: object, dt: number) => unknown = () => undefined;
   const api = {
-    game: () => ({ state: new Proxy({}, { get: (_, name: string) => field(name) }), params: {}, events: {},
+    game: () => ({ state: { local: new Proxy({}, { get: (_, name: string) => field(name) }) }, params: {}, events: {},
       paused: { get: () => paused } }),
     adapter: () => {},
     renderer: (fn: typeof render, self: object) => { render = fn.bind(self); },

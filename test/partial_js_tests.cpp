@@ -797,7 +797,7 @@ void adapter_game() {
     )";
     const std::string adapter = R"(
         (function(n) {
-            var tables = "events\tgo\t1\nevents\tscore\t2\nstate\tgold\t0\t0\nstate\topen\t1\t1\nstate\tseen\t0\t2\n" +
+            var tables = "events\tgo\t1\nevents\tscore\t2\nlocal\tgold\t0\t0\nlocal\topen\t1\t1\nlocal\tseen\t0\t2\n" +
                 "params\tprice\t0\t0\nphysical\tbattery\ttrigger";
             var game = n.game(tables), reads = {};
             var adapter = {
@@ -806,11 +806,11 @@ void adapter_game() {
                     go: function() { return game.events.go(); },
                     score: function() { return game.events.score(7); },
                     bad: function() { return game.events.score(); },
-                    write: function(now) { adapter.last = "write" + now; game.state.seen.append(1); },
+                    write: function(now) { adapter.last = "write" + now; game.state.local.seen.append(1); },
                     none: 1
                 },
                 render: function(event, api) {
-                    var s = game.state;
+                    var s = game.state.local;
                     api.text([this.last, s.gold.get(), s.open.get(), game.params.price.get(), s.seen.size(), s.seen.at(0),
                             s.seen.last(), s.seen.has(9), game.time.get(), typeof n.set, typeof s.seen.append].join(" "));
                 }
@@ -865,6 +865,78 @@ void adapter_game() {
     require(words[0] == 100 && words[1] == 1);
     require(fails([&] { game.poll(3, sensors, words); }, "no reading none"));
     require(fails([&] { game.poll(4, sensors, words); }, "no number for battery"));
+}
+
+/**
+ * A device adapter's entries of a `keyed` value of the game (docs/screens.md): `teams`, named by the setup's list 77,
+ * and `bases`, named red and blue, both read from one LVar of three slots, code 131075, as this device heard it; and the
+ * param `team`, one of list 77. Without the setup's names, the entries are the room's, by index, and the param has no
+ * name; with them, the setup's.
+ */
+void adapter_entries() {
+    const std::string logic = R"(
+        (function(n) {
+            n.configure(false, 1, @FORMAT@);
+            n.field([0, 0, 3, 0, 1, 0, 1, 0, 0, 1, 1, 0]);
+            n.target([0, 0, 4294967295, 0, 0, 0, 131075, 1, 0, 4, 0, 0], 2, 3, false);
+            n.install(function() { return true; });
+        })(__mjaculusModules["tet-bayou"]);
+    )";
+    const auto adapter_of = [](const std::string& render) {
+        return R"(
+            (function(n) {
+                var game = n.game("params\tteam\t0\t0\t77\nentries\tteams\t3\t77\nentry\tteams\tpoints\t0\t3\n" +
+                    "entries\tbases\t3\t0\tred\tblue\nentry\tbases\tpoints\t0\t3\nnamed\tbases\tblue");
+                n.adapter({});
+                n.renderer(function(event, api) {
+                    var teams = game.state.global.teams, bases = game.state.global.bases;
+                    api.text()" + render + R"();
+                });
+            })(__mjaculusModules["tet-bayou"]);
+        )";
+    };
+    struct Names {
+        std::uint32_t key;
+        std::vector<std::string> names;
+    };
+    Heard heard;
+    heard.lvars[{131075, 1}] = 5;
+    heard.lvars[{131075, 2}] = 7;
+    const auto shown = [&](Game& game) {
+        auto text = std::make_shared<std::string>();
+        game.bind([text](bricks::tet::RenderApi& api) {
+            api.method("text", [text](std::string value) { *text = std::move(value); });
+        });
+        game.render(game.initial(), {}, {}, {}, 0, &heard);
+        return *text;
+    };
+
+    const auto listed = R"((function() {
+        var list = [], entries = teams.entries();
+        for (var i = 0; i < entries.length; ++i)
+            list.push(entries[i].name + ":" + entries[i].index + ":" + entries[i].value.points.get());
+        return [list.join(","), teams.get(1).points.get(), bases.blue.points.get(), bases.get("red").points.get(),
+            bases.entries().length, typeof bases.Foxes, game.params.team.get(), game.params.team.name()].join(" ");
+    })())";
+    Game game(versioned(logic), adapter_of(listed));
+    require(shown(game) == "0:0:0,1:1:5,2:2:7 5 5 0 2 undefined 1 ");
+
+    // Only the lists the adapter reads are kept: 78 is nobody's.
+    game.setup_names(std::vector<Names>{{78, {"A", "B", "C"}}, {77, {"Foxes", "Owls"}}});
+    require(shown(game) == "Foxes:0:0,Owls:1:5 5 5 0 2 undefined 1 Owls");
+
+    // A key past the setup's entries, or a name it lacks, stops the render.
+    const auto fails = [&](const std::string& key) {
+        Game other(versioned(logic), adapter_of("\"\" + teams.get(" + key + ").points.get()"));
+        other.setup_names(std::vector<Names>{{77, {"Foxes", "Owls"}}});
+        try {
+            shown(other);
+        } catch (const std::exception&) {
+            return true;
+        }
+        return false;
+    };
+    require(!fails("1") && !fails("\"Owls\"") && fails("2") && fails("\"Bears\"") && fails("0.5"));
 }
 
 /// The shared value `lights` of `views_logic` as a device shows it, `on` or off.
@@ -1962,6 +2034,7 @@ int main(int argc, char** argv) {
     devices_table_checked();
     containers();
     adapter_game();
+    adapter_entries();
     global_device();
     random_draws();
     stuck_schedules();

@@ -10,7 +10,7 @@ defineAdapter<typeof player>(game => ({
   },
   render(_event, api) {
     const paused = game.paused.get();
-    api.text(`${paused ? "paused " : ""}finished=${game.state.finished.get()} winner=${game.state.winner.get()} ` +
-      `bonuses=${game.state.bonuses.get()} last=${game.state.last.get()}`);
+    api.text(`${paused ? "paused " : ""}finished=${game.state.local.finished.get()} winner=${game.state.local.winner.get()} ` +
+      `bonuses=${game.state.local.bonuses.get()} last=${game.state.local.last.get()}`);
   },
 }));

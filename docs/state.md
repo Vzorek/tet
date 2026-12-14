@@ -165,7 +165,7 @@ player.on("take", game.state.global.bases.get(2).taken.raise());
 - **`.get(<key>)`**: an entry. `<key>` is one of the names, as `teamNames[1]`, an index, a `setup.key(<names>)` param, or on the root a value of a request or input declared `event.key(<names>)`. With fixed names, also `teams.red`.
 - The build refuses a name or index that a setup may not have: `teamNames[5]` when a setup may give only 2 names.
 - Not set whole. Only in the game's `global`.
-- **In a device adapter**: `game.global["teams.red.points"].get()`, `game.global["bases.2.taken"].get()`: the value, its name or index, the field.
+- **In a device adapter**: as in the rules, `game.state.global.teams.get(1).points.get()`, `teams.red`, and `teams.entries()`, each entry with its name, the setup's for a `setup.names` list ([screens](screens.md#the-devices-state)).
 
 NOTE: the names of `setup.names` are the setup's. The setup gives `min` to `max` different names of 1 to 32 bytes, and every `setup.key` value is one of them.
 
@@ -209,7 +209,7 @@ NOTE: a request's rule tests a value as the root knows it when the request arriv
   scout.on(look, run(({ inputs, api }) => api.add.hp(inputs.hp > 500 ? 1 : 5)));
   ```
 
-- **In a device adapter**: `game.global.hp.get()`. The screen follows a change within a second.
+- **In a device adapter**: `game.state.global.hp.get()`, once the adapter names the game ([screens](screens.md#the-devices-state)). The screen follows a change within a second.
 - **In an invariant**: `state.hp` in one of the game, `game.state.global.hp` in `total` and the like.
 
 ### Order

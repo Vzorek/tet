@@ -217,7 +217,7 @@ const badge = `
     },
     render(_event, api) {
       const team: number = game.params.team.get();
-      api.text(\`\${game.paused.get() ? "paused " : ""}\${label(team)} \${pad(game.state.points.get())}\`);
+      api.text(\`\${game.paused.get() ? "paused " : ""}\${label(team)} \${pad(game.state.local.points.get())}\`);
     },
   }));
 `;
@@ -278,7 +278,7 @@ test("device adapters reject asynchronous code, logic imports, foreign device ad
     ["foreign", { "game.ts": adapterGame.replace(`player: {`, `game: { generic: "./adapters/game.ts" }, player: {`),
       "adapters/game.ts": `import "./badge.js";\n` }, /is the device adapter of class "player"; import shared helpers instead/],
     ["unknown event", { "adapters/badge.ts": badge.replace("game.events.find()", "game.events.lose()") }, /Class "player" has no event "lose"/],
-    ["types", { "adapters/badge.ts": badge.replace("game.state.points.get()", "game.params.points.get()") },
+    ["types", { "adapters/badge.ts": badge.replace("game.state.local.points.get()", "game.params.points.get()") },
       /badge\.ts.*error TS2339: Property 'points' does not exist/],
     ["arity", { "adapters/badge.ts": badge.replace("game.events.find()", "game.events.score()") }, /Event "score" of class "player" takes 1 recorded inputs/],
     ["leftover", { "adapters/badge.ts": badge.replace("on: {", "input: () => undefined, on: {") }, /not assignable to type 'undefined'/],

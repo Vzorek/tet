@@ -232,7 +232,7 @@ defineAdapter<typeof player>(game => ({
   on: { discover: () => game.events.discover() },
   render(_event, api) {
     api.text((game.paused.get() ? "Paused · " : "Playing · ") +
-      "Discoveries: " + game.state.discoveries.get());
+      "Discoveries: " + game.state.local.discoveries.get());
   },
 }));
 `,

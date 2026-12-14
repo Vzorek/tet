@@ -22,7 +22,7 @@ defineAdapter<typeof player>(game => ({
     ctx.since = ctx.pressed ? 0 : ctx.since + dt;
     ctx.pressed = false;
     api.text(`${game.paused.get() ? "paused " : ""}t=${game.time.get()} presses=${ctx.presses} since=${ctx.since} ` +
-      `opened=${game.state.opened.get()} score=${game.state.score.get()}`);
+      `opened=${game.state.global.opened.get()} score=${game.state.global.score.get()}`);
     return 1000;
   },
 }));

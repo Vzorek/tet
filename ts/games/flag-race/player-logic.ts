@@ -10,7 +10,7 @@ const white = 0xffffff;
 
 defineAdapter<typeof player, "logic">(game => ({
   on: {
-    left_enter_pressed: () => game.state.carrying.get() ? game.events.claim() : game.events.pick(),
+    left_enter_pressed: () => game.state.neighborhood.carrying.get() ? game.events.claim() : game.events.pick(),
     right_enter_pressed: () => game.events.score(),
   },
   render(_event, api) {
@@ -18,11 +18,11 @@ defineAdapter<typeof player, "logic">(game => ({
     const team = colours[game.params.team.get()];
     api.status.fill(team);
 
-    if (game.state.finished.get()) {
-      api.display.fill(colours[game.state.winner.get()]);
+    if (game.state.local.finished.get()) {
+      api.display.fill(colours[game.state.local.winner.get()]);
     } else {
       api.display.fill(0);
-      if (game.state.carrying.get() && !paused) {
+      if (game.state.neighborhood.carrying.get() && !paused) {
         for (let y = 1; y < 9; y++) api.display.set(2, y, white);
         for (let y = 1; y < 5; y++)
           for (let x = 3; x < 8; x++) api.display.set(x, y, team);

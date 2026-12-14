@@ -5,6 +5,6 @@ import type { game } from "./game.js";
 defineAdapter<typeof game>(game => ({
   on: { warn: () => game.events.warn() },
   render(_event, api) {
-    api.text(`storms=${game.state.storms.get()}`);
+    api.text(`storms=${game.state.local.storms.get()}`);
   },
 }));

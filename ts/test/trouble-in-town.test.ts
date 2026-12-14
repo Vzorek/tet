@@ -31,5 +31,5 @@ test("trouble in town: a station that missed a disaster drops what it made in it
   assert.ok(of("Smithy").includes("51 s, Smithy: alarm=0 supplies=4 disaster"));
   assert.ok(of("Smithy").includes("81 s, Smithy: alarm=2 supplies=4 clear"));
   // The board counts the Mill's task, made out of reach, once it hears it.
-  assert.ok(of("Square").includes("67 s, Square: teams 0:2 1:1 alarm=0"));
+  assert.ok(of("Square").includes("67 s, Square: teams Rebels:2 Smugglers:1 alarm=0"));
 });

@@ -602,7 +602,7 @@ export interface CounterField<S extends FieldScope = FieldScope> extends Readabl
 }
 /**
  * A value of the game (docs/state.md): any device's event may change it, and reads what its device knows of it. A
- * screen reads `game.global.<name>`. With a partial root, only `atLeast` tests it.
+ * screen reads `game.state.global.<name>`. With a partial root, only `atLeast` tests it.
  */
 export interface SharedField {
   atLeast(value: U32PredicateOperand): Predicate;
@@ -1155,24 +1155,72 @@ export interface AdapterEvents {
 export interface AdapterValue<T> {
   get(): T;
 }
-/** The values of the game by name. */
-export interface AdapterShared {
-  readonly [value: string]: AdapterValue<number>;
-}
-/** The class's params; not those the build fixes, which an adapter that needs one imports from where the game names it. */
-export type AdapterParams<C> = C extends { readonly params: infer H } ? {
-  readonly [K in keyof H as H[K] extends ReadableField<any> ? K : never]: AdapterValue<H[K] extends ReadableField<infer T> ? T : never>;
-} : never;
 /**
- * Numeric state, device ids and containers, and the class's own Flags and Sums: a Flag as a boolean, a
- * Sum as its value as this device knows it.
+ * The class an adapter of `C` serves: `C` itself, a class or the game, or the first of `[class, game]`, which an adapter
+ * that reads the game's values names (`defineAdapter<[typeof station, typeof game]>`).
  */
-export type AdapterState<C> = C extends DeviceClass<infer S, any, any> ? AdapterValues<AllGroups<S>>
-  : C extends Game<infer S, any> ? AdapterValues<Group<S, "local">> : never;
+export type AdapterClassOf<C> = C extends readonly [infer K, unknown] ? K : C;
+/** The game whose values an adapter of `C` reads: the second of `[class, game]`, or `C` if it is the game; a guest's none. */
+type AdapterGameOf<C> = C extends readonly [infer K, infer G]
+  ? [K extends { readonly [classTypingBrand]?: infer B } ? NonNullable<B> : never] extends [{ readonly guest: true }] ? never : G
+  : C;
+/**
+ * The class's params; not those the build fixes, which an adapter that needs one imports from where the game names it.
+ * A `setup.key` param of setup names also has its name (`AdapterKey`).
+ */
+export type AdapterParams<C> = C extends { readonly params: infer H } ? {
+  readonly [K in keyof H as H[K] extends ReadableField<any> ? K : never]: H[K] extends KeyField<SetupNames> ? AdapterKey
+    : AdapterValue<H[K] extends ReadableField<infer T> ? T : never>;
+} : never;
+/** A `setup.key` param of a list of setup names: its place in the list, and `name()`, its name in the setup's list. */
+export interface AdapterKey extends AdapterValue<number> {
+  name(): string;
+}
+/**
+ * The device's state in the groups and with the names of the rules (docs/screens.md): the class's own `local`,
+ * `neighborhood` and `global` state, its Flags as booleans and its Sums as this device knows them; and in `global` the
+ * game's values, if the adapter names the game. The root's adapter, the game's, has the game's `local` and `global`.
+ */
+export type AdapterState<C> = AdapterGroups<AdapterClassOf<C>> & AdapterGameState<AdapterGameOf<C>>;
+type AdapterGroups<C> = C extends DeviceClass<infer S, any, any>
+  ? { readonly [G in keyof S & FieldScope]: AdapterValues<S[G]> }
+  : C extends Game<infer S, any> ? { readonly [G in keyof S & "local"]: AdapterValues<S[G]> } : Record<never, never>;
+type AdapterGameState<G> = [G] extends [Game<infer S, any>]
+  ? S extends { readonly global: infer M } ? { readonly global: AdapterShared<M> } : Record<never, never>
+  : Record<never, never>;
 type AdapterValues<S> = {
   readonly [K in keyof S as S[K] extends SharedValueCodec<any> | KeyedCodec<any, any> | IndexedCodec<any> ? never : K]:
     S[K] extends ContainerCodec<any, any> ? AdapterContainer : S[K] extends FlagCodec ? AdapterValue<boolean> : AdapterValue<number>;
 };
+/**
+ * The game's values as this device shows them: a number each, a Flag 1 once raised, else 0; and the entries of a
+ * `keyed` or `indexed` value.
+ */
+export type AdapterShared<M> = {
+  readonly [K in keyof M]: M[K] extends KeyedCodec<infer F, infer L> ? AdapterKeyed<F, L>
+    : M[K] extends IndexedCodec<infer F> ? AdapterIndexed<F> : AdapterValue<number>;
+};
+/** An entry's fields: `teams.get(0).points.get()`. */
+export type AdapterEntry<F> = { readonly [K in keyof F]: AdapterValue<number> };
+/** An entry as `entries()` lists it: its name (an `indexed` one's is its index), its place from 0, its fields. */
+export interface AdapterEntryItem<F> {
+  readonly name: string;
+  readonly index: number;
+  readonly value: AdapterEntry<F>;
+}
+/** An `indexed` value: `bases.get(2)`, and `entries()`, each entry in order. */
+export interface AdapterIndexed<F> {
+  get(index: number): AdapterEntry<F>;
+  entries(): AdapterEntryItem<F>[];
+}
+/**
+ * A `keyed` value: `get` an entry by its place or its name, and `entries()`, each in order with its name, the setup's for
+ * a list of setup names; for fixed names, also `teams.red`. A key past the entries stops the game with `Logic`.
+ */
+export type AdapterKeyed<F, L> = {
+  get(key: number | (L extends readonly string[] ? L[number] : string)): AdapterEntry<F>;
+  entries(): AdapterEntryItem<F>[];
+} & (L extends readonly string[] ? { readonly [N in L[number]]: AdapterEntry<F> } : Record<never, never>);
 /** A container as a device adapter reads it, without allocating: `at` and `last` past its size are undefined. */
 export interface AdapterContainer {
   size(): number;
@@ -1182,7 +1230,8 @@ export interface AdapterContainer {
 }
 export interface AdapterGame<C> {
   readonly events: AdapterEvents;
-  readonly params: AdapterParams<C>;
+  readonly params: AdapterParams<AdapterClassOf<C>>;
+  /** The device's state, typed and grouped as the game declares it (`AdapterState`): `game.state.global.alarm.get()`. */
   readonly state: AdapterState<C>;
   /**
    * Game time in ms: how long the run has been running, by the timeline this device knows.
@@ -1194,8 +1243,6 @@ export interface AdapterGame<C> {
    * while none is scheduled (docs/screens.md). For a countdown on the screen; not replicated.
    */
   readonly left: AdapterValue<number | undefined>;
-  /** The values of the game, by name, as this device shows them: a Flag is 1 once raised, else 0. Untyped. */
-  readonly global: AdapterShared;
   /**
    * The game time at which this class's timer `timer` ends, from the rules' own record of it, or undefined
    * while it is not running (docs/rules.md).
@@ -1345,7 +1392,7 @@ export interface EventParameters {
 export type AdapterResult = AdapterInput | undefined | void;
 /** The handlers of `Adapter.on`: a guest class's get its host, a device class's its hardware event's parameters. */
 export type AdapterHandlers<C, T extends DeviceType | undefined> =
-  [C extends { readonly [classTypingBrand]?: infer B } ? NonNullable<B> : never] extends [{ readonly guest: true }]
+  [AdapterClassOf<C> extends { readonly [classTypingBrand]?: infer B } ? NonNullable<B> : never] extends [{ readonly guest: true }]
     ? { readonly [event: string]: (now: number, host: DeviceId | undefined, ctx: AdapterContext) => AdapterResult }
     : T extends DeviceType ? { readonly [E in keyof DeviceEvents[T]]?: (now: number, parameters: DeviceEvents[T][E], ctx: AdapterContext) => AdapterResult }
     : { readonly [event: string]: (now: number, parameters: EventParameters, ctx: AdapterContext) => AdapterResult };
@@ -1517,8 +1564,9 @@ export type PhysicalValues<C> = C extends { readonly physical: infer H } ? {
 export declare function definePoll<C>(poll: (now: number, hardware: HardwareReadings) => PhysicalValues<C>): void;
 /**
  * Register this class's device adapter, e.g. `defineAdapter<typeof player>(game => ({ ... }))`, or
- * `defineAdapter<typeof player, "logic">(...)` to type its handlers by the events of a device type or family.
- * Import the class with `import type`; device adapters cannot run game declarations.
+ * `defineAdapter<typeof player, "logic">(...)` to type its handlers by the events of a device type or family. An adapter
+ * that reads the game's values names the game after the class, `defineAdapter<[typeof player, typeof game]>`, so that
+ * `game.state.global` has them. Import the class with `import type`; device adapters cannot run game declarations.
  * Device adapters are synchronous: async functions, generators, Promise and import() are rejected.
  */
 export declare function defineAdapter<C, T extends DeviceType | undefined = undefined>(

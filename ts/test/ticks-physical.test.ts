@@ -226,7 +226,7 @@ test("the partial-packs example builds; its ticks are out of the device adapter'
       .map(item => ts.flattenDiagnosticMessageText(item.messageText, "\n"));
     assert.deepEqual(errors, []);
     const adapter = await readFile(join(dir, "adapter-pack-generic.js"), "utf8");
-    assert.match(adapter, /"events\\talarm\\t1\\nevents\\tbuy\\t2\\nevents\\tcheck\\t3\\nevents\\tsurvey\\t8\\nstate\\t/);
+    assert.match(adapter, /"events\\talarm\\t1\\nevents\\tbuy\\t2\\nevents\\tcheck\\t3\\nevents\\tsurvey\\t8\\nlocal\\t/);
     assert.doesNotMatch(adapter, /every~/);
 
     // Loaded against a stub: the poll function reads the hardware, and the runtime takes the physical fields by name.

@@ -290,6 +290,10 @@ class Host {
                                  .name = index.classes[i].name,
                                  .layout = *guest,
                                  .game = load(index, code, i, *guest, index.adapter_range(i, device_type), engine)});
+
+            // A card's param of setup names shows its name on the host (docs/screens.md).
+            if (m_setup)
+                m_classes.back().game->setup_names(m_setup->names);
         }
     }
 
