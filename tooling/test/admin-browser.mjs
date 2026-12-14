@@ -1,6 +1,6 @@
 // The root of the admin page that `tet studio` serves (docs/admin.md#the-root), in Chromium, on simulated boards: the
 // device at the USB with its switch, nothing asked as the page opens, its role changed only once the organizer has
-// agreed, the next device plugged in in its place, and a root that is unplugged waited for, or given up. Then Build and run, 40 times, each with a changed setup, on this computer as
+// agreed (as the root, the gateway, and the gateway that plays), the next device plugged in in its place, and a root that is unplugged waited for, or given up. Then Build and run, 40 times, each with a changed setup, on this computer as
 // the root: the workspace does not fill up (docs/app.md#build-and-run). Then ▶ in the app on real devices, and again after the game changed:
 // the build takes the next revision, which game.build.json then says, and the root plays it.
 import assert from "node:assert/strict";
@@ -64,6 +64,26 @@ try {
   await asking.getByRole("button", { name: "Make it the gateway" }).click();
   await page.locator('#root-use [aria-checked=true]:has-text("Use as gateway")').waitFor({ timeout: 15000 });
   assert.ok(boards["/simulated/a"].heard.includes("gateway 1"));
+
+  // As a gateway that plays: asked, agreed, the board is told `gateway 2`, the panel says so, and this computer's root
+  // reports the board's mode in its status (plays=1).
+  await uses.nth(2).click();
+  await asking.waitFor();
+  assert.match(await asking.textContent(), /Make this board a gateway that plays\?/);
+  assert.match(await asking.textContent(), /plays on as an ordinary device/);
+  await asking.getByRole("button", { name: "Make it a gateway that plays" }).click();
+  await page.locator('#root-use [aria-checked=true]:has-text("Use as gateway and play")').waitFor({ timeout: 15000 });
+  await device.locator("small", { hasText: "Gateway that plays" }).waitFor({ timeout: 15000 });
+  assert.ok(boards["/simulated/a"].heard.includes("gateway 2"));
+  assert.equal((await host.root.device()).use, "gateway-play");
+  const status = async () => (await (await fetch(host.origin + "/api/root", {
+    method: "POST",
+    headers: { "X-Bricks-Admin": "1", "Content-Type": "application/x-www-form-urlencoded" },
+    body: "op=status",
+  })).json()).observed;
+  for (let i = 0; i < 150 && !(await status())?.plays; ++i) await new Promise((done) => setTimeout(done, 100));
+  assert.equal((await status()).plays, true);
+  assert.equal((await status()).mac, "080000000001");
 
   // Unplugged, and another plugged in: the panel shows that one.
   boards["/simulated/a"].port?.close();
