@@ -356,6 +356,10 @@ class TetSimulator {
         return browser_call([&] { return engine->export_trace(); });
     }
 
+    std::string coverage() const {
+        return browser_call([&] { return engine->coverage(); });
+    }
+
   private:
     std::unique_ptr<Engine> engine;
     SimulatedRoot root{*engine};
@@ -477,7 +481,8 @@ EMSCRIPTEN_BINDINGS(tet_simulator) {
         .function("withdraw", &TetSimulator::withdraw)
         .function("command", &TetSimulator::command)
         .function("readFrame", &TetSimulator::readFrame)
-        .function("exportTrace", &TetSimulator::exportTrace);
+        .function("exportTrace", &TetSimulator::exportTrace)
+        .function("coverage", &TetSimulator::coverage);
     emscripten::function("adminExecute", &admin_execute);
     emscripten::function("inspectPackage", &inspect_package);
     emscripten::function("loadLogic", &load_logic);

@@ -644,6 +644,14 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         return m_full;
     }
 
+    /**
+     * Parts of trades this device gave up since it booted, settled by their mode as `onPart` says, by `TransactionMode`:
+     * trades that ended in doubt, for the simulator (`tet test --explore`, docs/tet.md#tet-test-folder---explore).
+     */
+    std::uint32_t given_up(bayou::TransactionMode mode) const {
+        return m_given_up[static_cast<std::size_t>(mode)];
+    }
+
     /// Trades this device started that failed since it booted, and the last of them, for the render (docs/screens.md).
     std::uint32_t failures() const {
         return m_failures;
@@ -1165,6 +1173,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     Reserve m_reserve;                ///< What a rule run sees reserved (`context`).
     bool m_event_waits = false;       ///< The next timeline event waits for the open transactions: none is added.
     std::uint32_t m_failures = 0;           ///< Trades this device started that failed (`failures`).
+    std::array<std::uint32_t, 2> m_given_up{}; ///< Parts given up, by mode (`given_up`).
     std::optional<FailedTrade> m_failure; ///< The last of them.
 
     /// A trade of type `type` this device started ended with `ending` without settling: tells the render.
@@ -1849,6 +1858,9 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             return false;
 
         m_book.remove(escrow.role, escrow.initiator, escrow.sequence);
+
+        if (ending == Ending::GivenUp)
+            ++m_given_up[static_cast<std::size_t>(side(escrow.type, escrow.role).mode)];
 
         if (trace && m_since >= snapshot_every)
             snapshot();

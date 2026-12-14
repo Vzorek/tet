@@ -122,6 +122,64 @@ trace, as its result has none.
 
 A `scenario.json` or `expectations.json` that cannot be played or checked ends the test, as does an action the engine refuses, such as an input to a device that is off or carries no device (`"device": false`). The result says why in `error`, with what was played before, and so does `.tet/trace.json`. So does a build or a test that cannot run at all, such as one whose `game.build.json` is wrong or that takes longer than two minutes.
 
+### `tet test [folder] --explore`
+
+Plays the game many times at random, to find what a scenario's few actions miss. Each run, a *seed*, plays `scenario.json`'s
+devices, cards and values, with the simulated players of `players.ts`, the way Studio's **▶** plays them: the game is made
+ready as the admin page makes it, and starts (`SimulatedGame` in `studio/simulator/game.js`). The scenario's `actions` are
+not played. In their place, from the seed alone:
+
+- each device with a class presses its buttons, and holds the ones it holds, every 1 to 15 s, among the buttons of its
+  [adapter](screens.md) and the inputs the scenario's actions give it;
+- each device other than the root takes a step of 1 to 10 m every 10 to 60 s, unless `players.ts` walks some of them:
+  then those walk, and the others stay where the scenario puts them, where `players.ts` sends its players;
+- each device loses power about once in five minutes, the root once in fifteen, for 1 to 20 s, and boots again from its
+  journal;
+- a device other than the root joins late, in the first half, about one time in three, and leaves for good, in the second
+  half, about one time in five, unless the scenario gives its `joinsAt` or `leavesAt`;
+- each card is held to a reader of a device that is on every 15 to 60 s, for 1 to 5 s, with no input or one the scenario's
+  `present` actions give.
+
+A visit that a simulated player cannot make, to a station that is off or out of reach, is not made, and is no finding.
+The radio loses nothing: the simulator has no packet loss. The organizer does nothing either: no pause, schedule step or
+correction.
+
+- **`--seeds <n>`**: seeds 1 to `n`, 10 unless said.
+- **`--minutes <m>`**: game time of each seed, 10 unless said.
+- **`--seed <s>`**: seed `s` alone, to play a finding again. A seed plays the same each time.
+
+A seed of ten minutes takes seconds. The result, in JSON:
+
+- **`findings`**: each with the `seed` and the `time`, in seconds since the start, that show it:
+  - `hardError`: a device's [error](troubleshooting.md#a-device-shows-an-error), such as `StorageFull` or `Requests`,
+    or a problem that lasts 30 s (`LASTING`): a device that has just booted waits for its setup for a few seconds, which
+    is no finding;
+  - `invariant`: one of the game's [invariants](rules.md#invariants) that did not hold on the full root, or threw
+    (`threw`);
+  - `journal`: a device whose journal took more bytes an hour than a 576 KB journal holds for the session's
+    `expectedHours`, 8 unless `definePackage` says: GAME1025 estimates this for a tick at build, this measures what play
+    writes, snapshots and all ([the journal](storage.md#the-journal));
+  - `players`: `players.ts` threw;
+  - `engine`: the game could not be made ready, or the engine failed.
+- **`neverAccepted`**: the rules, and the arms of a [`guards()`](rules.md#guardswhentest-actionelseaction), that applied
+  on no device and no card in any seed: what no button, move or visit reached. Each is a `class` and a `rule`, named as
+  in the build's names table (`names.txt`, [compiler](compiler.md)), an arm by the start of its source. A rule counts
+  once its action applied, also when its event was then refused for want of room, and a transaction's check once it
+  held. A change of a runtime param is not listed, as the organizer does nothing here; a reaction to a timeline event
+  that only the organizer's step of the [schedule](rules.md#schedule) sends is, for the same reason.
+- **`journal`**: the most bytes an hour that a device's journal took, with the `device`, the `seed`, the `hours` a 576 KB
+  journal holds of them and the `expectedHours`.
+- **`timeline`**: the most bytes of the session's [timeline](sessions.md#the-timeline) used, of its `capacity`, with the
+  `seed`.
+- **`inDoubt`**: the parts of [trades](rules.md#transactions) that a device gave up, which settled by their mode as
+  `onPart` says, `assumeFailed` or `assumeSucceeded`, over all seeds, and the seeds they were in: how often that choice
+  matters in play.
+
+Any finding fails it, with a code other than 0; `neverAccepted`, `journal`, `timeline` and `inDoubt` only inform. It runs on demand, and over a game of the tooling's tests in their suite, never at build: it takes seconds to
+minutes. The engine counts what it reports (`coverage`, `journalWritten`, `givenUp`, `timelineBytes` and `violations`
+in `simulator/engine.cpp`, by `bayou::applied_probe` and `LocalPlay::given_up`); `explore` in `tooling/src/explore.mjs`
+plays the seeds.
+
 ### `tet docs [<page>]`
 
 Prints a page of this manual, such as `tet docs rules`, or the list of them.

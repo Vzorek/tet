@@ -39,6 +39,7 @@ Leave `authoring.d.ts`, `schwi.d.ts` and `verification/` as they are.
 
 - **`tet build`**: checks the game and its setups. Read `diagnostics`; `tet docs errors` explains them. The organizer loads `.tet/setups/<number>.json` on the admin page.
 - **`tet test`**: builds it, plays the `actions`, and says which were accepted, what `changes` showed on the screens, and how the `devices` are at the end. Nothing happens until the action `start`. An input that is not accepted has a name that the screen's `on` lacks, or its rule refused it. `tet docs tet` has all of `scenario.json`'s actions and `expectations.json`.
+- **`tet test --explore`**: plays the scenario's devices over many seeds at random, with power cuts and devices that come and go, and reports hard errors, broken invariants, rules no play reached and journal use, each with the `seed` that plays it again (`--seed <s>`). `tet docs tet` says more.
 - **`tet docs [page]`**: the manual of this version of Tet, offline.
 - **`tet studio --no-open`**: prints the address and runs until it is stopped.
 

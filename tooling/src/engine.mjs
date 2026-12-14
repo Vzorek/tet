@@ -27,17 +27,21 @@ const engine = () =>
   (devices ??= import("../dist/web/wasm/tet_simulator.js").then(({ default: factory }) =>
     factory({ print: () => {}, printErr: (s) => process.stderr.write(s + "\n") }),
   ));
-export async function compile(project) {
-  await bundler;
-  const loader = await engine();
+/** TypeScript's libraries, by their path in a build: what a game and players.ts are checked against. */
+export async function typescriptLibraries() {
   const lib = dirname(require.resolve("typescript/lib/lib.es2022.d.ts"));
-  const libraries = Object.fromEntries(
+  return Object.fromEntries(
     await Promise.all(
       (await readdir(lib))
         .filter((n) => /^lib\..*\.d\.ts$/.test(n))
         .map(async (n) => ["/lib/" + n, await readFile(join(lib, n), "utf8")]),
     ),
   );
+}
+export async function compile(project) {
+  await bundler;
+  const loader = await engine();
+  const libraries = await typescriptLibraries();
   const config = JSON.parse(
     project.files["game.build.json"] ?? defaultBuildFile,
   );

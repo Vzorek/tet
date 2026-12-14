@@ -6,7 +6,7 @@ export { validateScenario, validateAction, commandLine } from "../../studio/src/
 export { DeploymentController } from "../../studio/src/deployment";
 export { rootOver } from "../../admin/offline/root-link.js";
 // What the agent session's simulated game takes from Studio's (docs/tet.md#agents-in-the-app).
-export { SimulatedGame, buttonsOf, valuesOf } from "../../studio/simulator/game.js";
+export { SimulatedGame, buttonsOf, buttonsFor, valuesOf } from "../../studio/simulator/game.js";
 export { simulatedMethods } from "../../studio/simulator/methods.js";
 export { compilePlayers } from "../../studio/src/check-players";
 export { scenarioMistakes } from "../../studio/src/scenario";

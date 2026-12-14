@@ -9,6 +9,7 @@
 #include "support/schwi_common.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cctype>
 #include <cstdio>
@@ -105,6 +106,8 @@ struct Resident {
     // What the firmware's loop watches to read the card on the reader once more (`Node::started_session`, `revisits`).
     std::uint32_t started_session = 0;
     std::uint32_t revisits = 0;
+    /// Parts of trades given up by its boots before this one, by `TransactionMode` (`LocalPlay::given_up`).
+    std::array<std::uint64_t, 2> given_up{};
 
     Resident(DeviceConfig device, std::size_t index, std::uint32_t seed)
         : config(std::move(device)), index(index), random((std::uint64_t{seed} << 32) + index) {}
@@ -152,7 +155,17 @@ struct Resident {
     }
 
     void switch_off() {
+        for (const auto mode : {bayou::TransactionMode::AssumeFailed, bayou::TransactionMode::AssumeSucceeded})
+            given_up[static_cast<std::size_t>(mode)] += given_up_now(mode);
+
         powered.reset();
+    }
+
+    /// Parts of trades given up since it booted, by `mode`.
+    std::uint64_t given_up_now(bayou::TransactionMode mode) const {
+        const auto* partial = powered ? powered->node->partial() : nullptr;
+        const auto* local = partial ? partial->local() : nullptr;
+        return local ? local->given_up(mode) : 0;
     }
 
     void bind(schwi::Context& context) {
@@ -179,6 +192,9 @@ std::string fields_json(const bayou::SessionGame& game, const bayou::SessionGame
 struct State {
     std::unique_ptr<Resident> resident;
 };
+
+/// How often each rule and arm applied, by class code and handler code (`bayou::applied_probe`): of the one engine alive.
+std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint64_t> applied;
 
 /// A card and where it lies: an NTAG in memory, which keeps what visits wrote on it.
 struct Card {
@@ -295,11 +311,15 @@ struct Engine::Impl {
         if (scenario.session)
             create_session();
 
+        applied.clear();
+        bayou::applied_probe = [](std::uint32_t class_id, std::uint32_t handler) { ++applied[{class_id, handler}]; };
         schedule_poll();
         tick();
     }
 
     ~Impl() {
+        bayou::applied_probe = nullptr;
+
         // Close full-root history files before removing their private transient directory.
         for (std::size_t i = 0; i < devices.size(); ++i)
             resident(i).switch_off();
@@ -767,7 +787,8 @@ std::string Engine::console(const std::string& line) {
 std::string Engine::read_frame() const {
     const auto& engine = *m_impl;
     std::ostringstream out;
-    out << "{\"timeMs\":" << engine.now << ",\"range\":" << engine.scenario.range << ",\"devices\":[";
+    out << "{\"timeMs\":" << engine.now << ",\"range\":" << engine.scenario.range
+        << ",\"timelineCapacity\":" << Timeline::capacity << ",\"devices\":[";
     for (std::size_t i = 0; i < engine.devices.size(); ++i) {
         if (i)
             out << ',';
@@ -791,7 +812,9 @@ std::string Engine::read_frame() const {
         if (!powered) {
             out << ",\"status\":" << (resident.config.device ? "\"Off\"" : "\"None\"") << ",\"problem\":\"\",\"active\":false,\"provisioning\":false,\"error\":null,\"shown\":null,\"told\":null,\"renderWarnings\":[],\"lit\":{},\"renders\":0,"
                    "\"inputsAccepted\":0,\"framesSent\":"
-                << resident.frames << ",\"state\":[],\"fields\":[],\"classIndex\":null}";
+                << resident.frames << ",\"journalWritten\":" << resident.journal.bytes_written << ",\"givenUp\":["
+                << resident.given_up[0] << ',' << resident.given_up[1]
+                << "],\"state\":[],\"fields\":[],\"classIndex\":null}";
             continue;
         }
 
@@ -826,13 +849,25 @@ std::string Engine::read_frame() const {
 
         out << "}"
             << ",\"renders\":" << node._renders << ",\"inputsAccepted\":" << node._events
-            << ",\"framesSent\":" << resident.frames;
+            << ",\"framesSent\":" << resident.frames << ",\"journalWritten\":" << resident.journal.bytes_written
+            << ",\"givenUp\":["
+            << resident.given_up[0] + resident.given_up_now(bayou::TransactionMode::AssumeFailed) << ','
+            << resident.given_up[1] + resident.given_up_now(bayou::TransactionMode::AssumeSucceeded)
+            << "],\"timelineBytes\":" << node.device().state().timeline.bytes();
         const bayou::SessionGame::State* state = nullptr;
         std::string fields = "[]", class_index = "null";
         if (const auto* partial = node.partial()) {
             if (const auto* root = partial->root()) {
                 state = &root->state();
-                out << ",\"timelineEvents\":" << root->timeline_events();
+                out << ",\"timelineEvents\":" << root->timeline_events() << ",\"violations\":[";
+
+                for (bool first = true; const auto& violation : partial->violations()) {
+                    out << (first ? "" : ",") << "{\"name\":" << quote(violation.name)
+                        << ",\"threw\":" << (violation.threw ? "true" : "false") << '}';
+                    first = false;
+                }
+
+                out << ']';
             } else if (const auto* local = partial->local()) {
                 state = &local->state();
                 out << ",\"timelineEvents\":" << local->timeline_events();
@@ -883,6 +918,16 @@ std::string Engine::read_frame() const {
 
     out << "]}";
     return out.str();
+}
+
+std::string Engine::coverage() const {
+    std::string out = "[";
+
+    for (const auto& [at, count] : applied)
+        out += (out.size() > 1 ? ",[" : "[") + std::to_string(at.first) + ',' + std::to_string(at.second) + ',' +
+               std::to_string(count) + ']';
+
+    return out + ']';
 }
 
 std::string Engine::export_trace() const {

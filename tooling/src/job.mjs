@@ -1,5 +1,5 @@
 import { checkExpectations, expectedFaults } from "./expectations.mjs";
-import { compile, simulate } from "./engine.mjs";
+import { compile, simulate, typescriptLibraries } from "./engine.mjs";
 /** What a file of the project holds, read as JSON; a mistake in it names the file. */
 function parsed(project, name, value) {
   try {
@@ -8,7 +8,7 @@ function parsed(project, name, value) {
     throw Error(`${name}: ${e.message ?? e}`);
   }
 }
-async function run({ project, simulate: simulated, scenario, trace, names }) {
+async function run({ project, simulate: simulated, scenario, trace, names, explore: exploring }) {
   const built = await compile(project);
   const result = {
     ok: !!built.packageBytes,
@@ -20,7 +20,21 @@ async function run({ project, simulate: simulated, scenario, trace, names }) {
     // What an agent session's simulation needs besides: the names table, and the metadata it works out the scenario's values from.
     ...(names && { names: built.names ?? "", metadata: built.metadata }),
   };
-  if (!result.ok || !simulated) return result;
+  if (!result.ok || !(simulated || exploring)) return result;
+  // Many seeds of random play instead of the scenario's actions (docs/tet.md#tet-test-folder---explore).
+  if (exploring) {
+    try {
+      if (!project.files["scenario.json"]) throw Error("scenario.json is needed");
+      const { explore } = await import("./explore.mjs");
+      const { default: factory } = await import("../dist/web/wasm/tet_simulator.js");
+      const module = await factory({ print: () => {}, printErr: (s) => process.stderr.write(s + "\n") });
+      const name = JSON.parse(project.files["game.build.json"] ?? "{}").name;
+      return Object.assign(result, await explore(module, { ...built, name }, project.files,
+        { ...exploring, libraries: await typescriptLibraries() }));
+    } catch (e) {
+      return { ...result, ok: false, error: String(e.message ?? e) };
+    }
+  }
   // A scenario or expectations that cannot be played or checked is a result too: it says why (docs/tet.md#tet-test-folder).
   try {
     const value = parsed(project, "scenario.json", scenario);

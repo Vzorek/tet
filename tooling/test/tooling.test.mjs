@@ -187,6 +187,64 @@ export default createSetup(rules, { number: 1, name: "Alone" });
   // Seven seconds of game time: a firing at each whole second, from the first after the start.
   assert.equal(run.frame.devices[0].shown, "Ticks: 7");
 });
+test("tet test --explore finds a broken invariant, and its seed plays it again", async (t) => {
+  const ws = await fixture(t),
+    { project } = await ws.read();
+  for (const name of ["players.ts", "expectations.json"]) delete project.files[name];
+  // A player banks up to three points, so two bank six together: the invariant's five is a mistake, which random play finds.
+  project.files["game.ts"] = `import { defineGame, definePackage, deviceClass, invariant, number, total } from "./authoring.js";
+
+export const game = defineGame({});
+export const player = deviceClass({ name: "player", state: { global: { banked: number({ min: 0, max: 10 }, 0) } } });
+player.on("bank", player.state.global.banked.add(1)).precondition(player.state.global.banked.atMost(2));
+player.on("jackpot", player.state.global.banked.set(0)).precondition(player.state.global.banked.atLeast(4));
+
+export default definePackage({
+  root: "full",
+  classes: [player],
+  adapters: { game: { generic: "./game-generic.ts" }, player: { generic: "./player-generic.ts" } },
+  invariants: [invariant("at most five banked", total(player.state.global.banked).atMost(5))],
+});
+`;
+  project.files["player-generic.ts"] = `import { defineAdapter } from "./authoring.js";
+import type { player } from "./game.js";
+
+defineAdapter<typeof player>(game => ({
+  on: { bank: () => game.events.bank(), jackpot: () => game.events.jackpot() },
+  render: (_event, api) => api.text("Banked: " + game.state.global.banked.get()),
+}));
+`;
+  const scenario = JSON.parse(project.files["scenario.json"]);
+  scenario.devices = scenario.devices.map(({ player, ...device }) => device);
+  project.files["scenario.json"] = JSON.stringify(scenario);
+  const run = await runProject(project, { explore: { seeds: [1, 2, 3], minutes: 2 } });
+  assert.equal(run.ok, false, JSON.stringify(run));
+  const broken = run.findings.filter((f) => f.kind === "invariant");
+  assert.ok(broken.length, JSON.stringify(run.findings));
+  assert.ok(broken.every((f) => f.invariant === "at most five banked"));
+  assert.deepEqual(run.findings.filter((f) => f.kind !== "invariant"), []);
+  // Nothing banks four, so the jackpot never pays; the button that banks does.
+  assert.deepEqual(run.neverAccepted, [{ class: "player", rule: "jackpot" }]);
+  assert.ok(run.journal.bytesPerHour > 0 && run.journal.hours > run.journal.expectedHours);
+  assert.equal(run.timeline.capacity, 1397);
+  assert.deepEqual(run.inDoubt, { assumeFailed: 0, assumeSucceeded: 0, seeds: [] });
+  // The seed alone finds it again, at the same time.
+  const again = await runProject(project, { explore: { seeds: [broken[0].seed], minutes: 2 } });
+  assert.deepEqual(again.findings, [broken[0]]);
+});
+test("tet test takes --seeds, --seed and --minutes with --explore only, as whole numbers", async (t) => {
+  const ws = await fixture(t);
+  const cli = resolve("src/cli.mjs");
+  for (const [args, said] of [
+    [["--seeds", "3"], /for --explore/],
+    [["--explore", "--seeds", "0"], /--seeds takes a whole number/],
+    [["--explore", "--minutes", "1.5"], /--minutes takes a whole number/],
+    [["--explore", "--seed", "2", "--seeds", "3"], /not both/],
+    [["--explore", "--trace"], /no trace/],
+  ])
+    await assert.rejects(exec(process.execPath, [cli, "test", ws.root, ...args]), (e) => e.code === 1 && said.test(e.stderr));
+  await assert.rejects(exec(process.execPath, [cli, "build", ws.root, "--explore"]), (e) => /for tet test/.test(e.stderr));
+});
 test("a long tet test keeps no trace unless asked, and stays small without it", async (t) => {
   const ws = await fixture(t),
     { project } = await ws.read();

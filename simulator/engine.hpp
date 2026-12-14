@@ -115,6 +115,9 @@ class Engine {
     std::string console(const std::string& line);
 
     std::string read_frame() const;
+    /// How often each rule and arm applied since the engine began, on every device and card, as JSON
+    /// `[[class, handler, count],...]`: a class's code and the handler's line `event` of the names table (docs/compiler.md).
+    std::string coverage() const;
     std::string export_trace() const;
     static std::vector<std::uint8_t> decode_hex(const std::string& hex);
     static std::string inspect_package(const std::vector<std::uint8_t>& package);

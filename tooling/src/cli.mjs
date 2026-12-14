@@ -19,6 +19,10 @@ Usage: tet <command> [directory] [options]
   build [directory]      Verify and write .tet/game.tet and .tet/setups/
   bundle [directory]     Build, and write .tet/game.tet-bundle: the game and its setups (--game-only: without them)
   test [directory]       Build and run scenario.json; write .tet/trace.json (--trace, --no-trace)
+                         --explore: play it over many seeds with random inputs, movement, power cuts, joins and leaves,
+                         and report hard errors, invariant failures, rules never accepted, journal and timeline use and
+                         trades in doubt, each with its seed (--seeds <n>, default 10; --minutes <m>, default 10;
+                         --seed <s>: that seed alone, to reproduce a finding)
   mcp [directory]        MCP server over stdio, bound to this directory
   devices                List serial devices as JSON
   deploy [directory|bundle] --port <device>  Build, or take a bundle's game, and install it through RootProxy
@@ -41,6 +45,10 @@ async function main() {
       "game-only": { type: "boolean" },
       trace: { type: "boolean" },
       "no-trace": { type: "boolean" },
+      explore: { type: "boolean" },
+      seeds: { type: "string" },
+      seed: { type: "string" },
+      minutes: { type: "string" },
     },
   });
   const [command, directory, ...extra] = positionals;
@@ -58,6 +66,7 @@ async function main() {
   }
   if (extra.length) throw Error("Too many arguments");
   if (values.trace && values["no-trace"]) throw Error("Give --trace or --no-trace, not both");
+  const explore = exploration(command, values);
   const root = resolve(directory ?? "."),
     workspace = new Workspace(root);
   const output = (value) =>
@@ -144,7 +153,10 @@ async function main() {
   // What cannot be built or played is a result too, in JSON (docs/tet.md#tet-test-folder).
   const build = (project) =>
     runProject(project, {
-      simulate: command === "test",
+      simulate: command === "test" && !explore,
+      explore,
+      // Each seed takes seconds; a slow machine gets a minute a simulated minute.
+      ...(explore && { timeout: 120000 + explore.seeds.length * explore.minutes * 60000 }),
       // Unsaid, a long scenario keeps no trace (docs/tet.md#tet-test-folder).
       trace: values.trace ? true : values["no-trace"] ? false : undefined,
     });
@@ -206,7 +218,7 @@ async function main() {
       await save("game.tet-bundle", writeBundle({ game: result.packageBytes, setups }));
     }
     // The engine's trace is JSON text already, hundreds of megabytes in a long scenario: it is written as it is, uncopied.
-    if (command === "test") {
+    if (command === "test" && !explore) {
       const rest = JSON.stringify({ ...result, packageBytes: undefined, trace: undefined }, null, 2);
       await save(
         "trace.json",
@@ -220,11 +232,32 @@ async function main() {
     if (ok && raisedFile) await writeFile(join(root, "game.build.json"), raisedFile);
   }
   output(
-    command === "test"
+    explore
+      ? { ...result, packageBytes: undefined, setups: undefined }
+      : command === "test"
       ? { ...report(result), ...(result.traced === false ? { traced: false } : {}) }
       : { ...result, packageBytes: undefined },
   );
   if (!result.ok) process.exitCode = 1;
+}
+/** What `--explore`, `--seeds`, `--seed` and `--minutes` ask of `tet test`: `{ seeds, minutes }`, or null without `--explore`. */
+function exploration(command, values) {
+  const whole = (name, least, most) => {
+    const n = Number(values[name]);
+    if (!Number.isInteger(n) || n < least || n > most) throw Error(`--${name} takes a whole number from ${least} to ${most}`);
+    return n;
+  };
+  if (!values.explore) {
+    if (["seeds", "seed", "minutes"].some((name) => values[name] !== undefined)) throw Error("--seeds, --seed and --minutes are for --explore");
+    return null;
+  }
+  if (command !== "test") throw Error("--explore is for tet test");
+  if (values.seed !== undefined && values.seeds !== undefined) throw Error("Give --seeds or --seed, not both");
+  if (values.trace || values["no-trace"]) throw Error("--explore keeps no trace");
+  const minutes = values.minutes === undefined ? 10 : whole("minutes", 1, 1440);
+  const seeds = values.seed !== undefined ? [whole("seed", 1, 0xffffffff)]
+    : Array.from({ length: values.seeds === undefined ? 10 : whole("seeds", 1, 10000) }, (_, i) => i + 1);
+  return { seeds, minutes };
 }
 /** The revision that a package needs for the root at `port` to play it, or null if it plays as it is (docs/app.md#build-and-run). */
 async function neededRevision(port, packageBytes) {

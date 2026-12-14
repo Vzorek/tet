@@ -307,6 +307,13 @@ class JsEngine::Seat {
  * creation time if it records one; or a timeline event's u16 number, the code byte its type, for a class without a
  * reaction to it. The rest is zero.
  */
+/**
+ * Called with a class's code (`JsGame::class_id`) and a handler's code, its line `event` in the names table
+ * (docs/compiler.md), each time a rule's action applies, and its arm's too, and each time a transaction's check holds:
+ * the simulator's rule coverage (`tet test --explore`, docs/tet.md#tet-test-folder---explore). Null on a device.
+ */
+inline void (*applied_probe)(std::uint32_t class_id, std::uint32_t handler) = nullptr;
+
 template <std::size_t Fields = device_limits::fields, std::size_t Events = device_limits::events,
           std::size_t Targets = device_limits::targets, std::size_t Captures = device_limits::captures>
 class JsGame final {
@@ -1620,8 +1627,12 @@ class JsGame final {
         if (guarded && tested(code, true) != true)
             return Outcome::Refused;
 
-        if (phases == Phases::Guard)
+        if (phases == Phases::Guard) {
+            if (applied_probe && m_events[*index].entry == Entry::Check)
+                applied_probe(m_class_id, code);
+
             return Outcome::Applied;
+        }
 
         const auto action = phases != Phases::Merge    ? rule_arm(code)
                             : m_events[*index].merge ? std::optional<std::uint32_t>(m_events[*index].merge)
@@ -1646,6 +1657,14 @@ class JsGame final {
         }
 
         state = candidate;
+
+        if (applied_probe && phases != Phases::Merge) {
+            applied_probe(m_class_id, code);
+
+            if (*action != code)
+                applied_probe(m_class_id, *action);
+        }
+
         return Outcome::Applied;
     }
 

@@ -36,11 +36,12 @@ export function confined(script) {
 
 /**
  * Builds a project, and simulates it, in a process of its own: a game's code runs there (docs/tet.md#what-a-games-code-can-do). With
- * `names`, the result has the build's names table too (docs/compiler.md).
+ * `names`, the result has the build's names table too (docs/compiler.md). With `explore`, `{ seeds, minutes }`, it plays the scenario
+ * once a seed with random play instead of its actions (docs/tet.md#tet-test-folder---explore).
  */
 export function runProject(
   project,
-  { simulate = false, scenario, trace, timeout = 120000, names = false } = {},
+  { simulate = false, scenario, trace, timeout = 120000, names = false, explore } = {},
 ) {
   return new Promise((resolve, reject) => {
     const child = confined("job.mjs");
@@ -63,6 +64,6 @@ export function runProject(
     child.on("exit", (code) =>
       finish(Error("TET build exited before returning: " + code)),
     );
-    child.send({ project, simulate, scenario, trace, names }, (e) => e && finish(e));
+    child.send({ project, simulate, scenario, trace, names, explore }, (e) => e && finish(e));
   });
 }
