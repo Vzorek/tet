@@ -64,6 +64,8 @@ inline constexpr std::size_t transaction_word_bytes = transaction_data_bytes + 2
 /// Bytes of the writes one held part of a transaction holds back of values that are not amounts (a device id, a Flag,
 /// a Max, a timer, a container), as its held mark and its ending record them.
 inline constexpr std::size_t held_write_bytes = 48;
+/// Sides one class takes in transactions, each an initiator's or a responder's part of one (`JsGame`'s table).
+inline constexpr std::size_t transaction_sides = 16;
 /// Open transactions one device holds in escrow, as initiator or responder. When none is free, an initiator's new one
 /// gives up its oldest, and a responder leaves the offer unanswered.
 inline constexpr std::size_t escrows = 4;

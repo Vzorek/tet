@@ -38,6 +38,8 @@ export const deviceLimits = {
   transactionBytes: 2048,
   transactionTableBytes: 1036,
   initiatorBytes: 15,
+  /** Sides one class takes in transactions, an initiator's or a responder's part each (`transaction_sides`). */
+  transactionSides: 16,
   /** Bytes of the writes one held part of a transaction holds back of values that are not amounts (`held_write_bytes`). */
   heldWriteBytes: 48,
 } as const;
@@ -127,6 +129,7 @@ function partialLimitProblems(game: GameModel, requests: readonly RootRequest[])
   const rules = game.requests ?? [];
   const reactions = game.reactions ?? [];
   const parts = transactionRules(game);
+  over(game.transactions?.length ?? 0, deviceLimits.transactionSides, "sides in transactions");
   over(game.operations.length + rules.length + reactions.length + parts.length, deviceLimits.events,
     "events, request rules, reactions and transaction rules");
   // The arms of branched rules take handler codes after the entries', which are bytes.

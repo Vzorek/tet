@@ -70,7 +70,7 @@ constexpr std::uint32_t give_up_ms = 20'000;
 /// the transactions; the stall's advertised `open`.
 constexpr std::size_t Stall = 0, Trader = 1;
 enum StallWord : std::size_t { StallCoins, StallGems, StallGold, StallGoods, Made, StallOpen, Used };
-enum StallZWord : std::size_t { ZPrice = 7, ZStock, ZBuyer, ZRang, ZSeen, ZSold };
+enum StallZWord : std::size_t { ZPrice = 7, ZStock, ZBuyer, ZRang, ZSeen, ZShut, ZSold }; // By name.
 enum TraderWord : std::size_t { Coins, Earned, Gems, Gold, Goods, Leaking, Spent, Tapped, Tip, Wealth, Bid, Who, Key };
 constexpr std::uint8_t mix = 3, sell = 5, swap = 6, tip = 7, vend = 8, ward = 9, quote = 13, stock = 14, keep = 15,
                        kept = 16; // Coded in the order the rules are read, by name.
@@ -2483,6 +2483,28 @@ void held_writes(const Loader& load) {
         require(world.until([&] { return stall.escrows(keep, Role::Responder) == 0; }), "the first settles");
         require(stall[ZSold] == 1 && stall[ZBuyer] == first.owner && first[Key] == 1 && second[Key] == 0,
                 "only one key leaves");
+    }
+    { // An answer is the same on every outcome, or the offer is refused: `zzkept`'s answer says whether the stall is
+      // shut, which a held `zzkeep` raises.
+        World world(load, true);
+        auto& first = world.add(Trader, 10, 0);
+        auto& second = world.add(Trader, 11, 0);
+        auto& stall = world.add(Stall, 20, 1);
+        world.start();
+        world.run(2000);
+        world.drop = confirms;
+        require(world.press(first, "zzkeep") == Play::Result::Applied, "the first buyer keeps the key");
+        require(world.until([&] { return stall.escrows(keep, Role::Responder) == 1; }), "held");
+        require(world.press(second, "zzkept") == Play::Result::Applied, "the second asks");
+        require(world.until([&] { return second.escrows(kept, Role::Initiator) == 0; }), "and is answered");
+        require(second.failure() == tet::FailedTrade::Why::Refused && stall.escrows(kept, Role::Responder) == 0,
+                "refused: its answer's flag of the shut Flag differs on the outcome where the first settles");
+        world.drop = nullptr;
+        require(world.until([&] { return stall.escrows(keep, Role::Responder) == 0; }), "the first settles");
+        require(stall[ZShut] == 1, "the stall is shut");
+        require(world.press(second, "zzkept") == Play::Result::Applied, "the second asks again");
+        require(world.until([&] { return second.escrows(kept, Role::Initiator) == 0; }) && second[Key] == 1,
+                "nothing held: its answer is made, and it settles");
     }
     { // Two held parts that set one field and append to one log (`zzkept` tests nothing): a test of the field holds only
       // if it holds on each of the 4 outcomes; at the settles both appends land and the later set wins.

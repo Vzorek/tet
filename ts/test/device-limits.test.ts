@@ -24,6 +24,7 @@ test("the build's device limits are the firmware's", async () => {
     transactionBytes: constants.get("transaction_bytes"),
     transactionTableBytes: constants.get("transaction_table_bytes"),
     initiatorBytes: constants.get("initiator_bytes"),
+    transactionSides: constants.get("transaction_sides"),
     heldWriteBytes: constants.get("held_write_bytes"),
   }, deviceLimits);
 });
@@ -59,4 +60,17 @@ test("a class at every device limit fits, one more of each is refused", () => {
     ["Class player has 65 events, request rules, reactions and transaction rules; a device accepts at most 64"]);
   assert.deepEqual(messages({ captures: deviceLimits.captures + 1 }),
     ["Class player has 97 captures in all events, request rules, reactions and transaction rules; a device accepts at most 96"]);
+});
+
+test("a class takes at most 16 sides in transactions, the firmware's table", () => {
+  const sides = (count: number): GameModel => ({
+    ...game({}),
+    transactions: Array.from({ length: count }, (_, i) => ({
+      name: `t${i}`, code: i + 1, role: "initiator" as const, onPart: "assumeFailed" as const, giveUpAfter: 20_000,
+      counterpart: 0, writes: false, data: [], offer: [], answer: [],
+    })),
+  });
+  assert.deepEqual(deviceLimitProblems(sides(deviceLimits.transactionSides)), []);
+  assert.deepEqual(deviceLimitProblems(sides(deviceLimits.transactionSides + 1)).map(p => p.message),
+    ["Class player has 17 sides in transactions; a device accepts at most 16"]);
 });

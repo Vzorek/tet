@@ -29,6 +29,7 @@ export const stall = deviceClass({
       zzrang: number({ min: 0, max: 9 }, 0),
       zzseen: number({ min: 0, max: 9 }, 0),
       zzsold: Flag(),
+      zzshut: Flag(),
     },
     neighborhood: { open: number({ min: 0, max: 1 }, 1) },
   },
@@ -130,19 +131,21 @@ trader.on("zstock", stock.request(stock.answer.inStock.atLeast(1), trader.state.
 // A held response that writes what is not an amount (docs/rules.md#transactions): the buyer's id, a Flag the stall
 // raises as it sells, a log entry and a timer, all held back until the trader confirms. `zzkeep` sells the one key: its
 // response tests the Flag, so a second buyer is refused while the first is held; `zzkept` does not test it, so that
-// several traders' parts may hold the same writes at once. The trader declines at the accept when it has fewer coins
-// than the stall's price, so that a test can end the part unmade.
+// several traders' parts may hold the same writes at once, but its answer says whether the stall is shut, a Flag only
+// `zzkeep` raises, so a `zzkept` while a `zzkeep` is held is refused. The trader declines at the accept when it has fewer
+// coins than the stall's price, so that a test can end the part unmade.
 const bell = stall.timer("zzbell");
 stall.on(bell, stall.state.local.zzrang.add(1));
-const key = (onPart: "assumeFailed" | "assumeSucceeded", test: typeof open) => {
-  const t = transaction({ onPart, answer: { price: stall.state.local.zprice } });
-  const writes = [stall.state.local.zzbuyer.set(trader.id), stall.state.local.zzsold.raise(),
-    stall.state.local.zzlog.append(7), bell.start(seconds(2))];
-  return t.request(trader.state.local.coins.atLeast(t.answer.price), trader.state.local.zzkey.add(1))
-    .response(test, writes);
-};
-trader.on("zzkeep", key("assumeFailed", stall.state.local.zzsold.atMost(0))).precondition(counter);
-trader.on("zzkept", key("assumeSucceeded", open)).precondition(counter);
+const sales = [stall.state.local.zzbuyer.set(trader.id), stall.state.local.zzsold.raise(),
+  stall.state.local.zzlog.append(7), bell.start(seconds(2))];
+const keep = transaction({ onPart: "assumeFailed", answer: { price: stall.state.local.zprice } });
+trader.on("zzkeep", keep.request(trader.state.local.coins.atLeast(keep.answer.price), trader.state.local.zzkey.add(1))
+  .response(stall.state.local.zzsold.atMost(0), [stall.state.local.zzbuyer.set(trader.id), stall.state.local.zzsold.raise(),
+    stall.state.local.zzlog.append(7), bell.start(seconds(2)), stall.state.local.zzshut.raise()])).precondition(counter);
+const kept = transaction({ onPart: "assumeSucceeded",
+  answer: { price: stall.state.local.zprice, shut: event.flag(stall.state.local.zzshut.atLeast(1)) } });
+trader.on("zzkept", kept.request(trader.state.local.coins.atLeast(kept.answer.price), trader.state.local.zzkey.add(1))
+  .response(open, sales)).precondition(counter);
 // The stall's own rules that test what a held response writes.
 stall.on("zzlook", stall.state.local.zzseen.add(1)).precondition(stall.state.local.zzbuyer.absent());
 stall.on("zzfill", stall.state.local.zzseen.add(1)).precondition(stall.state.local.zzsold.atMost(0));

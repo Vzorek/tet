@@ -1654,7 +1654,9 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     /**
      * The answer a responder of `game` on `state` makes to an offer of `side`'s type carrying `offered` (data, then
      * offer): its answer entry run on a copy, the fields it passes on with `context`'s reservations applied. Empty if
-     * the type declares no answer; nothing if it cannot be made (an entry outside its range, a failed poll).
+     * the type declares no answer; nothing if it cannot be made (an entry outside its range, a failed poll), or if it
+     * is not the same on every outcome of the open held parts (`context.outcomes`), as a test that holds on some and
+     * not others refuses: an `event.flag` of a field a held part writes, say.
      */
     static std::optional<std::vector<std::uint8_t>> answered(Game& game, const State& state, const Side& side,
                                                              std::span<const std::uint8_t> offered,
@@ -1665,19 +1667,36 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         std::vector<std::uint8_t> values(Game::max_record_bytes);
         const auto call = game.outcome(Game::Entry::Answer, side.type, offered,
                                        Game::RecordBytes(values.data(), values.size()));
-        auto copy = state;
-        bayou::Host::Held made;
+        auto alone = context;
+        alone.outcomes = nullptr;
+        const auto made = [&](const State& on) -> std::optional<std::vector<std::uint8_t>> {
+            auto copy = on;
+            bayou::Host::Held held;
 
-        try {
-            if (!call || game.execute(copy, *call, context, Replay::Recorded{}, made, Game::Phases::Both) !=
-                             Game::Outcome::Applied || !made.replied || made.answer.size() != side.answer_bytes())
+            try {
+                if (!call || game.execute(copy, *call, alone, Replay::Recorded{}, held, Game::Phases::Both) !=
+                                 Game::Outcome::Applied || !held.replied || held.answer.size() != side.answer_bytes())
+                    return std::nullopt;
+            } catch (const std::runtime_error&) {
                 return std::nullopt;
-        } catch (const std::runtime_error&) {
-            return std::nullopt;
+            }
+
+            return held.answer;
+        };
+        auto answer = made(state);
+
+        for (std::size_t i = 0; answer && context.outcomes && i < context.outcomes->count(); ++i) {
+            auto outcome = state;
+            context.outcomes->make(i, outcome);
+
+            if (made(outcome) != answer)
+                return std::nullopt;
         }
 
-        pass_on(game, state, side.answer_list(), 0, made.answer, context);
-        return made.answer;
+        if (answer)
+            pass_on(game, state, side.answer_list(), 0, *answer, context);
+
+        return answer;
     }
 
     /**

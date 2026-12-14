@@ -1904,8 +1904,8 @@ class JsGame final {
     std::size_t m_layout_count = 0;
     std::size_t m_physical_count = 0;
     /// The transaction sides this class takes; a class takes few, so a type's two sides fit with room to spare.
-    std::array<TransactionSide, 16> m_transactions{};
-    std::array<std::string, 16> m_transaction_names{}; ///< By `m_transactions` index: the event that starts it.
+    std::array<TransactionSide, device_limits::transaction_sides> m_transactions{};
+    std::array<std::string, device_limits::transaction_sides> m_transaction_names{}; ///< By `m_transactions` index: the event that starts it.
     std::size_t m_transaction_count = 0;
     bool m_configured = false;
     Phase m_phase = Phase::Logic;

@@ -44,6 +44,7 @@ A class:
 - 64 values in all its events: inputs, what they read of neighbors, random numbers
 - about 20 KB for its rules, its JavaScript and its device adapter, together with the cards it hosts, and for what its render draws. With the devices' engine, the build loads each class with each of its adapters, and renders it once from its starting state, values a setup gives as 0, on a board that has that device type's render API, as the device binds it: a render that fails or runs out of memory there is a `GAME1005`
 - 4 open transactions
+- 16 sides in transactions, each an initiator's or a responder's part of one
 - 48 bytes of writes that are not amounts in a transaction's response: device ids, Flags, timers, lists and logs
 - 4 entries in each of a transaction's two messages, which with its data fit one frame
 - 4 bytes of numbers in its `global` state, if [`all`](state.md#other-devices) reads it
