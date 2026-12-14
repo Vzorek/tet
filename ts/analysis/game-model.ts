@@ -90,7 +90,11 @@ export type Operand = {
   part?: RecordPart;
   /** An entry of a transaction's message that is a test (`event.flag`): 1 when all these predicates hold, else 0. */
   holds?: number[];
+  /** A number computed from others (docs/rules.md#arithmetic): `op` of `args`, in a wide signed number. */
+  arith?: { op: ArithmeticOp; args: Operand[] };
 };
+/** The operations of arithmetic in rules (docs/rules.md#arithmetic). */
+export type ArithmeticOp = "plus" | "minus" | "times" | "div" | "mod" | "least" | "most" | "clamp";
 /**
  * `field`: scalar field `code` is at least the operand. `target`: a ledger threshold (legacy).
  * `time`: the event's recorded game time is at least `value` ms; `code` is 0.
@@ -122,6 +126,8 @@ export type Predicate = {
   element?: number;
   self?: boolean;
   counterpart?: boolean;
+  /** A computed number (docs/rules.md#arithmetic) to compare with. */
+  arith?: Operand["arith"];
   slot?: Operand;
   /** Of a `log` element: the field of its record it tests. */
   part?: RecordPart;
@@ -182,6 +188,8 @@ export type Action = {
   valueField?: number;
   self?: boolean;
   counterpart?: boolean;
+  /** A computed number (docs/rules.md#arithmetic). */
+  arith?: Operand["arith"];
   slot?: Operand;
   args?: Operand[];
   /** An append to a `log`: its record's fields, `args` in order, the `time` one's the event's game time. */

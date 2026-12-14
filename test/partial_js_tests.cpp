@@ -1477,6 +1477,56 @@ constexpr auto copier_logic = R"(
 
 /// `load` and `store` (docs/screens.md): what a callback reads, how each kind of
 /// field is written back, and the writes each mode refuses.
+/**
+ * Arithmetic in rules (docs/rules.md#arithmetic), as the build emits it for test/fixtures/arithmetic: computed in a wide
+ * signed number, then written by the field's own rules. In a rule a result past the bounds stops at them; where a write
+ * is exact, as in a transaction's half, it fails the action.
+ */
+void arithmetic(const char* directory) {
+    const auto package = bricks::tet::test::read_package(directory, "arithmetic");
+    const auto index = bricks::tet::decode_package_index(package);
+    const auto code = [&](PackageIndex::Range range) {
+        return std::string(reinterpret_cast<const char*>(package.data()) + range.offset, range.size);
+    };
+    const auto counter = bayou::load_class<Game>(index, code, *index.find_class("counter"), std::nullopt, Game::arena_bytes);
+    // Events in name order; fields a (0..100, 10), b (0..100, 3), c (5..50, 20).
+    enum : std::uint32_t { below = 1, huge, quotient, remainder, room, smaller, sum, takes, test, zero };
+    enum : std::size_t { a, b, c };
+    auto state = counter->initial();
+    Heard heard;
+    Emitted emitted;
+    const auto run = [&](std::uint32_t event, bool exact = false) {
+        return counter->execute(state, {.entry = Entry::Event, .code = event}, {.exact = exact}, heard, emitted);
+    };
+    const auto values = [&] {
+        return std::array{counter->value(state, a), counter->value(state, b), counter->value(state, c)};
+    };
+    using Values = std::array<std::uint64_t, 3>;
+
+    require(run(sum) == Outcome::Applied && values() == Values{13, 3, 20});
+    // 3 - 13 is -10: adding it takes 10.
+    require(run(takes) == Outcome::Applied && values() == Values{13, 3, 10});
+    // -10 is below c's minimum: a rule's write stops at 5, an exact one fails and changes nothing.
+    require(run(below, true) != Outcome::Applied && values() == Values{13, 3, 10});
+    require(run(below) == Outcome::Applied && values() == Values{13, 3, 5});
+    // A test of a negative number: a holds at least -47.
+    require(run(test) == Outcome::Applied && values() == Values{13, 4, 5});
+    // -13 / 4 truncates toward zero, to -3, which stops at a's minimum.
+    require(run(quotient) == Outcome::Applied && values() == Values{0, 4, 5});
+    // By 0, div and mod are 0.
+    state = counter->initial();
+    require(run(zero) == Outcome::Applied && values() == Values{0, 0, 20});
+    // -7 mod 3 is -1, as in C: b is 4.
+    require(run(remainder) == Outcome::Applied && values() == Values{0, 4, 20});
+    // Past the wide number it saturates; a's write stops at its maximum.
+    require(run(huge) == Outcome::Applied && values() == Values{100, 4, 20});
+    require(run(huge, true) != Outcome::Applied && values() == Values{100, 4, 20});
+    // least, most and clamp, each on the fields as they were before the event: c is a's 100 stopped at 49.
+    require(run(smaller) == Outcome::Applied && values() == Values{4, 20, 49});
+    // c.max is a number: c's room is 1, which stops at c's minimum, 5.
+    require(run(room) == Outcome::Applied && values() == Values{4, 20, 5});
+}
+
 void callback_copies() {
     Game game(versioned(copier_logic), std::nullopt);
     auto state = game.initial();
@@ -1824,6 +1874,7 @@ int main(int argc, char** argv) {
     views();
     root_views();
     callbacks(argv[2]);
+    arithmetic(argv[2]);
     callback_copies();
     callback_lists();
     callback_shared();

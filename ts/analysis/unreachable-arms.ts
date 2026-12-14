@@ -106,6 +106,11 @@ function search(games: readonly GameModel[], game: GameModel, keys: readonly Set
     let bounded = true;
     const descriptors = rule.captures ?? [];
     const term = (operand: Operand): Term => {
+      // A computed number is not bounded here: the guard is unknown.
+      if (operand.arith) {
+        bounded = false;
+        return { value: 0 };
+      }
       if (operand.self) return { value: selfId };
       if (operand.counterpart) return { value: counterpartId };
       if (operand.capture !== undefined) return { variable: capture(descriptors, operand.capture) };

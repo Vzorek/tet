@@ -227,7 +227,7 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     lines.push(`  api.message(${kind}, ${type}, ${min}, ${max}, ${count});`);
   }
 
-  lines.push(...bitFunction(game), ...callbackScope(game));
+  lines.push(...bitFunction(game), arithmeticPlace, ...callbackScope(game));
   lines.push(`  api.install(function(event, phase) {`, '    switch (event) {');
   for (const [index, entry] of entries.entries()) {
     lines.push(`    case ${index + 1}:`);
@@ -249,7 +249,9 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     lines.push('      return true;');
   }
   lines.push('    default: return false;', '    }', installEnd(game, !(fullRoot && rootClass), true), '})(__mjaculusModules["tet-bayou"]);', '');
-  return lines.join('\n');
+  // The arithmetic's functions, only where the class's code computes (its own rules, or a transaction's message it makes).
+  const computes = lines.some(line => /__(s|div|mod|w)\(/.test(line));
+  return lines.filter(line => line !== arithmeticPlace || computes).flatMap(line => line === arithmeticPlace ? arithmeticFunctions : [line]).join('\n');
 }
 
 /**
@@ -342,6 +344,46 @@ function guard(predicate: Predicate, game: GameModel, mode = 0): string {
 const comparisons = { has: "", atLeast: ">=", atMost: "<=", is: "===", isNot: "!==" } as const;
 
 /** The function of a bit test, written once, which keeps the routing truck's many arms small in its package. */
+/** The writes `__w` makes, by its first argument. */
+const writeKinds = ["set", "add", "subtract", "addClamped", "subtractClamped"];
+
+/**
+ * A computed number (docs/rules.md#arithmetic), as JS computes it in a double: exact for integers up to 2^53, which no
+ * field of u32 reaches but by `times`; past ±2^63 it stops there (`__s`). Division truncates toward zero, as in C, and
+ * division and `mod` by 0 are 0.
+ */
+function arithmetic({ op, args }: NonNullable<Operand["arith"]>): string {
+  const [a, b, c] = args.map(operand);
+  switch (op) {
+    case "plus": return `__s(${a} + ${b})`;
+    case "minus": return `__s(${a} - ${b})`;
+    case "times": return `__s(${a} * ${b})`;
+    case "div": return `__div(${a}, ${b})`;
+    case "mod": return `__mod(${a}, ${b})`;
+    case "least": return `Math.min(${a}, ${b})`;
+    case "most": return `Math.max(${a}, ${b})`;
+    case "clamp": return `Math.max(${b}, Math.min(${a}, ${c}))`;
+  }
+}
+
+/**
+ * The arithmetic's functions, only in a class whose rules compute (docs/architecture.md#only-what-a-game-uses). `__w`
+ * writes a computed number to a number field by the field's own rules: a negative `add` takes, a negative `subtract`
+ * gives, a `set` below 0 is below the minimum (a 0 then one less), and a number past u32 is past the maximum.
+ */
+const arithmeticPlace = "  // arithmetic";
+const arithmeticFunctions = [
+    "  function __s(x) { return x > 9223372036854775807 ? 9223372036854775807 : x < -9223372036854775808 ? -9223372036854775808 : x; }",
+    "  function __div(a, b) { if (b === 0) return 0; var q = a / b; return __s(q < 0 ? Math.ceil(q) : Math.floor(q)); }",
+    "  function __mod(a, b) { return b === 0 ? 0 : a % b; }",
+    "  function __w(k, f, v) {",
+    "    if (k === 0) { if (v < 0) { n.set(f, 0); n.subtract(f, 1); } else n.set(f, Math.min(v, 9007199254740992)); return; }",
+    "    if (v < 0) { v = -v; k = k === 1 ? 2 : k === 2 ? 1 : k === 3 ? 4 : 3; }",
+    "    v = Math.min(v, 4294967295);",
+    "    if (k === 1) n.add(f, v); else if (k === 2) n.subtract(f, v); else if (k === 3) n.addClamped(f, v); else n.subtractClamped(f, v);",
+    "  }",
+];
+
 function bitFunction(game: GameModel): string[] {
   return game.predicates.some(item => item.test === "inBits" || item.test === "notInBits")
     ? ["  function bit(v, m) { return v < 32 && ((m >>> v) & 1) === 1; }"] : [];
@@ -379,6 +421,7 @@ function packed(action: Action): string {
 }
 
 function operand(item: Operand): string {
+  if (item.arith) return arithmetic(item.arith);
   if (item.container) return containerRead(item.container, item.position, item.part);
   if (item.valueField) return `n.read(${item.valueField - 1})`;
   if (item.capture) return `n.capture(${item.capture}, ${item.element ?? 0})`;
@@ -488,6 +531,8 @@ function statement(action: Action, game: GameModel, mode = 0): string {
   if (containerActions.includes(action.kind)) return partialStatement(action, game, mode);
   // A runtime param: set(field, value, 6).
   if (action.kind === "set" && game.fields[action.code - 1].runtime) return `n.set(${action.code - 1}, ${operand(action)}, 6);`;
+  // A computed number may be negative or past u32: the field's write decides (docs/rules.md#arithmetic).
+  if (action.arith) return `__w(${writeKinds.indexOf(action.kind)}, ${action.code - 1}, ${operand(action)});`;
   return `n.${action.kind}(${action.code - 1}, ${operand(action)});`;
 }
 

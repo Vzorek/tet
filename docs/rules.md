@@ -110,6 +110,25 @@ An amount is a number, a field, a param or an input.
 
 NOTE: every amount is read before the event. `[x.add(1), y.set(x)]` sets `y` to the old `x`.
 
+### Arithmetic
+
+A number may be computed from others, wherever a number goes into a rule: a number's `set`, `add`, `subtract`, `addClamped` and `subtractClamped`, a test's `atLeast`, `atMost`, `is` and `isNot`, and a message's `event.u32(<min>, <max>, <value>)`.
+
+```ts
+import { plus, minus, times, div, mod, least, most, clamp } from "../authoring.js";
+
+const room = minus(box.state.local.stock.max, box.state.local.stock);
+box.on("restock", box.state.local.stock.add(least(room, 5)));
+```
+
+- **`plus(a, b)`**, **`minus(a, b)`**, **`times(a, b)`**, **`div(a, b)`**, **`mod(a, b)`**, **`least(a, b)`**, **`most(a, b)`**, **`clamp(x, lo, hi)`**: each operand a literal, a field, a param, an input, a message entry or another of these. `clamp` is `most(lo, least(x, hi))`.
+- **`<field>.min`**, **`<field>.max`**: a number field's or param's declared limits, numbers the build fixes.
+- **How it computes**: as C does, in a wide signed number, so `minus(2, 5)` is -3 and `plus(minus(2, 5), 4)` is 1. `div` truncates toward zero, `mod` takes the sign of `a`, and both are 0 when `b` is 0. Past ±2⁶³ a result stops there. Devices compute it in a double, exact for whole numbers up to 2⁵³, which only `times` of large numbers passes; every device computes the same.
+- **It never stops at a limit or refuses**: the target does, by its own rules. A write stops at its field's limits in a rule and refuses the trade in a transaction's half, as any write does; a negative `add` takes and a negative `subtract` gives; a `set` below 0 is below the minimum. A test compares the numbers as they are: `atLeast(minus(a, b))` with `b` the greater holds for any field. A message entry stops at its `min` and `max`.
+- **A field read here is read exactly**, as `atMost` reads it: a value of the game in arithmetic is a shared value ([how a value is kept](state.md#how-a-value-is-kept)).
+
+The build refuses it elsewhere: in a container's or a log's writes, a value of the game's changes, a timer, a request's data or a runtime param, and in a test of a value of the game or of a container's members. Only a class whose code computes carries the arithmetic ([only what a game uses](architecture.md#only-what-a-game-uses)).
+
 ### Chance
 
 `random.capture({ roll: random.u32(1, 6) })` draws when the event happens. In an event with inputs, put the `random.u32` among them.

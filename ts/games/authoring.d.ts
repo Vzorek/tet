@@ -249,6 +249,31 @@ export declare function match<L, C = LooseCallback>(subject: OneOfField<L>): Arm
 /** Holds when none is there: `absent(charger.near)`. The rule may then not act on the neighbor. */
 export declare function absent(reach: Reach<any>): Predicate;
 
+/**
+ * A number computed from others (docs/rules.md#arithmetic), wherever a rule takes a number: a number field's `set`, `add`,
+ * `subtract`, `addClamped` and `subtractClamped`, a test's `atLeast`, `atMost`, `is` and `isNot`, and a message's
+ * `event.u32(min, max, value)`. It computes in a wide signed number, as C does: `minus(2, 5)` is -3. It never stops at a
+ * bound or refuses: the target does, by its own rules, and a message entry stops at its `min` and `max`. A field read
+ * here is read exactly, as `atMost` reads it. Only a game that computes carries the arithmetic.
+ */
+export type Computed = Captured<number>;
+/** `a + b`. */
+export declare function plus(a: U32Operand, b: U32Operand): Computed;
+/** `a - b`, below 0 if `b` is greater. */
+export declare function minus(a: U32Operand, b: U32Operand): Computed;
+/** `a × b`. */
+export declare function times(a: U32Operand, b: U32Operand): Computed;
+/** `a / b`, truncated toward zero, as in C; 0 when `b` is 0. */
+export declare function div(a: U32Operand, b: U32Operand): Computed;
+/** The remainder of `a / b`, with the sign of `a`, as in C; 0 when `b` is 0. */
+export declare function mod(a: U32Operand, b: U32Operand): Computed;
+/** The smaller of `a` and `b`. */
+export declare function least(a: U32Operand, b: U32Operand): Computed;
+/** The greater of `a` and `b`. */
+export declare function most(a: U32Operand, b: U32Operand): Computed;
+/** `x`, but not below `lo` nor above `hi`: `most(lo, least(x, hi))`. */
+export declare function clamp(x: U32Operand, lo: U32Operand, hi: U32Operand): Computed;
+
 /** What a transaction ends in when the two neighbors part midway: what it moves may vanish, or exist on both sides. */
 export type OnPart = "loss" | "doubling";
 declare const messageSpecBrand: unique symbol;
@@ -461,6 +486,9 @@ export interface Scoped<S extends FieldScope> { readonly [fieldScopeBrand]: S }
 export type U32PredicateOperand = number | ReadableU32Field | Captured<number>;
 export type U32Operand = U32PredicateOperand;
 export interface ReadableU32Field extends ReadableField<number> {
+  /** A number field's or param's declared limits, numbers the build fixes: `minus(stock.max, stock)` is its room. */
+  readonly min: number;
+  readonly max: number;
   atLeast(value: U32PredicateOperand): Predicate;
   /**
    * An upper bound, only on fields with one writer: a device class's own fields in its events and reactions, and the

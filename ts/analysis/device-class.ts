@@ -6,7 +6,7 @@ import {
 } from "./definition.js";
 import {
   InvalidDefinition, applications, callbackPartNames, containerActions, ruleArms, type CallbackEffect, type CallbackPart, type Action, type AdapterDeclaration, type Application, type Callback, type Capture, type Container, type RecordPart, type DeviceTypeBudget, type EnvironmentInitializer, type FieldScope,
-  type Initializer, type GameModel, type NeighborCondition, type NeighborhoodDeclaration, type ObservationKind, type Operand,
+  type ArithmeticOp, type Initializer, type GameModel, type NeighborCondition, type NeighborhoodDeclaration, type ObservationKind, type Operand,
   type Operation, type PackageMetadata, type PhysicalField, type ScheduleStep, type Predicate, type TransactionRole,
   type Corrections, type Late, lates, type RuleArm, type RootTimelineEvent, type SetupKey, type SetupSource, type SharedValue, type DeviceValues, type NamesList, type Nested, sharedKinds, sharedOperations, type Target,
 } from "./game-model.js";
@@ -28,6 +28,9 @@ const maxElements = 64;
 // 8-word slot (`deviceLimits.payloadWords`) is lower still. In a game with a partial root, the limit is the one-frame size
 // check (GAME1013).
 const maxU32 = 0xffff_ffff;
+/** The arithmetic of rules (docs/rules.md#arithmetic), by how many numbers each takes. */
+const arithmeticArity = new Map<string, number>([["plus", 2], ["minus", 2], ["times", 2], ["div", 2], ["mod", 2],
+  ["least", 2], ["most", 2], ["clamp", 3]]);
 /** A `keyed` or `indexed` value of the game has at most this many entries. */
 const maxNestedEntries = 16;
 /** The most names of a list the setup gives (`setup.names`), and so the most nodes of a `setup.graph`. */
@@ -2360,7 +2363,27 @@ export function readDeviceClasses(
       return id;
     }
 
+    /** A computed message entry stops at its declared min and max (docs/rules.md#arithmetic). */
+    function stopsAtBounds(item: Operand, capture: Capture): Operand {
+      return item.arith ? { value: 0, arith: { op: "clamp", args: [item, { value: capture.min ?? 0 }, { value: capture.max ?? maxU32 }] } } : item;
+    }
+
     function operand(input: Expr | undefined, captures: Binding | undefined): Operand {
+      const computed = callIn(input?.value);
+      if (computed && arithmeticArity.has(computed.kind)) {
+        const arity = arithmeticArity.get(computed.kind)!;
+        if (computed.args.length !== arity) fail(input, `${computed.kind} takes ${arity} numbers.`);
+        return { value: 0, arith: { op: computed.kind as ArithmeticOp, args: argsOf(computed).map(arg => operand(arg, captures)) } };
+      }
+      if (computed?.kind === "U32Field.min" || computed?.kind === "U32Field.max") {
+        const ref = fieldOf(computed.owner);
+        const owner = ref && games.find(item => item.definition === ref.cls)?.game;
+        const found = owner?.fields.find(item => item.name === ref!.name && item.section === ref!.section);
+        if (!found || found.min === undefined || found.max === undefined) {
+          fail(input, "min and max are a number field's or param's declared limits.");
+        }
+        return { value: computed.kind === "U32Field.min" ? found.min : found.max };
+      }
       if (literalOf(input) === undefined && idOperand(input, captures)) {
         fail(input, "A device id is no number: it only sets or is compared with a device field.");
       }
@@ -2695,6 +2718,10 @@ export function readDeviceClasses(
       return guards.flatMap((item, index) => {
         const name = `${prefix}${guards.length > 1 ? index + 1 : ""}`;
         const push = (predicate: Omit<Predicate, "name">) => {
+          // A test compares a computed number where the code compares (docs/rules.md#arithmetic).
+          if (predicate.arith && (predicate.source === "shared" || predicate.test === "has" || predicate.slot?.arith)) {
+            fail("subject" in item ? item.node : item, "A computed number is tested against a number field, an input, an element or an LVar, not a value of the game or a container's members.");
+          }
           game.predicates.push({ name, ...predicate });
           return game.predicates.length;
         };
@@ -2887,6 +2914,7 @@ export function readDeviceClasses(
       const word = (key: string, value: Expr, upTo = false, given = operand(value, captures)): number => {
         const known = words.get(key);
         if (known) return known.code;
+        if (given.arith) fail(value, "A transaction carries a computed number in its offer or answer: event.u32(min, max, value).");
         const source = given.capture !== undefined ? [...captures.slots.values()].find(slot => slot.descriptor.code === given.capture)!.descriptor
           : given.valueField !== undefined ? game.fields[given.valueField - 1] : given.container === undefined ? { min: given.value, max: given.value } : undefined;
         if (!source) fail(value, "A transaction carries numbers: literals, fields, inputs and a bound neighbor's values.");
@@ -3066,7 +3094,7 @@ export function readDeviceClasses(
       // The offer's values follow the data in the start, made here as the rule leaves the initiator's fields.
       for (const entry of offer) {
         args.push(entry.flag ? { value: 0, holds: predicates(readGuards(entry.value!), captures, "event", `${lowering}Offer`) }
-          : entry.passOn ? { value: 0, valueField: entry.passOn } : operand(entry.value, captures));
+          : entry.passOn ? { value: 0, valueField: entry.passOn } : stopsAtBounds(operand(entry.value, captures), entry.capture));
       }
 
       const name = `${game.classInfo!.name}.${lowering}`;
@@ -3115,6 +3143,20 @@ export function readDeviceClasses(
 
     // One action of a device event, a reaction or a root rule.
     function readAction(call: Call, captures: Binding | undefined, context: Context): Action {
+      const action = readActionOf(call, captures, context);
+      // Arithmetic goes into a number's writes (docs/rules.md#arithmetic); other writes take a field, an input or a literal.
+      const computed = (item: Operand | undefined): boolean => !!item?.arith;
+      if (action.kind !== "start" && !["set", "add", "subtract", "addClamped", "subtractClamped"].includes(action.kind) &&
+          (computed(action) || computed(action.slot) || action.args?.some(computed))) {
+        fail(call, "A computed number goes into a number field's set, add, subtract, addClamped or subtractClamped.");
+      }
+      if (action.kind === "set" && computed(action) && game.fields[action.code - 1]?.runtime) {
+        fail(call, "A runtime param takes a field, an input or a literal, not a computed number.");
+      }
+      return action;
+    }
+
+    function readActionOf(call: Call, captures: Binding | undefined, context: Context): Action {
       if (isTransaction(call)) return startTransaction(call, captures, context);
 
       const kind = call.kind;
@@ -3188,6 +3230,7 @@ export function readDeviceClasses(
             const node = given.get(part.name);
             if (!node) fail(call, `Give the record's ${part.name}.`);
             const item = operand(node, captures);
+            if (item.arith) fail(node, "A log's record takes no computed number: give a field, an input or a literal.");
             const most = item.valueField !== undefined ? game.fields[item.valueField - 1].max ?? maxU32
               : item.capture !== undefined ? [...captures?.slots.values() ?? []].find(slot => slot.descriptor.code === item.capture)?.descriptor.max ?? maxU32
               // A size is bounded by the capacity, an element by its max.
@@ -3471,7 +3514,9 @@ export function readDeviceClasses(
         usesApi(apply, predicateCodes);
       /** Whether an amount is the device's own state. */
       function ownState(item: Action | Predicate) {
-        return (item as Operand).container || item.valueField && game.fields[item.valueField - 1].section !== "params";
+        const reads = (given: Operand): boolean => !!given.container || !!given.arith?.args.some(reads) ||
+          !!given.valueField && game.fields[given.valueField - 1].section !== "params";
+        return reads(item as Operand);
       }
       /**
        * The merge of an event of a game with a full root, which the root may run later in the event's place: changes of
@@ -3734,7 +3779,7 @@ export function readDeviceClasses(
           const captures = binding("Answer");
           part.reply = tx.answer.map(entry => entry.flag
             ? { value: 0, holds: predicates(readGuards(entry.value!), captures, "transaction", `${tx.name}Answer`) }
-            : entry.passOn ? { value: 0, valueField: entry.passOn } : operand(entry.value, captures));
+            : entry.passOn ? { value: 0, valueField: entry.passOn } : stopsAtBounds(operand(entry.value, captures), entry.capture));
         }
       }
       // The second part of the request's test, on the answer; and whether the request takes amounts from it.

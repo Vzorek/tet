@@ -378,6 +378,7 @@ class Lvars {
 function operand(item: Operand, state: readonly Expr[], values: Map<string, Expr>): Expr {
   // Containers are not modeled: a rule that reads one, or tests one in its guard, is unknown (docs/state.md).
   if (item.container) throw new Unsupported("A container element is not modeled");
+  if (item.arith) throw new Unsupported("A computed number is not modeled");
   if (item.capture) {
     const value = values.get(`${item.capture}:${item.element ?? 0}`);
     if (!value) throw new Unsupported("Unknown capture operand");

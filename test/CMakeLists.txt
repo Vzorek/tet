@@ -348,6 +348,12 @@ if (TET_BUILD_RUNTIME_TESTS)
         DEPENDS game_build ${game_build_sources} ../ts/games/partial-callbacks/tsconfig.json
             ../ts/games/partial-callbacks/game.ts
         VERBATIM)
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/arithmetic/package.bin
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
+            --project ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/arithmetic/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/arithmetic
+        DEPENDS game_build ${game_build_sources} fixtures/arithmetic/game.ts
+        VERBATIM)
     add_custom_target(bayou_js_packages DEPENDS
         ${BAYOU_JS_DIR}/full-charging/package.bin ${BAYOU_JS_DIR}/full-ticks/package.bin
         ${BAYOU_JS_DIR}/lights-score/package.bin ${BAYOU_JS_DIR}/lights-score-live/package.bin
@@ -361,7 +367,8 @@ if (TET_BUILD_RUNTIME_TESTS)
         ${BAYOU_JS_DIR}/charging/package.bin ${BAYOU_JS_DIR}/partial-packs/package.bin
         ${BAYOU_JS_DIR}/ghostbuster/package.bin ${BAYOU_JS_DIR}/fast-tick/package.bin
         ${BAYOU_JS_DIR}/barter/package.bin ${BAYOU_JS_DIR}/teammates/package.bin ${BAYOU_JS_DIR}/widths/package.bin ${BAYOU_JS_DIR}/callbacks/package.bin
-        ${BAYOU_JS_DIR}/partial-callbacks/package.bin ${BAYOU_JS_DIR}/late-storm/package.bin)
+        ${BAYOU_JS_DIR}/partial-callbacks/package.bin ${BAYOU_JS_DIR}/late-storm/package.bin
+        ${BAYOU_JS_DIR}/arithmetic/package.bin)
 
     # The partial-root runtime's JsGame (of the format version) on the golden package shared with the TypeScript build.
     add_executable(partial_js_tests partial_js_tests.cpp)

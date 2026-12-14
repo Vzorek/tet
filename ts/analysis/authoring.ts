@@ -260,7 +260,18 @@ export function createAuthoring(): Authoring {
     // A neighborhood field of the class an encounter meets is the neighbor's, heard at a time (device-class.ts).
     const heard: Methods = section === "state" && scope === "neighborhood" ? { heardWithin: "Stale.heardWithin" } : {};
     const own = (item: Ref, methods: Methods) => handle(item, { ...u32Reads, ...u32Writes, ...heard, ...methods });
-    if (section !== "state") return own(ref, section === "params" && ["setup.Flag", "runtime.Flag"].includes(kindOf(codec) ?? "") ? {} : u32Reads);
+    // A number's declared limits, `field.min` and `field.max`: numbers the build fixes (docs/rules.md#arithmetic).
+    // A range the definition spells is the number itself; else the build finds it from the field.
+    const range = callOf(codec)?.args[0] as { min?: unknown; max?: unknown } | undefined;
+    const limit = (target: object, name: "min" | "max") => typeof range === "object" && range !== null &&
+      typeof range[name] === "number" ? range[name] : record(`U32Field.${name}`, [], target);
+    const limits = (target: object): object => Object.defineProperties(target, {
+      min: { get: () => limit(target, "min"), enumerable: false },
+      max: { get: () => limit(target, "max"), enumerable: false },
+    });
+    if (section !== "state") {
+      return limits(own(ref, section === "params" && ["setup.Flag", "runtime.Flag"].includes(kindOf(codec) ?? "") ? {} : u32Reads));
+    }
     if (kindOf(cls) === "defineGame" && scope === "global") {
       if (factory in sharedMethods) return handle(ref, { ...sharedReads, ...sharedMethods[factory] });
       if (factory === "keyed" || factory === "indexed") return nested(cls, name, codec);
@@ -314,7 +325,7 @@ export function createAuthoring(): Authoring {
           last: { value: (...args: unknown[]) => recordOf("ContainerField.last", args) },
         });
       }
-      default: return own(ref, { ...u32Reads, ...u32Writes });
+      default: return limits(own(ref, { ...u32Reads, ...u32Writes }));
     }
   }
 
@@ -527,6 +538,9 @@ export function createAuthoring(): Authoring {
     all: plainCall("all"), elapsed: plainCall("elapsed"),
     gameTime: plainCall("gameTime"), after: plainCall("after"), sinceStart: plainCall("sinceStart"),
     seconds: duration("seconds", 1000), minutes: duration("minutes", 60_000),
+    // Arithmetic (docs/rules.md#arithmetic): a number computed from others, wherever a rule takes a number.
+    plus: plainCall("plus"), minus: plainCall("minus"), times: plainCall("times"), div: plainCall("div"), mod: plainCall("mod"),
+    least: plainCall("least"), most: plainCall("most"), clamp: plainCall("clamp"),
     absent: plainCall("absent"), transaction: (...args: unknown[]) => transaction(record("transaction", args)),
     self: { id: handle({ kind: "self" }) },
     invariant: plainCall("invariant"), total: aggregate("total"), highest: aggregate("highest"), lowest: aggregate("lowest"),
