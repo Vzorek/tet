@@ -767,7 +767,18 @@ const retried = { start: '1', pause: '0' }, retries = 10;
 const reads = ['status', 'catalog', 'session', 'package', 'places'];
 /// What is done about one device while another's is on its way waits for that.
 async function free() { while (busy) await new Promise(done => setTimeout(done, 100)); }
+/// Commands about devices are sent one at a time, in the order they were given: a device dragged off the map and back on
+/// must reach the root as off, then on. Waiting on `busy` alone let the next one go whichever's timer fired first.
+let devicesTurn = Promise.resolve();
 async function rootCommand(op, extra = {}, again = 0) {
+  if (aboutDevices.includes(op) && !again) {
+    const turn = devicesTurn.then(() => sendRootCommand(op, extra, again));
+    devicesTurn = turn.catch(() => {});
+    return turn;
+  }
+  return sendRootCommand(op, extra, again);
+}
+async function sendRootCommand(op, extra, again) {
   if (aboutDevices.includes(op)) await free();
   if (busy) return;
   const inspection = op === 'inspect-package';

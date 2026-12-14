@@ -60,7 +60,7 @@ The root runs in the `tet` process, not in the page, so that every client of tha
 
 ## Talking to the root
 
-The page posts to `/api/root`: `status`, `upload`, `create`, `start`, `pause`, `link`, `place`, `places`, `package`, `param`, `conflict`, `make-root` and others. There is no way to send the root an arbitrary line.
+The page posts to `/api/root`: `status`, `upload`, `create`, `start`, `pause`, `link`, `place`, `places`, `package`, `param`, `conflict`, `make-root` and others. There is no way to send the root an arbitrary line. Commands about devices (`link`, `place`, `nickname` and the like) go one at a time, in the order the organizer gave them (`rootCommand` in `web/app.js`): a device dragged off the map and back on reaches the root as off, then on, so that its notes keep the last.
 
 A device that is not the root answers only `status`, with `root` false and `loaded` false; everything else is refused (`Connected station is not a TET root`). `make-root`, bound like a command to what the page saw, sends it `root 1 now` and answers with its status as the root ([console](console.md#root-01-now)). The page sends it only for the device the organizer picked as the root, and asks first (`showRoots` in `web/app.js`).
 
