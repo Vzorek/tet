@@ -5,6 +5,6 @@ import type { game } from "./game.js";
 defineAdapter<typeof game>(game => ({
   on: { shift: () => game.events.shift() },
   render(_event, api) {
-    api.text(`shifts=${game.state.shifts.get()}`);
+    api.text(`shifts=${game.state.local.shifts.get()}`);
   },
 }));

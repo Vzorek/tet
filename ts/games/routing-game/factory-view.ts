@@ -21,7 +21,7 @@ export function factoryView(game: AdapterGame<[typeof factory, typeof routing]>)
     // Read only by a render: the adapter's events read no LVar, no due time and no clock.
     get completed() { return global.completed.get(); },
     crashes: local.crashes.get(),
-    get won() { return global.won.get() > 0; },
+    get won() { return global.won.get(); },
     ready: ready(busy, inputs),
     get due() { return game.scheduled("finish").get(); },
     get left() { return game.left.get(); },

@@ -3,7 +3,7 @@ import ts from "typescript";
 import type { Expr, VerificationQuery, VerificationResult } from "../verification/model.js";
 import { verify } from "../verification/verifier.js";
 import { capacityProblems, encodeRuntimePackage, type DeviceTypeSettings, type RuntimePackage } from "./runtime-package.js";
-import { adapterTables, type AdapterBundleOptions, type AdapterEntry, type AdapterTables, type BundledAdapter } from "./adapter-core.js";
+import { adapterTables, checkNames, type AdapterBundleOptions, type AdapterEntry, type AdapterTables, type BundledAdapter } from "./adapter-core.js";
 import { resolve } from "./virtual-path.js";
 import type { SetupKeyHash } from "./setup-keys.js";
 import { partialGameSource } from "./runtime-game.js";
@@ -50,12 +50,14 @@ export interface GameCompilerHost {
   bundleAdapters(entries: readonly AdapterEntry[], classes: readonly AdapterTables[],
     options: AdapterBundleOptions): Promise<{ adapters: BundledAdapter[]; diagnostics: ts.Diagnostic[] }>;
   /**
-   * Loads classes, each its logic and its adapter ("" for none), into one of the devices' engines with `arenaBytes` of
-   * memory, as a device does its guests and then its own, and renders each once from its initial state, on a board of
+   * Loads classes, each its logic, its adapter ("" for none) and the setup names it renders with (`checkNames`), into one
+   * of the devices' engines with `arenaBytes` of memory, as a device does its guests and then its own, and renders each
+   * once from its initial state, on a board of
    * `deviceType`'s render API, every type's for none; the error, or "", a render's beginning with `render: `
    * (simulator/bindings.cpp `loadLogic`). Without it, the build cannot tell whether a class fits.
    */
-  loadLogic?: (classes: readonly (readonly [logic: string, adapter: string])[], arenaBytes: number, deviceType?: string) => string;
+  loadLogic?: (classes: readonly (readonly [logic: string, adapter: string, names: string])[], arenaBytes: number,
+    deviceType?: string) => string;
 }
 
 /** The least memory, to 256 bytes, in which `loads`, above `from` which is too little; none up to 256 KiB. */
@@ -197,8 +199,10 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
     const hosted = games.filter(item => item.guest?.hosts.includes(games.indexOf(g)));
     const types = bundled.adapters.filter(item => item.className === nameOf(g)).map(item => item.deviceType);
     for (const type of types.length ? types : [undefined]) {
-      const loaded = [...hosted, g].map(item => [sources[games.indexOf(item)],
-        bundled.adapters.find(adapter => adapter.className === nameOf(item) && adapter.deviceType === type)?.code ?? ""] as const);
+      const loaded = [...hosted, g].map(item => {
+        const adapter = bundled.adapters.find(other => other.className === nameOf(item) && other.deviceType === type)?.code ?? "";
+        return [sources[games.indexOf(item)], adapter, checkNames(adapter, shared?.keys ?? [])] as const;
+      });
       const error = host.loadLogic!(loaded, arenaBytes, type);
       if (!error) continue;
       const rendering = error.startsWith("render: ");

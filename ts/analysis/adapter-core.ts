@@ -1,7 +1,7 @@
 import type { Message } from "esbuild";
 import ts from "typescript";
 import { deviceEvents, familyMembers, type DeviceEventTable } from "./device-types.js";
-import { tableLine, type GameModel } from "./game-model.js";
+import { tableLine, type GameModel, type SetupKey } from "./game-model.js";
 import { resolve } from "./virtual-path.js";
 
 // The device adapter build shared by the filesystem build (adapter-bundle.ts) and Studio's in-memory build
@@ -21,7 +21,8 @@ export interface AdapterEntry {
 
 /**
  * Where a value is and how an adapter reads it, `[index, kind]`: a field's index and 0 for a number, 1 for a Flag, 2 for
- * a container; an LVar's target index and 3, or 4 for a class's own Flag; a shared value's slot and 5.
+ * a container; an LVar's target index and 3, or 4 for a Flag; a shared value's slot and 5, or 6 for a Flag. A Flag reads
+ * as a boolean, the class's own and the game's alike.
  */
 export type AdapterRead = [number, number];
 
@@ -122,16 +123,17 @@ export function adapterTables(game: GameModel): AdapterTables {
   for (const [index, target] of game.targets.entries()) {
     if (target.scope !== "environment") group(target.scope)[target.name] = [index, target.kind === "flag" ? 4 : 3];
     else if (tables.guest) continue;
-    else if (!target.slots) shown(target.name, [index, 3]);
+    else if (!target.slots) shown(target.name, [index, target.kind === "flag" ? 4 : 3]);
     else {
       const [value, field] = [target.name.slice(0, target.name.indexOf(".")), target.name.slice(target.name.indexOf(".") + 1)];
-      nested(value).fields[field] = [index, 3];
+      nested(value).fields[field] = [index, target.kind === "flag" ? 4 : 3];
     }
   }
   if (!tables.guest) {
-    for (const [index, { name, nested: entry }] of (game.package?.shared ?? []).entries()) {
-      if (!entry) shown(name, [index, 5]);
-      else if (entry.entry === 0) nested(entry.name.slice(0, entry.name.indexOf("."))).fields[entry.name.slice(entry.name.indexOf(".") + 1)] = [index, 5];
+    for (const [index, { name, kind, nested: entry }] of (game.package?.shared ?? []).entries()) {
+      const read: AdapterRead = [index, kind === "Flag" ? 6 : 5];
+      if (!entry) shown(name, read);
+      else if (entry.entry === 0) nested(entry.name.slice(0, entry.name.indexOf("."))).fields[entry.name.slice(entry.name.indexOf(".") + 1)] = read;
     }
   }
   return tables;
@@ -214,20 +216,18 @@ export function adapterGame(text: string,
   const value = (at: number, kind: number, slot = 0): any => kind === 2
     ? { size: () => native.read(at, 0, 0), at: (i: number) => native.read(at, 1, i), last: () => native.read(at, 2, 0),
       has: (v: number) => native.read(at, 3, v) }
-    : { get: () => kind === 5 ? native.read(at + slot, 5) : kind === 4 ? native.lvar!(at, slot) !== 0
+    : { get: () => kind === 5 ? native.read(at + slot, 5) : kind === 6 ? native.read(at + slot, 5) !== 0 : kind === 4 ? native.lvar!(at, slot) !== 0
       : kind === 3 ? native.lvar!(at, slot) : kind === 1 ? native.read(at) !== 0 : native.read(at) };
   const entries: Record<string, { room: number; list: number; fixed: string[]; fields: [string, number, number][] }> = {};
-  // Without the setup's names (the build's render check), a list's entries are its room's, by index.
-  const given = (of: { list: number; fixed: string[] }) => of.fixed.length || !of.list ? undefined : native.names?.(of.list);
+  // Without the setup's names, as `JsGame` before `setup_names`, a list's entries are its room's, by index.
   const names = (of: { room: number; list: number; fixed: string[] }): readonly string[] => of.fixed.length ? of.fixed
-    : given(of) ?? Array.from({ length: of.room }, (_, i) => String(i));
+    : (of.list ? native.names?.(of.list) : undefined) ?? Array.from({ length: of.room }, (_, i) => String(i));
   const entry = (of: { fields: [string, number, number][] }, slot: number): any =>
     Object.fromEntries(of.fields.map(([field, at, kind]) => [field, value(at, kind, slot)]));
   const slotOf = (of: { room: number; list: number; fixed: string[] }, key: number | string): number => {
     const known = names(of);
     // A name without the setup's reads the first entry, as a value the setup would give reads 0; a device has them.
-    const found = typeof key === "string" ? known.indexOf(key) : key;
-    const slot = found === -1 && of.list && !of.fixed.length && !given(of) ? 0 : found;
+    const slot = typeof key === "string" ? known.indexOf(key) : key;
     if (!Number.isInteger(slot) || slot < 0 || slot >= Math.min(known.length, of.room)) throw new Error("No entry " + key);
     return slot;
   };
@@ -317,7 +317,8 @@ export async function bundleAdapters(
     if (program) {
       const files = new Set(bundled.inputs);
       const events = tables.guest ? undefined : deviceEvents(entry.deviceType);
-      for (const problem of eventUses(program, files, authoring, tables, events, uses, entry.deviceType)) diagnostics.push(problem);
+      const words = new Set(bundled.code.match(/[A-Za-z_$][\w$]*/g));
+      for (const problem of eventUses(program, files, authoring, tables, events, uses, entry.deviceType, words)) diagnostics.push(problem);
     }
     const isolation = pollIsolation(bundled.code);
     for (const problem of isolation.problems) report(`Device adapter ${label}: ${problem}`, entry.node);
@@ -330,7 +331,7 @@ export async function bundleAdapters(
         entry.node);
     }
     if (isolation.problems.length || tables.physical.length !== 0 !== isolation.polls) continue;
-    const code = lower(`(function () {\n${prelude(readTables(tables, bundled.code))}${bundled.code}})();\n`);
+    const code = lower(`(function () {\n${prelude(readTables(tables, bundled.code))}${bundled.code}})();\n`) + stateLine(tables);
     const syntax = es5Violations(code);
     if (syntax.length) {
       report(`Device adapter ${label} does not lower to ES5: ${syntax.join(", ")}.`, entry.node);
@@ -347,6 +348,33 @@ export async function bundleAdapters(
     adapters.push({ className: entry.className, deviceType: entry.deviceType, code });
   }
   return { adapters, diagnostics };
+}
+
+/**
+ * The console's `state` (docs/console.md): every number, Flag, container and LVar of the class's groups, read or not, as
+ * a last line comment `//tet-state <name>:<index>:<kind> ...` that the engine drops and `JsGame` keeps for the console,
+ * so that what an adapter reads stays all its JS memory holds.
+ */
+export function stateLine(tables: AdapterTables): string {
+  const reads = (["local", "neighborhood", "global"] as const).flatMap(group => Object.entries(tables[group]))
+    .filter(([, [, kind]]) => kind < 5).map(([name, [index, kind]]) => `${name}:${index}:${kind}`);
+  return reads.length ? `//tet-state ${reads.join(" ")}\n` : "";
+}
+
+/**
+ * Setup names for the build's render check, which has no setup (game-compiler.ts): for each list of setup names, the
+ * names the code reads entries by, `.get("Rebels")`, then `<list>1`, `<list>2`... up to its greatest count, so that the
+ * check renders, and measures, as many entries as a setup can give; as `JsGame::setup_names` takes them, a line each,
+ * the list's setup key and its names separated by tabs.
+ */
+export function checkNames(code: string, keys: readonly SetupKey[]): string {
+  const read = [...new Set([...code.matchAll(/\.get\("((?:[^"\\\n]|\\.)*)"\)/g)].map(match => JSON.parse(`"${match[1]}"`) as string))]
+    .filter(name => !/[\t\n]/.test(name));
+  return keys.filter(key => key.kind === "names").map(key => {
+    const names = [...read];
+    for (let at = 1; names.length < Math.max(key.max, 1); at++) names.push(`${key.name}${at}`);
+    return [key.key, ...names.slice(0, Math.max(key.max, 1))].join("\t");
+  }).join("\n");
 }
 
 function prelude(tables: AdapterTables): string {
@@ -514,7 +542,7 @@ export function probeVerdict(calls: readonly string[], events?: readonly string[
 // A handler's parameters (`EventParameters`) must be those its hardware event has, if the device type's events are known.
 function eventUses(
   program: ts.Program, files: ReadonlySet<string>, authoring: ReadonlySet<string>, tables: AdapterTables,
-  events?: DeviceEventTable, uses: ContextUse[] = [], deviceType?: string,
+  events?: DeviceEventTable, uses: ContextUse[] = [], deviceType?: string, words?: ReadonlySet<string>,
 ): ts.Diagnostic[] {
   const checker = program.getTypeChecker();
   const result: ts.Diagnostic[] = [];
@@ -615,9 +643,36 @@ function eventUses(
       }
     }
   };
+  // The parts of `game` whose names the build lists only as the adapter's code writes them out (`readTables`).
+  const listed = ["AdapterEvents", "AdapterState", "AdapterValues", "AdapterShared", "AdapterParamValues", "AdapterKeyed",
+    "AdapterEntry"];
+  const isListed = (node: ts.Node): boolean => {
+    const type = checker.getTypeAtLocation(node);
+    // `global` is the class's and the game's: an intersection.
+    return [type, ...type.isIntersection() ? type.types : []].flatMap(part => [part.aliasSymbol, part.getSymbol()])
+      .some(symbol => !!symbol && listed.includes(symbol.getName()) &&
+        !!symbol.declarations?.some(declaration => authoring.has(resolve(declaration.getSourceFile().fileName))));
+  };
+  // A name computed at run time: refused unless each name it can be is a string the code writes out.
+  const checkComputed = (key: ts.Expression, at: ts.Node): void => {
+    if (!words || ts.isStringLiteralLike(key)) return;
+    const type = checker.getTypeAtLocation(key);
+    const names = (type.isUnion() ? type.types : [type]).map(item => item.isStringLiteral() ? item.value : undefined);
+    if (names.every(name => name !== undefined && words.has(name))) return;
+    result.push(adapterDiagnostic("A device adapter reads the game's state, params, events and timers only by names its " +
+      "code writes out: the build lists only those. Write the name out, game.state.local.<name>, or read an entry with get().", at));
+  };
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "defineAdapter") checkType(node);
     if (ts.isCallExpression(node)) checkBoard(node);
+    if (ts.isElementAccessExpression(node) && isListed(node.expression)) checkComputed(node.argumentExpression, node);
+    if (ts.isBindingElement(node) && node.propertyName && ts.isComputedPropertyName(node.propertyName) && isListed(node.parent)) {
+      checkComputed(node.propertyName.expression, node);
+    }
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "scheduled" &&
+        isPart(node.expression.expression, "AdapterGame") && node.arguments[0]) {
+      checkComputed(node.arguments[0], node);
+    }
     const [from, name] = ts.isPropertyAccessExpression(node) ? [node.expression, node.name.text]
       : ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) ? [node.expression, node.argumentExpression.text]
       : ts.isBindingElement(node) ? [node.parent, (node.propertyName ?? node.name).getText()] : [];

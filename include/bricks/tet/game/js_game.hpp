@@ -22,6 +22,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <span>
 #include <string>
 #include <string_view>
@@ -481,7 +482,9 @@ class JsGame final {
 
         if (adapter) {
             adapter_module();
-            m_seat.machine().eval(adapter(), "adapter.js");
+            const auto code = adapter();
+            m_state_line = state_line(code);
+            m_seat.machine().eval(code, "adapter.js");
         }
 
         m_phase = Phase::Sealed;
@@ -1145,36 +1148,52 @@ class JsGame final {
     }
 
     /**
-     * The device's state that its adapter reads, as `name=value` pairs, separated by spaces, in the order of its
-     * adapter's tables: a number or a Flag (0 or 1), the class's own Flags and Sums and the game's values kept as LVars as
-     * this device knows them, and a container as its size, `#n`. Empty without a device adapter. For the console's
-     * `state` (docs/console.md).
+     * The device's state, whether its adapter reads it or not, as `name=value` pairs, separated by spaces, in the order of
+     * the class's groups: a number or a Flag (0 or 1), the class's own Flags and Sums and the game's values kept as LVars
+     * as this device knows them by `reads`, and a container as its size, `#n`; without `reads`, no LVar. Empty without a
+     * device adapter. For the console's `state` (docs/console.md), from the adapter's last line (`state_line`), which
+     * the engine never holds.
      */
-    std::string state_text(const State& state) {
-        if (!m_adapter_tables)
+    std::string state_text(const State& state, const Reads* reads = nullptr) {
+        if (m_state_line.empty())
             return {};
 
         auto snapshot = state;
         Invocation active(*this, snapshot, std::uint32_t{0});
+        m_reads = reads;
         std::string out;
+        std::istringstream words(m_state_line);
 
-        for (const char* group : adapter_groups) {
-            table_lines(*m_adapter_tables, group, [&](Words line) {
-                const auto name = line.next();
-                const auto index = line.index();
-                const auto kind = line.index();
-                if (kind == 5)
-                    return false;
+        for (std::string read; words >> read;) {
+            const auto at = read.find(':'), kind_at = read.rfind(':');
+            if (at == std::string::npos || at == kind_at)
+                throw std::runtime_error("invalid adapter state line");
 
-                const auto value = kind == 2   ? container::size(snapshot, m_containers.at(index))
-                                   : kind >= 3 ? lvar_value(index, 0)
-                                               : load_value(snapshot, placement(index));
-                out += (out.empty() ? "" : " ") + name + "=" + (kind == 2 ? "#" : "") + std::to_string(value);
-                return false;
-            });
+            const auto name = read.substr(0, at);
+            const auto index = static_cast<std::uint32_t>(std::stoul(read.substr(at + 1, kind_at - at - 1)));
+            const auto kind = std::stoul(read.substr(kind_at + 1));
+            if (kind >= 3 && !reads)
+                continue;
+
+            const auto value = kind == 2   ? container::size(snapshot, m_containers.at(index))
+                               : kind >= 3 ? lvar_value(index, 0)
+                                           : load_value(snapshot, placement(index));
+            out += (out.empty() ? "" : " ") + name + "=" + (kind == 2 ? "#" : "") + std::to_string(value);
         }
 
         return out;
+    }
+
+    /// What the console's `state` names, of an adapter's code: its last line, `//tet-state <name>:<index>:<kind> ...`
+    /// (adapter-core.ts `stateLine`); empty without one.
+    static std::string state_line(const std::string& code) {
+        constexpr std::string_view mark = "//tet-state ";
+        const auto at = code.rfind(mark);
+        if (at == std::string::npos)
+            return {};
+
+        const auto end = code.find('\n', at);
+        return code.substr(at + mark.size(), end == std::string::npos ? std::string::npos : end - at - mark.size());
     }
 
     /**
@@ -1887,7 +1906,7 @@ class JsGame final {
     std::optional<jac::Function> m_renderer;
     std::optional<jac::Value> m_adapter;
     std::optional<jac::Value> m_renderer_self; ///< The `this` of the device adapter's functions.
-    std::optional<std::string> m_adapter_tables; ///< What `game(tables)` was given, for `state_text`.
+    std::string m_state_line; ///< The names the console's `state` shows (`state_line`).
     std::optional<jac::Value> m_render_context; ///< `ctx`, the render's own values, from the adapter's `context`.
     std::optional<jac::Value> m_render_api;     ///< `api`, the device type's render API, once `bind` made it.
     std::optional<jac::Value> m_frame_event;    ///< `{ kind: "frame" }`, made once.
@@ -2726,7 +2745,6 @@ class JsGame final {
         // game(tables): the `game` object a device adapter is given (`adapter_game`).
         module.addExport("game", ff.newFunction([this](std::string tables) {
             registration(Phase::Adapter);
-            m_adapter_tables = tables;
             return adapter_game(tables);
         }));
         // adapter(on): a handler for each hardware event by its name, or one function of the name for all of them.
@@ -3569,6 +3587,9 @@ class JsGame final {
     /// An adapter's read of an LVar's entry: its slot above the target index, in the `of` of `native_method`. A class has
     /// at most 32 LVars (5 bits) and an entry at most 16 slots, so `of` stays within the 16-bit magic of a JS function.
     static constexpr std::uint32_t lvar_slot_shift = 5;
+    /// An adapter's read of a shared Flag: a bit above its slot, in the `of` of `native_method`, so that it reads as a
+    /// boolean. A shared value's slot is a byte (`shared::Write`), and `of` stays within the function's magic.
+    static constexpr std::uint32_t shared_flag = 1u << 8;
 
     /// A JS function that runs `method` of container, field, event, LVar or effect `of`.
     jac::Function native_method(Method method, std::uint32_t of = 0) {
@@ -3697,12 +3718,16 @@ class JsGame final {
 
     /**
      * What an adapter reads of value `index` of `kind`: a field's number (0) or Flag (1), a container (2), an LVar's
-     * number (3) or Flag (4), its slot `slot`, or a shared value (5), `slot` slots after `index`.
+     * number (3) or Flag (4), its slot `slot`, or a shared value's number (5) or Flag (6), `slot` slots after `index`.
+     * Flags read as booleans.
      */
     jac::Object adapter_value(std::uint32_t index, std::uint32_t kind, std::uint32_t slot = 0) {
-        constexpr std::array kinds{Method::Number,     Method::Flag,     Method::Size,
-                                   Method::LvarNumber, Method::LvarFlag, Method::Shared};
+        constexpr std::array kinds{Method::Number,     Method::Flag,     Method::Size,  Method::LvarNumber,
+                                   Method::LvarFlag,   Method::Shared,   Method::Shared};
         const auto method = kinds.at(kind);
+
+        if (kind == 6)
+            return value_object(method, (index + slot) | shared_flag);
 
         if (method == Method::Size)
             return container_object(index, false);
@@ -3758,11 +3783,6 @@ class JsGame final {
                 if (entry_name(entries, slot) == name)
                     return slot;
             }
-
-            // No setup at all, as the build's render check: a name the setup would give reads the first entry, as
-            // a value the setup would give reads 0. A device always has its setup's names.
-            if (entries.fixed.empty() && entries.list && !setup_list(entries.list) && count > 0)
-                return 0;
         }
 
         throw std::runtime_error("no entry " + key.toString() + " of " + entries.name);
@@ -4113,10 +4133,13 @@ class JsGame final {
         case Method::LvarFlag:
             return jac::Value::from(context, lvar_value(lvar_target(container), container >> lvar_slot_shift) != 0);
         case Method::Shared: {
-            const auto value = shown(container);
+            const auto value = shown(container & (shared_flag - 1));
 
             if (!value)
                 throw std::runtime_error("no shared value to show here");
+
+            if (container & shared_flag)
+                return jac::Value::from(context, *value != 0);
 
             return jac::Value::from(context, *value);
         }

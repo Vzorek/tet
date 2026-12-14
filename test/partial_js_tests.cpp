@@ -870,8 +870,8 @@ void adapter_game() {
 /**
  * A device adapter's entries of a `keyed` value of the game (docs/screens.md): `teams`, named by the setup's list 77,
  * and `bases`, named red and blue, both read from one LVar of three slots, code 131075, as this device heard it; and the
- * param `team`, one of list 77. Without the setup's names, the entries are the room's, by index, and the param has no
- * name; with them, the setup's.
+ * param `team`, one of list 77; and the shared Flag `lit`, a boolean. Without the setup's names, the entries are the
+ * room's, by index, and the param has no name; with them, the setup's. Then the console's state of the adapter's last line.
  */
 void adapter_entries() {
     const std::string logic = R"(
@@ -879,6 +879,7 @@ void adapter_entries() {
             n.configure(false, 1, @FORMAT@);
             n.field([0, 0, 3, 0, 1, 0, 1, 0, 0, 1, 1, 0]);
             n.target([0, 0, 4294967295, 0, 0, 0, 131075, 1, 0, 4, 0, 0], 2, 3, false);
+            n.field([3, 0, 0, 1], 3);
             n.install(function() { return true; });
         })(__mjaculusModules["tet-bayou"]);
     )";
@@ -886,7 +887,7 @@ void adapter_entries() {
         return R"(
             (function(n) {
                 var game = n.game("params\tteam\t0\t0\t77\nentries\tteams\t3\t77\nentry\tteams\tpoints\t0\t3\n" +
-                    "entries\tbases\t3\t0\tred\tblue\nentry\tbases\tpoints\t0\t3\nnamed\tbases\tblue");
+                    "entries\tbases\t3\t0\tred\tblue\nentry\tbases\tpoints\t0\t3\nnamed\tbases\tblue\nglobal\tlit\t0\t6");
                 n.adapter({});
                 n.renderer(function(event, api) {
                     var teams = game.state.global.teams, bases = game.state.global.bases;
@@ -902,6 +903,7 @@ void adapter_entries() {
     Heard heard;
     heard.lvars[{131075, 1}] = 5;
     heard.lvars[{131075, 2}] = 7;
+    heard.hp = 3;
     const auto shown = [&](Game& game) {
         auto text = std::make_shared<std::string>();
         game.bind([text](bricks::tet::RenderApi& api) {
@@ -916,14 +918,20 @@ void adapter_entries() {
         for (var i = 0; i < entries.length; ++i)
             list.push(entries[i].name + ":" + entries[i].index + ":" + entries[i].value.points.get());
         return [list.join(","), teams.get(1).points.get(), bases.blue.points.get(), bases.get("red").points.get(),
-            bases.entries().length, typeof bases.Foxes, game.params.team.get(), game.params.team.name()].join(" ");
+            bases.entries().length, typeof bases.Foxes, game.params.team.get(), game.params.team.name(),
+            game.state.global.lit.get()].join(" ");
     })())";
     Game game(versioned(logic), adapter_of(listed));
-    require(shown(game) == "0:0:0,1:1:5,2:2:7 5 5 0 2 undefined 1 ");
+    require(shown(game) == "0:0:0,1:1:5,2:2:7 5 5 0 2 undefined 1  true");
 
     // Only the lists the adapter reads are kept: 78 is nobody's.
     game.setup_names(std::vector<Names>{{78, {"A", "B", "C"}}, {77, {"Foxes", "Owls"}}});
-    require(shown(game) == "Foxes:0:0,Owls:1:5 5 5 0 2 undefined 1 Owls");
+    require(shown(game) == "Foxes:0:0,Owls:1:5 5 5 0 2 undefined 1 Owls true");
+
+    // The console's state: every value its last line names, read or not; LVars only as heard.
+    heard.lvars[{131075, 0}] = 9;
+    Game console(versioned(logic), adapter_of(listed) + "//tet-state team:0:0 points:0:3\n");
+    require(console.state_text(console.initial(), &heard) == "team=1 points=9" && console.state_text(console.initial()) == "team=1");
 
     // A key past the setup's entries, or a name it lacks, stops the render.
     const auto fails = [&](const std::string& key) {

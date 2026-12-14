@@ -225,8 +225,8 @@ test("the routing game's rg_box adapters render the box screen and make only sta
     assert.equal(waiting.body, "green: 1/2\nIdle\nCompleted: 0");
     assert.deepEqual(waiting.buttons.primary, { label: "Start", enabled: false });
     assert.deepEqual(Array.from(sink.input("tick")), [], "tick makes no event");
-    // won is only raised and tested with atLeast, so it is an LVar (docs/state.md#how-a-value-is-kept), kind 3.
-    assert.equal(sink.tables.global.won[1], 3);
+    // won is only raised and tested with atLeast, so it is an LVar (docs/state.md#how-a-value-is-kept), kind 4, a Flag.
+    assert.equal(sink.tables.global.won[1], 4);
     sink.lvars.set(sink.tables.global.won[0], 1);
     const won = (sink.render(false));
     assert.match(won.body!, /\nWON$/);

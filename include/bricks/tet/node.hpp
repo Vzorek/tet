@@ -930,7 +930,7 @@ class Node {
         std::string out;
 
         if (m_session)
-            guard([&] { out = m_session->state_text(); });
+            guard([&] { out = m_session->state_text(m_now); });
 
         return out;
     }

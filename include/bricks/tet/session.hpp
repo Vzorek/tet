@@ -76,8 +76,8 @@ class Session {
     virtual std::optional<std::uint32_t> render(std::uint64_t local_ms, const std::optional<Guest>& guest,
                                                 const RenderEvent& event, std::uint32_t dt) = 0;
 
-    /// The device's own state as `name=value` pairs, for the console's `state`; empty if it plays no part.
-    virtual std::string state_text() {
+    /// The device's own state as `name=value` pairs at `local_ms`, for the console's `state`; empty if it plays no part.
+    virtual std::string state_text(std::uint64_t /*local_ms*/) {
         return {};
     }
 

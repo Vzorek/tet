@@ -389,13 +389,34 @@ class NothingHeard final : public bricks::tet::bayou::Reads {
     }
 };
 
-/// Loads classes, each `[logic, adapter]` with "" for no adapter, in one engine of `arena_bytes`, in order, as a device
-/// does its guests and then its own, then renders once each that has a render, from its initial state (zeros where the
-/// setup would give a value) with nothing heard, on a fake board of `device_type`'s render API, as the device binds it,
-/// every type's for ""; the error, or "". A render's error begins with `render: `.
+/// Loads classes, each `[logic, adapter, names]` with "" for no adapter, in one engine of `arena_bytes`, in order, as a
+/// device does its guests and then its own, then renders once each that has a render, from its initial state (zeros where
+/// the setup would give a value) with nothing heard and the setup names `names` (a line per list, its setup key and its
+/// names separated by tabs, adapter-core.ts `checkNames`), on a fake board of `device_type`'s render API, as the device
+/// binds it, every type's for ""; the error, or "". A render's error begins with `render: `.
+/// Setup names as `load_logic` takes them: a line per list, its setup key and its names separated by tabs.
+std::vector<bricks::tet::Setup::Names> setup_names(const std::string& text) {
+    std::vector<bricks::tet::Setup::Names> out;
+    std::istringstream lines(text);
+
+    for (std::string line; std::getline(lines, line);) {
+        std::istringstream words(line);
+        std::string word;
+        if (!std::getline(words, word, '\t'))
+            continue;
+
+        auto& list = out.emplace_back(bricks::tet::Setup::Names{.key = static_cast<std::uint32_t>(std::stoul(word))});
+        while (std::getline(words, word, '\t'))
+            list.names.push_back(word);
+    }
+
+    return out;
+}
+
 std::string load_logic(const val& classes, std::uint32_t arena_bytes, const std::string& device_type) {
     using Game = bricks::tet::bayou::SessionGame;
     std::vector<std::unique_ptr<Game>> loaded;
+    std::vector<std::vector<bricks::tet::Setup::Names>> names;
 
     try {
         const auto engine = std::make_shared<bricks::tet::bayou::JsEngine>(arena_bytes);
@@ -405,15 +426,19 @@ std::string load_logic(const val& classes, std::uint32_t arena_bytes, const std:
             loaded.push_back(std::make_unique<Game>(
                 Game::CodeReader([&] { return logic; }),
                 adapter.empty() ? Game::CodeReader() : Game::CodeReader([&] { return adapter; }), engine));
+            names.push_back(setup_names(classes[i]["length"].as<unsigned>() > 2 ? classes[i][2].as<std::string>() : ""));
         }
     } catch (const std::exception& error) {
         return error.what();
     }
 
     try {
-        for (const auto& game : loaded) {
+        for (std::size_t i = 0; i < loaded.size(); ++i) {
+            const auto& game = loaded[i];
             if (!game->has_renderer())
                 continue;
+
+            game->setup_names(names[i]);
 
             Game::State state{};
 

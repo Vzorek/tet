@@ -402,11 +402,21 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
         return m_render_reads.changed(reads);
     }
 
-    std::string state_text() override {
+    std::string state_text(std::uint64_t local_ms) override {
         if (!m_game)
             return {};
 
-        return m_local ? m_game->state_text(m_local->state()) : m_root ? m_game->state_text(m_root->state()) : std::string{};
+        // LVars as the render reads them: as this resident heard them.
+        if (m_local) {
+            const Interactions::Live reads(m_local->interactions(), time(local_ms));
+            return m_game->state_text(m_local->state(), &reads);
+        }
+
+        if (!m_root)
+            return {};
+
+        const typename RootPlay::Live reads(*m_root);
+        return m_game->state_text(m_root->state(), &reads);
     }
 
     std::uint32_t failures() const noexcept override {

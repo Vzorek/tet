@@ -1168,10 +1168,11 @@ type AdapterGameOf<C> = C extends readonly [infer K, infer G]
  * The class's params; not those the build fixes, which an adapter that needs one imports from where the game names it.
  * A `setup.key` param of setup names also has its name (`AdapterKey`).
  */
-export type AdapterParams<C> = C extends { readonly params: infer H } ? {
+export type AdapterParams<C> = C extends { readonly params: infer H } ? AdapterParamValues<H> : never;
+type AdapterParamValues<H> = {
   readonly [K in keyof H as H[K] extends ReadableField<any> ? K : never]: H[K] extends KeyField<SetupNames> ? AdapterKey
     : AdapterValue<H[K] extends ReadableField<infer T> ? T : never>;
-} : never;
+};
 /** A `setup.key` param of a list of setup names: its place in the list, and `name()`, its name in the setup's list. */
 export interface AdapterKey extends AdapterValue<number> {
   name(): string;
@@ -1193,15 +1194,17 @@ type AdapterValues<S> = {
     S[K] extends ContainerCodec<any, any> ? AdapterContainer : S[K] extends FlagCodec ? AdapterValue<boolean> : AdapterValue<number>;
 };
 /**
- * The game's values as this device shows them: a number each, a Flag 1 once raised, else 0; and the entries of a
- * `keyed` or `indexed` value.
+ * The game's values as this device shows them: a number each, a Flag a boolean, true once raised, as the class's own;
+ * and the entries of a `keyed` or `indexed` value.
  */
 export type AdapterShared<M> = {
   readonly [K in keyof M]: M[K] extends KeyedCodec<infer F, infer L> ? AdapterKeyed<F, L>
-    : M[K] extends IndexedCodec<infer F> ? AdapterIndexed<F> : AdapterValue<number>;
+    : M[K] extends IndexedCodec<infer F> ? AdapterIndexed<F> : AdapterSharedValue<M[K]>;
 };
+/** A value of the game, or a field of its entry: a Flag reads as a boolean, any other as a number. */
+type AdapterSharedValue<C> = C extends FlagCodec | SharedValueCodec<SharedFlagField> ? AdapterValue<boolean> : AdapterValue<number>;
 /** An entry's fields: `teams.get(0).points.get()`. */
-export type AdapterEntry<F> = { readonly [K in keyof F]: AdapterValue<number> };
+export type AdapterEntry<F> = { readonly [K in keyof F]: AdapterSharedValue<F[K]> };
 /** An entry as `entries()` lists it: its name (an `indexed` one's is its index), its place from 0, its fields. */
 export interface AdapterEntryItem<F> {
   readonly name: string;

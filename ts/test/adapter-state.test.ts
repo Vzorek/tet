@@ -73,17 +73,16 @@ async function build(source: string, adapter: string) {
 
 /**
  * What the adapter in `code` renders, on a device whose field `i` holds `i`, LVar `t` at slot `s` holds `100 t + s`,
- * shared value `i` holds `1000 + i`, and whose setup names list `list` Foxes, Owls and Bears (`names`; null: no setup);
- * and its table's lines.
+ * shared value `i` holds `1000 + i`, and whose setup names list `list` Foxes, Owls and Bears; and its table's lines.
  */
-function rendered(code: string, names: readonly string[] | null = ["Foxes", "Owls", "Bears"]) {
+function rendered(code: string, names: readonly string[] = ["Foxes", "Owls", "Bears"]) {
   const table = JSON.parse(code.match(/var __tetClass = (.*);/m)![1]) as string;
   let render: (event: object, api: object) => void = () => {};
   let shown = "";
   runInNewContext(code, { __mjaculusModules: { "tet-bayou": {
     game: (text: string) => adapterGame(text, {
       read: (at: number, kind?: number) => kind === 5 ? 1000 + at : at, lvar: (index, slot) => 100 * index + slot,
-      gameTime: () => 0, names: () => names ?? undefined,
+      gameTime: () => 0, names: () => names,
     }),
     adapter: () => {}, renderer: (fn: typeof render) => { render = fn; },
   } } });
@@ -128,7 +127,7 @@ test("entries read by place, by name and by fixed name, and entries() lists them
   const team = at(lines, "params", "team");
   assert.equal(shown, [
     ["Foxes", "Owls", "Bears"].map((name, i) => `${name}#${i}=${100 * points + i}/${1000 + level + i}`).join(","),
-    100 * points + 1, 1000 + level + 2, 100 * taken + 1, 100 * taken, "red+blue", 100 * base + 2, "0+1+2",
+    100 * points + 1, 1000 + level + 2, true, 100 * taken !== 0, "red+blue", true, "0+1+2",
     team, ["Foxes", "Owls", "Bears"][team],
   ].join(" "));
   // The setup's list by its setup key, for the entries and the param alike; a fixed name the code writes out is named,
@@ -138,19 +137,39 @@ test("entries read by place, by name and by fixed name, and entries() lists them
   assert.equal(lines.find(line => line[0] === "params" && line[1] === "team")![4], list[3]);
   assert.deepEqual(lines.find(line => line[0] === "entries" && line[1] === "colours")!.slice(2), ["2", "0", "red", "blue"]);
   assert.deepEqual(lines.filter(line => line[0] === "named").map(line => line.slice(1)), [["colours", "red"], ["colours", "blue"]]);
+  // A Flag of the game reads as a boolean, as the class's own: an LVar's (4) here, a shared value's (6) otherwise.
+  assert.equal(lines.find(line => line[0] === "entry" && line[1] === "bases")![4], "4");
+  assert.equal(adapterGame("global\tlit\t2\t6\nglobal\tdark\t3\t6", { read: at => at === 2 ? 1 : 0, gameTime: () => 0 })
+    .state.global.lit.get(), true);
 });
 
-test("an entry past the setup's names, or of a name it lacks, stops the render; without a setup, a name is the first entry", async () => {
+test("an entry past the setup's names, or of a name it lacks, stops the render", async () => {
   const { errors, code } = await build(game(), view("global.teams.get(1).points.get()"));
   assert.deepEqual(errors, []);
   assert.doesNotThrow(() => rendered(code));
   assert.throws(() => rendered(code, ["Foxes"]), /No entry 1/);
+  // The build's render check has no setup: it renders with the names the code reads entries by, so this one builds.
   const named = await build(game(), view("global.teams.get('Wolves').points.get()"));
   assert.deepEqual(named.errors, []);
   assert.throws(() => rendered(named.code), /No entry Wolves/);
-  // The build's render check has no setup: entries are the room's, by index, and a name reads the first.
-  const bare = rendered(named.code, null);
-  assert.equal(bare.shown, String(100 * at(bare.lines, "entry", "teams", "points")));
+});
+
+test("a name the code computes is refused at build, unless each name it can be is written out", async () => {
+  const refused = async (shown: string, prelude = "") => {
+    const { errors } = await build(game(), view(shown).replace("const { local", `${prelude}\n    const { local`));
+    assert.ok(errors.some(error => /only by names its code writes out/.test(error)), `${shown}: ${errors.join("; ")}`);
+  };
+  await refused("local[key].get()", "const key = String(game.params.speed.get()) as \"n\";");
+  await refused("global[key].get()", "const key = Object.keys(game.state.global)[0] as \"hp\" | \"score\";");
+  await refused("game.params[key].get()", "const key = Object.keys(game.params)[0] as \"speed\" | \"team\";");
+  await refused("global.colours[colour].taken.get()", "const colour = Object.keys(game.state.global.colours)[0] as \"red\" | \"blue\";");
+  await refused("game.scheduled(name).get()", "const name = String(1);");
+  // Each name it can be is written out: listed, so it reads.
+  const { errors, code } = await build(game(), view("local[key].get()",).replace("const { local",
+    "const key = [\"n\", \"done\"][0] as \"n\" | \"done\";\n    const { local"));
+  assert.deepEqual(errors, []);
+  const { shown, lines } = rendered(code);
+  assert.equal(shown, String(at(lines, "local", "n")));
 });
 
 test("the build refuses a read the declaration lacks, and the game's values unless the adapter names the game", async () => {

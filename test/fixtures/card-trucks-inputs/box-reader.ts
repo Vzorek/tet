@@ -21,7 +21,7 @@ defineAdapter<typeof box>(game => ({
     }
 
     if (event.kind === "tradeFailed") ctx.failed += 1;
-    const served = String(game.state.served.get()) + (ctx.failed ? ` failed ${ctx.failed}` : "");
+    const served = String(game.state.local.served.get()) + (ctx.failed ? ` failed ${ctx.failed}` : "");
     if (!guest) {
       api.text(served);
       return;
