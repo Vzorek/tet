@@ -22,7 +22,7 @@ test("trouble in town: a station that missed a disaster drops what it made in it
   // back, drops the two units it made in it; then it shows the alarm as the root ordered it.
   assert.ok(of("Mill").includes("52 s, Mill: alarm=1 supplies=5 clear"));
   assert.ok(of("Mill").includes("61 s, Mill: alarm=1 supplies=3 clear"));
-  assert.ok(of("Mill").includes("64 s, Mill: alarm=0 supplies=4 clear"));
+  assert.ok(of("Mill").includes("63 s, Mill: alarm=0 supplies=4 clear"));
   // The Bakery, in the south and in reach, stopped at once; a second begin there while on was refused, and the
   // organisers' end at 40 s started it again.
   assert.ok(of("Bakery").includes("16 s, Bakery: alarm=0 supplies=1 disaster"));

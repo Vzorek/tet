@@ -1,114 +1,97 @@
-barter message GAME1015 ts/games/barter/game.ts:126:22 The timeline holds at least 193 timeline events of the widest type, "round" (7 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
-barter warning GAME1015 ts/games/barter/game.ts:126:22 Timeline event "round" may be pushed an unbounded number of times in one session (after again [game.ts:127] emit "round", a later root input can emit "round" again); once the timeline is full the root refuses further pushes and the game goes on without them.
-barter warning GAME1019 ts/games/barter/game.ts:100:16 Class trader's JS callbacks (6) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
-barter/class-1.js e33dacb6eb9f4ea03ae3811902f240ddf5956cf203bfb6d5439c5351da274bc9
-barter/class-2.js e7c9775d87f212d6abc1a9c0a7fbf64aaafc1e4d29693452a3ca07aeac153695
+barter message GAME1015 ts/games/barter/game.ts:125:22 The timeline holds at least 193 timeline events of the widest type, "round" (7 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
+barter warning GAME1015 ts/games/barter/game.ts:125:22 Timeline event "round" may be pushed an unbounded number of times in one session (after again [game.ts:126] emit "round", a later root input can emit "round" again); once the timeline is full the root refuses further pushes and the game goes on without them.
+barter warning GAME1019 ts/games/barter/game.ts:99:16 Class trader's JS callbacks (6) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
+barter/class-1.js d3a4659ba383abc8fe29a5139b16890bea19b71e5822b0ca15785d2765c9a4a6
+barter/class-2.js 7baf1dc6352824ab30f6de01e7a7cfc9434e201f501ffdbcaf0d406fc48223cd
 barter/class-3.js 91fdc326b5873ce09ac4012d85942145acbe81693300aad0c3b35141f496fb68
-barter/adapter-stall-generic.js be5dc750baa01b715d534f632ee33b8c2fc829bd3d689e9face9a15810bb5dc1
-barter/adapter-trader-generic.js 4e5c1e3d4c3acaa251084561b192c5efdf2974e9e6470b520c8bab956c7ffb61
-barter/package.bin 28efebfa7b50ecea286e4bdc47789a72c298b78bf33d59ff274975c032e5fd84
+barter/adapter-stall-generic.js b6248fb5ab954ef433b73aabb4f33c70e6c636e5d9b98a0d67ca2e24ff500b61
+barter/adapter-trader-generic.js c9261401df8a0eec0683bdc4dc11419c21d2daf7275fb81a99ef2e5d728a9a4a
+barter/package.bin 23c907ead26045c37de2f3af189dc49c3ee26b13dde8b7677ce685593212a2f0
 callbacks warning GAME1019 ts/games/callbacks/game.ts:30:42 Class player's JS callbacks (4) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 callbacks/class-1.js 42577c09ab2909328d11fbbb5921549b5661b5ac046fe369ae3823ce16def796
 callbacks/class-2.js ad273d01a38d3b3935902bf1d012503523257d36e8003cc28c8d855fd404838a
 callbacks/package.bin d07ed3e72c9c6eeecf72afcca6c461e6d00707e62e4c5c3210b496d1c7ae9ee1
-card-trucks-always message GAME1015 ts/games/card-trucks-always/game.ts:6:22 The timeline holds at least 169 timeline events of the widest type, "shift" (8 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
-card-trucks-always message GAME1022 ts/games/card-trucks-always/game.ts:29:25 Guest class "truck" is hosted by "box".
-card-trucks-always warning GAME1015 ts/games/card-trucks-always/game.ts:6:22 Timeline event "shift" may be pushed an unbounded number of times in one session (after shift [game.ts:8] emit "shift", a later root input can emit "shift" again); once the timeline is full the root refuses further pushes and the game goes on without them.
-card-trucks-always/class-1.js 4fa5fed42832839eaa19873fe19db030fd9e3066c32d76bce8f3ff625d9aa513
-card-trucks-always/class-2.js 4ac1c59ff346f887259d30ecbdf977ff5e49d7974f2a7f65603458fb0fc377b7
-card-trucks-always/class-3.js 9de6ffa2389eb916c38f0d0065e411f99c20c7db1748b010d332fe1c241b01f5
-card-trucks-always/adapter-game-laptop.js 30ad60361ce7d3f2349c1d40bb910ce9ad128dd866865f9c98f909ae2166c1d6
-card-trucks-always/adapter-box-reader.js e8c1af2ff286e4564410d629ff4a1bf3aeee6926ee8f367f58952804df5743a7
-card-trucks-always/adapter-truck-reader.js c844b45b39e04b1dfe44d00fdeb9692706d90ec48d61fc5c17590783a0799f4c
-card-trucks-always/package.bin 916eb8feac9b5d7e334622ea057019290c925deb8799fbad620a89b7bce97e23
-card-trucks-partial message GAME1022 ts/games/card-trucks-partial/game.ts:29:25 Guest class "truck" is hosted by "box".
-card-trucks-partial/class-1.js 51e7e2fad0a3afce63b4ad4cf75300c8c57d95c3c4fe24866c6967de1f780259
-card-trucks-partial/class-2.js 8ed47e1c35d0548b069fd682749235ef1dcc25729f983e7fd69f1f353dec982e
-card-trucks-partial/class-3.js 9153de0d7d56771bf59992b9ea23e55ebbe3ce96ebb3f07cdfb06f1a94f315c2
-card-trucks-partial/adapter-box-reader.js ebc38694e5fa7f764810931855a26469ffa721cbf2fb21ef43afe4fefd30ba2a
-card-trucks-partial/adapter-truck-reader.js d0e505a231de7fbb9d5445158d7f25bf0c4b39aa9870f5011efa4734890aea05
-card-trucks-partial/package.bin caccab9ccca08a5dc93e309d1ee9719d4c380d24f7c3430eed2d8dc9d148b2c8
 card-trucks message GAME1015 ts/games/card-trucks/game.ts:8:22 The timeline holds at least 169 timeline events of the widest type, "shift" (8 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
-card-trucks message GAME1022 ts/games/card-trucks/game.ts:33:25 Guest class "truck" is hosted by "box".
+card-trucks message GAME1022 ts/games/card-trucks/game.ts:36:25 Guest class "truck" is hosted by "box".
 card-trucks warning GAME1015 ts/games/card-trucks/game.ts:8:22 Timeline event "shift" may be pushed an unbounded number of times in one session (after shift [game.ts:10] emit "shift", a later root input can emit "shift" again); once the timeline is full the root refuses further pushes and the game goes on without them.
-card-trucks/class-1.js 58d1ac2c87f86a544f39ec526921dbd23e49741703df5bb5753031b72800bae8
-card-trucks/class-2.js 811d0f0b8fde4614d8edc1b54960ab83080cdb3f03b9536bbdefaaa153a2618a
+card-trucks/class-1.js d96c4eed8aeac868f53d9c5a0cd1c56565f3750863a926df2f15cf4cece3c9ca
+card-trucks/class-2.js 2a38823da49fd74118d25b8ab7ccc9869db594304fce12c298d20051e6f3250a
 card-trucks/class-3.js 9de6ffa2389eb916c38f0d0065e411f99c20c7db1748b010d332fe1c241b01f5
-card-trucks/adapter-game-laptop.js 30ad60361ce7d3f2349c1d40bb910ce9ad128dd866865f9c98f909ae2166c1d6
-card-trucks/adapter-box-reader.js f5e6ea66c5a2563266105cac1737b6614814eaf05556847486af5683ef159196
-card-trucks/adapter-truck-reader.js b5a78f5397389f03e4f0fadb11b236d6c3abf4039506b68ffbcebbe143620f74
-card-trucks/package.bin 3d84adfce78f419e0981cb5ea7536524e8da8e9216a4b60050c78c23905ad16c
+card-trucks/adapter-game-laptop.js fcaa39fd078bdf94d631a2d1d36c446af7200b345b8ef831505163cbd35abafa
+card-trucks/adapter-box-reader.js de3cd8a7b34e31ebd4112e0d367cb9f460a397c4eb1dd944ef617e0a8cc44ca7
+card-trucks/adapter-truck-reader.js 1926ce041097fcdb866bff7f832c1f6766a356069e2f9f5f63b09e4fea44814a
+card-trucks/package.bin 7148b5a9e641447b4d8b292edef4c51b4c42925bf7014dccef562d715ada5a2f
 charging/class-1.js b8dc1d711423543ab0b696bfe5d07eafec5b590b7719abab72095882ecfb6672
 charging/class-2.js 49c0901ef7150db47d4d06e4e50c8978aa9879c83160c817532992a7a7c3eaa0
 charging/class-3.js aa9614bba373bce61f0c473bcb27b1215a158e8c02c78d83db7a2cdb70e53f57
-charging/adapter-charger-generic.js 6a58a94f1350c6f498d5f6fce103c9e5d24010d321a66744997234c5ca350899
-charging/adapter-player-generic.js a62a2e78f2fd73a119594e9fc9774b429063058b9c5bd661f17a31c49e5d4cb8
-charging/package.bin 49db91fc8d9cd3dcabd8631fe4ce779a1d47cd255cbc6d7bd96dc0c4839d8baa
+charging/adapter-charger-generic.js 87a3e7369fea9d8ed9f2f75a631f2ddb2553a5636b61f37078b06dc39cdef433
+charging/adapter-player-generic.js 1306c75a314fd8ecdbd72b768af8fa58292f8ddc60280b484c294048923417b3
+charging/package.bin 0bc8e103e5783621c3471336d213304b7aec02b65bfe2358c3cb30352120a5bd
 chords/class-1.js 544a8e5f91af0c61cd519870e240ca1cdff0aedb9a3f0ed48c2d3a6ce7bb4c1d
 chords/class-2.js 8075a1ca74935d5d35897c09285ea5199b4d3a9e39aed55f264b8b606e356b95
-chords/adapter-player-generic.js 2a430a87baa770c4aaf5f0745df9dcb083a22844a23239d21feb691914fa2e8b
-chords/adapter-player-logic-v2.0.js 6b76e45abccc554b5847537fff7cd6f0cf279ab5bcaa9b36d43368c50fb1a70f
-chords/adapter-player-logic-v2.1.js 6b76e45abccc554b5847537fff7cd6f0cf279ab5bcaa9b36d43368c50fb1a70f
-chords/adapter-game-generic.js b3df6b932bba20846a6c2a339abdc757f356beec17ae171d1b22f3ba34cf8e82
-chords/package.bin 12c60b06a43c89613a0833936867fea50d33f2912b447db2cae5ba725b659b50
+chords/adapter-player-generic.js 0dec0f9b84b5ef7148e736d8a448fbcf4f3c70c0103f8109b4d755ee4d446ac3
+chords/adapter-player-logic-v2.0.js 7869ed7a929368bfa8edc2b566aa5a8ef4d7c65893fda1ecaafb3b531552bd56
+chords/adapter-player-logic-v2.1.js 7869ed7a929368bfa8edc2b566aa5a8ef4d7c65893fda1ecaafb3b531552bd56
+chords/adapter-game-generic.js e3d1df1002e7e66475437624c85bddd91f08c4be6a0b6147f887c1ff05dd9041
+chords/package.bin 609477d3e226d2da6bb02c864844ea6e8d66cf95d4bf2f7cfe364fb92984a6e3
 fast-tick warning GAME1025 ts/games/fast-tick/game.ts:13:13 A tick every 250 ms writes up to one journal record of about 9 B a firing, 127 KB an hour: a 576 KB journal holds about 4.6 h of them, under the session's expected 8 h.
 fast-tick warning GAME1025 ts/games/fast-tick/game.ts:7:12 A tick every 500 ms writes up to one journal record of about 9 B a firing, 63 KB an hour: a 576 KB journal holds about 9.1 h of them.
 fast-tick/class-1.js 08ac7570a9874526aef3993dffd34b5ee5ba4968c76229ec430862def855bd4a
 fast-tick/class-2.js f22a60698b43adef9017382fbc661944f17fef990739a049cccc63166cbf2953
-fast-tick/adapter-game-generic.js e73ce1b9e25e9cf2b624638c932a88b3214ef7c1a7bb659e2821e989982d378b
-fast-tick/adapter-pulse-generic.js 6cc5dd2063d2eec2f3ee6f8590899ed3ff29e1ba7ef914eafce2d270536360c4
-fast-tick/package.bin bacda48bbcd8576452be11a1fb10b9fc632eb892bb0a9558a69698a53fc8a5d4
+fast-tick/adapter-game-generic.js 25c7cd394dbd95c867801c0989dac350a426253d711fe41ffe73204207c83d7d
+fast-tick/adapter-pulse-generic.js 1df59bad99c9c26b36e78a761c28dfc81ccc2b8e8404cd283b30d8b3a4b66c57
+fast-tick/package.bin 15a680a6cb8f5a4cad51b7590c682f0c3390ca68ffad5058f72355d17615f051
 flag-race message GAME1015 ts/games/flag-race/game.ts:22:22 The timeline holds at least 135 timeline events of the widest type, "bonus" (10 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
 flag-race warning GAME1015 ts/games/flag-race/game.ts:22:22 Timeline event "bonus" may be pushed an unbounded number of times in one session (after award [game.ts:31] emit "bonus", a later root input can emit "bonus" again); once the timeline is full the root refuses further pushes and the game goes on without them.
 flag-race/class-1.js 205d5d2568b303c1449972f182266fea634f726932b3a0334b0ac03148b34116
 flag-race/class-2.js c309e0b7602e70b0ab333c544cb0699bec2543bcea51e89e46625eaaa43fc1cc
-flag-race/adapter-player-generic.js 0758aacfe9de4560df480806d0ed9943dc997ed76614b326ab8de68efcae5b6a
-flag-race/adapter-player-semaphore.js b4f8f7a0d52dac326ed516ca4c251e0c91eef687b168e5ffd02df1bf22f56499
-flag-race/adapter-player-logic-v2.0.js 35343600f986c6e2a2c20b5f7d60644a114df5cbcaf8d839531b47f2d79186f9
-flag-race/adapter-player-logic-v2.1.js 35343600f986c6e2a2c20b5f7d60644a114df5cbcaf8d839531b47f2d79186f9
-flag-race/adapter-player-robodeck.js 079a745ac9672fcb09a79ccc476a43e106ea2bf872e21b0d2aa1c86967e173e6
-flag-race/adapter-game-generic.js 96ab35c23fbdc67f0e696beab001eca9cfd8388c71cf719641cea674a768cb4b
-flag-race/adapter-game-semaphore.js 6dc86f63f29844c237a37e41d8d3bf7a021998921f42350b3ab294b7ee8717b3
-flag-race/package.bin 7a0b14a185314e3487b33daf00232ff447013183532a3cc7f56e105e3c0533b5
+flag-race/adapter-player-generic.js 2d9be0498d6ac5cff24f567d3200a3708abf965c7fd93fd4c1332baa68b42a48
+flag-race/adapter-player-semaphore.js 35e46b539ec6b0a02441b55d5e37bbd8f8d5fce05b2ce424056217d4135e2886
+flag-race/adapter-player-logic-v2.0.js e73137f4b608368d868938b3dbc2a2fa4bdea21f14d5aadd27a2fde83863bf96
+flag-race/adapter-player-logic-v2.1.js e73137f4b608368d868938b3dbc2a2fa4bdea21f14d5aadd27a2fde83863bf96
+flag-race/adapter-player-robodeck.js 5b298ab2fd4834dd0c94b7aa55524aca1966e2961db6d86382d105f63a60b47b
+flag-race/adapter-game-generic.js 29d25d3dd3a15a0332f6e31bbfe34f811ff66ab273a1f6dccba39e3aeec8d9e2
+flag-race/adapter-game-semaphore.js 6dead21756ae62a336e3eb7f6018f8ecc19318a5fae239fc297a22f3882f9cc7
+flag-race/package.bin 83ee92b92fd627fbea82fccb8c33672b9ccede40c7911648c27d2e13aaf5f027
 flag-race/setup-1.json 0881352e89c3c8ff595a5cbf19a58b6a5b60ff3f2164bd0b1ce08d81176cb9c7
 full-bench warning GAME1019 ts/games/full-bench/game.ts:48:22 Class panel's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
-full-bench/class-1.js daab0fd7f7f001d0e01cfb55cb61fc61a91591681872d74271a1e262e048b111
-full-bench/class-2.js 7564c8f3a8e5f639bb4eab0dd71ca81a50a682b65cfe8bec820099e08edf4491
+full-bench/class-1.js 364645c8cc88e645b70f7dc7afd9c676a710d275b9dcc7d38f147a321412117a
+full-bench/class-2.js 3c34c908df50b8438d7c055143fb541821f4235c17f1f3a250cf4c24fc1fd2fe
 full-bench/class-3.js b778640c4c970dda7109e43dde8dda2948c075cfaa26c57543542f14d846c0d4
-full-bench/adapter-game-s3-root.js 798516c7ff808687f3c6d79f151ed47ab064cb3253775947652f6241e476030d
-full-bench/adapter-panel-semaphore.js 8f053cca71ce8dd3bd59f49671fbaae73b779f03b3e6c47113931a5c739a30ef
-full-bench/adapter-stall-semaphore.js da219aa0a7b8857e6996c64e21b3b6786107c93ae415227bc0c4f392b3114b87
-full-bench/package.bin 50c6d3f3522f66e5f96a74e41413c54d72a80fe67f5bc5236dbaf9456d965961
+full-bench/adapter-game-s3-root.js 1ca4fcf715fed2539b4d40e9e0e28821e7a2cc8fe24af4c9f5800b84f8e9e45f
+full-bench/adapter-panel-semaphore.js d33540f2e634c3396a6899054fbf741b8533a0b3abda9a2e5056e6a1ed0f73d6
+full-bench/adapter-stall-semaphore.js e92a70ff074b1ed4010d2362f041832872e2f8a6c90c3ab9d87dc986e6bbf7b8
+full-bench/package.bin 13d73f1db26c086e07b4d9bf5abda43a6ad68e0728948693ee001c3dc40a9ae0
 full-charging message GAME1015 ts/games/full-charging/game.ts:23:22 The timeline holds at least 150 timeline events of the widest type, "storm" (9 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
 full-charging warning GAME1015 ts/games/full-charging/game.ts:23:22 Timeline event "storm" may be pushed an unbounded number of times in one session (after warn [game.ts:25] emit "storm", a later root input can emit "storm" again); once the timeline is full the root refuses further pushes and the game goes on without them.
 full-charging/class-1.js 1199394df10db4279f78f21d647df8dfccbaac9d8d080827f716a793c6c94bcb
 full-charging/class-2.js 827d5ff4ca0bc031bc7e9e7ca8682a18dd0d263048f46b710bbc26d1f340acdb
 full-charging/class-3.js d79676c4c803ceb3838d8dcad1615ed80ac13641e055f8e9ab9d4427d616851c
-full-charging/adapter-game-generic.js e61b39cd0133aefc8d0cd3faf20fbda6b8b4b6556f4ee592dc7af5e296f7683a
-full-charging/adapter-game-s3-root.js 093a89240d00912bffcb86d690701c03c1ae14aae044958466cc6d18a955fba9
-full-charging/adapter-charger-generic.js 45b2770afd893b4109f4dbfcaf9acd72f013e4aab908bd3a38a18aed5bdab187
-full-charging/adapter-pack-generic.js 93dd4ee3666584903b272c3cb6a4b74dda598789655263461b1b769c74b18109
+full-charging/adapter-game-generic.js a44560d6ab070336e80b6bd4c3a0b2789f0154d57642cb3cf67a82bf5cfe45d6
+full-charging/adapter-game-s3-root.js 4d85246cabf350a7f3490b0851f2fa0d918d7c6e7ab6cd3000b839cdf89520fb
+full-charging/adapter-charger-generic.js 358e1f5a2dd6153ae3078a54ce959109a8a253dacb6482621c8abc5ee963c986
+full-charging/adapter-pack-generic.js 87cccb66572d9f439530c41cb31dc707ebb3aee134c14f1ca88430323fd3bd86
 full-charging/invariants.js e073dc83c3b55c3c2637218779ad392742ff28d7bc37466cc8ba733b2ec95d84
-full-charging/package.bin 3088c3c44ddfab9dabc0671f307c7e23bd47cf76f26693555c07642cacbc200e
+full-charging/package.bin 1f83778e48806ef9dbea4c82dbf849f9d7ea2f8ee68109a726b7fcf45d26a88a
 full-claims message GAME1015 ts/games/full-claims/game.ts:15:22 The timeline holds at least 150 timeline events of the widest type, "round" (9 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
 full-claims warning GAME1015 ts/games/full-claims/game.ts:15:22 Timeline event "round" may be pushed an unbounded number of times in one session (after call [game.ts:17] emit "round", a later root input can emit "round" again); once the timeline is full the root refuses further pushes and the game goes on without them.
 full-claims/class-1.js de46b2722dca960e6f5eb6f13d618e41c3a582162aed501e8d28a20112f40a18
 full-claims/class-2.js 35c3efa595d145b976da76d527d58270b599d688483a58060a1d079b0ca76e48
-full-claims/adapter-player-generic.js 6c89f445b7301144e9fdc6f43e53b817290bd8b5c7e3695f5abbf4d18a2d1978
-full-claims/adapter-game-generic.js c47417b395679848ef6b8e6db50544233fc56529db60e391e283efc260827eea
-full-claims/package.bin d40dcf364646d7c9eb66f64079f4276c0564a810605d9e5270d15e2e00d41119
+full-claims/adapter-player-generic.js fc554f4eedf325667df87f946d3d4e253702123b73bffb1602f1a0e9a3889421
+full-claims/adapter-game-generic.js 6e752ee569b2177349db66c0dbfa85adb5ad3afd0a942063dc9c6cf2f566c5f6
+full-claims/package.bin e93dda38eabc16b9a3749e909c45d880422942f321356502f847dd61cf0a5bed
 full-invariants/class-1.js 52228222a65e195478dd7bfdc27d92b972a5f53b50f95d92f0faaee7f30c879c
 full-invariants/class-2.js ad273d01a38d3b3935902bf1d012503523257d36e8003cc28c8d855fd404838a
-full-invariants/adapter-player-generic.js 39ef21816a3bc0585ea5048395127331678608c4445aa01a5a22008e2e2133d0
+full-invariants/adapter-player-generic.js 9b74eaad7159697333a0d9434015cbaf8b8cd8d537b9283c03cef6b69b4c6906
 full-invariants/invariants.js 82d9f4996ac8593688cea8a3f1dc1493329c3d998efcf2d2197e302aa175056e
-full-invariants/package.bin 4dc6ec1a3b867dd4a4622fd8afb793d8c18de86ee296165b8efa325f82a954f4
+full-invariants/package.bin 362556c59813f74ff9a434dd7c892df2a795614bf86902eb60d1d57716c8e41a
 full-ticks/class-1.js 1293738966dd55f3532ad59131a0ef0fd9c43aed835ba1b50a03c7025243b602
 full-ticks/class-2.js e7437ae333262efc90a46294f1878dd2588c1cf587a5e5cec16889b5a0828955
 full-ticks/class-3.js 9d7b2d10800ef41b17f6f3912e6d0407b3112212f541bc09ea706bbbe6d97852
-full-ticks/adapter-game-generic.js fc57e607077fda0672966af97eca2417a3bdb2136b6ea8fe3d9987aa56605102
-full-ticks/adapter-charger-generic.js 7fe3891cdc1f4e04397e2c48a3a6228c3c57bdea82bff8b166dd785fc6bf63df
-full-ticks/adapter-pack-generic.js b199b0a7e97d78ce0134b9de9c0eeccc822a52e1bb6d101c31ad0071f819bec4
-full-ticks/package.bin 83b20c1d9dd014404c71bba1fa45df496a08b25839afb44d4fa7e01c51a4c433
+full-ticks/adapter-game-generic.js 5e6b8ab41b50c1109eeaaa91ee495f56be372cc7d1a61d681fc72edeb0037729
+full-ticks/adapter-charger-generic.js 99817507671269f90cd2313d54094d3b0e40e7abb4b98fe7a73738c6005c49e0
+full-ticks/adapter-pack-generic.js 805e5cc32d6eb0f538ef73f0bc532c5224bf2984494b439ee7ea1791d3567636
+full-ticks/package.bin 87197794e2c1dc1e25abb924868399f815ba30778e7b1c665212112a9db024fc
 ghostbuster warning GAME1019 ts/games/ghostbuster/game.ts:62:28 Class pack's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 ghostbuster warning GAME1019 ts/games/ghostbuster/game.ts:96:32 Class artefact's JS callbacks (2) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 ghostbuster/class-1.js fa1c387936fefa5e47fec9b8d08fa2e922710a20b0f2748e5d8cc80e10192ac8
@@ -116,32 +99,32 @@ ghostbuster/class-2.js bb0fe2a8d4243faeb9cf3520d7fdbb1aeb51c20b1b46e3045e93cbeef
 ghostbuster/class-3.js c8dbf5f50d36941d739f19ff055934fd904a47630c148cedb693148a721283bf
 ghostbuster/class-4.js 304f8841b3ff22874494e69550c8a165805c57fb5eddfc3e3122a9ed173a9ab8
 ghostbuster/class-5.js e8f12e7354ec400a75e778554d3f107a61426af6713ffb0a1aaf99109b3000a3
-ghostbuster/adapter-artefact-semaphore.js b5d2510ea6d499192cbafd35fe499d7327522659b9c0d17fa0e22116ef7f116b
-ghostbuster/adapter-artefact-generic.js 1dded1169f6ebee281cd59cba0e9459fac0e377aed79cefd6af5e8554e8364ce
-ghostbuster/adapter-charger-semaphore.js b95335f575926e201a598b7a20e314c47e6adfd53e5dc0522fe3cae34cb44ccf
-ghostbuster/adapter-charger-generic.js c62fb2e8de36a7acd66cf96b7071dca4cd64f8ebe324352c23f8772465e79b33
-ghostbuster/adapter-ghost-semaphore.js 71e5c19f1b94a2cec14bc72b461ac03f8450f8e57af7af9712b5db351f03374d
-ghostbuster/adapter-ghost-generic.js c97aaa23bf86e49efdf97f70f2c9a2e9f6467334700f8269af49893c30eb8c33
-ghostbuster/adapter-pack-semaphore.js 3c128dc11510e59e024a3b721540311c52de358bfeb148a4f857457c59f05892
-ghostbuster/adapter-pack-generic.js 895a4248e345473387e019133cb81559d0c9b85d07fd3e00a6dc746f88962d86
-ghostbuster/package.bin 39183ebc7b09b8a83c02c258c9c38fef955a6273c8e844d950b91ab22b9f744f
+ghostbuster/adapter-artefact-semaphore.js 6c27e83124f88f6f0d9a7022aa5c65772078f2a6dbb80d97ca40432c7e589594
+ghostbuster/adapter-artefact-generic.js 515dcddf43853cb22fd093137e2126998f6af24809be7a8566beaaa65e9d70d9
+ghostbuster/adapter-charger-semaphore.js ddb116dbb65b4e10d10c9f9309e333a767b3e0039a4c85e968c3d21421e4f3d5
+ghostbuster/adapter-charger-generic.js 542867a92daaacad529f43a55b1438d0dbb078a124a684dd3c5f3a25edd9cb3d
+ghostbuster/adapter-ghost-semaphore.js fc258ea6394f9d6ccbc641ee88fe26a43a911868f77def55079831ac9dd6edc3
+ghostbuster/adapter-ghost-generic.js d28474386a389caf604d999d42f9433d55ddd9e99b01dc9627dba7919b39ba9f
+ghostbuster/adapter-pack-semaphore.js 1c65949997f22ea5c6c5b176d9fb612f38ab474b7037866b2e07151a5ad1ef10
+ghostbuster/adapter-pack-generic.js 7678bec9706109483265d621c0bb00f6c20e4cfd9845dec857ad627c0d26897c
+ghostbuster/package.bin 0f517551d75b63ffa382cba421749c45075c7eb63fbb718737871cd3ad4343e8
 late-storm message GAME1015 ts/games/late-storm/game.ts:8:22 The timeline holds at least 169 timeline events of the widest type, "storm" (8 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
 late-storm warning GAME1015 ts/games/late-storm/game.ts:8:22 Timeline event "storm" may be pushed an unbounded number of times in one session (after calm [game.ts:11] emit "storm", a later root input can emit "storm" again); once the timeline is full the root refuses further pushes and the game goes on without them.
 late-storm/class-1.js c0547edfe8f502dd68224b40b4fe096c80dbc93453523feccd9681906f6eb075
 late-storm/class-2.js 3f0fd8caa795ee3289e33def7149dcdb2bc7747162fa3db83a6e248c1b1fb3a0
-late-storm/adapter-game-generic.js 4793116dbcbaac288d494932e27a014a88a80da386113e431eedfd5edd107854
-late-storm/adapter-farm-generic.js 04e9c6d441a570a8cd0fe020df3855e4c0255c78fc176eb910e5266a6ae2b338
-late-storm/package.bin c7796b8f019507dd123e3c57acb5298988e121face1f32b936a4cb391a0b7921
+late-storm/adapter-game-generic.js 97a29deb7b7610c33fa1b978d619b2cc1a767830cdb0f9245b870a3f4cfbcede
+late-storm/adapter-farm-generic.js f74f5c2236f69368d4e3b7421c2adab21b679732112fa2a9049c62a760944d04
+late-storm/package.bin 7ef663c795072ff5f01c41e30689ea5cde1430fa812a04b9fcbf0f3938424763
 lights-score-live/class-1.js 1221687752c6fe8983edb443a01f12b1ca81cdd66a5bf40759c1bdcdf45eb79c
 lights-score-live/class-2.js 53c6937c3c90c86fd901a26db750966d6f5681d0cc96007c92aecfd48816a91d
-lights-score-live/adapter-game-generic.js 28565dad89ab35a388d8b925d8292bed28e15ae654c84fa6c88bf24e81e93acb
-lights-score-live/adapter-player-generic.js 5396b2f0196d7218f0fb37e4dcf26095dd79a749c6fa030f06cb72f7a9fb8c46
-lights-score-live/package.bin b6bf30c43a11df53b07be43d522818f31f70d9825e36bf86f5a42e9b5c971cbf
+lights-score-live/adapter-game-generic.js dc5d08f370c9acb5688c53a381a837a81335ab4299c0f3dc5396fb331c7aef69
+lights-score-live/adapter-player-generic.js b62780bc09c84588e40afda26d0547ca753db180d84bbf9999b6b5d8455eacae
+lights-score-live/package.bin 4619fc8f1d3e77fab3c984c39070fb0498e0f1699f4b9a39217ffc623cb8ab4b
 lights-score/class-1.js 73410b7ab7fd64b10624eb096df9b34e7098936558bfb6ec2d41db44126e01c0
 lights-score/class-2.js 21a7c0bc27398de7bb6ab83d2922299ab5a2ce8e101a226d8182f5d4a4c55615
-lights-score/adapter-game-generic.js 3a3729a0b96dc6840d997c8edb0825face5dd236b92df0eed23918d02bd3b477
-lights-score/adapter-player-generic.js c0f037d8e9771ed1a47db3a91af6a3feba315fbc5fe53cc27fe979f0757035b0
-lights-score/package.bin 2269843856d410b124e8359e46b861a70d148ee6b51404f64b69a0c1399c4300
+lights-score/adapter-game-generic.js 1e6438f1ed70e1f6f917382101b6d16e155815c5c545f25fe02e157b0ef52212
+lights-score/adapter-player-generic.js aba19bbcee6af6bb98c9fc47e4116f4becf7e84e3298c1e300e2af6a02279b1d
+lights-score/package.bin 7748e7713b096e1625a0815d6b7eb8b3cbb2234394a775623beeb4cb7f6edc89
 owner-combat/class-1.js dd88b421077c8a23db6b785017766b3b1440513be7080248f373a9ad320f554f
 owner-combat/class-2.js 23a947a22d62bc5b84ab0cddab9ca5a400bd604306819e565074a5c6c4073aae
 owner-combat/package.bin e69b47d8eea49754968dc9c39352f719fac08d98ec81b3263380ba481b59f16f
@@ -150,83 +133,83 @@ partial-bench warning GAME1015 ts/games/partial-bench/game.ts:14:21 Timeline eve
 partial-bench/class-1.js 2e0462ac25d9e9a542d71bf8b25cb51883f63095f96e573aa07c8e797e46818e
 partial-bench/class-2.js 83dcc0fd27cb8d21d7dc5fdbdbb30283a790ae2b4496a55e084737ab09fbbeae
 partial-bench/class-3.js 57f0638f1f3f8605f95424cd0e3be63c4d08b3849425215d4ada83fda3ef56a4
-partial-bench/adapter-panel-semaphore.js 387f432cfbed8748d591053cba9c480fa841233add8888c82e8ac2b303c39d8e
-partial-bench/adapter-game-semaphore.js 125156bfa01b58c818dbdfcaeec9d16f14e539d79e0ef1f42a3562ee61cb3be7
-partial-bench/adapter-sensor-generic.js 30d335a3454672e09841b83adafbd57bb39cd36dc8d5779a906b84d633728892
-partial-bench/package.bin b5fec9566d5b4f7d0e083a638e3d63c03bc1faf00991e372567409572539e13c
+partial-bench/adapter-panel-semaphore.js c7d0eeb95060fb86b09cf476e82e462a138dc03fdff486dcfc732a6a5f0d4da3
+partial-bench/adapter-game-semaphore.js 50283fc60ed7c2cc60de961db35fb6571c6cf668efa1dd760b2c10297a502145
+partial-bench/adapter-sensor-generic.js fd39e3de3d1ff8cac057eb9660cc0268d16ce39c1c2878f5edce51aa25b5bb19
+partial-bench/package.bin d7d7946ac0325d98ea5ddb8f4ac152e2f1c474c541ffca1605c370a947625e17
 partial-callbacks message GAME1015 ts/games/partial-callbacks/game.ts:9:1 The timeline holds at least 169 timeline events of the widest type, "announce" (8 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
 partial-callbacks warning GAME1015 ts/games/partial-callbacks/game.ts:9:1 Timeline event "announce" may be pushed an unbounded number of times in one session (unverified: A JS callback is not verified: a counterexample may use values it never produces); once the timeline is full the root refuses further pushes and the game goes on without them.
 partial-callbacks warning GAME1019 ts/games/partial-callbacks/game.ts:12:21 Class game's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 partial-callbacks warning GAME1019 ts/games/partial-callbacks/game.ts:54:38 Class player's JS callbacks (9) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 partial-callbacks warning GAME1019 ts/games/partial-callbacks/game.ts:59:17 Class stall's JS callbacks (2) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
-partial-callbacks/class-1.js 4d36e19ec3ee3a77287255e7257ed327c1e2a711741bad91bc7851ed6d91fc2d
-partial-callbacks/class-2.js 603fb90512327599626d2934310a0a3dc90d5f1de2cf9ea22c893ab45e855acf
+partial-callbacks/class-1.js 46092dba0ad697368931879f33b7d8d43fa7030f5a635aa2bbc1c1015de6574c
+partial-callbacks/class-2.js 70b84955474abadf8d059da266b65ffa5fd90894f0a7081e42486d7660fee048
 partial-callbacks/class-3.js 7fba434286eb51a2bd851dd52bfe94c2db773cb5a5679c4773bf8831491f4522
-partial-callbacks/package.bin 84e27f1de9388d0916ef8216e98d013a7a20e850804f3dfe37c754d627082beb
+partial-callbacks/package.bin 38ba3a95dd87045589e6958837666b6bc4c2476006a12e0b98782b2e89a9ac1e
 partial-counter/class-1.js 1a4fae4d92da781d53b2350826fef6a369ad7612c04644ddd2f67bc4573e3982
 partial-counter/class-2.js ad273d01a38d3b3935902bf1d012503523257d36e8003cc28c8d855fd404838a
-partial-counter/adapter-player-generic.js 21fc38e18a5818521f0e6adfcbe8b514ca3b10eca4cbab873047c6e353e7183e
-partial-counter/package.bin f5fd91d60d663178fb50c13a828f341e422309ed40208177a83d0d20cbd091af
+partial-counter/adapter-player-generic.js 5deff59c2f6b772cd3b7976ecd83387eb5f77fcb5df630905e8ec59117e70ae2
+partial-counter/package.bin 534a958e1ab2efbe9e0a35f93b0a8c6c4bcb118df49755605fab39d5073ce893
 partial-packs message GAME1015 ts/games/partial-packs/game.ts:25:22 The timeline holds at least 169 timeline events of the widest type, "storm" (8 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
 partial-packs warning GAME1015 ts/games/partial-packs/game.ts:25:22 Timeline event "storm" may be pushed an unbounded number of times in one session (after warn [game.ts:26] emit "storm", a later root input can emit "storm" again); once the timeline is full the root refuses further pushes and the game goes on without them.
-partial-packs/class-1.js 14da05d80b800c649d8e8a32fd86e7decee0e90733d30739e379532088a9c537
-partial-packs/class-2.js 3bad7899d37784a3b9a1427409695ed9d594cf141776c8940a5eac1a352baa1b
-partial-packs/class-3.js 05ae315f005156e3da5faa5e666ae429daa46ae55f8c340ae76241c0e012da30
+partial-packs/class-1.js 007379bbeb714c3827d159e8eddd2d0f448c9b9c3d3845f563d9c360ad334614
+partial-packs/class-2.js 55d155bb832f033d09e1b25ac806371dcf0b622a835cc641b3ee8295a732d052
+partial-packs/class-3.js 0a525d4a77a7855420546b5522c40ae1ddd93f069c908b079dd8a697287a05ca
 partial-packs/class-4.js f753c0020bcb10472f9a61ca4aa27f402cc4187194f1ce35f8efec86f4451a79
 partial-packs/class-5.js 30f6e2b9823499ffda4e063ec5de5a5ab94896fa6b894af1b1a060113abc1108
-partial-packs/adapter-charger-generic.js bcff9af986166087a3779ab187c746d5da7048755e59cd822cc621194832a0a4
-partial-packs/adapter-ghost-generic.js 0a67f1f19d63f1d2eb37a0286d7e56aac41cf00bf717472fc1196a9de1580406
-partial-packs/adapter-pack-generic.js dbf1cab28d0ed04cecec415c6bdea5bb7bc257e6fc2ca2eac739a170c8051288
-partial-packs/adapter-tent-generic.js 5201425b199cdd03b6e2a73d414fa9ce8d8b8ac520610c75d0884af727f8eda2
-partial-packs/package.bin 0bb4da595664a7a9a89e21accac0212c66a949ac63385ae86d1940cc8cccd318
+partial-packs/adapter-charger-generic.js c9ed2983569fc2b4b3ac0e805d09533259d0cb8d81653d70428d36db0588cf1b
+partial-packs/adapter-ghost-generic.js a38233e88485ce6874bed0c7298ae41db506eb93705d8757a55dd55dbac2a4ff
+partial-packs/adapter-pack-generic.js a1dfb6a4fb6ac5105715ec41436eda7a072c7735fc0efc8a4eff102d4251eea1
+partial-packs/adapter-tent-generic.js 9a51b32c8e28deb25beba1a7780da06238f6c944f22ae5b72258af9023014fe6
+partial-packs/package.bin a30cf2c4535ed20848f08e96d15bad501985b8d3962c176f3e7d5923ee3a4674
 partial-publications/class-1.js 44d2ee380638a855733c2afd24d275f4d3c0f9920b21ab0b395f01bf5df66c5a
 partial-publications/class-2.js 78ab8d6a53453f7c5fe8a234d188805214efdea4cda6925264f64a6ca59eddf5
-partial-publications/adapter-player-generic.js c84464a20e8620ec13f567e904ec01126cf1466410890a524ec90d580cab32a0
-partial-publications/package.bin f60965af9b6f375137ca03f03831847c0e49e4766ed30fbf4738ab0508920bcc
+partial-publications/adapter-player-generic.js 9e296066037bda76ccfaa226caa748cafe4577e83cb35966d53c57b5275631c3
+partial-publications/package.bin 6e86420b4ab9630e7d703c75877409972941e6650feb1b81b608bb3e7b39a8b3
 publications/class-1.js 5624c39167baf97e9685e5c20ed46fa33190e21578d2f37d999e7d5398162629
 publications/class-2.js 8f381a2d0b479a1ceba7c04534d4d191d39e3c2a24078926c321305578298a70
-publications/adapter-player-generic.js 751a0428ba99bbae192ee02c8040bdb96c54271b09c309d5280fdfce8691cef3
-publications/package.bin 0b14bd937e6ea677dc0efd92a1183c6e3ecd2fc429a5e6efd23b94b46be14290
+publications/adapter-player-generic.js 00c314017ccb508f23f9a77181bb31bac23e41d03b788bc5c33e69ff4743ab86
+publications/package.bin 8e28d2574f6382c5602649f6cbc3278cb0fd44379353ec539e960131cccc1486
 raid-boss/class-1.js 7c1e871b29dadfbe547bd4d66489e9931d75ed665c7efd3ba177d9d9dfc36819
 raid-boss/class-2.js c1237e2b5bf599d1fc74e8fc69d6c45e6bdb58ba0ede0ab3146671dab427361e
 raid-boss/class-3.js 5d348b086d911ec458207992e42ae693d00a38ff1ea7272b2a3d5bf518193e6f
-raid-boss/adapter-game-generic.js b9aff31349bf7d70a1fdeecc6b71c70d2b328a10c2fa5e62cdd9135801c022c5
-raid-boss/adapter-altar-generic.js a370c21d7c052c0332fde5601595958aed378196c35e11b1b583bdfbc180f178
-raid-boss/adapter-shrine-generic.js 7bb799d18713ee4dc0c00b735915a9c44e0f297168facb48d33f818ccabeda4b
-raid-boss/package.bin 62ae9824aeab2713f1af854c99455084297c320d196769be0c7de5f60efe0028
+raid-boss/adapter-game-generic.js 421cac239336995dc8124f46f01942d96f508d69648417002a83cb6d88bb13c8
+raid-boss/adapter-altar-generic.js 8a7e908d55eab9ffd3bc0f86ce3259f78f0887d4a7dd4a641a6f80871738604b
+raid-boss/adapter-shrine-generic.js 44cd54b5ff5b364e323237ed187c3245d83421baac324dc03660294fa73a764c
+raid-boss/package.bin 079d55a8c3c59376cfc1aaf91ff842930116aa423538f0966dfa48d16b358717
 roll-call/class-1.js d7cc3bbf5d2b4ae82c2d09892129efb38c05a6dddb771dcc4d044d7167cf87a2
 roll-call/class-2.js 07236891855327211969902d72d538fa1798e5718a5c6d21062622d1fa9613bd
-roll-call/adapter-member-generic.js 9c941a708bfc2f770146aeb7d3a8af255b258fc2b1ca9676bcf5024dc7af583d
-roll-call/package.bin 018198cf66b708f38b64bc01d05c30d6f752ea9d623b29032452efaae802896b
-routing-game message GAME1022 ts/games/routing-game/game.ts:168:25 Guest class "truck" is hosted by "factory", "sink", "source".
-routing-game/class-1.js 4e54497ece1a80c1b21d271def2d8bfc05e507c5b9e762852802a9da950dca73
-routing-game/class-2.js 7ac15bc4927db7ad40a82f8cba7f0a770b07205f0dd26190a3e671aebe4fc982
-routing-game/class-3.js 0d2f90ac671b4695eadea5b4627e8ec0e1d410357df972aa6e91b70941687c4f
-routing-game/class-4.js 009dde2e126d8e0865149b86fe58c87c07276d06b0c0a82e9a439231b3f720b9
+roll-call/adapter-member-generic.js ba07eec1f3a1330a9f9bfbdc3e5ec2a124eff3828a560473bb9cfb438d271f68
+roll-call/package.bin ce91c8cf93c56b5b0a688497fd1ef0d1996c396928215a2e6380c524aa38d0b3
+routing-game message GAME1022 ts/games/routing-game/game.ts:169:25 Guest class "truck" is hosted by "factory", "sink", "source".
+routing-game/class-1.js c7fd56a71b34c8bb3235810b1d4508ce9705b02c90f51a82e80f762b8d1342dd
+routing-game/class-2.js 7a474ad78d42a3ec1c3f792f6cdc478b8c76c42ad4d33d4b8c0ee69d730fff83
+routing-game/class-3.js b479a2930d102d63f15d341322c2aa88b60f88009f1646a8d448eb88d2761b4b
+routing-game/class-4.js 64c9b4c3d634d47949cd62892f569dca2c274f720dceea9f6f5743436e1177ff
 routing-game/class-5.js 63a3fe3b1bc1ceace5c200d65e939225d95d64e59fb91d92722945c77d0f1d6d
-routing-game/adapter-game-generic.js 197cd2debdf482b37ccccf3d51a9f0568c2ffe4b1ac6a92a75010f623b736d80
-routing-game/adapter-source-generic.js c7f3f21a93bb69501562f732ba784d46d9073f862a58b57f81501f125d83d83e
-routing-game/adapter-source-rg_box.js b93b84df87e2d58bf606f6cac036aafbefa9f62041ad40c5ff29b3b1fdede6c1
-routing-game/adapter-factory-generic.js cc2dfc0cf8bfdeead6f449d706d003adb0042380b87a1c799f913ec44afa6c1c
-routing-game/adapter-factory-rg_box.js eb5e2eac8dd2442bbade302214213ed68f12074aa48a05a26aa87a4c726f996e
-routing-game/adapter-sink-generic.js 8b22b9761e01a9da2fd330affd76b91ee83233e7b8841ff80c4e7115a515d21e
-routing-game/adapter-sink-rg_box.js 512175904323a2358326eefaccd1b55503e3eb68299104b381d2bb8ebca19f0e
-routing-game/package.bin c364bcd37e4ac9bda012c987c4f5432bb5ad1a27181c65eec3c04ed5ae0b0b5d
+routing-game/adapter-game-generic.js f07d9f9634a4f9eedffcacf308192a4eaec14963f41965c622f881781717fc4d
+routing-game/adapter-source-generic.js fae793f04ce249b1dc275d855fb6da6188a0197959a56b5ca2de83dce1c6e4c0
+routing-game/adapter-source-rg_box.js e807d285d2fa492e860aa4460aa3edf0f7706d4d1aa110a0c717db860ea6f1d0
+routing-game/adapter-factory-generic.js 30ca58de40c6d30f8409d8202dcb378dd001ab4685ad7b899de3f8dc1a6025e2
+routing-game/adapter-factory-rg_box.js e12cfbcfa7e0b772236de22a91b1161252622cc38cfa67b54100ab9206e0a137
+routing-game/adapter-sink-generic.js 9014d8f1eddc55b6c84db6576a597fa98c1a3862874774da19ef34e17f13b897
+routing-game/adapter-sink-rg_box.js 29f0f582288f2d616b76a99e53f2e13c2989b28fe0950262c33d1cde51ed8e09
+routing-game/package.bin 047d07e3a1fe53886a4ec4ca2436b1c7c75f30366c0c9c9070cb25d2fd158161
 routing-game/setup-1.json 387c54cbcab10403ac2820421b0a455dbe46fe3c04c2d8cc3ad7e7525b0610dc
 schedule/class-1.js d8229bd894b571b2fe640763f3261773c137e7ddfa3369237ded1402ca599a3b
 schedule/class-2.js ad273d01a38d3b3935902bf1d012503523257d36e8003cc28c8d855fd404838a
-schedule/adapter-player-generic.js 896641c31ad69720917dc3a995399bcb4994953cfaf812fdc859951a54a5105b
-schedule/package.bin b921efca0c3f76be27fa3a048ae2b7cd9cdd5cdbb48e8e631f4729454ded3792
+schedule/adapter-player-generic.js 8da492feac96a0ab55ba1a203a952e7d9104ef195243098be7a0cdde5ee2a4be
+schedule/package.bin e902bb86b07c510b7d93fd011f0fbd2793949f5219d1c36198890f923fbdf139
 scoped-setup/class-1.js ad2399d06a10a72bdcfcc3c0ed2cb87e504866c7be5e51acee1fbef2fef4ab62
 scoped-setup/class-2.js ea7a9fe930df2ed972ffc649c00587883033ae7792b4148817ddefd210c595b9
-scoped-setup/adapter-player-generic.js 3f21b19432fc8fa37ff801189751bc3b7c49806a600a4af560dcdf4dd01df2e8
-scoped-setup/package.bin 85a38b5eb9c9ff6617a1552f2031939841bb32142ba73e6bc04cc1dcf348f19f
+scoped-setup/adapter-player-generic.js 677b0661149f6fec79c47a8a67bf3b0fa5bc753da918412f14e98732c7f25677
+scoped-setup/package.bin b4193c6aea9c39d8392783e2b28fb2e94077a40071e02976222d112891a2080b
 snake warning GAME1019 ts/games/snake/game.ts:42:28 Class game's JS callbacks (2) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 snake/class-1.js 9a9e466d9ceb1a6993a5c6d0e22f28140c6876b6d6829f6830bf65221183e517
-snake/adapter-game-generic.js 3d90cce38e4dd0659aa34220b81a4587e8aa80f485c24711119a103c257291f0
-snake/adapter-game-logic-v2.0.js 988a8aad7cf30eb708dfe0e448179d5011ea0efdbeb9c2f2ae215681e8b35d0c
-snake/adapter-game-logic-v2.1.js 988a8aad7cf30eb708dfe0e448179d5011ea0efdbeb9c2f2ae215681e8b35d0c
-snake/package.bin 276ec6d083955363a5070c5c9be4523023d65b2db5413b2681a0934503c2a4fb
+snake/adapter-game-generic.js 1b9248905df9bafe0f6807626643d290c6fa55c72e1153086cb8e082cfb18e96
+snake/adapter-game-logic-v2.0.js 4c9aa40ee01978678dbb18f1241512c2244635ddb8e89cffd98b552ef473bcc8
+snake/adapter-game-logic-v2.1.js 4c9aa40ee01978678dbb18f1241512c2244635ddb8e89cffd98b552ef473bcc8
+snake/package.bin 27561abf4a5207ada60da0aa455fd9d27e34e08abd20f8b0fe8d3e1c1ef8aa78
 snake/setup-1.json faa777204ce068c5891a5b9246d1f4f96f3bba433db877d42ac822e5d9d537e9
 stress-games/quest/class-1.js f6449b747253952bb87f91d0782cadda7e6f1f9485f44e3feeb3ef76f3f06a2f
 stress-games/quest/class-2.js 614ad31f38607fb270611ac97debe82f00f2f68da1f40f325796f1f2152b6b62
@@ -240,25 +223,25 @@ stress-games/territory/class-1.js cb8f7f57ab8d88a087038e5612e876a13cfb4b3f61ad46
 stress-games/territory/class-2.js add982761c910bfc6f0c2c5319896a33c23fb85c1ac84c863666593d220ece7e
 stress-games/territory/class-3.js faef75b1c35b0714bb972d7580fb029ea22cab90449f7ea8b7a4e3c90a1dd971
 stress-games/territory/package.bin 777d907296b84929357495f414f08c161c5c60c922e9257fbde75b0e34df2266
-teammates/class-1.js f413d31540562eb3f8f0ec3ad000a91a4fa2b325f556ffe0b1a836e68281a4c6
+teammates/class-1.js ed450c3a045dbfabc88b2977871e73a6a7fcf18510da14bd0eab18aaad1e430c
 teammates/class-2.js ad273d01a38d3b3935902bf1d012503523257d36e8003cc28c8d855fd404838a
-teammates/adapter-player-generic.js a07afc741bd86e7baa1ba1d790b57c842494e14af3beb1996b69f563446d3155
-teammates/package.bin b3dc6191a6bd2ed8a47927fc1a0312ec79a324e9996a9d67df7f2014c3c454c0
+teammates/adapter-player-generic.js dcc1b1a71d93fa37d136fdc22f328bc254f0857d45098892cc64d3ce9d977297
+teammates/package.bin 5162b61fe43b151b4830a7e24180a323e39994cfc2b5ed00c714abfd7b290b57
 timers/class-1.js c9015771733ee8d75da695506a41aad76d9bcdae862890de941c5dcbe4dfb2a0
 timers/class-2.js ad273d01a38d3b3935902bf1d012503523257d36e8003cc28c8d855fd404838a
-timers/adapter-player-generic.js 1a88838920f3b54c4e658ddf40feb0dafb7a9837d984b2c4b9bedf618368a268
-timers/adapter-player-s3-root.js 32369c5a3e65767d6d7eba9e41c9c6d535ccb892b6d56e82ef4618313e56f1d1
-timers/package.bin cd4fdc49701ca77f679cc307e78980cadf7745b26decc9ba7c0163efb7905e35
+timers/adapter-player-generic.js a48bbd5c778d754b2fa6fd52f1e32e03df691708e0dc15a209b23ee5f7dd919d
+timers/adapter-player-s3-root.js d4e91019ef65dd597938f61a5606bcd17af184630f270ba9f4ee030279b218cc
+timers/package.bin 935512aba88f04ca83ffc54fb9d28d8a2964a54cb02cbd79e89aa6534bc888f3
 trouble-in-town message GAME1015 ts/games/trouble-in-town/game.ts:26:23 The timeline holds at least 169 timeline events of the widest type, "begins" (8 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
 trouble-in-town warning GAME1015 ts/games/trouble-in-town/game.ts:26:23 Timeline event "begins" may be pushed an unbounded number of times in one session (after beginNorth [game.ts:33] emit "begins", a later root input can emit "begins" again); once the timeline is full the root refuses further pushes and the game goes on without them.
 trouble-in-town warning GAME1015 ts/games/trouble-in-town/game.ts:27:21 Timeline event "ends" may be pushed an unbounded number of times in one session (after endNorth [game.ts:35] emit "ends", a later root input can emit "ends" again); once the timeline is full the root refuses further pushes and the game goes on without them.
 trouble-in-town/class-1.js 581fd718a506a0103266a43cf10282fc1dd83f3363959ac6066e8720dcf8a3ff
 trouble-in-town/class-2.js d6b1577682a4cac94b453a439dd75b88df373a526f957d5910484d713d9a06ed
 trouble-in-town/class-3.js f48c0547285aa29a14db0fac50d1bddce80bbf2de758caa1e357446517463b07
-trouble-in-town/adapter-game-generic.js 849351ead598b70ef554693aa1ee3139118153e38e40da2e9d0e9228aff1c1ca
-trouble-in-town/adapter-station-generic.js a4a8c8339eb05510ecc7d024095b51857415d3701517deeb023aad59f8059816
-trouble-in-town/adapter-surveillance-generic.js f9e0977c7b4c980a8d53ae316b7fc486fa3e29b9008bfc487eff302855b09606
-trouble-in-town/package.bin 966ea8d8662be1531ca6cb79a42a530dc7c894a9d0818292107544532733df01
+trouble-in-town/adapter-game-generic.js 71dd759e8b4ab39806d2f95aa362933bf690dae1e061dd38c8b8f49adc21c76e
+trouble-in-town/adapter-station-generic.js 1fc07e14c2e2a12e6376aea8c17f68732218b230b00ece9e7147204107c2adac
+trouble-in-town/adapter-surveillance-generic.js 11a6836d44ddfaa779cd3ae5442a90294a8ae2020b8669549c31ac5291adde6f
+trouble-in-town/package.bin f561a4a6b014e3740530abc781f826d9cf3b3e6bae5a82788bc118f1e6719703
 widths/class-1.js 566f8ed95bc8de440808a9e6a94fa2d020021cfbeeb969e9477abb8953f4cf11
 widths/class-2.js ad273d01a38d3b3935902bf1d012503523257d36e8003cc28c8d855fd404838a
 widths/package.bin 027dba1a9ad7bf2949eff30d8c325cb3aae2c5ccd850dfca8f9f8b9e9aab3939
