@@ -20,6 +20,7 @@ import { lateAloneCode, lateAloneWarnings } from "./late-alone.js";
 import { interfaceProblems } from "./device-types.js";
 import { timelineDiagnostics } from "./timeline-budget.js";
 import { applyIgnores } from "./game-diagnostics.js";
+import { reachabilityFindings, unlinkedClasses, type Finding } from "./reachability.js";
 import { verifyScopedPackage, applyScopedVerification, applyRootVerification, type ScopedOperationVerification, type ScopedRootVerification } from "./scoped-verification.js";
 import { InvalidDefinition, InvalidDefinitions, maxRefusals, operationPredicates, ruleArms, type GameModel as Game, type Target, type Predicate, type Action, type Contribution, type Operation, type Field, type SetupKey, type DeviceTypeBudget, type DistanceThreshold, type DeviceValues, type Late, type RootTimelineEvent } from "./game-model.js";
 
@@ -114,6 +115,10 @@ function packageDiagnostic(messageText: string): ts.Diagnostic {
     file: undefined, start: undefined, length: undefined,
     code: 1005, source: "GAME", category: ts.DiagnosticCategory.Error, messageText,
   };
+}
+
+function findingDiagnostic({ node, code, category, message }: Finding): ts.Diagnostic {
+  return node ? { ...diagnostic(node, code, message), category } : { ...packageDiagnostic(message), code, category };
 }
 
 function isError(diagnostic: ts.Diagnostic): boolean { return diagnostic.category === ts.DiagnosticCategory.Error; }
@@ -271,6 +276,8 @@ async function compileProgram(program: ts.Program, options: BuildOptions, host: 
   diagnostics.push(...lateAloneWarnings(games, shared?.latePause, shared?.timelineEvents ?? []).map(warning => warning.node
     ? diagnostic(warning.node, lateAloneCode, warning.message, false)
     : { ...packageDiagnostic(warning.message), code: lateAloneCode, category: ts.DiagnosticCategory.Warning }));
+  // What can never happen, and fields nothing reads or changes (docs/errors.md#game1030).
+  diagnostics.push(...reachabilityFindings(games, bundled.adapters, shared?.invariants).map(findingDiagnostic));
   const runtimePackage: RuntimePackage = { name: metadata.name, revision: metadata.revision,
     ...(shared?.corrections && shared.corrections !== "pausedCorrectionsOnly" ? { corrections: shared.corrections } : {}),
     ...(shared?.latePause ? { latePause: shared.latePause } : {}),
@@ -325,6 +332,7 @@ async function compileProgram(program: ts.Program, options: BuildOptions, host: 
   // Setup files, against the game as built: a root would refuse a setup that does not fit it.
   const setups = definition ? readSetups(definition, runtimePackage, diagnostics) : [];
   if (diagnostics.some(isError)) return { diagnostics, verification, rootVerification };
+  if (definition) diagnostics.push(...unlinkedClasses(definition, runtimePackage).map(findingDiagnostic));
   artifacts.push(...setups.map(setup => ({ name: `setup-${setup.number}.json`, content: JSON.stringify({ ...setup, file: undefined }, null, 2) + "\n" })));
   const printout = [...games.map(g => formatLayout(g.classInfo?.name ?? "game", layoutOf(g)) +
     (g.literals ?? []).map(({ name, value }) => `\n  param ${name} = ${value}, fixed at build`).join("")),

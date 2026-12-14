@@ -37,7 +37,9 @@ async function build(source: string) {
       .map(item => `${item.code} ${ts.flattenDiagnosticMessageText(item.messageText, "\n")}`)
       .filter(item => !item.startsWith("1005 Not checked:"));
     const bin = result.files.find(file => file.endsWith("package.bin"));
-    return { errors: messages(ts.DiagnosticCategory.Error), warnings: messages(ts.DiagnosticCategory.Warning),
+    // Its adapter is a stub that fires no event: what that leaves unused (GAME1030) is reachability.test.ts's.
+    return { errors: messages(ts.DiagnosticCategory.Error),
+      warnings: messages(ts.DiagnosticCategory.Warning).filter(item => !item.startsWith("1030 ")),
       report: result.diagnostics.map(item => formatDiagnostic(item)).join(""), bytes: bin ? await readFile(bin) : undefined,
       layouts: result.layouts ?? "" };
   } finally { await rm(dir, { recursive: true, force: true }); }

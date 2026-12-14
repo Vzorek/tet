@@ -1,4 +1,10 @@
 barter message GAME1015 ts/games/barter/game.ts:153:22 The timeline holds at least 193 timeline events of the widest type, "round" (7 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
+barter message GAME1031 ts/games/barter/game.ts:23:13 Nothing reads field "made" of class "stall": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
+barter message GAME1031 ts/games/barter/game.ts:24:13 Nothing reads field "used" of class "stall": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
+barter message GAME1031 ts/games/barter/game.ts:28:14 Nothing reads ring "zzlog" of class "stall", so only the admin's live view shows it.
+barter message GAME1031 ts/games/barter/game.ts:30:15 Nothing reads field "zzseen" of class "stall": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
+barter message GAME1031 ts/games/barter/game.ts:34:27 Nothing changes field "open" of class "stall": it keeps its start value. A param, or a literal, says so.
+barter message GAME1032 ts/games/barter/game.ts:142:21 Class "stall" takes trade "trader.zzkeep" one at a time: its response tests "zzsold", which it also sets. While one trade's part is held, another's test must hold whether that part settles or not, so it is refused until the first settles (docs/rules.md#transactions).
 barter warning GAME1015 ts/games/barter/game.ts:153:22 Timeline event "round" may be pushed an unbounded number of times in one session (after again [game.ts:154] emit "round", a later root input can emit "round" again); once the timeline is full the root refuses further pushes and the game goes on without them.
 barter warning GAME1019 ts/games/barter/game.ts:106:16 Class trader's JS callbacks (6) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 barter/class-1.js e06de7b323a83cf5145f4c4784517427f1afcc9e563658cddfbfc95170dadf2e
@@ -13,7 +19,12 @@ callbacks/class-2.js ad273d01a38d3b3935902bf1d012503523257d36e8003cc28c8d855fd40
 callbacks/package.bin d07ed3e72c9c6eeecf72afcca6c461e6d00707e62e4c5c3210b496d1c7ae9ee1
 card-trucks message GAME1015 ts/games/card-trucks/game.ts:8:22 The timeline holds at least 169 timeline events of the widest type, "shift" (8 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
 card-trucks message GAME1022 ts/games/card-trucks/game.ts:36:25 Guest class "truck" is hosted by "box".
+card-trucks message GAME1031 ts/games/card-trucks/game.ts:40:20 Nothing reads field "inspections" of class "truck": no rule, adapter, invariant or other class does, so only the admin's live view shows it. It takes 4 B on every card.
+card-trucks message GAME1031 ts/games/card-trucks/game.ts:42:13 Nothing reads field "last" of class "truck": no rule, adapter, invariant or other class does, so only the admin's live view shows it. It takes 1 B on every card.
+card-trucks message GAME1031 ts/games/card-trucks/game.ts:44:16 Nothing reads field "watched" of class "truck": no rule, adapter, invariant or other class does, so only the admin's live view shows it. It takes 1 B on every card.
+card-trucks message GAME1031 ts/games/card-trucks/game.ts:45:15 Nothing reads field "visits" of class "truck": no rule, adapter, invariant or other class does, so only the admin's live view shows it. It takes 4 B on every card.
 card-trucks warning GAME1015 ts/games/card-trucks/game.ts:8:22 Timeline event "shift" may be pushed an unbounded number of times in one session (after shift [game.ts:10] emit "shift", a later root input can emit "shift" again); once the timeline is full the root refuses further pushes and the game goes on without them.
+card-trucks warning GAME1030 ts/games/card-trucks/game.ts:96:1 The rule of timer "rest" never runs: "truck" is a guest class, and on a card a timer never fires; a visit runs no rule that is due (docs/cards.md). Its adapter can still show when it ends, with game.scheduled("rest").
 card-trucks/class-1.js d96c4eed8aeac868f53d9c5a0cd1c56565f3750863a926df2f15cf4cece3c9ca
 card-trucks/class-2.js 2a38823da49fd74118d25b8ab7ccc9869db594304fce12c298d20051e6f3250a
 card-trucks/class-3.js 9de6ffa2389eb916c38f0d0065e411f99c20c7db1748b010d332fe1c241b01f5
@@ -54,6 +65,7 @@ flag-race/adapter-game-generic.js bbf446ad48d166b78c44ad3109416c8ce84aaa2337fe00
 flag-race/adapter-game-semaphore.js c6e7531a12851ce39899236c0f5794a06a28e1eb4e80b656df9206d537d99933
 flag-race/package.bin dfb1f22776d465e0e46e72c24d87eb9553b3f2e223a829c657091dd711605345
 flag-race/setup-1.json 0881352e89c3c8ff595a5cbf19a58b6a5b60ff3f2164bd0b1ce08d81176cb9c7
+full-bench message GAME1031 ts/games/full-bench/game.ts:27:27 Nothing changes field "open" of class "stall": it keeps its start value. A param, or a literal, says so.
 full-bench warning GAME1019 ts/games/full-bench/game.ts:48:22 Class panel's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 full-bench/class-1.js 364645c8cc88e645b70f7dc7afd9c676a710d275b9dcc7d38f147a321412117a
 full-bench/class-2.js 3c34c908df50b8438d7c055143fb541821f4235c17f1f3a250cf4c24fc1fd2fe
@@ -74,17 +86,26 @@ full-charging/adapter-pack-generic.js a62377311f1d6c5d28fee8557d9650c8143175fad9
 full-charging/invariants.js e073dc83c3b55c3c2637218779ad392742ff28d7bc37466cc8ba733b2ec95d84
 full-charging/package.bin 9b271ff8e6e1ce9f02d936b528349e080bbdf2bdcb3b2d877fe3ba4a33da16dc
 full-claims message GAME1015 ts/games/full-claims/game.ts:15:22 The timeline holds at least 150 timeline events of the widest type, "round" (9 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
+full-claims message GAME1031 ts/games/full-claims/game.ts:24:11 Nothing changes stack "path" of class "player": it stays as it starts.
 full-claims warning GAME1015 ts/games/full-claims/game.ts:15:22 Timeline event "round" may be pushed an unbounded number of times in one session (after call [game.ts:17] emit "round", a later root input can emit "round" again); once the timeline is full the root refuses further pushes and the game goes on without them.
 full-claims/class-1.js de46b2722dca960e6f5eb6f13d618e41c3a582162aed501e8d28a20112f40a18
 full-claims/class-2.js 35c3efa595d145b976da76d527d58270b599d688483a58060a1d079b0ca76e48
 full-claims/adapter-player-generic.js fed72b1c3ada79b119a18bf091eb537875e7e5c26d8ee1f3c3c03ed8db30f6bb
 full-claims/adapter-game-generic.js f12d9dd7667d172872c29993662e8c77f8c2feefc8e9bd4a3200bb223b0bb8df
 full-claims/package.bin 0c6ca2ee55063a237cee4c54a5d3f5e63644b2bc923697a662af29251d2db83d
+full-invariants message GAME1031 ts/games/full-invariants/game.ts:16:13 Nothing changes field "gems" of class "player": it keeps its start value. A param, or a literal, says so.
+full-invariants message GAME1031 ts/games/full-invariants/game.ts:17:13 Nothing uses field "keys" of class "player": no rule, adapter or invariant reads or changes it.
+full-invariants message GAME1031 ts/games/full-invariants/game.ts:18:14 Nothing uses field "lives" of class "player": no rule, adapter or invariant reads or changes it.
+full-invariants message GAME1031 ts/games/full-invariants/game.ts:19:13 Nothing uses field "team" of class "player": no rule, adapter or invariant reads or changes it.
+full-invariants message GAME1031 ts/games/full-invariants/game.ts:23:13 Nothing uses field "rank" of class "player": no rule, adapter or invariant reads or changes it.
 full-invariants/class-1.js 52228222a65e195478dd7bfdc27d92b972a5f53b50f95d92f0faaee7f30c879c
 full-invariants/class-2.js ad273d01a38d3b3935902bf1d012503523257d36e8003cc28c8d855fd404838a
 full-invariants/adapter-player-generic.js d95b6d92633da8f02140f3e4c2c82e48022784d489168bcfb0cd378615eacdd6
 full-invariants/invariants.js 82d9f4996ac8593688cea8a3f1dc1493329c3d998efcf2d2197e302aa175056e
 full-invariants/package.bin 82709cf9c38c3094ba0b6255a00c465dd7b1862898e696e5e6585ed5ef7533ea
+full-ticks message GAME1031 ts/games/full-ticks/game.ts:10:34 Nothing changes field "open" of class "charger": it keeps its start value. A param, or a literal, says so.
+full-ticks message GAME1031 ts/games/full-ticks/game.ts:6:59 Nothing changes field "round" of class "game": it keeps its start value. A param, or a literal, says so.
+full-ticks warning GAME1030 ts/games/full-ticks/game.ts:24:63 No device adapter of class "pack" (generic) fires event "empty": no device makes it, so it never happens. Return game.events.empty(...) from a button's handler.
 full-ticks/class-1.js 1293738966dd55f3532ad59131a0ef0fd9c43aed835ba1b50a03c7025243b602
 full-ticks/class-2.js e7437ae333262efc90a46294f1878dd2588c1cf587a5e5cec16889b5a0828955
 full-ticks/class-3.js 9d7b2d10800ef41b17f6f3912e6d0407b3112212f541bc09ea706bbbe6d97852
@@ -138,14 +159,17 @@ partial-bench/adapter-game-semaphore.js 11b95d7d813aa7b3406ea1f428b2b02861e3b5ca
 partial-bench/adapter-sensor-generic.js eea5226c13eee866c64d39112ec3a965a87fe95fc977e9eda5a53c6b8d608b9c
 partial-bench/package.bin 7213479bcbab4d02ce54bcb661881ad0818047fa6731d11525d61015b173d32c
 partial-callbacks message GAME1015 ts/games/partial-callbacks/game.ts:9:1 The timeline holds at least 169 timeline events of the widest type, "announce" (8 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
+partial-callbacks message GAME1031 ts/games/partial-callbacks/game.ts:20:103 Nothing changes field "open" of class "stall": it keeps its start value. A param, or a literal, says so.
 partial-callbacks warning GAME1015 ts/games/partial-callbacks/game.ts:9:1 Timeline event "announce" may be pushed an unbounded number of times in one session (unverified: A JS callback is not verified: a counterexample may use values it never produces); once the timeline is full the root refuses further pushes and the game goes on without them.
 partial-callbacks warning GAME1019 ts/games/partial-callbacks/game.ts:12:21 Class game's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 partial-callbacks warning GAME1019 ts/games/partial-callbacks/game.ts:54:38 Class player's JS callbacks (9) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 partial-callbacks warning GAME1019 ts/games/partial-callbacks/game.ts:59:17 Class stall's JS callbacks (2) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
+partial-callbacks warning GAME1030 ts/games/partial-callbacks/game.ts:9:1 No class reacts to timeline event "announce": sending it changes nothing, and takes room in the timeline. React to it with cls.on(announce, action), or do not send it.
 partial-callbacks/class-1.js 46092dba0ad697368931879f33b7d8d43fa7030f5a635aa2bbc1c1015de6574c
 partial-callbacks/class-2.js 70b84955474abadf8d059da266b65ffa5fd90894f0a7081e42486d7660fee048
 partial-callbacks/class-3.js 7fba434286eb51a2bd851dd52bfe94c2db773cb5a5679c4773bf8831491f4522
 partial-callbacks/package.bin 38ba3a95dd87045589e6958837666b6bc4c2476006a12e0b98782b2e89a9ac1e
+partial-counter message GAME1031 ts/games/partial-counter/game.ts:4:34 Nothing reads field "discoveries" of class "player": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
 partial-counter/class-1.js 1a4fae4d92da781d53b2350826fef6a369ad7612c04644ddd2f67bc4573e3982
 partial-counter/class-2.js ad273d01a38d3b3935902bf1d012503523257d36e8003cc28c8d855fd404838a
 partial-counter/adapter-player-generic.js 5c04e66c04f31eb7c2a587dfa455e0ed67b770a6e112ce59cf3afa8ee58b8800
@@ -166,6 +190,7 @@ partial-publications/class-1.js 44d2ee380638a855733c2afd24d275f4d3c0f9920b21ab0b
 partial-publications/class-2.js 78ab8d6a53453f7c5fe8a234d188805214efdea4cda6925264f64a6ca59eddf5
 partial-publications/adapter-player-generic.js 3e413abd2662c01cb106e53f30d708ce7da7458d7b73b66a0d30383a6e003382
 partial-publications/package.bin fae010e510a0073c06e453743f32a205f4cd0e5649b10b10188b040f40989998
+publications message GAME1031 ts/games/publications/game.ts:17:17 Nothing reads field "trophies" of class "player": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
 publications/class-1.js 5624c39167baf97e9685e5c20ed46fa33190e21578d2f37d999e7d5398162629
 publications/class-2.js 8f381a2d0b479a1ceba7c04534d4d191d39e3c2a24078926c321305578298a70
 publications/adapter-player-generic.js 6fb012b2fb36e91f12000ae8153b762f8e89e42fb3534861e0ef0aed789ffbc5
@@ -200,6 +225,9 @@ schedule/class-1.js d8229bd894b571b2fe640763f3261773c137e7ddfa3369237ded1402ca59
 schedule/class-2.js ad273d01a38d3b3935902bf1d012503523257d36e8003cc28c8d855fd404838a
 schedule/adapter-player-generic.js 3b788e7decb3c8f6b49466de9f072681fa9fde66c9e4bcd26287cbe1d05b0dac
 schedule/package.bin 22aeb3e4339586d87df1d418d9a976abd4e81abfc5bf324d258178302cf1c425
+scoped-setup message GAME1031 ts/games/scoped-setup/game.ts:18:22 Nothing changes field "health" of class "player": it keeps its start value. A param, or a literal, says so.
+scoped-setup message GAME1031 ts/games/scoped-setup/game.ts:4:21 Nothing reads param "season" of the game: no rule, adapter or invariant does, so the value a setup gives it changes nothing.
+scoped-setup message GAME1031 ts/games/scoped-setup/game.ts:6:21 Nothing reads field "storm" of class "game": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
 scoped-setup/class-1.js ad2399d06a10a72bdcfcc3c0ed2cb87e504866c7be5e51acee1fbef2fef4ab62
 scoped-setup/class-2.js ea7a9fe930df2ed972ffc649c00587883033ae7792b4148817ddefd210c595b9
 scoped-setup/adapter-player-generic.js c790b878972856d8f169fdb88b4033824022c758f38cff9af78214adbafbb0da
@@ -211,18 +239,31 @@ snake/adapter-game-logic-v2.0.js 72092ba7d4b9c8e70f6e308d9bd8cbc39ca16d66d9ee84d
 snake/adapter-game-logic-v2.1.js 72092ba7d4b9c8e70f6e308d9bd8cbc39ca16d66d9ee84da7a318d591748bc5d
 snake/package.bin 6c17713b90e70b970bd53b17e8fe4691bc79f23e3b4b4e7d7f7466d4e109b121
 snake/setup-1.json faa777204ce068c5891a5b9246d1f4f96f3bba433db877d42ac822e5d9d537e9
+stress-games/quest message GAME1031 ts/games/stress-games/quest/game.ts:12:20 Nothing reads field "chapterDays" of class "game": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
+stress-games/quest message GAME1031 ts/games/stress-games/quest/game.ts:13:15 Nothing reads field "hazard" of class "game": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
+stress-games/quest message GAME1031 ts/games/stress-games/quest/game.ts:17:19 Nothing reads field "relayPower" of class "game": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
 stress-games/quest/class-1.js 7aa03d3428db902f7b85c5308e3bf5e34ee7fb9f37382c1b8ff8192c69bbf96a
 stress-games/quest/class-2.js b4d1e3e1775e37dfcc72f0afd684c6dde3052a9291fb0298023fc55f3bd29762
 stress-games/quest/class-3.js 75f3df03131a6f2861c3e77cd519dcc4782d7fbcac8aa8f28f9375fe130d6cd5
 stress-games/quest/package.bin 7011451e38d287760303457a2401619f9c903998ef1d4d00df760fa5809a5486
+stress-games/survival message GAME1031 ts/games/stress-games/survival/game.ts:10:20 Nothing reads field "radioRadius" of class "game": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
+stress-games/survival message GAME1031 ts/games/stress-games/survival/game.ts:12:19 Nothing reads field "airQuality" of class "game": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
+stress-games/survival message GAME1031 ts/games/stress-games/survival/game.ts:13:20 Nothing reads field "daysElapsed" of class "game": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
+stress-games/survival message GAME1031 ts/games/stress-games/survival/game.ts:17:21 Nothing reads field "smokeDensity" of class "game": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
 stress-games/survival/class-1.js 811ec4704881bff99bf4bd31d377dcecc3621078189dae7d9326722224562876
 stress-games/survival/class-2.js ea7fa03792318298919eeeda04372d471176d3bdc5b463d338d53b5f90573955
 stress-games/survival/class-3.js a6cd5b2698ada136eef66c03d5123b1c70d3e5a7c24dd8f5e564294bfb67b730
 stress-games/survival/package.bin fafe9ff763df5815f24c59d8c72bd3f299f1c178cd77126276d02ce7ce38a547
+stress-games/territory message GAME1031 ts/games/stress-games/territory/game.ts:10:23 Nothing reads field "patrolCoverage" of class "game": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
+stress-games/territory message GAME1031 ts/games/stress-games/territory/game.ts:11:21 Nothing reads field "marketDemand" of class "game": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
+stress-games/territory message GAME1031 ts/games/stress-games/territory/game.ts:16:24 Nothing reads field "roadsMaintained" of class "game": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
+stress-games/territory message GAME1031 ts/games/stress-games/territory/game.ts:17:23 Nothing reads field "productionDays" of class "game": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
+stress-games/territory message GAME1031 ts/games/stress-games/territory/game.ts:18:20 Nothing reads field "hazardLevel" of class "game": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
 stress-games/territory/class-1.js 11cbcffd4616bf5d89ac37bc4476f3dc5c35e6abc5120295d2c3e3c8214bb129
 stress-games/territory/class-2.js 4238c035fc2f2d99203ca42a98b77fac16ccb4b87e14959469aadc388164defa
 stress-games/territory/class-3.js faef75b1c35b0714bb972d7580fb029ea22cab90449f7ea8b7a4e3c90a1dd971
 stress-games/territory/package.bin 2ed2b28e4fb2da5bc3fa6e3d5aef7c121b7eb15e93e5bbad48a6c823bd6cfe90
+teammates message GAME1031 ts/games/teammates/game.ts:14:27 Nothing changes field "open" of class "player": it keeps its start value. A param, or a literal, says so.
 teammates/class-1.js ed450c3a045dbfabc88b2977871e73a6a7fcf18510da14bd0eab18aaad1e430c
 teammates/class-2.js ad273d01a38d3b3935902bf1d012503523257d36e8003cc28c8d855fd404838a
 teammates/adapter-player-generic.js d5575234a1d976b9a863ecc1d340edc01af69554c9d23e2c1f0fd56f88ffb309

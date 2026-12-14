@@ -39,7 +39,7 @@ A card has no radio. So its class has only `local` and `neighborhood` state, and
 
 The card keeps its class's params and the game's with its state, each at its width (the build lists them): a param of the game costs every card its bytes. A card that keeps a history keeps it in a [log](state.md#log): the routing truck's eight visit records take 28 B of its 34 B, which fits an NTAG213.
 
-Its rules may start a [timer](rules.md#timers), but on a card a timer never fires: the card keeps when it ends, which its adapter reads with `game.scheduled("<timer>")`, and no visit runs the timer's rule, also once that time has passed (`bayou::Host::run` in `include/bricks/tet/guests/host.hpp` applies the missed timeline events, the `onEnter` and the event, nothing that is due).
+Its rules may start a [timer](rules.md#timers), but on a card a timer never fires: the card keeps when it ends, which its adapter reads with `game.scheduled("<timer>")`, and no visit runs the timer's rule, also once that time has passed (`bayou::Host::run` in `include/bricks/tet/guests/host.hpp` applies the missed timeline events, the `onEnter` and the event, nothing that is due). The build warns at such a timer's rule, which never runs (`GAME1030`).
 
 ## A visit
 

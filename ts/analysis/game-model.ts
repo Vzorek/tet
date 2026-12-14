@@ -29,6 +29,8 @@ export type Field = FieldMetadata & {
    * decides it from the reads (`markAdvertised`); a field only guests read is advertised nowhere.
    */
   advertised?: boolean;
+  /** Where the class declares it; none for those the build makes, such as a timer's due time. */
+  node?: ts.Node;
 };
 /**
  * A monotonic field. `max` (an LVar joined by maximum) has a range. A field of the entries of a `keyed` or `indexed`

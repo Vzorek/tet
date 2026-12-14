@@ -996,6 +996,11 @@ function readClasses(
   type RuntimeParam = { call: Call; min: number; max: number; value: number; fields: { game: GameModel; code: number }[] };
   /** The runtime params by the name the organizer knows them by: `x` of the game, or `class.x` of one class. */
   const runtimeParams = new Map<string, RuntimeParam>();
+  /** The setup keys of params a timer's start takes as ms, and of the game's a schedule step takes as seconds. */
+  const timerKeys = new Map<number, Expr>();
+  const scheduleKeys = new Map<number, Expr>();
+  /** Timer delays of setup params whose min is under a second: refused once the schedule is read, which may explain why. */
+  const shortDelays: Expr[] = [];
   for (const call of reactionCalls) {
     if (call.owner === gameClass) attempt(() => fail(call, "A class of devices reacts to a timeline event, not the game, which sends it."));
   }
@@ -1051,7 +1056,7 @@ function readClasses(
             fail(input, "A guest class has no runtime params: a card hears no change.");
           }
           if (typeof input.value === "number") (game.literals ??= []).push({ name, value: u32(input, "literal param") });
-          else game.fields.push({ ...param(input, name), name, scope: "local", section, ownerClass: classInfo.code, fieldCode: ++fieldCode });
+          else game.fields.push({ ...param(input, name), name, scope: "local", section, ownerClass: classInfo.code, fieldCode: ++fieldCode, node: nodeOf(input) });
           if (game.fields.length > maxEntries) fail(input, `At most ${maxEntries} scalar fields are supported per class.`);
           if (runtimeParam) {
             const label = gameField ? name : `${classInfo.name}.${name}`;
@@ -1095,7 +1100,7 @@ function readClasses(
           }
           game.fields.push({ name, scope, section, initializer: { kind: "literal", value: start }, ownerClass: classInfo.code,
             fieldCode: ++fieldCode, codecKind: "number", min: 0, max: names.room - 1, value: start,
-            ...names.list ? { names: names.list.name } : {} });
+            ...names.list ? { names: names.list.name } : {}, node: nodeOf(input) });
           if (scope === "global") {
             fullOnly.push({ node: nodeOf(codec), what: `global field "${name}"`, why: "games with a partial root have no global scope" });
           }
@@ -1106,7 +1111,7 @@ function readClasses(
           // A device id (docs/state.md): none at first, six bytes in the state.
           if (codec.args.length) fail(codec, "A device field takes no arguments: it holds none at first.");
           game.fields.push({ name, scope, section, initializer: { kind: "literal", value: 0 }, ownerClass: classInfo.code,
-            fieldCode: ++fieldCode, codecKind: "device", min: 0, max: maxU32, value: 0 });
+            fieldCode: ++fieldCode, codecKind: "device", min: 0, max: maxU32, value: 0, node: nodeOf(input) });
           if (scope === "global") {
             fullOnly.push({ node: nodeOf(codec), what: `global field "${name}"`, why: "games with a partial root have no global scope" });
           }
@@ -1134,7 +1139,7 @@ function readClasses(
         if (start) ({ min, max } = setupNumber(start).range ?? { min, max });
         const init = initializer(initial, factory === "number" ? "number" : codecKind === "flag" ? "flag" : "counter", min, max, name);
         game.fields.push({ name, scope, section, initializer: init, ownerClass: classInfo.code, fieldCode: ++fieldCode,
-          codecKind, min, max, value: init.kind === "literal" ? init.value : min });
+          codecKind, min, max, value: init.kind === "literal" ? init.value : min, node: nodeOf(input) });
         if (game.fields.length > maxEntries) fail(codec, `At most ${maxEntries} fields are supported per class.`);
       });
     }
@@ -3199,8 +3204,10 @@ function readClasses(
           const field = scalarCode(argOf(call, 0)?.value);
           const param = field === undefined ? undefined : game.fields[field - 1];
           if (param && param.section !== "params") fail(argOf(call, 0), "A timer's delay is a literal or a param of this class.");
+          if (param?.initializer?.kind === "bundle" && !timerKeys.has(param.initializer.key)) timerKeys.set(param.initializer.key, argOf(call, 0)!);
           const delay = param ? param.min ?? 0 : milliseconds(argOf(call, 0));
-          if (delay < minScheduleDelay) {
+          if (delay < minScheduleDelay && param?.initializer?.kind === "bundle") shortDelays.push(argOf(call, 0)!);
+          else if (delay < minScheduleDelay) {
             fail(argOf(call, 0), `A timer's delay must be at least ${minScheduleDelay} ms${param ? ": declare the param's min so" : ""}.`);
           }
           return param ? { code, kind: "schedule", value: 0, valueField: field } : { code, kind: "schedule", value: delay };
@@ -3677,6 +3684,7 @@ function readClasses(
             fail(amount, "A schedule time is a literal or a setup param of the game, not a runtime one.");
           }
           key = param.initializer.key;
+          if (!scheduleKeys.has(key)) scheduleKeys.set(key, amount!);
         }
         // Seconds: seconds() and minutes() give ms, as timers take them, so they would be 1000 times too long here.
         const spelled = amount && nodeOf(amount);
@@ -3858,6 +3866,15 @@ function readClasses(
   });
   checkpoint();
   for (const [label, param] of runtimeParams) changeParam(label, param);
+  // One setup value read as seconds by the schedule and as ms by a timer is wrong in one of them (docs/rules.md#schedule).
+  for (const [key, at] of timerKeys) {
+    const step = scheduleKeys.get(key);
+    if (!step) continue;
+    const name = metadata.keys.find(item => item.key === key)?.name ?? String(key);
+    fail(at, `Setup value "${name}" is a timer's delay here, in ms, and a time of the schedule, in seconds ` +
+      `(${placeOf(nodeOf(step)).file}:${placeOf(nodeOf(step)).line}): one of them is 1000 times off. Give each its own setup value.`);
+  }
+  if (shortDelays.length) fail(shortDelays[0], `A timer's delay must be at least ${minScheduleDelay} ms: declare the param's min so.`);
 
   // One owner per relationship: the class whose onEnter, onLeave or tick binds another owns their
   // relationship, so the other binds it back in none of them; a class meeting its own class runs both sides. A host's

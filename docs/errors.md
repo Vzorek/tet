@@ -84,6 +84,25 @@ A [tick](rules.md#classeveryperiod-action) fires more often than once a second. 
 
 A class's own events always involve others, so `late: "atItsTimeIfAlone"`, of the pause or of a timeline event, will rarely place it at its time ([late entries](sessions.md#late-entries)). The message names the class and the rule: a tick or a timer that changes a value of the game, a neighborhood field, or starts or sends something, makes almost every stretch count whole; a button that does, every stretch in which it is pressed; a class whose only events are `onEnter` and `onLeave` is named too. Make the rule change only the class's local fields, or use `"atItsTime"`. A neighborhood field that other classes read only in a transaction's [message](rules.md#messages) is named with the advice to make it `local`: a message passes a local field on too.
 
+### GAME1030
+
+Something in the game can never happen (`reachability.ts`):
+
+- a timer's rule in a guest class: on a [card](cards.md) a timer never fires;
+- a timeline event that is sent and that no class reacts to, or one that classes react to and nothing sends;
+- a request that no class sends;
+- an event of a class with [device adapters](screens.md) that none of them fires: only a device's button makes it;
+- as an information, an event that the adapter of a device type does not fire, where another's does: on that type it never happens;
+- a class that no [setup](setups.md) links a device or card to, in a game with setups: only the organizer can give it to a device by hand, and a card no host provisions never plays it.
+
+### GAME1031
+
+Tells of a field, param or list of a class that nothing reads (no rule, device adapter, invariant, schedule step or other class: only the admin's live view shows it, and on a guest class, the bytes it takes on every card), or a field that starts at a number and that nothing changes, which a param or a literal would say. A `run()` reads and changes all of each part of the state it names. A device class with no device adapter yet is not told what nothing reads, as its screen is still to come.
+
+### GAME1032
+
+Tells of a [transaction](rules.md#transactions) whose response tests a field or list that it also sets: while one trade's part is held, another's test must hold whether it settles or not, so the class takes such trades one at a time.
+
 ### GAME1090
 
 A `tet-ignore` comment names no code, a code the build does not give, or quiets nothing. Remove it, or correct its code.
