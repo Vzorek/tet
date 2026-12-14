@@ -239,6 +239,25 @@ void playing() {
     carry();
     require(delivered.size() == 2 && delivered[1].payload == std::vector<std::uint8_t>{9} && played.size() == 1,
             "what the mesh delivers goes to the computer; the firmware hands it to its device itself");
+
+    // Isolated (`isolate 1`), the line is cut both ways, as the radio is.
+    bool isolated = true;
+    board.play(mac, gateway::root_identity(mac), [&](const mesh::Received& message) {
+        played.push_back(message);
+        played_payloads.emplace_back(message.payload.begin(), message.payload.end());
+    }, [&] { return isolated; });
+    computer.send({.kind = mesh::Kind::Flood, .ttl = 4}, std::vector<std::uint8_t>{8});
+    board.own({.kind = mesh::Kind::Flood, .ttl = 3}, std::vector<std::uint8_t>{10}, now);
+    carry();
+    require(played.size() == 1 && delivered.size() == 2, "isolated, neither reaches the other over the line");
+
+    isolated = false;
+    computer.send({.kind = mesh::Kind::Flood, .ttl = 4}, std::vector<std::uint8_t>{11});
+    board.own({.kind = mesh::Kind::Flood, .ttl = 3}, std::vector<std::uint8_t>{12}, now);
+    carry();
+    require(played.size() == 2 && played_payloads[1] == std::vector<std::uint8_t>{11} && delivered.size() == 3 &&
+                delivered[2].payload == std::vector<std::uint8_t>{12},
+            "and again once it is not");
 }
 
 } // namespace

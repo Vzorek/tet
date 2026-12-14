@@ -727,7 +727,7 @@ class Console {
         node.set_identifier(console_hardware->identifier());
 
         node.send = [&](const bricks::disnet::mesh::SendOptions& options, std::span<const std::uint8_t> bytes) {
-            // The root on the computer hears the device it plays over the line, which is no radio.
+            // The root on the computer hears the device it plays over the line, cut too while isolated.
             if (play)
                 play->own(options, bytes, now_ms());
 

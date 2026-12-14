@@ -151,7 +151,8 @@ identity.
 - **Its own commands.** The board's console answers as an ordinary device's, with `gateway=2` and the gateway's fields in
   `status`. It cannot become a root: `root` is refused, and its root buttons do nothing.
 - **Unplugged.** The board plays on as an ordinary device out of its root's reach; the root goes on as above.
-- **Test aids.** `isolate`, `hear` and `loss` act on the radio, not on the line.
+- **Test aids.** `isolate` cuts the line too: an isolated board's device does not reach the root, nor the root it, over
+  the line or the air. `hear` and `loss` act on the radio alone.
 
 ## See
 

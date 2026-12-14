@@ -288,16 +288,17 @@ class Play {
                                      [](std::string_view line) {
                                          std::printf("%.*s\n", static_cast<int>(line.size()), line.data());
                                      }),
-          m_mac(mac), m_type(type), m_air(std::move(air)) {}
+          m_mac(mac), m_type(type), m_air(std::move(air)), m_isolated(isolated) {}
 
     Play(const Play&) = delete;
     Play& operator=(const Play&) = delete;
 
     /// The Node the board plays as: it hears the root over the line.
     template <class Node> void attach(Node& node) {
-        m_board.play(m_mac, gateway::root_identity(m_mac), [&node](const disnet::mesh::Received& message) {
-            node.receive(message);
-        });
+        m_board.play(
+            m_mac, gateway::root_identity(m_mac),
+            [&node](const disnet::mesh::Received& message) { node.receive(message); },
+            [this] { return m_isolated; });
     }
 
     /// A console line: true if it was the gateway's (`tx`, `hb`) or a refused `root`, answered here.
@@ -337,6 +338,7 @@ class Play {
     std::uint64_t m_mac;
     const char* m_type;
     std::function<AirHeard()> m_air;
+    const bool& m_isolated; ///< `isolate 1`: the line to the root is cut too.
 };
 
 /// The board's Play while it is a gateway that plays, for its console: null otherwise.

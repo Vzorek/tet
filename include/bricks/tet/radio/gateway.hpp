@@ -58,7 +58,8 @@ inline constexpr std::uint64_t root_identity(std::uint64_t board) {
     return board ^ locally_administered;
 }
 
-/// The signal strength the board's player and the root on the computer hear each other at: they are in one box.
+/// The signal strength the board's player and the root on the computer hear each other at: they are in one box. The
+/// line between them is cut while the board is isolated, and knows nothing of `hear` and `loss`.
 inline constexpr std::int8_t local_rssi = -20;
 
 /// A device ID as the mesh's station ID, its first byte most significant.
@@ -336,15 +337,18 @@ template <class Network> class Board {
         drain();
 
         for (const auto& send : std::exchange(m_played, {}))
-            m_player->receive(local(m_player->root, send.options, send.payload, now));
+            if (!cut())
+                m_player->receive(local(m_player->root, send.options, send.payload, now));
     }
 
     /**
      * @brief The board also plays, as the device `self`, beside the root `root` on the computer: the root's messages reach
-     * `player` over the line, at the next `poll`, and `own` hands the player's messages to the root.
+     * `player` over the line, at the next `poll`, and `own` hands the player's messages to the root. While `isolated` says
+     * so, as `isolate 1` on the board, neither reaches the other: the line is cut as the radio is.
      */
-    void play(std::uint64_t self, std::uint64_t root, Player player) {
-        m_player = Played{.self = station(self), .root = station(root), .receive = std::move(player)};
+    void play(std::uint64_t self, std::uint64_t root, Player player, std::function<bool()> isolated = {}) {
+        m_player = Played{.self = station(self), .root = station(root), .receive = std::move(player),
+                          .isolated = std::move(isolated)};
     }
 
     bool plays() const {
@@ -354,7 +358,7 @@ template <class Network> class Board {
     /// A message of the device the board plays, which it also sends on the air: printed for the root while the computer
     /// is there, as heard at `local_rssi`.
     void own(const mesh::SendOptions& options, std::span<const std::uint8_t> payload, std::uint64_t now) {
-        if (m_player && m_computer)
+        if (m_player && m_computer && !cut())
             m_print(encode_heard(local(m_player->self, options, payload, now)));
     }
 
@@ -382,6 +386,7 @@ template <class Network> class Board {
     struct Played {
         mesh::StationId self, root;
         Player receive;
+        std::function<bool()> isolated;
     };
 
     Network& m_network;
@@ -393,6 +398,11 @@ template <class Network> class Board {
     std::uint64_t m_heard_computer = 0;
     std::uint64_t m_dropped = 0;
     bool m_computer = false;
+
+    /// Whether the line between the player and the root is cut, as the board is isolated.
+    bool cut() const {
+        return m_player && m_player->isolated && m_player->isolated();
+    }
 
     /// A message passed over the line between the player and the root: no hop taken, as if heard next to its sender.
     mesh::Received local(const mesh::StationId& origin, const mesh::SendOptions& options,
