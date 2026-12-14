@@ -313,6 +313,51 @@ test("a definition cannot read the clock or randomness", async () => {
   await builds(head + `p.on("e", p.state.local.a.add(new Date(2026, 0, 2).getDate() + Math.max(0, 1)));` + tail);
 });
 
+test("a definition cannot read the machine: its environment, time zone or language", async () => {
+  const cases = {
+    "process.env": `process.env.HOME.length`,
+    "globalThis.Deno": `(globalThis as any).Deno.env.get("HOME").length`,
+    "toLocaleString()": `(1234.5).toLocaleString().length`,
+    "a date read from a string, in the machine's time zone": `new Date("2026-01-02T10:00").getDate()`,
+    "Intl.DateTimeFormat": `Intl.DateTimeFormat().resolvedOptions().timeZone.length`,
+  };
+  for (const [what, value] of Object.entries(cases)) {
+    const error = await refused(head + `p.on("e", \n  p.state.local.a.add(${value} % 50));\ndeclare const process: any;` + tail);
+    assert.equal(error.message, `Running the game definition failed: a game definition must be deterministic: it cannot use ${what}.`);
+    assert.equal(error.line, 4, what);
+  }
+  const shadowed = await refused(head + `p.on("e", \n  p.state.local.a.add((globalThis as any).process.env.HOME.length));` + tail);
+  assert.match(shadowed.message, /it cannot use process\.env\.$/);
+  // A date from its parts is read in UTC, whatever the machine's time zone: the package is the same in each.
+  const game = head + `p.on("e", p.state.local.a.add(new Date(2026, 0, 2, 23).getHours() + new Date(0).getTimezoneOffset()));` + tail;
+  const zone = process.env.TZ;
+  try {
+    const packages = [];
+    for (const tz of ["UTC", "Asia/Kolkata", "America/Los_Angeles"]) {
+      process.env.TZ = tz;
+      packages.push(Buffer.from((await builds(game)).packageBytes!).toString("hex"));
+    }
+    assert.equal(new Set(packages).size, 1);
+  } finally {
+    if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
+  }
+  assert.equal(typeof (1).toLocaleString(), "string");
+});
+
+test("a definition that does not finish is refused at its loop, with the calls that led there", async () => {
+  const game = head + `function spin() {\n  while (true) {}\n}\nspin();\np.on("e", p.state.local.a.add(1));` + tail;
+  const error = await refused(game);
+  assert.match(error.message, /^The game definition does not finish: its loops passed 10000000 times/);
+  assert.equal(error.line, 4);
+  assert.equal(error.text, "while (true) {}");
+  assert.deepEqual(error.related?.map(item => item.line), [6]);
+  // Caught, it stays refused; a loop body that is no block is counted too.
+  const caught = await refused(head + `let n = 0;\ntry { for (;;) n++; } catch {}\np.on("e", p.state.local.a.add(1));` + tail);
+  assert.match(caught.message, /^The game definition does not finish/);
+  assert.equal(caught.text, "for (;;) n++;");
+  await builds(head + `let n = 0;\nfor (let i = 0; i < 100000; i++) n += i % 2;\np.on("e", p.state.local.a.add(n % 2));` + tail);
+});
+
 test("a definition's changes to Error and the built-ins do not outlive it", async () => {
   const limit = Error.stackTraceLimit, prepare = (Error as { prepareStackTrace?: unknown }).prepareStackTrace;
   for (const setting of ["(Error as any).stackTraceLimit = 0;", "(Error as any).prepareStackTrace = () => \"x\";"]) {

@@ -291,9 +291,9 @@ It names the parts it needs:
 
 Every device must come to the same result, and a small device must be able to run it. So:
 
-- It keeps nothing between calls, and has no `Date`, `Math.random` or `fetch`. For chance, take a `random.u32` as an input.
+- It keeps nothing between calls, and has no `Date`, `Math.random` or `fetch`. For chance, take a `random.u32` as an input. It uses `Math` only as `Math.<name>`: given to a variable or a function, it could reach `Math.random`, which devices lack, so the build refuses it.
 - It may call functions and `import` files of the game, but not name classes or fields: they exist only during the build.
-- It has some 20 KB of memory for all of a class's code, and a second to finish.
+- It has some 20 KB of memory for all of a class's code, and a second to finish. A call that takes longer stops the game with the error `Logic`: every device runs the same code on the same event, so all would (`JsGame`'s watchdog in `include/bricks/tet/game/js_game.hpp`). The build does not try what `run()` does, so a loop that never ends is found only there.
 - The language is that of small devices: no `async`, `.includes()` or `Object.values()`. The build names what it refuses, but not in a device adapter: try that in the simulator.
 
 A number past its field's limits stops at them. Writing what cannot be written, such as a param, stops the game on the device with the error `Logic`.

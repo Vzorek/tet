@@ -17,7 +17,7 @@ node ts/dist/analysis/game-build-cli.js --project ts/games/ghostbuster/tsconfig.
 It is in `ts/analysis/`; `compileGame` in `game-compiler.ts` does all after the types, in Node and in the browser.
 
 1. **Types.** TypeScript checks the project against `ts/games/authoring.d.ts`, which is the whole game language.
-2. **Run.** The program is run once (`definition.ts`), with a library that notes each call, such as `player.on(...)`, instead of doing it (`authoring.ts`). So a game may use loops and functions to declare its rules. Before it runs, `refuseRuntimeConditions` refuses each `if`, `&&`, `!`, comparison and the like on a value typed as a field, test or action: the run would take one way, whatever the game's state. A condition on a value the types do not show (`any`, `unknown`, `object`, a type parameter) is wrapped (`closures.ts`), and the run refuses it if it holds a noted value; so does a noted value's conversion to a number or string, and `Boolean` called with one.
+2. **Run.** The program is run once (`definition.ts`), with a library that notes each call, such as `player.on(...)`, instead of doing it (`authoring.ts`). So a game may use loops and functions to declare its rules. Before it runs, `refuseRuntimeConditions` refuses each `if`, `&&`, `!`, comparison and the like on a value typed as a field, test or action: the run would take one way, whatever the game's state. A condition on a value the types do not show (`any`, `unknown`, `object`, a type parameter) is wrapped (`closures.ts`), and the run refuses it if it holds a noted value; so does a noted value's conversion to a number or string, and `Boolean` called with one. It sees nothing of the computer it runs on, and must finish: see [running the definition](#running-the-definition).
 3. **Read.** `device-class.ts` reads the notes and makes a `GameModel` (`game-model.ts`) of each class: its fields, and its events with their conditions and actions. Most refusals come from here. It also decides whether the game needs a full root. Each refusal is a thrown `InvalidDefinition`; `Refusals` (`game-model.ts`) catches it around each class, field, rule and transaction part, keeps it, and goes on with the next, and the reading stops between stages (classes, fields, rules, transactions) that refused something, so that [all errors of a step](errors.md) are reported.
 4. **Prove.** The solver Z3 tries to prove things of each event (`scoped-verification.ts`): that a test is always true, that an event is sent at most once.
 5. **Measure.** Limits of devices (`device-limits.ts`), of one radio message (`partial-frames.ts`), of the timeline (`timeline-budget.ts`), of the journal for ticks under a second apart (`tick-cost.ts`), of a card (`card-layout.ts`), and each class is loaded into a device's JavaScript engine: in Studio, and by the command above when Studio's simulator is built, but not by `tet`.
@@ -25,6 +25,18 @@ It is in `ts/analysis/`; `compileGame` in `game-compiler.ts` does all after the 
 7. **Setups.** Each `createSetup` of the project's [setup files](setups.md), which run with the game in step 2, is checked with its `setParams` and link calls against the package's setup values and classes, and becomes `setup-<number>.json` (`setup-file.ts`).
 
 NOTE: building a game runs its code on your computer.
+
+## Running the definition
+
+The definition runs in the build's own JavaScript, Node's or Studio's worker (`runDefinition` in `definition.ts`), against parameters that shadow what differs between computers and runs (`deterministicGlobals`), so that a game builds to the same bytes everywhere:
+
+- `Math` has no `random`; `Date` has no current time (`Date.now()`, `new Date()`, `Date()`), reads a date from its parts or a number in UTC whatever the computer's time zone, and refuses a date from a string or `Date.parse`, which read the time zone.
+- `process`, `require`, `Buffer`, `navigator`, `location`, `self`, `window`, `global`, `performance`, `crypto`, `Intl` and `fetch` throw on use, and `globalThis` has only the language's own globals.
+- A number's, an array's and a string's methods that read the computer's language (`toLocaleString`, `localeCompare`, `toLocaleUpperCase`, `toLocaleLowerCase`) throw while it runs (`localeFree`).
+
+Each is a `GAME1003` at the code that used it. Code made of a string (`Function`, `eval`) still reaches the real globals: the shadows keep honest code reproducible, they are no sandbox.
+
+It must finish: every loop of the project's code counts its passes (`rewriteClosures` in `closures.ts` adds the count), and past 10,000,000 together (`maxLoopPasses`) the build stops it with a `GAME1003` at the loop that went on, and the calls that led to it. Passes are counted rather than time measured so that whether a definition builds does not depend on the computer's speed; a definition that catches the error is stopped all the same. A recursion without end is JavaScript's own stack overflow, reported where it is thrown.
 
 ## JavaScript in games
 

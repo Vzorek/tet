@@ -1,7 +1,7 @@
 import ts from "typescript";
 import type { BuildOptions, BuildResult, Plugin } from "esbuild";
 import { callOf, createAuthoring, decidedAt, decidedMessage, refOf, siteError, type Call, type Trace } from "./authoring.js";
-import { closureName, conditionName, rewriteClosures, topLevelName, type Closure } from "./closures.js";
+import { closureName, conditionName, loopName, rewriteClosures, topLevelName, type Closure } from "./closures.js";
 import { InvalidDefinition, Refusals } from "./game-model.js";
 import { dirname, extname, resolve } from "./virtual-path.js";
 
@@ -74,9 +74,9 @@ export async function runDefinition(program: ts.Program, authoringFiles: readonl
   if (!fallback) throw new Error("The project has no TypeScript game source.");
   const { api, trace, runCallbacks, running, close, decide, decided } = createAuthoring();
 
-  const functions: ts.Node[] = [];
+  const functions: ts.Node[] = [], loops: ts.Node[] = [];
   const closures = new WeakMap<object, Closure>();
-  const rewritten = new Map([...sources].map(([path, file]) => [path, rewriteClosures(file, path, checker, functions, conditions)]));
+  const rewritten = new Map([...sources].map(([path, file]) => [path, rewriteClosures(file, path, checker, functions, conditions, loops)]));
   const variables = new Map<string, Record<string, () => unknown>>();
 
   const candidate = (path: string): string | undefined => {
@@ -147,7 +147,7 @@ export async function runDefinition(program: ts.Program, authoringFiles: readonl
     decide(args[0]);
     return Reflect.apply(target, self, args);
   } });
-  const parameters = [libraryName, closureName, topLevelName, conditionName, ...Object.keys(shadows)];
+  const parameters = [libraryName, closureName, topLevelName, conditionName, loopName, ...Object.keys(shadows)];
   const offset = lineOffset(parameters);
 
   const calls = new Map<Call, ts.Node>();
@@ -196,9 +196,19 @@ export async function runDefinition(program: ts.Program, authoringFiles: readonl
   // Error's stack settings, and the built-in prototypes, which it must not change.
   const errorClass = Error as { stackTraceLimit?: number; prepareStackTrace?: unknown };
   const stackSettings = { limit: errorClass.stackTraceLimit, prepare: errorClass.prepareStackTrace };
+  // Its locale methods refuse while it runs (`localeFree`), which the snapshot takes as they are then.
+  const restoreLocale = localeFree();
   const builtins = snapshotBuiltins();
   let result: { roots: Record<string, unknown>[] } | undefined;
   let failure: { error: unknown } | undefined;
+  // The passes of its loops, all together, up to `maxLoopPasses`; the loop that passed it, which stays refused even if the
+  // definition catches what it throws.
+  let passes = 0, endless: { loop: number; site: Error } | undefined;
+  const pass = (loop: number) => {
+    if (++passes <= maxLoopPasses && !endless) return;
+    endless ??= { loop, site: siteError() };
+    throw new Error("the game definition does not finish");
+  };
   try {
     result = new Function(...parameters, `${code}\n//# sourceURL=${bundleName}\nreturn ${globalName};`)(api,
       (index: number, value: object, read: Closure["read"]) => {
@@ -208,7 +218,7 @@ export async function runDefinition(program: ts.Program, authoringFiles: readonl
       (value: unknown, index: number) => {
         decide(value, index);
         return value;
-      }, ...Object.values(shadows));
+      }, pass, ...Object.values(shadows));
     runCallbacks();
   } catch (error) {
     failure = { error };
@@ -218,6 +228,12 @@ export async function runDefinition(program: ts.Program, authoringFiles: readonl
     errorClass.prepareStackTrace = stackSettings.prepare;
   }
   const changed = restoreBuiltins(builtins);
+  restoreLocale();
+  if (endless) {
+    throw new InvalidDefinition(loops[endless.loop], `The game definition does not finish: its loops passed ${maxLoopPasses} ` +
+      "times, and this one went on. A definition runs once, in the build; what runs on the devices goes in rules or run().",
+      undefined, callersOf(endless.site));
+  }
   // A decision on a framework value, also one the definition caught, is refused where it was made: a wrapped condition,
   // else the code that turned the value into a primitive or called Boolean.
   const first = decided[0];
@@ -288,9 +304,26 @@ function nondeterministic(what: string): Error {
 }
 
 /**
- * What the definition sees for the realm's clocks and randomness: `Math` without `random`, `Date` without the current
- * time (`Date.now()`, `new Date()` and `Date()` throw; a date from given parts still works), and `performance` and
- * `crypto` that throw on use. Each is a parameter of the function the bundle runs in, shadowing the global.
+ * How many passes of its loops a definition may make, all together, before the build takes it for one that does not
+ * finish: counted, not timed, so that a definition builds alike on every machine (docs/compiler.md#running-the-definition).
+ */
+export const maxLoopPasses = 10_000_000;
+
+/** The globals of the language itself, which `globalThis` gives a definition: none differs between machines. */
+const standardGlobals = new Set(("Object Function Array Number parseFloat parseInt Infinity NaN undefined Boolean String " +
+  "Symbol Date Promise RegExp Error AggregateError EvalError RangeError ReferenceError SyntaxError TypeError URIError " +
+  "globalThis JSON Math ArrayBuffer SharedArrayBuffer Atomics Uint8Array Int8Array Uint16Array Int16Array Uint32Array " +
+  "Int32Array Float32Array Float64Array Uint8ClampedArray BigUint64Array BigInt64Array DataView Map BigInt Set WeakMap " +
+  "WeakSet Proxy Reflect WeakRef FinalizationRegistry Iterator decodeURI decodeURIComponent encodeURI encodeURIComponent " +
+  "isFinite isNaN setTimeout clearTimeout queueMicrotask").split(" "));
+
+/**
+ * What the definition sees for what differs between machines and runs: `Math` without `random`; `Date` without the
+ * current time (`Date.now()`, `new Date()` and `Date()` throw), which reads a date from its parts or a number in UTC,
+ * whatever the machine's time zone, and refuses to read one from a string; `performance`, `crypto`, `Intl`, `fetch`,
+ * and the host's `process`, `require`, `Buffer`, `navigator`, `location`, `self`, `window` and `global`, which throw on
+ * use; and a `globalThis` with only the language's own globals. Each is a parameter of the function the bundle runs
+ * in, shadowing the global. A definition that makes code of a string (`Function`, `eval`) still reaches the real ones.
  */
 function deterministicGlobals(): Record<string, unknown> {
   const math = Object.create(Object.getPrototypeOf(Math), Object.getOwnPropertyDescriptors(Math));
@@ -298,17 +331,67 @@ function deterministicGlobals(): Record<string, unknown> {
   const RealDate = Date;
   const ClocklessDate = function (this: unknown, ...args: unknown[]) {
     if (!new.target || !args.length) throw nondeterministic(new.target ? "new Date()" : "Date()");
-    return Reflect.construct(RealDate, args, new.target);
+    if (args.some(item => typeof item === "string")) throw nondeterministic("a date read from a string, in the machine's time zone");
+    const time = args.length > 1 ? RealDate.UTC(...args as [number, number]) : args[0];
+    return Reflect.construct(RealDate, [time], new.target);
   } as unknown as DateConstructor;
+  // Its dates read and write in UTC: the machine's time zone is not the device's.
+  const utc: PropertyDescriptorMap = { getTimezoneOffset: { value: () => 0 } };
+  for (const part of ["FullYear", "Month", "Date", "Day", "Hours", "Minutes", "Seconds", "Milliseconds"]) {
+    const prototype = RealDate.prototype as unknown as Record<string, unknown>;
+    utc[`get${part}`] = { value: prototype[`getUTC${part}`] };
+    if (part !== "Day") utc[`set${part}`] = { value: prototype[`setUTC${part}`] };
+  }
+  for (const name of ["toString", "toDateString", "toTimeString"]) utc[name] = { value: RealDate.prototype.toUTCString };
+  for (const name of ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"]) {
+    utc[name] = { value: () => { throw nondeterministic(`Date's ${name}()`); } };
+  }
   Object.defineProperties(ClocklessDate, {
-    prototype: { value: RealDate.prototype },
+    prototype: { value: Object.create(RealDate.prototype, utc) },
     now: { value: () => { throw nondeterministic("Date.now()"); } },
-    parse: { value: RealDate.parse }, UTC: { value: RealDate.UTC },
+    parse: { value: () => { throw nondeterministic("Date.parse(), in the machine's time zone"); } }, UTC: { value: RealDate.UTC },
   });
   const refusing = (name: string) => new Proxy({}, { get: (_, key) => { throw nondeterministic(`${name}.${String(key)}`); } });
-  return {
+  const shadows: Record<string, unknown> = {
     Math: Object.freeze(math), Date: ClocklessDate, performance: refusing("performance"), crypto: refusing("crypto"),
+    Intl: refusing("Intl"), fetch: refusing("fetch"),
   };
+  for (const name of ["process", "require", "Buffer", "navigator", "location", "self", "window", "global"]) {
+    shadows[name] = refusing(name);
+  }
+  const real = globalThis as unknown as Record<string, unknown>;
+  const global: object = new Proxy(Object.create(null), {
+    get: (_, key) => {
+      if (key === "globalThis") return global;
+      if (typeof key === "string" && Object.hasOwn(shadows, key)) return shadows[key];
+      if (typeof key === "string" && standardGlobals.has(key)) return real[key];
+      throw nondeterministic(`globalThis.${String(key)}`);
+    },
+    has: (_, key) => typeof key === "string" && (standardGlobals.has(key) || Object.hasOwn(shadows, key)),
+    set: (_, key) => { throw nondeterministic(`a global of its own (globalThis.${String(key)})`); },
+  });
+  shadows.globalThis = global;
+  return shadows;
+}
+
+/**
+ * Makes the methods that read the machine's language and region refuse, as `nondeterministic`, until the result is called:
+ * a number's, an array's and a string's `toLocaleString`, a string's `localeCompare` and `toLocaleUpperCase` and
+ * `toLocaleLowerCase`. The definition runs synchronously, so nothing else runs meanwhile.
+ */
+function localeFree(): () => void {
+  const methods: [Record<string, unknown>, string][] = [
+    [Number.prototype as unknown as Record<string, unknown>, "toLocaleString"],
+    [Array.prototype as unknown as Record<string, unknown>, "toLocaleString"],
+    [BigInt.prototype as unknown as Record<string, unknown>, "toLocaleString"],
+    ...["localeCompare", "toLocaleUpperCase", "toLocaleLowerCase"].map(name =>
+      [String.prototype as unknown as Record<string, unknown>, name] as [Record<string, unknown>, string]),
+  ];
+  const before = methods.map(([object, name]) => Reflect.getOwnPropertyDescriptor(object, name)!);
+  for (const [object, name] of methods) {
+    Reflect.defineProperty(object, name, { value: () => { throw nondeterministic(`${name}()`); }, writable: true, configurable: true });
+  }
+  return () => methods.forEach(([object, name], index) => Reflect.defineProperty(object, name, before[index]));
 }
 
 /** The built-in objects whose own properties a definition must leave as they were. */

@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <fstream>
 #include <functional>
 #include <iostream>
@@ -538,6 +539,24 @@ void branched_rules() {
     }
 
     require(error == bricks::tet::Error::Logic);
+
+    // So does one that does not finish: past its second (docs/screens.md), wherever it runs, and not at once.
+    auto endless = logic;
+    endless.replace(endless.find("n.read(0) === 1"), 15, "spin(0) === 1");
+    endless.replace(endless.find("(function(n) {"), 14, "(function(n) { function spin(i) { for (;;) i++; }");
+    Game spinner(versioned(endless), std::nullopt);
+    state = spinner.initial();
+    error.reset();
+    const auto began = std::chrono::steady_clock::now();
+
+    try {
+        spinner.execute(state, {.entry = Entry::Request, .code = 1}, {}, heard, emitted);
+    } catch (const bricks::tet::HardError& thrown) {
+        error = thrown.code();
+    }
+
+    const auto took = std::chrono::steady_clock::now() - began;
+    require(error == bricks::tet::Error::Logic && took >= std::chrono::milliseconds(900) && took < std::chrono::seconds(5));
 
     auto broken = logic;
     broken.replace(broken.find("n.arm(2, 4, 2)"), 14, "n.arm(1, 4, 2)"); // An event's arms are events.

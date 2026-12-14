@@ -10,6 +10,8 @@ import { callOf, refOf } from "./authoring.js";
 export const closureName = "__tetClosure";
 /** The definition's global that registers a file's top-level variables: the file's path, the readers. */
 export const topLevelName = "__tetTopLevel";
+/** The definition's global that counts a pass of a loop: its index in `loops` (docs/compiler.md#running-the-definition). */
+export const loopName = "__tetLoop";
 
 /** The definition's global that tests a condition whose value may be a framework one: the value, the condition's index. */
 export const conditionName = "__tetCondition";
@@ -21,11 +23,12 @@ export interface Closure { node: ts.Node; read: () => Record<string, unknown> }
 export interface Rewritten { text: string; original: (line: number, column: number) => number }
 
 /**
- * Rewrites `file` to register its functions, which join `functions`, and its top-level variables under `path`, and to
- * pass each of `conditions` in it through the run's test, by its index (definition.ts `refuseRuntimeConditions`).
+ * Rewrites `file` to register its functions, which join `functions`, and its top-level variables under `path`; to pass
+ * each of `conditions` in it through the run's test, by its index (definition.ts `refuseRuntimeConditions`); and to count
+ * each pass of each of its loops, which join `loops`.
  */
 export function rewriteClosures(file: ts.SourceFile, path: string, checker: ts.TypeChecker, functions: ts.Node[],
-  conditions: readonly ts.Node[] = []): Rewritten {
+  conditions: readonly ts.Node[] = [], loops: ts.Node[] = []): Rewritten {
   const inserts: { at: number; text: string }[] = [];
   const tested = new Map(conditions.filter(item => item.getSourceFile() === file).map(item => [item, conditions.indexOf(item)]));
   let last = "\n";
@@ -37,6 +40,11 @@ export function rewriteClosures(file: ts.SourceFile, path: string, checker: ts.T
     if (condition !== undefined) inserts.push({ at: node.end, text: `), ${condition})` });
   };
   const visitNode = (node: ts.Node): void => {
+    // Each pass first counts itself; a body that is no block becomes one.
+    const loop = ts.isIterationStatement(node, false) ? node.statement : undefined;
+    const count = loop ? `${loopName}(${loops.push(node) - 1}); ` : "";
+    if (loop && ts.isBlock(loop)) inserts.push({ at: loop.getStart(file) + 1, text: ` ${count}` });
+    else if (loop) inserts.push({ at: loop.getStart(file), text: `{ ${count}` });
     // `export default function () {}` is written in place too.
     const unnamed = ts.isFunctionDeclaration(node) && !node.name && !!node.body;
     const written = unnamed || ((ts.isArrowFunction(node) || ts.isFunctionExpression(node)) &&
@@ -53,6 +61,7 @@ export function rewriteClosures(file: ts.SourceFile, path: string, checker: ts.T
     }
     ts.forEachChild(node, visit);
     if (written) inserts.push({ at: node.end, text: after });
+    if (loop && !ts.isBlock(loop)) inserts.push({ at: loop.end, text: " }" });
   };
   visit(file);
   const names = file.statements.flatMap(statement => ts.isVariableStatement(statement) &&
@@ -153,6 +162,8 @@ export function literal(value: unknown, depth = 0): string | undefined {
   }
   const prototype = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) return;
+  // Not a built-in namespace such as Math or JSON, whose members are not its entries.
+  if (Object.prototype.toString.call(value) !== "[object Object]") return;
   const entries = Object.entries(value).map(([key, item]) => [key, literal(item, depth + 1)] as const);
   return entries.some(([key, item]) => item === undefined || key === "__proto__") ? undefined
     : `{ ${entries.map(([key, item]) => `${JSON.stringify(key)}: ${item}`).join(", ")} }`;

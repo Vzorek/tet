@@ -82,6 +82,15 @@ test("a callback may not use what differs between devices, in its own code or in
   assert.match((await refused("({ local }) => { local.gold = Math.random(); }")).join(), /Math\.random/);
   assert.match((await refused(`({ local }) => { local.gold = (Math as any)["ran" + "dom"](); }`)).join(), /reads Math only by name/);
   assert.match((await refused("({ local }) => { local.gold = (globalThis as any).x; }")).join(), /global "globalThis"/);
+  // Math as a value, by an alias or as an argument, would reach the devices' Math, which has no random.
+  assert.match((await refused("({ local }) => { local.gold = Math.floor(M.random() * 100); }", {}, "const M = Math;")).join(),
+    /game\.ts:\d+: A JS callback cannot use "M": a top-level variable/);
+  const alias = { "maths.ts": "export const M = Math;\n" };
+  assert.match((await refused("({ local }) => { local.gold = Math.floor(M.random() * 100); }", alias, `import { M } from "./maths.js";`)).join(),
+    /maths\.ts:1: A JS callback uses Math only as Math\.<name>/);
+  assert.match((await refused("({ local }) => { local.gold = Math.floor(pick(Math) * 100); }", {},
+    "const pick = (m: typeof Math) => m.random();")).join(), /uses Math only as Math\.<name>/);
+  assert.deepEqual(await refused("({ local }) => { local.gold = Math.max(Math.floor(local.gold / 2), Math.PI); }"), []);
   // Library code is checked after bundling, and the error points into the library.
   const roll = { "dice.ts": "export function roll(): number {\n  return Math.floor(Math.random() * 6);\n}\n" };
   assert.match((await refused("({ local }) => { local.gold = roll(); }", roll, `import { roll } from "./dice.js";`)).join(),

@@ -17,6 +17,8 @@ As an error: the build cannot have this here, or cannot see what it is. The mess
 - *"This predicate is not part of any event..."*: a test that nothing uses. Delete it, or give it to a rule.
 - an `if`, `?:`, `&&` or `||` on a test or value of the game: the build decides it once, when it runs the definition, never on the device. Use `all()` for a rule that needs both tests, `guards()` for one that chooses. The build finds it by type, and, where the type does not say (`any`, `unknown`, a type parameter), as the definition runs: there a field, test or action in a condition, compared, turned into a string or given to `Boolean` (`[x].filter(Boolean)`) is refused too. Comparing two classes (`cls === shop`) is allowed: it chooses between declarations.
 - a duplicate event, timeline event, request or class name: the message names where the first is.
+- *"a game definition must be deterministic: it cannot use ..."*: the definition read the clock, chance, or the computer it runs on, such as `process.env` or its time zone ([running the definition](compiler.md#running-the-definition)).
+- *"The game definition does not finish..."*: a loop of the definition went on past 10,000,000 passes of all its loops. The message points at it, and at the calls that led there.
 
 ### GAME1004
 

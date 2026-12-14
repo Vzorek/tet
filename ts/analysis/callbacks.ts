@@ -577,6 +577,10 @@ export function checkBundle(code: string): { position: number; message: string; 
           report(parent, "A JS callback cannot use Math.random: draw random values as seeded captures.");
         } else if (ts.isElementAccessExpression(parent) && parent.expression === node) {
           report(parent, "A JS callback reads Math only by name, so that it cannot reach Math.random.");
+        } else if (!ts.isPropertyAccessExpression(parent) || parent.expression !== node) {
+          // An alias or an argument would reach the devices' Math, which has no random, and fail there only.
+          report(node, "A JS callback uses Math only as Math.<name>, not as a value: given to a variable or a function, " +
+            "it could reach Math.random, which the devices lack.");
         }
       }
     }
