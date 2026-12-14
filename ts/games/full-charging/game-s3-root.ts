@@ -5,7 +5,8 @@ import type { game } from "./game.js";
 // a storm; it shows whether the game is paused and the storms pushed.
 defineAdapter<typeof game>(game => ({
   on: { tap: () => game.events.warn() },
-  render(paused) {
-    return JSON.stringify({ paused, storms: game.state.storms.get() });
+  render(_event, api) {
+    const paused = game.paused.get();
+    api.text(JSON.stringify({ paused, storms: game.state.storms.get() }));
   },
 }));

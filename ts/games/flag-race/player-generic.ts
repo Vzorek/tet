@@ -8,8 +8,9 @@ defineAdapter<typeof player>(game => ({
     score: () => game.events.score(),
     claim: () => game.events.claim(),
   },
-  render(paused) {
-    return `${paused ? "paused " : ""}finished=${game.state.finished.get()} winner=${game.state.winner.get()} ` +
-      `bonuses=${game.state.bonuses.get()} last=${game.state.last.get()}`;
+  render(_event, api) {
+    const paused = game.paused.get();
+    api.text(`${paused ? "paused " : ""}finished=${game.state.finished.get()} winner=${game.state.winner.get()} ` +
+      `bonuses=${game.state.bonuses.get()} last=${game.state.last.get()}`);
   },
 }));

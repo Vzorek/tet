@@ -28,7 +28,7 @@ const playerAdapter = `(function(n) {
     if (event === "forge") return [4, 120, 1];
     return [];
   });
-  n.renderer(function() { return "finished " + n.read(3); });
+  n.renderer(function(event, api) { api.text("finished " + n.read(3)); });
 })(__mjaculusModules["tet-bayou"]);
 `;
 
@@ -39,7 +39,7 @@ const refereeAdapter = `(function(n) {
     if (event === "award-blue") return [1, 1];
     return [];
   });
-  n.renderer(function() { return "open " + n.read(0); });
+  n.renderer(function(event, api) { api.text("open " + n.read(0)); });
 })(__mjaculusModules["tet-bayou"]);
 `;
 

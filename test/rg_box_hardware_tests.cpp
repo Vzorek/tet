@@ -19,12 +19,21 @@ void require(bool condition, std::source_location where = std::source_location::
     }
 }
 
+/// A visit's outcome, as `bayou::Host::Visit` has it.
+struct Visit {
+    enum class Outcome { Committed, NoEvent, NotCommitted, Ambiguous };
+    Outcome outcome;
+};
+
 } // namespace
 
 using namespace bricks::tet::rg_box;
 
 int main(int argc, char** argv) {
     require(argc == 2);
+    // Only a visit that stopped short is the box's to cue with drop; what a finished one did is the game's to show.
+    require(!visit_stopped(Visit{Visit::Outcome::Committed}) && !visit_stopped(Visit{Visit::Outcome::NoEvent}));
+    require(visit_stopped(Visit{Visit::Outcome::NotCommitted}) && visit_stopped(Visit{Visit::Outcome::Ambiguous}));
     for (const auto* name : {"accept", "beep", "drop", "error", "points"}) {
         std::ifstream input(std::filesystem::path(argv[1]) / (std::string(name) + ".wav"), std::ios::binary);
         std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(input), {}};
@@ -46,7 +55,7 @@ int main(int argc, char** argv) {
         require(!presence.observe(std::nullopt));
     require(!presence.present());
     require(presence.observe(b));
-    presence.again(); // A session starts: the card that lies there is visited once more, once the screen visits cards.
+    presence.again(); // A session starts: the card that lies there is visited once more, once visits are allowed.
     require(!presence.observe(b, false) && presence.present());
     require(presence.observe(b) && presence.present() && !presence.observe(b));
 
@@ -60,25 +69,5 @@ int main(int argc, char** argv) {
     require(ntag_pages(version.data(), 8) == 0);
     require(ntag_pages(version.data(), 0) == 0);
 
-    const CardPlan plan{{{"first", "hop", "crash"}, 1}, {{"unload"}, 1}, {{"load"}, 6}};
-    std::vector<std::string> seen;
-    unsigned loads = 0;
-    const auto result = visit_card(plan, [&](const std::string& input) {
-        seen.push_back(input);
-        if (input == "hop") return CardResult::Applied;
-        if (input == "load" && ++loads <= 2) return CardResult::Applied;
-        return CardResult::Skipped;
-    });
-    require(result.applied && !result.stopped);
-    require((seen == std::vector<std::string>{"first", "hop", "unload", "load", "load", "load"}));
-    seen.clear();
-    const auto uncertain = visit_card(plan, [&](const std::string& input) {
-        seen.push_back(input);
-        return CardResult::Stop;
-    });
-    require(uncertain.stopped && !uncertain.applied && seen.size() == 1);
-    unsigned calls = 0;
-    visit_card(CardPlan{{{"load"}, 6}}, [&](const std::string&) { ++calls; return CardResult::Applied; });
-    require(calls == 6);
     std::cout << "rg_box hardware policy tests passed\n";
 }

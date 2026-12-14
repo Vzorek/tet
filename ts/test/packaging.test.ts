@@ -215,15 +215,15 @@ const badge = `
       "score:4": () => game.events.score(4),
       find: () => game.events.find(),
     },
-    render(paused) {
+    render(_event, api) {
       const team: number = game.params.team.get();
-      return \`\${paused ? "paused " : ""}\${label(team)} \${pad(game.state.points.get())}\`;
+      api.text(\`\${game.paused.get() ? "paused " : ""}\${label(team)} \${pad(game.state.points.get())}\`);
     },
   }));
 `;
 const dependencies: Files = {
   "adapters/label.ts": `export const label = (team: number): string => ["red", "blue"][team] ?? "?";\n`,
-  "adapters/host.js": `(function (n) { n.adapter(function () { return []; }); n.renderer(function () { return "host"; }); })(__mjaculusModules["tet-bayou"]);\n`,
+  "adapters/host.js": `(function (n) { n.adapter(function () { return []; }); n.renderer(function (event, api) { api.text("host"); }); })(__mjaculusModules["tet-bayou"]);\n`,
   "node_modules/tet-test-dep/package.json": '{"name":"tet-test-dep","type":"module","main":"index.js","types":"index.d.ts"}',
   "node_modules/tet-test-dep/index.js": "export const pad = (value) => { let text = String(value); while (text.length < 3) text = ' ' + text; return text; };\n",
   "node_modules/tet-test-dep/index.d.ts": "export declare function pad(value: number): string;\n",
@@ -249,17 +249,19 @@ test("a device adapter with dependencies bundles into one probed ES5 script per 
     assert.ok(!code.includes(dirname(output)), "the bundle names no absolute path");
 
     let on: Record<string, () => number[]> = {};
-    let render: (paused: boolean) => string = () => "";
+    let render: (event: object, api: object, ctx: object, dt: number) => unknown = () => undefined;
     const state = [0, 1, 42];
     runInNewContext(code, { __mjaculusModules: { "tet-bayou": {
       adapter(handlers: typeof on) { on = handlers; },
       renderer(callback: typeof render) { render = callback; },
-      game: (text: string) => gameOf(text, { read: index => state[index], gameTime: () => 0 }),
+      game: (text: string) => gameOf(text, { read: index => state[index], gameTime: () => 0, paused: () => true }),
     } } });
     // Arrays come from the vm realm; compare their elements.
     assert.deepEqual(Array.from(on["score:4"]()), [2, 4]);
     assert.deepEqual(Array.from(on.find()), [1]);
-    assert.equal(render(true), "paused blue  42");
+    let shown = "";
+    assert.equal(render({ kind: "changed" }, { text: (text: string) => { shown = text; } }, {}, 0), undefined);
+    assert.equal(shown, "paused blue  42");
   });
 });
 
@@ -280,7 +282,7 @@ test("device adapters reject asynchronous code, logic imports, foreign device ad
       /badge\.ts.*error TS2339: Property 'points' does not exist/],
     ["arity", { "adapters/badge.ts": badge.replace("game.events.find()", "game.events.score()") }, /Event "score" of class "player" takes 1 recorded inputs/],
     ["leftover", { "adapters/badge.ts": badge.replace("on: {", "input: () => undefined, on: {") }, /not assignable to type 'undefined'/],
-    ["twice", { "adapters/badge.ts": badge + "defineAdapter(() => ({ on: {}, render: () => '' }));\n" },
+    ["twice", { "adapters/badge.ts": badge + "defineAdapter(() => ({ on: {}, render: () => {} }));\n" },
       /must register `adapter` and `renderer` once each, `poller` at most once, and call nothing else; it called adapter, renderer, adapter, renderer/],
     ["registration", { "adapters/host.js": `__mjaculusModules["tet-bayou"].field([0]);\n` }, /it called field/],
     ["unknown class", { "game.ts": adapterGame.replace(`player: {`, `ghost: { generic: "./adapters/host.js" }, player: {`) },

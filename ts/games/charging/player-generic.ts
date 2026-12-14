@@ -9,9 +9,9 @@ defineAdapter<typeof player>(game => ({
     survey: () => game.events.survey(),
     watch: () => game.events.watch(),
   },
-  render() {
-    return `charge=${game.state.charge.get()} docked=${game.state.docked.get()} undocked=${game.state.undocked.get()} ` +
+  render(_event, api) {
+    api.text(`charge=${game.state.charge.get()} docked=${game.state.docked.get()} undocked=${game.state.undocked.get()} ` +
       `station=${game.state.station.get()} best=${game.state.best.get()} drawn=${game.state.drawn.get()} ` +
-      `ward=${game.state.ward.get()}`;
+      `ward=${game.state.ward.get()}`);
   },
 }));

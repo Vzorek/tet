@@ -1,14 +1,13 @@
 // The routing game's `rg_box` router adapters (ts/games/routing-game/*-rg-box.ts, docs/devices.md) in the real
 // runtime: router B, a source of device type `rg_box`, matched in the setup by its persistent name, renders the box
-// screen in mQuickJS, its touch buttons start its process or only open and close a popup, and it hosts truck cards
-// through the firmware's card workflow (devices/rg_box/card_workflow.hpp) with the screen's default plan, one `tap`
-// visit. Its screen says what a visit did: a delivery, a crash or a refusal. Router C, the sink, is `generic`; the
+// screen in mQuickJS through the board's render API, its touch buttons start its process or only open and close a popup,
+// and it hosts truck cards, one visit a card. Its screen says what a visit did and its cue plays: a delivery, a crash
+// or a refusal. Router C, the sink, is `generic`; the
 // root plays the organizer and replays both routers' records. Every node hears every other.
 #include "bricks/tet/node.hpp"
 #include "support/fake_card.hpp"
 #include "support/recording_hardware.hpp"
 #include "support/runtime_packages.hpp"
-#include "../devices/rg_box/interaction.hpp"
 
 #include <array>
 #include <cstdlib>
@@ -112,9 +111,37 @@ int main(int argc, char** argv) {
                 node->poll(now);
         }
     };
+    // A generic router's text; for the box, the last call of each part of its screen, one a line, and whether its popup
+    // is open.
     const auto shown = [&](tet::test::Node& node) {
         node.tick(now);
-        return node.hardware()._shown.value_or("");
+        const auto& hardware = node.hardware();
+        std::string screen = hardware._shown.value_or("");
+        for (const auto* call : {"screen.title", "screen.body", "screen.status"}) {
+            if (const auto told = hardware.told(call); !told.empty())
+                screen += told + "\n";
+        }
+        for (const auto& told : hardware._told) {
+            if (told.starts_with("screen.button(") || told.starts_with("screen.popupButton("))
+                screen += told + "\n";
+        }
+        const auto open = std::ranges::find_if(hardware._told.rbegin(), hardware._told.rend(), [](const auto& told) {
+            return told.starts_with("screen.popup(") || told == "screen.closePopup()";
+        });
+        if (open != hardware._told.rend() && open->starts_with("screen.popup("))
+            screen += *open + "\n";
+        return screen;
+    };
+    // The box's sounds since the last call of this.
+    const auto sounds = [&](tet::test::Node& node) {
+        std::string played;
+        auto& told = node.hardware()._told;
+        for (const auto& call : told) {
+            if (call.starts_with("playSound("))
+                played += call;
+        }
+        std::erase_if(told, [](const auto& call) { return call.starts_with("playSound("); });
+        return played;
     };
 
     // The routers' names, as the organizer gives each box one on its screen.
@@ -137,11 +164,9 @@ int main(int argc, char** argv) {
 
     // Paused, the box shows its letter and role with its buttons disabled.
     auto screen = shown(box);
-    require(screen.find("\"rg_box\":1") != std::string::npos, "an rg_box screen");
-    require(screen.find("\"title\":\"B / source\"") != std::string::npos, "B is a source");
-    require(screen.find("Paused") != std::string::npos && screen.find("\"enabled\":false") != std::string::npos,
+    require(screen.find("screen.title(B / source)") != std::string::npos, "B is a source");
+    require(screen.find("Paused") != std::string::npos && screen.find("screen.button(primary,Start,0)") != std::string::npos,
             "paused, nothing can be pressed");
-    require(screen.find("\"card\"") == std::string::npos, "no card plan: a tap is one visit");
     require(shown(c) == "paused C sink blue=0/1 idle done=0", "C is the sink, its input against what a session needs");
 
     // The root just served both routers the whole game: its airtime budget may hold the start back a little.
@@ -154,44 +179,42 @@ int main(int argc, char** argv) {
 
     // Details and Close are presentation only; Start beneath the popup does nothing.
     require(!box.input("secondary", now), "Details makes no event");
-    require(shown(box).find("\"title\":\"Process / source\"") != std::string::npos, "Details opens the popup");
+    require(shown(box).find("screen.popup(Process / source") != std::string::npos, "Details opens the popup");
     require(!box.input("primary", now), "Start under the popup makes no event");
     require(!box.input("back", now), "Close makes no event");
-    require(shown(box).find("\"popup\"") == std::string::npos, "Close closes the popup");
+    require(shown(box).find("screen.popup(") == std::string::npos, "Close closes the popup");
 
     // Start starts the process; the rules finish it 2 s later, with nothing pressed.
     require(box.input("primary", now), "Start makes `start`");
     screen = shown(box);
-    require(screen.find("Processing") != std::string::npos && screen.find("\"countdownSeconds\":2") != std::string::npos,
+    require(screen.find("Processing") != std::string::npos && screen.find("screen.status(B,2)") != std::string::npos,
             "the box shows the process running and its remaining seconds");
     run(now + 2500);
     screen = shown(box);
     require(screen.find("blue: 2/20") != std::string::npos && screen.find("Completed: 1") != std::string::npos,
             "the scheduled finish stores the output");
 
-    // A truck at the box, through the firmware's card workflow and the screen's default plan: one `tap` visit. What
-    // the card's onEnter did, the box shows and cues once the visit is done.
-    const auto tap = [&](tet::test::Node& router, tet::test::FakeCard& truck,
-                         const tet::rg_box::CardPlan& plan = tet::rg_box::Screen{}.card) {
+    // A truck at the box: one visit, which the card's onEnter decides. What it did, the box shows and cues once the
+    // visit is done.
+    const auto tap = [&](tet::test::Node& router, tet::test::FakeCard& truck) {
         std::optional<bayou::CardImage::Slot> slot;
         router.hardware()._guest = tet::GuestType::Card;
-        tet::rg_box::visit_card(plan, [&](const std::string& input) {
-            const auto result = router.visit(truck, input, now);
-            router.poll(now);
+        sounds(router);
+        const auto result = router.visit(truck, "", now);
+        router.poll(now);
 
-            if (result.outcome == Outcome::Committed)
-                slot = result.slot;
+        if (result.outcome == Outcome::Committed)
+            slot = result.slot;
 
-            return tet::rg_box::card_result(result);
-        });
-        const auto screen = shown(router);
+        auto screen = shown(router);
+        screen += sounds(router);
         router.hardware()._guest.reset();
         run(now + 200);
         return std::pair{slot, screen};
     };
     const auto [first, delivered] = tap(box, card);
     require(first && first->state[load] == 2, "a first visit loads the box's two units");
-    require(delivered.find("\"cue\":\"accept\"") != std::string::npos, "a delivery asks for the accept cue");
+    require(delivered.find("playSound(accept)") != std::string::npos, "a delivery plays the accept cue");
     require(shown(box).find("blue: 0/20") != std::string::npos, "the box gave them");
 
     // Over the link to C: one unit of duty, the other unloaded; the sink completes and the round is won.
@@ -201,23 +224,22 @@ int main(int argc, char** argv) {
     require(shown(c).ends_with(" WON"), "C won");
     screen = shown(box);
     require(screen.find("WON") != std::string::npos &&
-                screen.find("\"sound\":{\"cue\":\"points\",\"id\":\"won\"}") != std::string::npos,
-            "the box shows the organizer's win and asks for the points cue");
+                sounds(box) == "playSound(points)",
+            "the box shows the organizer's win and plays the points cue, once");
 
-    // The second card starts at C; B has no link from C, so at B it crashes: the box says so and asks for the error
-    // cue, the win shown or not. Crashed, it is refused there: the box says that too and asks for the drop cue.
+    // The second card starts at C; B has no link from C, so at B it crashes: the box says so and plays the error
+    // cue, the win shown or not. Crashed, it is refused there: the box says that too and plays the drop cue.
     require(tap(c, second).first.has_value(), "a first visit at C");
-    // A plan of two visits, the second of which is refused, shows what the first did.
-    const auto [wreck, crash] = tap(box, second, {{{"tap"}, 1}, {{"tap"}, 1}});
+    const auto [wreck, crash] = tap(box, second);
     require(wreck && wreck->state[intact] == 0, "a hop over no link crashes the truck");
-    require(crash.find("Crashed") != std::string::npos && crash.find("\"cue\":\"error\"") != std::string::npos,
-            "the box shows the crash and asks for the error cue");
+    require(crash.find("Crashed") != std::string::npos && crash.find("playSound(error)") != std::string::npos,
+            "the box shows the crash and plays the error cue");
     root.pause(now);
     run(now + 1000);
     const auto [refused, refusal] = tap(box, second);
     require(!refused, "a crashed truck is refused");
-    require(refusal.find("Refused") != std::string::npos && refusal.find("\"cue\":\"drop\"") != std::string::npos,
-            "the box shows the refusal and asks for the drop cue");
+    require(refusal.find("Refused") != std::string::npos && refusal.find("playSound(drop)") != std::string::npos,
+            "the box shows the refusal and plays the drop cue");
 
     // The root replays every record of both routers: its views of them are each router as played.
     const auto agreed = [&](tet::test::Node& router, std::uint64_t mac) {

@@ -1,19 +1,15 @@
 import { defineAdapter } from "../authoring.js";
 import type { player } from "./game.js";
-import { canvas } from "./logic-screen.js";
 
 // The Logic boards, typed by their events: the left cross's chords pass on their buttons, bit 0 up to bit 4 enter; a
 // click of the right cross's enter strums.
+// The top strip shows the buttons held, from the left.
 defineAdapter<typeof player, "logic">(game => ({
   on: {
     left_chord: (_now, { buttons }) => game.events.chord(buttons),
     right_enter_clicked: () => game.events.strum(),
   },
-  render() {
-    const c = canvas();
-    for (let x = 0; x < 5; x++) {
-      if (game.state.buttons.get() & (1 << x)) c.set(x, 0, { r: 0, g: 255, b: 0 });
-    }
-    return c.show();
+  render(_event, api) {
+    for (let x = 0; x < 5; x++) api.status.set(x, game.state.buttons.get() & (1 << x) ? 0x00ff00 : 0);
   },
 }));

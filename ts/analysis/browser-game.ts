@@ -1,6 +1,6 @@
 import ts from "typescript";
 import type { BuildOptions, BuildResult, Plugin } from "esbuild";
-import { adapterGame, bundleAdapters, probeVerdict, shim, synchronousOnly, type AdapterPlatform } from "./adapter-core.js";
+import { adapterGame, bundleAdapters, probeVerdict, shim, synchronousOnly, type AdapterPlatform, type ContextUse } from "./adapter-core.js";
 import { unwrappedCallbacks } from "./callbacks.js";
 import { compileGame, type CompileResult, type GameCompilerHost } from "./game-compiler.js";
 import { dirname, extname, resolve } from "./virtual-path.js";
@@ -226,7 +226,8 @@ function browserBundle(files: ReadonlyMap<string, string>, build: NonNullable<Br
 }
 
 /** Loads a bundle once in a disposable worker, for CPU isolation and a real timeout (`probeVerdict`). */
-export function probeBrowserAdapter(code: string, timeoutMs = 1000, events?: readonly string[]): Promise<string | undefined> {
+export function probeBrowserAdapter(code: string, timeoutMs = 1000, events?: readonly string[],
+  uses?: readonly ContextUse[]): Promise<string | undefined> {
   const workerSource = `var adapterGame = ${adapterGame};
   onmessage = function (event) {
     var send = postMessage.bind(self);
@@ -239,6 +240,10 @@ export function probeBrowserAdapter(code: string, timeoutMs = 1000, events?: rea
       var type = typeof arguments[0];
       if (type !== "function" && (name === "renderer" || name === "poller" || (name === "adapter" && (type !== "object" || !arguments[0])))) push(calls, String(name) + " without a function");
       else if (name === "adapter") for (var event in arguments[0]) push(calls, "on " + event);
+      if (name === "renderer") {
+        var context = arguments[2] === undefined ? {} : arguments[2];
+        try { push(calls, "context " + JSON.stringify(context)); } catch (error) { push(calls, "context null"); }
+      }
     }; } });
     try {
       new Function("__mjaculusModules", event.data.code)({ "tet-bayou": binding });
@@ -256,7 +261,7 @@ export function probeBrowserAdapter(code: string, timeoutMs = 1000, events?: rea
     worker.onmessage = event => {
       if (event.data?.nonce !== nonce) return;
       finish(typeof event.data.result === "string" ? event.data.result
-        : probeVerdict(Array.isArray(event.data.calls) ? event.data.calls.map(String) : [], events));
+        : probeVerdict(Array.isArray(event.data.calls) ? event.data.calls.map(String) : [], events, uses));
     };
     worker.onerror = event => finish(`loading failed: ${event.message}`);
     worker.postMessage({ code, nonce });

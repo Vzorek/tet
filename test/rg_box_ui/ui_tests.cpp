@@ -75,7 +75,7 @@ int main(int argc, char** argv) {
     ui.show(game);
     render("closed.ppm");
     assert(find_label(root, "02:06"));
-    ui.show({.title = "Game stopped", .body = "Memory", .card = {}});
+    ui.show({.title = "Game stopped", .body = "Memory"});
     native.phase = Phase::Error;
     ui.update_shell(native, 1000);
     render("error.ppm");

@@ -20,6 +20,8 @@ struct SessionResident {
     std::function<std::uint64_t()> random;
     std::optional<Admission> own{}; ///< The class it plays and its setup row; none if it plays none.
     std::uint32_t owner = 0;        ///< On a device: its owner number from the root's answer, 0 before one.
+    /// The hardware's hand-written render API (`Hardware::bind`), which the session's render is given as `api`.
+    std::function<void(RenderApi&)> bind{};
 };
 
 /**
@@ -67,9 +69,17 @@ class Session {
 
     virtual void poll(std::uint64_t local_ms) = 0;
 
-    /// Current hardware output, or nothing if this device plays no part. `guest` is the guest on the reader, if any.
-    virtual std::optional<std::string> render(std::uint64_t local_ms, const std::optional<Guest>& guest,
-                                              RenderReason reason) = 0;
+    /**
+     * Runs the device adapter's render for `event`, `dt` ms after the last; `guest` is the guest on the reader, if any.
+     * Returns the delay in ms until the frame it asks for; nothing to wait for an event, or if this device plays no part.
+     */
+    virtual std::optional<std::uint32_t> render(std::uint64_t local_ms, const std::optional<Guest>& guest,
+                                                const RenderEvent& event, std::uint32_t dt) = 0;
+
+    /// The device's own state as `name=value` pairs, for the console's `state`; empty if it plays no part.
+    virtual std::string state_text() {
+        return {};
+    }
 
     /// One visit of a card to this host (`Node::visit`); a session that hosts no guest class reads nothing.
     virtual bayou::Host::Visit visit(bayou::CardSession&, const std::string&, std::uint64_t) {
@@ -82,9 +92,14 @@ class Session {
     /// The state the renderer reads, for `Node` to tell when it changed: held state, so it cannot fail.
     virtual std::span<const std::uint8_t> view() const noexcept = 0;
 
-    /// Trades this device started that failed so far: a new one renders with `RenderReason::TradeFailed`.
+    /// Trades this device started that failed so far: a new one renders as a `"tradeFailed"` event.
     virtual std::uint32_t failures() const noexcept {
         return 0;
+    }
+
+    /// The last of them, which the `"tradeFailed"` event names; nothing before the first.
+    virtual std::optional<FailedTrade> last_failure() const {
+        return std::nullopt;
     }
 
     /// The hard error that stops this session, if any; `problem` says why.

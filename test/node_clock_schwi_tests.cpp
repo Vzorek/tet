@@ -4,6 +4,7 @@
 // last save, and pauses the session; a device that missed commands rejoins the same session and phase, also after its
 // own restart; restarts of anything keep the session and lose no record; an exhausted u32 session clock is a hard error.
 #include "support/recording_hardware.hpp"
+#include "support/rendered.hpp"
 #include "support/runtime_packages.hpp"
 #include "support/schwi_common.hpp"
 
@@ -313,7 +314,7 @@ void restarted_root_resumes_its_clock() {
             "the pause is dated to the root's boot");
     // The root's own events are the organizer's; a pause gates the players' input only.
     require(!field.input(North), "the pause gates local input");
-    require(field.node(North).render(0)->starts_with("paused "), "the device adapter shows the pause");
+    require(render_text(field.node(North), 0).starts_with("paused "), "the device adapter shows the pause");
 
     field.start();
     require(field.input(North) && field.input(Root), "play goes on after an explicit start");
@@ -368,7 +369,7 @@ void disconnected_device_rejoins() {
     require(field.input(South), "an isolated device plays");
     field.pause();
     require(field.input(South), "a device that has not heard of the pause plays on");
-    require(field.node(South).render(0)->find("paused") == std::string::npos, "and does not show a pause");
+    require(render_text(field.node(South), 0).find("paused") == std::string::npos, "and does not show a pause");
 
     const auto missed = field.state(South);
     const auto root_clock = field.clock(Root);
@@ -383,7 +384,7 @@ void disconnected_device_rejoins() {
     field.pass(3000ms);
     require(field.agrees(South), "it learns the pause from its neighbours");
     require(field.synchronized(South) && field.distance(South, Root) <= 250, "and the time");
-    require(!field.input(South) && field.node(South).render(0)->starts_with("paused "), "the pause now applies");
+    require(!field.input(South) && render_text(field.node(South), 0).starts_with("paused "), "the pause now applies");
     field.converge(South, 3);
     field.healthy();
 }

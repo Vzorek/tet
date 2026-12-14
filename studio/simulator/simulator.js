@@ -10,12 +10,12 @@ import { buttonsFor } from "./buttons.js";
 const $ = id => document.getElementById(id);
 const make = (tag, text = "", props = {}) => Object.assign(document.createElement(tag), { textContent: text, ...props });
 const texts = {
-  en: { speed: "Speed", step: "A second further", again: "Play it again from the start", take: "Take this player over", give: "Let the player play again", time: "Time of the game", root: "What the organizer's device shows",
+  en: { speed: "Speed", step: "A second further", again: "Play it again from the start", take: "Take this player over", give: "Let the player play again", time: "Time of the game",
     dragMe: "Drag the dot to walk", going: "goes to", hold: "Hold", god: "God view: where devices really are, and the state of each. Press for the root view",
-    rootView: "Root view: only what the root knows. Press for the god view", shows: "Shows",
+    rootView: "Root view: only what the root knows. Press for the god view",
     card: "Hold it to the station", sure: "Once more to hold it there", away: "Take it away" },
-  cs: { speed: "Rychlost", step: "O sekundu dál", again: "Hrát znovu od začátku", take: "Převzít hráče", give: "Vrátit hráče", time: "Čas hry", root: "Co ukazuje zařízení organizátora", dragMe: "Táhni tečku a jdi", going: "jde k",
-    hold: "Drž", god: "Pohled boha: kde zařízení opravdu jsou a stav každého. Stiskem pohled ústředny", rootView: "Pohled ústředny: jen co ví ústředna. Stiskem pohled boha", shows: "Ukazuje",
+  cs: { speed: "Rychlost", step: "O sekundu dál", again: "Hrát znovu od začátku", take: "Převzít hráče", give: "Vrátit hráče", time: "Čas hry", dragMe: "Táhni tečku a jdi", going: "jde k",
+    hold: "Drž", god: "Pohled boha: kde zařízení opravdu jsou a stav každého. Stiskem pohled ústředny", rootView: "Pohled ústředny: jen co ví ústředna. Stiskem pohled boha",
     card: "Přilož ke stanovišti", sure: "Ještě jednou a přiložíš", away: "Odeber" },
 };
 
@@ -176,20 +176,7 @@ const live = await import("./live.js");
 const say = key => texts[live.language === "cs" ? "cs" : "en"][key];
 
 
-/// A semaphore's render, its 12 LEDs as `#rrggbb`, LED 0 first (docs/screens.md); undefined for anything else.
-function ledsOf(shown) {
-  if (!shown?.startsWith("["))
-    return undefined;
-
-  try {
-    const leds = JSON.parse(shown);
-    return Array.isArray(leds) && leds.length === 12 && leds.every(led => /^#[0-9a-f]{6}$/i.test(led)) ? leds : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/// The screen, lights and buttons of a device, in its box.
+/// The buttons of a device, in its box. What a device's render shows is the board's: the map shows its dot and icons.
 function fill({ id }, box) {
   const device = deviceOf(id);
 
@@ -198,15 +185,9 @@ function fill({ id }, box) {
 
   if (!box.simulated) {
     box.simulated = make("div", "", { className: "simulated" });
-    // Only the root renders a view of its own; of the others, their state shows.
-    box.screen = make("pre", "", { className: "rendered" });
-    // A semaphore's LEDs, of every device that renders them.
-    box.leds = make("div", "", { className: "leds" });
-    for (let i = 0; i < 12; i++)
-      box.leds.append(make("span"));
     box.going = make("p", "", { className: "hint" });
     box.controls = make("div", "", { className: "controls" });
-    box.simulated.append(box.leds, box.screen, box.going, box.controls);
+    box.simulated.append(box.going, box.controls);
     box.body.prepend(box.simulated);
     const { held, pressed } = buttonsFor(payload.game.buttons, device.className, device.deviceType);
 
@@ -255,17 +236,6 @@ function fill({ id }, box) {
       });
     }
   }
-
-  const leds = device.on ? ledsOf(device.shown) : undefined;
-  box.leds.hidden = !leds;
-  box.leds.title = say("shows");
-  leds?.forEach((led, i) => {
-    const span = box.leds.children[i];
-    if (span.dataset.colour !== led) { span.dataset.colour = led; span.style.background = led; }
-  });
-  box.screen.hidden = device.index !== 0 || !device.on || Boolean(leds);
-  box.screen.title = say("shows");
-  write(box.screen, device.on ? device.shown ?? "" : "");
 
   // The god knows each device's own state, which a partial root, and a full one a moment late, does not.
   if (godly() && device.state && box.pre)
@@ -349,11 +319,7 @@ function look() {
 look();
 const clock = make("span", "0:00", { id: "simulated-time" });
 clock.dataset.say = "time";
-// What the first device, the root, shows: how far the players are, and once they won, when.
-const root = make("span", "", { id: "simulated-root" });
-root.dataset.say = "root";
-let wonAt = "";
-$("tool-play").after(pace, step, seeing, clock, root);
+$("tool-play").after(pace, step, seeing, clock);
 pace.oncontextmenu = event => { event.preventDefault(); setSpeed(1); };
 
 /// The game begins anew by loading the simulation again.
@@ -388,10 +354,6 @@ function show(next) {
   seen = view; view = next; seenAt = performance.now();
   const s = Math.floor(view.time);
   write(clock, `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`);
-  const shown = view.devices[0]?.shown ?? "", won = shown.startsWith("won");
-  wonAt = won ? wonAt || clock.textContent : "";
-  root.classList.toggle("won", won);
-  write(root, won ? `${shown} ${wonAt}` : shown);
 
   if (view.problem)
     trouble(view.problem);

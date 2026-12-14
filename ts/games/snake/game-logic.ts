@@ -5,7 +5,7 @@ import { cells, picture } from "./picture.js";
 // The Logic board of either version (`logic` in game.ts; devices/logic), the root: a press of either cross's arrows
 // turns the snake, of either middle button starts a round once none is on. The 10×10 shows the snake and the food, the
 // top strip the score; all drawn from the game's state.
-defineAdapter<typeof game>(game => {
+defineAdapter<typeof game, "logic">(game => {
   const start = () => game.events.start();
 
   return {
@@ -16,12 +16,14 @@ defineAdapter<typeof game>(game => {
       right_down_pressed: () => game.events.down(), right_left_pressed: () => game.events.left(),
       left_enter_pressed: start, right_enter_pressed: start,
     },
-    render(paused) {
+    render(_event, api) {
+      const paused = game.paused.get();
       const { display, status } = picture({
         body: cells(game.state.body), food: game.state.food.get(), playing: game.state.playing.get(),
         rounds: game.state.rounds.get(), score: game.state.score.get(),
       }, paused);
-      return JSON.stringify({ status: status.join(""), display: display.join("") });
+      for (let i = 0; i < 100; i++) api.display.set(i % 10, Math.floor(i / 10), parseInt(display[i], 16));
+      for (let i = 0; i < 5; i++) api.status.set(i, parseInt(status[i], 16));
     },
   };
 });

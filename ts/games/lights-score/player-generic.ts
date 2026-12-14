@@ -8,7 +8,8 @@ defineAdapter<typeof player>(game => ({
     reset: () => game.events.reset(),
     call: () => game.events.call(),
   },
-  render(paused) {
-    return `${paused ? "paused " : ""}ecto=${game.state.ecto.get()} score=${game.state.score.get()}`;
+  render(_event, api) {
+    const paused = game.paused.get();
+    api.text(`${paused ? "paused " : ""}ecto=${game.state.ecto.get()} score=${game.state.score.get()}`);
   },
 }));

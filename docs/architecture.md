@@ -31,7 +31,7 @@ Every game is played by a `PartialSession`, with either kind of root. It has two
 2. The `on` of the device adapter turns it into an event of the game: `useShield`.
 3. `SessionGame` runs the rule. It reads the state and what neighbors said, checks the conditions, and changes a copy. If the rule refuses or fails, the copy is dropped.
 4. The event is written to the journal, with everything it read: inputs, the neighbors' values, readings. Random numbers follow from the session, the device and the event's number. So replaying it gives the same state again.
-5. The copy becomes the state. The next `tick` calls `render`, and the screen shows it.
+5. The copy becomes the state. The next `tick` sees that what `render` reads changed and calls it; its calls set what the board shows.
 6. The radio tells the neighbors: the device's `neighborhood` values, as often as the game says. Shared values that changed go to everyone.
 7. With a full root, the event goes to the root, again and again until the root says it has it. It may take hours, if the device is far away; another device may carry it.
 8. The root writes it to its own journal and replays it on its copy of the device. The admin page shows that copy.

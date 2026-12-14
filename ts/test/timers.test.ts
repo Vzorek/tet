@@ -77,19 +77,28 @@ test("the timers example builds with timers, and its device adapter gets the dev
     assert.match(logic, /return n\.eventTime\(\) >= 10000;/);
     assert.match(logic, /return n\.eventTime\(\) >= 60000 && n\.read\(0\) >= 1;/);
 
-    let input: Record<string, (now: number) => number[]> = {};
-    let render: (paused: boolean, now: number) => string = () => "";
+    let input: Record<string, (now: number, parameters: object, ctx: object) => number[]> = {};
+    let render: (event: object, api: object, ctx: object, dt: number) => unknown = () => undefined;
+    let ctx: object = {};
     let gameTime = 0;
     runInNewContext(await readFile(join(output, "adapter-player-generic.js"), "utf8"), { __mjaculusModules: { "tet-bayou": {
       adapter(on: typeof input) { input = on; },
-      renderer(callback: typeof render) { render = callback; },
-      game: (text: string) => adapterGame(text, { read: () => 0, gameTime: () => gameTime }),
+      renderer(callback: typeof render, _self: object, context: object) { render = callback; ctx = context; },
+      game: (text: string) => adapterGame(text, { read: () => 0, gameTime: () => gameTime, paused: () => true }),
     } } });
-    // An event's handler returns only the event code and inputs; native code
-    // appends the recorded time.
-    assert.deepEqual(Array.from(input.score(1500)), [2, 3]);
+    // The render's context starts as a copy of what the adapter declares.
+    assert.deepEqual({ ...ctx }, { presses: 0, since: 0, pressed: false });
+    // An event's handler returns only the event code and inputs; native code appends the recorded time. It counts the
+    // press in the context.
+    assert.deepEqual(Array.from(input.score(1500, {}, ctx)), [2, 3]);
     gameTime = 61_000;
-    assert.equal(render(true, 1600), "paused t=61000 now=1600 presses=1 since=100 opened=0 score=0");
+    let shown = "";
+    const api = { text: (text: string) => { shown = text; } };
+    // The press renders at once, then a frame a second adds the ms since it.
+    assert.equal(render({ kind: "changed" }, api, ctx, 400), 1000);
+    assert.equal(shown, "paused t=61000 presses=1 since=0 opened=0 score=0");
+    assert.equal(render({ kind: "frame" }, api, ctx, 1000), 1000);
+    assert.equal(shown, "paused t=61000 presses=1 since=1000 opened=0 score=0");
   } finally {
     await rm(output, { recursive: true, force: true });
   }

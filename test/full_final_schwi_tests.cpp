@@ -14,6 +14,7 @@
 // walks between them, playing or only relaying (docs/radio.md). A player's call is a request, which the root decides
 // as the record arrives.
 #include "support/recording_hardware.hpp"
+#include "support/rendered.hpp"
 #include "support/runtime_packages.hpp"
 #include "support/schwi_common.hpp"
 
@@ -775,10 +776,9 @@ void provisioning(const std::vector<std::uint8_t>& package) {
     field.pass(1000ms);
     require(status(field, missed) == Status::Undelivered, "provisioning ends the pause's pending correction");
     require(field.settle([&] { return field.node(Ann).provisioning(); }), "Ann hears of provisioning");
-    std::optional<std::string> screen;
-    field.act(Ann, [&](tet::test::Node& n, std::uint64_t local) { screen = n.render(local); });
-    require(screen == std::optional<std::string>("Provisioning"),
-            "without a screen of the game's, the device shows its own");
+    std::string screen;
+    field.act(Ann, [&](tet::test::Node& n, std::uint64_t local) { screen = tet::test::render_text(n, local); });
+    require(screen.starts_with("paused "), "the game's render decides what provisioning shows: this one, a pause");
     require(!field.input(Ann, "bust"), "no event in provisioning");
     const auto& timeline = field.node(Root).device().state().timeline;
     require(timeline._entries.back().type == tet::TimelineEntry::provision && timeline.provisioning(),

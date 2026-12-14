@@ -7,8 +7,9 @@ defineAdapter<typeof panel>(game => ({
     tap: () => game.events.tap(),
     light: () => game.state.lit.get() ? game.events.off() : game.events.on(),
   },
-  render(paused) {
-    return JSON.stringify({ paused, taps: game.state.taps.get(), heard: game.state.heard.get(),
-      lit: game.state.lit.get(), near: game.state.near.get() });
+  render(_event, api) {
+    const paused = game.paused.get();
+    api.text(JSON.stringify({ paused, taps: game.state.taps.get(), heard: game.state.heard.get(),
+      lit: game.state.lit.get(), near: game.state.near.get() }));
   },
 }));

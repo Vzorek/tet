@@ -99,8 +99,8 @@ std::pair<std::uint32_t, std::uint32_t> first_field(const std::string& frame, st
             static_cast<std::uint32_t>(std::stoul(frame.substr(comma + 1)))};
 }
 
-/// Provisioning (docs/sessions.md) through the root's console: before the first start, devices show their provisioning
-/// screen and take no input; the organizer sets a value of a device under a partial root; no start until it ends.
+/// Provisioning (docs/sessions.md) through the root's console: before the first start, devices show what their render
+/// makes of it (`game.provisioning`) and take no input; the organizer sets a value of a device under a partial root; no start until it ends.
 void provisioning(const std::vector<std::uint8_t>& package) {
     Engine engine(package, scenario());
     engine.advance_to(3000);
@@ -108,7 +108,7 @@ void provisioning(const std::vector<std::uint8_t>& package) {
     contains(engine.console("status"), "running=0 started=0 provisioning=1");
     engine.advance_to(5000);
     contains(engine.read_frame(), "\"provisioning\":true");
-    contains(engine.read_frame(), "\"shown\":\"Provisioning\"");
+    contains(engine.read_frame(), "\"shown\":\"finished 0\"");
     require(!engine.dispatch(1, "pick"), "no input in provisioning");
     contains(engine.console("start"), "TET ERROR start: leave provisioning first");
 

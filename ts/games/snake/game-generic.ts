@@ -12,7 +12,8 @@ defineAdapter<typeof game>(game => ({
     down: () => game.events.down(), left: () => game.events.left(),
     enter: () => game.events.start(),
   },
-  render(paused) {
+  render(_event, api) {
+    const paused = game.paused.get();
     const body = cells(game.state.body);
     const playing = game.state.playing.get();
     const rounds = game.state.rounds.get();
@@ -24,7 +25,7 @@ defineAdapter<typeof game>(game => ({
       if (cell % 10 === 9) text += "\n";
     }
     const state = paused ? "paused" : playing ? "playing" : rounds ? "over" : "ready";
-    return text + state + " score " + game.state.score.get() + " best " + game.state.best.get() +
-      " body " + body.join(",") + " food " + game.state.food.get();
+    api.text(text + state + " score " + game.state.score.get() + " best " + game.state.best.get() +
+      " body " + body.join(",") + " food " + game.state.food.get());
   },
 }));

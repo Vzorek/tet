@@ -8,6 +8,7 @@
 
 #include "bricks/buttons/idf.hpp"
 #include "bricks/tet/hardware.hpp"
+#include "bricks/tet/render_api.hpp"
 #include "driver/gpio.h"
 #include "esp_timer.h"
 
@@ -29,17 +30,16 @@ namespace bricks::tet::logic {
  * `buttons::Group<5>`, whose gestures are the events of `event_names` (inputs.hpp), as is `in <event> [<buttons>]` on
  * the console, a chord with its mask in hex;
  * `reading(<button>)` is 0 released, 1 pressed and 2 held past half a second. A button held as the board starts makes
- * nothing until it is let go. Each render sets the LEDs of both
- * strips (`decode_screen`), plays its sound once until the sound changes, and is printed as `TET OUTPUT <ms> <output>`
- * when it changes. A hard error turns the status strip red and the 10×10 dark, sounds `hard_error_tones`, and prints
- * `TET ERROR <Name>`. `blink` flashes both strips white for 5 s and sounds `locate_tones`. On the root, the status
+ * nothing until it is let go. Its render API (`bind`) sets the LEDs of both strips and the buzzer's held tone in the
+ * game's `Picture`, plays a cue at `playSound`, and prints `text(s)` as `TET OUTPUT <ms> <text>` when it changes. A hard
+ * error turns the status strip red and the 10×10 dark over the game's picture, sounds `hard_error_tones`, and prints
+ * `TET ERROR <Name>`; the game's picture is back once it is over. `blink` flashes both strips white for 5 s and sounds `locate_tones`. On the root, the status
  * strip is blue in place of the game's, but for a hard error; `confirm` flashes both strips blue for 2 s as it becomes the
  * root (docs/devices.md#one-of-them-is-the-root).
  */
 class LogicHardware {
   public:
     using Events = Inputs;
-    using State = std::optional<std::string>;
 
     LogicHardware()
         : m_display(Pins::display, 100, true), m_status(Pins::status, 5, false), m_buzzer(Pins::buzzer),
@@ -95,23 +95,30 @@ class LogicHardware {
         show(now_ms);
     }
 
-    void apply(const State& state) {
-        const auto output = state.value_or("null");
+    /// Both Logic boards' render API, written out by hand (docs/screens.md#the-logic-boards).
+    void bind(RenderApi& api) {
+        api.method("text", [this](std::string text) { show_text(text); });
+        api.method("playSound", [this](std::string name) {
+            if (const auto tones = cue_tones(name); !tones.empty() && !m_error)
+                m_buzzer.play(tones);
+        });
+        api.group("display")
+            .method("set", [this](double x, double y, double colour) { m_picture.set_display(x, y, colour); })
+            .method("fill", [this](double colour) { m_picture.fill_display(colour); });
+        api.group("status")
+            .method("set", [this](double index, double colour) { m_picture.set_status(index, colour); })
+            .method("fill", [this](double colour) { m_picture.fill_status(colour); });
+        api.group("buzzer").method("setTone", [this](double hz, double volume) {
+            m_picture.set_tone(hz, volume);
+            hold();
+        });
+    }
 
-        if (!m_error && output == m_shown)
-            return;
-
-        m_error.reset();
-        m_shown = output;
-        m_screen = decode_screen(state ? std::optional<std::string_view>(*state) : std::nullopt).value_or(Screen{});
-
-        // As the rg_box: a sound plays once, until its cue, tones or id change; a render without one rearms it.
-        if (m_screen._sound != m_last_sound && !m_screen._sound.empty())
-            m_buzzer.play(sound_tones(m_screen._sound));
-
-        m_last_sound = m_screen._sound;
-        printf("TET OUTPUT %llu %s\n", static_cast<unsigned long long>(esp_timer_get_time() / 1000), output.c_str());
-        fflush(stdout);
+    /// A run ends or begins: both strips go dark, the held tone stops, and the text is none.
+    void reset() {
+        m_picture = Picture{};
+        hold();
+        show_text("null");
     }
 
     /// A warning beside the game, such as a setup that is not the root's, on the console; empty when it is over.
@@ -120,16 +127,21 @@ class LogicHardware {
         fflush(stdout);
     }
 
-    void error(bricks::tet::Error error) {
+    void error(std::optional<bricks::tet::Error> error) {
         if (m_error == error)
             return;
 
+        const bool began = !m_error;
         m_error = error;
-        m_screen = Screen{};
-        m_screen._status.fill(Colour{._red = 255});
-        m_buzzer.play(hard_error_tones);
-        m_last_sound = {};
-        printf("TET ERROR %s\n", std::string(bricks::tet::name(error)).c_str());
+        hold();
+
+        if (!error)
+            return;
+
+        if (began)
+            m_buzzer.play(hard_error_tones);
+
+        printf("TET ERROR %s\n", std::string(bricks::tet::name(*error)).c_str());
         fflush(stdout);
     }
 
@@ -185,17 +197,16 @@ class LogicHardware {
     Strip m_display;
     Strip m_status;
     Buzzer m_buzzer;
-    Sound m_last_sound;
     std::array<bricks::buttons::GpioGroup<cross_size>, 2> m_pins;
     std::array<Cross, 2> m_crosses;
     std::array<bricks::buttons::Statuses, 2> m_statuses{bricks::buttons::Statuses(cross_size),
                                                        bricks::buttons::Statuses(cross_size)};
     std::array<std::function<void(bricks::buttons::Mask)>, event_count> m_handlers;
     std::uint32_t m_version = 0;
-    std::string m_shown = "?";
+    std::string m_shown = "?"; ///< The text last printed.
     std::optional<bricks::tet::Error> m_error;
-    Screen m_screen;
-    std::optional<Screen> m_sent;
+    Picture m_picture; ///< What the game set.
+    std::optional<std::pair<std::array<Colour, 5>, std::array<Colour, Picture::side * Picture::side>>> m_sent;
     std::uint64_t m_sent_ms = 0;
     std::uint64_t m_blink_until_ms = 0;
     std::uint64_t m_confirm_until_ms = 0;
@@ -238,14 +249,32 @@ class LogicHardware {
         return i;
     }
 
+    /// The game's held tone, silent while a hard error lasts.
+    void hold() {
+        m_buzzer.hold(m_error ? 0 : m_picture._hz, m_picture._volume);
+    }
+
+    void show_text(const std::string& text) {
+        if (text == m_shown)
+            return;
+
+        m_shown = text;
+        printf("TET OUTPUT %llu %s\n", static_cast<unsigned long long>(esp_timer_get_time() / 1000), text.c_str());
+        fflush(stdout);
+    }
+
     void show(std::uint64_t now_ms) {
         constexpr Colour white{._red = 255, ._green = 255, ._blue = 255};
         constexpr Colour blue{._blue = 255};
-        Screen screen; // The strips only: copying the sound every pass would allocate.
-        screen._status = m_screen._status;
-        screen._display = m_screen._display;
+        constexpr Colour red{._red = 255};
+        Picture screen; // The game's strips, under the board's own indications.
+        screen._status = m_picture._status;
+        screen._display = m_picture._display;
 
-        if (m_root && !m_error)
+        if (m_error) {
+            screen._status.fill(red);
+            screen._display.fill(Colour{});
+        } else if (m_root)
             screen._status.fill(blue);
 
         if (now_ms < m_confirm_until_ms) {
@@ -260,10 +289,12 @@ class LogicHardware {
             screen._display.fill(lit ? white : Colour{});
         }
 
-        if (screen == m_sent && now_ms < m_sent_ms + s_refresh_ms)
+        const auto strips = std::pair(screen._status, screen._display);
+
+        if (strips == m_sent && now_ms < m_sent_ms + s_refresh_ms)
             return;
 
-        m_sent = screen;
+        m_sent = strips;
         m_sent_ms = now_ms;
         m_status.show(screen._status);
         m_display.show(screen._display);

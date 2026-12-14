@@ -124,12 +124,12 @@ test("a guest's device adapter names the events of its host's screen, a host's t
   const source = truck(cargo, `truck.on("load", truck.state.local.cargo.add(1)); truck.on("unload", truck.state.local.cargo.subtract(1));`)
     .replace("classes: [box, truck]", `classes: [box, truck],
       adapters: { box: { rg_box: "./box.ts" }, truck: { rg_box: "./truck.ts" } }`);
-  const adapter = (on: string, card = "") => `import { defineAdapter } from ${JSON.stringify(authoring)};
-defineAdapter<any>(game => ({ on: { ${on} }, render: () => JSON.stringify({ rg_box: 1, title: ""${card} }) }));\n`;
-  const plan = `, card: [{ try: ["unload", "load"] }]`, load = `load: () => game.events.load(), unload: () => game.events.unload()`;
-  const good = await build(source, { "box.ts": adapter("", plan), "truck.ts": adapter(load) });
+  const adapter = (on: string) => `import { defineAdapter } from ${JSON.stringify(authoring)};
+defineAdapter<any>(game => ({ on: { ${on} }, render: (_event, api) => api.text("") }));\n`;
+  const load = `load: () => game.events.load(), unload: () => game.events.unload()`;
+  const good = await build(source, { "box.ts": adapter(""), "truck.ts": adapter(load) });
   assert.ok(good.bytes, good.report);
-  const bad = await build(source, { "box.ts": adapter("load: () => {}", plan), "truck.ts": adapter(load) });
+  const bad = await build(source, { "box.ts": adapter("load: () => {}"), "truck.ts": adapter(load) });
   assert.match(bad.report, /Device adapter box:rg_box: this device type has no hardware event "load"/);
 });
 

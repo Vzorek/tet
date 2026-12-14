@@ -74,7 +74,7 @@ int main() {
     require(ui.press(0));
     view.popup = popup;
     require(ui.show(view));
-    require(ui.show({.title = "Game stopped", .body = "Memory", .card = {}}));
+    require(ui.show({.title = "Game stopped", .body = "Memory"}));
     require(!ui.screen().popup && !ui.press(2));
     std::cout << "rg_box interaction tests passed\n";
 }

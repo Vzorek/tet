@@ -11,7 +11,7 @@ defineAdapter<typeof player>(game => ({
     siren: () => game.events.siren(),
     echo: () => game.events.echo(),
   },
-  render() {
-    return `${game.state.beacon.get()} ${game.state.score.get()}`;
+  render(_event, api) {
+    api.text(`${game.state.beacon.get()} ${game.state.score.get()}`);
   },
 }));

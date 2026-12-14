@@ -10,11 +10,11 @@ defineAdapter<typeof pack>(game => ({
     check: () => game.events.check(),
     watch: () => game.events.watch(),
   },
-  render() {
-    return `charge=${game.state.charge.get()} beam=${game.state.beam.get()} shots=${game.state.shots.get()} ` +
+  render(_event, api) {
+    api.text(`charge=${game.state.charge.get()} beam=${game.state.beam.get()} shots=${game.state.shots.get()} ` +
       `docked=${game.state.docked.get()} undocked=${game.state.undocked.get()} station=${game.state.station.get()} ` +
       `best=${game.state.best.get()} cell=${game.state.cell.get()} shielded=${game.state.shielded.get()} ` +
-      `ward=${game.state.ward.get()} returns=${game.state.returns.get()} parted=${game.state.parted.get()}`;
+      `ward=${game.state.ward.get()} returns=${game.state.returns.get()} parted=${game.state.parted.get()}`);
   },
 }));
 

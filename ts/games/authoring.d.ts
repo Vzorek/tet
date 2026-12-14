@@ -279,7 +279,7 @@ export interface TransactionOptions<O extends MessageMap = {}, A extends Message
 /**
  * An exchange with the neighbor its rule binds, which changes both or neither (docs/rules.md): an action of a device's
  * event or tick, or an arm of one, once each. A half is an action, or a condition and an action; what it leaves out
- * always holds. A trade that fails changes nothing: the device's `render` hears of it (`reason` "tradeFailed").
+ * always holds. A trade that fails changes nothing: the device's `render` hears of it (the event "tradeFailed").
  *
  * A half reads the other side only through its message: the response `offer`, the request `answer`, in its tests and
  * as amounts. The request may also read what the neighbor advertised, as it was when it started.
@@ -1175,11 +1175,115 @@ export interface AdapterGame<C> {
    * while it is not running (docs/rules.md).
    */
   scheduled(timer: string): AdapterValue<number | undefined>;
+  /**
+   * Whether local input is refused: loaded but not started, paused, or a root that restarted and has not yet paused
+   * again. The device adapter decides how a paused game looks; a change renders as "changed".
+   */
+  readonly paused: AdapterValue<boolean>;
+  /** Whether the organizer prepares the game (docs/sessions.md#provisioning): what a host shows a card to prepare. */
+  readonly provisioning: AdapterValue<boolean>;
+  /** The guest on a host's reader, as the hardware reports it and the last visit read it; undefined while none is. */
+  readonly guest: AdapterValue<Guest | undefined>;
+}
+/** A guest on a host's reader: its kind, its card id once the host read it, and why the host refused it, if it did. */
+export interface Guest {
+  readonly type: GuestType;
+  /** The card's id: its UID's six serial bytes, a 48-bit number. */
+  readonly id?: DeviceId;
+  readonly refused?: GuestRefusal;
 }
 /**
- * UI state that is not part of the game (cursors, menus, animation phases) belongs in
- * ordinary variables of the device adapter module: they persist for the session on this device
- * and are never replicated or replayed.
+ * Why a render runs, one kind per happening, each with its fields: the frame it asked for came due (`"frame"`); what it
+ * reads changed (`"changed"`: the run, the pause, provisioning, the guest, its state, or an input since the last); a
+ * trade this device started failed, changing nothing (`"tradeFailed"`: the event that started it, and why); a visit to
+ * this host finished and its guest may leave (`"guestDone"`, once per visit).
+ */
+export type RenderEvent =
+  | { readonly kind: "frame" }
+  | { readonly kind: "changed" }
+  | { readonly kind: "tradeFailed"; readonly trade: string; readonly failure: TradeFailure }
+  | { readonly kind: "guestDone"; readonly guest: Guest };
+/**
+ * What a render keeps between frames, `ctx`: when a flash ends, a blink's phase, a menu's cursor. The adapter's
+ * `context` declares its keys and what they start as, numbers, booleans and strings of at most 32 bytes; each run starts
+ * from a fresh copy. The build refuses a key the context lacks, and a value of another kind. Never sent, journaled or
+ * replayed; the game's rules never see it.
+ */
+export interface AdapterContext {
+  [key: string]: any;
+}
+/** The context's keys and what they start as. */
+export type ContextDeclaration = { readonly [key: string]: number | boolean | string };
+/** A colour of a board's LEDs or panel: 0xrrggbb. */
+export type Colour = number;
+/** What every device type can show: one line of text. Studio's simulator and `tet test` keep it as `shown`. */
+export interface TextApi {
+  /** The device's text: on the RG box its screen's body; on a board without a screen, printed on its console. */
+  text(text: string): void;
+}
+/** A button of the RG box, from left to right. */
+export type RgBoxButton = "primary" | "secondary" | "back";
+/** The sounds the RG box and the Logic boards have of their own. */
+export type BoardSound = "accept" | "beep" | "drop" | "error" | "points";
+/** The RG box's screen and sounds (docs/screens.md#the-rg-box). */
+export interface RgBoxApi extends TextApi {
+  readonly screen: {
+    /** At most 80 bytes; longer is cut. */
+    title(text: string): void;
+    /** At most 2048 bytes; it scrolls. */
+    body(text: string): void;
+    /** At most 24 bytes; an empty label hides the button; enabled unless `enabled` is false. */
+    button(slot: RgBoxButton, label: string, enabled?: boolean): void;
+    /** A panel over the main one, whose buttons take the place of the main panel's until it is closed. */
+    popup(title: string, body: string): void;
+    popupButton(slot: RgBoxButton, label: string, enabled?: boolean): void;
+    closePopup(): void;
+    /** The bar on top: a label of at most 12 bytes in place of the device's name, a countdown in place of the clock. */
+    status(label: string, countdownSeconds?: number): void;
+    /** No title, body, buttons or popup. */
+    clear(): void;
+  };
+  /** Plays one of the box's own sounds once. */
+  playSound(name: BoardSound): void;
+}
+/** The semaphore's 12 LEDs, LED 0 first (docs/screens.md#the-semaphore). */
+export interface SemaphoreApi extends TextApi {
+  readonly leds: { set(index: number, colour: Colour): void; fill(colour: Colour): void };
+}
+/** A Logic board's two LED strips and its buzzer (docs/screens.md#the-logic-boards). */
+export interface LogicApi extends TextApi {
+  /** The 10×10: column `x` from the left, row `y` from the top, 0 to 9. */
+  readonly display: { set(x: number, y: number, colour: Colour): void; fill(colour: Colour): void };
+  /** The 5 LEDs on top, `index` from the left. */
+  readonly status: { set(index: number, colour: Colour): void; fill(colour: Colour): void };
+  /** Holds a tone of 50 to 10000 Hz until the next, 0 none; `volume` 0 to 100, 100 when left out. */
+  readonly buzzer: { setTone(hz: number, volume?: number): void };
+  /** Plays one of the board's own sounds once, over the tone held. */
+  playSound(name: BoardSound): void;
+}
+/** The RoboDeck's 64×64 panel, at most 16 colours at once (docs/screens.md#the-robodeck). */
+export interface RoboDeckApi extends TextApi {
+  readonly panel: {
+    set(x: number, y: number, colour: Colour): void;
+    rect(x: number, y: number, w: number, h: number, colour: Colour): void;
+    fill(colour: Colour): void;
+  };
+}
+/** Each device type's render API, by the device type or family. */
+export interface DeviceApis {
+  readonly "logic": LogicApi;
+  readonly "logic-v2.0": LogicApi;
+  readonly "logic-v2.1": LogicApi;
+  readonly "rg_box": RgBoxApi;
+  readonly "semaphore": SemaphoreApi;
+  readonly "s3-root": TextApi;
+  readonly "robodeck": RoboDeckApi;
+}
+/** The render API of device type `T`, the text alone for an adapter that names none. */
+export type RenderApi<T> = T extends keyof DeviceApis ? DeviceApis[T] : TextApi;
+/**
+ * A device adapter: what each hardware event makes, and the render, which calls its device type's API to set what the
+ * device shows and plays.
  */
 export interface Adapter<C = unknown, T extends DeviceType | undefined = undefined> {
   /**
@@ -1189,27 +1293,23 @@ export interface Adapter<C = unknown, T extends DeviceType | undefined = undefin
    * a hardware value that differs between devices. `parameters` are the hardware event's, by the names its device type
    * gives them, such as a Logic chord's `buttons`; the build refuses a name the event lacks. With `T`, a device type or
    * family of `DeviceEvents`, handlers are typed by its events. For a guest class, the device adapter runs on the host
-   * during a visit and `host` is the host's MAC as a device id.
+   * during a visit and `host` is the host's MAC as a device id. Last comes `ctx`, the render's own values, which a
+   * handler may change too: a button that moves a menu's cursor.
    */
   readonly on: AdapterHandlers<C, T>;
   /** Replaced by `on`. */
   readonly input?: never;
+  /** What `ctx` starts as in each run (`AdapterContext`). */
+  readonly context?: ContextDeclaration;
   /**
-   * Presentation only; `paused` is the session's pause status, `now` the device's local clock in ms, and `reason` why it runs
-   * now. On a host, `guestType` is the kind of guest on its reader (undefined while none is), `guestId` its card id (its
-   * UID's six serial bytes, a 48-bit number) once the host has read the card, and `guestRefused` why the host refused it.
-   * When a trade this device started failed (`reason` "tradeFailed", once for it), `tradeType` names the event that
-   * started it and `tradeFailure` says why. Game rules never see them.
+   * Presentation only: sets what the device shows and plays through `api`, its device type's (`RenderApi`), from what
+   * it reads of `game`. `event` says why it runs, `ctx` is its own values between frames, and `dt` the ms since its last
+   * render. Each call sets a part, and what it does not set stays. Returns the ms until it wants its next frame, at
+   * least 20, or nothing to wait for an event. Game rules never see any of it.
    */
-  render(paused: boolean, now: number, reason: RenderReason, guestType?: GuestType, guestId?: DeviceId,
-    guestRefused?: GuestRefusal, tradeType?: string, tradeFailure?: TradeFailure): string;
-  /**
-   * What the device shows in provisioning, when the organizer prepares the game, in place of `render`: for example how
-   * to prepare a card. The arguments are `render`'s without `paused`. Without it the device shows its own provisioning
-   * screen.
-   */
-  provisioning?(now: number, reason: RenderReason, guestType?: GuestType, guestId?: DeviceId,
-    guestRefused?: GuestRefusal): string;
+  render(event: RenderEvent, api: RenderApi<T>, ctx: AdapterContext, dt: number): number | undefined | void;
+  /** Replaced by `render`, which reads `game.provisioning`. */
+  readonly provisioning?: never;
 }
 /** A hardware event's parameters, by the names its device type gives them; `{}` for an event without any. */
 export interface EventParameters {
@@ -1220,9 +1320,9 @@ export type AdapterResult = AdapterInput | undefined | void;
 /** The handlers of `Adapter.on`: a guest class's get its host, a device class's its hardware event's parameters. */
 export type AdapterHandlers<C, T extends DeviceType | undefined> =
   [C extends { readonly [classTypingBrand]?: infer B } ? NonNullable<B> : never] extends [{ readonly guest: true }]
-    ? { readonly [event: string]: (now: number, host?: DeviceId) => AdapterResult }
-    : T extends DeviceType ? { readonly [E in keyof DeviceEvents[T]]?: (now: number, parameters: DeviceEvents[T][E]) => AdapterResult }
-    : { readonly [event: string]: (now: number, parameters: EventParameters) => AdapterResult };
+    ? { readonly [event: string]: (now: number, host: DeviceId | undefined, ctx: AdapterContext) => AdapterResult }
+    : T extends DeviceType ? { readonly [E in keyof DeviceEvents[T]]?: (now: number, parameters: DeviceEvents[T][E], ctx: AdapterContext) => AdapterResult }
+    : { readonly [event: string]: (now: number, parameters: EventParameters, ctx: AdapterContext) => AdapterResult };
 /** A device type or family whose hardware events the build knows. */
 export type DeviceType = keyof DeviceEvents;
 // device events: from deviceEventsDeclaration() in ts/analysis/device-types.ts; do not edit by hand.
@@ -1358,12 +1458,6 @@ export interface DeviceEvents {
   readonly "robodeck": DeviceEvents4;
 }
 // end of device events
-/**
- * Why the renderer runs: what it shows changed (`"changed"`), its period passed with nothing changed (`"periodic"`, once
- * a second), a visit to this host finished and its guest may leave (`"guestDone"`, once per visit), or a trade this
- * device started failed (`"tradeFailed"`, once per trade).
- */
-export type RenderReason = "changed" | "periodic" | "guestDone" | "tradeFailed";
 /**
  * Why a trade this device started failed, changing nothing: the other side refused it (`"refused"`), its request's test
  * failed on the answer (`"declined"`), or no answer came in time (`"noAnswer"`, which `onPart` settles).

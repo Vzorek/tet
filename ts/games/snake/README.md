@@ -69,8 +69,8 @@ hand a draw to its callback (below), so each food after the first takes the next
 `draw`, which is local state (`snake.ts`, `advance`). A replay computes the same foods; there is one real draw a round.
 
 **What the screens do.** `game-logic.ts`, the adapter of the family `logic` (both boards), reads `body`, `food`, `playing`, `rounds` and `score` and draws them
-(`picture.ts`); its buttons only make the events. `render` runs when the state changes and once a second, as on every
-device, which is enough for one step a second. The generic adapter (`game-generic.ts`) shows the 10×10 as text (`@`
+(`picture.ts`) on the strips, `api.display.set` and `api.status.set`; its buttons only make the events. `render` runs
+when what it reads changes, which a step does once a second. The generic adapter (`game-generic.ts`) shows the 10×10 as text (`@`
 head, `o` body, `*` food, `x` the snake once over) and a line with the state: `playing score 1 best 0 body 44,54,55,56
 food 52`. Its buttons are `up`, `right`, `down`, `left` and `enter`.
 
@@ -104,12 +104,11 @@ Each item is what a designer would need, found while building this game.
    (`device-class.ts` skips `run` when it looks for the rule's draws, and a tick's callback types have no `inputs`), and
    a tick takes no input. So only `start` draws, and the step's foods come from a generator in local state. Smallest
    addition: let a rule's `run()` read the rule's `random.capture` as `inputs`, as an input's draws are.
-4. **`tet` projects can't import `devices/logic/screen.js`.** A project only reads its own `.ts` and `.json` files, and
-   the `tet` package doesn't ship the helper. `picture.ts` keeps its colours as the strip's `rrggbb` text and joins them
-   itself.
-5. **Studio can't preview a Logic board.** It shows a device's `render` as text. A scenario device can set
-   `"deviceType": "logic-v2.0"`, and then the simulator runs the real Logic adapter in mQuickJS. But Studio shows the JSON,
-   not the LEDs.
+4. **`picture.ts` keeps its colours as `rrggbb` text**, which the adapter turns into the board's numbers: its tests
+   compare the text.
+5. **Studio can't preview a Logic board.** It draws no device's output. A scenario device can set
+   `"deviceType": "logic-v2.0"`, and then the simulator runs the real Logic adapter in mQuickJS, whose calls only
+   `told` in `expectations.json` can check.
 6. **Setup values exclude runtime params.** setups.md says a setup's `values` are "the values of `defineGame`'s
    `params`", but `tet build` refuses runtime ones (`GAME1024`). So a setup can't pick the start length. The docs or the
    build should say which.

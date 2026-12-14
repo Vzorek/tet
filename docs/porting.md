@@ -10,14 +10,14 @@ A class that is a `Hardware` (`include/bricks/tet/hardware.hpp`):
 
 - **`Events`**: the list of its event types. Each has a `name`, by which a [device adapter](screens.md) turns it into an event of the game. One with [parameters](screens.md#parameters) gives them by `parameters()`: an array of `EventParameter`, each a name and a number, in the order the device type declares them.
 - **`on<Event>(handler)`**: Tet asks to hear of an event.
-- **`State`**: what it can show; `std::optional<std::string>` is enough. Empty when the game shows nothing.
-- **`apply(state)`**: shows what the game's `render` gave.
-- **`error(error)`**: the game has stopped by a hard error; shown instead.
+- **`bind(api)`**: writes out the device type's [render API](screens.md#what-a-device-can-do), by hand: `api.method("text", ...)`, `api.group("leds").method("set", ...)`. Each method is a native function that sets a part of a picture the board keeps, what the game set; what the game does not set stays. Board code holds no JS values: `RenderApi` (`render_api.hpp`) converts the arguments by the function's own parameters, a missing one `NaN`, `"undefined"` or false.
+- **`reset()`**: the run is over: back to the board's own picture, with nothing of the game's.
+- **`error(error)`**: a hard error stopped the game, shown over the game's picture; `std::nullopt` once it is over, and the game's picture comes back.
 - **`guest()`**: the kind of guest on its reader, or nothing.
 - **`reading(name)`**: what a sensor shows, or nothing.
 - **`physical_version()`**: a number that grows each time a reading may have changed.
 
-`error` is called on every tick, `apply` at least once a second, so compare before you redraw.
+`error` is called on every tick, and a render may call the API many times: draw the picture when it changed, once per pass of the loop. Add the type's methods to `DeviceApis` in `ts/games/authoring.d.ts`, so that the build refuses a call the type lacks, and to `RecordingHardware` (`test/support/recording_hardware.hpp`), which keeps the calls for tests.
 
 ## The node
 

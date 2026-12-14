@@ -9,7 +9,7 @@
 namespace bricks::tet::semaphore {
 
 /**
- * The semaphore's 12 WS2812 LEDs, driven by Espressif's led_strip over the RMT: the game's colours (`decode_leds`), under the organizer's blink, the
+ * The semaphore's 12 WS2812 LEDs, driven by Espressif's led_strip over the RMT: the game's colours (`Picture`, what its render set), under the organizer's blink, the
  * root's flash and glow, and a hard error (`shown`). The one driver of their pin.
  */
 class Lamps {
@@ -47,14 +47,24 @@ class Lamps {
         m_indications._error = failed;
     }
 
-    /// The game's colours, from its last render.
+    /// The game's colours, all at once: dark when a run ends.
     void game(const Leds& colours) {
-        m_game = colours;
+        m_game._leds = colours;
+    }
+
+    /// The render's `leds.set(i, colour)`.
+    void set(double index, double colour) {
+        m_game.set(index, colour);
+    }
+
+    /// The render's `leds.fill(colour)`.
+    void fill(double colour) {
+        m_game.fill(colour);
     }
 
     /// Every pass of the main loop. Each picture is sent once more than needed, should the radio have disturbed a frame.
     void poll(std::uint64_t now_ms) {
-        const auto leds = shown(m_game, m_indications, now_ms);
+        const auto leds = shown(m_game._leds, m_indications, now_ms);
 
         if (leds == m_sent && m_repeated)
             return;
@@ -74,7 +84,7 @@ class Lamps {
     static constexpr std::uint64_t s_confirm_ms = 2000;
 
     led_strip_handle_t m_strip = nullptr;
-    Leds m_game{};
+    Picture m_game{};
     Indications m_indications;
     Leds m_sent{};
     bool m_repeated = false;

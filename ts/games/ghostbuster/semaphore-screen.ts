@@ -1,34 +1,24 @@
 /*
- * The semaphore's screen helper, devices/semaphore/screen.js with the types of its screen.d.ts, copied into this folder so
- * that `tet test` and `tet studio` open the folder on its own (docs/screens.md). ts/test/semaphore-screen.test.ts checks
- * that it declares the types of screen.d.ts and lights the LEDs as the original does.
+ * The `semaphore` screen helper, devices/semaphore/screen.js with the types of its screen.d.ts, copied into this folder
+ * so that `tet test` and `tet studio` open the folder on its own (docs/screens.md). ts/test/semaphore-screen.test.ts runs
+ * its tests on the original and on this copy.
  */
 
-/** `#rrggbb`. */
-export type Colour = string;
+/** 0xrrggbb. */
+export type Colour = number;
+
+/** What the helper draws on: the render's `api.leds`. */
+export interface Leds {
+  set(index: number, colour: Colour): void;
+}
 
 const count = 12;
-const dark = "#000000";
-
-/** All 12 LEDs in one colour. */
-export function fill(colour: Colour): Colour[] {
-  const leds: Colour[] = [];
-  for (let i = 0; i < count; i++) leds.push(colour);
-  return leds;
-}
 
 /**
- * `value` of `max` as a bar from LED 0: `value` twelfths of `max`, rounded, are lit, so 0 lights none and `max` all 12;
- * `max` is at least 1.
+ * `value` of `max` as a bar from LED 0, on `leds`, the render's `api.leds`: `value` twelfths of `max`, rounded, are lit in
+ * `colour`, so 0 lights none and `max` all 12; the rest are dark. `max` is at least 1.
  */
-export function charge(value: number, max: number, colour: Colour): Colour[] {
+export function charge(leds: Leds, value: number, max: number, colour: Colour): void {
   const lit = Math.min(count, Math.max(0, Math.round((value * count) / Math.max(1, max))));
-  const leds: Colour[] = [];
-  for (let i = 0; i < count; i++) leds.push(i < lit ? colour : dark);
-  return leds;
-}
-
-/** What render returns. */
-export function show(leds: Colour[]): string {
-  return JSON.stringify(leds);
+  for (let i = 0; i < count; i++) leds.set(i, i < lit ? colour : 0);
 }

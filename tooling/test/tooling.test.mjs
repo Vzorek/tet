@@ -125,8 +125,8 @@ test("an error or a problem that expectations.json is about passes; one it is no
     { project } = await ws.read();
   // Each player's screen fails: each is a device with an error, and a problem that says what failed.
   project.files["player-generic.ts"] = project.files["player-generic.ts"].replace(
-    "render(paused) {",
-    "render(paused) {\n    throw new Error(\"Deliberate render failure\");",
+    "render(_event, api) {",
+    "render(_event, api) {\n    throw new Error(\"Deliberate render failure\");",
   );
   project.files["expectations.json"] = "[]";
   const unexpected = await runProject(project, { simulate: true });
@@ -168,7 +168,7 @@ export default definePackage({ classes: [], adapters: { game: { generic: "./game
   project.files["game-generic.ts"] = `import { defineAdapter } from "./authoring.js";
 import type { game } from "./game.js";
 
-defineAdapter<typeof game>(game => ({ on: {}, render: paused => (paused ? "Paused" : "Ticks: " + game.state.ticks.get()) }));
+defineAdapter<typeof game>(game => ({ on: {}, render: (_event, api) => api.text(game.paused.get() ? "Paused" : "Ticks: " + game.state.ticks.get()) }));
 `;
   project.files["setup.ts"] = `import { defineSetup } from "./authoring.js";
 import * as rules from "./game.js";

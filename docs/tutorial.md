@@ -80,7 +80,7 @@ import type { player } from "./game.js";
 
 defineAdapter<typeof player>(game => ({
   on: { chop: () => game.events.chop() },
-  render: () => "Wood: " + game.state.wood.get(),
+  render: (event, api) => api.text("Wood: " + game.state.wood.get()),
 }));
 ```
 
@@ -92,7 +92,7 @@ import type { fire } from "./game.js";
 
 defineAdapter<typeof fire>(game => ({
   on: {},
-  render: () => "Heat: " + game.state.heat.get(),
+  render: (event, api) => api.text("Heat: " + game.state.heat.get()),
 }));
 ```
 

@@ -28,9 +28,8 @@ devices*, the plug. The caret beside it, or **Build → Simulated devices / Real
   such as Studio's development server, offers only simulated devices.
 
 Both are the same page and show the same: a device is a dot on the map, or the [map icon](admin.md#map-icons) that Prepare gave it,
-and pressing it shows its game state in its box. Only the root renders a view of its own; in the simulator, a semaphore whose
-render is its [12 LEDs](screens.md#the-semaphore) also shows them in its box, as a row of dots (`ledsOf` in
-`studio/simulator/simulator.js`). Nothing else draws a picture of a device.
+and pressing it shows its game state in its box. Nothing draws what a device shows: a render [calls its board](screens.md#what-a-device-can-do),
+and the simulated board only keeps the calls.
 
 ## Build and run
 

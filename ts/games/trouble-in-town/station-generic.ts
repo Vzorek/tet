@@ -5,5 +5,7 @@ import type { station } from "./game.js";
 // is on.
 defineAdapter<typeof station>(game => ({
   on: { task: () => game.events.task() },
-  render: () => `alarm=${game.global.alarm.get()} supplies=${game.state.supplies.get()} ${game.state.struck.get() ? "disaster" : "clear"}`,
+  render(_event, api) {
+    api.text(`alarm=${game.global.alarm.get()} supplies=${game.state.supplies.get()} ${game.state.struck.get() ? "disaster" : "clear"}`);
+  },
 }));

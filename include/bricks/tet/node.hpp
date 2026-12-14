@@ -55,12 +55,12 @@ using NodeStorage = BasicNodeStorage<chronicler::Chronicler>;
  * Fetches the setup and game that session control names, from the root in its reach, chooses its class
  * (docs/sessions.md) and plays it through a `partial::PartialSession`, telling the root its class meanwhile. A device
  * without a class reports itself unassigned without waiting for the game. The
- * hardware's events reach the session's device adapter by name; a render tick (`tick`) runs the renderer when what it
- * reads changed, a visit finished or its period passed, and hands its result to the hardware, or, while a hard error
- * stops the game, the error. The device journal is a `Log` (`chronicler::Journal`). See docs/architecture.md.
+ * hardware's events reach the session's device adapter by name; a render tick (`tick`) runs the render, which calls the
+ * hardware's render API (`Hardware::bind`), when what it reads changed, a visit finished, a trade failed or the frame it
+ * asked for came due, or, while a hard error stops the game, shows the error. The device journal is a `Log`
+ * (`chronicler::Journal`). See docs/architecture.md.
  */
 template <Hardware H, chronicler::Journal Log = chronicler::Chronicler>
-    requires std::constructible_from<typename H::State, std::optional<std::string>>
 class Node {
   public:
     using Device = BasicDevice<Log>;
@@ -101,6 +101,7 @@ class Node {
 
     std::size_t _load_attempts = 0; ///< Load evaluations since boot, for diagnostics and tests.
     std::size_t _events = 0;        ///< Hardware inputs that became events since boot, for diagnostics.
+    std::size_t _renders = 0;       ///< Renders run since boot, for diagnostics and tests.
 
     /**
      * @param hardware The device's hardware: its events are bound here, and it is handed every render tick's result.
@@ -653,7 +654,7 @@ class Node {
         see_off(local_ms);
         bool applied = false;
         guard([&] { applied = m_session->input(hardware_event, local_ms, parameters); });
-        // An input may change what the renderer reads outside the state, its adapter module's variables.
+        // An input may change what the render reads outside the state: its `ctx`, which the handlers are given too.
         m_shown.reset();
 
         if (applied)
@@ -794,12 +795,12 @@ class Node {
     /// A neighbour whose advertisement comes after this long without one is met anew (`Device::met`).
     static constexpr std::uint64_t met_after_ms = 10'000;
 
-    /// The renderer runs at least this often while nothing it reads changes.
-    static constexpr std::uint64_t render_period_ms = 1000;
+    /// The shortest delay a render may ask for until its next frame: the firmware's loop, which runs `tick`.
+    static constexpr std::uint32_t frame_floor_ms = 20;
 
     /**
-     * @brief One render tick: the renderer's result to the hardware if it is due (`due`), or, while a hard error stops
-     * the game, the error instead. The renderer does not run then: for several hard errors it cannot.
+     * @brief One render tick: the render if it is due (`due`), or, while a hard error stops the game, the error instead,
+     * and once when it is over, none. The render does not run during one: for several hard errors it cannot.
      */
     void tick(std::uint64_t local_ms) {
         // A hardware that can show a warning beside the game is given each new one, and an empty one when it is over.
@@ -811,14 +812,18 @@ class Node {
         }
 
         if (const auto failed = error()) {
-            m_hardware.error(*failed);
+            m_hardware.error(failed);
+            m_erred = true;
             m_shown.reset();
             m_done = false;
             return;
         }
 
-        if (const auto reason = due(local_ms))
-            m_hardware.apply(typename H::State(render(local_ms, *reason)));
+        if (std::exchange(m_erred, false))
+            m_hardware.error(std::nullopt);
+
+        if (const auto event = due(local_ms))
+            render(local_ms, *event);
     }
 
     /**
@@ -894,39 +899,38 @@ class Node {
     }
 
     /**
-     * @brief Current hardware output, or nothing if no session runs here.
+     * @brief Runs the render now for `event`, as `tick` does when it is due; tests and tools call it directly. Returns
+     * the delay until the frame it asked for, which `tick` then runs; nothing if it waits for an event or no session
+     * runs here.
      *
-     * The renderer learns whether local input is gated, so the device adapter decides how a paused game looks,
-     * the device's time and game time, so it can show clocks and animations, `reason`, why it runs now (`tick` says;
-     * a direct call, as the console's `status`, renders as for a change), and the guest the hardware says is on its
-     * reader: its type, then its card id and why it was refused once the last `visit` read it. See
-     * docs/screens.md.
+     * The render reads the guest the hardware says is on its reader, as the last `visit` read it, and is told the ms
+     * since its last render in this run. See docs/screens.md.
      */
-    std::optional<std::string> render(std::uint64_t local_ms, RenderReason reason = RenderReason::Changed) {
+    std::optional<std::uint32_t> render(std::uint64_t local_ms, RenderEvent event = {}) {
         m_now = local_ms;
         const auto shown = guest();
-        std::optional<std::string> out;
+        const auto dt = m_rendered_at && local_ms >= *m_rendered_at ? local_ms - *m_rendered_at : 0;
+        std::optional<std::uint32_t> delay;
 
-        if (m_session)
-            guard([&] { out = m_session->render(local_ms, shown, reason); });
+        if (m_session) {
+            ++_renders;
+            guard([&] {
+                delay = m_session->render(local_ms, shown, event,
+                                          static_cast<std::uint32_t>(std::min<std::uint64_t>(dt, UINT32_MAX)));
+            });
+        }
 
-        if (m_session && !out && m_device.provisioning())
-            out = provisioning_screen(shown);
-
-        return m_session ? out : std::nullopt;
+        m_rendered_at = local_ms;
+        m_frame_at = delay ? std::optional(local_ms + std::max(*delay, frame_floor_ms)) : std::nullopt;
+        return m_session ? delay : std::nullopt;
     }
 
-    /// What a device shows in provisioning when its device adapter has no screen for it: the word, and the card on its
-    /// reader.
-    static std::string provisioning_screen(const std::optional<Guest>& guest) {
-        std::string out = "Provisioning";
+    /// The device's own state as `name=value` pairs, for the console's `state`; empty if it plays no part.
+    std::string state_text() {
+        std::string out;
 
-        if (guest && guest->id) {
-            char id[16];
-            std::snprintf(id, sizeof id, "%012llx", static_cast<unsigned long long>(*guest->id));
-            out += "\nCard ";
-            out += id;
-        }
+        if (m_session)
+            guard([&] { out = m_session->state_text(); });
 
         return out;
     }
@@ -1185,16 +1189,18 @@ class Node {
     std::uint64_t m_now = 0;      ///< The latest local time this device was given, for hardware events.
     AirHeard m_air{};             ///< What the radio had heard at the last poll (`air`).
     std::optional<Guest> m_visited; ///< What the last `visit` read of the guest on the reader, until it leaves.
-    bool m_done = false;            ///< A visit finished since the last render: the next is `RenderReason::GuestDone`.
+    bool m_done = false;            ///< A visit finished since the last render: the next is a `"guestDone"` event.
+    bool m_erred = false;           ///< The hardware shows a hard error.
+    std::optional<std::uint64_t> m_rendered_at; ///< When the render last ran in this run.
+    std::optional<std::uint64_t> m_frame_at;    ///< When the frame the render asked for is due.
 
-    /// What the renderer read when it last ran, for `due`; none before the first, after an input, a hard error or a new
+    /// What the render read when it last ran, for `due`; none before the first, after an input, a hard error or a new
     /// session.
     struct Shown {
         bool paused = false;
         bool provisioning = false;
         std::optional<Guest> guest;
         std::vector<std::uint8_t> view;
-        std::uint64_t at = 0;
         std::uint32_t failures = 0; ///< The session's failed trades shown.
     };
 
@@ -1239,30 +1245,41 @@ class Node {
     }
 
     /**
-     * Why the renderer runs at `local_ms`, if it does: a visit finished, a trade this device started failed, what it
-     * reads changed (the session, the pause, the guest or the state), or its period passed with nothing changed. A
-     * failed trade renders at the next call after a visit's end; of several between two calls, the last.
+     * Why the render runs at `local_ms`, if it does: a visit finished, a trade this device started failed, what it reads
+     * changed (the session, the pause, provisioning, the guest, the state, or an input since), or the frame it asked for
+     * came due. What it reads is compared, never what it drew. A failed trade renders at the next call after a visit's
+     * end; of several between two calls, the last.
      */
-    std::optional<RenderReason> due(std::uint64_t local_ms) {
+    std::optional<RenderEvent> due(std::uint64_t local_ms) {
         const auto view = m_session ? m_session->view() : std::span<const std::uint8_t>{};
 
         const auto paused = !m_device.active();
         const auto provisioning = m_device.provisioning();
         const auto guest = this->guest();
         const auto changed = !m_shown || m_shown->paused != paused || m_shown->provisioning != provisioning ||
-                             m_shown->guest != guest ||
-                             !std::ranges::equal(m_shown->view, view);
+                             m_shown->guest != guest || !std::ranges::equal(m_shown->view, view);
         const auto done = std::exchange(m_done, false);
         const auto failures = m_session ? m_session->failures() : 0;
         const auto failed = m_shown && failures > m_shown->failures;
+        const auto frame = m_frame_at && local_ms >= *m_frame_at;
 
-        if (!done && !failed && !changed && local_ms >= m_shown->at && local_ms - m_shown->at < render_period_ms)
+        if (!done && !failed && !changed && !frame)
             return std::nullopt;
 
         const auto shown = done && m_shown ? m_shown->failures : failures;
-        m_shown = Shown{.paused = paused, .provisioning = provisioning, .guest = guest, .view = {view.begin(), view.end()}, .at = local_ms,
+        m_shown = Shown{.paused = paused, .provisioning = provisioning, .guest = guest, .view = {view.begin(), view.end()},
                         .failures = shown};
-        return done ? RenderReason::GuestDone : failed ? RenderReason::TradeFailed : changed ? RenderReason::Changed : RenderReason::Periodic;
+        using Kind = RenderEvent::Kind;
+
+        if (done)
+            return RenderEvent{._kind = Kind::GuestDone};
+
+        if (failed) {
+            const auto trade = m_session ? m_session->last_failure() : std::nullopt;
+            return RenderEvent{._kind = Kind::TradeFailed, ._trade = trade.value_or(FailedTrade{})};
+        }
+
+        return RenderEvent{._kind = changed ? Kind::Changed : Kind::Frame};
     }
 
     /// Before every command naming a session.
@@ -1870,10 +1887,17 @@ class Node {
             m_airtime.flood().adapt(false);
     }
 
+    /// The session goes, and with it the run's picture on the hardware, its render's frames and its `ctx`.
     void unload() {
         m_partial = nullptr;
+
+        if (m_session)
+            m_hardware.reset();
+
         m_session.reset();
         m_shown.reset();
+        m_rendered_at.reset();
+        m_frame_at.reset();
     }
 
     /// A command goes out at once, if a token is free; nothing else is sent outside `poll`.
@@ -2141,7 +2165,8 @@ class Node {
                                  .device_type = m_device_type,
                                  .random = m_random,
                                  .own = own,
-                                 .owner = m_is_root ? 0 : m_owner};
+                                 .owner = m_is_root ? 0 : m_owner,
+                                 .bind = [this](RenderApi& api) { m_hardware.bind(api); }};
         m_device.schedule_steps(index ? schedule_steps(*index, setup) : std::vector<ScheduleStep>{});
         auto session = std::make_unique<PartialSession>(std::move(resident), m_device, m_airtime, m_library, control,
                                                         setup, index, m_sensors);

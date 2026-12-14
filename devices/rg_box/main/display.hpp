@@ -1,6 +1,5 @@
 #pragma once
 
-#include "screen_json.hpp"
 #include "ui.hpp"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
@@ -82,14 +81,6 @@ class Display {
     }
 
     const Screen& screen() const { return m_ui.screen(); }
-
-    void apply(const std::optional<std::string>& text) {
-        try {
-            show(decode_screen(text));
-        } catch (const std::runtime_error& problem) {
-            show({.title = "Display format error", .body = problem.what(), .card = {}});
-        }
-    }
 
     void show(Screen screen) { m_ui.show(std::move(screen)); }
     void update_shell(ShellState native, std::uint64_t now_ms) { m_ui.update_shell(std::move(native), now_ms); }

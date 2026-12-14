@@ -63,12 +63,15 @@ test("the build refuses a parameter that the hardware event lacks, typed or not"
 
   const loose = await build("player-logic.ts", text => text.replace(`defineAdapter<typeof player, "logic">`, "defineAdapter<typeof player>")
     .replace("{ buttons }) => game.events.chord(buttons)", "{ mask }) => game.events.chord(mask)")
-    .replace("right_enter_clicked: () =>", "right_enter_clicked: (_now, given) => given.buttons ? undefined :"));
+    .replace("right_enter_clicked: () =>", "right_enter_clicked: (_now, given) => given.buttons ? undefined :")
+    // Untyped, its render has the API of every device type, the text.
+    .replace("api.status.set(x, game.state.buttons.get() & (1 << x) ? 0x00ff00 : 0);", "api.text(String(x));"));
   assert.match(loose.errors.join("\n"), /Hardware event "left_chord" has no parameter "mask": it has buttons\./);
   assert.match(loose.errors.join("\n"), /Hardware event "right_enter_clicked" has no parameter "buttons": it has none\./);
 
   const named = await build("player-logic.ts", text => text.replace(`defineAdapter<typeof player, "logic">`, "defineAdapter<typeof player>")
-    .replace("left_chord:", "left_chord_up_down:"));
+    .replace("left_chord:", "left_chord_up_down:")
+    .replace("api.status.set(x, game.state.buttons.get() & (1 << x) ? 0x00ff00 : 0);", "api.text(String(x));"));
   assert.match(named.errors.join("\n"), /this device type has no hardware event "left_chord_up_down"/,
     "a chord's buttons are no longer part of its name");
 });

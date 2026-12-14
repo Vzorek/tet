@@ -5,8 +5,8 @@ import type { pack } from "./game.js";
 // shows the charge as a bar, in red at rest and in (75, 100, 50) while beaming.
 defineAdapter<typeof pack>(game => ({
   on: {},
-  render() {
-    return `charge=${game.state.charge.get()} beam=${game.state.beam.get()}`;
+  render(_event, api) {
+    api.text(`charge=${game.state.charge.get()} beam=${game.state.beam.get()}`);
   },
 }));
 

@@ -8,8 +8,9 @@ defineAdapter<typeof player>(game => ({
     tap: () => game.events.score(),
     light: () => game.state.carrying.get() ? game.events.claim() : game.events.pick(),
   },
-  render(paused) {
-    return JSON.stringify({ paused, carrying: game.state.carrying.get(), finished: game.state.finished.get(),
-      winner: game.state.winner.get(), bonuses: game.state.bonuses.get(), last: game.state.last.get() });
+  render(_event, api) {
+    const paused = game.paused.get();
+    api.text(JSON.stringify({ paused, carrying: game.state.carrying.get(), finished: game.state.finished.get(),
+      winner: game.state.winner.get(), bonuses: game.state.bonuses.get(), last: game.state.last.get() }));
   },
 }));

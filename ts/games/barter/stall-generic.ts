@@ -8,8 +8,8 @@ defineAdapter<typeof stall>(game => ({
     use: () => game.events.use(),
     zdear: () => game.events.zdear(),
   },
-  render() {
-    return `coins=${game.state.coins.get()} gold=${game.state.gold.get()} goods=${game.state.goods.get()} ` +
-      `gems=${game.state.gems.get()}`;
+  render(_event, api) {
+    api.text(`coins=${game.state.coins.get()} gold=${game.state.gold.get()} goods=${game.state.goods.get()} ` +
+      `gems=${game.state.gems.get()}`);
   },
 }));

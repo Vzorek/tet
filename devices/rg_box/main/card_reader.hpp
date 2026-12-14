@@ -49,7 +49,12 @@ class CardReader {
     bool present() const { return m_presence.present(); }
     void again() { m_presence.again(); }
 
-    template <class Visit> std::optional<CardOutcome> poll(const CardPlan& plan, Visit&& visit) {
+    /**
+     * Visits a card just laid on the reader, once: `visit(card)` says whether the visit stopped short, which this returns;
+     * nothing when no card was visited. While `enabled` is false (the device's settings are open, or a hard error stopped
+     * the game) a card laid on the reader is not visited.
+     */
+    template <class Visit> std::optional<bool> poll(bool enabled, Visit&& visit) {
         const auto now = static_cast<std::uint64_t>(esp_timer_get_time() / 1000);
         if (now < m_next_poll)
             return std::nullopt;
@@ -68,12 +73,12 @@ class CardReader {
             return std::nullopt;
         }
         CardPresence::Uid uid(m_reader.uid.uidByte, m_reader.uid.uidByte + m_reader.uid.size);
-        if (!m_presence.observe(uid, !plan.empty())) {
+        if (!m_presence.observe(uid, enabled) || !enabled) {
             m_reader.PICC_HaltA();
             return std::nullopt;
         }
-        SelectedCard card(m_reader); // Halt the selected card at the end of the entire plan.
-        return visit_card(plan, [&](const std::string& input) { return visit(card, input); });
+        SelectedCard card(m_reader); // Halts the selected card once the visit is over.
+        return visit(card);
     }
   private:
     bricks::mfrc522::DriverSPISoftware m_driver{{GPIO_NUM_19, GPIO_NUM_18, GPIO_NUM_23, GPIO_NUM_5}};

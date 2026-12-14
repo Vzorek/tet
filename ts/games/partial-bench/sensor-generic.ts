@@ -4,7 +4,7 @@ import type { sensor } from "./game.js";
 // Device type "generic" only, so a console board cannot play this class.
 defineAdapter<typeof sensor>(game => ({
   on: { ping: () => game.events.ping() },
-  render() {
-    return `${game.state.pings.get()}`;
+  render(_event, api) {
+    api.text(`${game.state.pings.get()}`);
   },
 }));

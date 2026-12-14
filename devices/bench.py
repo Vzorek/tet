@@ -195,12 +195,10 @@ class Bench:
 
             if not self.wait(until=answered, limit=timeout):
                 raise BoardError(f'{board.name}: no status')
-        head, output = found[0].split(' output=', 1)
-        values = dict(re.findall(r'(\w+)=("[^"]*"|\S+)', head))
+        values = dict(re.findall(r'(\w+)=("[^"]*"|\S+)', found[0]))
         out = {k: int(v) if re.fullmatch(r'\d+', v) and k not in ('mac', 'session', 'setup', 'game') else v.strip('"')
                for k, v in values.items()}
         out['sent'] = {k: int(n) for k, n in re.findall(r'(\w+):(\d+)', values.get('sent', ''))}
-        out['output'] = output
         return out
 
     def restart(self, board, text='restart', hear=None):

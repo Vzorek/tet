@@ -8,8 +8,9 @@ defineAdapter<typeof player>(game => ({
     award: () => game.events.award(),
     discover: () => game.events.discover(),
   },
-  render(paused) {
+  render(_event, api) {
+    const paused = game.paused.get();
     const team = game.params.team.get() === 0 ? "red" : "blue";
-    return `${paused ? "paused " : ""}${team} ${gauge(game.state.health.get(), 100)} ${game.state.score.get()}`;
+    api.text(`${paused ? "paused " : ""}${team} ${gauge(game.state.health.get(), 100)} ${game.state.score.get()}`);
   },
 }));

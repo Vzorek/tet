@@ -6,7 +6,13 @@
 #include <optional>
 #include <string_view>
 
+#include "bricks/tet/hardware.hpp"
+
 namespace bricks::tet::semaphore {
+
+using bricks::tet::render_colour;
+using bricks::tet::render_index;
+using bricks::tet::RenderColour;
 
 struct Colour {
     std::uint8_t _red = 0;
@@ -19,78 +25,30 @@ struct Colour {
 /// The semaphore's 12 LEDs, in the order of their wiring.
 using Leds = std::array<Colour, 12>;
 
-namespace detail {
-
-inline std::optional<std::uint8_t> hex_digit(char digit) {
-    if (digit >= '0' && digit <= '9')
-        return digit - '0';
-
-    if (digit >= 'a' && digit <= 'f')
-        return digit - 'a' + 10;
-
-    if (digit >= 'A' && digit <= 'F')
-        return digit - 'A' + 10;
-
-    return std::nullopt;
-}
-
-inline void skip_space(std::string_view text, std::size_t& at) {
-    while (at < text.size() && (text[at] == ' ' || text[at] == '\n' || text[at] == '\r' || text[at] == '\t'))
-        ++at;
-}
-
-/// `"#rrggbb"` at `text[at]`, after spaces; moves `at` past it.
-inline std::optional<Colour> colour(std::string_view text, std::size_t& at) {
-    skip_space(text, at);
-
-    if (text.size() - at < 9 || text.substr(at, 2) != "\"#" || text[at + 8] != '"')
-        return std::nullopt;
-
-    std::array<std::uint8_t, 3> bytes{};
-
-    for (std::size_t i = 0; i < 6; ++i) {
-        const auto digit = hex_digit(text[at + 2 + i]);
-
-        if (!digit)
-            return std::nullopt;
-
-        bytes[i / 2] = static_cast<std::uint8_t>(bytes[i / 2] << 4 | *digit);
-    }
-
-    at += 9;
-    return Colour{._red = bytes[0], ._green = bytes[1], ._blue = bytes[2]};
-}
-
-} // namespace detail
-
 /**
- * What a render shows on the LEDs (docs/screens.md): a JSON array of 12 `"#rrggbb"`, LED 0 first. Plain text, no render,
- * and anything else, such as 11 colours, are dark.
+ * What the game set on the LEDs through its render API (docs/screens.md): `leds.set(i, colour)` one, `leds.fill(colour)`
+ * all, each colour 0xrrggbb. What a render does not set stays; a call out of range does nothing.
  */
-inline Leds decode_leds(const std::optional<std::string_view>& text) {
-    if (!text)
-        return {};
+struct Picture {
+    Leds _leds{};
 
-    Leds out;
-    std::size_t at = 0;
-    detail::skip_space(*text, at);
+    void set(double index, double colour) {
+        const auto i = render_index(index, _leds.size());
+        const auto c = render_colour(colour);
 
-    if (at == text->size() || (*text)[at++] != '[')
-        return {};
-
-    for (std::size_t i = 0; i < out.size(); ++i) {
-        const auto colour = detail::colour(*text, at);
-        detail::skip_space(*text, at);
-
-        if (!colour || at == text->size() || (*text)[at++] != (i + 1 < out.size() ? ',' : ']'))
-            return {};
-
-        out[i] = *colour;
+        if (i && c)
+            _leds[*i] = of(*c);
     }
 
-    detail::skip_space(*text, at);
-    return at == text->size() ? out : Leds{};
-}
+    void fill(double colour) {
+        if (const auto c = render_colour(colour))
+            _leds.fill(of(*c));
+    }
+
+    static Colour of(RenderColour colour) {
+        return Colour{._red = colour._red, ._green = colour._green, ._blue = colour._blue};
+    }
+};
 
 /// What goes over the game's colours, by priority (docs/devices.md#one-of-them-is-the-root).
 struct Indications {

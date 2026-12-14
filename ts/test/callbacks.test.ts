@@ -1089,8 +1089,8 @@ test("the build loads each class in the devices' engine with each of its adapter
 test("the build names the device type whose adapter's first render fails in the devices' engine", async () => {
   const directory = await mkdtemp(join(tmpdir(), "tet-engine-"));
   const engine = join(directory, "tet_simulator.mjs");
-  // The robodeck adapter is the one that draws with robodeck-screen.ts.
-  await writeFile(engine, 'export default () => ({ loadLogic: (classes, bytes) => classes.some(item => item[1].includes("palette")) && bytes < 30000 ? "render: InternalError: out of memory" : "" });');
+  // The robodeck adapter is the one that draws on the panel.
+  await writeFile(engine, 'export default () => ({ loadLogic: (classes, bytes) => classes.some(item => item[1].includes("panel.rect")) && bytes < 30000 ? "render: InternalError: out of memory" : "" });');
   const before = process.env.TET_ENGINE;
   process.env.TET_ENGINE = engine;
   try {

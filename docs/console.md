@@ -37,7 +37,6 @@ Prints one line, `TET STATUS <field>=<value> ...`, and no `TET OK`. Numbers are 
 - **`clock`**, **`time`**: 1 if it knows the session's clock; that clock, in ms.
 - **`error`**: the hard error that stopped the game, or `none`.
 - **`problem`**, **`warning`**: in quotes: why nothing plays here; what the organizer should know.
-- **`output`**: what the screen shows now. The last field, to the end of the line.
 - **`items`**: objects in the library.
 - **`received`**, **`overflowed`**: packets heard; packets lost because too many came at once.
 - **`sent`**: packets sent, `<kind>:<count>,...`, the kind (first byte) hexadecimal.
@@ -52,6 +51,10 @@ Prints one line, `TET STATUS <field>=<value> ...`, and no `TET OK`. Numbers are 
 - **`failures`**, **`dropped`**: records in the failure log; records it overwrote since it was erased.
 - **`node_us`**, **`tick_us`**, **`command_us`**: not on `rg_box`: the longest radio and game pass, the longest drawing of the screen, the last command.
 - **`internal`**, **`mininternal`**, **`psram`**, **`journal`**: `s3-root` only: internal RAM free now and at least; PSRAM free/total; the journal's records/bytes.
+
+### `state`
+
+Prints one line, `TET STATE <name>=<value> ...`: the class's own state as this device has it, in the order of its device adapter's tables. A number as it is, a Flag 0 or 1, a list as its size, `#<n>`. Nothing after `TET STATE` without a game, or without a device adapter. What the device shows is the board's: a render [calls](screens.md#what-a-device-can-do) its API and returns nothing to print.
 
 ### `peers`
 
@@ -323,7 +326,7 @@ The admin service that runs the root itself ([on a computer](full-root.md#on-a-c
   `root=0 gateway=1`.
 - **`TET ROLE root=<0|1>`**: it became the root, by `root 1 now`, its buttons or listening at boot; or, `root=0`, a former root heard another root and stays an ordinary device ([falling back](devices.md#falling-back)).
 - **`TET LASTFAIL <error> session=<session> uptime=<ms> <reason>`**: at boot: the last failure logged.
-- **`TET OUTPUT <ms> <output>`**: the screen changed; `null` without a game.
+- **`TET OUTPUT <ms> <text>`**: not on `rg_box`: the text the game's render set with `text` ([screens](screens.md#what-a-device-can-do)), when it changed; `null` without a game.
 - **`TET ERROR <Name>`**: a hard error stopped the game.
 - **`TET WARNING <text>`**: a new warning, the game goes on ([troubleshooting](troubleshooting.md#a-warning)); empty when it is over.
 - **`TET FAIL <reason>`**: an unexpected error reached the main loop; the game stops with the hard error `Internal` (`Memory` for a failed allocation) until a new session ([recovery](devices.md#recovery)).

@@ -7,5 +7,5 @@ defineAdapter<typeof root>(game => ({
     storm: () => game.events.storm(),
     calm: () => game.events.calm(),
   },
-  render() { return `calls=${game.state.calls.get()}`; },
+  render(_event, api) { api.text(`calls=${game.state.calls.get()}`); },
 }));

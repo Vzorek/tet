@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <source_location>
 #include <string>
 #include <vector>
@@ -22,101 +23,38 @@ void require(bool condition, std::source_location where = std::source_location::
 using namespace bricks::tet::logic;
 
 int main() {
-    const auto filled = [](Colour colour) {
-        Screen out;
-        out._status.fill(colour);
-        out._display.fill(colour);
-        return out;
-    };
     const Colour red{._red = 0xff};
     const Colour mixed{._red = 0x12, ._green = 0xAB, ._blue = 0x0c};
+    constexpr double none = std::numeric_limits<double>::quiet_NaN();
 
-    // One colour for each whole strip, as JSON.stringify writes it, in either order and with spaces.
-    Screen both;
-    both._status.fill(red);
-    both._display.fill(mixed);
-    require(decode_screen(R"({"status":"#ff0000","display":"#12AB0c"})") == both);
-    require(decode_screen(" { \"display\" : \"#12ab0C\" ,\n\"status\": \"#FF0000\" } ") == both);
+    // What the render set: an LED of either strip, all of one; what it does not set stays, a call out of range does
+    // nothing.
+    Picture picture;
+    require(picture == Picture{});
+    picture.fill_display(0x12ab0c);
+    picture.set_display(3, 1, 0xff0000);
+    picture.set_status(4, 0xff0000);
+    require(picture._display[13] == red && picture._display[12] == mixed && picture._display[99] == mixed);
+    require(picture._status[4] == red && picture._status[0] == Colour{});
+    const auto before = picture;
+    picture.set_display(10, 0, 0xffffff);
+    picture.set_display(0, -1, 0xffffff);
+    picture.set_status(5, 0xffffff);
+    picture.set_status(0, 0x1000000);
+    picture.fill_status(none);
+    require(picture == before);
+    picture.fill_status(0xff0000);
+    require(std::ranges::all_of(picture._status, [&](Colour c) { return c == red; }));
 
-    // A colour for each LED, in wiring order: the status strip's third, the 10×10's LED 42 (row 4, column 2).
-    std::string status(30, '0');
-    status.replace(12, 6, "ff0000");
-    std::string display(600, '0');
-    display.replace(6 * 42, 6, "12ab0c");
-    const auto each = decode_screen("{\"status\":\"" + status + "\",\"display\":\"" + display + "\"}");
-    require(each.has_value());
-    Screen expected;
-    expected._status[2] = red;
-    expected._display[42] = mixed;
-    require(*each == expected);
-    require(decode_screen("{\"display\":\"" + std::string(600, 'f') + "\"}")->_display ==
-            filled(Colour{._red = 0xff, ._green = 0xff, ._blue = 0xff})._display);
-
-    // A strip left out, an empty object, plain text and no render: dark.
-    require(decode_screen(R"({"display":"#0000ff"})") == [&] {
-        Screen out;
-        out._display.fill(Colour{._blue = 0xff});
-        return out;
-    }());
-    require(decode_screen("{}") == Screen{});
-    require(decode_screen("Waiting") == Screen{});
-    require(decode_screen(std::nullopt) == Screen{});
-
-    // Anything else is refused, wrong sizes included.
-    for (const std::string& text : {std::string(R"({"status":"#ff000"})"), std::string(R"({"status":"ff0000"})"),
-                                   std::string(R"({"status":"#gg0000"})"),
-                                   std::string(R"({"status":"#ff0000","status":"#ff0000"})"),
-                                   std::string(R"({"colour":"#ff0000"})"), std::string(R"({"status":1})"),
-                                   std::string(R"({"status":"#ff0000",})"), std::string(R"({"status":"#ff0000"} x)"),
-                                   std::string(R"({"status":"#ff0000")"), std::string(R"({"st\"atus":"#ff0000"})"),
-                                   std::string("{"), "{\"status\":\"" + std::string(24, '0') + "\"}",
-                                   "{\"status\":\"" + std::string(36, '0') + "\"}",
-                                   "{\"display\":\"" + std::string(594, '0') + "\"}",
-                                   "{\"display\":\"" + std::string(30, '0') + "\"}",
-                                   "{\"display\":\"" + std::string(599, '0') + "g\"}"})
-        require(!decode_screen(text));
-
-    // A sound: one of the rg_box's cues, or tones of its own, with an id; beside the strips, in any order.
-    const auto cue = decode_screen(R"({"display":"#0000ff", "sound" : { "id":"won","cue":"points" }})");
-    require(cue && cue->_sound == Sound{._cue = "points", ._tones = {}, ._id = "won"});
-    require(cue->_display[0] == Colour{._blue = 0xff});
-    require(sound_tones(cue->_sound).size() == 4);
-
-    const auto own = decode_screen(R"({"sound":{"tones":[[440,100],[0, 50] ,[10000,5000]],"id":"tune"},"status":"#ff0000"})");
-    require(own && own->_sound._tones == std::vector<Tone>{{440, 100}, {0, 50}, {10000, 5000}});
-    require(own->_status[4] == red && sound_tones(own->_sound).size() == 3);
-    require(decode_screen(R"({"sound":{"tones":[],"id":"none"}})")->_sound._tones.empty());
-    require(decode_screen(R"({"status":"#ff0000"})")->_sound.empty());
-
-    for (const auto& name : cues)
-        require(!cue_tones(name).empty() && decode_screen(R"({"sound":{"cue":")" + std::string(name) + R"(","id":"1"}})").has_value());
-
-    std::string sixteen = "[50,1]";
-    for (int i = 1; i < 16; ++i)
-        sixteen += ",[50,1]";
-    require(decode_screen(R"({"sound":{"tones":[)" + sixteen + R"(],"id":"x"}})")->_sound._tones.size() == 16);
-    require(decode_screen(R"({"sound":{"cue":"beep","id":")" + std::string(64, 'i') + R"("}})").has_value());
-
-    // A bad sound is refused like a bad strip: an unknown cue, no id, both or neither of cue and tones, numbers out of
-    // range or not whole, too many tones, a long id.
-    for (const std::string& text :
-         {std::string(R"({"sound":{"cue":"oops","id":"1"}})"), std::string(R"({"sound":{"cue":"beep"}})"),
-          std::string(R"({"sound":{"cue":"beep","id":""}})"), std::string(R"({"sound":{"id":"1"}})"),
-          std::string(R"({"sound":{"cue":"beep","tones":[],"id":"1"}})"),
-          std::string(R"({"sound":{"tones":[[49,10]],"id":"1"}})"),
-          std::string(R"({"sound":{"tones":[[10001,10]],"id":"1"}})"),
-          std::string(R"({"sound":{"tones":[[440,5001]],"id":"1"}})"),
-          std::string(R"({"sound":{"tones":[[440,-1]],"id":"1"}})"),
-          std::string(R"({"sound":{"tones":[[440.5,10]],"id":"1"}})"),
-          std::string(R"({"sound":{"tones":[[440]],"id":"1"}})"),
-          std::string(R"({"sound":{"tones":[440,10],"id":"1"}})"),
-          std::string(R"({"sound":{"tones":[[99999999999999999999,1]],"id":"1"}})"),
-          std::string(R"({"sound":{"cue":"beep","id":"1","volume":"9"}})"),
-          std::string(R"({"sound":{"cue":"beep","id":"1"},"sound":{"cue":"beep","id":"1"}})"),
-          std::string(R"({"sound":"beep"})"),
-          R"({"sound":{"tones":[)" + sixteen + R"(,[50,1]],"id":"x"}})",
-          R"({"sound":{"cue":"beep","id":")" + std::string(65, 'i') + R"("}})"})
-        require(!decode_screen(text));
+    // The held tone: cut to 50 to 10000 Hz, 0 none; the volume 0 to 100, 100 when left out.
+    picture.set_tone(440, none);
+    require(picture._hz == 440 && picture._volume == 100);
+    picture.set_tone(20, 30);
+    require(picture._hz == Tone::min_hz && picture._volume == 30);
+    picture.set_tone(20000, 300);
+    require(picture._hz == Tone::max_hz && picture._volume == 100);
+    picture.set_tone(0, none);
+    require(picture._hz == 0);
 
     // The melody: each tone in turn by the clock it is given, rests silent, then done.
     Melody melody;

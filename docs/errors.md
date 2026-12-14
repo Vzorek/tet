@@ -42,7 +42,7 @@ A class:
 - 256 bytes of state. A number takes one byte up to 255, two up to 65535, else four; a device id six.
 - 32 events, each `when` counted as one
 - 64 values in all its events: inputs, what they read of neighbors, random numbers
-- about 20 KB for its rules, its JavaScript and its device adapter, together with the cards it hosts, and for what its render draws. With the devices' engine, the build loads each class with each of its adapters, and renders it once from its starting state, values a setup gives as 0: a render that fails or runs out of memory there is a `GAME1005`
+- about 20 KB for its rules, its JavaScript and its device adapter, together with the cards it hosts, and for what its render draws. With the devices' engine, the build loads each class with each of its adapters, and renders it once from its starting state, values a setup gives as 0, on a board that has that device type's render API, as the device binds it: a render that fails or runs out of memory there is a `GAME1005`
 - 4 open transactions
 - 4 entries in each of a transaction's two messages, which with its data fit one frame
 - 4 bytes of numbers in its `global` state, if [`all`](state.md#other-devices) reads it

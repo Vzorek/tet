@@ -7,6 +7,7 @@
 #include "bricks/tet/game/setup.hpp"
 #include "bricks/tet/hardware.hpp"
 #include "bricks/tet/package.hpp"
+#include "bricks/tet/render_api.hpp"
 #include "bricks/tet/shared/values.hpp"
 
 #include <jac/machine/functionFactory.h>
@@ -45,6 +46,8 @@ struct DeviceTime {
     /// Game time left until a scheduled pause stops the session, by this device's timeline; none while none is
     /// scheduled (`Device::left`).
     std::optional<std::uint32_t> left{};
+    bool paused = false;       ///< Local input is refused: loaded but not started, paused, or a root not yet paused again.
+    bool provisioning = false; ///< The organizer prepares the game (docs/sessions.md#provisioning).
 };
 
 /// Who may see a field, as declared (`local`, `neighborhood`, `global`, `environment`). See docs/state.md.
@@ -992,73 +995,98 @@ class JsGame final {
     }
 
     /**
-     * Renderer sees a read-only snapshot and cannot emit replicated mutations. It is called as
-     * `renderer(paused, now, reason, guestType, guestId, guestRefused, tradeType, tradeFailure)`: the guest's three
-     * undefined while no guest is on the reader, and its last two while unknown; the trade's two only for a failed trade
-     * this class started (`trade`, with `RenderReason::TradeFailed`), its name and why. The pause, `now`, the reason,
-     * the guest, the trade and the game time are presentation context only; actions and replay never receive them. The
-     * strings are made once per engine, so a frame allocates nothing in JS. `reads` gives the environment's and other
-     * owners' LVars the adapter reads; without it they read 0.
+     * Makes the render's `api`: an object that `bind`, the board's hand-written binding, fills with the device type's
+     * methods (`RenderApi`). Without a render, nothing. Once per loaded class, before its first render.
      */
-    std::string render(const State& state, bool paused, DeviceTime time, const std::optional<Guest>& guest = {},
-                       RenderReason reason = RenderReason::Changed, const Reads* reads = nullptr,
-                       const std::optional<FailedTrade>& trade = {}) {
+    void bind(const std::function<void(RenderApi&)>& binding) {
+        if (!m_renderer || !binding)
+            return;
+
+        m_seat.enter();
+        const auto context = m_seat.machine().context();
+        auto api = jac::Object::create(context);
+        RenderApi out(context, api);
+        binding(out);
+        m_render_api = std::move(api);
+    }
+
+    /**
+     * Runs the render, `render(event, api, ctx, dt)`, on a read-only snapshot that is thrown away: `event` why it runs
+     * (`RenderEvent`), as an object with `kind` and that kind's fields; `api` the board's render API (`bind`), an empty
+     * object before one was bound; `ctx` the render's own values, from the adapter's `context`, kept across renders and
+     * pauses for the whole run; `dt` the ms since the last render. It reads the game through `game`: its state, params,
+     * values of the game and times, and `game.paused`, `game.provisioning` and `game.guest`, the guest on the reader
+     * (`guest`). Returns the delay in ms until the frame it asks for, or nothing to wait for an event. None of it is
+     * replicated, journaled or replayed. `reads` gives the environment's and other owners' LVars the adapter reads;
+     * without it they read 0.
+     * @throws std::runtime_error If it throws, or returns anything but a number or undefined.
+     */
+    std::optional<std::uint32_t> render(const State& state, DeviceTime time, const std::optional<Guest>& guest = {},
+                                        const RenderEvent& event = {}, std::uint32_t dt = 0,
+                                        const Reads* reads = nullptr) {
         if (!m_renderer || m_state)
             throw std::runtime_error("renderer unavailable or recursive game invocation");
 
         auto snapshot = state;
         Invocation active(*this, snapshot, time);
         m_reads = reads;
+        m_guest = &guest;
         m_seat.enter();
-        const auto none = jac::Value::undefined(m_seat.machine().context());
-        const auto why = interned(name(reason));
-        const auto now = static_cast<double>(time.now);
-        const auto* named = trade ? trade_name(trade->type) : nullptr;
-        const auto type = named ? interned(*named) : none;
-        const auto failure = named ? interned(name(trade->why)) : none;
+        const auto context = m_seat.machine().context();
 
-        if (!guest)
-            return m_renderer->template callThis<std::string>(*m_renderer_self, paused, now, why, none, none, none, type,
-                                                             failure);
+        if (!m_render_api)
+            m_render_api = jac::Object::create(context);
 
-        const auto id = guest->id ? jac::Value::from(m_seat.machine().context(), static_cast<double>(*guest->id)) : none;
-        const auto refused = guest->refused.empty() ? none : interned(guest->refused);
-        return m_renderer->template callThis<std::string>(*m_renderer_self, paused, now, why, interned(name(guest->type)), id,
-                                                         refused, type, failure);
+        if (!m_render_context)
+            m_render_context = jac::Object::create(context);
+
+        const auto out = m_renderer->template callThis<jac::Value>(*m_renderer_self, event_object(event, guest),
+                                                                   *m_render_api, *m_render_context,
+                                                                   static_cast<double>(dt));
+
+        if (out.isUndefined())
+            return std::nullopt;
+
+        if (!out.isNumber())
+            throw std::runtime_error("render returns the ms until its next frame, or undefined");
+
+        const auto delay = out.template to<double>();
+
+        // Infinity waits for an event; NaN or a delay past the past asks for the next frame at once.
+        if (delay == std::numeric_limits<double>::infinity())
+            return std::nullopt;
+
+        if (!(delay > 0))
+            return 0u;
+
+        return static_cast<std::uint32_t>(std::min<double>(delay, std::numeric_limits<std::uint32_t>::max()));
     }
 
     /**
-     * The device adapter's provisioning screen: its `provisioning(now, reason, guestType, guestId, guestRefused)`, as
-     * `render` without the pause; nothing if it has none (docs/screens.md).
+     * The device's own state as `name=value` pairs, separated by spaces, in the order of its adapter's tables: a number
+     * or a Flag (0 or 1), the class's own Flags and Sums as this device knows them, and a container as its size, `#n`.
+     * Empty without a device adapter. For the console's `state` (docs/console.md).
      */
-    std::optional<std::string> provisioning(const State& state, DeviceTime time, const std::optional<Guest>& guest = {},
-                                            RenderReason reason = RenderReason::Changed, const Reads* reads = nullptr) {
-        // A package built without the adapter as the renderer's `this` has no provisioning screen.
-        if (!m_renderer || m_state || !m_renderer_self || !m_renderer_self->isObject())
-            return std::nullopt;
+    std::string state_text(const State& state) {
+        if (!m_adapter_tables)
+            return {};
 
         auto snapshot = state;
-        Invocation active(*this, snapshot, time);
-        m_reads = reads;
-        m_seat.enter();
-        const auto context = m_seat.machine().context();
-        const jac::Value screen = m_renderer_self->template to<jac::Object>().get("provisioning");
+        Invocation active(*this, snapshot, std::uint32_t{0});
+        std::string out;
 
-        if (JS_IsFunction(context.get(), screen.getVal()) == 0)
-            return std::nullopt;
+        table_lines(*m_adapter_tables, "state", [&](Words line) {
+            const auto name = line.next();
+            const auto index = line.index();
+            const auto kind = line.index();
+            const auto value = kind == 2   ? container::size(snapshot, m_containers.at(index))
+                               : kind >= 3 ? lvar_value(index, 0)
+                                           : load_value(snapshot, placement(index));
+            out += (out.empty() ? "" : " ") + name + "=" + (kind == 2 ? "#" : "") + std::to_string(value);
+            return false;
+        });
 
-        const auto function = jac::Value(screen).template to<jac::Function>();
-        const auto none = jac::Value::undefined(context);
-        const auto why = interned(name(reason));
-        const auto now = static_cast<double>(time.now);
-
-        if (!guest)
-            return function.template callThis<std::string>(*m_renderer_self, now, why, none, none, none);
-
-        const auto id = guest->id ? jac::Value::from(context, static_cast<double>(*guest->id)) : none;
-        const auto refused = guest->refused.empty() ? none : interned(guest->refused);
-        return function.template callThis<std::string>(*m_renderer_self, now, why, interned(name(guest->type)), id,
-                                                       refused);
+        return out;
     }
 
     /**
@@ -1679,6 +1707,8 @@ class JsGame final {
         /// For a device adapter, with the device's game time and the time left until a scheduled pause.
         Invocation(JsGame& game, State& state, const DeviceTime& time) : Invocation(game, state, time.game) {
             game.m_game_left = time.left;
+            game.m_paused = time.paused;
+            game.m_provisioning = time.provisioning;
         }
 
         ~Invocation() {
@@ -1691,6 +1721,7 @@ class JsGame final {
             m_game.m_mutable = false;
             m_game.m_game_time.reset();
             m_game.m_game_left.reset();
+            m_game.m_guest = nullptr;
             m_game.m_callback.containers.clear(); // Left by a callback that threw.
         }
 
@@ -1724,13 +1755,18 @@ class JsGame final {
     std::optional<jac::Function> m_renderer;
     std::optional<jac::Value> m_adapter;
     std::optional<jac::Value> m_renderer_self; ///< The `this` of the device adapter's functions.
+    std::optional<std::string> m_adapter_tables; ///< What `game(tables)` was given, for `state_text`.
+    std::optional<jac::Value> m_render_context; ///< `ctx`, the render's own values, from the adapter's `context`.
+    std::optional<jac::Value> m_render_api;     ///< `api`, the device type's render API, once `bind` made it.
+    std::optional<jac::Value> m_frame_event;    ///< `{ kind: "frame" }`, made once.
+    std::optional<jac::Value> m_changed_event;  ///< `{ kind: "changed" }`, made once.
     std::optional<jac::Value> m_hardware; ///< What the poll function reads.
     std::vector<RuntimeParam> m_params;
     std::vector<std::pair<std::size_t, std::uint8_t>> m_steps; ///< Schedule steps by the root's event that sends them.
     std::vector<std::pair<std::string, std::uint32_t>> m_scheduled; ///< Scheduled events by name: their due field.
     std::vector<std::string> m_physical_names; ///< The physical fields it gives, in index order.
     std::optional<jac::Function> m_poller; ///< The device adapter's poll function, if it has one.
-    std::vector<std::pair<std::string_view, jac::Value>> m_names; ///< Strings the renderer is given, made once.
+    std::vector<std::pair<std::string_view, jac::Value>> m_names; ///< Strings the render is given, made once.
     std::bitset<Events> m_later{}; ///< By code less one: an arm after the first of a branched event or tick.
     std::array<Definition, Fields> m_fields{};
     std::array<Definition, Targets> m_target_definitions{};
@@ -1776,11 +1812,66 @@ class JsGame final {
     ExecutionContext m_context{};
     std::optional<std::uint32_t> m_game_time; ///< Set only while the `adapter` or `renderer` export runs.
     std::optional<std::uint32_t> m_game_left; ///< `DeviceTime::left`, while `m_game_time` is set.
+    bool m_paused = false;       ///< `DeviceTime::paused`, as the device adapter last ran.
+    bool m_provisioning = false; ///< `DeviceTime::provisioning`, as the device adapter last ran.
+    const std::optional<Guest>* m_guest = nullptr; ///< The guest on the reader, while the render runs.
     const Sensors* m_sensors = nullptr;       ///< Set only while the poll function runs.
     bool m_mutable = false;
     bool m_valid = false;
     bool m_creation = false; ///< Every event records its session clock creation time (Bayou histories).
     std::uint64_t m_logic_calls = 0;
+
+    /// `{ type, id, refused }` of a guest on the reader, its id and refusal undefined while unknown.
+    jac::Value guest_object(const Guest& guest) {
+        const auto context = m_seat.machine().context();
+        const auto out = jac::Object::create(context);
+        js_set(out, "type", interned(name(guest.type)).getVal());
+
+        if (guest.id)
+            js_set(out, "id", js_number(static_cast<double>(*guest.id)));
+
+        if (!guest.refused.empty())
+            js_set(out, "refused", interned(guest.refused).getVal());
+
+        return out;
+    }
+
+    /// The render's `event`: the frame's and a change's made once, as they come most often; the others each time.
+    jac::Value event_object(const RenderEvent& event, const std::optional<Guest>& guest) {
+        const auto context = m_seat.machine().context();
+        const auto made = [&](RenderEvent::Kind kind) {
+            const auto out = jac::Object::create(context);
+            js_set(out, "kind", interned(name(kind)).getVal());
+            return out;
+        };
+
+        switch (event._kind) {
+        case RenderEvent::Kind::Frame:
+            if (!m_frame_event)
+                m_frame_event = made(event._kind);
+
+            return *m_frame_event;
+        case RenderEvent::Kind::Changed:
+            if (!m_changed_event)
+                m_changed_event = made(event._kind);
+
+            return *m_changed_event;
+        case RenderEvent::Kind::TradeFailed: {
+            const auto out = made(event._kind);
+            const auto* trade = trade_name(event._trade.type);
+            js_set(out, "trade", trade ? interned(*trade).getVal() : JS_UNDEFINED);
+            js_set(out, "failure", interned(name(event._trade.why)).getVal());
+            return out;
+        }
+        case RenderEvent::Kind::GuestDone: {
+            const auto out = made(event._kind);
+            js_set(out, "guest", guest ? guest_object(*guest).getVal() : JS_UNDEFINED);
+            return out;
+        }
+        }
+
+        return made(event._kind);
+    }
 
     /// The JS string of `text`, a name with static storage, made the first time it is needed.
     const jac::Value& interned(std::string_view text) {
@@ -2524,6 +2615,7 @@ class JsGame final {
         // game(tables): the `game` object a device adapter is given (`adapter_game`).
         module.addExport("game", ff.newFunction([this](std::string tables) {
             registration(Phase::Adapter);
+            m_adapter_tables = tables;
             return adapter_game(tables);
         }));
         // adapter(on): a handler for each hardware event by its name, or one function of the name for all of them.
@@ -2537,14 +2629,17 @@ class JsGame final {
 
             m_adapter = std::move(on);
         }));
-        // renderer(render, self): the renderer, `self` its `this`.
-        module.addExport("renderer", ff.newFunction([this](jac::Function renderer, jac::Value self) {
+        // renderer(render, self, context): the render, `self` its `this`, `context` the fresh copy of the adapter's
+        // `context` that it and the handlers are given as `ctx`.
+        module.addExport("renderer", ff.newFunction([this](jac::Function renderer, jac::Value self, jac::Value context) {
             registration(Phase::Adapter);
             if (m_renderer)
                 throw std::runtime_error("duplicate renderer");
 
             m_renderer = std::move(renderer);
             m_renderer_self = std::move(self);
+            m_render_context = context.isObject() ? std::move(context)
+                                                  : jac::Value(jac::Object::create(m_seat.machine().context()));
         }));
         // poller(poll, tables): the poll function, called with the time and an object that reads the hardware, and only it.
         module.addExport("poller", ff.newFunction([this](jac::Function poller, std::string tables) {
@@ -3345,7 +3440,8 @@ class JsGame final {
     enum class Method : std::uint32_t {
         Size, At, Last, Has, Append, Pop, Clear, Set,
         Message, Schedule, Cancel, Change, Contribute, Read, Time,
-        Number, Flag, GameTime, Event, Sense, LvarNumber, LvarFlag, Shared, Scheduled, Due, GameLeft
+        Number, Flag, GameTime, Event, Sense, LvarNumber, LvarFlag, Shared, Scheduled, Due, GameLeft,
+        Paused, Provisioning, GuestOn
     };
     static constexpr std::array container_methods{"size", "at", "last", "has", "append", "pop", "clear", "set"};
     /// An adapter's read of an LVar's entry: its slot above the target index, in the `of` of `native_method`. A class has
@@ -3408,6 +3504,9 @@ class JsGame final {
 
         js_set(game, "time", value_object(Method::GameTime).getVal());
         js_set(game, "left", value_object(Method::GameLeft).getVal());
+        js_set(game, "paused", value_object(Method::Paused).getVal());
+        js_set(game, "provisioning", value_object(Method::Provisioning).getVal());
+        js_set(game, "guest", value_object(Method::GuestOn).getVal());
         return game;
     }
 
@@ -3421,6 +3520,7 @@ class JsGame final {
     /**
      * What the event translation function makes of a hardware event; empty for one it ignores. A guest's handler gets
      * its host after `now`; any other gets the hardware event's parameters as one object, `{}` for an event without any.
+     * Last comes `ctx`, the render's own values.
      */
     jac::Array adapter_input(const std::string& event, DeviceTime time, std::optional<DeviceId> host,
                              EventParameters parameters) const {
@@ -3429,16 +3529,18 @@ class JsGame final {
 
         // Not through a JS function that looks the handler up: each adapter's engine would hold it.
         const auto now = static_cast<double>(time.now);
+        // The render's own values, which a handler may change too: a menu's cursor that a button moves.
+        const auto ctx = m_render_context ? *m_render_context : jac::Value::undefined(context);
         const auto call = [&](jac::Function handler, const auto&... name) {
             if (host)
-                return handler.callThis(*m_adapter, name..., now, static_cast<double>(*host));
+                return handler.callThis(*m_adapter, name..., now, static_cast<double>(*host), ctx);
 
             const auto given = jac::Object::create(context);
 
             for (const auto& parameter : parameters)
                 js_set(given, std::string(parameter._name), js_number(static_cast<double>(parameter._value)));
 
-            return handler.callThis(*m_adapter, name..., now, given);
+            return handler.callThis(*m_adapter, name..., now, given, ctx);
         };
 
         if (is_function(*m_adapter))
@@ -3751,6 +3853,12 @@ class JsGame final {
             game_time();
             return m_game_left ? jac::Value::from(context, static_cast<double>(*m_game_left))
                                : jac::Value::undefined(context);
+        case Method::Paused:
+            return jac::Value::from(context, m_paused);
+        case Method::Provisioning:
+            return jac::Value::from(context, m_provisioning);
+        case Method::GuestOn:
+            return m_guest && *m_guest ? guest_object(**m_guest) : jac::Value::undefined(context);
         case Method::Event: {
             if (container == 0 || container > m_event_count || arguments.size() != m_events[container - 1].adapter_inputs)
                 throw std::runtime_error("event " + std::to_string(container) + " given the wrong number of inputs");

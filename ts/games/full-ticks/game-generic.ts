@@ -4,7 +4,7 @@ import type { game } from "./game.js";
 // Device type "generic", for the root: nothing to press.
 defineAdapter<typeof game>(game => ({
   on: {},
-  render() {
-    return `round=${game.state.round.get()}`;
+  render(_event, api) {
+    api.text(`round=${game.state.round.get()}`);
   },
 }));

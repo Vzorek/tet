@@ -42,8 +42,9 @@ _Avoid_: hardware state, device state (that is the in-game state)
 
 **Device adapter**:
 A designer-provided set of functions for one _device class_ on one _device type_:
-- a render function, which takes the _device state_ and uses the hardware's inputs
-  and outputs to present it to the _players_;
+- a render function, which reads the _device state_ and calls the device type's render
+  API to present it to the _players_, keeping values of its own between frames in its
+  context;
 - an event translation function, which takes events produced by the hardware (an
   identifier and its parameters) and returns the corresponding events of the _game
   definition_.

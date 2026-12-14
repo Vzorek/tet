@@ -1,6 +1,6 @@
 # Screens, buttons and JavaScript
 
-A *device adapter* joins a class to a type of device: it turns buttons into events and state into a picture. One file for each class and device type:
+A *device adapter* joins a class to a type of device: it turns buttons into events, and state into what the device shows and plays. One file for each class and device type:
 
 ```
 adapters: {
@@ -16,7 +16,7 @@ import type { player } from "./game.js";
 
 defineAdapter<typeof player>(game => ({
   on: { tap: () => game.events.jump() },
-  render: paused => (paused ? "Paused" : "Power: " + game.state.power.get()),
+  render: (event, api) => api.text(game.paused.get() ? "Paused" : "Power: " + game.state.power.get()),
 }));
 ```
 
@@ -24,7 +24,7 @@ A tap makes the player's event `jump`. The game then decides whether it may happ
 
 ## Buttons
 
-`on` has a function for each button, by its name. It returns an event of the game, or nothing. It gets the device's clock in ms, and then the event's [parameters](#parameters); for a [card](cards.md), its host's id instead.
+`on` has a function for each button, by its name. It returns an event of the game, or nothing. It gets the device's clock in ms, then the event's [parameters](#parameters), for a [card](cards.md) its host's id instead, and last the render's [context](#the-context), which a button may change: a cursor it moves.
 
 - **`rg_box`**: `primary`, `secondary` and `back`, its buttons on the screen; `tick`, once a second.
 - **`semaphore`**: for each of its buttons SW1 and SW2, `sw1_` or `sw2_` and `pressed`, `released`, `clicked`, `double_clicked`, `hold_started` or `hold_ended`; `chord`, a click of both at once, with the parameter `buttons`, always 3 ([how it tells them](devices.md#the-semaphores-buttons)); and `tap` and `light`, only from the [console](console.md).
@@ -55,19 +55,26 @@ Values in the order of their names in the alphabet: with `{ team, amount }`, fir
 
 ## Screens
 
-### `render(paused, now, reason)`
+### `render(event, api, ctx, dt)`
 
-Returns what to show, as text. It runs when something changed, and once a second. `now` is the device's clock in ms. `reason` says why it runs: `"changed"`, `"periodic"`, `"guestDone"` ([cards](cards.md)) or `"tradeFailed"`.
-
-A [trade](rules.md#a-failed-trade) this device started that failed changes no state, so the render hears of it, once: with `"tradeFailed"`, and after the [guest's](cards.md) three arguments the event that started it and why, `"refused"`, `"declined"` or `"noAnswer"`. Of several failures between two renders it hears the last. To show it for a while, keep the time in a variable of the file:
+Sets what the device shows and plays, by calling `api`, its device type's methods. Each call sets a part, and what a render does not set stays as it was: a render sends only what changed. It returns in how many ms it wants to run again, or nothing to wait for the next event.
 
 ```
-let failed = 0, until = 0;
-render: (paused, now, reason, guestType, guestId, guestRefused, tradeType, tradeFailure) => {
-  if (reason === "tradeFailed") { failed += 1; until = now + 3000; }
-  return now < until ? "No deal" : "Gold " + game.state.gold.get() + ", " + failed + " failed";
-},
+render: (event, api) => {
+  api.leds.fill(game.state.power.get() > 50 ? 0x00ff00 : 0xff0000);
+}
 ```
+
+`event` says why it runs, by its `kind`:
+
+- **`"changed"`**: what it reads changed: the game loaded, paused or went on, provisioning began or ended, a guest came or went, the class's state changed, or a button was pressed.
+- **`"frame"`**: the frame it asked for came due.
+- **`"tradeFailed"`**: a [trade](rules.md#a-failed-trade) this device started failed and changed nothing. `event.trade` is the event that started it, `event.failure` why: `"refused"`, `"declined"` or `"noAnswer"`. Of several failures between two renders it hears the last.
+- **`"guestDone"`**: a visit to this host finished, and the [card](cards.md) may go. `event.guest` is the card.
+
+`dt` is the ms since the last render. A delay under 20 ms, 0 among them, is 20, a pass of a board's loop.
+
+A render runs on a copy of the state that is thrown away: what it does is never sent, journaled or replayed, and the rules never see it.
 
 It may read:
 
@@ -78,52 +85,65 @@ It may read:
 - **`game.time.get()`**: how long the game has run, in ms.
 - **`game.left.get()`**: how much game time is left, in ms like `game.time`, until a scheduled pause stops the game, by this device's clock: one the organizer [scheduled](sessions.md#scheduled-starts-and-pauses), or a prepared one of the [schedule](rules.md#schedule); `undefined` while none is scheduled. For a countdown.
 - **`game.scheduled("<timer>").get()`**: when a timer ends, in game time; `undefined` while it is not running.
+- **`game.paused.get()`**: whether the game takes no input: loaded but not started, or paused. How a paused game looks is the adapter's.
+- **`game.provisioning.get()`**: whether the organizer [prepares](sessions.md#provisioning) the game: for example, how to prepare a card.
+- **`game.guest.get()`**: the [card](cards.md) on a host's reader, `{ type, id, refused }`: its id once a visit read it, why the visit refused it if it did; `undefined` while none is there.
 
-A variable of the file, such as an open menu, lives on this device until it restarts. The game never sees it.
+### The context
 
-### `provisioning(now, reason)`
-
-What the device shows in [provisioning](sessions.md#provisioning), in place of `render`: for example how to prepare a card. It gets what `render` gets, without `paused`. Without it the device shows the word *Provisioning*, and the card on its reader.
+`ctx` is the render's own values between frames: when a flash ends, a blink's phase, a menu's cursor. The adapter declares what it starts as, with numbers, booleans and strings of at most 32 bytes, at most 32 keys:
 
 ```
-provisioning: (now, reason, guestType, guestId) => (guestId === undefined ? "Hold a truck here" : "Truck ready"),
+context: { failed: 0, flashLeft: 0 },
 ```
+
+Each run starts from a copy: a restart, or a new run, starts it afresh; a pause keeps it. It lives on this device only, and the game never sees it. The build refuses a key the context lacks, and a value of another kind.
+
+A beep or a blink is a part of the picture that changes on its own, and the API has no such call: a render keeps the time it ends in `ctx`, counts it down by `dt`, and asks for a frame when it is due. A failed trade that flashes the LEDs red for 2 s, blinking at 4 Hz:
+
+```
+context: { flashLeft: 0 },
+render: (event, api, ctx, dt) => {
+  if (event.kind === "tradeFailed") ctx.flashLeft = 2000;
+  else ctx.flashLeft = Math.max(0, ctx.flashLeft - dt);
+
+  const lit = ctx.flashLeft > 0 && Math.floor(ctx.flashLeft / 125) % 2 === 1;
+  api.leds.fill(lit ? 0xff0000 : 0x000000);
+  return ctx.flashLeft > 0 ? 125 : undefined;
+}
+```
+
+A tone is the same with a Logic board's `buzzer.setTone`, and `setTone(0)` when it ends.
+
+### What a device can do
+
+Each device type has its own `api`; name the type after the class, `defineAdapter<typeof player, "semaphore">`, and the editor and the build know its methods. Every type has `text(text)`: on the RG box the screen's body, on the others a line on the console (`TET OUTPUT`), and what Studio's simulator and `tet test` show as the device's `shown`. A colour is a number, `0xrrggbb`. A call out of range, such as LED 12, does nothing.
+
+On a board, the root's glow, a hard error and the organizer's blink go over what the game set; the game's picture comes back after them.
 
 ### The RG box
 
-An RG box shows plain text as it is. For buttons, return JSON:
-
 ```
-render: paused => JSON.stringify({
-  rg_box: 1,
-  title: "Pump",
-  body: "Water: " + game.state.water.get(),
-  buttons: { primary: { label: "Pump", enabled: !paused }, back: { label: "Stop" } },
-})
+render: (event, api) => {
+  api.screen.title("Pump");
+  api.screen.body("Water: " + game.state.water.get());
+  api.screen.button("primary", "Pump", !game.paused.get());
+  api.screen.button("back", "Stop");
+}
 ```
 
-- **`title`**, **`body`**: at most 80 and 2048 bytes. A long body can be scrolled.
-- **`buttons`**: `primary`, `secondary` and `back`, from left to right. One without a label is hidden. A label has at most 24 bytes.
-- **`popup`**: a panel over the others, with its own title, body and buttons. It stays until a render has none.
-- **`sound`**: `{ cue: "points", id: "won" }`, played once, until the cue or the id changes. Cues: `accept`, `beep`, `drop`, `error`, `points`.
-- **`card`**: what a card on the reader does, step by step, by the names in the card's `on`. `[{ try: ["primary"] }, { try: ["secondary"], repeat: 3 }]` makes `primary`, then `secondary` up to three times. A step takes the first of its events that the game allows. Without `card`, the card's event is `tap`; with `[]`, cards are ignored.
-- **`status`**: the bar on top: `label` (12 bytes) in place of the device's name, `countdownSeconds` in place of the clock.
+- **`screen.title(text)`**, **`screen.body(text)`**: at most 80 and 2048 bytes; longer is cut. A long body can be scrolled.
+- **`screen.button(slot, label, enabled)`**: `primary`, `secondary` and `back`, from left to right. An empty label hides it. A label has at most 24 bytes; it is enabled unless `enabled` is false.
+- **`screen.popup(title, body)`**, **`screen.popupButton(slot, label, enabled)`**, **`screen.closePopup()`**: a panel over the others, whose buttons take the place of the main panel's until it is closed.
+- **`screen.status(label, countdownSeconds)`**: the bar on top: a label of at most 12 bytes in place of the device's name, a countdown in place of the clock.
+- **`screen.clear()`**: no title, body, buttons or popup.
+- **`playSound(name)`**: one of the box's own sounds, once: `accept`, `beep`, `drop`, `error`, `points`.
 
-A text that is too long shows as `Display format error`. So does JSON over 4096 bytes.
-
-`devices/rg_box/screen.js` makes this JSON from a typed view (`screen.d.ts`): `screen({ title, body, buttons, ... })`.
-
-### Screen helpers
-
-Each device type with a screen format has a helper in `devices/<type>/screen.js`, typed by its `screen.d.ts`: `screen(view)` for the RG box, `canvas()` for the [Logic boards](#the-logic-boards) and the [RoboDeck](#the-robodeck), `fill`, `charge` and `show(leds)` for the [semaphore](#the-semaphore). They follow one rule: **`render` returns the screen, and a helper keeps nothing between renders.** Each render builds its screen from the game's state, from nothing: a view, a list of colours, or a canvas made in that render. What a render does not draw is dark, and what it does not play is silent.
-
-A board shows only the last render, and a render runs whenever something changed and once a second. A picture kept from one render to the next would leave the pixels of an earlier render that the next forgot to clear, and would hold a part of the class's small memory ([what it may do](#what-it-may-do)) for the whole game. A canvas lives only during its render.
-
-A game folder that `tet test` or `tet studio` opens holds all its code: `tet` reads only the folder's `.ts` and `.json` files. To use a helper of `devices/` there, copy it into the folder as a `.ts` file, with its types, and import the copy. The example games do so: `routing-game` with `rg-box-screen.ts`, `chords` and `flag-race` with `logic-screen.ts`, `flag-race` also with `robodeck-screen.ts`, `ghostbuster` with `semaphore-screen.ts`. A copy can drift from the original: `ts/test/routing-game.test.ts` checks that the routing game's encodes as the original does, and `ts/test/logic-screen.test.ts`, `ts/test/robodeck-screen.test.ts` and `ts/test/semaphore-screen.test.ts` run their tests on the original and on each copy, and check that a copy declares every type of the helper's `screen.d.ts`.
+A card laid on the reader is always one visit ([cards](cards.md)), whatever the screen shows: the card enters, and the classes' `onEnter` decide what it does. The box draws what a render set once per pass of its loop.
 
 ### The Logic boards
 
-A `logic-v2.0` and a `logic-v2.1` have the same buttons, two LED strips and a buzzer, on other pins. They have the same screen, so one file serves both: name it for the family `logic`, which stands for both device types.
+A `logic-v2.0` and a `logic-v2.1` have the same buttons, two LED strips and a buzzer, on other pins. They show the same, so one file serves both: name it for the family `logic`, which stands for both device types.
 
 ```
 adapters: { player: { logic: "./player-logic.ts", generic: "./player-generic.ts" } }
@@ -131,86 +151,55 @@ adapters: { player: { logic: "./player-logic.ts", generic: "./player-generic.ts"
 
 The build makes the adapter once for each type, `adapter-player-logic-v2.0.js` and `adapter-player-logic-v2.1.js`; the package holds both. Naming one type, such as `"logic-v2.0"`, serves that board only; naming it beside `logic` is a duplicate, and refused. A family is a name of the build's (`ts/analysis/device-types.ts`), not a device type: no board says it is a `logic`.
 
-Draw on the strips and choose the sound on a canvas of `devices/logic/screen.js`, made in the render, and return its `show()`. In a game folder, import its copy (as above):
-
 ```
-import { canvas } from "./logic-screen.js";
-
-const green = { r: 0, g: 255, b: 0 };
-
-render: paused => {
-  const c = canvas();
-  for (let x = 0; x < game.state.power.get() / 10; x++) c.set(x, 9, green);  // a bar that grows
-  if (paused) c.status(0, { r: 255, g: 0, b: 0 });
-  if (game.state.power.get() === 100) c.play("points", "full");
-  return c.show();
+render: (event, api) => {
+  for (let x = 0; x < 10; x++) api.display.set(x, 9, x < game.state.power.get() / 10 ? 0x00ff00 : 0);  // a bar
+  api.status.set(0, game.paused.get() ? 0x0000ff : 0);
 }
 ```
 
-- **`canvas()`**: a new frame, both strips dark and no sound.
-- **`c.set(x, y, { r, g, b })`**: an LED of the 10×10, column `x` from the left and row `y` from the top, 0 to 9. Values 0 to 255.
-- **`c.status(i, { r, g, b })`**: one of the 5 LEDs on top, `i` from the left, 0 to 4.
-- **`c.play(cue, id)`**: one of the RG box's cues, `accept`, `beep`, `drop`, `error`, `points`. The same as the RG box's `sound`, so an adapter of either can be ported to the other.
-- **`c.play([[hz, ms], ...], id)`**: tones of your own, the same way: up to 16, each 50 to 10000 Hz, or 0 for a rest, and up to 5000 ms. Values past these are cut to them.
-- **`c.show()`**: what `render` returns.
+- **`display.set(x, y, colour)`**, **`display.fill(colour)`**: the 10×10, column `x` from the left and row `y` from the top, 0 to 9.
+- **`status.set(i, colour)`**, **`status.fill(colour)`**: the 5 LEDs on top, `i` from the left, 0 to 4.
+- **`buzzer.setTone(hz, volume)`**: a tone of 50 to 10000 Hz until the next, 0 for none; `volume` 0 to 100, 100 when left out.
+- **`playSound(name)`**: the RG box's sounds, once, over the tone, which comes back after it.
 
-A canvas keeps nothing from another ([screen helpers](#screen-helpers)): each render draws all it shows. A later `play` on the same canvas takes the place of an earlier one; an unknown cue, or an empty id, is no sound. The id keeps only printable ASCII without `"` or `\`, at most 64 bytes.
-
-The board plays a sound once, until the sound or the id changes: renders that return the same sound and id play it once, and a render without it rearms the pair, so that the next one with it plays again. The sound is a part of what `render` returns, not a command, because a render runs whenever something changed and once a second, and the board shows only the last one: a tone queued by one render would be played again by the next, or lost. A sound with an id, as on the RG box, plays exactly once.
-
-`show()` returns `{"status": ..., "display": ..., "sound": ...}`. Each strip is 6 hex digits (`rrggbb`) for each LED in its wiring order: the 10×10 row by row from the top left, LED `y * 10 + x`. Instead of the digits, `#rrggbb` sets a whole strip. A strip left out is dark. `sound` is `{"cue": ..., "id": ...}` or `{"tones": [[hz, ms], ...], "id": ...}`, left out for none. Plain text is dark and silent. Anything else, such as a text of another length, an unknown cue or a tone out of range, is refused whole: both strips dark, no sound.
-
-The board plays each cue as a few short tones from 3 to 4.8 kHz, around the 4 kHz resonance of the v2.1 board's piezo (`cue_tones` in `devices/logic/screen.hpp`); tones of your own far from it are quieter. How loud they are on a v2.0 board is not known (see [Devices](devices.md#logic-v20-and-logic-v21)). A new sound cuts off the one playing. The board has its own two: three short chirps at 4 kHz when the organizer looks for it, and one long 2.8 kHz tone, below every cue, when a hard error stops the game. A cue lasts at most 0.4 s.
+The board plays each sound as a few short tones from 3 to 4.8 kHz, around the 4 kHz resonance of the v2.1 board's piezo (`cue_tones` in `devices/logic/screen.hpp`); tones far from it are quieter. How loud they are on a v2.0 board is not known (see [Devices](devices.md#logic-v20-and-logic-v21)). A new sound cuts off the one playing. The board has its own two: three short chirps at 4 kHz when the organizer looks for it, and one long 2.8 kHz tone, below every sound, when a hard error stops the game, which silences the game's tone while it lasts. A sound lasts at most 0.4 s.
 
 ### The RoboDeck
 
-A `robodeck` has a 64×64 LED panel. Draw on it on a canvas of `devices/robodeck/screen.js`, made in the render, and return its `show()`. In a game folder, import its copy (as above):
+A `robodeck` has a 64×64 LED panel.
 
 ```
-import { canvas } from "./robodeck-screen.js";
-
-const green = { r: 0, g: 255, b: 0 };
-
-render: paused => {
-  const c = canvas();
-  c.rect(0, 60, game.state.power.get() * 64 / 100, 4, green);  // a bar that grows
-  if (paused) c.set(32, 32, { r: 255, g: 0, b: 0 });
-  return c.show();
+render: (event, api) => {
+  api.panel.fill(0);
+  api.panel.rect(0, 60, game.state.power.get() * 64 / 100, 4, 0x00ff00);  // a bar that grows
 }
 ```
 
-- **`canvas()`**: a new frame, all black, its palette empty.
-- **`c.set(x, y, { r, g, b })`**: a pixel, column `x` from the left and row `y` from the top, 0 to 63. Values 0 to 255.
-- **`c.rect(x, y, w, h, { r, g, b })`**: `w` × `h` pixels from `x`, `y`. What is off the panel is left out.
-- **`c.show()`**: what `render` returns.
+- **`panel.set(x, y, colour)`**: a pixel, column `x` from the left and row `y` from the top, 0 to 63.
+- **`panel.rect(x, y, w, h, colour)`**: `w` × `h` pixels from `x`, `y`. What is off the panel is left out.
+- **`panel.fill(colour)`**: the whole panel.
 
-A canvas keeps nothing from another ([screen helpers](#screen-helpers)): each render draws all it shows. A frame has at most 16 colours, black among them; a further colour is drawn as the nearest of them.
-
-`show()` returns `{"palette": ..., "pixels": ...}`. `palette` is 6 hex digits (`rrggbb`) for each of 1 to 16 colours. `pixels` is all 4096 pixels, row by row from the top left, as runs of one colour: a count, left out for 1, then the colour's letter, `a` for the palette's first to `p` for its sixteenth. `"4096a"` is the whole panel in the first colour. Without `pixels` the panel has the palette's first colour; without `palette`, it is black. Plain text is dark; so is anything else, such as a wrong count.
-
-The runs keep a render short: the deck prints each new one on its console, and a picture of a few shapes takes some hundred bytes. The canvas keeps the picture as these runs too, so a picture of a few shapes takes little of the class's memory, and only while its render runs; one of many small shapes, or pixels set one by one in many colours, takes more, and the build's render runs only the first frame ([limits](errors.md#limits)).
+The panel has at most 16 colours at once, black among them. A colour no pixel shows any longer makes room for a new one; while all 16 are in use, a further colour is drawn as the nearest of them.
 
 ### The semaphore
 
-A `semaphore` has 12 LEDs. Return their colours with `devices/semaphore/screen.js`. In a game folder, import its copy (as above):
+A `semaphore` has 12 LEDs.
 
 ```
-import { charge, fill, show } from "./semaphore-screen.js";
-
-render: () => show(charge(game.state.power.get(), 100, "#ff0000")),   // a red bar that grows
+render: (event, api) => api.leds.fill(0x00ff00),
 ```
 
-- **`charge(value, max, colour)`**: `value` of `max` as a bar from LED 0: `round(value × 12 / max)` LEDs are lit, so 0 lights none, `max` all 12, and half of `max` six, for any `max` of at least 1; the rest are dark.
-- **`fill(colour)`**: all 12 in one colour.
-- **`show(leds)`**: what `render` returns.
+- **`leds.set(i, colour)`**: LED `i`, 0 to 11.
+- **`leds.fill(colour)`**: all 12.
 
-A colour is `#rrggbb`. The helpers return a list of 12, which an adapter may change before `show`.
+The board dims them to an eighth. `devices/semaphore/screen.js` draws a bar, `charge(api.leds, value, max, colour)`: `round(value × 12 / max)` LEDs are lit, so 0 lights none, `max` all 12, and half of `max` six, for any `max` of at least 1; the rest are dark. It is the one drawing it has, because it is what GhostBuster's original firmware drew on the same 12 LEDs. A game folder that `tet test` or `tet studio` opens holds all its code, so copy it in as a `.ts` file, as `ghostbuster` does with `semaphore-screen.ts`; `ts/test/semaphore-screen.test.ts` runs its tests on the original and on each copy.
 
-`show()` returns a JSON array of 12 `"#rrggbb"`, LED 0 first, such as `["#ff0000","#000000",...]`. The board dims them to an eighth. Plain text is dark, and still printed on the console; so is anything else, such as 11 colours. Studio's simulator draws the 12 LEDs as a row of dots.
+### Why an API
 
-The root's glow, a hard error and the organizer's blink go over the game's colours, on all 12 LEDs ([devices](devices.md#semaphore)).
+A render used to return the whole picture as text, which `Node` compared with the last and the board decoded. A beep or a flash is no picture, so a game faked it with a time in a variable of the file, and a render ran only on a change or once a second, so a blink had no frame to draw on. Calls set what changed, a render asks for the frames it needs, and the board keeps the picture: a frame costs no string, which matters on the RG box's heap and flash. The API sets a state, never a happening, such as a beep or a blink, so that each part of a board has one owner; `playSound` is the one exception, a sound the board has of its own. A game's helpers for beeps or blinks are not provided: a game writes them with `ctx`, `dt` and the delay it returns, as above.
 
-The format is a list of colours and nothing more, because the board has nothing else to show: no sound, no text. A bar is the one drawing the helper has, because it is what GhostBuster's original firmware drew on the same 12 LEDs.
+`Node` decides when to render from what the render reads, its state, the pause, provisioning and the guest, never from what it set: the calls are deltas, and the board has the picture.
 
 ## Readings
 
@@ -291,4 +280,5 @@ NOTE: the build cannot check what your JavaScript does, and says so (`GAME1019`)
 
 - [Rules](rules.md): events and actions.
 - [Cards](cards.md): what a host's screen knows about a card.
+- [Console](console.md): `TET OUTPUT`, a board's text, and `state`.
 - [Your first game](tutorial.md): a device adapter, step by step.

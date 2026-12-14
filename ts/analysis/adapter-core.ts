@@ -1,6 +1,6 @@
 import type { Message } from "esbuild";
 import ts from "typescript";
-import { deviceEvents, type DeviceEventTable } from "./device-types.js";
+import { deviceEvents, familyMembers, type DeviceEventTable } from "./device-types.js";
 import { tableLine, type GameModel } from "./game-model.js";
 import { resolve } from "./virtual-path.js";
 
@@ -100,17 +100,18 @@ export function adapterTables(game: GameModel): AdapterTables {
 }
 
 // Has the runtime make the device adapter's `game` (`JsGame::adapter_game`) and registers its functions: `adapter` (`on`,
-// where the runtime finds a hardware event's handler, `JsGame::adapter_input`), `renderer` and, with definePoll,
-// `poller`, which gets the hardware's readings and returns the physical fields. Every adapter carries this, so all it
-// can is in the runtime.
+// where the runtime finds a hardware event's handler, `JsGame::adapter_input`), `renderer` with the adapter's
+// `context`, its `ctx`, which is fresh in each run as the runtime loads the adapter anew for each, and, with definePoll,
+// `poller`, which gets the hardware's readings and returns the physical fields. mQuickJS cannot seal an object: the
+// build refuses a key the context lacks instead. Every adapter carries this, so all it can is in the runtime.
 export const shim = `
-var api = __mjaculusModules["tet-bayou"];
+var __tet = __mjaculusModules["tet-bayou"];
 export function defineAdapter(factory) {
-  var adapter = factory(api.game(__tetClass));
-  api.adapter(adapter.on);
-  api.renderer(adapter.render, adapter);
+  var adapter = factory(__tet.game(__tetClass));
+  __tet.adapter(adapter.on);
+  __tet.renderer(adapter.render, adapter, adapter.context);
 }
-export function definePoll(poll) { api.poller(poll, __tetClass); }
+export function definePoll(poll) { __tet.poller(poll, __tetClass); }
 `;
 
 /** A class's tables as the runtime reads them (`JsGame::adapter_game`). */
@@ -127,14 +128,15 @@ export function tableText(tables: AdapterTables): string {
 
 /**
  * The `game` the runtime makes of `text` (`tableText`), for a bundle loaded outside it; `native` has the `read`, `lvar`
- * and `gameTime` it uses, and `gameLeft` if it knows of a scheduled pause. It names nothing of this module: the browser's probe sends its source to a worker.
+ * and `gameTime` it uses, `gameLeft` if it knows of a scheduled pause, `paused` if the game is, and `guest` the guest on the reader. It names nothing of this module: the browser's probe sends its source to a worker.
  */
 export function adapterGame(text: string,
   native: { read(...at: number[]): any; lvar?(index: number, slot: number): number; gameTime(): number;
-    gameLeft?(): number | undefined }): any {
+    gameLeft?(): number | undefined; paused?(): boolean; guest?(): object | undefined }): any {
   const due: Record<string, number> = {};
   const game: any = { events: {}, state: {}, params: {}, global: {}, time: { get: () => native.gameTime() },
     left: { get: () => native.gameLeft?.() },
+    paused: { get: () => native.paused?.() ?? false }, provisioning: { get: () => false }, guest: { get: () => native.guest?.() },
     scheduled: (name: string) => {
       if (!(name in due)) throw new Error("No timer " + name);
       return { get: () => native.read(due[name]) || undefined };
@@ -162,7 +164,8 @@ export interface AdapterPlatform {
   bundle(entry: string, logic: ReadonlySet<string>, authoring: ReadonlySet<string>,
     otherEntries: ReadonlyMap<string, string>): Promise<{ code: string; inputs: string[] }>;
   /** Loads the bundle against a recording stub (see `probeVerdict`); undefined when it loads correctly. `events`: its device's, if known. */
-  probe(code: string, timeoutMs: number, events?: readonly string[]): string | undefined | Promise<string | undefined>;
+  probe(code: string, timeoutMs: number, events?: readonly string[], uses?: readonly ContextUse[]):
+    string | undefined | Promise<string | undefined>;
 }
 
 export async function bundleAdapters(
@@ -212,10 +215,11 @@ export async function bundleAdapters(
       for (const message of messages) report(`Device adapter ${label}: ${formatMessage(message)}`, entry.node);
       continue;
     }
+    const uses: ContextUse[] = [];
     if (program) {
       const files = new Set(bundled.inputs);
       const events = tables.guest ? undefined : deviceEvents(entry.deviceType);
-      for (const problem of eventUses(program, files, authoring, tables, events)) diagnostics.push(problem);
+      for (const problem of eventUses(program, files, authoring, tables, events, uses, entry.deviceType)) diagnostics.push(problem);
     }
     const isolation = pollIsolation(bundled.code);
     for (const problem of isolation.problems) report(`Device adapter ${label}: ${problem}`, entry.node);
@@ -236,9 +240,10 @@ export async function bundleAdapters(
     }
     // A guest's events are those that its host's screen names.
     const events = tables.guest ? undefined : deviceEvents(entry.deviceType);
-    const probe = await platform.probe(code, options.probeTimeoutMs ?? 1000, events && Object.keys(events));
+    const probe = await platform.probe(code, options.probeTimeoutMs ?? 1000, events && Object.keys(events), uses);
     if (probe) {
-      report(`Device adapter ${label}: ${probe}`, entry.node);
+      const named = uses.find(use => probe.includes(`"${use.name}"`))?.node;
+      report(`Device adapter ${label}: ${probe}`, named ?? entry.node);
       continue;
     }
     adapters.push({ className: entry.className, deviceType: entry.deviceType, code });
@@ -315,16 +320,85 @@ export function es5Violations(code: string): string[] {
   return [...found];
 }
 
+/** The most keys a render's context has, and the longest string it starts with, in bytes. */
+export const contextLimits = { keys: 32, stringBytes: 32 };
+
+/** What kind a context value is: `number`, `boolean` or `string`. */
+export type ContextKind = "number" | "boolean" | "string";
+
+/**
+ * A use of `ctx.<name>` in a device adapter's source; `kind` is what an assignment writes, if the build can tell.
+ * `declared` is the context of the adapter object the use is written in, when that object declares one as an object
+ * literal: a helper may build adapters for several device types, so a use is checked against its own object's
+ * context, and against the one the bundle made only when the build cannot see that.
+ */
+export interface ContextUse {
+  name: string;
+  kind?: ContextKind;
+  node?: ts.Node;
+  declared?: ReadonlyMap<string, ContextKind | undefined>;
+}
+
+/**
+ * The binding call a probe records for the context `renderer` was given: `context <json>`, which `probeVerdict` checks.
+ * The object as the shim made it, so a getter or a nested value is seen as it is.
+ */
+export function contextCall(context: unknown): string {
+  try {
+    return "context " + JSON.stringify(context === undefined ? {} : context);
+  } catch {
+    return "context null";
+  }
+}
+
+/**
+ * What is wrong with the context a bundle declared (`contextCall`), and its uses (`ContextUse`), if anything: it must be
+ * an object of at most `contextLimits.keys` numbers, booleans and short strings, and each use must name one of its keys
+ * and write a value of its kind.
+ */
+export function contextProblem(json: string, uses: readonly ContextUse[] = []): string | undefined {
+  let context: unknown;
+  try { context = JSON.parse(json); } catch { return "its context is no plain object."; }
+  if (typeof context !== "object" || context === null || Array.isArray(context)) {
+    return "its context must be an object of numbers, booleans and strings.";
+  }
+  const entries = Object.entries(context as Record<string, unknown>);
+  if (entries.length > contextLimits.keys) return `its context has ${entries.length} keys, at most ${contextLimits.keys}.`;
+  const kinds = new Map<string, ContextKind>();
+  for (const [key, value] of entries) {
+    const kind = typeof value;
+    if (kind !== "number" && kind !== "boolean" && kind !== "string") {
+      return `context key "${key}" starts as ${value === null ? "null" : kind}: a context holds numbers, booleans and strings.`;
+    }
+    if (kind === "string" && new TextEncoder().encode(value as string).length > contextLimits.stringBytes) {
+      return `context key "${key}" starts as a string over ${contextLimits.stringBytes} bytes.`;
+    }
+    kinds.set(key, kind);
+  }
+  for (const use of uses) {
+    const known = use.declared ?? kinds;
+    if (!known.has(use.name)) {
+      return `the context has no key "${use.name}": ${known.size ? `it declares ${[...known.keys()].join(", ")}` : "it declares none"}.`;
+    }
+    const kind = known.get(use.name);
+    if (use.kind && kind && use.kind !== kind) return `context key "${use.name}" is a ${kind}, but is given a ${use.kind}.`;
+  }
+}
+
 /**
  * What a load probe concludes from the binding calls a bundle made while loading. Loading must register exactly
  * `adapter` (the event translation function) and `renderer` once each, and `poller` at most once, and call nothing
  * else: no game registration, reads or mutations happen while a device adapter loads. A call `on <name>` is a handler for
  * that hardware event, which must be one of `events`, if the device type's are known.
  */
-export function probeVerdict(calls: readonly string[], events?: readonly string[]): string | undefined {
+export function probeVerdict(calls: readonly string[], events?: readonly string[], uses?: readonly ContextUse[]): string | undefined {
   if (calls.some(call => call.endsWith(" without a function"))) {
     return "defineAdapter must return on, an object of its hardware events, and a render function, and definePoll must be given a function.";
   }
+  const context = calls.find(call => call.startsWith("context "));
+  const problem = context === undefined ? undefined : contextProblem(context.slice("context ".length), uses);
+  if (problem) return problem;
+  calls = calls.filter(call => !call.startsWith("context "));
   const handled = calls.filter(call => call.startsWith("on ")).map(call => call.slice(3));
   const unknown = handled.find(name => events && !events.includes(name));
   if (unknown !== undefined) {
@@ -343,7 +417,7 @@ export function probeVerdict(calls: readonly string[], events?: readonly string[
 // the device type's events are known.
 function eventUses(
   program: ts.Program, files: ReadonlySet<string>, authoring: ReadonlySet<string>, tables: AdapterTables,
-  events?: DeviceEventTable,
+  events?: DeviceEventTable, uses: ContextUse[] = [], deviceType?: string,
 ): ts.Diagnostic[] {
   const checker = program.getTypeChecker();
   const result: ts.Diagnostic[] = [];
@@ -388,7 +462,51 @@ function eventUses(
     result.push(adapterDiagnostic(`Hardware event "${event}" has no parameter "${name}": ` +
       `${has.length ? `it has ${has.join(", ")}` : "it has none"}.`, access));
   };
+  // What an assignment to `ctx.<name>` writes, if its type is one kind.
+  const kindOf = (node: ts.Node): ContextKind | undefined => {
+    const type = checker.getTypeAtLocation(node);
+    if (type.flags & ts.TypeFlags.Any) return undefined;
+    if (type.flags & ts.TypeFlags.NumberLike) return "number";
+    if (type.flags & ts.TypeFlags.BooleanLike) return "boolean";
+    if (type.flags & ts.TypeFlags.StringLike) return "string";
+  };
+  const written = (access: ts.Node): ContextKind | undefined => {
+    const parent = access.parent;
+    if (ts.isBinaryExpression(parent) && parent.left === access) {
+      const operator = parent.operatorToken.kind;
+      if (operator === ts.SyntaxKind.EqualsToken) return kindOf(parent.right);
+      if (operator === ts.SyntaxKind.PlusEqualsToken) return kindOf(parent.right) === "string" ? "string" : undefined;
+      if (operator >= ts.SyntaxKind.FirstCompoundAssignment && operator <= ts.SyntaxKind.LastCompoundAssignment) return "number";
+    }
+    if ((ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) &&
+        (parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken)) return "number";
+  };
+  // An adapter that names a device type or family serves that one: its API is that type's (`RenderApi`).
+  const checkType = (call: ts.CallExpression): void => {
+    const named = call.typeArguments?.[1];
+    if (!deviceType || !named || !ts.isLiteralTypeNode(named) || !ts.isStringLiteral(named.literal)) return;
+    const type = named.literal.text;
+    if (type !== deviceType && !familyMembers(type).includes(deviceType)) {
+      result.push(adapterDiagnostic(`This device adapter names device type "${type}", but serves "${deviceType}".`, named));
+    }
+  };
+  // The context the adapter object around `node` declares as an object literal, if one does.
+  const declaredAround = (node: ts.Node): Map<string, ContextKind | undefined> | undefined => {
+    for (let at: ts.Node | undefined = node.parent; at; at = at.parent) {
+      if (!ts.isObjectLiteralExpression(at)) continue;
+      const context = at.properties.find(property => ts.isPropertyAssignment(property) && property.name.getText() === "context");
+      if (!context || !ts.isPropertyAssignment(context)) continue;
+      if (!ts.isObjectLiteralExpression(context.initializer)) return undefined;
+      const declared = new Map<string, ContextKind | undefined>();
+      for (const property of context.initializer.properties) {
+        if (!ts.isPropertyAssignment(property)) return undefined;
+        declared.set(property.name.getText().replace(/^["']|["']$/g, ""), kindOf(property.initializer));
+      }
+      return declared;
+    }
+  };
   const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "defineAdapter") checkType(node);
     const [from, name] = ts.isPropertyAccessExpression(node) ? [node.expression, node.name.text]
       : ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) ? [node.expression, node.argumentExpression.text]
       : ts.isBindingElement(node) ? [node.parent, (node.propertyName ?? node.name).getText()] : [];
@@ -396,6 +514,7 @@ function eventUses(
       if (!ts.isBindingElement(node) && isPart(from, "AdapterEvents")) check(node, name);
       if (isPart(from, "AdapterShared")) checkShared(node, name);
       if (events && isPart(from, "EventParameters")) checkParameter(node, name);
+      if (!ts.isBindingElement(node) && isPart(from, "AdapterContext")) uses.push({ name, kind: written(node), node, declared: declaredAround(node) });
     }
     ts.forEachChild(node, visit);
   };
@@ -454,7 +573,7 @@ export function pollIsolation(code: string): { polls: boolean; problems: string[
     const init = declaration && ts.isVariableDeclaration(declaration) ? declaration.initializer : undefined;
     return init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) ? init : undefined;
   };
-  // A registration of the shim: `definePoll` hands its function to `api.poller`, `defineAdapter` to `api.adapter`.
+  // A registration of the shim: `definePoll` hands its function to `__tet.poller`, `defineAdapter` to `__tet.adapter`.
   const registers = (declaration: ts.Node | undefined, name: string): boolean => {
     const fn = functionOf(declaration);
     let found = false;

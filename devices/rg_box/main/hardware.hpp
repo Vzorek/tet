@@ -5,6 +5,9 @@
 #include "card_reader.hpp"
 #include "settings.hpp"
 #include "bricks/tet/hardware.hpp"
+#include "bricks/tet/render_api.hpp"
+#include <algorithm>
+#include <utility>
 #include <cstdio>
 #include <functional>
 #include <string_view>
@@ -21,10 +24,11 @@ struct Light {
 };
 
 /**
- * Display, touch and the diagnostic serial console as the box hardware. `in <event>` posts a named event; each render tick's result is printed
- * as `TET OUTPUT <ms> <output>` when it changes, and a hard error as `TET ERROR <Name>` when it starts or changes,
- * instead of the output. Card presence and DAC playback are physical readings;
- * the original project supplies no battery ADC or physical button driver.
+ * Display, touch and the diagnostic serial console as the box hardware. `in <event>` posts a named event. Its render
+ * API (`bind`) sets the game's screen (`Picture`) and plays the box's own sounds; `text(s)` is the screen's body, also
+ * printed as `TET OUTPUT <ms> <text>` when it changes. A hard error shows "Game stopped" over the game's screen, and is
+ * printed as `TET ERROR <Name>` when it starts or changes; the game's screen is back once it is over. Card presence and
+ * DAC playback are physical readings; the original project supplies no battery ADC or physical button driver.
  */
 struct Primary { static constexpr std::string_view name = "primary"; };
 struct Secondary { static constexpr std::string_view name = "secondary"; };
@@ -34,7 +38,6 @@ struct Tick { static constexpr std::string_view name = "tick"; };
 class BoxHardware {
   public:
     using Events = bricks::utility::type_list::type<Tap, Light, Primary, Secondary, Back, Tick>;
-    using State = std::optional<std::string>;
 
     BoxHardware() {
         m_identifier = Settings::load_identifier();
@@ -46,6 +49,7 @@ class BoxHardware {
     }
 
     void poll() {
+        flush();
         m_display.service();
         if (const auto value = m_display.take_identifier()) {
             try {
@@ -82,16 +86,18 @@ class BoxHardware {
     void card_again() { m_cards.again(); }
 
     template <class Visit> void poll_cards(Visit&& visit) {
-        // Snapshot: render callbacks during a visit may replace the visible screen.
-        const auto plan = m_display.settings_open() ? CardPlan{} : m_display.screen().card;
-        const auto outcome = m_cards.poll(plan, [&](auto& card, const std::string& input) {
-            const auto result = visit(card, input);
-            m_display.service(); // Touches queue only; do not dispatch them inside a card workflow.
+        flush();
+        // A card on the reader is always a visit, a popup or not, except while the device's settings are open and
+        // while a hard error stops the game: then its presence is only noted.
+        const bool enabled = !m_display.settings_open() && !m_error;
+        const auto stopped = m_cards.poll(enabled, [&](auto& card) {
+            const auto result = visit(card);
+            m_display.service(); // Touches queue only; do not dispatch them inside a visit.
             return result;
         });
-        // What a finished visit did, a delivery, a crash or a refusal, is the game's: its renderer asks for the cue
-        // once the visit is done (docs/screens.md). A workflow the card left mid-way is the firmware's to cue.
-        if (outcome && !plan.empty() && outcome->stopped)
+        // What a finished visit did, a delivery, a crash or a refusal, is the game's: its render shows it once the
+        // visit is done (docs/screens.md). A visit the card left mid-way is the firmware's to cue.
+        if (stopped && *stopped)
             m_audio.play("drop");
         if (m_audio.failed())
             throw std::runtime_error("DAC audio playback failed");
@@ -114,22 +120,39 @@ class BoxHardware {
         return post<Tap>(name) || post<Light>(name) || post<Primary>(name) || post<Secondary>(name) || post<Back>(name) || post<Tick>(name);
     }
 
-    void apply(const State& state) {
-        const auto output = state.value_or("null");
+    /// The RG box's render API, written out by hand (docs/screens.md#the-rg-box).
+    void bind(bricks::tet::RenderApi& api) {
+        api.method("text", [this](std::string text) {
+            print(text);
+            change([&] { m_picture.body(std::move(text)); });
+        });
+        api.method("playSound", [this](std::string name) {
+            if (!m_error && std::ranges::find(cues, name) != cues.end())
+                m_audio.play(name);
+        });
+        api.group("screen")
+            .method("title", [this](std::string text) { change([&] { m_picture.title(std::move(text)); }); })
+            .method("body", [this](std::string text) { change([&] { m_picture.body(std::move(text)); }); })
+            .method("button", [this](std::string slot, std::string label, double enabled) {
+                change([&] { m_picture.button(slot, std::move(label), enabled); });
+            })
+            .method("popup", [this](std::string title, std::string body) {
+                change([&] { m_picture.popup(std::move(title), std::move(body)); });
+            })
+            .method("popupButton", [this](std::string slot, std::string label, double enabled) {
+                change([&] { m_picture.popup_button(slot, std::move(label), enabled); });
+            })
+            .method("closePopup", [this] { change([&] { m_picture.close_popup(); }); })
+            .method("status", [this](std::string label, double seconds) {
+                change([&] { m_picture.status(std::move(label), seconds); });
+            })
+            .method("clear", [this] { change([&] { m_picture.clear(); }); });
+    }
 
-        if (!m_error && m_applied && state == m_shown)
-            return;
-
-        m_display.apply(state);
-        const auto& sound = m_display.screen().sound;
-        if (sound != m_last_sound && !sound.cue.empty())
-            m_audio.play(sound.cue);
-        m_last_sound = sound;
-        m_error.reset();
-        m_shown = state;
-        m_applied = true;
-        printf("TET OUTPUT %llu %s\n", now_ms(), output.c_str());
-        fflush(stdout);
+    /// A run ends or begins: the box waits for a game.
+    void reset() {
+        change([&] { m_picture.reset(); });
+        print("null");
     }
 
     std::optional<bricks::tet::GuestType> guest() const {
@@ -155,15 +178,25 @@ class BoxHardware {
         fflush(stdout);
     }
 
-    void error(bricks::tet::Error error) {
+    void error(std::optional<bricks::tet::Error> error) {
         if (m_error == error)
             return;
 
+        const bool began = !m_error;
         m_error = error;
-        m_display.show({.title = "Game stopped", .body = std::string(bricks::tet::name(error)), .card = {}, .status = m_display.screen().status});
-        m_audio.play("error");
-        m_last_sound = {};
-        printf("TET ERROR %s\n", std::string(bricks::tet::name(error)).c_str());
+
+        if (!error) {
+            m_dirty = true;
+            flush();
+            return;
+        }
+
+        m_display.show({.title = "Game stopped", .body = std::string(bricks::tet::name(*error)), .status = m_picture.screen().status});
+
+        if (began)
+            m_audio.play("error");
+
+        printf("TET ERROR %s\n", std::string(bricks::tet::name(*error)).c_str());
         fflush(stdout);
     }
 
@@ -176,15 +209,36 @@ class BoxHardware {
     Display m_display;
     std::string m_identifier;
     std::uint64_t m_next_tick = 0;
-    State m_shown;
-    bool m_applied = false;
+    Picture m_picture;         ///< What the game set.
+    bool m_dirty = false;      ///< It changed since it was last shown.
+    std::string m_shown = "?"; ///< The text last printed.
     std::optional<bricks::tet::Error> m_error;
     Audio m_audio;
     CardReader m_cards;
-    Sound m_last_sound;
     bool m_card_present = false;
     bool m_audio_playing = false;
     std::uint32_t m_version = 0;
+
+    /// Changes the game's screen, shown at the next `flush`: a render's calls draw once.
+    template <class Change> void change(Change&& apply) {
+        apply();
+        m_dirty = true;
+    }
+
+    /// Shows what the game changed, unless a hard error covers it.
+    void flush() {
+        if (std::exchange(m_dirty, false) && !m_error)
+            m_display.show(m_picture.screen());
+    }
+
+    void print(const std::string& text) {
+        if (text == m_shown)
+            return;
+
+        m_shown = text;
+        printf("TET OUTPUT %llu %s\n", now_ms(), text.c_str());
+        fflush(stdout);
+    }
 
     template <typename Event>
     bool post(std::string_view name) {

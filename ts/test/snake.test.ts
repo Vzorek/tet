@@ -134,16 +134,22 @@ function logic() {
 /** What the board lights for a state given by hand, as the built Logic adapter draws it. */
 async function leds(state: { body?: number[]; rounds: number; playing: number; score: number; food: number }, paused = false) {
   const field = (name: string) => name === "body" ? ring(state.body ?? []) : { get: () => (state as unknown as Record<string, number>)[name] };
-  let render: (paused: boolean, now: number, reason: string) => string = () => "";
+  let render: (event: object, api: object, ctx: object, dt: number) => unknown = () => undefined;
   const api = {
-    game: () => ({ state: new Proxy({}, { get: (_, name: string) => field(name) }), params: {}, events: {} }),
+    game: () => ({ state: new Proxy({}, { get: (_, name: string) => field(name) }), params: {}, events: {},
+      paused: { get: () => paused } }),
     adapter: () => {},
     renderer: (fn: typeof render, self: object) => { render = fn.bind(self); },
   };
   new Function("__mjaculusModules", await logic())({ "tet-bayou": api });
-  const shown = JSON.parse(render(paused, 0, "changed")) as { status: string; display: string };
-  const split = (hex: string) => hex.match(/.{6}/g) as string[];
-  return { display: split(shown.display), status: split(shown.status) };
+  // The strips as the render set them, `rrggbb` a LED.
+  const display: Colour[] = Array(100).fill(""), status: Colour[] = Array(5).fill("");
+  const hex = (colour: number) => colour.toString(16).padStart(6, "0");
+  render({ kind: "changed" }, {
+    display: { set: (x: number, y: number, colour: number) => { display[y * 10 + x] = hex(colour); } },
+    status: { set: (i: number, colour: number) => { status[i] = hex(colour); } },
+  }, {}, 0);
+  return { display, status };
 }
 
 const lit = (display: Colour[], colour: Colour) => display.flatMap((c, i) => (c === colour ? [i] : []));

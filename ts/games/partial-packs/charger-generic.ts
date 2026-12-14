@@ -7,7 +7,7 @@ defineAdapter<typeof charger>(game => ({
     close: () => game.events.close(),
     open: () => game.events.open(),
   },
-  render() {
-    return `open=${game.state.open.get()} stock=${game.state.stock.get()} till=${game.state.till.get()}`;
+  render(_event, api) {
+    api.text(`open=${game.state.open.get()} stock=${game.state.stock.get()} till=${game.state.till.get()}`);
   },
 }));

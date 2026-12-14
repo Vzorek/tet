@@ -7,7 +7,8 @@ defineAdapter<typeof game>(game => ({
     tap: () => game.events.award(0),
     light: () => game.events.award(1),
   },
-  render(paused) {
-    return JSON.stringify({ paused, open: game.state.open.get(), awards: game.state.awards.get() });
+  render(_event, api) {
+    const paused = game.paused.get();
+    api.text(JSON.stringify({ paused, open: game.state.open.get(), awards: game.state.awards.get() }));
   },
 }));

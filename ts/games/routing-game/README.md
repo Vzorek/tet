@@ -11,7 +11,7 @@ Routers run on `generic` devices or on the routing-system box (`rg_box`, [RG box
 Its routers' rows give `router` and `links` as numbers, as the setup tool would write them, since the
 simulator takes no setup file; its values give the list of `routers`. Ann drives the blue truck between A and B, Ben the red one between B and C, until C, the sink, wins; its 30 s round
 then ends, and every router shows the win, paused. Its routers
-`tick` each second (`tickMs`). `tet test` and `tet studio` open this folder on its own: its `rg_box` adapters draw with `rg-box-screen.ts`, a copy of the box's screen helper from `devices/rg_box/` ([RG box](../../../docs/screens.md#the-rg-box)). `ts/test/card-games-simulated.test.ts` also plays its `actions` as `tet test` does, and checks `expectations.json`.
+`tick` each second (`tickMs`). Its `rg_box` adapters set the box's screen and play its sounds through the box's render API ([RG box](../../../docs/screens.md#the-rg-box)). `ts/test/card-games-simulated.test.ts` also plays its `actions` as `tet test` does, and checks `expectations.json`.
 
 ## Mapping
 

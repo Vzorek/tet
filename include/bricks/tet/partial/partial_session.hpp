@@ -165,6 +165,7 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
 
         m_game = bayou::load_class<Game>(*index, code, own->class_index,
                                          index->adapter_range(own->class_index, m_resident.device_type), engine);
+        m_game->bind(m_resident.bind);
         m_slots = lvar_slots(*m_game);
         m_carrier = std::make_unique<StateCarrier>(m_resident.random, m_slots, plan);
 
@@ -359,35 +360,34 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
             m_root->due(time(local_ms));
     }
 
-    std::optional<std::string> render(std::uint64_t local_ms, const std::optional<Guest>& guest,
-                                      RenderReason reason) override {
+    std::optional<std::uint32_t> render(std::uint64_t local_ms, const std::optional<Guest>& guest,
+                                        const RenderEvent& event, std::uint32_t dt) override {
         if (!m_game || !m_game->has_renderer())
             return std::nullopt;
-
-        const auto provisioning = m_device.provisioning();
 
         // The adapter reads shared values, and the environment's LVars as this resident heard them.
         if (!m_local) {
             const typename RootPlay::Live reads(*m_root);
-
-            if (provisioning)
-                return m_game->provisioning(m_root->state(), time(local_ms), guest, reason, &reads);
-
-            return m_game->render(m_root->state(), !m_device.active(), time(local_ms), guest, reason, &reads);
+            return m_game->render(m_root->state(), time(local_ms), guest, event, dt, &reads);
         }
 
         const Interactions::Live reads(m_local->interactions(), time(local_ms));
+        return m_game->render(m_local->state(), time(local_ms), guest, event, dt, &reads);
+    }
 
-        if (provisioning)
-            return m_game->provisioning(m_local->state(), time(local_ms), guest, reason, &reads);
+    std::string state_text() override {
+        if (!m_game)
+            return {};
 
-        // A failed trade renders once, with what it was and why.
-        const auto trade = reason == RenderReason::TradeFailed ? m_local->last_failure() : std::nullopt;
-        return m_game->render(m_local->state(), !m_device.active(), time(local_ms), guest, reason, &reads, trade);
+        return m_local ? m_game->state_text(m_local->state()) : m_root ? m_game->state_text(m_root->state()) : std::string{};
     }
 
     std::uint32_t failures() const noexcept override {
         return m_local ? m_local->failures() : 0;
+    }
+
+    std::optional<FailedTrade> last_failure() const override {
+        return m_local ? m_local->last_failure() : std::nullopt;
     }
 
     std::span<const std::uint8_t> view() const noexcept override {
@@ -803,7 +803,9 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
         return {.now = local_ms,
                 .game = m_device.game_time(local_ms),
                 .session = m_device.session_time(local_ms),
-                .left = m_device.left(local_ms)};
+                .left = m_device.left(local_ms),
+                .paused = !m_device.active(),
+                .provisioning = m_device.provisioning()};
     }
 
     /**

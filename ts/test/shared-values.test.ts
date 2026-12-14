@@ -264,7 +264,7 @@ test("an invariant reads one in the game's state", async () => {
 test("a class's adapter shows one, by its name", async () => {
   const show = (name: string) => `import { defineAdapter } from ${JSON.stringify(authoring)};
 import type { a } from "./game.js";
-defineAdapter<typeof a>(game => ({ on: {}, render: () => "" + ${name} }));`;
+defineAdapter<typeof a>(game => ({ on: {}, render: (_event, api) => api.text("" + ${name}) }));`;
   const of = (cls: string) => `adapters: { ${cls}: { generic: "./view.ts" } }`;
   assert.deepEqual((await build(hp, "", of("a"), show("game.global.hp.get()"))).errors, []);
   await refused(hp, "", /The game has no value "ph"/, of("a"), show("game.global.ph.get()"));

@@ -4,7 +4,7 @@ import type { game } from "./game.js";
 // Device type "generic", for the root: it has no buttons, and shows the plays of the game.
 defineAdapter<typeof game>(game => ({
   on: {},
-  render() {
-    return `plays=${game.global.plays.get()}`;
+  render(_event, api) {
+    api.text(`plays=${game.global.plays.get()}`);
   },
 }));

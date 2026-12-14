@@ -149,7 +149,6 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/games/routing-game/source-generic.ts ../ts/games/routing-game/factory-generic.ts
             ../ts/games/routing-game/sink-generic.ts ../ts/games/routing-game/source-rg-box.ts
             ../ts/games/routing-game/factory-rg-box.ts ../ts/games/routing-game/sink-rg-box.ts
-            ../ts/games/routing-game/rg-box-screen.ts
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/trucks/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
@@ -187,7 +186,7 @@ if (TET_BUILD_RUNTIME_TESTS)
             --out-dir ${BAYOU_JS_DIR}/chords
         DEPENDS game_build ${game_build_sources}
             ../ts/games/chords/game.ts ../ts/games/chords/player-generic.ts
-            ../ts/games/chords/player-logic.ts ../ts/games/chords/game-generic.ts ../ts/games/chords/logic-screen.ts
+            ../ts/games/chords/player-logic.ts ../ts/games/chords/game-generic.ts
         VERBATIM)
     add_custom_command(OUTPUT ${BAYOU_JS_DIR}/claims/package.bin
         COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
@@ -261,8 +260,7 @@ if (TET_BUILD_RUNTIME_TESTS)
             ../ts/games/flag-race/game.ts ../ts/games/flag-race/player-generic.ts
             ../ts/games/flag-race/game-generic.ts ../ts/games/flag-race/player-console.ts
             ../ts/games/flag-race/game-console.ts ../ts/games/flag-race/player-logic.ts
-            ../ts/games/flag-race/logic-screen.ts ../ts/games/flag-race/player-robodeck.ts
-            ../ts/games/flag-race/robodeck-screen.ts
+            ../ts/games/flag-race/player-robodeck.ts
         VERBATIM)
     # A full root whose local effects are final (corrections "pausedCorrectionsOnly"), and one under corrections
     # "liveCorrections".
@@ -527,7 +525,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_test(NAME routing_game_schwi_tests COMMAND routing_game_schwi_tests ${BAYOU_JS_DIR})
     set_tests_properties(routing_game_schwi_tests PROPERTIES TIMEOUT 900)
 
-    # The routing game's rg_box router adapter in the runtime, with the box's card workflow (docs/devices.md).
+    # The routing game's rg_box router adapter in the runtime, its render API calls and card visits (docs/screens.md).
     add_executable(routing_game_rg_box_tests routing_game_rg_box_tests.cpp)
     add_dependencies(routing_game_rg_box_tests bayou_js_packages)
     target_link_libraries(routing_game_rg_box_tests PRIVATE tet_runtime)
@@ -750,19 +748,9 @@ endif()
 add_executable(rg_box_interaction_tests rg_box_interaction_tests.cpp)
 add_test(NAME rg_box_interaction_tests COMMAND rg_box_interaction_tests)
 
-# Screen decoding uses the same cJSON as firmware. Configure rg_box once to fetch it,
-# or supply -DRG_BOX_CJSON_DIR=<cJSON source dir> for this optional host target.
-set(RG_BOX_CJSON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../devices/rg_box/managed_components/espressif__cjson/cJSON"
-    CACHE PATH "cJSON source directory for rg_box screen decoding tests")
-if(EXISTS "${RG_BOX_CJSON_DIR}/cJSON.c")
-    enable_language(C)
-    add_library(rg_box_cjson STATIC "${RG_BOX_CJSON_DIR}/cJSON.c")
-    target_include_directories(rg_box_cjson PUBLIC "${RG_BOX_CJSON_DIR}")
-    target_compile_definitions(rg_box_cjson PRIVATE CJSON_NESTING_LIMIT=16)
-    add_executable(rg_box_screen_tests rg_box_screen_tests.cpp)
-    target_link_libraries(rg_box_screen_tests PRIVATE rg_box_cjson)
-    add_test(NAME rg_box_screen_tests COMMAND rg_box_screen_tests)
-endif()
+# What a game's render API calls set on the box's screen (docs/screens.md#the-rg-box).
+add_executable(rg_box_screen_tests rg_box_screen_tests.cpp)
+add_test(NAME rg_box_screen_tests COMMAND rg_box_screen_tests)
 
 add_executable(rg_box_hardware_tests rg_box_hardware_tests.cpp)
 add_test(NAME rg_box_hardware_tests COMMAND rg_box_hardware_tests ${CMAKE_CURRENT_SOURCE_DIR}/../devices/rg_box/audio)
@@ -778,14 +766,17 @@ add_test(NAME rg_box_shell_tests COMMAND rg_box_shell_tests)
 
 # What a Logic board's render shows on its two LED strips and plays on its buzzer (docs/screens.md).
 add_executable(logic_screen_tests logic_screen_tests.cpp)
+target_include_directories(logic_screen_tests PRIVATE ../include ${bricks_SOURCE_DIR}/events/include ${bricks_SOURCE_DIR}/utility/include)
 add_test(NAME logic_screen_tests COMMAND logic_screen_tests)
 
 # What a robodeck render shows on the deck's 64×64 panel (docs/devices.md).
 add_executable(robodeck_screen_tests robodeck_screen_tests.cpp)
+target_include_directories(robodeck_screen_tests PRIVATE ../include ${bricks_SOURCE_DIR}/events/include ${bricks_SOURCE_DIR}/utility/include)
 add_test(NAME robodeck_screen_tests COMMAND robodeck_screen_tests)
 
 # What a semaphore render shows on its 12 LEDs, under the root, blink and hard-error indications (docs/screens.md).
 add_executable(semaphore_screen_tests semaphore_screen_tests.cpp)
+target_include_directories(semaphore_screen_tests PRIVATE ../include ${bricks_SOURCE_DIR}/events/include ${bricks_SOURCE_DIR}/utility/include)
 add_test(NAME semaphore_screen_tests COMMAND semaphore_screen_tests)
 
 # A Logic board's event names, and its crosses' gestures through bricks buttons (docs/devices.md).

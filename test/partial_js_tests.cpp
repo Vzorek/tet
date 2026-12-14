@@ -10,6 +10,7 @@
 #include "bricks/tet/partial/root_play.hpp"
 #include "bricks/tet/partial/root_views.hpp"
 #include "support/payloads.hpp"
+#include "support/rendered.hpp"
 #include "support/runtime_packages.hpp"
 
 #include <algorithm>
@@ -41,6 +42,7 @@ using Entry = Game::Entry;
 using Outcome = Game::Outcome;
 using Bytes = std::vector<std::uint8_t>;
 using bricks::tet::test::bytes;
+using bricks::tet::test::rendered;
 
 namespace {
 
@@ -213,7 +215,7 @@ void player_events(const Golden& golden) {
     auto state = game.initial({.mac = {1, 2, 3, 4, 5, 6}, .session_seed = 42, .row = row});
     require(game.value(state, Team) == 1 && game.value(state, Finished) == 0 && game.value(state, Best) == 0 &&
             game.value(state, PointsBlue) == 0 && game.value(state, Picks) == 0);
-    require(game.render(state, false, {}) == "finished 0");
+    require(rendered(game, state) == "finished 0");
 
     std::array<std::uint8_t, Game::max_record_bytes> buffer{};
     const Game::RecordBytes out(buffer);
@@ -595,8 +597,8 @@ void shared_engine() {
             (function(n) {
                 n.adapter(function(event) { return event === ")" +
                name + R"(" ? [1] : []; });
-                n.renderer(function() { return ")" +
-               name + R"( " + n.read(0); });
+                n.renderer(function(event, api) { api.text(")" +
+               name + R"( " + n.read(0)); });
             })(__mjaculusModules["tet-bayou"]);
         )";
     };
@@ -620,7 +622,7 @@ void shared_engine() {
     std::array<std::uint8_t, Game::max_record_bytes> buffer{};
     require(guest->input("guest", guest_state, {}, heard, buffer) && !guest->input("host", guest_state, {}, heard, buffer));
     require(host->input("host", host_state, {}, heard, buffer) && !host->input("guest", host_state, {}, heard, buffer));
-    require(guest->render(guest_state, false, {}) == "guest 3" && host->render(host_state, false, {}) == "host 30");
+    require(rendered(*guest, guest_state) == "guest 3" && rendered(*host, host_state) == "host 30");
 
     require(throws([&] { load("throw 1;", "broken"); }));
     require(run(*guest, guest_state) && run(*host, host_state));
@@ -731,7 +733,9 @@ void containers() {
     )";
     const std::string adapter = R"(
         (function(n) {
-            n.renderer(function() { return n.read(0, 0, 0) + " " + n.read(0, 1, 2) + " " + n.read(1, 2, 0) + " " + n.read(2, 3, 60); });
+            n.renderer(function(event, api) {
+                api.text(n.read(0, 0, 0) + " " + n.read(0, 1, 2) + " " + n.read(1, 2, 0) + " " + n.read(2, 3, 60));
+            });
         })(__mjaculusModules["tet-bayou"]);
     )";
     Game game(versioned(logic), adapter);
@@ -755,7 +759,7 @@ void containers() {
     // The full ring drops 5 for 8: 6, 7, 8 in twelve bits.
     require(run(1) == Outcome::Applied && state[1] == 0x76 && state[2] == 0xf8);
     require(run(2) == Outcome::Applied && game.value(state, 0) == 6);
-    require(game.render(state, false, {}) == "3 8 undefined false");
+    require(rendered(game, state) == "3 8 undefined false");
 
     // A full stack refuses the push; popping an empty one fails.
     require(run(3) == Outcome::Applied && run(3) == Outcome::Applied && run(3) == Outcome::Failed);
@@ -764,7 +768,7 @@ void containers() {
 
     // The array's writes compose; 63 is its empty pattern, outside 0..60.
     require(run(5) == Outcome::Applied && run(6) == Outcome::Failed);
-    require(game.render(state, false, {}) == "3 8 undefined true");
+    require(rendered(game, state) == "3 8 undefined true");
 
     // A cleared ring has no last element.
     require(run(7) == Outcome::Applied && state[1] == 0xff && state[2] == 0xff && run(2) == Outcome::Refused);
@@ -803,10 +807,10 @@ void adapter_game() {
                     write: function(now) { adapter.last = "write" + now; game.state.seen.append(1); },
                     none: 1
                 },
-                render: function() {
+                render: function(event, api) {
                     var s = game.state;
-                    return [this.last, s.gold.get(), s.open.get(), game.params.price.get(), s.seen.size(), s.seen.at(0),
-                            s.seen.last(), s.seen.has(9), game.time.get(), typeof n.set, typeof s.seen.append].join(" ");
+                    api.text([this.last, s.gold.get(), s.open.get(), game.params.price.get(), s.seen.size(), s.seen.at(0),
+                            s.seen.last(), s.seen.has(9), game.time.get(), typeof n.set, typeof s.seen.append].join(" "));
                 }
             };
             n.adapter(adapter.on);
@@ -835,7 +839,7 @@ void adapter_game() {
 
     Game game(versioned(logic), adapter);
     auto state = game.initial();
-    require(game.render(state, false, {.game = 70}) == "none 5 true 5 0   false 70 undefined undefined");
+    require(rendered(game, state, {.game = 70}) == "none 5 true 5 0   false 70 undefined undefined");
 
     Heard heard;
     std::array<std::uint8_t, Game::max_record_bytes> out{};
@@ -851,7 +855,7 @@ void adapter_game() {
 
     Emitted emitted;
     require(game.execute(state, {.entry = Entry::Event, .code = 1}, {}, heard, emitted) == Outcome::Applied);
-    require(game.render(state, false, {.game = 80}) == "write4 5 true 5 1 9 9 true 80 undefined undefined");
+    require(rendered(game, state, {.game = 80}) == "write4 5 true 5 1 9 9 true 80 undefined undefined");
 
     // A reading past its field's range is at its end; a flag is 1.
     std::array<std::uint32_t, 2> words{};

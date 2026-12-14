@@ -8,12 +8,12 @@ defineAdapter<typeof game>(game => ({
     endNorth: () => game.events.endNorth(), endSouth: () => game.events.endSouth(),
   },
   // The setup's names are not in the adapter: a team shows by its place in the list, and only once it scored.
-  render() {
+  render(_event, api) {
     let teams = "";
     for (let team = 0; team < 16; ++team) {
       const points = game.global[`teams.${team}.points`].get();
       if (points) teams += ` ${team}:${points}`;
     }
-    return `teams${teams} alarm=${game.global.alarm.get()}`;
+    api.text(`teams${teams} alarm=${game.global.alarm.get()}`);
   },
 }));

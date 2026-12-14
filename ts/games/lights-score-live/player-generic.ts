@@ -10,8 +10,9 @@ defineAdapter<typeof player>(game => ({
     step: () => game.events.step(),
     ready: () => game.events.ready(),
   },
-  render(paused) {
-    return `${paused ? "paused " : ""}ecto=${game.state.ecto.get()} carrying=${game.state.carrying.get()} ` +
-      `steps=${game.state.steps.get()} score=${game.state.score.get()} ready=${game.state.ready.get()}`;
+  render(_event, api) {
+    const paused = game.paused.get();
+    api.text(`${paused ? "paused " : ""}ecto=${game.state.ecto.get()} carrying=${game.state.carrying.get()} ` +
+      `steps=${game.state.steps.get()} score=${game.state.score.get()} ready=${game.state.ready.get()}`);
   },
 }));

@@ -1,7 +1,8 @@
-#include "../devices/rg_box/main/screen_json.hpp"
+#include "../devices/rg_box/interaction.hpp"
 #include <cstdlib>
-#include <source_location>
 #include <iostream>
+#include <limits>
+#include <source_location>
 
 namespace {
 
@@ -13,51 +14,50 @@ void require(bool condition, std::source_location where = std::source_location::
     }
 }
 
+constexpr double none = std::numeric_limits<double>::quiet_NaN();
+
 } // namespace
 
 using namespace bricks::tet::rg_box;
 
 int main() {
-    require(decode_screen(std::nullopt).body == "Waiting for a game");
-    require(decode_screen("Existing text adapter").body == "Existing text adapter");
-    const auto view = decode_screen(R"({"rg_box":1,"title":"Router A","body":"blue: 2\nIdle","buttons":{"primary":{"label":"Start"},"back":{"label":"Back","enabled":false}}})");
-    require(view.title == "Router A");
-    require(view.body == "blue: 2\nIdle");
+    // Without a game the box waits for one; each call sets a part, and what no call changes stays.
+    Picture picture;
+    require(picture.screen() == waiting());
+    picture.clear();
+    picture.title("Router A");
+    picture.body("blue: 2\nIdle");
+    picture.button("primary", "Start", none);
+    picture.button("back", "Back", 0);
+    picture.button("middle", "No such slot", 1);
+    const auto& view = picture.screen();
+    require(view.title == "Router A" && view.body == "blue: 2\nIdle");
     require(view.buttons[0].enabled && view.buttons[0].label == "Start");
     require(view.buttons[1].label.empty());
-    require(!view.buttons[2].enabled);
-    for (const auto* invalid : {"{", "{}", "{\"rg_box\":2}", "{\"rg_box\":1.5}",
-                               "{\"rg_box\":1,\"title\":5}", "{\"rg_box\":1}junk",
-                               "{\"rg_box\":1,\"buttons\":[]}",
-                               "{\"rg_box\":1,\"buttons\":{\"primary\":{\"enabled\":1}}}"}) {
-        bool refused = false;
-        try { decode_screen(invalid); } catch (const std::runtime_error&) { refused = true; }
-        require(refused);
-    }
-    const auto peripherals = decode_screen(R"({"rg_box":1,"card":[{"try":["first","hop"],"repeat":2}],"sound":{"cue":"points","id":"won"}})");
-    require(peripherals.card.size() == 1 && peripherals.card[0].repeat == 2);
-    require(peripherals.card[0].inputs[1] == "hop");
-    require(peripherals.sound.cue == "points" && peripherals.sound.id == "won");
-    require(decode_screen(R"({"rg_box":1,"card":[]})").card.empty());
-    for (const auto* invalid : {R"({"rg_box":1,"card":[{"try":[]}]})", R"({"rg_box":1,"card":[{"try":["tap"],"repeat":9}]})",
-                               R"({"rg_box":1,"sound":{"cue":"oops","id":"1"}})", R"({"rg_box":1,"sound":{"cue":"beep"}})"}) {
-        bool failed = false;
-        try { decode_screen(invalid); } catch (const std::runtime_error&) { failed = true; }
-        require(failed);
-    }
-    const auto shell = decode_screen(R"({"rg_box":1,"status":{"label":"A","countdownSeconds":15},"popup":{"title":"Visit","body":"Delivered","buttons":{"back":{"label":"Close"}}}})");
-    require(shell.status.label == "A" && shell.status.countdown_seconds == 15);
-    require(shell.popup && shell.popup->title == "Visit" && shell.popup->buttons[2].label == "Close");
-    require(!decode_screen(R"({"rg_box":1})").popup);
-    for (const auto* invalid : {R"({"rg_box":1,"popup":[]})", R"({"rg_box":1,"status":{"countdownSeconds":-1}})",
-                               R"({"rg_box":1,"status":{"countdownSeconds":1.5}})", R"({"rg_box":1,"status":{"countdownSeconds":4294967296}})",
-                               R"({"rg_box":1,"status":{"label":"1234567890123"}})", R"({"rg_box":1,"popup":{"buttons":{"back":{"enabled":1}}}})"}) {
-        bool failed = false;
-        try { decode_screen(invalid); } catch (const std::runtime_error&) { failed = true; }
-        require(failed);
-    }
-    bool refused = false;
-    try { decode_screen(std::string(4097, 'x')); } catch (const std::runtime_error&) { refused = true; }
-    require(refused);
-    std::cout << "rg_box screen decoding tests passed\n";
+    require(view.buttons[2].label == "Back" && !view.buttons[2].enabled);
+    picture.body("Busy");
+    require(view.title == "Router A" && view.body == "Busy" && view.buttons[0].label == "Start");
+
+    // A popup over the main panel, with buttons of its own, until it is closed.
+    picture.popup("Process", "Duration: 3s");
+    picture.popup_button("back", "Close", 1);
+    require(view.popup && view.popup->title == "Process" && view.popup->buttons[2].label == "Close");
+    picture.close_popup();
+    require(!view.popup && view.buttons[0].label == "Start");
+
+    // The native bar: a label and a countdown, none for a negative one or one left out.
+    picture.status("A", 12);
+    require(view.status.label == "A" && view.status.countdown_seconds == 12u);
+    picture.status("", none);
+    require(view.status.label.empty() && !view.status.countdown_seconds);
+
+    // Texts past their limits are cut at a whole character.
+    picture.title(std::string(79, 'x') + "\xc3\xa9");
+    require(view.title == std::string(79, 'x'));
+    picture.button("primary", std::string(30, 'y'), 1);
+    require(view.buttons[0].label.size() == Picture::label_bytes);
+
+    // A run ends or begins: the box waits for a game again.
+    picture.reset();
+    require(picture.screen() == waiting());
 }

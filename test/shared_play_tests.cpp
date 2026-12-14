@@ -30,7 +30,7 @@ constexpr tet::DeviceId own = 2, other = 3;
 constexpr const char* gated_adapter = R"((function () {
     var api = __mjaculusModules["tet-bayou"], game = api.game("events\thit\t1\nglobal\thp\t0\t5");
     api.adapter(function () { return game.global.hp.get() > 500 ? game.events.hit() : undefined; }, {});
-    api.renderer(function () { return ""; }, {});
+    api.renderer(function () {}, {});
 })();)";
 constexpr std::size_t hits = 4; ///< The altar's state field, after the four params.
 
@@ -88,7 +88,10 @@ struct Altar {
 
     std::string render() {
         const partial::Interactions::Live reads(play.interactions(), {});
-        return game->render(play.state(), false, {}, {}, tet::RenderReason::Changed, &reads);
+        auto text = std::make_shared<std::string>();
+        game->bind([text](tet::RenderApi& api) { api.method("text", [text](std::string shown) { *text = std::move(shown); }); });
+        game->render(play.state(), {}, {}, {}, 0, &reads);
+        return *text;
     }
 
     std::vector<std::uint8_t> kinds() {

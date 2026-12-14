@@ -22,9 +22,8 @@ right one's (`right_enter_pressed`) scores; the top strip
 shows the team, the 10×10 a flag while carrying, then the winner's colour. And a `robodeck`
 adapter: BOOT picks up and claims, a press of the D-pad's up (`up_pressed`) scores; a bar on top of the 64×64 panel shows
 the team, below it a flag while carrying, then the whole panel the winner's colour. Both have a colour for each of the eight
-teams a setup may name, the same on both. These two draw with `logic-screen.ts` and
-`robodeck-screen.ts`, copies of the boards' screen helpers from `devices/logic/` and `devices/robodeck/`
-([screens](../../../docs/screens.md#the-logic-boards)), so that `tet test` and `tet studio` open this folder on its own.
+teams a setup may name, the same on both. These two draw through the boards' render APIs
+([screens](../../../docs/screens.md#the-logic-boards)).
 
 `scenario.json` plays setup 1's teams: A, a Logic board, picks up the flag; B, beside it, scores 10 times and claims, and
 the foxes win; then the organizer awards the owls. C, an owl, is a RoboDeck, whose panel ends in the foxes' red.

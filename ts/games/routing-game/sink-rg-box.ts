@@ -4,4 +4,4 @@ import { boxAdapter } from "./router-view.js";
 import { sinkView } from "./sink-view.js";
 
 // Device type "rg_box", for a sink on the routing-system box: its touch screen (router-view.ts, docs/screens.md).
-defineAdapter<typeof sink>(game => boxAdapter(() => sinkView(game), () => game.events.start(), () => game.time.get()));
+defineAdapter<typeof sink, "rg_box">(game => boxAdapter(() => sinkView(game), () => game.events.start(), game));

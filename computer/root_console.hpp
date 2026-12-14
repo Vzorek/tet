@@ -70,8 +70,11 @@ template <class Node> class RootConsole {
                 warning += (warning.empty() ? "" : " ") + root.warning();
 
             return out + (status_fields ? " " + status_fields() : std::string()) + " problem=\"" + root.problem() +
-                   "\" warning=\"" + warning + "\" output=" + root.render(local).value_or("null");
+                   "\" warning=\"" + warning + "\"";
         }
+
+        if (verb == "state")
+            return "TET STATE " + root.state_text();
 
         if (auto out = library_query(root.library(), line))
             return *out;

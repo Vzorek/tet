@@ -65,8 +65,8 @@ self.onmessage = async ({ data: { id, method, args } }) => {
     const loader = await engine;
     const result = await buildBrowserGame(files, {
       libraries,
-      loadLogic: (classes, arenaBytes) =>
-        loader.loadLogic(classes, arenaBytes),
+      loadLogic: (classes, arenaBytes, deviceType) =>
+        loader.loadLogic(classes, arenaBytes, deviceType ?? ""),
       name: config.name,
       revision: config.revision,
     });

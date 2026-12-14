@@ -287,7 +287,7 @@ test("a device adapter's file among the roots is not run as part of the definiti
 import type { p } from "./game.js";
 declare const hardwareOnly: number;
 const scale = hardwareOnly + 1;
-defineAdapter<typeof p>(game => ({ on: {}, render: () => String(scale) }));
+defineAdapter<typeof p>(game => ({ on: {}, render: (_event, api) => api.text(String(scale)) }));
 `;
   const tsconfig = JSON.stringify({ compilerOptions: { strict: true }, include: ["game.ts", "p-generic.ts"] });
   await builds(head + `p.on("e", p.state.local.a.add(1));` + tail, { "/p-generic.ts": adapter, "/tsconfig.json": tsconfig });

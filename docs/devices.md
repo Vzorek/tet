@@ -72,7 +72,7 @@ RoboticsBrno's RoboDeck, from RoboCamp 2026: a Saturn board (ESP32-S3) and a 64Ã
 - **Options** (`idf.py menuconfig`, "RoboDeck"): without the D-pad, for a PMOD 2 that holds another module; a panel mounted turned by 180Â°.
 - **Unverified**: the frame format and pins are those of RoboticsBrno's KiCad files and the Jaculus library their camp used; the D-pad's directions are their lesson's; the panel's current at the chosen brightness is not measured.
 - **Not used**: the piezo, joystick and RFID modules, whose pins depend on how they are plugged in.
-- **Choices still open**: the picture as a palette and runs, not text or a font, so that a render stays short and drawing stays in the game's JavaScript as on the Logic boards; half brightness, as the panel runs from USB; the console on UART0 as on the Logic boards, so that it survives a program that breaks the chip's own USB; frames sent to the RP2350 as the Jaculus library sends them, the one way known to have worked at the camp.
+- **Choices still open**: the picture as pixels of a palette, not text or a font, so that drawing stays in the game's JavaScript as on the Logic boards; half brightness, as the panel runs from USB; the console on UART0 as on the Logic boards, so that it survives a program that breaks the chip's own USB; frames sent to the RP2350 as the Jaculus library sends them, the one way known to have worked at the camp.
 
 ## Building
 

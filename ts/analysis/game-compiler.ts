@@ -51,11 +51,11 @@ export interface GameCompilerHost {
     options: AdapterBundleOptions): Promise<{ adapters: BundledAdapter[]; diagnostics: ts.Diagnostic[] }>;
   /**
    * Loads classes, each its logic and its adapter ("" for none), into one of the devices' engines with `arenaBytes` of
-   * memory, as a device does its guests and then its own, and renders each once from its initial state; the error, or
-   * "", a render's beginning with `render: ` (simulator/bindings.cpp `loadLogic`). Without it, the build cannot tell
-   * whether a class fits.
+   * memory, as a device does its guests and then its own, and renders each once from its initial state, on a board of
+   * `deviceType`'s render API, every type's for none; the error, or "", a render's beginning with `render: `
+   * (simulator/bindings.cpp `loadLogic`). Without it, the build cannot tell whether a class fits.
    */
-  loadLogic?: (classes: readonly (readonly [logic: string, adapter: string])[], arenaBytes: number) => string;
+  loadLogic?: (classes: readonly (readonly [logic: string, adapter: string])[], arenaBytes: number, deviceType?: string) => string;
 }
 
 /** The least memory, to 256 bytes, in which `loads`, above `from` which is too little; none up to 256 KiB. */
@@ -199,11 +199,11 @@ export async function compileGame(program: ts.Program, options: BuildOptions, ho
     for (const type of types.length ? types : [undefined]) {
       const loaded = [...hosted, g].map(item => [sources[games.indexOf(item)],
         bundled.adapters.find(adapter => adapter.className === nameOf(item) && adapter.deviceType === type)?.code ?? ""] as const);
-      const error = host.loadLogic!(loaded, arenaBytes);
+      const error = host.loadLogic!(loaded, arenaBytes, type);
       if (!error) continue;
       const rendering = error.startsWith("render: ");
       const needs = /not enough memory|out of memory/.test(error)
-        ? smallestArena(bytes => !host.loadLogic!(loaded, bytes), arenaBytes) : undefined;
+        ? smallestArena(bytes => !host.loadLogic!(loaded, bytes, type), arenaBytes) : undefined;
       const kib = (bytes: number) => `${(bytes / 1024).toFixed(1)} KiB`;
       const together = [...type ? ["its adapter"] : [], ...hosted.length ? [`its guests (${hosted.map(nameOf).join(", ")})`] : []];
       const fails = rendering ? `does not render on a device${type ? ` of type ${type}` : ""}` : "does not load on a device";

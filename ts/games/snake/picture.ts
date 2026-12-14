@@ -17,7 +17,7 @@ export function cells(body: { size(): number; at(index: number): number | undefi
   return out;
 }
 
-/** Colours as the Logic board's strips take them, `rrggbb` (docs/screens.md), ready to join. */
+/** Colours as `rrggbb`, the hex digits of the Logic board's 0xrrggbb (docs/screens.md). */
 export type Colour = string;
 
 export const dark: Colour = "000000";

@@ -203,9 +203,9 @@ export default defineSetup(rules, {
       "game-generic.ts": `import { defineAdapter } from "./authoring.js";
 import type { game } from "./game.js";
 
-defineAdapter<typeof game>(() => ({
+defineAdapter<typeof game>(game => ({
   on: {},
-  render: paused => (paused ? "Paused" : "Playing"),
+  render: (_event, api) => api.text(game.paused.get() ? "Paused" : "Playing"),
 }));
 `,
       "players.ts": `import type { Players } from "./schwi.js";
@@ -230,9 +230,9 @@ import type { player } from "./game.js";
 
 defineAdapter<typeof player>(game => ({
   on: { discover: () => game.events.discover() },
-  render(paused) {
-    return (paused ? "Paused · " : "Playing · ") +
-      "Discoveries: " + game.state.discoveries.get();
+  render(_event, api) {
+    api.text((game.paused.get() ? "Paused · " : "Playing · ") +
+      "Discoveries: " + game.state.discoveries.get());
   },
 }));
 `,

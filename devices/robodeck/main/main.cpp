@@ -326,14 +326,13 @@ void print_status(Node& node, bool is_root) {
 
     printf(" heap=%u minheap=%u block=%u stack=%u loop_us=%lld uptime=%llu reset=%d failures=%u dropped=%lu "
            "problem=\"%s\" warning=\"%s\" "
-           "node_us=%lld tick_us=%lld command_us=%lld output=%s\n",
+           "node_us=%lld tick_us=%lld command_us=%lld\n",
            static_cast<unsigned>(esp_get_free_heap_size()), static_cast<unsigned>(esp_get_minimum_free_heap_size()),
            static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)),
            static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)), stats.longest_loop_us, now_ms(),
            static_cast<int>(esp_reset_reason()), static_cast<unsigned>(failures().used()),
            static_cast<unsigned long>(failures().dropped()), node.problem().c_str(), node.warning().c_str(),
-           stats.longest_node_us, stats.longest_tick_us, stats.command_us,
-           node.render(now_ms()).value_or("null").c_str());
+           stats.longest_node_us, stats.longest_tick_us, stats.command_us);
     fflush(stdout);
     stats.longest_loop_us = stats.longest_node_us = stats.longest_tick_us = 0;
 }
@@ -484,6 +483,11 @@ class Console {
 
         if (name == "status") {
             print_status(*m_node, m_is_root);
+            return;
+        }
+
+        if (name == "state") {
+            printf("TET STATE %s\n", m_node->state_text().c_str());
             return;
         }
 

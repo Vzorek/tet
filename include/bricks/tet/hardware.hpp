@@ -84,8 +84,7 @@ constexpr std::string_view name(GuestType) {
 }
 
 /**
- * @brief A guest on this device's reader, as its renderer learns of it: plain arguments after `paused`, `now` and the
- * reason.
+ * @brief A guest on this device's reader, as its render learns of it: `game.guest`, and a `"guestDone"` event's guest.
  *
  * Presentation only; game rules never see it. See docs/screens.md.
  */
@@ -98,30 +97,9 @@ struct Guest {
 };
 
 /**
- * @brief Why the renderer runs: what it reads changed, its period passed, a visit to this host finished and the
- * guest may leave, or a trade this device started failed. See docs/screens.md.
- */
-enum class RenderReason : std::uint8_t { Changed, Periodic, GuestDone, TradeFailed };
-
-constexpr std::string_view name(RenderReason reason) {
-    switch (reason) {
-    case RenderReason::Periodic:
-        return "periodic";
-    case RenderReason::GuestDone:
-        return "guestDone";
-    case RenderReason::TradeFailed:
-        return "tradeFailed";
-    case RenderReason::Changed:
-        break;
-    }
-
-    return "changed";
-}
-
-/**
  * @brief A trade this device started that failed, changing nothing (docs/rules.md): its transaction type, and why: the
  * other side refused, no answer came in time (settled by `onPart`), or its request's test failed on the answer. The
- * render gets it with `RenderReason::TradeFailed`; nothing of it is journaled.
+ * render gets it as a `"tradeFailed"` event (`RenderEvent`); nothing of it is journaled.
  */
 struct FailedTrade {
     enum class Why : std::uint8_t { Refused, NoAnswer, Declined };
@@ -143,6 +121,65 @@ constexpr std::string_view name(FailedTrade::Why why) {
     }
 
     return "refused";
+}
+
+/**
+ * @brief Why the render runs: one kind per happening, each with its fields. `Frame`: the frame the last render asked for
+ * came due; `Changed`: what it reads changed (the run, the pause, provisioning, the guest on the reader, its state, or
+ * an input); `TradeFailed`: a trade this device started failed, `_trade` says which and why; `GuestDone`: a visit to this
+ * host finished and the guest, `game.guest`, may leave. See docs/screens.md.
+ */
+struct RenderEvent {
+    enum class Kind : std::uint8_t { Frame, Changed, TradeFailed, GuestDone };
+
+    Kind _kind = Kind::Changed;
+    FailedTrade _trade{}; ///< With `TradeFailed` only.
+
+    bool operator==(const RenderEvent&) const = default;
+};
+
+constexpr std::string_view name(RenderEvent::Kind kind) {
+    switch (kind) {
+    case RenderEvent::Kind::Frame:
+        return "frame";
+    case RenderEvent::Kind::TradeFailed:
+        return "tradeFailed";
+    case RenderEvent::Kind::GuestDone:
+        return "guestDone";
+    case RenderEvent::Kind::Changed:
+        break;
+    }
+
+    return "changed";
+}
+
+class RenderApi;
+
+/// A whole number from 0 to `count - 1` that a render gave a board's API, or nothing for anything else, NaN among them.
+inline std::optional<std::uint32_t> render_index(double value, std::uint32_t count) {
+    if (!(value >= 0) || value >= count || value != static_cast<double>(static_cast<std::uint64_t>(value)))
+        return std::nullopt;
+
+    return static_cast<std::uint32_t>(value);
+}
+
+/// A colour a render gave a board's API, 0xrrggbb.
+struct RenderColour {
+    std::uint8_t _red = 0;
+    std::uint8_t _green = 0;
+    std::uint8_t _blue = 0;
+};
+
+/// The colour `value` names, 0xrrggbb; nothing for anything else.
+inline std::optional<RenderColour> render_colour(double value) {
+    const auto whole = render_index(value, 0x1000000);
+
+    if (!whole)
+        return std::nullopt;
+
+    return RenderColour{._red = static_cast<std::uint8_t>(*whole >> 16),
+                        ._green = static_cast<std::uint8_t>(*whole >> 8),
+                        ._blue = static_cast<std::uint8_t>(*whole)};
 }
 
 /**
@@ -188,24 +225,26 @@ struct named_event : std::bool_constant<events::NamedEvent<Event>> {};
 } // namespace detail
 
 /**
- * @brief The hardware of one device type, as the runtime sees it: named events in, the renderer's result and hard
+ * @brief The hardware of one device type, as the runtime sees it: named events in; the render's calls, overlays and hard
  * errors out.
  *
  * `Events` lists the hardware's event types, each named for the device adapter (`static constexpr std::string_view
  * name`); the hardware is their source (`on<Event>(handler)`). An event with parameters gives them by `parameters()`
- * (`ParameterizedEvent`), and the device adapter's handler receives them. `apply` takes the renderer's result each render tick,
- * `error` takes the hard error instead while one lasts. `guest` says which kind of guest is on the device's reader, if
- * any; hardware without a reader always says none. `reading(name)` is a current physical reading, for the device
- * adapter's poll function, and `physical_version()` counts the hardware's `update()` calls, each saying that a reading may
- * have changed. See docs/porting.md.
+ * (`ParameterizedEvent`), and the device adapter's handler receives them. `bind` writes out the device type's render API
+ * by hand (`RenderApi`): each method a native function that sets a part of what the board shows or plays, kept in the
+ * board's own buffer of what the game set. `reset` drops that buffer: no run, or a new one, begins. `error` shows a hard
+ * error over the game's picture each render tick while one lasts, and `error(std::nullopt)` once when it is over. `guest`
+ * says which kind of guest is on the device's reader, if any; hardware without a reader always says none.
+ * `reading(name)` is a current physical reading, for the device adapter's poll function, and `physical_version()` counts
+ * the hardware's `update()` calls, each saying that a reading may have changed. See docs/porting.md.
  */
 template <class H>
-concept Hardware = requires(H& hardware, const H& reader, typename H::State state, Error error, std::string_view name) {
+concept Hardware = requires(H& hardware, const H& reader, RenderApi& api, std::optional<Error> error, std::string_view name) {
     typename H::Events;
-    typename H::State;
     requires utility::type_list::all<typename H::Events, detail::named_event>;
     requires events::GeneratesEvents<H, typename H::Events>;
-    hardware.apply(state);
+    hardware.bind(api);
+    hardware.reset();
     hardware.error(error);
     { reader.guest() } -> std::same_as<std::optional<GuestType>>;
     { reader.reading(name) } -> std::same_as<std::optional<std::int32_t>>;

@@ -4,5 +4,5 @@
   { "action": 13, "accepted": true },
   { "device": 0, "field": "shown", "equals": "open=0 awards=1" },
   { "device": 2, "field": "shown", "equals": "finished=1 winner=0 bonuses=1 last=0" },
-  { "device": 3, "field": "shown", "equals": "{\"palette\":\"000000ff0000\",\"pixels\":\"4096b\"}" }
+  { "device": 3, "field": "told", "equals": "panel.fill(16711680)" }
 ]

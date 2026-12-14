@@ -2,6 +2,7 @@
 #include "bricks/admin/core.hpp"
 #include "bricks/admin/root.hpp"
 #include "bricks/tet/game/js_game.hpp"
+#include "support/recording_hardware.hpp"
 #include <emscripten/bind.h>
 #include <emscripten/val.h>
 #include <cmath>
@@ -389,9 +390,10 @@ class NothingHeard final : public bricks::tet::bayou::Reads {
 };
 
 /// Loads classes, each `[logic, adapter]` with "" for no adapter, in one engine of `arena_bytes`, in order, as a device
-/// does its guests and then its own, then renders once each that has a renderer, from its initial state (zeros where the
-/// setup would give a value) with nothing heard; the error, or "". A render's error begins with `render: `.
-std::string load_logic(const val& classes, std::uint32_t arena_bytes) {
+/// does its guests and then its own, then renders once each that has a render, from its initial state (zeros where the
+/// setup would give a value) with nothing heard, on a fake board of `device_type`'s render API, as the device binds it,
+/// every type's for ""; the error, or "". A render's error begins with `render: `.
+std::string load_logic(const val& classes, std::uint32_t arena_bytes, const std::string& device_type) {
     using Game = bricks::tet::bayou::SessionGame;
     std::vector<std::unique_ptr<Game>> loaded;
 
@@ -422,7 +424,10 @@ std::string load_logic(const val& classes, std::uint32_t arena_bytes) {
             }
 
             const NothingHeard reads;
-            game->render(state, false, {}, {}, bricks::tet::RenderReason::Changed, &reads);
+            bricks::tet::test::GenericHardware board;
+            board._device_type = device_type;
+            game->bind([&](bricks::tet::RenderApi& api) { board.bind(api); });
+            game->render(state, {}, {}, {}, 0, &reads);
         }
 
         return {};

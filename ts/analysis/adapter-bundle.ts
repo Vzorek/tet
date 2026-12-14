@@ -4,8 +4,8 @@ import { dirname, extname, resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import type ts from "typescript";
 import {
-  adapterGame, bundleAdapters as bundleWith, probeVerdict, shim, synchronousOnly, type AdapterBundleOptions, type AdapterEntry,
-  type AdapterTables, type BundledAdapter,
+  adapterGame, bundleAdapters as bundleWith, contextCall, probeVerdict, shim, synchronousOnly, type AdapterBundleOptions,
+  type AdapterEntry, type AdapterTables, type BundledAdapter, type ContextUse,
 } from "./adapter-core.js";
 
 // The filesystem platform of the device adapter build (adapter-core.ts): esbuild reads the project's files from disk and
@@ -59,7 +59,8 @@ async function bundle(
 }
 
 /** Runs the bundle once against a recording stub in a Node vm context, with a time limit (`probeVerdict`). */
-export function probeAdapter(code: string, timeoutMs = 1000, events?: readonly string[]): string | undefined {
+export function probeAdapter(code: string, timeoutMs = 1000, events?: readonly string[],
+  uses?: readonly ContextUse[]): string | undefined {
   const calls: string[] = [];
   const binding: any = new Proxy({}, {
     get: (_, name) => (...args: unknown[]) => {
@@ -69,6 +70,7 @@ export function probeAdapter(code: string, timeoutMs = 1000, events?: readonly s
       if (type !== "function" && (name === "renderer" || name === "poller" || (name === "adapter" && (type !== "object" || !args[0])))) {
         calls.push(`${String(name)} without a function`);
       } else if (name === "adapter") calls.push(...Object.keys(args[0] as object).map(event => `on ${event}`));
+      if (name === "renderer") calls.push(contextCall(args[2]));
     },
   });
   try {
@@ -78,5 +80,5 @@ export function probeAdapter(code: string, timeoutMs = 1000, events?: readonly s
     const message = (error as { message?: unknown } | null)?.message;
     return `loading failed: ${typeof message === "string" ? message : String(error)}`;
   }
-  return probeVerdict(calls, events);
+  return probeVerdict(calls, events, uses);
 }

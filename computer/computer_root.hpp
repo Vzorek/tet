@@ -4,6 +4,7 @@
 
 #include "bricks/tet/node.hpp"
 #include "bricks/tet/radio/gateway.hpp"
+#include "bricks/tet/render_api.hpp"
 #include "root_console.hpp"
 
 #include <cerrno>
@@ -84,17 +85,21 @@ class FilePartition {
     esp_partition_t m_partition;
 };
 
-/// A computer's hardware: no events of its own, and its screen is the console's `status`.
+/// A computer's hardware: no events of its own and no screen; the console's `state` shows the root's state.
 class ComputerHardware {
   public:
     using Events = utility::type_list::type<>;
-    using State = std::optional<std::string>;
 
     template <typename Event> void on(std::function<void(const Event&)>) {}
 
-    void apply(const State&) {}
+    /// The generic render API, whose text goes nowhere.
+    void bind(RenderApi& api) {
+        api.method("text", [](std::string) {});
+    }
 
-    void error(Error) {}
+    void reset() {}
+
+    void error(std::optional<Error>) {}
 
     std::optional<GuestType> guest() const {
         return std::nullopt;
@@ -333,7 +338,7 @@ class ComputerRoot {
         return "TET STATUS mac=" + detail::hex_number(*m_ordinary_mac, 12) + " root=" + (m_making ? "1" : "0") +
                " format=" + std::to_string(format_version) + " seq=0 session=00000000 setup=0000 game=0000000000000000 running=0 started=0 provisioning=0 error=none"
                " capability=full computer=1 link=down problem=\"\" warning=\"" +
-               (m_making ? "The board becomes the root's radio." : "") + "\" output=null";
+               (m_making ? "The board becomes the root's radio." : "") + "\"";
     }
 
     void make(std::uint64_t mac, const std::string& type) {

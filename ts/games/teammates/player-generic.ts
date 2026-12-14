@@ -6,7 +6,7 @@ defineAdapter<typeof player>(game => ({
   on: {
     give: () => game.events.give(),
   },
-  render() {
-    return `gold=${game.state.gold.get()} given=${game.state.given.get()} got=${game.state.got.get()}`;
+  render(_event, api) {
+    api.text(`gold=${game.state.gold.get()} given=${game.state.given.get()} got=${game.state.got.get()}`);
   },
 }));

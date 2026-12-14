@@ -80,13 +80,41 @@ test("the routing game's rg_box adapters render the box screen and make only sta
   try {
     await buildGame(project, out, { resourceLimit: 10_000_000 });
 
-    // Execute a bundled device adapter at the runtime's binding boundary: the render envelope and the button inputs
-    // must agree, pause and the popup included.
-    type Render = (paused: boolean, now?: number, reason?: string, guestType?: string, guestId?: number,
-      guestRefused?: string) => string;
+    // Execute a bundled device adapter at the runtime's binding boundary: what its render sets on the screen and the
+    // button inputs must agree, pause and the popup included. A render's calls make a view of the screen, and its
+    // sounds.
+    interface Button { label: string; enabled: boolean }
+    interface View {
+      title?: string; body?: string; status?: { label: string; countdownSeconds?: number };
+      buttons: Record<string, Button>; popup?: { title: string; body: string; buttons: Record<string, Button> };
+      sounds: string[]; next?: unknown;
+    }
+    type Event = { kind: string; guest?: { type: string; id?: number; refused?: string } };
     const load = async (file: string) => {
-      let render!: Render;
+      let draw!: (event: Event, api: object, ctx: object, dt: number) => unknown;
+      let ctx: object = {};
       let input!: (name: string) => number[];
+      let paused = false;
+      let guest: Event["guest"];
+      const render = (pause: boolean, event: Event = { kind: "changed" }, on?: Event["guest"]): View => {
+        paused = pause;
+        guest = on ?? event.guest;
+        const view: View = { buttons: {}, sounds: [] };
+        const button = (slot: string, label: string, enabled?: boolean) => ({ [slot]: { label, enabled: enabled ?? true } });
+        const screen = {
+          title: (text: string) => { view.title = text; },
+          body: (text: string) => { view.body = text; },
+          status: (label: string, countdownSeconds?: number) => { view.status = { label, countdownSeconds }; },
+          button: (slot: string, label: string, enabled?: boolean) => { Object.assign(view.buttons, button(slot, label, enabled)); },
+          popup: (title: string, body: string) => { view.popup = { title, body, buttons: {} }; },
+          popupButton: (slot: string, label: string, enabled?: boolean) => {
+            Object.assign(view.popup!.buttons, button(slot, label, enabled));
+          },
+          closePopup: () => { view.popup = undefined; },
+        };
+        view.next = draw(event, { screen, playSound: (name: string) => { view.sounds.push(name); } }, ctx, 0);
+        return view;
+      };
       const clock = { now: 0, left: undefined as number | undefined };
       const values = new Map<number, number>();
       const lvars = new Map<number, number>();
@@ -94,9 +122,12 @@ test("the routing game's rg_box adapters render the box screen and make only sta
       const context = {
         __mjaculusModules: { "tet-bayou": {
           game: (text: string) => adapterGame(text, { read: (code, kind) => (kind === 5 ? shared : values).get(code) ?? 0,
-            lvar: index => lvars.get(index) ?? 0, gameTime: () => clock.now, gameLeft: () => clock.left }),
-          renderer: (fn: Render) => { render = fn; },
-          adapter: (on: Record<string, () => number[] | undefined>) => { input = name => on[name]?.() ?? []; },
+            lvar: index => lvars.get(index) ?? 0, gameTime: () => clock.now, gameLeft: () => clock.left,
+            paused: () => paused, guest: () => guest }),
+          renderer: (fn: typeof draw, _self: object, context: object) => { draw = fn; ctx = context; },
+          adapter: (on: Record<string, (now: number, parameters: object, ctx: object) => number[] | undefined>) => {
+            input = name => on[name]?.(0, {}, ctx) ?? [];
+          },
         } },
       };
       const code = await readFile(join(out, file), "utf8");
@@ -114,78 +145,78 @@ test("the routing game's rg_box adapters render the box screen and make only sta
     a.values.set(a.tables.params.duration[0], 2000);
     a.values.set(a.tables.params.capacity[0], 20);
     a.values.set(a.tables.state.out[0], 2);
-    const view = JSON.parse(a.render(false));
-    assert.equal(view.rg_box, 1);
+    const view = a.render(false);
     assert.equal(view.title, "A / source");
     assert.equal(view.body, "blue: 0/20\nIdle\nCompleted: 0");
-    assert.equal(view.card, undefined, "a tap is one visit, the card's onEnter decides it");
-    assert.equal(view.status.label, "A");
-    assert.equal(view.status.countdownSeconds, undefined);
+    assert.equal(view.status!.label, "A");
+    assert.equal(view.status!.countdownSeconds, undefined);
     assert.deepEqual(view.buttons.primary, { label: "Start", enabled: true });
     assert.equal(view.popup, undefined);
-    assert.equal(JSON.parse(a.render(true)).buttons.primary.enabled, false);
+    assert.equal(view.next, undefined, "idle, it asks for no frame");
+    assert.equal((a.render(true)).buttons.primary.enabled, false);
     assert.deepEqual(Array.from(a.input("primary")), [a.tables.events.start[0]]);
     assert.deepEqual(Array.from(a.input("tick")), [a.tables.events.start[0]]);
 
     // Details opens a modal popup without an event; Start beneath it does nothing until Close.
     assert.deepEqual(Array.from(a.input("secondary")), [], "secondary makes no event");
-    const popup = JSON.parse(a.render(false)).popup;
-    assert.equal(popup.title, "Process / source");
-    assert.equal(popup.body, "Duration: 2s\nInput: none\nOutput: 1");
-    assert.deepEqual(popup.buttons.back, { label: "Close", enabled: true });
+    const popup = (a.render(false)).popup;
+    assert.equal(popup!.title, "Process / source");
+    assert.equal(popup!.body, "Duration: 2s\nInput: none\nOutput: 1");
+    assert.deepEqual(popup!.buttons.back, { label: "Close", enabled: true });
     assert.deepEqual(Array.from(a.input("primary")), [], "primary makes no event");
     assert.deepEqual(Array.from(a.input("back")), [], "back makes no event");
-    assert.equal(JSON.parse(a.render(false)).popup, undefined);
+    assert.equal((a.render(false)).popup, undefined);
 
     // Running, the bar counts down to the rules' own due time of `finish`, which a restart keeps; nothing finishes by
     // hand, the rules schedule it. The completed runs are the class's Sum.
     a.values.set(a.tables.state.busy[0], 1);
     a.values.set(a.tables.state.finish__due[0], 2500);
     a.clock.now = 500;
-    assert.equal(JSON.parse(a.render(false)).status.countdownSeconds, 2);
+    assert.equal((a.render(false)).status!.countdownSeconds, 2);
     a.clock.now = 1600;
-    const running = JSON.parse(a.render(false));
-    assert.equal(running.status.countdownSeconds, 1);
+    const running = (a.render(false));
+    assert.equal(running.status!.countdownSeconds, 1);
+    assert.equal(running.next, 1000, "running, a frame a second");
     assert.deepEqual(running.buttons.primary, { label: "Running", enabled: false });
     assert.deepEqual(Array.from(a.input("primary")), [], "primary makes no event");
     assert.deepEqual(Array.from(a.input("tick")), [], "tick makes no event");
     a.values.set(a.tables.state.completed[0], 3);
-    assert.match(JSON.parse(a.render(false)).body, /Completed: 3/);
+    assert.match(a.render(false).body!, /Completed: 3/);
 
-    // A visit's outcome, once it is done: a crash (the visit raised the router's crashes) asks for the error cue, a
-    // refused visit the drop cue, a delivery the accept cue. Each visit's cue has its own id.
+    // A visit's outcome, once it is done: a crash (the visit raised the router's crashes) plays the error cue, a
+    // refused visit the drop cue, a delivery the accept cue, once each.
     a.values.set(a.tables.state.crashes[0], 1);
-    const crash = JSON.parse(a.render(false, 0, "guestDone", "card", 7));
-    assert.match(crash.body, /\nCrashed$/);
-    assert.equal(crash.sound.cue, "error");
-    assert.match(JSON.parse(a.render(false, 0, "changed", "card", 7)).body, /\nCrashed$/,
-      "shown while the card is on");
-    assert.doesNotMatch(JSON.parse(a.render(false, 0, "changed")).body, /Crashed/, "gone once it left");
-    const refused = JSON.parse(a.render(false, 0, "guestDone", "card", 7, "NoEvent"));
-    assert.match(refused.body, /\nRefused$/);
-    assert.equal(refused.sound.cue, "drop");
-    const delivered = JSON.parse(a.render(false, 0, "guestDone", "card", 7));
-    assert.equal(delivered.sound.cue, "accept");
-    assert.notEqual(delivered.sound.id, refused.sound.id);
+    const card = { type: "card", id: 7 };
+    const crash = a.render(false, { kind: "guestDone", guest: card });
+    assert.match(crash.body!, /\nCrashed$/);
+    assert.deepEqual(crash.sounds, ["error"]);
+    const still = a.render(false, { kind: "changed" }, card);
+    assert.match(still.body!, /\nCrashed$/, "shown while the card is on");
+    assert.deepEqual(still.sounds, [], "played once");
+    assert.doesNotMatch(a.render(false).body!, /Crashed/, "gone once it left");
+    const refused = a.render(false, { kind: "guestDone", guest: { ...card, refused: "NoEvent" } });
+    assert.match(refused.body!, /\nRefused$/);
+    assert.deepEqual(refused.sounds, ["drop"]);
+    assert.deepEqual(a.render(false, { kind: "guestDone", guest: card }).sounds, ["accept"]);
 
     // The round: while it runs, the time left until the schedule's pause; once the game time reaches the game's round,
     // in seconds, a router that saw no win shows the loss.
     a.values.set(a.tables.params.round[0], 900);
     a.clock.left = 61_500;
-    assert.match(JSON.parse(a.render(false, 0, "changed")).body, /\nLeft: 1:02$/);
-    assert.doesNotMatch(JSON.parse(a.render(true, 0, "changed")).body, /Left/, "paused, no countdown");
+    assert.match(a.render(false).body!, /\nLeft: 1:02$/);
+    assert.doesNotMatch(a.render(true).body!, /Left/, "paused, no countdown");
     a.clock.left = undefined;
     a.clock.now = 900_000;
-    assert.match(JSON.parse(a.render(true, 0, "changed")).body, /\nLost$/);
+    assert.match(a.render(true).body!, /\nLost$/);
 
     // The sink shows each input's stock against what a run needs, waits for them, and shows the organizer's win,
-    // asking for the points cue.
+    // playing the points cue.
     const sink = await load("adapter-sink-rg_box.js");
     sink.values.set(sink.tables.params.duration[0], 2000);
     sink.values.set(sink.tables.state.in1[0], 8);
     sink.values.set(sink.tables.params.in1Amount[0], 2);
     sink.values.set(sink.tables.state.stock1[0], 1);
-    const waiting = JSON.parse(sink.render(false));
+    const waiting = (sink.render(false));
     assert.equal(waiting.title, "A / sink");
     assert.equal(waiting.body, "green: 1/2\nIdle\nCompleted: 0");
     assert.deepEqual(waiting.buttons.primary, { label: "Start", enabled: false });
@@ -193,32 +224,15 @@ test("the routing game's rg_box adapters render the box screen and make only sta
     // won is only raised and tested with atLeast, so it is an LVar (docs/state.md#how-a-value-is-kept), kind 3.
     assert.equal(sink.tables.global.won[1], 3);
     sink.lvars.set(sink.tables.global.won[0], 1);
-    const won = JSON.parse(sink.render(false));
-    assert.match(won.body, /\nWON$/);
-    assert.deepEqual(won.sound, { cue: "points", id: "won" });
+    const won = (sink.render(false));
+    assert.match(won.body!, /\nWON$/);
+    assert.deepEqual(won.sounds, ["points"]);
+    assert.deepEqual(sink.render(false).sounds, [], "the win's cue plays once");
     sink.values.set(sink.tables.params.round[0], 900);
     sink.clock.now = 900_000;
-    assert.match(JSON.parse(sink.render(true)).body, /\nWON$/, "a won round stays won when its time runs out");
+    assert.match(sink.render(true).body!, /\nWON$/, "a won round stays won when its time runs out");
   } finally {
     await rm(out, { recursive: true, force: true });
   }
 });
 
-test("the routing game's copy of the rg_box screen helper is devices/rg_box/screen.js with its types", async () => {
-  // The folder holds its own copy, so that `tet test` and `tet studio` open it alone (docs/screens.md).
-  const devices = new URL("../../../devices/rg_box/", import.meta.url);
-  const copy = await readFile(fileURLToPath(new URL("../../games/routing-game/rg-box-screen.ts", import.meta.url)), "utf8");
-  const types = await readFile(fileURLToPath(new URL("screen.d.ts", devices)), "utf8");
-  for (const declaration of types.match(/^export interface [^]*?^}$/gm)!)
-    assert.ok(copy.includes(declaration), `the copy declares ${declaration.split("\n")[0]}`);
-
-  const module = (text: string) => import("data:text/javascript," + encodeURIComponent(text)) as
-    Promise<{ screen(view: object): string }>;
-  const original = await import(new URL("screen.js", devices).href) as { screen(view: object): string };
-  const copied = await module(ts.transpileModule(copy, { compilerOptions: { target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.ESNext } }).outputText);
-  const panel = { title: "t", body: "b", buttons: { primary: { label: "p", enabled: false }, back: { label: "x" } } };
-  for (const view of [{}, { ...panel, card: [{ try: ["primary"], repeat: 2 }], sound: { cue: "points", id: "won" },
-    status: { label: "A", countdownSeconds: 3 }, popup: panel, extra: 1 }])
-    assert.equal(copied.screen(view), original.screen(view));
-});

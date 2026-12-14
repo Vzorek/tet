@@ -4,8 +4,8 @@ import type { ghost } from "./game.js";
 // Device type "generic": the hardware's "button" reading is any of the navigator's four buttons held.
 defineAdapter<typeof ghost>(game => ({
   on: {},
-  render() {
-    return `angry=${game.state.angry.get()}`;
+  render(_event, api) {
+    api.text(`angry=${game.state.angry.get()}`);
   },
 }));
 

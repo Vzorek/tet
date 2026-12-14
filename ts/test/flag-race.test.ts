@@ -64,19 +64,19 @@ test("flag-race builds as a partial-root package of the format version: a claim 
     assert.equal(await readFile(join(dir, "adapter-player-logic-v2.1.js"), "utf8"), logic);
     assert.match(logic, /left_enter_pressed: function/);
     assert.match(logic, /right_enter_pressed: function/);
-    assert.match(logic, /y \* 10 \+ x/);
-    assert.match(logic, /\{ status: statusLeds\.join\(""\), display: displayLeds\.join\(""\) \}/);
+    assert.match(logic, /api\.status\.fill\(team\)/);
+    assert.match(logic, /api\.display\.set\(x, y, team\)/);
 
-    // The RoboDeck's BOOT and the D-pad's up, and its panel as a palette and runs of pixels.
+    // The RoboDeck's BOOT and the D-pad's up, and its panel's rectangles.
     const deck = await readFile(join(dir, "adapter-player-robodeck.js"), "utf8");
     assert.match(deck, /boot: function/);
     assert.match(deck, /up_pressed: function/);
-    assert.match(deck, /\{ palette: palette\.join\(""\), pixels: pixels \}/);
+    assert.match(deck, /api\.panel\.rect\(0, 0, 64, 6, team\)/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
 // The RoboDeck's adapter has a colour for each of the setup's up to eight teams, the Logic board's: for every team and
-// winner, a render shows its colour.
+// winner, a render draws its colour on the panel.
 test("flag-race's RoboDeck adapter draws each of eight teams and winners in the Logic board's colour", async () => {
   const games = fileURLToPath(new URL("../../games/flag-race/", import.meta.url));
   const source = (name: string) => readFile(join(games, name), "utf8");
@@ -86,18 +86,26 @@ test("flag-race's RoboDeck adapter draws each of eight teams and winners in the 
 
   const module = (text: string) => "data:text/javascript," + encodeURIComponent(
     ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText);
-  const screen = module(await source("robodeck-screen.ts"));
   const authoring = module("export const defineAdapter = make => { globalThis.flagRaceDeck = make; };");
-  await import(module(deckSource.replace('"../authoring.js"', JSON.stringify(authoring)).replace('"./robodeck-screen.js"', JSON.stringify(screen))));
+  await import(module(deckSource.replace('"../authoring.js"', JSON.stringify(authoring))));
   const make = (globalThis as any).flagRaceDeck;
-  const list = JSON.parse(colours(deckSource).replace(/(\w+):/g, '"$1":')) as { r: number; g: number; b: number }[];
-  const hex = ({ r, g, b }: { r: number; g: number; b: number }) => [r, g, b].map(v => v.toString(16).padStart(2, "0")).join("");
-  const value = (n: number) => ({ get: () => n });
+  const list = new Function(`return ${colours(deckSource)};`)() as number[];
+  const value = (n: number | boolean) => ({ get: () => n });
+  // The panel calls of one render, as `name(arguments)`.
+  const drawn = (adapter: any) => {
+    const calls: string[] = [];
+    const panel = Object.fromEntries(["set", "rect", "fill"].map(name => [name, (...args: number[]) => { calls.push(`${name}(${args})`); }]));
+    adapter.render({ kind: "changed" }, { panel, text() {} }, {}, 0);
+    return calls;
+  };
 
   for (let team = 0; team < 8; team++) {
-    const playing = make({ params: { team: value(team) }, state: { finished: value(0), winner: value(0), carrying: value(1) } });
-    assert.equal(JSON.parse(playing.render(false)).palette, "000000" + hex(list[team]) + "ffffff", `team ${team}`);
-    const won = make({ params: { team: value(0) }, state: { finished: value(1), winner: value(team), carrying: value(0) } });
-    assert.deepEqual(JSON.parse(won.render(false)), { palette: "000000" + hex(list[team]), pixels: "4096b" }, `winner ${team}`);
+    const playing = make({ params: { team: value(team) }, paused: value(false),
+      state: { finished: value(0), winner: value(0), carrying: value(1) } });
+    assert.deepEqual(drawn(playing), ["fill(0)", `rect(0,0,64,6,${list[team]})`, `rect(14,14,4,44,${0xffffff})`,
+      `rect(18,14,32,20,${list[team]})`], `team ${team}`);
+    const won = make({ params: { team: value(0) }, paused: value(false),
+      state: { finished: value(1), winner: value(team), carrying: value(0) } });
+    assert.deepEqual(drawn(won), [`fill(${list[team]})`], `winner ${team}`);
   }
 });

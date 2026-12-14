@@ -12,5 +12,5 @@ export async function loadEngine(): Promise<GameCompilerHost["loadLogic"]> {
   const path = process.env.TET_ENGINE ? resolve(process.env.TET_ENGINE) : built;
   if (!process.env.TET_ENGINE && !existsSync(path)) return undefined;
   const engine = await (await import(pathToFileURL(path).href)).default();
-  return (classes, arenaBytes) => engine.loadLogic(classes, arenaBytes);
+  return (classes, arenaBytes, deviceType) => engine.loadLogic(classes, arenaBytes, deviceType ?? "");
 }

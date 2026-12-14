@@ -13,7 +13,7 @@ export function checkExpectations(frame, actions, value) {
         !Number.isInteger(e.device) ||
         e.device < 0 ||
         e.device >= frame.devices.length ||
-        !["shown", "state", "status", "error", "problem"].includes(e.field)
+        !["shown", "told", "state", "status", "error", "problem"].includes(e.field)
       )
         throw Error("Invalid device assertion " + index);
       actual = frame.devices[e.device][e.field];

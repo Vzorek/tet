@@ -13,6 +13,7 @@
 #include "bricks/tet/console_views.hpp"
 #include "bricks/tet/failure_log.hpp"
 #include "bricks/tet/node.hpp"
+#include "bricks/tet/render_api.hpp"
 #include "bricks/tet/root_role.hpp"
 #include "bricks/tet/words.hpp"
 #include "../../common/blink_leds.hpp"
@@ -301,15 +302,14 @@ struct Light {
 };
 
 /**
- * The serial console as the board's hardware. `in <event>` posts a named event; each render tick's result is printed
- * as `TET OUTPUT <ms> <output>` when it changes, and a hard error as `TET ERROR <Name>` when it starts or changes,
- * instead of the output. Its physical readings are placeholders a bench script sets with `set <reading> <value>`: a
+ * The serial console as the board's hardware. `in <event>` posts a named event. Its render API (`bind`) is `text(s)`,
+ * printed as `TET OUTPUT <ms> <text>` when it changes (`null` when a run ends), and a hard error as
+ * `TET ERROR <Name>` when it starts or changes. Its physical readings are placeholders a bench script sets with `set <reading> <value>`: a
  * `button` (0 or 1, from 0) and a `battery` percentage (from 100), until a board reads a real button and battery.
  */
 class ConsoleHardware {
   public:
     using Events = bricks::utility::type_list::type<Tap, Light>;
-    using State = std::optional<std::string>;
 
     template <typename Event>
     void on(std::function<void(const Event&)> handler) {
@@ -321,16 +321,14 @@ class ConsoleHardware {
         return post<Tap>(name) || post<Light>(name);
     }
 
-    void apply(const State& state) {
-        const auto output = state.value_or("null");
+    /// The s3-root's render API, written out by hand: text only (docs/screens.md).
+    void bind(bricks::tet::RenderApi& api) {
+        api.method("text", [this](std::string text) { show(text); });
+    }
 
-        if (!m_error && output == m_shown)
-            return;
-
-        m_error.reset();
-        m_shown = output;
-        printf("TET OUTPUT %llu %s\n", now_ms(), output.c_str());
-        fflush(stdout);
+    /// A run ends or begins: its text is none.
+    void reset() {
+        show("null");
     }
 
     /// The console has no card reader.
@@ -367,16 +365,28 @@ class ConsoleHardware {
         fflush(stdout);
     }
 
-    void error(bricks::tet::Error error) {
+    void error(std::optional<bricks::tet::Error> error) {
         if (m_error == error)
             return;
 
         m_error = error;
-        printf("TET ERROR %s\n", std::string(bricks::tet::name(error)).c_str());
-        fflush(stdout);
+
+        if (error) {
+            printf("TET ERROR %s\n", std::string(bricks::tet::name(*error)).c_str());
+            fflush(stdout);
+        }
     }
 
   private:
+    void show(const std::string& text) {
+        if (text == m_shown)
+            return;
+
+        m_shown = text;
+        printf("TET OUTPUT %llu %s\n", now_ms(), text.c_str());
+        fflush(stdout);
+    }
+
     std::tuple<std::function<void(const Tap&)>, std::function<void(const Light&)>> m_handlers;
     std::string m_shown = "?";
     std::optional<bricks::tet::Error> m_error;
@@ -481,7 +491,7 @@ void print_status(Node& node, bool is_root) {
     printf(" heap=%u minheap=%u block=%u internal=%u mininternal=%u psram=%u/%u journal=%u/%uB stack=%u loop_us=%lld "
            "uptime=%llu reset=%d failures=%u dropped=%lu "
            "problem=\"%s\" warning=\"%s\" "
-           "node_us=%lld tick_us=%lld command_us=%lld output=%s\n",
+           "node_us=%lld tick_us=%lld command_us=%lld\n",
            static_cast<unsigned>(esp_get_free_heap_size()), static_cast<unsigned>(esp_get_minimum_free_heap_size()),
            static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)),
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
@@ -492,8 +502,7 @@ void print_status(Node& node, bool is_root) {
            static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)), stats.longest_loop_us,
            now_ms(), static_cast<int>(esp_reset_reason()), static_cast<unsigned>(failures().used()),
            static_cast<unsigned long>(failures().dropped()), node.problem().c_str(), node.warning().c_str(),
-           stats.longest_node_us, stats.longest_tick_us, stats.command_us,
-           node.render(now_ms()).value_or("null").c_str());
+           stats.longest_node_us, stats.longest_tick_us, stats.command_us);
     fflush(stdout);
     stats.longest_loop_us = stats.longest_node_us = stats.longest_tick_us = 0;
 }
@@ -644,6 +653,11 @@ class Console {
 
         if (name == "status") {
             print_status(*m_node, m_is_root);
+            return;
+        }
+
+        if (name == "state") {
+            printf("TET STATE %s\n", m_node->state_text().c_str());
             return;
         }
 

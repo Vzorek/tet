@@ -7,7 +7,7 @@ defineAdapter<typeof game>(game => ({
     off: () => game.events.off(),
     on: () => game.events.on(),
   },
-  render() {
-    return `lights=${game.global.lights.get()}`;
+  render(_event, api) {
+    api.text(`lights=${game.global.lights.get()}`);
   },
 }));

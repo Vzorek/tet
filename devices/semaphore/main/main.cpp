@@ -13,6 +13,7 @@
 #include "bricks/tet/console_views.hpp"
 #include "bricks/tet/failure_log.hpp"
 #include "bricks/tet/node.hpp"
+#include "bricks/tet/render_api.hpp"
 #include "bricks/tet/root_role.hpp"
 #include "bricks/tet/words.hpp"
 #include "../../common/corrections_console.hpp"
@@ -333,9 +334,10 @@ using SwitchEvents = bricks::utility::type_list::type<
 /**
  * The serial console and the two buttons as the board's hardware. The buttons' gestures are events (`sw1_clicked`,
  * `chord` with its mask `buttons`, ...) and their statuses readings (`sw1`, `sw2`: 0 released, 1 pressed, 2 held past half
- * a second); `in <event> [<buttons>]` posts any event by its name, a chord with its mask in hex. Each render tick's result is printed as `TET OUTPUT <ms> <output>` when it
- * changes, and lights the LEDs if it is an array of 12 colours (`decode_leds`); a hard error is printed as `TET ERROR <Name>`
- * when it starts or changes, instead of the output, and turns the LEDs red. A `battery`
+ * a second); `in <event> [<buttons>]` posts any event by its name, a chord with its mask in hex. Its render API
+ * (`bind`) is `leds.set(i, colour)` and `leds.fill(colour)`, which set the game's colours under the board's own
+ * indications (`Lamps`), and `text(s)`, printed as `TET OUTPUT <ms> <text>` when it changes (`null` when a run ends); a
+ * hard error is printed as `TET ERROR <Name>` when it starts or changes, and turns the LEDs red until it is over. A `battery`
  * percentage (from 100) is a placeholder a bench script sets with `set battery <value>`, until a board reads its battery.
  */
 class ConsoleHardware {
@@ -343,8 +345,6 @@ class ConsoleHardware {
     using Events = bricks::utility::type_list::concat_t<bricks::utility::type_list::type<Tap, Light>, SwitchEvents<0>,
                                                       SwitchEvents<1>,
                                                       bricks::utility::type_list::type<Chord>>;
-    using State = std::optional<std::string>;
-
     explicit ConsoleHardware(Leds& leds) : m_leds(leds) {}
 
     template <typename Event>
@@ -387,18 +387,18 @@ class ConsoleHardware {
         ++m_version;
     }
 
-    void apply(const State& state) {
-        const auto output = state.value_or("null");
+    /// The semaphore's render API, written out by hand (docs/screens.md#the-semaphore).
+    void bind(bricks::tet::RenderApi& api) {
+        api.method("text", [this](std::string text) { show(text); });
+        api.group("leds")
+            .method("set", [this](double index, double colour) { m_leds.set(index, colour); })
+            .method("fill", [this](double colour) { m_leds.fill(colour); });
+    }
 
-        if (!m_error && output == m_shown)
-            return;
-
-        m_error.reset();
-        m_shown = output;
-        m_leds.error(false);
-        m_leds.game(bricks::tet::semaphore::decode_leds(state ? std::optional<std::string_view>(*state) : std::nullopt));
-        printf("TET OUTPUT %llu %s\n", now_ms(), output.c_str());
-        fflush(stdout);
+    /// A run ends or begins: the game's colours go dark, and its text is none.
+    void reset() {
+        m_leds.game({});
+        show("null");
     }
 
     /// The console has no card reader.
@@ -433,21 +433,33 @@ class ConsoleHardware {
         fflush(stdout);
     }
 
-    void error(bricks::tet::Error error) {
+    void error(std::optional<bricks::tet::Error> error) {
         if (m_error == error)
             return;
 
         m_error = error;
-        m_leds.error(true);
-        printf("TET ERROR %s\n", std::string(bricks::tet::name(error)).c_str());
-        fflush(stdout);
+        m_leds.error(error.has_value());
+
+        if (error) {
+            printf("TET ERROR %s\n", std::string(bricks::tet::name(*error)).c_str());
+            fflush(stdout);
+        }
     }
 
   private:
+    void show(const std::string& text) {
+        if (text == m_shown)
+            return;
+
+        m_shown = text;
+        printf("TET OUTPUT %llu %s\n", now_ms(), text.c_str());
+        fflush(stdout);
+    }
+
     /// By the event's name; a chord's is given its mask.
     std::map<std::string_view, std::function<void(bricks::buttons::Mask)>, std::less<>> m_handlers;
     Leds& m_leds;
-    std::string m_shown = "?";
+    std::string m_shown = "?"; ///< The text last printed.
     std::optional<bricks::tet::Error> m_error;
     bricks::buttons::Statuses m_buttons{};
     std::int32_t m_battery = 100;
@@ -549,14 +561,13 @@ void print_status(Node& node, bool is_root) {
 
     printf(" heap=%u minheap=%u block=%u stack=%u loop_us=%lld uptime=%llu reset=%d failures=%u dropped=%lu "
            "problem=\"%s\" warning=\"%s\" "
-           "node_us=%lld tick_us=%lld command_us=%lld output=%s\n",
+           "node_us=%lld tick_us=%lld command_us=%lld\n",
            static_cast<unsigned>(esp_get_free_heap_size()), static_cast<unsigned>(esp_get_minimum_free_heap_size()),
            static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)),
            static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)), stats.longest_loop_us, now_ms(),
            static_cast<int>(esp_reset_reason()), static_cast<unsigned>(failures().used()),
            static_cast<unsigned long>(failures().dropped()), node.problem().c_str(), node.warning().c_str(),
-           stats.longest_node_us, stats.longest_tick_us, stats.command_us,
-           node.render(now_ms()).value_or("null").c_str());
+           stats.longest_node_us, stats.longest_tick_us, stats.command_us);
     fflush(stdout);
     stats.longest_loop_us = stats.longest_node_us = stats.longest_tick_us = 0;
 }
@@ -707,6 +718,11 @@ class Console {
 
         if (name == "status") {
             print_status(*m_node, m_is_root);
+            return;
+        }
+
+        if (name == "state") {
+            printf("TET STATE %s\n", m_node->state_text().c_str());
             return;
         }
 

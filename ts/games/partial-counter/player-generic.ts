@@ -4,7 +4,7 @@ import type { player } from "./game.js";
 // Device type "generic": one button records a discovery. Nothing renders.
 defineAdapter<typeof player>(game => ({
   on: { discover: () => game.events.discover() },
-  render() {
-    return "";
+  render(_event, api) {
+    api.text("");
   },
 }));

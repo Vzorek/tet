@@ -4,9 +4,9 @@ import type { pack } from "./game.js";
 // Device type "generic": the ticks are the runtime's; the hardware's "button" reading is the trigger.
 defineAdapter<typeof pack>(game => ({
   on: {},
-  render() {
-    return `charge=${game.state.charge.get()} shots=${game.state.shots.get()} station=${game.state.station.get()} ` +
-      `left=${game.state.left.get()}`;
+  render(_event, api) {
+    api.text(`charge=${game.state.charge.get()} shots=${game.state.shots.get()} station=${game.state.station.get()} ` +
+      `left=${game.state.left.get()}`);
   },
 }));
 

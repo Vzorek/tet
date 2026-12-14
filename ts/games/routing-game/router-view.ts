@@ -1,5 +1,4 @@
-import type { Adapter, AdapterGame, AdapterInput, AdapterValue, GuestRefusal, GuestType } from "../authoring.js";
-import { screen } from "./rg-box-screen.js";
+import type { Adapter, AdapterGame, AdapterInput, AdapterValue } from "../authoring.js";
 
 /*
  * What the three router classes' device adapters share: a router as they show it, the `generic` one-line render and the
@@ -81,10 +80,11 @@ function stored(router: Router): Store[] {
  * `generic`: the hardware event `tick` makes `start` while its guard would hold; the render is one text line, with the
  * round's time left while it runs, and its end.
  */
-export function lineAdapter(read: () => Router, start: () => AdapterInput): Adapter {
+export function lineAdapter(read: () => Router, start: () => AdapterInput, game: AdapterGame<unknown>): Adapter {
   return {
     on: { tick: () => read().ready ? start() : undefined },
-    render(paused) {
+    render(_event, api) {
+      const paused = game.paused.get();
       const router = read();
       const stores = stored(router).filter(store => store.colour > 0);
       let line = `${paused ? "paused " : ""}${letters.charAt(router.letter)} ${router.role}`;
@@ -93,7 +93,7 @@ export function lineAdapter(read: () => Router, start: () => AdapterInput): Adap
       const left = paused ? undefined : router.left;
       if (left !== undefined) line += ` left=${clock(left)}`;
       const end = outcome(router);
-      return end ? `${line} ${end}` : line;
+      api.text(end ? `${line} ${end}` : line);
     },
   };
 }
@@ -104,40 +104,43 @@ export function lineAdapter(read: () => Router, start: () => AdapterInput): Adap
  * `handle_tick`; the Start button (`primary`) is a manual attempt of the same `start`, enabled while its guard would
  * hold. The body shows the round's time left while it runs, and its end: the win, or a loss once its time ran out.
  * Details (`secondary`) opens a recipe popup that Close (`back`) closes; neither makes an event. A truck card's tap
- * is one visit, which its onEnter decides; when it is done the screen says what it was and asks for a cue while the card
- * is on the reader: the drop cue for a refused visit, the error cue for a crash (the router's `crashes` grew), the accept
- * cue otherwise.
+ * is one visit, which its onEnter decides; when it is done the screen says what it was while the card is on the reader,
+ * and plays a cue: the drop cue for a refused visit, the error cue for a crash (the router's `crashes` grew), the accept
+ * cue otherwise. The win plays the points cue once.
  */
-export function boxAdapter(read: () => Router, start: () => AdapterInput, time: () => number): Adapter {
-  let details = false;
-  // The last visit's outcome, shown while its card is on the reader, and a number per visit for its cue's id.
-  let visit: { text: string; cue: "accept" | "drop" | "error" } | undefined;
-  let visits = 0;
-  // The router's crashes when it last rendered: a visit that raised them crashed its truck.
-  let crashes: number | undefined;
-
-  function visited(refused: GuestRefusal | undefined, crashed: boolean) {
-    ++visits;
-    if (refused) return { text: "Refused", cue: "drop" as const };
-    return crashed ? { text: "Crashed", cue: "error" as const } : { text: "", cue: "accept" as const };
-  }
-
+export function boxAdapter(read: () => Router, start: () => AdapterInput, game: AdapterGame<unknown>):
+  Adapter<unknown, "rg_box"> {
   const attempt = () => read().ready ? start() : undefined;
 
   return {
+    // Whether the popup is open; the last visit's outcome, shown while its card is on the reader; the router's
+    // crashes when it last rendered, -1 before the first render: a visit that raised them crashed its truck; and
+    // whether the win's cue played.
+    context: { details: false, visit: "", crashes: -1, cheered: false },
     on: {
       tick: attempt,
       // The popup is modal: its buttons replace the main panel's.
-      primary: () => details ? undefined : attempt(),
-      secondary() { details = true; },
-      back() { details = false; },
+      primary: (_now, _parameters, ctx) => ctx.details ? undefined : attempt(),
+      secondary(_now, _parameters, ctx) { ctx.details = true; },
+      back(_now, _parameters, ctx) { ctx.details = false; },
     },
-    render(paused, _now, reason, guestType?: GuestType, _guestId?, guestRefused?: GuestRefusal) {
+    render(event, api, ctx) {
+      const paused = game.paused.get();
       const router = read();
       const letter = letters.charAt(router.letter);
-      if (reason === "guestDone") visit = visited(guestRefused, crashes !== undefined && router.crashes > crashes);
-      else if (guestType === undefined) visit = undefined;
-      crashes = router.crashes;
+      if (event.kind === "guestDone") {
+        const crashed = ctx.crashes >= 0 && router.crashes > ctx.crashes;
+        ctx.visit = event.guest.refused ? "Refused" : crashed ? "Crashed" : "";
+        api.playSound(event.guest.refused ? "drop" : crashed ? "error" : "accept");
+      } else if (!game.guest.get()) {
+        ctx.visit = "";
+      }
+      ctx.crashes = router.crashes;
+
+      if (router.won && !ctx.cheered) {
+        ctx.cheered = true;
+        api.playSound("points");
+      }
 
       let body = paused ? "Paused\n" : "";
       for (const store of stored(router)) {
@@ -147,31 +150,29 @@ export function boxAdapter(read: () => Router, start: () => AdapterInput, time: 
       body += `\nCompleted: ${router.completed}`;
       const left = paused ? undefined : router.left;
       if (left !== undefined) body += `\nLeft: ${clock(left)}`;
-      if (visit?.text) body += `\n${visit.text}`;
+      if (ctx.visit) body += `\n${ctx.visit}`;
       const end = outcome(router);
       if (end) body += `\n${end === "WON" ? "WON" : "Lost"}`;
       const remaining = router.busy && router.due !== undefined
-        ? Math.max(0, Math.ceil((router.due - time()) / 1000)) : undefined;
-      // The visit on the reader asks for its cue; else every router asks for the win's, once (its id is the same).
-      const sound = visit ? { cue: visit.cue, id: `visit${visits}` }
-        : router.won ? { cue: "points" as const, id: "won" } : undefined;
-      return screen({
-        title: `${letter} / ${router.role}`,
-        body,
-        status: { label: letter, countdownSeconds: remaining },
-        popup: details ? {
-          title: `Process / ${router.role}`,
-          body: `Duration: ${Math.floor(router.duration / 1000)}s\nInput: ` +
-            (router.inputs.map(input => input.amount).join(" + ") || "none") +
-            `\nOutput: ${router.output ? router.output.amount : "none"}`,
-          buttons: { back: { label: "Close", enabled: !paused } },
-        } : undefined,
-        sound,
-        buttons: {
-          primary: { label: router.busy ? "Running" : "Start", enabled: !paused && router.ready },
-          secondary: { label: "Details", enabled: !paused },
-        },
-      });
+        ? Math.max(0, Math.ceil((router.due - game.time.get()) / 1000)) : undefined;
+
+      api.screen.title(`${letter} / ${router.role}`);
+      api.screen.body(body);
+      api.screen.status(letter, remaining);
+      api.screen.button("primary", router.busy ? "Running" : "Start", !paused && router.ready);
+      api.screen.button("secondary", "Details", !paused);
+      api.screen.button("back", "");
+      if (ctx.details) {
+        api.screen.popup(`Process / ${router.role}`, `Duration: ${Math.floor(router.duration / 1000)}s\nInput: ` +
+          (router.inputs.map(input => input.amount).join(" + ") || "none") +
+          `\nOutput: ${router.output ? router.output.amount : "none"}`);
+        api.screen.popupButton("back", "Close", !paused);
+      } else {
+        api.screen.closePopup();
+      }
+
+      // The countdown runs on the box's own; a frame a second keeps the body's time left in step.
+      return left !== undefined || remaining !== undefined ? 1000 : undefined;
     },
   };
 }

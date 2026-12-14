@@ -156,14 +156,14 @@ void live() {
 void warnings() {
     ScriptedRoot root;
     root.replies = {{"status", status + " problem=\"a \"b\" c\" warning=\"invariant \"hp\" does not hold: device 020000000003; "
-                                        "conflicts: 1\" node_us=5 output={\"a\":\"b\"}"}};
+                                        "conflicts: 1\" node_us=5"}};
     RootProxy proxy(root);
     const auto told = proxy.execute("op=status");
     assert(told.status == 200 && told.body.find("\"problem\":\"a \\\"b\\\" c\"") != std::string::npos);
     assert(told.body.find("\"warning\":\"invariant \\\"hp\\\" does not hold: device 020000000003; conflicts: 1\"") !=
            std::string::npos);
 
-    for (const auto* rest : {" problem=\"\" warning=\"\" output=null", ""}) {
+    for (const auto* rest : {" problem=\"\" warning=\"\"", ""}) {
         root.replies = {{"status", status + rest}};
         assert(proxy.execute("op=status").body.find("\"problem\":\"\",\"warning\":\"\"") != std::string::npos);
     }

@@ -12,7 +12,7 @@ import { partialGoldenSource } from "./partial-golden-source.js";
 // docs/rules.md: the build decides which classes advertise and which keep a neighbor table, and
 // each interaction's timing, and records them in the package.
 
-const adapter = `(function(n) { n.adapter(function() { return []; }); n.renderer(function() { return ""; }); })(__mjaculusModules["tet-bayou"]);\n`;
+const adapter = `(function(n) { n.adapter(function() { return []; }); n.renderer(function() {}); })(__mjaculusModules["tet-bayou"]);\n`;
 
 /** The partial golden game with its `definePackage` call replaced by `definition`. */
 function game(definition: string): string {

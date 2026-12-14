@@ -356,14 +356,12 @@ void print_status(Node& node, bool is_root) {
         printf("%02x:%u,", kind, count);
 
     printf(" heap=%u minheap=%u block=%u stack=%u loop_us=%lld uptime=%llu reset=%d failures=%u dropped=%lu "
-           "problem=\"%s\" warning=\"%s\" "
-           "output=%s\n",
+           "problem=\"%s\" warning=\"%s\"\n",
            static_cast<unsigned>(esp_get_free_heap_size()), static_cast<unsigned>(esp_get_minimum_free_heap_size()),
            static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)),
            static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)), stats.longest_loop_us, now_ms(),
            static_cast<int>(esp_reset_reason()), static_cast<unsigned>(failures().used()),
-           static_cast<unsigned long>(failures().dropped()), node.problem().c_str(), node.warning().c_str(),
-           node.render(now_ms()).value_or("null").c_str());
+           static_cast<unsigned long>(failures().dropped()), node.problem().c_str(), node.warning().c_str());
     fflush(stdout);
     stats.longest_loop_us = 0;
 }
@@ -510,6 +508,11 @@ class Console {
 
         if (name == "status") {
             print_status(*m_node, m_is_root);
+            return;
+        }
+
+        if (name == "state") {
+            printf("TET STATE %s\n", m_node->state_text().c_str());
             return;
         }
 
@@ -767,12 +770,13 @@ class Console {
                     console_hardware->card_again();
                 }
 
-                console_hardware->poll_cards([&](auto& card, const std::string& input) {
-                    const auto result = node.visit(card, input, now_ms());
-                    // Settle a previous guest event before the next one reads host state. The screen follows once the plan is
-                    // done: only then may the card go.
+                // A card laid on the reader is one visit: the guest enters, and the classes' onEnter decide what it does.
+                console_hardware->poll_cards([&](auto& card) {
+                    const auto result = node.visit(card, "", now_ms());
+                    // Settle the guest's events before the next pass reads host state. The screen follows once the visit
+                    // is done: only then may the card go.
                     node.poll(now_ms());
-                    return bricks::tet::rg_box::card_result(result);
+                    return bricks::tet::rg_box::visit_stopped(result);
                 });
 
                 console.poll();

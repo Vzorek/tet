@@ -1,4 +1,3 @@
-#include "../devices/rg_box/card_workflow.hpp"
 #include "bricks/tet/console_linking.hpp"
 #include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/guests/host.hpp"
@@ -302,7 +301,8 @@ void cards_in_provisioning(Field& field) {
     visit = field.visit(field.a(), card, "load");
     require(visit.outcome == Outcome::Committed && !visit.journaled && at(visit.slot.state, Truck::cargo) == 3);
     // The box adapter's provisioning screen, with the card on the reader.
-    require(field.a().render(field._now) == "prepare " + std::to_string(card.id()));
+    field.a().render(field._now);
+    require(field.a().hardware()._shown == "prepare " + std::to_string(card.id()));
     require(field.visit(field.a(), card, "load").outcome == Outcome::NoEvent);
     field.run(field._now + 4000);
 
@@ -601,15 +601,11 @@ void card_moves_between_hosts(Field& field) {
     visit = field.visit(field.b(), card, "");
     require(visit.outcome == Outcome::Committed && !visit.event_refused && !visit.event_applied && visit.number == 3);
 
-    // A plan (devices/rg_box/card_workflow.hpp) so goes on to the next of a step's events, and does that one once.
-    std::vector<std::string> tried;
-    tet::rg_box::visit_card(tet::rg_box::CardPlan{{{"unload", "inspect"}, 1}}, [&](const std::string& input) {
-        tried.push_back(input);
-        visit = field.visit(field.b(), card, input);
-        return tet::rg_box::card_result(visit);
-    });
-    require(tried.size() == 2 && visit.event_applied && visit.number == 4 &&
-            at(visit.slot.state, Truck::inspections) == 1);
+    // A refused event, then one that applies: the next visit's number is the card's next.
+    visit = field.visit(field.b(), card, "unload");
+    require(visit.outcome == Outcome::Committed && visit.event_refused && visit.number == 3);
+    visit = field.visit(field.b(), card, "inspect");
+    require(visit.event_applied && visit.number == 4 && at(visit.slot.state, Truck::inspections) == 1);
 
     require(box(field.b(), Box::docked) == docked + 4);
 
@@ -1109,13 +1105,16 @@ void guest_on_a_host(Field& field) {
 }
 
 /**
- * The renderer learns of the card on the reader as plain arguments: the type while the hardware reports one, the card id
- * once a visit read it, or why the visit refused it; nothing once the card is gone. The box's renderer shows them.
+ * The render reads the card on the reader as `game.guest`: the type while the hardware reports one, the card id once a
+ * visit read it, or why the visit refused it; nothing once the card is gone. The box's render shows them.
  */
 void rendering_a_visit(Field& field) {
     auto& host = field.a();
     auto& reader = host.hardware();
-    const auto shown = [&] { return host.render(field._now).value_or("none"); };
+    const auto shown = [&] {
+        host.render(field._now);
+        return reader._shown.value_or("none");
+    };
     const auto served = shown();
     require(served.find(' ') == std::string::npos);
 
@@ -1142,21 +1141,23 @@ void rendering_a_visit(Field& field) {
     host.tick(field._now);
     require(reader._shown == served);
 
-    // Once a visit finished, the next tick renders it done, the card free to leave; then it is no longer done.
+    // Once a visit finished, the next tick renders it done (`"guestDone"`), the card free to leave. The box's onEnter
+    // trade with the empty truck was refused, which the host hears over the radio before that tick: both wait, and
+    // each is an event of its own, so the tick after renders the failure (`"tradeFailed"`), which the box counts; the
+    // card is then no longer done.
     reader._guest = tet::GuestType::Card;
     require(field.visit(host, card, "").outcome == Outcome::Committed);
+    field.run(field._now + 1000);
     host.tick(field._now);
     require(reader._shown == served + " card " + std::to_string(card.id()) + " done");
-    // The box's onEnter trade with the empty truck was refused: the render after the visit's is told, and the box
-    // counts it.
-    field.run(field._now + tet::test::Node::render_period_ms);
     host.tick(field._now);
     require(reader._shown == served + " failed 1 card " + std::to_string(card.id()));
     reader._guest.reset();
 
-    // An idle host renders when its period passes, not at every tick: 10 s of ticks every 20 ms.
+    // An idle host whose render asks for no frame renders only when what it reads changes, not at every tick: in 10 s
+    // of ticks every 20 ms, once at most, for what the field's traffic changed.
     host.tick(field._now);
-    const auto renders = reader._renders;
+    const auto renders = host._renders;
 
     for (int i = 0; i < 500; ++i) {
         if (i % 5 == 0)
@@ -1165,16 +1166,16 @@ void rendering_a_visit(Field& field) {
         host.tick(field._now + i % 5 * 20);
     }
 
-    std::cout << "an idle host's renderer: " << reader._renders - renders << " calls in 10 s of 500 ticks\n";
-    require(reader._renders - renders <= 11);
+    std::cout << "an idle host's render: " << host._renders - renders << " calls in 10 s of 500 ticks\n";
+    require(host._renders - renders <= 1);
 
-    // An input renders at the next tick, even one that changes no state: it may change the adapter's own variables.
-    const auto idle = reader._renders;
+    // An input renders at the next tick, even one that changes no state: it may change the render's context.
+    const auto idle = host._renders;
     host.tick(field._now);
-    require(reader._renders == idle);
+    require(host._renders == idle);
     require(!host.input("nothing", field._now));
     host.tick(field._now);
-    require(reader._renders == idle + 1);
+    require(host._renders == idle + 1);
 }
 
 /// A hard error drops a finished visit's "done": the next session's first render is a change.

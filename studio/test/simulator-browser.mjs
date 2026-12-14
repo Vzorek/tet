@@ -62,12 +62,9 @@ try {
   // Another player's dot may lie over hers as they walk; the click is hers all the same.
   await dot("Ann").dispatchEvent("click");
   const box = game.locator(".box.pinned", { hasText: "Ann" });
-  // The god view shows a player's own state; only the root renders a screen.
+  // The god view shows a player's own state; what a device's render shows is the board's, not drawn here.
   await box.locator("pre", { hasText: '"charge"' }).first().waitFor();
-  assert.equal(await box.locator(".rendered").isVisible(), false);
-  // Her semaphore's render is its 12 LEDs, drawn as dots, not as text.
-  await box.locator(".leds").waitFor();
-  assert.equal(await box.locator(".leds span").count(), 12);
+  assert.equal(await box.locator(".rendered, .leds").count(), 0);
   await box.getByRole("button", { name: "Take this player over" }).click();
   await game.locator(".dot.taken").waitFor();
   await page.waitForTimeout(500);

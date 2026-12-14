@@ -8,8 +8,9 @@ defineAdapter<typeof player>(game => ({
     start: () => game.events.start(),
     stop: () => game.events.stop(),
   },
-  render(paused) {
-    return `${paused ? "paused " : ""}t=${game.time.get()} presses=${game.state.presses.get()} ` +
-      `rings=${game.state.rings.get()} ticks=${game.state.ticks.get()} left=${game.state.left.get()}`;
+  render(_event, api) {
+    const paused = game.paused.get();
+    api.text(`${paused ? "paused " : ""}t=${game.time.get()} presses=${game.state.presses.get()} ` +
+      `rings=${game.state.rings.get()} ticks=${game.state.ticks.get()} left=${game.state.left.get()}`);
   },
 }));

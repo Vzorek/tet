@@ -129,6 +129,8 @@ struct Resident {
             config.device_type, config.class_name, MeshNetwork::payload_bytes, index == 0, [this] { return random(); },
             RootType::Full);
         auto& node = *powered->node;
+        // Its board's render API, as the device binds it: an adapter's memory is what it is on the device.
+        node.hardware()._device_type = config.device_type;
         started_session = revisits = 0;
 
         if (!config.identifier.empty())
@@ -787,7 +789,7 @@ std::string Engine::read_frame() const {
         auto* const powered = resident.node();
 
         if (!powered) {
-            out << ",\"status\":" << (resident.config.device ? "\"Off\"" : "\"None\"") << ",\"problem\":\"\",\"active\":false,\"provisioning\":false,\"error\":null,\"shown\":null,\"renders\":0,"
+            out << ",\"status\":" << (resident.config.device ? "\"Off\"" : "\"None\"") << ",\"problem\":\"\",\"active\":false,\"provisioning\":false,\"error\":null,\"shown\":null,\"told\":null,\"renders\":0,"
                    "\"inputsAccepted\":0,\"framesSent\":"
                 << resident.frames << ",\"state\":[],\"fields\":[],\"classIndex\":null}";
             continue;
@@ -800,7 +802,8 @@ std::string Engine::read_frame() const {
             << ",\"provisioning\":" << (node.provisioning() ? "true" : "false")
             << ",\"error\":" << (node.error() ? quote(std::string(tet::name(*node.error()))) : "null")
             << ",\"shown\":" << (hardware._shown ? quote(*hardware._shown) : "null")
-            << ",\"renders\":" << hardware._renders << ",\"inputsAccepted\":" << node._events
+            << ",\"told\":" << (hardware._told.empty() ? "null" : quote(hardware._told.back()))
+            << ",\"renders\":" << node._renders << ",\"inputsAccepted\":" << node._events
             << ",\"framesSent\":" << resident.frames;
         const bayou::SessionGame::State* state = nullptr;
         std::string fields = "[]", class_index = "null";

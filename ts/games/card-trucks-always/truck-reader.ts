@@ -9,7 +9,7 @@ defineAdapter<typeof truck>(game => ({
     visit: () => game.events.visit(),
     inspect: () => game.events.inspect(),
   },
-  render() {
-    return `cargo ${game.state.cargo.get()} delivered ${game.state.delivered.get()}`;
+  render(_event, api) {
+    api.text(`cargo ${game.state.cargo.get()} delivered ${game.state.delivered.get()}`);
   },
 }));

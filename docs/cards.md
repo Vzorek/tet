@@ -94,18 +94,15 @@ adapters: {
 }
 ```
 
-In its `on`, a handler also gets the host's id: `tap: (now, host) => game.events.load()`. A card held to the reader is a `tap`, unless the host's screen [says otherwise](screens.md#the-rg-box).
+A card laid on an RG box's reader is one visit: the card enters, the classes' `onEnter` run, and the new state is written; whatever the screen shows, a popup too. It makes no event of the card's `on`, which only the simulator's `present` names, with an input such as `load`. A handler there also gets the host's id: `load: (now, host) => game.events.load()`.
 
-The host's `render` hears about the card on its reader:
+The host's [`render`](screens.md#renderevent-api-ctx-dt) hears about the card on its reader:
 
-```
-render(paused, now, reason, guestType, guestId, guestRefused, tradeType, tradeFailure)
-```
-
-- **`reason`**: `"guestDone"` when all its visits are over and the card may go. Only then is it sure. `"tradeFailed"` when a trade the host started with the card failed, told by the last two arguments ([screens](screens.md#renderpaused-now-reason)).
-- **`guestType`**: `"card"` while one is there.
-- **`guestId`**: its number, once it is accepted.
-- **`guestRefused`**: why it was refused:
+- **`event.kind`**: `"guestDone"`, with the card as `event.guest`, when all its visits are over and the card may go. Only then is it sure. `"tradeFailed"` when a trade the host started with the card failed, a render of its own after the visit's.
+- **`game.guest.get()`**: the card, `{ type, id, refused }`, while one is there:
+- **`type`**: `"card"`.
+- **`id`**: its number, once it is accepted.
+- **`refused`**: why it was refused:
   - `"NoEvent"`: nothing happened, as no rule allowed it or the game is paused.
   - `"NotHosted"`: not a card for this host.
   - `"Unsupported"`, `"Undersized"`, `"Locked"`: not a card that Tet can use, too small for the class, or write-protected.

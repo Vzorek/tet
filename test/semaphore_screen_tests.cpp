@@ -3,7 +3,6 @@
 #include <cstdlib>
 #include <iostream>
 #include <source_location>
-#include <string>
 
 namespace {
 
@@ -15,16 +14,6 @@ void require(bool condition, std::source_location where = std::source_location::
     }
 }
 
-/// 12 colours as screen.js writes them, LED `lit` in `colour` and the rest dark.
-std::string array(std::size_t lit, const std::string& colour) {
-    std::string out = "[";
-
-    for (std::size_t i = 0; i < 12; ++i)
-        out += std::string(i ? "," : "") + "\"" + (i == lit ? colour : "#000000") + "\"";
-
-    return out + "]";
-}
-
 } // namespace
 
 using namespace bricks::tet::semaphore;
@@ -32,24 +21,23 @@ using namespace bricks::tet::semaphore;
 int main() {
     const Colour mixed{._red = 0x12, ._green = 0xAB, ._blue = 0x0c};
 
-    // A colour for each LED, LED 0 first, in either case and with spaces.
+    // What the render set through `leds`: one LED, all of them; what it does not set stays, and a call out of range
+    // does nothing.
+    Picture picture;
+    picture.set(3, 0x12ab0c);
     Leds expected{};
     expected[3] = mixed;
-    require(decode_leds(array(3, "#12ab0C")) == expected);
-    require(decode_leds(" [ \"#000000\" ,\"#000000\",\"#000000\",\n\"#12AB0c\""
-                        ",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\" ] ") ==
-            expected);
-
-    // Plain text, no render, and anything that is not 12 colours: dark.
-    require(decode_leds("charge=360 beam=0") == Leds{});
-    require(decode_leds(std::nullopt) == Leds{});
-    require(decode_leds(R"(["#ffffff"])") == Leds{});
-    require(decode_leds(array(0, "#ffffff") + "x") == Leds{});
-    require(decode_leds(array(0, "#fffffg")) == Leds{});
-    require(decode_leds(array(0, "ffffff")) == Leds{});
-    require(decode_leds(array(0, "#fff")) == Leds{});
-    require(decode_leds(array(0, "#ffffff").replace(1, 10, "\"#ffffff\",\"#ffffff\",")) == Leds{});
-    require(decode_leds("[") == Leds{});
+    require(picture._leds == expected);
+    picture.set(12, 0xffffff);
+    picture.set(-1, 0xffffff);
+    picture.set(2.5, 0xffffff);
+    picture.set(0, 0x1000000);
+    picture.set(0, -1);
+    require(picture._leds == expected);
+    picture.fill(0x0000ff);
+    Leds blue{};
+    blue.fill(Colour{._blue = 255});
+    require(picture._leds == blue);
 
     // The game's colours are dimmed to `level`; the root's glow, a hard error, its flash as it becomes the root and the
     // organizer's blink go over them, in that order.

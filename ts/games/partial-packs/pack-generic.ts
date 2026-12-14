@@ -10,10 +10,10 @@ defineAdapter<typeof pack>(game => ({
     buy: () => game.events.buy(),
     survey: () => game.events.survey(),
   },
-  render() {
-    return `charge=${game.state.charge.get()} beam=${game.state.beam.get()} shots=${game.state.shots.get()} ` +
+  render(_event, api) {
+    api.text(`charge=${game.state.charge.get()} beam=${game.state.beam.get()} shots=${game.state.shots.get()} ` +
       `cell=${game.state.cell.get()} shielded=${game.state.shielded.get()} points=${game.state.points.get()} ` +
-      `trapped=${game.state.trapped.get()} busted=${game.state.busted.get()}`;
+      `trapped=${game.state.trapped.get()} busted=${game.state.busted.get()}`);
   },
 }));
 

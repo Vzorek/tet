@@ -9,7 +9,7 @@ defineAdapter<typeof charger>(game => ({
     boost: () => game.events.boost(),
     guard: () => game.events.guard(),
   },
-  render() {
-    return `open=${game.state.open.get()} level=${game.state.level.get()} warden=${game.state.warden.get()}`;
+  render(_event, api) {
+    api.text(`open=${game.state.open.get()} level=${game.state.level.get()} warden=${game.state.warden.get()}`);
   },
 }));

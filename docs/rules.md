@@ -252,7 +252,7 @@ A trade that fails changes nothing:
 - **declined**: the request failed on the answer;
 - **no answer**: the neighbor did not answer in time. `onPart` says what each side keeps.
 
-Neither side records a refused or declined trade. The device that started it renders with the reason `"tradeFailed"`, the event that started it and why ([screens](screens.md#renderpaused-now-reason)). Count failures there, in a variable of the adapter.
+Neither side records a refused or declined trade. The device that started it renders with the event `"tradeFailed"`, the event that started the trade and why ([screens](screens.md#renderevent-api-ctx-dt)). Count failures there, in the render's [context](screens.md#the-context).
 
 NOTE: a trade that is still open with a neighbor cannot be started again. A fifth open trade that a device starts gives up its oldest. A device that answers with all four taken leaves the offer unanswered, and the other sends it again. The end of a trade stays on the device; with a partial root, trading needs no root.
 

@@ -65,8 +65,8 @@ root to say so. `ts/test/ghostbuster.test.ts` checks the package and its rules.
 between two box hosts and an office root, full and partial: state continuity and the
 root's card views, removal during every write of a visit, a host dying before its
 record, host reboot, refused cards, a held card as its host's neighbor, and guest requests through a host's outbox until
-it is full. It prints the host RAM of a guest class, and how often an idle host's renderer
-runs ([presentation](../docs/screens.md)). See [guests](../docs/cards.md).
+it is full. It prints the host RAM of a guest class, and how often an idle host's render
+runs ([presentation](../docs/screens.md)); a visit whose trade failed renders `"guestDone"`, then `"tradeFailed"`. See [guests](../docs/cards.md).
 
 `session_control_schwi_tests` runs `Device` over real Chronicler, Flood and Schwi with
 receiver-side loss, sending through an `Airtime` budget as `Node` does. It measures
@@ -172,8 +172,8 @@ through `Node` over the Schwi radio in the default mode: sixteen routers, truck 
 NTAG213 cards, a crash, a refused early `finish` and a win every router shows, the twelve
 out of the root's reach too, with the root's view of every router equal to its state.
 `routing_game_rg_box_tests` plays a short round with one router on the routing box's
-`rg_box` adapter, linked by its identifier: its screen, touch buttons and card workflow
-([RG box](../docs/devices.md)).
+`rg_box` adapter, linked by its identifier: what its render sets on the screen and the sounds it plays, its touch
+buttons, and a card visit each tap ([RG box](../docs/screens.md#the-rg-box)).
 
 Runtime tests read the `package.bin` that CMake builds with the TypeScript CLI
 (`read_package` in `support/runtime_packages.hpp`). The scoped example's setup keys
@@ -294,7 +294,9 @@ refuse their buttons while the organizer's still work; a device and the root res
 their journals; and a device filling an 8-sector journal stops with `Error::StorageFull`,
 indicated on every tick, until a new session clears it. Every host test runs `Node` as
 `tet::test::Node`, on the recording hardware of
-[`support/recording_hardware.hpp`](support/recording_hardware.hpp).
+[`support/recording_hardware.hpp`](support/recording_hardware.hpp), which binds every device type's render API and
+keeps the text a render set and the other calls; [`support/rendered.hpp`](support/rendered.hpp) renders once for a
+test.
 `partial_session_journal_tests` is the same source built on
 [`ForwardingJournal`](support/forwarding_journal.hpp), a second `chronicler::Journal` that
 offers only the concept's API: the device journal and the partial-root runtime compile and play
@@ -319,7 +321,7 @@ that a disconnected, restarted player device keeps its session and phase and is 
 repeated player-device, root and whole-field restarts without losing a record; and
 that u32 session-clock exhaustion stops the session with the hard error `Error::Clock`,
 indicated on the next render tick, without admitting an event. The
-renderer's pause argument is checked along the way.
+render's `game.paused` is checked along the way.
 
 `bayou_relay_tests` and `node_relay_schwi_tests` cover [relays](../docs/radio.md):
 the relay ring's byte capacity, eviction order and dedupe, and carrying uplink and ack frames; then,
@@ -372,8 +374,8 @@ the download time of a 64 KiB game along the line under the airtime budget.
 
 ## RG box native UI
 
-The regular CTest suite includes RG box interaction, screen decoding, native
-status, card workflow and audio asset checks. Its real LVGL shell/modal test is
+The regular CTest suite includes RG box interaction, the screen a render sets
+(`rg_box_screen_tests`), native status and audio asset checks. Its real LVGL shell/modal test is
 a separate headless build, using the firmware's downloaded LVGL 9.4 source:
 
 ```sh

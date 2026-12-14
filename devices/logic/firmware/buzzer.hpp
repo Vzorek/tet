@@ -15,8 +15,9 @@ namespace bricks::tet::logic {
 
 /**
  * The board's piezo, a passive one that sounds at the frequency it is driven at. Driven as Logic_library's Buzzer.cpp
- * drives it: LEDC timer 0 and channel 0, 10 bits, half duty for a tone and none for silence. `play` returns at once;
- * an esp_timer starts each next tone, so a render never waits for a sound.
+ * drives it: LEDC timer 0 and channel 0, 10 bits, half duty for a tone at full volume and none for silence. `play`
+ * returns at once; an esp_timer starts each next tone, so a render never waits for a sound. A tone that `hold` holds
+ * sounds whenever nothing plays: a sound plays over it, and it comes back after.
  */
 class Buzzer {
   public:
@@ -60,6 +61,17 @@ class Buzzer {
         advance();
     }
 
+    /// Holds `hz` at `volume` (0 to 100) until the next; 0 Hz: none.
+    void hold(std::uint16_t hz, std::uint8_t volume) {
+        {
+            std::lock_guard lock(m_mutex);
+            m_held_hz = hz;
+            m_held_duty = static_cast<std::uint32_t>(s_duty * volume / 100);
+        }
+
+        advance();
+    }
+
     bool busy() {
         std::lock_guard lock(m_mutex);
         return m_melody.busy();
@@ -72,6 +84,9 @@ class Buzzer {
     Melody m_melody;
     esp_timer_handle_t m_timer = nullptr;
     std::uint16_t m_hz = 0;
+    std::uint32_t m_duty = 0;
+    std::uint16_t m_held_hz = 0;
+    std::uint32_t m_held_duty = s_duty;
 
     static std::uint64_t now_ms() {
         return static_cast<std::uint64_t>(esp_timer_get_time() / 1000);
@@ -82,14 +97,19 @@ class Buzzer {
         std::lock_guard lock(m_mutex);
         const auto now = now_ms();
         const auto step = m_melody.at(now);
+        // A sound plays over the held tone, which sounds again once the sound is done.
+        const auto playing = m_melody.busy();
+        const auto hz = playing ? step._hz : m_held_hz;
+        const auto duty = hz == 0 ? 0 : playing ? s_duty : m_held_duty;
 
-        if (step._hz != m_hz) {
-            if (step._hz != 0)
-                ESP_ERROR_CHECK_WITHOUT_ABORT(ledc_set_freq(LEDC_LOW_SPEED_MODE, LEDC_TIMER_0, step._hz));
+        if (hz != m_hz || duty != m_duty) {
+            if (hz != 0)
+                ESP_ERROR_CHECK_WITHOUT_ABORT(ledc_set_freq(LEDC_LOW_SPEED_MODE, LEDC_TIMER_0, hz));
 
-            ESP_ERROR_CHECK_WITHOUT_ABORT(ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, step._hz ? s_duty : 0));
+            ESP_ERROR_CHECK_WITHOUT_ABORT(ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, duty));
             ESP_ERROR_CHECK_WITHOUT_ABORT(ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0));
-            m_hz = step._hz;
+            m_hz = hz;
+            m_duty = duty;
         }
 
         esp_timer_stop(m_timer); // Not running is fine.

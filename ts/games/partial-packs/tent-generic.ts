@@ -3,5 +3,5 @@ import type { tent } from "./game.js";
 
 defineAdapter<typeof tent>(game => ({
   on: { pay: () => game.events.pay() },
-  render() { return `paid=${game.state.paid.get()}`; },
+  render(_event, api) { api.text(`paid=${game.state.paid.get()}`); },
 }));

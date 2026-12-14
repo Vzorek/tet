@@ -2,8 +2,6 @@ import { defineAdapter } from "../authoring.js";
 import type { trader } from "./game.js";
 
 // Device type "generic": a button per event.
-let failures = 0;
-let last = "";
 defineAdapter<typeof trader>(game => ({
   on: {
     earn: () => game.events.earn(),
@@ -27,13 +25,14 @@ defineAdapter<typeof trader>(game => ({
     zquote: () => game.events.zquote(),
     zstock: () => game.events.zstock(),
   },
-  render(_paused, _now, reason, _guestType, _guestId, _guestRefused, tradeType, tradeFailure) {
-    // What did not come about is the screen's alone: a failed trade changes no state.
-    if (reason === "tradeFailed") {
-      failures += 1;
-      last = `${tradeType} ${tradeFailure}`;
+  // What did not come about is the screen's alone: a failed trade changes no state.
+  context: { failures: 0, last: "" },
+  render(event, api, ctx) {
+    if (event.kind === "tradeFailed") {
+      ctx.failures += 1;
+      ctx.last = `${event.trade} ${event.failure}`;
     }
-    return `coins=${game.state.coins.get()} gold=${game.state.gold.get()} goods=${game.state.goods.get()} ` +
-      `gems=${game.state.gems.get()} failed=${failures}${last ? ` (${last})` : ""}`;
+    api.text(`coins=${game.state.coins.get()} gold=${game.state.gold.get()} goods=${game.state.goods.get()} ` +
+      `gems=${game.state.gems.get()} failed=${ctx.failures}${ctx.last ? ` (${ctx.last})` : ""}`);
   },
 }));
