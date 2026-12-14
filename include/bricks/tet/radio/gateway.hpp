@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 /**
@@ -20,9 +21,16 @@
  *
  * - `TET RX <base64>`, board to computer, for each message the mesh delivers (`encode_heard`).
  * - `tx <base64>`, computer to board, a message to send (`encode_send`); answered `TET OK tx <free>`.
- * - `hb`, computer to board, every `heartbeat_ms`; answered `TET OK hb <mac> <type> <ms> <free> <frames> <bytes> <dropped>`.
+ * - `hb`, computer to board, every `heartbeat_ms`; answered
+ *   `TET OK hb <mac> <type> <ms> <free> <frames> <bytes> <dropped> <mode>`, the mode 1 for a gateway, 2 for one that also
+ *   plays.
  *
  * Numbers in answers are hexadecimal, as in every `TET OK`.
+ *
+ * The root on the computer is a station of its own on the air, the board's MAC with the locally administered bit flipped
+ * (`root_identity`): the board's mesh sends the root's messages from that alias. A board that also plays (`Board::play`)
+ * is an ordinary device under its own MAC beside it; its messages and the root's pass between the two over the serial
+ * line, not the air.
  */
 namespace bricks::tet::gateway {
 
@@ -40,6 +48,28 @@ inline constexpr std::size_t heard_header_bytes = 24;
 inline constexpr std::size_t send_header_bytes = 9;
 /// The longest line either side writes: a full message's record in base64, and its prefix.
 inline constexpr std::size_t line_bytes = 16 + 4 * ((heard_header_bytes + mesh::payload_bytes + 2) / 3);
+
+/// The bit of a MAC's first byte that marks it locally administered: no maker gives a board such a MAC.
+inline constexpr std::uint64_t locally_administered = std::uint64_t{0x02} << 40;
+
+/// The identity of a root on a computer whose radio is the board `board`: its MAC with the locally administered bit
+/// flipped, set for every MAC a maker gave. A gateway that plays keeps its own MAC for the device it plays.
+inline constexpr std::uint64_t root_identity(std::uint64_t board) {
+    return board ^ locally_administered;
+}
+
+/// The signal strength the board's player and the root on the computer hear each other at: they are in one box.
+inline constexpr std::int8_t local_rssi = -20;
+
+/// A device ID as the mesh's station ID, its first byte most significant.
+inline mesh::StationId station(std::uint64_t id) {
+    mesh::StationId out;
+
+    for (std::size_t i = 0; i < 6; ++i)
+        out.data()[i] = static_cast<std::uint8_t>(id >> 8 * (5 - i));
+
+    return out;
+}
 
 inline constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -234,6 +264,9 @@ template <class Network> class Board {
   public:
     using Print = std::function<void(std::string_view line)>;
 
+    /// Hands a message to the device the board plays.
+    using Player = std::function<void(const mesh::Received&)>;
+
     /// What `hb` reports beside the queue.
     struct Report {
         std::uint64_t mac = 0;
@@ -254,15 +287,15 @@ template <class Network> class Board {
 
         m_heard_computer = now;
         m_computer = true;
-        char answer[96];
+        char answer[128];
 
         if (verb == "hb") {
-            std::snprintf(answer, sizeof answer, "TET OK hb %012llx %.*s %llx %x %llx %llx %llx",
+            std::snprintf(answer, sizeof answer, "TET OK hb %012llx %.*s %llx %x %llx %llx %llx %x",
                           static_cast<unsigned long long>(report.mac), static_cast<int>(report.type.size()),
                           report.type.data(), static_cast<unsigned long long>(now), static_cast<unsigned>(free()),
                           static_cast<unsigned long long>(report.air.frames),
                           static_cast<unsigned long long>(report.air.bytes),
-                          static_cast<unsigned long long>(m_dropped));
+                          static_cast<unsigned long long>(m_dropped), m_player ? 2u : 1u);
             m_print(answer);
             return true;
         }
@@ -284,18 +317,45 @@ template <class Network> class Board {
         }
 
         m_queue.push_back(*send);
+
+        // The device the board plays hears the root at once, over the line, at the next pass.
+        if (m_player)
+            m_played.push_back(*send);
+
         drain();
         std::snprintf(answer, sizeof answer, "TET OK tx %x", static_cast<unsigned>(free()));
         m_print(answer);
         return true;
     }
 
-    /// Each pass: what waits goes to the mesh as it takes it.
+    /// Each pass: what waits goes to the mesh as it takes it, and the root's messages to the device the board plays.
     void poll(std::uint64_t now) {
         if (m_computer && now >= m_heard_computer + silent_ms)
             m_computer = false;
 
         drain();
+
+        for (const auto& send : std::exchange(m_played, {}))
+            m_player->receive(local(m_player->root, send.options, send.payload, now));
+    }
+
+    /**
+     * @brief The board also plays, as the device `self`, beside the root `root` on the computer: the root's messages reach
+     * `player` over the line, at the next `poll`, and `own` hands the player's messages to the root.
+     */
+    void play(std::uint64_t self, std::uint64_t root, Player player) {
+        m_player = Played{.self = station(self), .root = station(root), .receive = std::move(player)};
+    }
+
+    bool plays() const {
+        return m_player.has_value();
+    }
+
+    /// A message of the device the board plays, which it also sends on the air: printed for the root while the computer
+    /// is there, as heard at `local_rssi`.
+    void own(const mesh::SendOptions& options, std::span<const std::uint8_t> payload, std::uint64_t now) {
+        if (m_player && m_computer)
+            m_print(encode_heard(local(m_player->self, options, payload, now)));
     }
 
     /// A message the mesh delivered: printed while the computer is there.
@@ -319,12 +379,34 @@ template <class Network> class Board {
     }
 
   private:
+    struct Played {
+        mesh::StationId self, root;
+        Player receive;
+    };
+
     Network& m_network;
     Print m_print;
+    std::optional<Played> m_player;
     std::vector<Send> m_queue;
+    std::vector<Send> m_played; ///< The root's messages, for the player.
+    std::uint32_t m_local_sequence = 0;
     std::uint64_t m_heard_computer = 0;
     std::uint64_t m_dropped = 0;
     bool m_computer = false;
+
+    /// A message passed over the line between the player and the root: no hop taken, as if heard next to its sender.
+    mesh::Received local(const mesh::StationId& origin, const mesh::SendOptions& options,
+                         std::span<const std::uint8_t> payload, std::uint64_t now) {
+        return {.id = {.origin = origin, .boot = 0, .sequence = ++m_local_sequence},
+                .target = options.target,
+                .kind = options.kind,
+                .ttl = options.ttl,
+                .hops = 0,
+                .priority = options.priority,
+                .received_at_ms = now,
+                .rssi = local_rssi,
+                .payload = payload};
+    }
 
     void drain() {
         while (!m_queue.empty()) {
@@ -361,6 +443,7 @@ class Computer {
         std::uint64_t ms = 0; ///< Its clock.
         AirHeard air;
         std::uint64_t dropped = 0;
+        bool plays = false; ///< It also plays, under its own MAC.
     };
 
     std::function<void(const Heard&, std::uint64_t now)> deliver;
@@ -535,18 +618,18 @@ class Computer {
         if (text.starts_with("TET OK hb ")) {
             const auto w = words(text.substr(10));
 
-            if (w.size() != 7)
+            if (w.size() != 8)
                 return;
 
             const auto mac = hex(w[0]), ms = hex(w[2]), free = hex(w[3]), frames = hex(w[4]), bytes = hex(w[5]),
-                       dropped = hex(w[6]);
+                       dropped = hex(w[6]), mode = hex(w[7]);
 
-            if (!mac || !ms || !free || !frames || !bytes || !dropped)
+            if (!mac || !ms || !free || !frames || !bytes || !dropped || !mode || (*mode != 1 && *mode != 2))
                 return;
 
             m_asked.reset();
             m_board = Heartbeat{.mac = *mac, .type = std::string(w[1]), .ms = *ms,
-                            .air = {.frames = *frames, .bytes = *bytes}, .dropped = *dropped};
+                            .air = {.frames = *frames, .bytes = *bytes}, .dropped = *dropped, .plays = *mode == 2};
 
             if (accept && !accept(*m_board)) {
                 down();

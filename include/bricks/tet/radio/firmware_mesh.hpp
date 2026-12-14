@@ -16,10 +16,12 @@ inline constexpr disnet::mesh::PacketQueue::Config firmware_radio_queue{.bytes =
 /**
  * @brief The mesh as Tet's firmware runs it, polled once per pass of its loop: each poll reads every frame the radio
  * queue holds, so that frames never wait a pass behind others. The rest is the mesh's defaults. The simulator's
- * firmware-cadence networks use the same (test/support/schwi_mesh.hpp).
+ * firmware-cadence networks use the same (test/support/schwi_mesh.hpp). A gateway's mesh has an alias, the identity of
+ * the root on the computer (radio/gateway.hpp); others have none (all zero).
  */
-inline disnet::mesh::Mesh::Config firmware_mesh(disnet::mesh::StationId self, std::uint16_t boot) {
-    disnet::mesh::Mesh::Config config{.self = self, .boot = boot, .domain = 0};
+inline disnet::mesh::Mesh::Config firmware_mesh(disnet::mesh::StationId self, std::uint16_t boot,
+                                                disnet::mesh::StationId alias = {}) {
+    disnet::mesh::Mesh::Config config{.self = self, .alias = alias, .boot = boot, .domain = 0};
     config.input_per_link = firmware_radio_queue.packets;
     return config;
 }

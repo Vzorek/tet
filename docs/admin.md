@@ -2,7 +2,7 @@
 
 The *admin page* is where the organizer prepares a game, starts it and watches it. It needs the [root](devices.md#one-of-them-is-the-root), connected by USB.
 
-Under **Prepare**, the organizer says how the device at the USB is used: as the root, or as the gateway of this computer, which is then the root ([the root](#the-root)). Connecting a device asks nothing.
+Under **Prepare**, the organizer says how the device at the USB is used: as the root, or as the gateway of this computer, which is then the root, and which may also play ([the root](#the-root)). Connecting a device asks nothing.
 
 ## Open it
 
@@ -41,12 +41,13 @@ A device gets the setup, the game and its class only from the root, close by. To
 
 - **Use as root**: the device is the root. One that was not asks first: it stops playing as an ordinary device, and a game it ran as the root before is gone ([what it keeps](devices.md#what-it-keeps)). A gateway becomes an ordinary device first, and restarts.
 - **Use as gateway**: this computer is the root, a [full root](full-root.md#on-a-computer), and the device is its *gateway*, the board that carries its radio. Any device can be one. One that is no gateway yet asks first: it stops playing as an ordinary device.
+- **Use as gateway and play**: as **Use as gateway**, and the device goes on playing as an ordinary device, under its own MAC, beside the root ([a gateway that plays](full-root.md#a-gateway-that-plays)). One that is not such a gateway yet asks first: it restarts. The panel says *Gateway that plays*.
 
 A device that is the root or a gateway already is used as such when it is plugged in, without a question. The root can be changed only until a game is made ready.
 
 That holds when the root is unplugged too. Once its game is made ready, `tet studio` and `tet root` wait for the same board, known by its USB serial number or its MAC, at whatever port it comes back: the panel shows it as unplugged, and takes no other device, not even one that is a root already. The page asks for it in Play too, so the board is the root again soon after it is plugged in. Once the root says it has no game made ready, it can be changed again. To give up on a board that does not come back, press the cross beside it, **Stop waiting**, and agree: the host forgets it, and the next root or gateway plugged in is used as usual. The game made ready stays on that board, and a new root starts without it. With this computer as the root, the game stays on this computer, and a new gateway takes it up.
 
-**Use as gateway** needs `tet studio` or `tet root`, or the admin service started with `--full-root`. The page without a service and the admin service show the device at the plug, and offer only the use they serve.
+**Use as gateway** needs `tet studio` or `tet root`, or the admin service started with `--full-root`; **Use as gateway and play** needs `tet studio` or `tet root`. The page without a service and the admin service show the device at the plug, and offer only the use they serve.
 
 ### Setups
 

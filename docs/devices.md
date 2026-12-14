@@ -181,6 +181,8 @@ Each type's `device.json` lists the roots it can be, in `"root"`: `"partial"`, `
 
 `gateway 1` on the console of any device stores it in NVS and restarts the board as a *gateway*: it runs no game and keeps no journal, and lends its radio to the root on the computer at its USB ([the gateway](console.md#the-gateway)). It boots with `TET READY <mac> root=0 gateway=1 ...`. `gateway 0` makes it an ordinary device again; `isolate`, `hear`, `loss`, `status` and `restart` work as before (`devices/common/gateway_mode.hpp`). When the organizer uses an ordinary device as the gateway of this computer ([the root](admin.md#the-root)), the page asks first; agreed, the computer sends the board `gateway 1` (`ComputerRoot` in `computer/computer_root.hpp`).
 
+`gateway 2` makes it a gateway that *also plays* ([a gateway that plays](full-root.md#a-gateway-that-plays)): it boots as an ordinary device, with its game, journal and screen, under its own MAC, and carries the root's messages beside them (`gateway_mode::Play`, wired into each firmware's loop). It cannot be a root then: `root` is refused and its root buttons do nothing. Either gateway mode gives the board's mesh a second address, the root's identity: its MAC with the locally administered bit flipped.
+
 ## Trying on boards
 
 The `*_bench_test.py` in `devices/` play games on a `semaphore` and an `s3-root`, under `benchd lease`, and erase them. [How to start them](../devices/README.md).

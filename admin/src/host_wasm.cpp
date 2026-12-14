@@ -50,8 +50,8 @@ struct Computer {
     ComputerConsole console{root};
     bricks::admin::RootProxy proxy{console};
 
-    explicit Computer(std::string directory)
-        : root(ComputerRoot::Config{.directory = std::move(directory)},
+    Computer(std::string directory, bool plays)
+        : root(ComputerRoot::Config{.directory = std::move(directory), .plays = plays},
                [](std::string_view line) { return gateway_write(line.data(), line.size()); }) {}
 };
 
@@ -71,11 +71,12 @@ EMSCRIPTEN_KEEPALIVE const char* offline_execute(const char* form) {
     return answer(offline.execute(form));
 }
 
-/// Starts the full root on this computer, its files in `directory`; an empty text if it started, else why not.
-EMSCRIPTEN_KEEPALIVE const char* computer_open(const char* directory) {
+/// Starts the full root on this computer, its files in `directory`, its gateway one that also plays if `plays` is "1"; an
+/// empty text if it started, else why not.
+EMSCRIPTEN_KEEPALIVE const char* computer_open(const char* directory, const char* plays) {
     try {
         computer.reset();
-        computer = std::make_unique<Computer>(directory);
+        computer = std::make_unique<Computer>(directory, std::string_view(plays) == "1");
         result.clear();
     } catch (const std::exception& error) {
         computer.reset();

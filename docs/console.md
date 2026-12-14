@@ -72,10 +72,11 @@ Prints the failure log, oldest first: `TET FAILURE <error> session=<session> upt
 
 A device that becomes the root begins its root journal anew, unless it is the root already or listens at boot ([what it keeps](devices.md#what-it-keeps)).
 
-### `gateway <0|1>`
+### `gateway <0|1|2>`
 
-Every device type. Makes the board the radio of a root on a computer, or an ordinary device again, and restarts
-it ([gateway mode](devices.md#gateway-mode)). The answer is `TET OK gateway 0`, then `TET RESTARTING`.
+Every device type. Makes the board the radio of a root on a computer (1), such a radio that also plays as an ordinary
+device (2), or an ordinary device again (0), and restarts it ([gateway mode](devices.md#gateway-mode)). The answer is
+`TET OK gateway 0`, then `TET RESTARTING`. Another number is refused.
 
 ### `class [<name>]`
 
@@ -298,23 +299,30 @@ endian inside.
 - **`tx <base64>`**: from the computer, a message to send: kind (0 to the neighbors, 1 flooded, 2 to the root), TTL,
   target (6 bytes, all `ff` for everyone), priority, then the payload. Answer: `TET OK tx <free>`, how many more messages
   the board can hold; or `TET ERROR tx: not a message`.
-- **`hb`**: from the computer, every half second. Answer: `TET OK hb <mac> <type> <ms> <free> <frames> <bytes> <dropped>`:
-  the board's id and device type, its clock, room for messages, the frames and bytes its radio heard so far, and the
-  messages it dropped because the computer sent more than it had room for.
+- **`hb`**: from the computer, every half second. Answer:
+  `TET OK hb <mac> <type> <ms> <free> <frames> <bytes> <dropped> <mode>`: the board's own MAC and device type, its clock,
+  room for messages, the frames and bytes its radio heard so far, the messages it dropped because the computer sent more
+  than it had room for, and 1 for a gateway, 2 for one that also plays. The root's identity is the MAC with the bit `02` of
+  its first byte flipped.
 - **`TET RX <base64>`**: from the board, by itself, a message its mesh delivered: sender (6 bytes), its boot (2), number
   (4), target (6), kind, TTL left, hops, priority, 1 and the strength in dBm when it was heard straight from its sender
-  (else 0 and 0), then the payload. Only while the computer spoke in the last 2 s.
+  (else 0 and 0), then the payload. Only while the computer spoke in the last 2 s. A gateway that plays also writes one
+  for each message of its own device, from its MAC, boot 0, with no hop and -20 dBm.
 
 In gateway mode, `status` prints `TET STATUS mac=<mac> root=0 gateway=1 format=<n> computer=<0|1> received=<n> free=<n> dropped=<n>
 uptime=<ms> radio=<dBm> hear=<...> loss=<n> heap=<bytes> reset=<n>`; other commands but `gateway`, `restart`, `isolate`,
 `hear` and `loss` are refused.
+
+A gateway that plays (`gateway 2`) answers every command as an ordinary device, but `root`, which it refuses; its
+`status` adds `gateway=2 computer=<0|1> free=<n> dropped=<n>` before `problem=`.
 
 ## A root on a computer
 
 The admin service that runs the root itself ([on a computer](full-root.md#on-a-computer)) answers the same commands as an
 `s3-root`, in its own process, with these differences:
 
-- `status` has the root's fields, `clock` and `time` among them, and `computer=1 link=up|down`: whether the board answers. While it does not, the warning
+- `status` has the root's fields, `clock` and `time` among them, and `computer=1 link=up|down plays=0|1`: whether the
+  board answers, and whether it also plays. `mac` is the root's own, derived from the board's. While it does not, the warning
   says that the radio is unplugged. Before a board was its radio once, every command is refused.
 - `in <event>` runs an event of the root's class by its name; `peers` lists who the board heard.
 - `root`, `class`, `wipe`, `wipelib`, `restart`, `isolate`, `hear`, `loss`, `set` and `label` are refused: the root's

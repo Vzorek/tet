@@ -354,12 +354,12 @@ void print_status(Node& node, bool is_root) {
         printf("%02x:%u,", kind, count);
 
     printf(" heap=%u minheap=%u block=%u stack=%u loop_us=%lld uptime=%llu reset=%d failures=%u dropped=%lu "
-           "problem=\"%s\" warning=\"%s\"\n",
+           "%sproblem=\"%s\" warning=\"%s\"\n",
            static_cast<unsigned>(esp_get_free_heap_size()), static_cast<unsigned>(esp_get_minimum_free_heap_size()),
            static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)),
            static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)), stats.longest_loop_us, now_ms(),
            static_cast<int>(esp_reset_reason()), static_cast<unsigned>(failures().used()),
-           static_cast<unsigned long>(failures().dropped()), node.problem().c_str(), node.warning().c_str());
+           static_cast<unsigned long>(failures().dropped()), bricks::tet::gateway_mode::status_field().c_str(), node.problem().c_str(), node.warning().c_str());
     fflush(stdout);
     stats.longest_loop_us = 0;
 }
@@ -459,6 +459,12 @@ class Console {
     std::vector<std::uint8_t> m_data;
 
     void execute() {
+        // A gateway that plays: the computer's lines are the gateway's, and `root` is refused.
+        if (bricks::tet::gateway_mode::playing && bricks::tet::gateway_mode::playing->command(m_line, now_ms())) {
+            fflush(stdout);
+            return;
+        }
+
         bricks::tet::Words in(m_line);
         std::string name;
         in >> name;
@@ -578,7 +584,7 @@ class Console {
                 throw std::runtime_error("unknown reading");
         } else if (name == "gateway") {
             // A gateway from the next boot, which is now (devices/common/gateway_mode.hpp).
-            bricks::tet::gateway_mode::store(read_hex(in) != 0);
+            bricks::tet::gateway_mode::store(bricks::tet::gateway_mode::mode(read_hex(in)));
             printf("TET OK gateway 0\n");
             restart();
         } else if (name == "root") {
@@ -673,16 +679,31 @@ class Console {
     bricks::disnet::mesh::RadioLink link(radio, now_ms, {.queue = bricks::tet::firmware_radio_queue});
     std::array<bricks::disnet::mesh::Link*, 1> links{&link};
     // Each pass reads every frame heard since the last.
-    Mesh mesh(bricks::tet::firmware_mesh(transport.my_address(), static_cast<std::uint16_t>(esp_random())), links);
+    // A gateway's mesh also sends from its alias, the identity of the root on the computer.
+    const auto gateway = bricks::tet::gateway_mode::stored();
+    const auto alias = gateway == bricks::tet::gateway_mode::Mode::Device ? bricks::disnet::mesh::StationId{}
+                                                                          : bricks::tet::gateway_mode::alias(device_mac());
+    Mesh mesh(bricks::tet::firmware_mesh(transport.my_address(), static_cast<std::uint16_t>(esp_random()), alias), links);
 
-    if (bricks::tet::gateway_mode::stored())
+    if (gateway == bricks::tet::gateway_mode::Mode::Gateway)
         bricks::tet::gateway_mode::run_with_reach(
             mesh, link,
             bricks::tet::gateway_mode::Board<Reach>{
                 reach, reach_mutex, device_mac(), device_type, now_ms,
                 [](char* buffer, int size) { return uart_read_bytes(console_uart, buffer, size, 0); }, radio_dbm, restart});
 
-    const auto setting = load_root_setting();
+    // A gateway that also plays: an ordinary device, beside the root's messages (devices/common/gateway_mode.hpp).
+    std::optional<bricks::tet::gateway_mode::Play> play;
+
+    if (gateway == bricks::tet::gateway_mode::Mode::Playing) {
+        play.emplace(mesh, reach.isolated, device_mac(), device_type, [&link] {
+            const auto heard = link.heard();
+            return bricks::tet::AirHeard{.frames = heard.frames, .bytes = heard.bytes};
+        });
+        bricks::tet::gateway_mode::playing = &*play;
+    }
+
+    const auto setting = play ? bricks::tet::RootSetting::Device : load_root_setting();
 
     if (setting == bricks::tet::RootSetting::Made)
         store_root_setting(bricks::tet::RootSetting::Root);
@@ -706,6 +727,10 @@ class Console {
         node.set_identifier(console_hardware->identifier());
 
         node.send = [&](const bricks::disnet::mesh::SendOptions& options, std::span<const std::uint8_t> bytes) {
+            // The root on the computer hears the device it plays over the line, which is no radio.
+            if (play)
+                play->own(options, bytes, now_ms());
+
             if (reach.isolated)
                 return bricks::disnet::mesh::SendResult::Queued;
 
@@ -725,6 +750,9 @@ class Console {
         node.on_blink = [] { blinking_until = now_ms() + blink_ms; };
 
         console.attach(node, is_root);
+
+        if (play)
+            play->attach(node);
 
         if (!std::exchange(booted, true))
             printf("TET READY %012llx root=%d reset=%d radio=%d\n", device_mac(), is_root,
@@ -746,8 +774,14 @@ class Console {
                     ++stats.received;
                     // The signal strength comes only with a message heard straight from its sender.
                     node.receive(message);
+
+                    if (play)
+                        play->heard(message);
                 });
                 stats.overflowed = static_cast<unsigned>(link.overflow());
+
+                if (play)
+                    play->poll(now_ms());
 
                 node.poll(now_ms());
                 update_shell(*console_hardware, node, is_root);
@@ -783,7 +817,7 @@ class Console {
                 const auto since = role.listening_since();
                 const bool held = now_ms() < bricks::tet::RootHold::window_ms + bricks::tet::RootHold::hold_ms &&
                                   console_hardware->touched();
-                const auto change = role.poll(now_ms(), now_ms(), since && node.heard_root(*since), held,
+                const auto change = role.poll(now_ms(), now_ms(), since && node.heard_root(*since), !play && held,
                                               console.becoming_root());
 
                 if (role.confirmed())

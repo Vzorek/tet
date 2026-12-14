@@ -1158,7 +1158,7 @@ let retryAt = 0, retryIn = 0, missing = '', rootMac = '', otherRoot = false;
 /// What the device at the plug said last, also when it is not the root: the picker's only device where the host lists none.
 let seen = null;
 /// The root (docs/admin.md#the-root): the device at the USB, one at a time, used as the root or as the gateway of this computer, which is
-/// then the root. The host says which device it is (`/api/host`, of `tet studio` and `tet root`); for one that does not, it is the device at
+/// then the root; a gateway may also play. The host says which device it is (`/api/host`, of `tet studio` and `tet root`); for one that does not, it is the device at
 /// the plug, which the page can only make the root it already serves.
 let host = usb ? null : undefined, hostAt = 0;
 async function hostAsk(fields) {
@@ -1176,22 +1176,25 @@ async function listRoots() {
   showRoots();
 }
 setInterval(listRoots, 5000);
+/// How the device at the USB can be used: as the root, as this computer's gateway, or as its gateway that also plays.
+const uses = ['root', 'gateway', 'gateway-play'];
 function showRoots() {
   const changeable = host ? host.changeable : !hasSession();
-  const device = host ? host.device : seen && { ...seen, gateway: seen.computer && seen.root, root: !seen.computer && seen.root };
-  const use = host ? host.use : seen?.root ? (seen.computer ? 'gateway' : 'root') : null;
+  const device = host ? host.device : seen && { ...seen, gateway: seen.computer && seen.root, plays: seen.computer && seen.root && seen.plays, root: !seen.computer && seen.root };
+  const gatewayUse = d => d.plays ? 'gateway-play' : 'gateway';
+  const use = host ? host.use : seen?.root ? (seen.computer ? gatewayUse(seen) : 'root') : null;
   // Where the host does not say, the page serves one kind of root: the board's, or this computer's.
-  const offered = host ? ['root', 'gateway'] : seen ? [seen.computer ? 'gateway' : 'root'] : [];
-  const detail = d => [t(d.gateway ? 'isGateway' : d.root ? 'isRoot' : 'isOrdinary'), d.capability === 'full' ? t('fullRoot') : '', d.port ?? ''].filter(Boolean).join(' · ');
+  const offered = host ? uses : seen ? [seen.computer ? gatewayUse(seen) : 'root'] : [];
+  const detail = d => [t(d.gateway ? (d.plays ? 'isGatewayPlay' : 'isGateway') : d.root ? 'isRoot' : 'isOrdinary'), d.capability === 'full' ? t('fullRoot') : '', d.port ?? ''].filter(Boolean).join(' · ');
   // The root with a game made ready, unplugged: the host waits for it, and takes no other.
   const gone = host?.missing;
   $('root-device').replaceChildren(...(device ? [make('span', '', { innerHTML: icons.plug }), make('strong', device.mac ?? ''), make('small', detail(device))]
     : gone ? [make('span', '', { innerHTML: icons.plug }), make('strong', gone.mac ?? ''), make('small', [t('rootMissing'), gone.port].join(' · ')),
       Object.assign(iconButton('close', t('forgetRoot'), event => forgetRoot(event.currentTarget, gone)), { id: 'root-forget', disabled: busy })] : []));
-  $('root-use').replaceChildren(...(device ? ['root', 'gateway'] : []).map(as => {
-    const item = make('button', '', { type: 'button', className: 'plain row', innerHTML: icons[as === 'root' ? 'plug' : 'laptop'] });
+  $('root-use').replaceChildren(...(device ? uses : []).map(as => {
+    const item = make('button', '', { type: 'button', className: 'plain row', innerHTML: icons[{ root: 'plug', gateway: 'laptop', 'gateway-play': 'play' }[as]] });
     item.setAttribute('role', 'radio'); item.setAttribute('aria-checked', use === as);
-    item.append(make('span', t(as === 'root' ? 'useAsRoot' : 'useAsGateway')));
+    item.append(make('span', t({ root: 'useAsRoot', gateway: 'useAsGateway', 'gateway-play': 'useAsGatewayPlay' }[as])));
     item.disabled = busy || !offered.includes(as);
     item.onclick = () => (use === as ? look(false, true) : !changeable ? notice(t('rootFixed'), true) : useAs(item, as, device));
     return item;
@@ -1207,10 +1210,11 @@ async function forgetRoot(anchor, gone) {
   try { await hostAsk({ op: 'forget' }); } catch (error) { notice(error.message, true); } finally { lock(false); }
   hostAt = 0; await listRoots();
 }
-/// Uses the device at the USB as the root or as the gateway, once the organizer agrees to what it loses if its role changes.
+/// Uses the device at the USB as the root or as the gateway, playing or not, once the organizer agrees to what it loses if its role changes.
 async function useAs(anchor, as, device) {
-  const changes = as === 'root' ? !device.root || device.gateway : !device.gateway;
-  if (changes && !await (as === 'root' ? ask(anchor, t('makeRootQ'), t('makeRoot'), t('makeRootLoss')) : ask(anchor, t('makeGatewayQ'), t('makeGateway'), t('makeRadioLoss')))) return;
+  const changes = as === 'root' ? !device.root || device.gateway : !device.gateway || !!device.plays !== (as === 'gateway-play');
+  const question = { root: ['makeRootQ', 'makeRoot', 'makeRootLoss'], gateway: ['makeGatewayQ', 'makeGateway', 'makeRadioLoss'], 'gateway-play': ['makeGatewayPlayQ', 'makeGatewayPlay', 'makePlayLoss'] }[as];
+  if (changes && !await ask(anchor, ...question.map(key => t(key)))) return;
   lock(true);
   try {
     if (host) await hostAsk({ op: 'use', as });

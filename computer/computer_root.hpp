@@ -117,14 +117,17 @@ class ComputerHardware {
 /**
  * @brief The full root, run on a computer, with a board's radio (`gateway::Computer`).
  *
- * The root takes the identity of the first board that is its radio: its MAC and device type, kept in the folder's
- * `root` file, beside the journal (`journal`) and the library (the folder `library`). It refuses any other board
- * later, as devices know their root by its MAC. Until a board was its radio once, there is no root.
+ * The root takes its identity from the first board that is its radio: the board's MAC with the locally administered
+ * bit flipped (`gateway::root_identity`), and its device type, kept in the folder's `root` file, beside the journal
+ * (`journal`) and the library (the folder `library`). It refuses any other board later, as devices know their root by
+ * its MAC. Until a board was its radio once, there is no root. The board keeps its own MAC for the device it plays, when
+ * it plays too (`Config::plays`).
  *
  * A board that answers the gateway's heartbeat as an ordinary device is asked its `status`, for its MAC. The root's
- * `status` then says `root=0`, with that MAC while there is no root yet, as an ordinary board at the USB does: the
- * organizer is asked, as for a board, whether to make it the root. `root 1 now` agrees: the board is told to become a
- * gateway (`gateway 1`), which restarts it, and `status` says `root=1` from then on.
+ * `status` then says `root=0`, with the identity the root would have while there is no root yet, as an ordinary board at
+ * the USB does: the organizer is asked, as for a board, whether to make it the root. `root 1 now` agrees: the board is
+ * told to become a gateway (`gateway 1`, or `gateway 2` to play too), which restarts it, and `status` says `root=1` from
+ * then on. A gateway in the other mode is told the mode this root wants.
  *
  * The root runs whether its radio is there or not, as a board's root does out of everyone's reach: it says nothing and
  * hears nothing while unplugged. Its console (`answer`) is a board root's, with `computer=1` and `link=up|down` in
@@ -143,6 +146,8 @@ class ComputerRoot {
         /// The class the root declares, as `class` on a board's console; empty: none.
         std::string class_name;
         std::function<std::uint64_t()> random;
+        /// The board also plays as an ordinary device (`gateway 2`), not only carries the root's messages (`gateway 1`).
+        bool plays = false;
     };
 
     /// `write` sends a line to the board's port, as `gateway::Computer::Write`.
@@ -174,13 +179,22 @@ class ComputerRoot {
             m_ordinary = false;
             m_ordinary_mac.reset();
 
+            const auto identity = gateway::root_identity(board.mac);
+
             if (!m_node) {
-                std::ofstream(m_config.directory / "root") << detail::hex_number(board.mac, 12) << ' ' << board.type
+                std::ofstream(m_config.directory / "root") << detail::hex_number(identity, 12) << ' ' << board.type
                                                            << '\n';
-                make(board.mac, board.type);
+                make(identity, board.type);
             }
 
-            m_other_board = board.mac != m_mac ? std::optional(board.mac) : std::nullopt;
+            m_other_board = identity != m_mac ? std::optional(board.mac) : std::nullopt;
+
+            // This root's board in the other mode: told the mode wanted, which restarts it; asked again after 10 s.
+            if (!m_other_board && board.plays != m_config.plays && (!m_moded || m_now >= *m_moded + 10'000)) {
+                m_moded = m_now;
+                m_write(mode());
+            }
+
             return !m_other_board;
         };
         m_gateway.other = [this](std::string_view line, std::uint64_t now) {
@@ -190,7 +204,7 @@ class ComputerRoot {
 
                 if (m_making && now >= m_made + 10'000) {
                     m_made = now;
-                    m_write("gateway 1");
+                    m_write(mode());
                 } else if (!m_making && !m_ordinary_mac && (!m_status_asked || now >= *m_status_asked + 10'000)) {
                     m_status_asked = now;
                     m_write("status");
@@ -251,7 +265,7 @@ class ComputerRoot {
         if (verb == "root" && m_ordinary && !m_making && (m_node || m_ordinary_mac)) {
             m_making = true;
             m_made = m_now;
-            m_write("gateway 1");
+            m_write(mode());
             return "TET ROLE root=1\nTET OK root 1";
         }
 
@@ -331,13 +345,19 @@ class ComputerRoot {
     bool m_making = false;
     std::uint64_t m_made = 0;
     bool m_ordinary = false; ///< The board at the USB answered as an ordinary device.
-    std::optional<std::uint64_t> m_ordinary_mac, m_status_asked;
+    std::optional<std::uint64_t> m_ordinary_mac, m_status_asked, m_moded;
+
+    /// What the board is told to become: a gateway, or one that also plays.
+    const char* mode() const {
+        return m_config.plays ? "gateway 2" : "gateway 1";
+    }
 
     /// Before the first radio: an ordinary board's status, as the root it would become, with no session.
     std::string board_status() const {
-        return "TET STATUS mac=" + detail::hex_number(*m_ordinary_mac, 12) + " root=" + (m_making ? "1" : "0") +
+        return "TET STATUS mac=" + detail::hex_number(gateway::root_identity(*m_ordinary_mac), 12) +
+               " root=" + (m_making ? "1" : "0") +
                " format=" + std::to_string(format_version) + " seq=0 session=00000000 setup=0000 game=0000000000000000 running=0 started=0 provisioning=0 error=none"
-               " capability=full computer=1 link=down problem=\"\" warning=\"" +
+               " capability=full computer=1 link=down plays=" + (m_config.plays ? "1" : "0") + " problem=\"\" warning=\"" +
                (m_making ? "The board becomes the root's radio." : "") + "\"";
     }
 
@@ -357,7 +377,8 @@ class ComputerRoot {
                 << tet::name(error) << " session=" << detail::hex_number(session) << " " << problem << '\n';
         };
         m_console.status_fields = [this] {
-            std::string out = std::string("computer=1 link=") + (m_gateway.up() ? "up" : "down");
+            std::string out = std::string("computer=1 link=") + (m_gateway.up() ? "up" : "down") +
+                              " plays=" + (m_gateway.board() && m_gateway.board()->plays ? "1" : "0");
 
             if (m_other_board)
                 out += " other=" + detail::hex_number(*m_other_board, 12);
@@ -366,7 +387,8 @@ class ComputerRoot {
         };
         m_console.status_warning = [this]() -> std::string {
             if (m_other_board)
-                return "Another board is at the USB: this root's radio is " + detail::hex_number(m_mac, 12) + ".";
+                return "Another board is at the USB: this root's radio is " +
+                       detail::hex_number(gateway::root_identity(m_mac), 12) + ".";
 
             return m_gateway.up() ? "" : "The root's radio is unplugged.";
         };

@@ -4,7 +4,9 @@
 // (`gateway::Board`), its serial line a pair of buffers a pass apart. Both leave the same conflicts, the same copies of
 // devices and a correction delivered alike. Then, with the root on the computer: its radio unplugged for a minute while a
 // shrine heals, which the root learns once it is plugged in again; the computer restarted, which keeps every copy and
-// conflict from its journal file; and a board other than its own refused.
+// conflict from its journal file; and a board other than its own refused. Last, a board that also plays (`gateway 2`):
+// its own device, a shrine, joins the root on the computer over the line, plays with the others, and is known on the
+// air under its own MAC beside the root's identity.
 #include "bricks/tet/node.hpp"
 #include "bricks/tet/radio/gateway.hpp"
 #include "../computer/computer_root.hpp"
@@ -37,10 +39,32 @@ enum : std::size_t { Root, AltarA, AltarB, Pat, Quin, Count };
 
 /// Whether the root runs on the computer, its board a gateway.
 bool via_gateway = false;
+/// Whether that board also plays, as a shrine.
+bool gateway_plays = false;
 
+/// Universally administered, as a maker's: the root on the computer is the gateway's with the local bit set.
 constexpr std::uint64_t mac(std::size_t index) {
-    return 0x02'00'00'00'00'00ULL + index;
+    return 0x10'00'00'00'00'00ULL + index;
 }
+
+/// The root's identity on the air: its own board's MAC, or the one derived from its gateway's.
+std::uint64_t root_mac() {
+    return via_gateway ? gateway::root_identity(mac(Root)) : mac(Root);
+}
+
+/// The gateway's mesh as the root on the computer sends: from the mesh's alias.
+struct RootSide {
+    MeshNetwork& network;
+
+    bool writable(std::uint8_t priority) const {
+        return network.writable(priority);
+    }
+
+    bricks::disnet::mesh::SendResult send(const bricks::disnet::mesh::SendOptions& options,
+                                          std::span<const std::uint8_t> payload) {
+        return network.send(options, payload, MeshNetwork::Mesh::From::Alias);
+    }
+};
 
 std::optional<std::int8_t> dbm(double rssi) {
     if (std::isnan(rssi))
@@ -61,7 +85,8 @@ struct Act {
     std::function<void(std::uint64_t local_ms)> run;
 };
 
-/// One station: a device's Node, or, for the via_gateway root, the board that carries the computer root's messages.
+/// One station: a device's Node, or, for the via_gateway root, the board that carries the computer root's messages, and
+/// with `gateway_plays` also a shrine's Node.
 struct Resident {
     std::size_t index;
     std::chrono::milliseconds now{0};
@@ -69,26 +94,51 @@ struct Resident {
     bricks::tet::MemoryFileStore library_files{64 * 4096};
     std::mt19937_64 random;
     std::unique_ptr<MeshNetwork> network;
+    std::unique_ptr<RootSide> root_side;
     std::unique_ptr<tet::test::Node> node;
-    std::unique_ptr<gateway::Board<MeshNetwork>> board;
+    std::unique_ptr<gateway::Board<RootSide>> board;
 
     Resident(std::size_t i, const char* kind) : index(i), random(i) {
-        network = std::make_unique<MeshNetwork>(mac(index), [this] { return local(); });
+        const bool gateway = index == Root && via_gateway;
+        network = std::make_unique<MeshNetwork>(
+            mac(index), [this] { return local(); },
+            MeshNetwork::Mesh::Config{.alias = gateway ? gateway::station(gateway::root_identity(mac(index)))
+                                                       : bricks::disnet::mesh::StationId{}});
 
-        if (index == Root && via_gateway) {
-            board = std::make_unique<gateway::Board<MeshNetwork>>(*network, [](std::string_view line) {
+        if (gateway) {
+            root_side = std::make_unique<RootSide>(*network);
+            board = std::make_unique<gateway::Board<RootSide>>(*root_side, [](std::string_view line) {
                 if (usb.plugged)
                     (usb.to_computer += line) += '\n';
             });
             network->receive = [this](const bricks::disnet::mesh::Received& message) { board->heard(message); };
-            return;
+
+            if (!gateway_plays)
+                return;
+
+            kind = "shrine";
         }
 
         node = std::make_unique<tet::test::Node>(
             tet::test::Node::Storage{.journal = &journal, .library = &library_files},
-            mac(index), "generic", kind, MeshNetwork::payload_bytes, index == Root, [this] { return random(); },
-            tet::RootType::Full);
+            mac(index), "generic", kind, MeshNetwork::payload_bytes, index == Root && !gateway,
+            [this] { return random(); }, tet::RootType::Full);
         network->serve(*node);
+
+        if (!gateway)
+            return;
+
+        // The device the board plays: on the air under the board's MAC, and to the root over the line.
+        node->send = [this](const bricks::disnet::mesh::SendOptions& options, std::span<const std::uint8_t> payload) {
+            board->own(options, payload, local());
+            return network->send(options, payload);
+        };
+        network->receive = [this](const bricks::disnet::mesh::Received& message) {
+            node->receive(message);
+            board->heard(message);
+        };
+        board->play(mac(index), gateway::root_identity(mac(index)),
+                    [this](const bricks::disnet::mesh::Received& message) { node->receive(message); });
     }
 
     std::uint64_t local() const {
@@ -152,6 +202,9 @@ struct Field {
         for (std::size_t i = 1; i < Count; ++i)
             node(i).library().put(game);
 
+        if (via_gateway && gateway_plays)
+            node(Root).library().put(game);
+
         if (via_gateway) {
             std::filesystem::remove_all(folder);
             start_computer();
@@ -160,7 +213,11 @@ struct Field {
             require(computer->answer("status", 0).starts_with("TET ERROR status:"), "and no status");
             pass(1000ms);
             require(computer->node() != nullptr && computer->linked(), "the board's first answer makes the root");
-            require(std::filesystem::exists(folder / "root"), "whose identity is kept");
+            std::ifstream kept(folder / "root");
+            std::string identity;
+            kept >> identity;
+            require(identity == tet::detail::hex_number(gateway::root_identity(mac(Root)), 12),
+                    "whose identity, derived from the board's MAC, is kept");
         } else {
             console = std::make_unique<tet::computer::RootConsole<tet::test::Node>>(
                 [this](auto run) { act(Root, [&](tet::test::Node& n, std::uint64_t local) { run(n, local); }); });
@@ -182,7 +239,8 @@ struct Field {
                              .journal_bytes = 512 * 4096,
                              .library_bytes = 64 * 4096,
                              .class_name = "game",
-                             .random = [engine = std::make_shared<std::mt19937_64>(7)] { return (*engine)(); }},
+                             .random = [engine = std::make_shared<std::mt19937_64>(7)] { return (*engine)(); },
+                             .plays = gateway_plays},
             [](std::string_view line) {
                 if (!usb.plugged)
                     return false;
@@ -254,6 +312,9 @@ struct Field {
             node(i).poll(at);
             return;
         }
+
+        if (gateway_plays)
+            node(Root).poll(at);
 
         resident(Root).carry(at);
 
@@ -342,12 +403,21 @@ std::vector<std::string> words(const std::string& line) {
     return out;
 }
 
+/// The root's MAC as the word `root`: its board's, or the identity derived from its gateway's.
+std::vector<std::string> rooted(std::vector<std::string> w) {
+    for (auto& word : w)
+        if (word == tet::detail::hex_number(root_mac(), 12))
+            word = "root";
+
+    return w;
+}
+
 /// The conflicts but when they happened, which moves by the gateway's milliseconds.
 std::vector<std::string> conflicts(Field& field) {
     std::vector<std::string> out;
 
     for (const auto& line : lines(field.answer("conflicts"))) {
-        auto w = words(line);
+        auto w = rooted(words(line));
 
         if (w.size() > 4 && w[1] == "CONFLICT")
             w.erase(w.begin() + 3, w.begin() + 5);
@@ -368,7 +438,7 @@ std::vector<std::string> copies(Field& field) {
     std::vector<std::string> out;
 
     for (std::size_t i = 0;; ++i) {
-        auto w = words(field.answer("device " + tet::detail::hex_number(i)));
+        auto w = rooted(words(field.answer("device " + tet::detail::hex_number(i))));
         require(w.size() >= 4 && w[1] == "OK", "the root answers device");
 
         if (w.size() < 9)
@@ -542,7 +612,50 @@ int main(int argc, char** argv) {
     require(!field.computer->linked(), "a board that is not the root's is not its radio");
     require(field.answer("status").find("Another board") != std::string::npos, "status says why");
 
-    std::printf("computer root: %zu conflicts and %zu copies as on its board; unplugged, replugged and restarted\n",
-                hosted.conflicts.size() - 1, hosted.copies.size());
+    // A board that also plays: a shrine under the board's MAC, beside the root on the computer under the derived one.
+    gateway_plays = true;
+    Field played(game, work / "playing");
+    played.with_root([&](auto& n, std::uint64_t local) { n.create_session(1, local); });
+    played.pass(6000ms);
+    played.with_root([&](auto& n, std::uint64_t local) { n.start(local); });
+    played.pass(5000ms);
+    require(played.answer("status").find(" plays=1 ") != std::string::npos, "status says the board plays");
+
+    const auto joined = [&] {
+        for (const auto& copy : copies(played))
+            if (words(copy)[0] == tet::detail::hex_number(mac(Root), 12))
+                return copy;
+
+        return std::string();
+    }();
+    require(!joined.empty(), "the board's own device joined the root on the computer");
+
+    played.with_root([&](auto& n, std::uint64_t local) {
+        n.change(std::vector<tet::shared::Part>{{tet::shared::Operation::Add, 0, -500}}, local);
+    });
+    played.pass(3000ms);
+    const auto wounded = played.hp();
+    played.act(Root, [](tet::test::Node& n, std::uint64_t local) { require(n.input("heal", local), "heal"); });
+    played.pass(3000ms);
+    require(played.hp() == wounded + 100, "the board's shrine heals the boss on the root, over the line");
+
+    // A shrine on the air heals too: the root hears it through the board's radio, as before.
+    played.act(Pat, [](tet::test::Node& n, std::uint64_t local) { require(n.input("heal", local), "heal"); });
+    played.pass(3000ms);
+    require(played.hp() == wounded + 200, "and a shrine on the air");
+
+    const auto& peers = played.node(AltarA).replicator()._peers;
+    const auto root_peer = peers.find(gateway::root_identity(mac(Root)));
+    const auto board_peer = peers.find(mac(Root));
+    require(root_peer != peers.end() && root_peer->second.is_root && board_peer != peers.end() &&
+                !board_peer->second.is_root,
+            "on the air, the root and the board's device are two stations, of one radio");
+    const auto& own_peers = played.node(Root).replicator()._peers;
+    require(own_peers.contains(gateway::root_identity(mac(Root))) && own_peers.at(gateway::root_identity(mac(Root))).is_root,
+            "the board's device knows its root, heard over the line");
+
+    std::printf("computer root: %zu conflicts and %zu copies as on its board; unplugged, replugged and restarted; "
+                "its gateway plays: %s\n",
+                hosted.conflicts.size() - 1, hosted.copies.size(), joined.c_str());
     return 0;
 }

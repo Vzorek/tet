@@ -1,10 +1,11 @@
 // Simulated boards at simulated serial ports, for the tests of the admin's side of `tet` (tooling/src/admin.mjs).
 import { Duplex } from "node:stream";
 
-/// A board at a serial port, answering its console as the firmware does: as an ordinary device, the root, or a gateway.
+/// A board at a serial port, answering its console as the firmware does: as an ordinary device, the root, a gateway, or
+/// a gateway that also plays (`plays`), which answers the gateway's lines and is an ordinary device otherwise.
 export class Board {
-  constructor(mac, { root = 0, capability = "partial", gateway = false, session = "00000000" } = {}) {
-    Object.assign(this, { mac, root, capability, gateway, session, heard: [], port: null });
+  constructor(mac, { root = 0, capability = "partial", gateway = false, plays = false, session = "00000000" } = {}) {
+    Object.assign(this, { mac, root, capability, gateway, plays, session, heard: [], port: null });
   }
 
   say(text) {
@@ -15,21 +16,24 @@ export class Board {
     this.heard.push(line);
     const verb = line.split(" ")[0];
     if (this.gateway) {
-      if (verb === "hb") return this.say(`TET OK hb ${this.mac} semaphore 1f4 8 0 0 0`);
+      if (verb === "hb") return this.say(`TET OK hb ${this.mac} semaphore 1f4 8 0 0 0 ${this.plays ? 2 : 1}`);
       if (verb === "tx") return this.say("TET OK tx 8");
-      if (verb === "status")
-        return this.say(`TET STATUS mac=${this.mac} root=0 gateway=1 computer=1 received=0 free=8 dropped=0`);
-      if (line === "gateway 0") {
+      if (/^gateway [012]$/.test(line)) {
         this.say("TET OK gateway 0");
-        this.gateway = false;
-        return this.say(`TET READY ${this.mac} root=${this.root} reset=1 radio=20`);
+        this.gateway = line !== "gateway 0";
+        this.plays = line === "gateway 2";
+        return this.say(`TET READY ${this.mac} root=${this.gateway ? 0 : this.root} reset=1 radio=20`);
       }
-      return this.say(`TET ERROR ${verb}: this board is the radio of a root on a computer (gateway 0 ends it)`);
+      if (this.plays && verb === "root") return this.say("TET ERROR root: this board plays beside a root on a computer (gateway 0 ends it)");
+      if (verb === "status" && !this.plays)
+        return this.say(`TET STATUS mac=${this.mac} root=0 gateway=1 computer=1 received=0 free=8 dropped=0`);
+      if (!this.plays) return this.say(`TET ERROR ${verb}: this board is the radio of a root on a computer (gateway 0 ends it)`);
     }
     if (verb === "status")
       return this.say(
-        `TET STATUS mac=${this.mac} root=${this.root} capability=${this.capability} seq=0 session=${this.session} ` +
-          `setup=0000 game=0000000000000000 running=0 started=0 provisioning=0 error=none problem="" warning=""`,
+        `TET STATUS mac=${this.mac} root=${this.gateway ? 0 : this.root} capability=${this.capability} seq=0 session=${this.session} ` +
+          `setup=0000 game=0000000000000000 running=0 started=0 provisioning=0 error=none ` +
+          `${this.gateway ? "gateway=2 computer=1 free=8 dropped=0 " : ""}problem="" warning=""`,
       );
     // A correction of the root (docs/console.md): its number.
     if (this.root && ["correct", "share", "conflicts"].includes(verb)) return this.say(`TET OK ${verb} 1`);
@@ -37,10 +41,11 @@ export class Board {
       this.root = 1;
       return this.say("TET ROLE root=1\nTET OK root 1");
     }
-    if (line === "gateway 1") {
+    if (line === "gateway 1" || line === "gateway 2") {
       this.say("TET OK gateway 0");
       this.gateway = true;
-      return this.say(`TET READY ${this.mac} root=0 gateway=1 reset=1 radio=20`);
+      this.plays = line === "gateway 2";
+      return this.say(`TET READY ${this.mac} root=0 ${this.plays ? "" : "gateway=1 "}reset=1 radio=20`);
     }
     this.say(`TET ERROR ${verb}: unknown command`);
   }

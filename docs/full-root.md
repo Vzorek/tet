@@ -90,8 +90,9 @@ the device at the USB as its gateway ([the root](admin.md#the-root)); the admin 
 [admin page, inside](admin-internals.md#the-hosts)); or the Android app. The computer runs the same root as an `s3-root` (`ComputerRoot` in
 `computer/computer_root.hpp`, a `Node` built for the computer), and the board, of any type, in *gateway
 mode* (`gateway 1`), runs no game: it keeps its mesh and carries the root's messages over its serial console
-(`include/bricks/tet/radio/gateway.hpp`, `devices/common/gateway_mode.hpp`). To devices on the air nothing differs: the root
-has the board's MAC, and its messages are sent and heard by the board's radio.
+(`include/bricks/tet/radio/gateway.hpp`, `devices/common/gateway_mode.hpp`). A board in `gateway 2` [also plays](#a-gateway-that-plays).
+To devices on the air the root is a station like any other: its messages are sent and heard by the board's radio, under
+the root's own identity, derived from the board's MAC.
 
 - **The mesh stays on the board.** The board passes on others' messages as any device does, and hands the computer each
   message its mesh delivers, with its sender, signal strength and the rest of what the mesh says of it. The computer sends
@@ -102,11 +103,19 @@ has the board's MAC, and its messages are sent and heard by the board's radio.
 - **Flow.** The board holds up to 8 of the root's messages until its mesh takes them, the most urgent first. The root
   sends only while the board has room, as it says in each answer, and only while the radio is there: so a message waits in
   the root, as it waits for a busy mesh on a board.
-- **Identity.** The root takes the MAC and device type of the first board that is its radio, and keeps them in the
-  file `root`. It refuses any other board later: devices know their root by its MAC. A board that answers the gateway's
-  heartbeat as an ordinary device is asked its `status`, for its MAC, and the root's `status` says `root=0` with it: the
+- **Identity.** The root takes its identity from the first board that is its radio: the board's MAC with the locally
+  administered bit (`02` of the first byte) flipped, set on every MAC a maker gives (`gateway::root_identity`), and the
+  board's device type; it keeps both in the file `root`. The board's mesh sends the root's messages from that second
+  address, its *alias*, and takes the alias's messages as its own (`Mesh::Config::alias` of bricks' disnet). The board's
+  own MAC stays the board's, for the device it plays as when it [plays too](#a-gateway-that-plays): so a board can be a
+  gateway and a player at once, and moving it between the two modes changes neither identity. The root refuses any other
+  board later: devices know their root by its MAC. A board that answers the gateway's
+  heartbeat as an ordinary device is asked its `status`, for its MAC, and the root's `status` says `root=0` with the
+  identity the root would take: the
   admin page makes it the gateway only once the organizer has picked it and agreed ([the root](admin.md#the-root)). Agreed
-  (`root 1 now`), the board is told `gateway 1`, which restarts it as a gateway. The organizer decides; the root never takes a board by itself.
+  (`root 1 now`), the board is told `gateway 1`, or `gateway 2` when the organizer chose a gateway that plays, which
+  restarts it as one. A gateway of this root in the other mode is told the mode wanted (`ComputerRoot::Config::plays`),
+  at most every 10 s. The organizer decides; the root never takes a board by itself.
 - **Storage.** The root's journal and library are in the workspace, in `full-root/`. The journal is the file `journal`
   (32 MB), kept as Chronicler keeps a partition, every write written through and flushed each pass (`FilePartition`, with
   the partition API of `computer/flash/`). The library is the folder `library`, a file per object as on a board
@@ -125,6 +134,24 @@ baud, about 8 KB of messages a second each way after base64, which a crowd of de
 The Android app runs the same root with **Full root** in place of **USB root** (`ComputerRootConsole::transfer`), its files
 in the app's workspace. The app opens only Espressif's own USB, so its radio is a `semaphore`. The page without a service
 drives a board's root only.
+
+### A gateway that plays
+
+A board in `gateway 2` is a gateway and an ordinary device at once: it runs its game, its journal and its screen as any
+device does, beside the forwarding of the root's messages (`gateway_mode::Play`, `gateway::Board::play`). The device it
+plays as has the board's MAC and joins, plays and is set up as any other device; the root on the computer has its derived
+identity.
+
+- **Over the line, not the air.** The root's messages reach the board's device over the serial line, as the board
+  takes them, and the device's own messages reach the root as a `TET RX` line the board writes as it sends them: the mesh
+  never delivers a station's own messages to itself. Each is heard as if next to its sender (at -20 dBm, no hop), so the
+  root and the board's device are always in each other's reach, at touch distance. Messages of others reach both, the
+  board's device and, through the line, the root.
+- **The air.** Others hear the two as two stations of one radio. The board drops the copies of both that come back.
+- **Its own commands.** The board's console answers as an ordinary device's, with `gateway=2` and the gateway's fields in
+  `status`. It cannot become a root: `root` is refused, and its root buttons do nothing.
+- **Unplugged.** The board plays on as an ordinary device out of its root's reach; the root goes on as above.
+- **Test aids.** `isolate`, `hear` and `loss` act on the radio, not on the line.
 
 ## See
 

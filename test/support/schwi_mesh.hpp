@@ -151,8 +151,10 @@ class MeshNetwork {
         return m_mesh.writable(priority);
     }
 
-    disnet::mesh::SendResult send(const disnet::mesh::SendOptions& options, std::span<const std::uint8_t> payload) {
-        const auto result = m_mesh.send(options, payload);
+    /// Sends from the device's MAC, or from the mesh's alias (`Mesh::Config::alias`), as a gateway sends its root's.
+    disnet::mesh::SendResult send(const disnet::mesh::SendOptions& options, std::span<const std::uint8_t> payload,
+                                  Mesh::From from = Mesh::From::Self) {
+        const auto result = m_mesh.send(options, payload, from);
 
         if (m_cadence == Cadence::PerFrame)
             poll();
@@ -220,7 +222,7 @@ class MeshNetwork {
 
     static Mesh::Config configured(Mesh::Config config, DeviceId mac, std::uint16_t boot, Cadence cadence) {
         if (cadence == Cadence::Firmware)
-            return firmware_mesh(station(mac), boot);
+            return firmware_mesh(station(mac), boot, config.alias);
 
         config.self = station(mac);
         config.boot = boot;

@@ -120,9 +120,10 @@ struct Status {
     std::string problem, warning; ///< In the root's words (`Node::problem`, `Node::warning`), or empty.
     bool started = false;         ///< Whether the session was ever started, as the root says (`started=`).
     bool root = true;             ///< False for an ordinary device, which `make-root` turns into the root.
-    /// The root it can be, `partial` or `full` (`capability=`); whether it runs on a computer, and its radio is there.
+    /// The root it can be, `partial` or `full` (`capability=`); whether it runs on a computer, its radio is there, and
+    /// that radio's board also plays (`plays=`).
     std::string capability = "partial";
-    bool computer = false, linked = true;
+    bool computer = false, linked = true, plays = false;
     std::string format;           ///< The root's format version (`format=`), or empty if its firmware says none.
     /// The session clock in ms (`time=`), decimal; empty while the root does not know it (`clock=0`). Not in `json`: it
     /// moves on its own, so only what needs it reads it.
@@ -136,7 +137,7 @@ struct Status {
                ",\"warning\":" + quote(warning) + ",\"format\":" + quote(format) + ",\"loaded\":" + (loaded() ? "true" : "false") +
                ",\"started\":" + (started ? "true" : "false") + ",\"root\":" + (root ? "true" : "false") +
                ",\"capability\":" + quote(capability) + ",\"computer\":" + (computer ? "true" : "false") +
-               ",\"linked\":" + (linked ? "true" : "false") + "}";
+               ",\"linked\":" + (linked ? "true" : "false") + ",\"plays\":" + (plays ? "true" : "false") + "}";
     }
 
     /// Whether `other` is the same state, whatever each warns of.
@@ -215,6 +216,7 @@ Status status(RootConsole& console) {
 
     s.computer = fields.count("computer") && fields.at("computer") == "1";
     s.linked = !fields.count("link") || fields.at("link") == "up";
+    s.plays = fields.count("plays") && fields.at("plays") == "1";
     if ((s.capability != "partial" && s.capability != "full") || s.mac.size() != 12 || s.mac == "000000000000" || s.session.size() != 8 || s.setup.size() != 4 ||
         (s.running != "0" && s.running != "1") || (fields.at("started") != "0" && fields.at("started") != "1") ||
         (s.provisioning != "0" && s.provisioning != "1"))

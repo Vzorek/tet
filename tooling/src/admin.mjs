@@ -85,10 +85,15 @@ const closed = (port) =>
 export function statusFields(line) {
   if (!line.startsWith("TET STATUS ")) return null;
   const fields = {};
-  for (const [, key, value] of line.matchAll(/ (mac|root|gateway|capability|computer|link)=(\S+)/g))
+  for (const [, key, value] of line.matchAll(/ (mac|root|gateway|capability|computer|link|plays)=(\S+)/g))
     fields[key] ??= value;
   return fields.mac ? fields : null;
 }
+
+/// The identity of the root on a computer whose gateway has the MAC `mac`, and the reverse: the locally administered bit
+/// of its first byte flipped (gateway::root_identity in include/bricks/tet/radio/gateway.hpp).
+export const rootIdentity = (mac) =>
+  mac && /^[0-9a-f]{12}$/.test(mac) ? (parseInt(mac.slice(0, 2), 16) ^ 2).toString(16).padStart(2, "0") + mac.slice(2) : mac;
 
 /// Says `line` to the device at `path`, and gives the first line it answers that `wanted` takes, within `ms`; null for
 /// none. What `wanted` takes is what it returns.
@@ -152,9 +157,10 @@ async function boardRoot(SerialPort, path) {
   };
 }
 
-/// This computer as the root (computer/computer_root.hpp), its files in `directory`, its gateway the board at `path`:
-/// each 20 ms what the port said is fed and the root runs; a port that is gone is opened again each second.
-async function computerRoot(SerialPort, path, directory) {
+/// This computer as the root (computer/computer_root.hpp), its files in `directory`, its gateway the board at `path`, which
+/// also plays if `plays`: each 20 ms what the port said is fed and the root runs; a port that is gone is opened again each
+/// second.
+async function computerRoot(SerialPort, path, directory, plays = false) {
   const module = await host();
   let port = null,
     opening = false,
@@ -168,7 +174,7 @@ async function computerRoot(SerialPort, path, directory) {
     },
   };
   await mkdir(directory, { recursive: true });
-  const why = call(module, "_computer_open", directory);
+  const why = call(module, "_computer_open", directory, plays ? "1" : "0");
   if (why) throw Error(why);
   const reopen = () => {
     opening = true;
@@ -230,9 +236,10 @@ export const serialLoader = (load) => async () => {
 export const loadSerialPort = serialLoader(() => import("serialport"));
 
 /// The root: the device at the USB as the root, or this computer with that device as its gateway, kept in
-/// `<project>/.tet/admin/root.json` as `{ kind: "board" | "computer", port, mac, serial, ready }`: `mac` is what the device
-/// says it is, `serial` the USB serial number of its port, and `ready` whether its root has a game made ready. One request
-/// to the root at a time.
+/// `<project>/.tet/admin/root.json` as `{ kind: "board" | "computer", port, mac, serial, ready, plays }`: `mac` is what the
+/// root says it is (for this computer, the gateway's MAC with the local bit flipped), `serial` the USB serial number of its
+/// port, `ready` whether its root has a game made ready, and `plays` whether the gateway also plays. One request to the
+/// root at a time.
 export class RootHost {
   /// `serial` gives `{ SerialPort, list }`, as the `serialport` package does, once asked; by default that package. With `port`, the
   /// device at the USB is the one at that serial port alone, which is not looked for among the ports the system lists.
@@ -262,8 +269,8 @@ export class RootHost {
     }
   }
 
-  static #picked({ kind, port, mac = null, serial = null, ready = false }) {
-    return { kind, port, mac, serial, ready };
+  static #picked({ kind, port, mac = null, serial = null, ready = false, plays = false }) {
+    return { kind, port, mac, serial, ready, plays: kind === "computer" && !!plays };
   }
 
   #queue(job) {
@@ -310,7 +317,8 @@ export class RootHost {
   /// The device at the USB, one at a time (docs/admin.md#the-root): the one the root uses while it is there, else the
   /// first that answers `status`, of the port given alone if one was. One that is the root or a gateway already is taken up as such; an ordinary one waits
   /// for `use`. Once the root has a game made ready, only the same device is: while it is gone, `missing` says which.
-  /// `{ device: { port, mac, root, gateway, capability } | null, use: "root" | "gateway" | null, changeable, missing? }`.
+  /// `{ device: { port, mac, root, gateway, plays, capability } | null, use: "root" | "gateway" | "gateway-play" | null,
+  /// changeable, missing? }`. A device's `mac` is the board's own, also for a gateway.
   device() {
     return this.#queue(() => this.#device());
   }
@@ -323,38 +331,43 @@ export class RootHost {
     const answer = (device) => ({
       device,
       use: !device || device.port !== this.pick?.port ? null
-        : this.pick.kind === "computer" ? "gateway" : device.root ? "root" : null,
+        : this.pick.kind === "computer" ? (this.pick.plays ? "gateway-play" : "gateway") : device.root ? "root" : null,
       changeable: !this.pick?.ready && !observed?.loaded,
     });
     const described = (port, fields) => ({
-      port, mac: fields.mac, root: fields.root === "1", gateway: fields.gateway === "1", capability: fields.capability ?? null,
+      port, mac: fields.mac, root: fields.root === "1", gateway: fields.gateway === "1" || fields.gateway === "2",
+      plays: fields.gateway === "2", capability: fields.capability ?? null,
     });
     if (this.pick && ports.includes(this.pick.port) && observed) {
       const computer = this.pick.kind === "computer";
+      const gateway = computer && observed.root && observed.linked;
       return answer({
         port: this.pick.port,
-        mac: observed.mac,
+        mac: computer ? rootIdentity(observed.mac) : observed.mac,
         root: !computer && observed.root,
-        gateway: computer && observed.root && observed.linked,
+        gateway,
+        plays: gateway && !!observed.plays,
         capability: computer ? null : observed.capability,
       });
     }
     // This computer's root answers once its gateway has answered it.
     if (this.pick?.kind === "computer" && ports.includes(this.pick.port) && !observed)
-      return answer({ port: this.pick.port, mac: null, root: false, gateway: false, capability: null });
+      return answer({ port: this.pick.port, mac: null, root: false, gateway: false, plays: false, capability: null });
     // The root's port is gone, or holds a device its root cannot read, such as a gateway: the ports are asked.
     if (this.pick?.kind === "board") await this.#close();
     // A game is made ready: the root is the same device or none, found by its USB serial number or its MAC, at whatever port.
     if (this.pick?.ready) {
       const { serial, mac } = this.pick;
       const same = (port) => !!serial && listed.some((each) => each.path === port && each.serialNumber === serial);
+      // A gateway says its own MAC; the root on this computer has the one derived from it.
+      const board = this.pick.kind === "computer" ? rootIdentity(mac) : mac;
       for (const port of [...ports].sort((a, b) => same(b) - same(a))) {
         const fields = await probe(SerialPort, port);
-        if (!same(port) && !(fields && (mac ? fields.mac === mac : port === this.pick.port))) continue;
+        if (!same(port) && !(fields && (board ? fields.mac === board : port === this.pick.port))) continue;
         await this.#take({ ...this.pick, port });
-        return answer(fields ? described(port, fields) : { port, mac, root: false, gateway: false, capability: null });
+        return answer(fields ? described(port, fields) : { port, mac: board, root: false, gateway: false, plays: false, capability: null });
       }
-      return { ...answer(null), missing: { kind: this.pick.kind, port: this.pick.port, mac, serial } };
+      return { ...answer(null), missing: { kind: this.pick.kind, port: this.pick.port, mac: board, serial } };
     }
     for (const port of ports) {
       if (port === this.pick?.port && this.root) continue;
@@ -362,17 +375,19 @@ export class RootHost {
       if (!fields) continue;
       const device = described(port, fields);
       if ((device.root || device.gateway) && !observed?.loaded)
-        await this.#take({ kind: device.root ? "board" : "computer", port, mac: device.mac });
+        await this.#take({ kind: device.root ? "board" : "computer", port, mac: device.mac, plays: device.plays });
       return answer(device);
     }
     return answer(null);
   }
 
-  /// Uses the device at the USB `as` the root or as this computer's gateway, if the root has no game made ready yet:
-  /// `{ status, body }`. A gateway used as the root is told `gateway 0` first.
+  /// Uses the device at the USB `as` the root, as this computer's gateway, or as a gateway that also plays
+  /// (`gateway-play`), if the root has no game made ready yet: `{ status, body }`. A gateway used as the root is told
+  /// `gateway 0` first; a gateway of the other kind is told its new mode by this computer's root, once it answers.
   use(as) {
     return this.#queue(async () => {
-      if (as !== "root" && as !== "gateway") return adminRefusal(400, "Use the device as the root or as the gateway");
+      if (as !== "root" && as !== "gateway" && as !== "gateway-play")
+        return adminRefusal(400, "Use the device as the root, as the gateway, or as a gateway that plays");
       const observed = await this.#observed().catch(() => null);
       if (observed?.loaded || this.pick?.ready) return adminRefusal(409, "The root changes only before a game is made ready");
       const { device } = await this.#device();
@@ -385,10 +400,10 @@ export class RootHost {
         // Its port may go and come back as it restarts.
         for (const end = Date.now() + 8000; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 300))) {
           const fields = await probe(SerialPort, device.port, 1000);
-          if (fields && fields.gateway !== "1") break;
+          if (fields && fields.gateway !== "1" && fields.gateway !== "2") break;
         }
       }
-      await this.#take({ kind: as === "root" ? "board" : "computer", port: device.port, mac: device.mac });
+      await this.#take({ kind: as === "root" ? "board" : "computer", port: device.port, mac: device.mac, plays: as === "gateway-play" });
       return { status: 200, body: { use: as, port: device.port } };
     });
   }
@@ -432,7 +447,7 @@ export class RootHost {
     this.root = null;
     this.root =
       pick.kind === "computer"
-        ? await computerRoot(SerialPort, pick.port, join(this.folder, "full-root"))
+        ? await computerRoot(SerialPort, pick.port, join(this.folder, "full-root"), pick.kind === "computer" && !!pick.plays)
         : await boardRoot(SerialPort, pick.port);
     this.pick = RootHost.#picked(pick);
   }

@@ -1,6 +1,7 @@
 // The lines between a board and the full root on a computer (bricks/tet/radio/gateway.hpp; docs/console.md#the-gateway):
 // base64, a message heard and one to send each way, and the board's room for the computer's messages, which the
-// computer counts down from its answers.
+// computer counts down from its answers. The root's identity, the board's MAC with the locally administered bit flipped;
+// and a board that also plays: the root's messages reach its device over the line, and its device's reach the root.
 #include "bricks/tet/radio/gateway.hpp"
 
 #include <cstdlib>
@@ -132,7 +133,7 @@ void flow() {
     computer.poll(now);
     carry();
     require(computer.up() && computer.board()->mac == 0x020000000009 && computer.board()->type == "semaphore" &&
-                computer.air().frames == 3,
+                computer.air().frames == 3 && !computer.board()->plays,
             "the board's answer brings the radio up");
 
     // The mesh is full: the board holds 8, and the computer sends no more than that.
@@ -165,12 +166,89 @@ void flow() {
     require(!board.computer(), "and the board knows the computer is gone");
 }
 
+void identity() {
+    static_assert(gateway::root_identity(0x24'0a'c4'12'34'56) == 0x26'0a'c4'12'34'56, "a maker's MAC gets the bit set");
+    static_assert(gateway::root_identity(0x26'0a'c4'12'34'56) == 0x24'0a'c4'12'34'56, "one that has it, cleared");
+    static_assert(gateway::root_identity(gateway::root_identity(0x30'ae'a4'00'00'01)) == 0x30'ae'a4'00'00'01,
+                  "flipped twice, the board's MAC");
+    require(gateway::station(0x24'0a'c4'12'34'56).data()[0] == 0x24 &&
+                gateway::station(0x24'0a'c4'12'34'56).data()[5] == 0x56,
+            "a station ID is the MAC's bytes, the first most significant");
+}
+
+/// A board that also plays: the computer's messages go to the air and to the device it plays, and that device's go to
+/// the air and to the computer, each heard as if next to its sender.
+void playing() {
+    Network network;
+    network.room = 100;
+    std::vector<std::string> to_computer;
+    gateway::Board<Network> board(network, [&](std::string_view line) { to_computer.emplace_back(line); });
+    constexpr std::uint64_t mac = 0x240ac4123456;
+    std::vector<mesh::Received> played;
+    std::vector<std::vector<std::uint8_t>> played_payloads;
+    board.play(mac, gateway::root_identity(mac), [&](const mesh::Received& message) {
+        played.push_back(message);
+        played_payloads.emplace_back(message.payload.begin(), message.payload.end());
+    });
+    require(board.plays(), "it plays");
+
+    std::vector<std::string> to_board;
+    gateway::Computer computer([&](std::string_view line) {
+        to_board.emplace_back(line);
+        return true;
+    });
+    std::vector<gateway::Heard> delivered;
+    computer.deliver = [&](const gateway::Heard& heard, std::uint64_t) { delivered.push_back(heard); };
+    std::uint64_t now = 1000;
+    const auto carry = [&] {
+        for (const auto& line : std::exchange(to_board, {}))
+            require(board.command(line, now, {.mac = mac, .type = "semaphore"}), "the computer's line");
+
+        board.poll(now);
+
+        for (const auto& line : std::exchange(to_computer, {}))
+            computer.feed(line + "\n", now);
+
+        computer.poll(now);
+        now += 20;
+    };
+
+    // Before the computer spoke, the device's own messages go to the air alone.
+    board.own({.kind = mesh::Kind::Flood, .ttl = 3}, std::vector<std::uint8_t>{1}, now);
+    require(to_computer.empty(), "nothing for a computer that is not there");
+    computer.poll(now);
+    carry();
+    require(computer.up() && computer.board()->plays, "the heartbeat says the board plays");
+
+    computer.send({.kind = mesh::Kind::Flood, .ttl = 4, .priority = 2}, std::vector<std::uint8_t>{5, 6});
+    carry();
+    require(network.priorities == std::vector<std::uint8_t>{2}, "the root's message goes to the air");
+    require(played.size() == 1 && played[0].id.origin == gateway::station(gateway::root_identity(mac)) &&
+                played[0].rssi == gateway::local_rssi && played[0].hops == 0 && played[0].kind == mesh::Kind::Flood &&
+                played_payloads[0] == std::vector<std::uint8_t>{5, 6} && played[0].received_at_ms == now - 20,
+            "and to the device the board plays, from the root, next to it");
+
+    board.own({.kind = mesh::Kind::Neighborhood, .priority = 4}, std::vector<std::uint8_t>{7}, now);
+    carry();
+    require(delivered.size() == 1 && delivered[0].id.origin == gateway::station(mac) &&
+                delivered[0].rssi == gateway::local_rssi && delivered[0].kind == mesh::Kind::Neighborhood &&
+                delivered[0].payload == std::vector<std::uint8_t>{7},
+            "the device's own message reaches the root, from the board's MAC, next to it");
+
+    board.heard(message({9}));
+    carry();
+    require(delivered.size() == 2 && delivered[1].payload == std::vector<std::uint8_t>{9} && played.size() == 1,
+            "what the mesh delivers goes to the computer; the firmware hands it to its device itself");
+}
+
 } // namespace
 
 int main() {
     base64();
     records();
     flow();
-    std::cout << "gateway: base64, records and flow\n";
+    identity();
+    playing();
+    std::cout << "gateway: base64, records, flow, identity and playing\n";
     return 0;
 }

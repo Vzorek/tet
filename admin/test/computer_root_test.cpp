@@ -1,6 +1,6 @@
 // The service's own full root (docs/full-root.md#on-a-computer), its radio a board played by this test at the other end of
-// a pseudo-terminal: an ordinary board becomes the radio only once the organizer agrees (`make-root`); the root takes the
-// board's identity, says so in `status` (capability, computer, link), sends its
+// a pseudo-terminal: an ordinary board becomes the radio only once the organizer agrees (`make-root`); the root takes its
+// identity from the board's, says so in `status` (capability, computer, link), sends its
 // messages through it, loses it when the terminal closes and finds it again when a new one is at the same path.
 #include "bricks/admin/computer_root.hpp"
 #include "bricks/admin/root.hpp"
@@ -136,20 +136,21 @@ int main(int argc, char** argv) {
     ComputerRootConsole console(ComputerRootConsole::serial(port.string()), work / "full-root");
     bricks::admin::RootProxy proxy(console);
 
-    // An ordinary board is asked its status only: the root is not made until the organizer agrees.
-    assert(until(*board, [&] { return status(console).find("mac=0a0b0c0d0e0f root=0 ") != std::string::npos; }, 10));
+    // An ordinary board is asked its status only: the root is not made until the organizer agrees. The root's MAC is the
+    // board's with the locally administered bit flipped (gateway::root_identity).
+    assert(until(*board, [&] { return status(console).find("mac=080b0c0d0e0f root=0 ") != std::string::npos; }, 10));
     assert(!until(*board, [&] { return std::ranges::count(board->asked, "gateway 1") > 0; }, 3));
     const auto asking = proxy.execute("op=status");
     assert(asking.status == 200 && asking.body.find("\"root\":false") != std::string::npos);
     assert(asking.body.find("\"computer\":true") != std::string::npos);
     assert(proxy.execute("op=catalog").status != 200);
-    const auto made = proxy.execute("op=make-root&mac=0a0b0c0d0e0f&session=00000000&running=0");
+    const auto made = proxy.execute("op=make-root&mac=080b0c0d0e0f&session=00000000&running=0");
     assert(made.status == 200 && made.body.find("\"root\":true") != std::string::npos);
     assert(until(*board, [&] { return std::ranges::count(board->asked, "gateway 1") == 1; }, 5));
 
     // The board, a gateway now, is the root's radio.
     assert(until(*board, [&] { return status(console).find("link=up") != std::string::npos; }, 10));
-    assert(status(console).find("mac=0a0b0c0d0e0f root=1 ") != std::string::npos);
+    assert(status(console).find("mac=080b0c0d0e0f root=1 ") != std::string::npos);
     assert(std::filesystem::exists(work / "full-root" / "journal"));
     const auto shown = proxy.execute("op=status");
     assert(shown.status == 200);

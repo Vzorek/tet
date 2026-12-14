@@ -76,7 +76,7 @@ test("the device at the USB is used as the root, then as this computer's gateway
   const slot = await post("/api/host", { op: "device" });
   assert.equal(slot.status, 200);
   assert.deepEqual(slot.body, {
-    device: { port: "/simulated/a", mac: "0a0000000001", root: false, gateway: false, capability: "partial" },
+    device: { port: "/simulated/a", mac: "0a0000000001", root: false, gateway: false, plays: false, capability: "partial" },
     use: null,
     changeable: true,
   });
@@ -94,7 +94,7 @@ test("the device at the USB is used as the root, then as this computer's gateway
   assert.equal(asRoot.use, "root");
   assert.equal(asRoot.device.root, true);
   assert.deepEqual(JSON.parse(await readFile(join(root, ".tet/admin/root.json"), "utf8")), {
-    kind: "board", port: "/simulated/a", mac: "0a0000000001", serial: null, ready: false,
+    kind: "board", port: "/simulated/a", mac: "0a0000000001", serial: null, ready: false, plays: false,
   });
 
   // As the gateway: this computer is the root, once the organizer agrees.
@@ -103,7 +103,8 @@ test("the device at the USB is used as the root, then as this computer's gateway
   const asking = await until(() => post("/api/root", { op: "status" }), (r) => r.status === 200);
   assert.equal(asking.body.observed.root, false);
   assert.equal(asking.body.observed.computer, true);
-  assert.equal(asking.body.observed.mac, "0a0000000001");
+  // The root on this computer: the board's MAC with the locally administered bit flipped.
+  assert.equal(asking.body.observed.mac, "080000000001");
   const agreed = await post("/api/root", {
     op: "make-root", mac: asking.body.observed.mac, session: asking.body.observed.session, running: "0",
   });
@@ -119,6 +120,20 @@ test("the device at the USB is used as the root, then as this computer's gateway
   const asGateway = (await post("/api/host", { op: "device" })).body;
   assert.equal(asGateway.use, "gateway");
   assert.equal(asGateway.device.gateway, true);
+  assert.equal(asGateway.device.plays, false);
+  assert.equal(asGateway.device.mac, "0a0000000001");
+
+  // As a gateway that also plays: this computer's root tells the gateway its new mode, which restarts it.
+  assert.equal((await post("/api/host", { op: "use", as: "gateway-play" })).status, 200);
+  await until(() => Promise.resolve(boards["/simulated/a"].heard), (heard) => heard.includes("gateway 2"));
+  const playing = await until(
+    () => post("/api/host", { op: "device" }),
+    (r) => r.body.device?.plays,
+  );
+  assert.equal(playing.body.use, "gateway-play");
+  assert.equal(playing.body.device.gateway, true);
+  assert.equal((await post("/api/root", { op: "status" })).body.observed.mac, "080000000001");
+  assert.equal(JSON.parse(await readFile(join(root, ".tet/admin/root.json"), "utf8")).plays, true);
 
   // Back to the root: the gateway becomes an ordinary device first.
   assert.equal((await post("/api/host", { op: "use", as: "root" })).status, 200);
@@ -186,7 +201,7 @@ test("a root unplugged with a game made ready is waited for: another device is n
   assert.equal(back.use, "root");
   assert.equal(back.missing, undefined);
   assert.equal((await post("/api/root", { op: "status" })).body.observed.mac, "0a0000000001");
-  assert.deepEqual(await kept(), { kind: "board", port: "/simulated/c", mac: "0a0000000001", serial: null, ready: true });
+  assert.deepEqual(await kept(), { kind: "board", port: "/simulated/c", mac: "0a0000000001", serial: null, ready: true, plays: false });
   assert.ok(!boards["/simulated/b"].heard.some((line) => line !== "status"));
 });
 
@@ -218,7 +233,7 @@ test("a root waited for is given up: the host forgets it, and takes up another r
   assert.equal(next.changeable, true);
   assert.equal((await post("/api/root", { op: "status" })).body.observed.mac, "0a0000000002");
   assert.deepEqual(JSON.parse(await readFile(path, "utf8")), {
-    kind: "board", port: "/simulated/b", mac: "0a0000000002", serial: null, ready: false,
+    kind: "board", port: "/simulated/b", mac: "0a0000000002", serial: null, ready: false, plays: false,
   });
   // The board given up keeps its game.
   assert.equal(board.session, "00000007");
