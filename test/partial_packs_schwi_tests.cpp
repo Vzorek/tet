@@ -3,8 +3,8 @@
 // and battery come from the hardware's readings through the poll function, a pause stops the ticks without making up
 // its periods afterwards, and the base's storm warning shields the packs whose battery holds. It measures a pack's
 // journal over five minutes with its ticks merging and not (docs/storage.md). With a
-// ghost, packs walk up to the charger to buy charge (`sale`, loss), one walks off before its offer is heard and loses
-// its points at the give-up time, and a beaming pack traps the ghost's ectoplasm (`trap`, doubling); each side journals
+// ghost, packs walk up to the charger to buy charge (`sale`, assumeFailed), one walks off before its offer is heard and
+// keeps its points at the give-up time, and a beaming pack traps the ghost's ectoplasm (`trap`, assumeSucceeded); each side journals
 // its ending, which stays on the device (docs/storage.md).
 #include "bricks/tet/node.hpp"
 #include "support/recording_hardware.hpp"
@@ -547,14 +547,15 @@ void trade() {
                 reports(field, sale, Role::Responder, Ending::Settled) == 1,
             "both sides journal their endings");
 
-    // Quin walks up, buys, and walks off out of reach before the offer goes out: its points are lost at the give-up
-    // time, the sale being loss; the charger never had them.
+    // Quin walks up, buys, and walks off out of reach before the offer goes out: it cannot tell whether the charger
+    // accepted, and the sale being assumeFailed, it gives up as if it failed and keeps its points; the charger never had
+    // them.
     field.move(Quin, {-1, 5});
     field.pass(3000ms);
     require(field.input(Quin, "buy"), "Quin buys");
     field.move(Quin, {-30, 0});
     field.pass(22'000ms);
-    require(word(field, Quin, Points) == 20 && word(field, Charger, Till) == 10, "Quin's 10 points are lost");
+    require(word(field, Quin, Points) == 30 && word(field, Charger, Till) == 10, "Quin keeps its 10 points");
     field.move(Quin, {-5, 0});
     field.pass(3000ms);
     require(reports(field, sale, Role::Initiator, Ending::GivenUp) == 1, "Quin journals its give-up");
