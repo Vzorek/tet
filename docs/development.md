@@ -81,8 +81,8 @@ Each release:
 
 1. Set the version in both places, `devices/VERSION` and `version` in `tooling/package.json` (and `tooling/package-lock.json`),
    and commit.
-2. Run [all tests](#all-tests) on that commit with `--browser`, on a machine where Playwright and Chromium launch, so that
-   the browser tests run too.
+2. Run [all tests](#all-tests) on that commit. The tag's run does the [browser tests](#browser-tests) itself, and publishes nothing
+   without them; running them before, with `--browser` where Playwright and Chromium launch, saves a version number if one fails.
 3. Push it to `main`, so that the tag is on a branch of GitHub.
 4. Tag it and push the tag:
 
@@ -100,17 +100,21 @@ What the tag's run does, job by job:
    `tooling/package.json` does not have, and a ref that the `github-pages` environment would not let deploy.
 2. **`test`**, after it: `node scripts/package.mjs`, which builds `tet.tgz`; then the compiler's tests with these pages' links
    (`npm test --prefix ts`), Studio's (`npm --prefix studio test`), `tet`'s (`npm --prefix tooling test`) and
-   `scripts/firmware_test.py`. Those that need a browser, a board or ESP-IDF's build of every firmware are not among them, nor the
-   runtime's `ctest`: they run in [all tests](#all-tests), step 2.
+   `scripts/firmware_test.py`. The runtime's `ctest` and the admin's are not among them, nor those that need a board: the first two
+   run in [all tests](#all-tests), step 2.
 3. **`build`**, beside them: every firmware, in ESP-IDF's container ([firmware](#firmware)). `scripts/firmware.py build`
    checks the tag's version again, as each image says it.
-4. **`publish`**, once `check`, `test` and `build` passed: the firmware into the `firmware` branch, with the pages.
-5. **`deploy`**: that branch to GitHub Pages.
-6. **`release`**, once `deploy` passed: `gh release create` with `tet.tgz`, a full release, neither a draft nor a pre-release,
+4. **`browser`**, after `check` and `build`: all [browser tests](#browser-tests), with the Playwright and Chromium that
+   `scripts/browser/package-lock.json` pins, the flasher's page on the firmwares of `build`. A browser that is missing is an error. If
+   a test fails, the run keeps its output and screenshots as `browser-failures-<attempt>`, 14 days (`gh run download <run>`).
+5. **`publish`**, once `check`, `test`, `build` and `browser` passed: the firmware into the `firmware` branch, with the pages.
+6. **`deploy`**: that branch to GitHub Pages.
+7. **`release`**, once `deploy` passed: `gh release create` with `tet.tgz`, a full release, neither a draft nor a pre-release,
    as `releases/latest` skips those. Run again, it replaces the file of the release that is there.
 
-If a job before `publish` fails, nothing is published: fix it in a new commit, and release that as the next version
-(`v0.1.1`), rather than moving a tag that is public. If `deploy` fails after `publish`, the `firmware` branch has the release
+If a job before `publish` fails, nothing is published. If it failed by chance, as a test in a browser may on a slow machine, re-run
+the failed jobs of that run (`gh run rerun <run> --failed`), which then goes on to publish. Else fix it in a new commit, and
+release that as the next version (`v0.1.1`), rather than moving a tag that is public. If `deploy` fails after `publish`, the `firmware` branch has the release
 but Pages does not serve it yet, and no GitHub Release is made. Mend the cause (such as the environment's rule), then re-run
 the failed jobs of that run (`gh run rerun <run> --failed`): that deploys the tip of the branch and makes the release, with the
 `tet.tgz` the run kept (30 days). Later than that, deploy with `gh workflow run firmware.yml -f deploy_only=true` (from `main`),
@@ -160,13 +164,45 @@ Tet uses components of [bricks](https://github.com/haberturdeur/bricks), at the 
 - **The compiler**: `npm test --prefix ts`. It builds every game and compares the packages with `test/fixtures/game-build-hashes.txt`; `TET_UPDATE_BUILD_HASHES=1` before it rewrites the file.
 - **One of them**: `npm run compile --prefix ts`, then `node --test ts/dist/test/<name>.test.js`.
 - **The compiler on random games**: `npm run test:pbt --prefix ts`, [below](#property-based-tests-of-the-compiler).
-- **Studio**: [built](../studio/README.md) first, `npm --prefix studio test`; those in a browser are `npm --prefix studio run test:<name>`.
-- **`tet`**: [prepared](tet.md#install) as for `npm pack`, `npm --prefix tooling test`; in a browser, `npm --prefix tooling run test:browser` and `test:admin-browser`.
+- **Studio**: [built](../studio/README.md) first, `npm --prefix studio test`.
+- **`tet`**: [prepared](tet.md#install) as for `npm pack`, `npm --prefix tooling test`.
+- **In a browser**: Studio's pages, those that `tet` serves, the admin's and the flasher's, [below](#browser-tests).
 - **The admin**: [its README](../admin/README.md).
 - **The flasher and `scripts/firmware.py`**: [the flasher's README](../flasher/README.md); `firmware_script` in `ctest` tests the script without ESP-IDF.
 - **These pages**: `docs.test.ts`, of the compiler's tests, checks that links lead somewhere.
 
 Most tests that end in `schwi_tests` play whole games on a simulated radio, Schwi. Their devices are the real runtime.
+
+## Browser tests
+
+```sh
+npm ci --prefix scripts/browser                                        # Playwright, once
+npx --prefix scripts/browser playwright install --only-shell chromium  # and its Chromium
+node scripts/package.mjs                                               # Studio and the tooling, after each change to what they carry
+node scripts/browser-tests.mjs                                         # all of them
+node scripts/browser-tests.mjs admin tooling/admin-browser             # a group, or one; --list names them
+```
+
+`scripts/browser-tests.mjs` runs every test that needs a browser and no board, by itself, in [all tests](#all-tests) and in the Action
+that [releases](#releasing). Each suite is in its list once, so that one added there runs in all three. The groups:
+
+- **`studio`**: Studio's pages and the simulated devices, on `studio/dist`.
+- **`tooling`**: Studio and the admin page as `tet studio` serves them, on simulated boards. `admin-browser` plays on the real root on
+  this computer, [lasting events](sessions.md#lasting-events) among it.
+- **`admin`**: the admin page without a service, and on the admin's service with a simulated root.
+- **`live`**: the admin's live view and conflicts on Tet's own root with simulated devices (`test/live_console_demo.cpp`).
+- **`flasher`**: the flasher's page, with the admin page and the app beside it, on a site of real firmwares: those of `--stage`, else it
+  builds them, which needs ESP-IDF.
+
+It builds what `scripts/package.mjs` does not, in `build/browser` (`--builds`): the admin, which needs Emscripten, the demo, and the
+flasher's site. Every server it starts takes a free port. All suites run, also after one that failed; at the end it prints each with its
+result and time. What failed leaves its output and a screenshot of each page that was open (`scripts/browser/playwright.mjs`) in
+`build/browser/failures` (`--failures`).
+
+Without a browser it fails rather than leave anything out: a run that skipped them looks like one that passed. Playwright's exact
+version is in `scripts/browser/package.json`, and each version of Playwright drives one build of Chromium, so both are pinned there; to
+move them, change it and run `npm install --prefix scripts/browser`. `PLAYWRIGHT_MODULE` (the path of a Playwright's `index.mjs`) and
+`CHROMIUM_PATH` take installed ones instead.
 
 ## Property-based tests of the compiler
 
@@ -223,16 +259,16 @@ scripts/test-all.sh [--keep] [--browser] [--name <name>] [--cpus 0-47]
 ```
 
 Builds and runs all of the above at once, as a change is tested before it is merged: the runtime's `ctest`, the compiler's
-tests in six shards, these pages' links, Studio, `tet`, the admin (native and WebAssembly), the flasher's script, and
-every firmware in `devices/`. It builds what the tests need first, by itself: the packages of `npm ci`, Studio's engine
+tests in six shards, these pages' links, Studio, `tet`, the admin (native and WebAssembly) and its live view, the flasher's
+script, and every firmware in `devices/`. It builds what the tests need first, by itself: the packages of `npm ci`, Studio's engine
 and page, `tooling/dist`, the C++ tests. It needs what [Needs](#needs) lists but Java, with Emscripten and ESP-IDF in its
 environment (or `IDF_PATH` set).
 
-The browser tests run when Playwright and Chromium can be launched (`PLAYWRIGHT_MODULE`, `CHROMIUM_PATH`): Studio's
-(`test:simulator` and its pages), `tet`'s (`tooling/test/browser.mjs` and `admin-browser.mjs`), the admin's (`offline.py`,
-`root_service.py --browser`, `admin/test/browser.mjs`) and the flasher's page. Without a browser the rest of those suites
+The [browser tests](#browser-tests) run when Playwright and Chromium can be launched, each group in the suite of its part, and `live` as
+a suite of its own after the C++ tests' build and the admin's. Without a browser the rest of those suites
 runs, and each of them shows as `partial (no browser)`, which does not fail the run. With `--browser`, or
-`TET_REQUIRE_BROWSER=1`, a missing browser is an error: it stops before building anything.
+`TET_REQUIRE_BROWSER=1`, a missing browser is an error: it stops before building anything. The output and screenshots of browser
+tests that failed are in `logs/browser`.
 
 It stays on the cores given, 48 by default: 16 for the C++ tests, 8 for the compiler's tests and Studio's engine, 20 for
 the firmwares, 4 each and a sixth on the first's, 4 for the rest; with fewer, all share them. The builds go to `$TET_TEST_ROOT/<name>`

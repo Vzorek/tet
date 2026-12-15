@@ -109,9 +109,45 @@ jobs:
           path: stage
           retention-days: 3
 
+  # The tests in a browser, on what is to be published, the firmware for the flasher's page among it (docs/development.md#browser-tests).
+  # Without a browser they fail. Playwright is at the version of scripts/browser/package-lock.json, which is of one Chromium.
+  browser:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # As in test, and the admin page, as WebAssembly.
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 7.0.5
+          actions-cache-folder: emsdk-cache
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware
+          path: stage
+      - name: Chromium
+        run: |
+          npm ci --prefix scripts/browser --no-audit --no-fund
+          npx --prefix scripts/browser playwright install --with-deps --only-shell chromium
+      - name: Package
+        run: node scripts/package.mjs
+      - name: Browser tests
+        run: node scripts/browser-tests.mjs --stage stage --failures failures
+      - uses: actions/upload-artifact@v4
+        if: ${{ failure() }}
+        with:
+          name: browser-failures-${{ github.run_attempt }}  # A re-run's beside the first's.
+          path: failures
+          if-no-files-found: ignore  # Failed before any test.
+          retention-days: 14
+
   # Into the firmware branch, which holds what Pages serves; a publish that comes meanwhile makes the script try again.
   publish:
-    needs: [check, build, test]
+    needs: [check, build, test, browser]
     if: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     permissions:

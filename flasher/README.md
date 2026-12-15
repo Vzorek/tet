@@ -14,7 +14,9 @@ scripts/firmware.py site ~/.cache/tet-firmware/out ~/.cache/tet-firmware/stage
 default. Open the page with
 `?index=<URL of index.json>` to use other firmware.
 
-Tests, with `PLAYWRIGHT_MODULE` and `CHROMIUM_PATH` as for the admin's; the firmware is served at another origin, with CORS, as
+[All browser tests at once](../docs/development.md#browser-tests), on servers of their own: `node scripts/browser-tests.mjs --stage <stage> flasher`.
+
+One by one, with `PLAYWRIGHT_MODULE` and `CHROMIUM_PATH` as for the admin's; the firmware is served at another origin, with CORS, as
 Pages serves it (`FIRMWARE_PORT` fixes its port):
 
 ```sh

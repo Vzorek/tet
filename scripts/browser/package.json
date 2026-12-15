@@ -1,0 +1,9 @@
+{
+  "name": "@tet/browser-tests",
+  "private": true,
+  "type": "module",
+  "description": "The Playwright that the browser tests run with (docs/development.md#browser-tests); its version pins Chromium's",
+  "dependencies": {
+    "playwright": "1.59.1"
+  }
+}

@@ -52,5 +52,6 @@ npm --prefix studio run test:definition-diagnostics
 npm --prefix studio run test:editor-imports
 ```
 
+[All browser tests at once](../docs/development.md#browser-tests), on servers of their own: `node scripts/browser-tests.mjs studio`.
 `PLAYWRIGHT_MODULE`, `CHROMIUM_PATH` and `STUDIO_URL` select the browser harness.
 `EMCMAKE`, `STUDIO_WASM_BUILD` and `BUILD_JOBS` configure simulator builds.

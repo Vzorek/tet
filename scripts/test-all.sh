@@ -49,15 +49,12 @@ if ! command -v idf.py >/dev/null && [ -n "${IDF_PATH:-}" ]; then
     . "$IDF_PATH/export.sh" >/dev/null 2>&1
 fi
 
-# Whether a browser can be driven: the browser tests need Playwright (PLAYWRIGHT_MODULE) and Chromium (CHROMIUM_PATH).
+# Whether a browser can be driven: the browser tests (scripts/browser-tests.mjs) need Playwright and Chromium.
 browser=0
-if (cd "$repo" && node -e "import(process.env.PLAYWRIGHT_MODULE || 'playwright').then(({chromium}) =>
-        chromium.launch({headless: true, executablePath: process.env.CHROMIUM_PATH}).then(b => b.close()))") >/dev/null 2>&1; then
-    browser=1
-fi
+no_browser_why=$(node "$repo/scripts/browser-tests.mjs" --check 2>&1 >/dev/null) && browser=1
 
 if [ $browser -eq 0 ] && [ "$require_browser" = 1 ]; then
-    echo "no browser: --browser needs Playwright (PLAYWRIGHT_MODULE) and Chromium (CHROMIUM_PATH) that launch" >&2
+    echo "$no_browser_why" >&2
     exit 1
 fi
 
@@ -97,18 +94,9 @@ no_browser() {
     touch "$work/state/$TET_SUITE.no-browser"
 }
 
-# Starts Studio's built page on a free port, runs the command with STUDIO_URL, and stops it.
-with_studio() {
-    local port
-    port=$(node -e "const s=require('net').createServer().listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close()})")
-    (cd studio && exec node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port "$port" --strictPort) >/dev/null 2>&1 &
-    local server=$!
-    for _ in $(seq 100); do curl -sf "http://127.0.0.1:$port/" >/dev/null && break; sleep 0.2; done
-    STUDIO_URL="http://127.0.0.1:$port/" "$@"
-    local status=$?
-    kill $server 2>/dev/null
-    return $status
-}
+# Runs the browser tests of a group (docs/development.md#browser-tests) on this run's builds, and gives its options on;
+# the output and screenshots of those that failed stay with the logs.
+browser_tests() { node scripts/browser-tests.mjs --builds "$work" --failures "$logs/browser" "$@"; }
 
 # Each suite, as a shell function run with the repository as working directory.
 install_ts() { npm ci --prefix ts --no-audit --no-fund && npm run compile --prefix ts; }
@@ -148,33 +136,12 @@ test_docs() { node --test ts/dist/test/docs.test.js; }
 test_studio() {
     npm --prefix studio test || return 1
     [ $browser -eq 1 ] || { no_browser "browser tests"; return 0; }
-    npm --prefix studio run test:simulator || return 1
-
-    for test in browser explorer examples menu projects scenario deployment-browser runtime-problems definition-diagnostics editor-imports; do
-        with_studio npm --prefix studio run "test:$test" || return 1
-    done
+    browser_tests --built studio
 }
 test_tooling() {
     npm --prefix tooling test || return 1
     [ $browser -eq 1 ] || { no_browser "browser tests"; return 0; }
-    node tooling/test/browser.mjs && node tooling/test/admin-browser.mjs
-}
-
-# Starts the admin's service $1 with the pages $2 on a new workspace and a free port, runs the rest with ADMIN_URL, and
-# stops it.
-with_admin() {
-    local service=$1 web=$2 port workspace
-    shift 2
-    port=$(node -e "const s=require('net').createServer().listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close()})")
-    workspace=$(mktemp -d)
-    "$service" "$workspace" "$web" "$port" >/dev/null 2>&1 &
-    local server=$!
-    for _ in $(seq 100); do curl -sf "http://127.0.0.1:$port/" >/dev/null && break; sleep 0.2; done
-    ADMIN_URL="http://127.0.0.1:$port" "$@"
-    local status=$?
-    kill $server 2>/dev/null
-    rm -rf "$workspace"
-    return $status
+    browser_tests --built tooling
 }
 
 # The admin: its service and host tests, the proxy against a simulated root, and the pages built as WebAssembly; with a
@@ -188,13 +155,17 @@ test_admin() {
         node admin/test/usb.mjs "$wasm/static" || return 1
 
     if [ $browser -eq 1 ]; then
-        python3 admin/test/offline.py "$wasm/static" &&
-            python3 admin/test/root_service.py "$native/admin-service" "$wasm/web" --browser &&
-            with_admin "$native/admin-service" "$wasm/web" node admin/test/browser.mjs
+        browser_tests --built admin
     else
         no_browser "browser tests"
         python3 admin/test/root_service.py "$native/admin-service" "$wasm/web"
     fi
+}
+
+# The admin's live view on Tet's own root, the demo that the C++ tests' build makes.
+test_live() {
+    [ $browser -eq 1 ] || { no_browser "browser tests"; return 0; }
+    browser_tests --built live
 }
 
 # The flasher: scripts/firmware.py without ESP-IDF, and with a browser its page on a site of these firmwares, with the app
@@ -202,9 +173,7 @@ test_admin() {
 test_flasher() {
     python3 scripts/firmware_test.py || return 1
     [ $browser -eq 1 ] || { no_browser "page test"; return 0; }
-    python3 scripts/firmware.py --builds "$work/flasher-builds" -j4 build "$work/flasher-stage" --dirty &&
-        python3 scripts/firmware.py site "$work/flasher-site" "$work/flasher-stage" --bench --studio studio/dist &&
-        node flasher/test/page.mjs "$work/flasher-site"
+    browser_tests flasher
 }
 
 # One firmware, for games, from its defaults (as scripts/firmware.py builds it), without BRICKS_DIR. Configured one at a
@@ -218,8 +187,8 @@ build_firmware() {
 }
 
 export work logs browser
-export -f no_browser with_studio with_admin install_ts install_studio install_tooling build_studio build_tooling build_cpp test_cpp \
-    test_ts test_docs test_studio test_tooling test_admin test_flasher build_firmware
+export -f no_browser browser_tests install_ts install_studio install_tooling build_studio build_tooling build_cpp test_cpp \
+    test_ts test_docs test_studio test_tooling test_admin test_live test_flasher build_firmware
 
 suite install-ts "$rest_cores" -- install_ts &
 suite install-studio "$rest_cores" -- install_studio &
@@ -234,6 +203,8 @@ suite docs "$rest_cores" cpp-build -- test_docs &
 suite studio "$rest_cores" studio-build -- test_studio &
 suite tooling "$rest_cores" tooling-build -- test_tooling &
 suite admin "$rest_cores" -- test_admin &
+# On the service and pages that the admin's suite builds.
+suite live "$rest_cores" cpp-build admin -- test_live &
 suite flasher "$rest_cores" studio-build -- test_flasher &
 
 offset=24

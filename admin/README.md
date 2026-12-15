@@ -51,6 +51,8 @@ node admin/test/live-page.mjs
 node admin/test/page-texts.mjs
 ```
 
+[All browser tests at once](../docs/development.md#browser-tests), on servers of their own: `node scripts/browser-tests.mjs admin live`.
+
 Install Playwright/Chromium in your test environment. `PLAYWRIGHT_MODULE` and
 `CHROMIUM_PATH` optionally select existing installations. The script tests real
 Wasm/IndexedDB and HTTP/file modes, not mocked domain logic. The build copies web
