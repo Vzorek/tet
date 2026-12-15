@@ -1677,7 +1677,10 @@ class Node {
         if (!stored.empty() && index.find_class(stored))
             return stored;
 
-        return played_class(own_row(decode_setup(m_library.read(setup_id(control.setup)))), m_class_name);
+        // Its row depends on the class stored on it too: not the one it has now.
+        const auto setup = decode_setup(m_library.read(setup_id(control.setup)));
+        const auto row = setup.linked_row(m_mac, m_replicator.identifier(), m_replicator.marker(), stored);
+        return played_class(row ? setup.row(*row) : nullptr, m_class_name);
     }
 
     /// A device that plays: it joins again with its class, and the root answers with the admission it has.
