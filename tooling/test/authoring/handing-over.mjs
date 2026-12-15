@@ -333,12 +333,8 @@ await journey("handing-over", "Handing a game over", async (j) => {
     const page = await j.page({ viewport: { width: 390, height: 844 } });
     await page.goto(root.url);
     await page.locator("#bar-game").getByText("Not connected").waitFor();
-    await shot(page, "on a phone, as it opens");
-    const way = fromFile(page);
-    if (!(await way.isVisible())) await page.locator("#toggle-panel").click();
-    await way.waitFor();
-    await shot(page, "on a phone, the panel with the way to open a file");
-    await choose(page, () => way.click(), "both.tet-bundle");
+    await shot(page, "on a phone, as it opens: the file icon is there");
+    await choose(page, () => fromFile(page).click(), "both.tet-bundle");
     await page.locator("#notice").filter({ hasText: "Connect the root, then open the bundle again." }).waitFor({ timeout: 30_000 });
     await shot(page, "on a phone, the bundle chosen");
     const wide = await j.page();
