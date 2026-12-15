@@ -51,7 +51,7 @@ await journey("first-game", "The tutorial, as it is written", async (j) => {
   });
 
   await j.step("Look around", { goal: "See the small game that a new project holds play.",
-    expect: "After some seconds it plays; a dot pressed shows its state; 1× makes time go faster; the pen goes back." }, async ({ shot }) => {
+    expect: "After some seconds it plays; a dot pressed shows its state; 1× makes time go faster; the pen goes back." }, async ({ shot, text }) => {
     await page.getByRole("button", { name: "Build and run", exact: true }).click();
     await page.locator("#build-state").getByText("Building…").waitFor();
     await shot(page, "It builds");
@@ -68,6 +68,12 @@ await journey("first-game", "The tutorial, as it is written", async (j) => {
     await shot(page, "Faster");
     await me.mode("Editor");
     await me.file("game.ts").waitFor();
+    // Built and played by ▶, the Editor lists nothing; the hammer says what there is to say of the untouched example.
+    assert.equal(await me.problems.getByRole("button").count(), 0);
+    assert.equal(await me.build(), "Built");
+    await page.locator("#build-problems").scrollIntoViewIfNeeded();
+    await shot(page, "The example built with the hammer");
+    text("What the build says of the untouched example", `${await me.status.innerText()}\n\n${await me.problems.innerText()}`);
   });
 
   await j.step("The rules", { goal: "Replace game.ts with the tutorial's fire and players.",
