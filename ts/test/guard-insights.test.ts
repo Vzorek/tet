@@ -10,7 +10,7 @@ import { buildGame } from "../analysis/game-build.js";
 // What the build tells of guards from what Z3 and the counters show (docs/compiler.md#what-the-build-tells-of-rules):
 // a guard that always holds (GAME1033) or never does (GAME1020), an arm that never runs proven by Z3 (GAME1020), a
 // bounds-only guard that stops its rule (GAME1034), and how often a counter lets the root push (GAME1015).
-const imports = `import { definePackage, defineGame, deviceClass, event, all, guards, sequence, number } from ${
+const imports = `import { definePackage, defineGame, deviceClass, event, all, guards, match, sequence, number } from ${
   JSON.stringify(fileURLToPath(new URL("../../games/authoring.js", import.meta.url)))};\n`;
 
 type Found = { code: number; category: ts.DiagnosticCategory; text: string; at: string };
@@ -72,6 +72,33 @@ export default definePackage({ root: "partial", classes: [player] });\n`;
       "(g(s.out.atLeast(50)); g(all(s.a.atLeast(s.b), s.b.atLeast(s.c), s.c.atLe…)); only the first arm that holds " +
       "runs."],
   ]);
+});
+
+const arms = (found: readonly Found[]) => of(found, 1020).map(item => [item.at, item.text.split(":")[0]]);
+
+test("of branches side by side, an arm is reported only when it runs with none of the other's (GAME1020)", async () => {
+  const game = (first: string, second: string) => build(`${counter("n: number({ min: 0, max: 100 }, 0), a: number({ min: 0, max: 9 }, 0), b: number({ min: 0, max: 9 }, 0)")}
+player.on("e", [${first}, ${second}]);
+export default definePackage({ root: "partial", classes: [player] });\n`);
+  // Each arm runs, only no two of them in one event.
+  assert.deepEqual(arms(await game("guards().when(s.n.atLeast(60), s.a.set(1)).else(s.a.set(2))",
+    "guards().when(s.n.atMost(40), s.b.set(1)).else(s.b.set(2))")), []);
+  assert.deepEqual(arms(await game("guards().when(s.n.atLeast(60), s.a.set(1))", "guards().when(s.n.atMost(40), s.b.set(1))")), []);
+  // One that holds with no arm of the other.
+  assert.deepEqual(arms(await game("guards().when(all(s.n.atLeast(60), s.n.atMost(40)), s.a.set(1)).else(s.a.set(2))",
+    "guards().when(s.n.atMost(50), s.b.set(1)).else(s.b.set(2))")), [["all(s.n.atLeast(60), s.n.atMost(40))", "The condition of this arm never holds"]]);
+});
+
+test("a match in another's else is reported once, by its own numbers (GAME1020)", async () => {
+  const game = (inner: string) => build(`${counter("n: number({ min: 0, max: 3 }, 0), a: number({ min: 0, max: 9 }, 0)")}
+player.on("e", match(s.n).when(0, s.a.set(1)).when(1, s.a.set(2)).else(${inner}));
+export default definePackage({ root: "partial", classes: [player] });\n`);
+  assert.deepEqual(arms(await game("match(s.n).when(1, s.a.set(3)).else(s.a.set(4))")), [["1", "Arm 1 of this match never runs"]]);
+  // Nothing reaches a whole else: it is the outer match's third arm, named at the word.
+  assert.deepEqual(arms(await game("match(s.n).when(2, s.a.set(3)).when(3, s.a.set(4)).else(s.a.set(5))")), [["s.a.set(5)", "Arm 3 of this match never runs"]]);
+  assert.deepEqual(arms(await build(`${counter("n: number({ min: 0, max: 1 }, 0), a: number({ min: 0, max: 9 }, 0)")}
+player.on("e", match(s.n).when(0, s.a.set(1)).when(1, s.a.set(2)).else(match(s.a).when(1, s.a.set(3)).else(s.a.set(4))));
+export default definePackage({ root: "partial", classes: [player] });\n`)), [["else", "Arm 3 of this match never runs"]]);
 });
 
 test("a bounds-only guard on a counter that only grows stops its rule (GAME1034)", async () => {

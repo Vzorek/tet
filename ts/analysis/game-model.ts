@@ -233,6 +233,8 @@ export type CallbackPart = typeof callbackPartNames[number];
 export type CallbackEffect =
   | { kind: "send" | "push"; name: string; code: number; data: Capture[] }
   | { kind: "schedule" | typeof sharedOperations[typeof sharedKinds[number]][number]; name: string; code: number };
+/** An arm the author wrote, a `when` or an `else`: what tells it from others, and where build output says it is. */
+export type ArmChoice = { id: object; last: boolean; node: ts.Node };
 export type Operation = {
   name: string;
   predicate: number;
@@ -241,6 +243,8 @@ export type Operation = {
   sourceNode?: ts.Node;
   /** An arm of a branched event's action: its own place, the innermost arm it takes, where build output says it is. */
   armNode?: ts.Node;
+  /** The arms the author wrote that an arm of a branched action takes, in the order of its conditions (`unreachable-arms.ts`). */
+  choices?: ArmChoice[];
   /** A tick: where its period is written. */
   periodNode?: ts.Node;
   apply: Action[];

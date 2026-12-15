@@ -21,6 +21,26 @@ export type UnreachableArm = {
   binding: ArmBinding; arm: number; covering: string[]; confirm: () => Promise<string[] | undefined>;
 };
 
+/**
+ * The arms the author wrote that never run, of one event's `ways` through its branches, each the arms it takes, outer
+ * before inner; `dead` tells the ways that never run. An arm never runs when no way that takes it does: one of two
+ * `guards` side by side may well run though a pair of their arms never does. Of arms one in the other only the cause is
+ * given: the outer one, with which those in it never run, unless it has no way but through the tests in it.
+ */
+export function neverTaken<T extends { id: object; last: boolean }>(ways: readonly (readonly T[])[], dead: (way: number) => boolean): T[] {
+  const taking = new Map<object, { choice: T; ways: number[] }>();
+  ways.forEach((way, index) => way.forEach(choice => {
+    if (!taking.has(choice.id)) taking.set(choice.id, { choice, ways: [] });
+    taking.get(choice.id)!.ways.push(index);
+  }));
+  const never = [...taking.values()].filter(item => item.ways.every(dead));
+  const after = (way: number, id: object) => ways[way].slice(ways[way].findIndex(choice => choice.id === id) + 1);
+  const causes = never.filter(item => item.ways.some(way => after(way, item.choice.id).every(choice => choice.last)));
+  return causes.filter(item => !causes.some(outer => outer !== item &&
+    item.ways.every(way => after(way, outer.choice.id).some(choice => choice.id === item.choice.id)
+      && ways[way].some(choice => choice.id === outer.choice.id)))).map(item => item.choice);
+}
+
 type Variable = { key: string; label: string; min: number; max: number; labels?: SetupKey["labels"]; mask?: boolean };
 type Term = { variable: string } | { value: number };
 type Constraint =

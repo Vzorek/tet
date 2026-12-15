@@ -9,10 +9,11 @@ import {
   type ArithmeticOp, type Initializer, type GameModel, type NeighborCondition, type NeighborhoodDeclaration, type ObservationKind, type Operand,
   type Operation, type PackageMetadata, type PhysicalField, type ScheduleStep, type Predicate, type TransactionRole,
   type Corrections, type Late, lates, type RuleArm, type RootTimelineEvent, type SetupKey, type SetupSource, type SharedValue, type DeviceValues, type DeclaredInvariant, type NamesList, type Nested, sharedKinds, sharedOperations, type Target,
+  type ArmChoice,
 } from "./game-model.js";
 import { deviceLimits } from "./device-limits.js";
 import { familyMembers, interfaceNames } from "./device-types.js";
-import { pendArmWarning, unreachableArmCode, unreachableArms } from "./unreachable-arms.js";
+import { neverTaken, pendArmWarning, unreachableArmCode, unreachableArms } from "./unreachable-arms.js";
 import { frameProblems, partialFrames } from "./partial-frames.js";
 import { maxId, valueWidth } from "./layout.js";
 import { compareUtf8, stableSetupKey, utf8Length, type SetupKeyHash } from "./setup-keys.js";
@@ -357,6 +358,17 @@ function readClasses(
     arms: { key: string; label: string; arm: Arm }[];
   };
   const branchedEvents: Branched[] = [];
+  /**
+   * An arm the author wrote as build output names it: at its condition, or an `else` at its action; one whose action
+   * branches at the word `else`, as a message at the action would seem to be of an arm of that.
+   */
+  function choiceOf({ call }: Choice): ArmChoice {
+    const last = call.kind === "Arms.else";
+    const written = nodeOf(call);
+    const word = ts.isCallExpression(written) && ts.isPropertyAccessExpression(written.expression) ? written.expression.name : undefined;
+    const branches = last && arms(argOf(call, 0)!).some(arm => arm.choices.length);
+    return { id: call, last, node: branches && word ? word : nodeOf(argOf(call, 0)) };
+  }
   /** Each arm's event, by its class and its key, which is unique within its class only. */
   const armEvents = new Map<object, Map<string, { branched: Branched; index: number }>>();
   const armOf = (owner: object, key: string) => armEvents.get(owner)?.get(key);
@@ -3420,7 +3432,7 @@ function readClasses(
       captures?: Expr; dependency?: Expr; post?: Expr; action: Expr; merge?: Expr; applier?: Expr;
       encounter?: "enter" | "leave"; tick?: { period: Expr; options?: Expr };
       /** A branched event's arm: its conditions, its actions and its place among the event's arms. */
-      arm?: { conditions: readonly Condition[]; actions: readonly Expr[]; index: number; node?: Expr };
+      arm?: { conditions: readonly Condition[]; actions: readonly Expr[]; index: number; node?: Expr; choices?: readonly Choice[] };
     } {
       const kind = event.kind;
       // Each arm of a branched action is an event of its own.
@@ -3732,6 +3744,7 @@ function readClasses(
         ...(predicateCodes.length > 1 ? { predicates: predicateCodes } : {}),
         sourceNode: node,
         ...(arm?.node ? { armNode: nodeOf(arm.node) } : {}),
+        ...(arm?.choices?.length ? { choices: arm.choices.map(choiceOf) } : {}),
         apply,
         reconcile,
         ...(judgement ? { merge: judgement } : {}),
@@ -4056,21 +4069,14 @@ function readClasses(
   const found = unreachableArms(lowered, armBindings, keys);
   for (const { branched, keys: armKeys } of armBindings) {
     const never = found.filter(item => item.binding.keys === armKeys);
-    const choices: Choice[] = [];
-    for (const { arm } of branched.arms) {
-      for (const choice of arm.choices) {
-        if (!choices.some(item => item.call === choice.call)) choices.push(choice);
-      }
-    }
-    for (const choice of choices) {
-      const taking = branched.arms.flatMap((item, index) => item.arm.choices.some(other => other.call === choice.call)
-        ? [index] : []);
+    const ways = branched.arms.map(item => item.arm.choices.map(choice => ({ ...choice, ...choiceOf(choice) })));
+    for (const choice of neverTaken(ways, index => never.some(item => item.arm === index))) {
+      const taking = ways.flatMap((way, index) => way.some(other => other.id === choice.id) ? [index] : []);
       const dead = taking.map(index => never.find(item => item.arm === index));
-      if (!dead.every(item => item)) continue;
       const message = (covering: string[]) => `Arm ${choice.index + 1} of this ${choice.kind} never runs: the build found no ` +
         `state where it holds${covering.length
           ? ` and no earlier arm does (${covering.join("; ")}); only the first arm that holds runs` : ""}.`;
-      report(nodeOf(argOf(choice.call, 0)), unreachableArmCode, message([...new Set(dead.flatMap(item => item!.covering))]),
+      report(choice.node, unreachableArmCode, message([...new Set(dead.flatMap(item => item!.covering))]),
         ts.DiagnosticCategory.Warning);
       // The search tries some values only: the warning stands once Z3 proves every arm that takes it never runs.
       pendArmWarning(diagnostics[diagnostics.length - 1], async () => {

@@ -62,7 +62,7 @@ Your [JavaScript](screens.md#javascript-in-rules) uses something it cannot, or i
 
 ### GAME1020
 
-A `when` that never happens, as those before it always do first. Change their order. Or a rule's condition holds for no value in the declared ranges of what it reads, so the rule never runs.
+A `when` that never happens, as those before it always do first. Change their order. Or a rule's condition holds for no value in the declared ranges of what it reads, so the rule never runs. An arm is named only when nothing ever runs it: of two `guards` side by side, a pair of arms that cannot hold together is no mistake. Arms count within the `guards` or `match` they are written in, and a whole `else` that never runs and branches itself is named at the word `else`.
 
 ### GAME1022
 

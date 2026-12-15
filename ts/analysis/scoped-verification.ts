@@ -1,6 +1,7 @@
 import ts from "typescript";
 import type { Expr, FieldSort, SemanticModel, StateTransition, VerificationCounterexample, VerificationOptions, VerificationResult } from "../verification/model.js";
 import { verify, VerificationTimeout } from "../verification/verifier.js";
+import { neverTaken } from "./unreachable-arms.js";
 import {
   callbackEffects,
   callbackWrites,
@@ -928,25 +929,39 @@ function inputPlaces(game: GameModel): { node?: ts.Node; guarded: boolean }[] {
  * does (GAME1020), each at its rule or arm. Never promotes authorization or scalar effects to a ledger contribution.
  */
 export function applyScopedVerification(game: GameModel, results: ScopedOperationVerification[], diagnostics: ts.Diagnostic[]): void {
+  const never = (index: number) => results[index]?.predicateNeverTrue.status === "proven";
+  const warn = (node: ts.Node, code: number, messageText: string) => diagnostics.push({
+    file: node.getSourceFile(), start: node.getStart(), length: node.getWidth(), source: "GAME", code,
+    category: ts.DiagnosticCategory.Warning, messageText,
+  });
+  const neverHolds = (node: ts.Node, what: string) => {
+    // An arm that GAME1020 already reports, at its condition, is not reported twice.
+    if (diagnostics.some(item => item.code === neverHoldsCode && item.file === node.getSourceFile() &&
+      item.start! < node.getEnd() && node.getStart() < item.start! + item.length!)) return;
+    warn(node, neverHoldsCode, `The condition of ${what} never holds: no value in the declared ranges of what it reads ` +
+      "meets it, so it never runs.");
+  };
   for (const [index, { node, guarded }] of inputPlaces(game).entries()) {
     const result = results[index];
     if (!result || !node || !guarded) continue;
-    const report = (code: number, messageText: string) => diagnostics.push({
-      file: node.getSourceFile(), start: node.getStart(), length: node.getWidth(), source: "GAME", code,
-      category: ts.DiagnosticCategory.Warning, messageText,
-    });
     const what = result.role === "reaction" ? `the reaction "${result.operation}"` : result.role === "request"
       ? `the rule of request "${result.operation}"` : `"${result.operation}"`;
     if (result.predicateAlwaysTrue.status === "proven") {
-      report(alwaysHoldsCode, `The condition of ${what} always holds: every value in the declared ranges of what it ` +
+      warn(node, alwaysHoldsCode, `The condition of ${what} always holds: every value in the declared ranges of what it ` +
         "reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.");
     }
-    // An arm that GAME1020 already reports, at its condition, is not reported twice.
-    const reported = diagnostics.some(item => item.code === neverHoldsCode && item.file === node.getSourceFile() &&
-      item.start! < node.getEnd() && node.getStart() < item.start! + item.length!);
-    if (result.predicateNeverTrue.status === "proven" && !reported) {
-      report(neverHoldsCode, `The condition of ${what} never holds: no value in the declared ranges of what it reads ` +
-        "meets it, so it never runs.");
+    if (never(index) && !game.operations[index]?.choices) neverHolds(node, what);
+  }
+  // A branched action's events are the ways through its branches: an arm never holds when no way that takes it does.
+  const rules = new Map<ts.Node | undefined, number[]>();
+  for (const [index, { choices, sourceNode }] of game.operations.entries()) {
+    if (choices) rules.set(sourceNode, [...rules.get(sourceNode) ?? [], index]);
+  }
+  for (const indices of rules.values()) {
+    const ways = indices.map(index => game.operations[index].choices!);
+    for (const { id, node } of neverTaken(ways, way => never(indices[way]))) {
+      const taking = indices.filter((_, way) => ways[way].some(choice => choice.id === id));
+      neverHolds(node, taking.length === 1 ? `"${game.operations[taking[0]].name}"` : "this arm");
     }
   }
   for (const [index, operation] of game.operations.entries()) {
