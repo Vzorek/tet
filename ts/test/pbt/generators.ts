@@ -30,8 +30,17 @@ class Names {
   }
 }
 
-const pick = <T>(g: G, items: readonly T[]): T => g(fc.constantFrom, ...items) as T;
-const int = (g: G, min: number, max: number): number => g(fc.integer, { min, max });
+// Every draw is of one arbitrary, fc.nat() made once: fast-check's gen() keeps each arbitrary it is asked for by its
+// arguments, in a list it searches on every draw, so drawing from fc.integer({ min, max }) of each range (or
+// fc.constantFrom of whole fields and classes) made the list grow with every game, and generation slower, to a stop.
+// fc.nat() leans to small numbers and shrinks to 0, so a range's draw leans to its minimum and shrinks to it.
+const nat = () => fc.nat();
+const int = (g: G, min: number, max: number): number => {
+  const size = max - min + 1;
+  const n = size <= 0x80000000 ? g(nat) : g(nat) * 0x80000000 + g(nat);
+  return min + n % size;
+};
+const pick = <T>(g: G, items: readonly T[]): T => items[int(g, 0, items.length - 1)];
 const chance = (g: G, percent: number): boolean => int(g, 1, 100) <= percent;
 
 /** A number in a range, biased to its ends and to small numbers. */

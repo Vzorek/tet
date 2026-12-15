@@ -80,9 +80,13 @@ export const mutators: readonly Mutator[] = [
     kind: "a class's global state under a partial root", stage: "rules", alone: true,
     apply(game, choose, mark) {
       if (game.root !== "partial") return undefined;
-      const cls = pickClass(game, choose, c => numbers(c).some(f => !f.setup));
+      // A field a transaction moves gets the transaction's own refusal of a global write instead.
+      const traded = new Set(game.classes.flatMap(c => c.rules).flatMap(rule =>
+        rule.transaction ? [...JSON.stringify(rule).matchAll(/"field":"(\w+)"/g)].map(m => m[1]) : []));
+      const movable = (c: Class) => numbers(c).filter(f => !f.setup && !traded.has(f.name));
+      const cls = pickClass(game, choose, c => movable(c).length > 0);
       if (!cls) return undefined;
-      const fields = numbers(cls).filter(f => !f.setup);
+      const fields = movable(cls);
       const field = fields[choose(fields.length)];
       // Every reference names the field's group: move it there, under its own name.
       field.scope = "global";

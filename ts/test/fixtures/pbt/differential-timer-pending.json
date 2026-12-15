@@ -1,0 +1,89 @@
+{
+ "property": "differential",
+ "found": "The engine and the reference differ:",
+ "seed": 0,
+ "known": "F1",
+ "value": {
+  "game": {
+   "root": "partial",
+   "timeline": [],
+   "requests": [],
+   "invariants": [],
+   "setup": false,
+   "extra": [],
+   "setupExtra": [],
+   "classes": [
+    {
+     "name": "c0",
+     "params": [],
+     "inputs": [],
+     "timers": [
+      "t0"
+     ],
+     "shows": [
+      "f0"
+     ],
+     "fields": [
+      {
+       "kind": "number",
+       "name": "f0",
+       "scope": "local",
+       "min": 0,
+       "max": 10,
+       "init": 0
+      }
+     ],
+     "rules": [
+      {
+       "trigger": {
+        "k": "button",
+        "name": "e0"
+       },
+       "body": {
+        "k": "acts",
+        "acts": [
+         {
+          "k": "start",
+          "timer": "t0",
+          "ms": 1000
+         }
+        ]
+       }
+      },
+      {
+       "trigger": {
+        "k": "timer",
+        "timer": "t0"
+       },
+       "pre": {
+        "k": "elapsed",
+        "ms": 10000
+       },
+       "body": {
+        "k": "acts",
+        "acts": [
+         {
+          "k": "write",
+          "op": "add",
+          "field": "f0",
+          "amount": {
+           "k": "lit",
+           "v": 1
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "actions": [
+   {
+    "device": 0,
+    "button": 0,
+    "second": 1
+   }
+  ]
+ }
+}
