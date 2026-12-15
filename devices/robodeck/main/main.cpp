@@ -26,6 +26,7 @@
 
 #include "driver/uart.h"
 #include "driver/uart_vfs.h"
+#include "driver/usb_serial_jtag.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_mac.h"
@@ -72,6 +73,26 @@ using bricks::tet::Device;
 constexpr const char* device_type = "robodeck";
 /// At the micro-USB port, through the board's CP2102N USB-UART bridge.
 constexpr uart_port_t console_uart = UART_NUM_0;
+
+/// The console: the UART, or with usb-console.defaults the chip's own USB, at the USB-C port.
+void open_console() {
+#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
+    usb_serial_jtag_driver_config_t usb = {.tx_buffer_size = 4096, .rx_buffer_size = 2048};
+    ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
+#else
+    ESP_ERROR_CHECK(uart_driver_install(console_uart, 2048, 4096, 0, nullptr, 0));
+    uart_vfs_dev_use_driver(console_uart);
+#endif
+}
+
+int read_console(char* buffer, std::size_t size, TickType_t wait) {
+#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
+    return usb_serial_jtag_read_bytes(buffer, size, wait);
+#else
+    return uart_read_bytes(console_uart, buffer, size, wait);
+#endif
+}
+
 constexpr std::uint8_t radio_channel = 6;
 /// Radio, console and `Node::tick` each pass; the renderer runs only when `Node` says it is due.
 constexpr TickType_t loop_period = pdMS_TO_TICKS(bricks::tet::firmware_loop_ms);
@@ -404,7 +425,7 @@ class Console {
         char buffer[64];
         int count;
 
-        while ((count = uart_read_bytes(console_uart, buffer, sizeof(buffer), 0)) > 0) {
+        while ((count = read_console(buffer, sizeof(buffer), 0)) > 0) {
             for (int i = 0; i < count; ++i) {
                 if (buffer[i] != '\n') {
                     m_line += buffer[i];
@@ -655,7 +676,7 @@ class Console {
         bricks::tet::gateway_mode::run_with_reach(
             mesh, link,
             bricks::tet::gateway_mode::Board<Reach>{reach, reach_mutex, device_mac(), device_type, now_ms,
-                                                    [](char* buffer, int size) { return static_cast<int>(uart_read_bytes(console_uart, buffer, size, 0)); }, radio_dbm, restart});
+                                                    [](char* buffer, int size) { return read_console(buffer, size, 0); }, radio_dbm, restart});
 
     // A gateway that also plays: an ordinary device, beside the root's messages (devices/common/gateway_mode.hpp).
     std::optional<bricks::tet::gateway_mode::Play> play;
@@ -823,7 +844,7 @@ void recovery_command(const std::string& name) {
         }
 
         char buffer[64];
-        const int count = uart_read_bytes(console_uart, buffer, sizeof(buffer), pdMS_TO_TICKS(100));
+        const int count = read_console(buffer, sizeof(buffer), pdMS_TO_TICKS(100));
 
         for (int i = 0; i < count; ++i) {
             if (buffer[i] != '\n') {
@@ -840,8 +861,7 @@ void recovery_command(const std::string& name) {
 } // namespace
 
 extern "C" void app_main() {
-    ESP_ERROR_CHECK(uart_driver_install(console_uart, 2048, 4096, 0, nullptr, 0));
-    uart_vfs_dev_use_driver(console_uart);
+    open_console();
     bricks::tet::recovery::init_nvs();
 
     try {
