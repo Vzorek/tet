@@ -98,3 +98,14 @@ export async function download(page, ...path) {
 export const result = ({ stdout }) => JSON.parse(stdout);
 
 export { assert, until };
+
+/**
+ * Does `act`, whose save the folder refuses as it changed beside Studio. "Save failed" may stay for a moment only, as the note that the
+ * folder changed takes its place, so it is watched for from before.
+ */
+export async function refusedSave(page, act) {
+  const said = page.waitForFunction(() => document.querySelector("#storage-status").textContent ===
+    "Save failed: Project changed on disk. Export your edits, then reload before saving.", {}, { polling: "raf", timeout: 30_000 });
+  await act();
+  await said;
+}
