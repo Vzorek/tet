@@ -115,7 +115,7 @@ await journey("terminal-and-browser", "The terminal and the browser on one folde
     expect: "Both build it, with the same size and the same remark; the test says what the changed word broke.",
   }, async ({ shot, text }) => {
     const built = j.tet("build", "my-game");
-    assert.equal(built.status, 0);
+    assert.equal(built.status, 0, built.stdout + built.stderr);
     const said = result(built);
     assert.equal(said.ok, true);
     text("tet build my-game", built.stdout);
@@ -221,7 +221,7 @@ await journey("terminal-and-browser", "The terminal and the browser on one folde
     assert.equal(await build(page), "built");
     await shot(page, "Studio builds its own text");
     const built = j.tet("build", "my-game");
-    assert.equal(built.status, 0);
+    assert.equal(built.status, 0, built.stdout + built.stderr);
     text("tet build my-game", built.stdout);
   });
 
