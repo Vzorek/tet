@@ -796,6 +796,45 @@ void a_device_made_the_root_numbers_above_what_it_knew(const Packages& packages,
     require(pair.player_flash.journal.bytes == journal, "the device's own journal is left as it was");
 }
 
+/**
+ * The root's own inputs, between two polls, whose rules ask whether a storm is underway (docs/sessions.md#lasting-events):
+ * just after one began, or just after one ended. The root's timeline holds each storm at the time of the input that began
+ * it, so that a restart replays the same from the journal.
+ */
+void a_root_replays_inputs_that_ask_what_is_underway(const Packages& storms, bool full, bool ended) {
+    Pair pair(storms, full);
+    pair.create();
+    pair.run(5000);
+    pair.root->start(pair.now);
+    pair.run(1000);
+
+    const auto input = [&](const char* name, std::uint64_t after) { return pair.root->input(name, pair.now + after); };
+    const auto state = [&] { return pair.root->partial()->root()->state(); };
+
+    // The last poll of `run` was 100 ms before `now`.
+    require(!input("call", 0), "no call counts before a storm");
+
+    if (ended) {
+        // At a poll, so that the storm lasts until `now` after the run below.
+        pair.root->poll(pair.now);
+        require(input("storm", 0), "a storm of 2 s begins");
+        pair.run(2000);
+        require(!input("call", 1) && input("storm", 1), "it has ended, so another begins");
+    } else {
+        require(input("storm", 10), "a storm begins");
+        require(input("call", 20) && !input("storm", 20), "and is underway just after");
+    }
+
+    pair.now += 100;
+    pair.root->poll(pair.now);
+    const auto before = state();
+
+    pair.boot_root();
+    pair.run(1000);
+    require(pair.root->status() == Status::Loaded && pair.root->problem().empty(), "the restarted root plays on");
+    require(state() == before, "from the same state");
+}
+
 /// A root whose library lost its session's setup and game, as `wipelib` leaves it, plays on in its main loop: it says
 /// what it waits for, answers the organizer's commands with what is missing, and loads once both are stored again.
 void a_root_without_its_sessions_objects_waits_for_them(const Packages& packages, bool full) {
@@ -987,10 +1026,13 @@ void legacy_control_storage_is_cleared_explicitly(const Packages& packages) {
 
 int main(int argc, char** argv) {
     require(argc == 2, "usage: node_loading_tests <bayou_js directory>");
-    const Packages packages{.partial = tet::test::read_package(argv[1], "partial"),
-                            .full = tet::test::read_package(argv[1], "timers"),
-                            .partial_name = tet::decode_package_index(tet::test::read_package(argv[1], "partial")).name,
-                            .full_name = tet::decode_package_index(tet::test::read_package(argv[1], "timers")).name};
+    const auto read = [&](const char* partial, const char* full) {
+        Packages out{.partial = tet::test::read_package(argv[1], partial), .full = tet::test::read_package(argv[1], full)};
+        out.partial_name = tet::decode_package_index(out.partial).name;
+        out.full_name = tet::decode_package_index(out.full).name;
+        return out;
+    };
+    const auto packages = read("partial", "timers");
 
     unassigned_devices_need_no_game(packages);
     invalid_assignments_do_not_run(packages);
@@ -1014,6 +1056,14 @@ int main(int argc, char** argv) {
     a_root_that_falls_back_keeps_its_journal(packages, true);
     a_root_without_its_sessions_objects_waits_for_them(packages, false);
     a_root_without_its_sessions_objects_waits_for_them(packages, true);
+
+    const auto storms = read("root-lasting-partial", "root-lasting-full");
+
+    for (const bool full : {false, true}) {
+        a_root_replays_inputs_that_ask_what_is_underway(storms, full, false);
+        a_root_replays_inputs_that_ask_what_is_underway(storms, full, true);
+    }
+
     listening_and_holding_decide_the_root();
     std::cout << "Node loading, retry, validation and restart tests passed\n";
 }

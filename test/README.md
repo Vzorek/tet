@@ -364,6 +364,9 @@ with the runtime `partial` and `timers` packages:
 - A root whose library lost its session's setup and game, as `wipelib` leaves it, polls
   and hears joins without throwing, says which one it waits for, refuses the organizer's
   list with the missing one, and loads once both are stored again.
+- A root whose own inputs ask whether a lasting event is underway, just after one began and
+  just after one ended, between two polls, replays them to the same state after a restart,
+  under each kind of root (`test/fixtures/root-lasting`).
 
 `node_loading_schwi_tests` runs a root, two player devices and an unassigned resident in a
 Schwi line, where the far player device reaches the root only through the unassigned

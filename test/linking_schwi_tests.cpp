@@ -135,8 +135,10 @@ struct Field {
         const auto index = tet::decode_package_index(package);
         tet::Setup plan{.number = 1, .name = "raid-boss", .game = index.name};
 
-        for (const auto& key : index.keys)
-            plan.info.push_back({.key = key.key, .value = 100});
+        for (const auto& key : index.keys) {
+            if (key.source == tet::PackageIndex::KeySource::Game)
+                plan.info.push_back({.key = key.key, .value = 100});
+        }
 
         for (std::size_t i = 0; i < Count; ++i) {
             nodes.push_back(sim.add_device(type));
@@ -1054,8 +1056,138 @@ void requests_relinked(Field& field) {
     require(alarms(2), "and after it reboots");
 }
 
+/**
+ * The setup `linkManually` writes, with a manual row of `first` and of `second`, and a row of Two's MAC that names `first`;
+ * Own declares `second`. A class taken away by the root is gone in the same
+ * session, as without those rows, and a device linked by hand takes its manual row's values.
+ */
+struct Manual {
+    static constexpr std::uint32_t by_hand = 7, by_mac = 5; ///< Every value a row of `first` gives.
+
+    Field& field;
+    std::string first, second;
+
+    Manual(Field& of, std::string first_class, std::string second_class)
+        : field(of), first(std::move(first_class)), second(std::move(second_class)) {
+        auto& library = field.node(Root).library();
+        const auto index = tet::decode_package_index(library.package_source(field.node(Root).device().state().game));
+        auto fresh = tet::decode_setup(library.read(tet::setup_id(field.setup)));
+        fresh.number = 3;
+
+        const auto add = [&](std::uint8_t match, std::uint64_t id, const std::string& class_name, std::uint32_t value) {
+            tet::Setup::Row row;
+            row.match = match;
+            row.id = id;
+            row.class_name = class_name;
+
+            for (const auto& key : index.keys) {
+                if (class_name == first && key.source == tet::PackageIndex::KeySource::Row)
+                    row.values.push_back({.key = key.key, .value = value});
+            }
+
+            fresh.rows.push_back(row);
+        };
+        add(tet::Setup::Row::manual_match, 0, first, by_hand);
+        add(tet::Setup::Row::manual_match, 0, second, 0);
+        add(tet::Setup::Row::mac_match, mac(Two), first, by_mac);
+        library.put(tet::encode(fresh));
+
+        field.resident(Own).class_name = second;
+        field.restart(Own);
+        new_session();
+    }
+
+    void new_session() {
+        field.act(Root, [](tet::test::Node& n, std::uint64_t local) { n.create_session(3, local); });
+    }
+
+    /// Passes time until `i` keeps no class, for at most two minutes, then until the root heard what it does now.
+    bool taken(std::size_t i) {
+        for (int tries = 0; tries < 120 && !field.resident(i).linked.empty(); ++tries)
+            field.pass(1000ms);
+
+        field.pass(15'000ms);
+        return field.resident(i).linked.empty();
+    }
+
+    /// Links `i` to `class_name`, which it joins with.
+    bool link(std::size_t i, const std::string& class_name) {
+        return field.console("link " + class_name + " " + field.text(i)) == "TET OK link 1" &&
+               field.becomes(i, "joined " + class_name);
+    }
+
+    /// Whether `i` joined with setup row `row` and, in a class with values of its own, plays by `value`.
+    bool plays_row(std::size_t i, std::uint8_t row, std::uint32_t value) {
+        const auto* admission = field.node(Root).device().state().admission(mac(i));
+        const auto* session = field.node(i).partial();
+
+        if (!admission || admission->row != row || !session || !session->local()) {
+            std::cerr << i << " joined with row " << (admission ? int(admission->row) : -1) << ", not " << int(row) << "\n";
+            return false;
+        }
+
+        // The artefact of ghostbuster: its three params, then its fields in name order: `chargeRate` and `drainRate` after two.
+        return first != "artefact" || (session->local()->value(5) == value && session->local()->value(6) == value);
+    }
+};
+
+/// A class kept from an earlier game, which the notes of this setup do not hold, is taken away.
+void kept_class_taken(Manual& manual) {
+    auto& field = manual.field;
+    field.resident(One).linked = manual.first;
+    field.restart(One);
+    manual.new_session();
+    require(manual.taken(One) && field.listed(One) == "waiting -", "a class kept from an earlier game is taken away");
+    field.restart(One);
+    field.pass(15'000ms);
+    require(field.listed(One) == "waiting -", "also after a reboot");
+    require(manual.link(One, manual.first) && manual.plays_row(One, 0, Manual::by_hand),
+            "linked again, it takes the manual row's values");
+}
+
+/// An unlink counts at once, whatever else gives the device a class.
+void unlinked_from_manual_row(Manual& manual) {
+    auto& field = manual.field;
+    const auto session = field.session();
+    require(field.becomes(One, "waiting -"), "a device waits");
+    require(manual.link(One, manual.first) && manual.plays_row(One, 0, Manual::by_hand), "linked by hand");
+    field.console("unlink " + field.text(One));
+    require(manual.taken(One) && field.listed(One) == "waiting -", "unlinked, it waits");
+
+    require(manual.link(One, manual.second) && manual.link(One, manual.first) &&
+                manual.plays_row(One, 0, Manual::by_hand),
+            "relinked to another class and back");
+
+    // The power goes after its journal has the unlink, before its flash has.
+    field.resident(One).unstored = true;
+    field.console("unlink " + field.text(One));
+
+    for (int i = 0; i < 6000 && field.node(One).status() != tet::test::Node::Status::Unassigned; ++i)
+        field.pass(20ms);
+
+    require(field.node(One).status() == tet::test::Node::Status::Unassigned && field.resident(One).linked == manual.first,
+            "unlinked, not yet stored");
+    field.resident(One).unstored = false;
+    field.restart(One);
+    require(manual.taken(One) && field.listed(One) == "waiting -", "a reboot right after the unlink keeps it");
+
+    require(field.becomes(Two, "joined " + manual.first) && manual.plays_row(Two, 2, Manual::by_mac),
+            "a row of its MAC gives a device its class");
+    require(manual.link(Two, manual.second), "linked to another");
+    field.console("unlink " + field.text(Two));
+    require(manual.taken(Two) && field.listed(Two) == "joined " + manual.first &&
+                manual.plays_row(Two, 2, Manual::by_mac),
+            "unlinked, its row counts");
+
+    require(field.becomes(Own, "joined " + manual.second), "a device declares its class");
+    require(manual.link(Own, manual.first) && manual.plays_row(Own, 0, Manual::by_hand), "linked to another");
+    field.console("unlink " + field.text(Own));
+    require(manual.taken(Own) && field.listed(Own) == "joined " + manual.second, "unlinked, it plays what it declares");
+    require(field.session() == session, "all in one session");
+}
+
 int main(int argc, char** argv) {
-    require(argc == 2 || argc == 3, "usage: linking_schwi_tests <raid-boss package> [<partial-packs package>]");
+    require(argc == 2 || argc == 4, "usage: linking_schwi_tests <raid-boss package> [<partial-packs package> <ghostbuster package>]");
     std::ifstream in(argv[1], std::ios::binary);
     const std::vector<std::uint8_t> package{std::istreambuf_iterator<char>(in), {}};
 
@@ -1084,12 +1216,27 @@ int main(int argc, char** argv) {
         test(field);
     }
 
-    if (argc == 3) {
+    for (const auto test : {kept_class_taken, unlinked_from_manual_row}) {
+        Field field(package);
+        Manual manual(field, "altar", "shrine");
+        test(manual);
+    }
+
+    if (argc == 4) {
         std::ifstream bench_in(argv[2], std::ios::binary);
         const std::vector<std::uint8_t> bench{std::istreambuf_iterator<char>(bench_in), {}};
         root_type = tet::RootType::Partial;
         Field field(bench);
         requests_relinked(field);
+
+        std::ifstream values_in(argv[3], std::ios::binary);
+        const std::vector<std::uint8_t> values{std::istreambuf_iterator<char>(values_in), {}};
+
+        for (const auto test : {kept_class_taken, unlinked_from_manual_row}) {
+            Field other(values);
+            Manual manual(other, "artefact", "ghost");
+            test(manual);
+        }
     }
 
     std::cout << "linking by hand Schwi tests passed\n";
