@@ -241,9 +241,9 @@ try {
   page = await withIndex(it => ({ ...it, builds: [older, ...it.builds] }), `device=semaphore&version=fffffff`);
   assert.equal(await page.locator('#version').inputValue(), '1');
   await page.close();
-  // The newest release is offered first, before newer builds of a branch.
+  // The newest release is offered first, before newer builds of a branch. The site's own builds are of a release when a tag is tested.
   const release = { ...older, branch: 'v0.0.9', commit: 'e'.repeat(40) };
-  page = await withIndex(it => ({ ...it, builds: [release, ...it.builds] }), 'device=semaphore');
+  page = await withIndex(it => ({ ...it, builds: [release, ...it.builds.map(b => ({ ...b, branch: 'feat/newer' }))] }), 'device=semaphore');
   assert.equal(await page.locator('#version').inputValue(), '1');
   assert.match(await page.locator('#version option:checked').innerText(), /^v0\.0\.9 · eeeeeee/);
   await page.close();
