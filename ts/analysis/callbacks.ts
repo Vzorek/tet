@@ -120,7 +120,9 @@ function apiNames(games: readonly GameModel[], game: GameModel, callback: Callba
   const names: [string, string, string[]][] = [
     ["", "", games.flatMap(item => item.package?.shared ?? []).map(item => item.name)],
     ["ApiSend", root ? "timeline event" : "request",
-      games.flatMap(item => (root ? item.package?.timelineEvents : item.requests)?.map(sent => sent.name) ?? [])],
+      // A lasting one's end is never sent: it comes by each device's clock.
+      games.flatMap(item => (root ? item.package?.timelineEvents?.filter(note => note.ends === undefined) : item.requests)
+        ?.map(sent => sent.name) ?? [])],
     ["ApiTimers", "timer of this class", game.fields.flatMap(item => /^(.*)__due$/.exec(item.name)?.[1] ?? [])],
     ["ApiRaise", "Flag of the game", [...shared("flag"), ...values("raise")]],
     ["ApiMax", "Max of the game", [...shared("max"), ...values("max")]],

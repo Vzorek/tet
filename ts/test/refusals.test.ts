@@ -119,7 +119,7 @@ pack.on("buy", sale.request([pack.state.local.points.subtract(1)]).response(char
     /^GAME1003: A schedule time is whole seconds: write 900, not seconds\(900\) or minutes\(15\), which give ms\.$/],
   // State.
   ["a prepared provisioning step", "", `, schedule: [{ do: "provision", at: gameTime(10), prepared: true }]`,
-    /^GAME1003: Only a start or a pause is prepared: it is the one entry a device applies by its own clock\.$/],
+    /^GAME1003: Only a start, a pause or a send is prepared: provisioning is the organizer's, at the root\.$/],
   ["a schedule step that sends no timeline event", "", `, schedule: [{ send: pack.state.local.points.add(1), at: gameTime(10) }]`,
     /^GAME1003: A schedule step sends a timeline event of the game: alarm\.send\(\{ \.\.\. \}\)\.$/],
   // Guests: classes of cards.

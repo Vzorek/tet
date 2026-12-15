@@ -104,11 +104,16 @@ function validateCards(list: unknown) {
 }
 /**
  * A command action as the engine takes it (`Engine::command`): `start`, or `start +<in>` scheduled `in` seconds of the
- * session clock later, `cancel <entry>` of a scheduled entry by its number in the timeline, or `next`, the schedule's
- * next prepared step now (docs/tet.md).
+ * session clock later, `cancel <entry>` of a scheduled entry by its number in the timeline, `next`, the schedule's
+ * next prepared step now, or `end <entry>` of a lasting timeline event: now, to `length` seconds from its start, or
+ * `extend` seconds later (docs/tet.md, docs/sessions.md#lasting-events).
  */
-export function commandLine(a: { name: string; in?: number; entry?: number }): string {
+export function commandLine(a: { name: string; in?: number; entry?: number; length?: number; extend?: number }): string {
   if (a.name === "cancel") return `cancel ${(a.entry ?? 0).toString(16)}`;
+  if (a.name === "end") {
+    const change = a.length != null ? ` ${a.length}` : a.extend != null ? ` +${a.extend}` : "";
+    return `end ${(a.entry ?? 0).toString(16)}${change}`;
+  }
   return a.in != null ? `${a.name} +${a.in}` : a.name;
 }
 export function validateAction(
@@ -128,7 +133,7 @@ export function validateAction(
       throw new Error("Invalid input name");
   } else if (a.type === "withdraw") card();
   else if (a.type === "command") {
-    if (!["create", "start", "pause", "cancel", "next"].includes(a.name))
+    if (!["create", "start", "pause", "cancel", "next", "end"].includes(a.name))
       throw new Error("Unknown game command");
     if (a.in != null) {
       if (a.name !== "start" && a.name !== "pause")
@@ -136,7 +141,13 @@ export function validateAction(
       number(a.in, 1, 0xffffffff, "Command in (seconds)", true);
     }
     if (a.name === "cancel") number(a.entry, 0, 0xffff, "Cancelled entry", true);
-    else if (a.entry != null) throw new Error("Only cancel names an entry");
+    else if (a.name === "end") number(a.entry, 0, 0xffff, "Ended entry", true);
+    else if (a.entry != null) throw new Error("Only cancel and end name an entry");
+    if (a.length != null || a.extend != null) {
+      if (a.name !== "end" || (a.length != null && a.extend != null))
+        throw new Error("Only an end gives a length or an extension, one of them");
+      number(a.length ?? a.extend, 0, 4294967, "End length (seconds)", true);
+    }
   } else if (a.type === "input" || a.type === "move") {
     number(a.device, 0, count - 1, "Action device", true);
     if (

@@ -415,6 +415,11 @@ function guardOf(game: GameModel, predicates: readonly (Predicate | undefined)[]
       if (!space) throw new Unsupported("A value of the game's guard is not verified");
       return space.havoc("bool", false);
     }
+    // Which lasting timeline events are underway, the timeline decides, not the rules.
+    if (predicate?.source === "active") {
+      if (!space) throw new Unsupported("A lasting timeline event's guard is not verified");
+      return space.havoc("bool", false);
+    }
     if (predicate?.source === "time") {
       const time = values.get("time");
       if (!time) throw new Unsupported("A timer on an event that records no game time");

@@ -1074,7 +1074,14 @@ function stepState(step) {
   return before && before.entry === mark.entry - 1 && before.time === mark.time && actions[before.kind] && before.at == null ? 'done' : 'skipped';
 }
 /// What was scheduled by hand and has not taken effect: its entries, by when.
-function byHand() { const now = sessionNow(); return (plan?.entries ?? []).filter(e => e.at != null && e.step == null && !e.cancelled && (now === null || e.at > now)).sort((a, b) => a.at - b.at); }
+function byHand() { const now = sessionNow(); return (plan?.entries ?? []).filter(e => ['start', 'pause'].includes(e.kind) && e.at != null && e.step == null && !e.cancelled && (now === null || e.at > now)).sort((a, b) => a.at - b.at); }
+/// The game time played now, in ms, or null while the root does not know it.
+function gameNow() { const now = sessionNow(); return now === null ? null : elapsed(boundaries(), now); }
+/// Lasting timeline events underway by the root's clock (docs/sessions.md#lasting-events): begun, and not yet at their end, in game time.
+function underway() {
+  const now = sessionNow(), game = gameNow();
+  return now === null ? [] : (plan?.entries ?? []).filter(e => e.kind === 'event' && e.ends != null && !e.cancelled && (e.at ?? e.time) <= now && e.ends > game).sort((a, b) => a.ends - b.ends);
+}
 /// The step that comes next, by when its prepared entry takes effect.
 function nextPrepared() { return (plan?.steps ?? []).filter(s => s.state === 'prepared').sort((a, b) => a.at - b.at)[0]; }
 function showSchedule() {
@@ -1085,7 +1092,8 @@ function showSchedule() {
   for (const [id, label, reason] of [['schedule-next', t('nextStep'), nextWhy], ['schedule-later', t('later'), why]]) {
     $(id).title = label + (reason ? `: ${reason}` : ''); $(id).setAttribute('aria-label', $(id).title); $(id).setAttribute('aria-disabled', !!reason); $(id).disabled = busy;
   }
-  const key = JSON.stringify([shown && plan.steps, shown && plan.entries, hand.map(e => e.entry), language, busy, why]);
+  const lasting = shown ? underway() : [];
+  const key = JSON.stringify([shown && plan.steps, shown && plan.entries, hand.map(e => e.entry), lasting.map(e => e.entry), language, busy, why]);
   if (key !== planShown) {
     planShown = key;
     const rows = !shown ? [] : [...plan.steps.map(step => {
@@ -1110,6 +1118,15 @@ function showSchedule() {
       const off = iconButton('close', t('cancelEntry'), event => cancelEntry(event.currentTarget, e)); off.disabled = busy || !!why;
       item.append(off);
       return item;
+    }), ...lasting.map(e => {
+      const item = row(t('lastingNamed', { n: e.entry }), ''), small = item.querySelector('small');
+      item.classList.add('step', 'lasting'); item.dataset.entry = e.entry;
+      item.prepend(make('span', '', { className: 'icon', innerHTML: icons.hourglass, title: t('lastingTitle') }));
+      small.append(make('span', '', { className: 'ends' })); small.lastChild.dataset.ends = e.ends;
+      const longer = iconButton('plus', t('extendEvent'), event => extendEvent(event.currentTarget, e)); longer.disabled = busy || !!why;
+      const off = iconButton('close', t('endEvent'), event => endEvent(event.currentTarget, e)); off.disabled = busy || !!why;
+      item.append(longer, off);
+      return item;
     })];
     list.replaceChildren(...rows);
     $('schedule-none').hidden = !shown || rows.length > 0;
@@ -1124,6 +1141,11 @@ function tickSchedule() {
     const text = state === 'prepared' && now !== null ? t('inTime', { left: span(at - now), time: wall(at) }) : state === 'done' ? t('doneAt', { time: wall(at) }) : state === 'skipped' ? t('skippedAt', { time: wall(at) }) : '';
     if (item.textContent !== (text && ' · ' + text)) item.textContent = text && ' · ' + text;
     item.closest('.row').classList.toggle('next', state === 'prepared' && at === soonest);
+  }
+  const game = gameNow();
+  for (const item of document.querySelectorAll('#schedule-list .ends')) {
+    const text = game === null ? '' : t('endsIn', { left: span(Number(item.dataset.ends) - game) });
+    if (item.textContent !== text) item.textContent = text;
   }
   const left = observedRoot && hasSession() && !preparing() ? gameLeft() : null;
   $('bar-left').hidden = left === null;
@@ -1148,6 +1170,13 @@ async function skipStep(anchor, step) {
 }
 async function cancelEntry(anchor, entry) {
   if (await ask(anchor, t(entry.kind === 'start' ? 'cancelStartQ' : 'cancelPauseQ', { time: wall(entry.at) }), t('cancelIt'), '', t('keepIt'))) await scheduleCommand('cancel', { entry: entry.entry }, t('calledOff'));
+}
+/// A lasting timeline event ends now, or a minute of game time later than it would (`end <n>`, `end <n> +60`).
+async function endEvent(anchor, entry) {
+  if (await ask(anchor, t('endEventQ', { n: entry.entry }), t('endIt'), '', t('keepIt'))) await scheduleCommand('end', { entry: entry.entry }, t('endedNow'));
+}
+async function extendEvent(anchor, entry) {
+  if (await ask(anchor, t('extendEventQ', { n: entry.entry }), t('extendIt'))) await scheduleCommand('end', { entry: entry.entry, extend: 60 }, t('extendedNow'));
 }
 /// A start or a pause in some minutes from now, by the session's clock: the minutes in a small picker, then a question.
 let laterMinutes = 5;

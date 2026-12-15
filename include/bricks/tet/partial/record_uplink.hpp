@@ -58,7 +58,7 @@ class BasicRecordUplink final : public Airtime::Source,
         journal.records([&](const typename DeviceJournal::Entry& entry, std::span<const std::uint8_t> bytes,
                             std::size_t index) {
             if (bytes[0] == LocalRecords::snapshot_kind) {
-                uploads = LocalRecords::snapshot(bytes).uploads;
+                uploads = LocalRecords::snapshot_uploads(bytes);
                 before = present;
                 m_snapshot = entry.handle.entry_id;
                 return true;

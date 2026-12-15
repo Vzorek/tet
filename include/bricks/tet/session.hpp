@@ -49,9 +49,16 @@ class Session {
         return false;
     }
 
-    /// Root: step `step` of the game's schedule sends its timeline event (docs/rules.md#schedule); whether it was made.
-    virtual bool step(std::size_t, std::uint64_t) {
+    /// Root: step `step` of the game's schedule sends its timeline event (docs/rules.md#schedule), prepared for session
+    /// time `at` if not 0; whether it was made.
+    virtual bool step(std::size_t, std::uint64_t, std::uint64_t = 0) {
         return false;
+    }
+
+    /// The length in ms of game time of a timeline event of `type` with data `args` if its type lasts
+    /// (docs/sessions.md#lasting-events); none if it does not.
+    virtual std::optional<std::uint32_t> lasting_ms(std::uint8_t, std::span<const std::uint8_t>) const {
+        return std::nullopt;
     }
 
     /// Root: the most timeline bytes the event of step `step` takes (`Device::StepBytes`); 0 if it sends none.

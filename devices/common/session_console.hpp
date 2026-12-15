@@ -52,10 +52,43 @@ template <class Node> void cancel(Node& node, bricks::tet::Words& in, std::uint6
 }
 
 /**
+ * `end <n> [<s> | +<s>]`: the lasting timeline event numbered `<n>` (hexadecimal), as `timeline` lists it, ends now;
+ * with `<s>`, it lasts `<s>` seconds of game time from its start (0: as if it never lasted); with `+<s>`, it ends `<s>`
+ * seconds later than it would (docs/sessions.md#lasting-events). Answers its new length in ms.
+ */
+template <class Node> std::uint64_t end(Node& node, bricks::tet::Words& in, std::uint64_t now) {
+    std::string word;
+
+    if (!(in >> word))
+        throw std::runtime_error("end takes the number of a lasting timeline event");
+
+    const auto target = static_cast<std::size_t>(bricks::tet::detail::read_hex_number(word));
+    typename Node::EndChange change;
+
+    if (in >> word) {
+        const bool later = word.front() == '+';
+        std::uint64_t value = 0;
+        const auto* first = word.data() + (later ? 1 : 0);
+        const auto [last, error] = std::from_chars(first, word.data() + word.size(), value);
+
+        if (error != std::errc{} || last != word.data() + word.size() || first == last ||
+            value > std::numeric_limits<std::uint32_t>::max() / 1000)
+            throw std::runtime_error("the length is decimal seconds of game time, or +seconds more");
+
+        change = {.how = later ? Node::EndChange::How::Extend : Node::EndChange::How::Length,
+                  .seconds = static_cast<std::uint32_t>(value)};
+    }
+
+    return node.end(target, change, now);
+}
+
+/**
  * `timeline`: one line per start, pause, cancel and begin or end of provisioning, `TET ENTRY <n> <kind> <time> [<at>]
  * [cancelled]`: its number (hexadecimal), `start`, `pause`, `cancel`, `provision` or `provisioned`, the session time it
- * was pushed at, decimal; a scheduled one's time it takes effect at, a cancel's the number it cancels. Game events are
- * not listed. Answers how many entries the timeline has.
+ * was pushed at, decimal; a scheduled one's time it takes effect at, a cancel's the number it cancels. A game event
+ * that lasts or was prepared ahead is `event`, then `type <t>` (decimal), a prepared one's `at <time>` and step, and a
+ * lasting one's `ends <game time>` (ms); an `end`, the number of the event it ends and its new length in ms. Other game
+ * events are not listed. Answers how many entries the timeline has.
  */
 template <class Node, class Print = decltype(&printf)>
 std::uint64_t list(Node& node, Print&& print = printf) {
@@ -65,17 +98,43 @@ std::uint64_t list(Node& node, Print&& print = printf) {
     for (std::size_t i = 0; i < timeline._entries.size(); ++i) {
         const auto& entry = timeline._entries[i];
 
-        if (entry.game())
+        const auto lasting = entry.game() ? node.lasting_ms(entry.type, entry.args) : std::nullopt;
+
+        if (entry.game() && !lasting && !entry.prepared())
             continue;
 
         using Entry = bricks::tet::TimelineEntry;
-        const char* kind = entry.starts()                     ? "start"
+        const char* kind = entry.game()                       ? "event"
+                           : entry.starts()                   ? "start"
                            : entry.pauses()                   ? "pause"
                            : entry.type == Entry::cancel      ? "cancel"
                            : entry.type == Entry::step_done   ? "done"
+                           : entry.type == Entry::end         ? "end"
                            : entry.type == Entry::provision   ? "provision"
                                                               : "provisioned";
         std::string more;
+
+        if (entry.game()) {
+            char text[96];
+            std::snprintf(text, sizeof text, " type %u", static_cast<unsigned>(entry.type));
+            more = text;
+
+            if (entry.prepared()) {
+                std::snprintf(text, sizeof text, " at %llu step %lx", static_cast<unsigned long long>(entry.at),
+                              static_cast<unsigned long>(entry.step ? entry.step - 1 : 0));
+                more += entry.step ? text : " at " + std::to_string(entry.at);
+            }
+
+            if (lasting)
+                more += " ends " + std::to_string(timeline.lasting_end(i, *lasting));
+        }
+
+        if (entry.type == Entry::end) {
+            char text[48];
+            std::snprintf(text, sizeof text, " %lx %lu", static_cast<unsigned long>(entry.target),
+                          static_cast<unsigned long>(entry.length));
+            more = text;
+        }
 
         if (entry.scheduled()) {
             char step[24];

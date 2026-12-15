@@ -127,10 +127,11 @@ In Play, the panel on the right, which the last button of the bar opens, has the
 - **Later**, the stopwatch: a start or a pause in some minutes from now, by the session's clock. Set the minutes, 1 to 1440, with the field or its minus and plus, and press the start or the pause; it asks first. Every device applies it at that time by its own clock, also one out of reach then.
 - **Skip**, beside a step not done yet: the step counts as done, without being done. It asks first.
 - **Call off**, the cross beside what was scheduled by hand: it no longer takes effect. It asks first. To call off a prepared step, skip it.
+- **Lasting events**: under them, each [lasting event](sessions.md#lasting-events) of the game underway, by its number in the timeline, with the game time left until it ends. The cross ends it now, the plus makes it last a minute of play longer (`end <n>`, `end <n> +60`, `endEvent`, `extendEvent` and `underway` in `admin/web/app.js`); each asks first. Every device ends it at the new time by its own clock. Any other length is the console's `end <n> <s>`.
 
 None of them works in provisioning, or once the game has stopped.
 
-A step shows as skipped where the root marked it done without doing what it does: skipped, its prepared entry called off, or one on demand that found the game so already. One that sends an event of the game shows as done even when skipped, as the root does not list the game's events.
+A step shows as skipped where the root marked it done without doing what it does: skipped, its prepared entry called off, or one on demand that found the game so already. One that sends an event of the game shows as done even when skipped, as the root lists only the game's events that last or are prepared.
 
 **The countdown** in the bar, beside the game's state, is the game time left until a scheduled pause stops the game, as the devices count it down for their screens (`game.left`, [screens](screens.md#renderevent-api-ctx-dt)). It shows while one is scheduled; it stands still while the game is paused. A step's time left counts by the session's clock instead, which runs on in a pause, so the two differ by the time the game stays paused before then: paused, with a start scheduled in a minute and a pause an hour after the first start, the step says one minute more than the bar.
 

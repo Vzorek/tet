@@ -553,6 +553,8 @@ class Console {
             result = session_console::steps(*m_node, now_ms());
         } else if (name == "next") {
             result = session_console::expedite(*m_node, now_ms());
+        } else if (name == "end") {
+            result = session_console::end(*m_node, in, now_ms());
         } else if (name == "skip") {
             session_console::skip(*m_node, in, now_ms());
         } else if (name == "provision") {

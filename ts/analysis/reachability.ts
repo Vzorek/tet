@@ -96,8 +96,14 @@ export function reachabilityFindings(games: readonly GameModel[], adapters: read
     }
     for (const reaction of game.reactions ?? []) reacted.add(reaction.timelineEvent);
   }
+  // A lasting timeline event's end comes when it is sent, and reacting to its end is reacting to it.
   for (const event of games[0]?.package?.timelineEvents ?? []) {
-    if (event.param) continue;
+    if (event.ends === undefined) continue;
+    if (sent.has(event.ends)) sent.add(event.code);
+    if (reacted.has(event.code)) reacted.add(event.ends);
+  }
+  for (const event of games[0]?.package?.timelineEvents ?? []) {
+    if (event.param || event.ends !== undefined) continue;
     if (!sent.has(event.code) && reacted.has(event.code)) {
       findings.push({ node: event.sourceNode, code: neverHappensCode, category: warning, message: `Nothing sends timeline ` +
         `event "${event.name}": no rule or schedule step sends it, so the reactions to it never run.` });

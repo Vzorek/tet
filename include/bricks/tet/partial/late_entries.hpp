@@ -34,13 +34,14 @@ struct LateRecord {
     static constexpr std::uint32_t open = 0xffffffffu; ///< A pause the session has not left.
 
     struct Entry {
-        enum class Kind : std::uint8_t { Pause = 0, Event = 1 };
+        /// `End`: the end of lasting timeline event `number`, at its time (docs/sessions.md#lasting-events).
+        enum class Kind : std::uint8_t { Pause = 0, Event = 1, End = 2 };
 
         Kind kind = Kind::Pause;
         std::uint32_t at = 0;     ///< When it took effect, by the session clock.
         std::uint32_t until = 0;  ///< A pause: when the session started again; `open` while it has not.
-        std::uint32_t number = 0; ///< A timeline event: its number.
-        std::uint32_t game = 0;   ///< A timeline event: the game time at `at`.
+        std::uint32_t number = 0; ///< A timeline event, or the lasting one that ended: its number.
+        std::uint32_t game = 0;   ///< A timeline event or an end: the game time at `at`.
 
         bool operator==(const Entry&) const = default;
     };
@@ -92,7 +93,7 @@ struct LateRecord {
             Entry entry;
             std::uint32_t second = 0;
 
-            if (!reader.byte(kind) || kind > 1 || !reader.value(entry.at, 4) || !reader.value(second, 4) ||
+            if (!reader.byte(kind) || kind > 2 || !reader.value(entry.at, 4) || !reader.value(second, 4) ||
                 !reader.value(entry.game, 4))
                 return std::nullopt;
 
@@ -239,6 +240,7 @@ class LateEntries {
                                   const Replay::Played& base, Records records, std::span<const Ran> ran,
                                   std::span<const Entry> entries) {
         std::vector<Entry> events;
+        std::vector<Entry> ends;
         std::uint32_t first = std::numeric_limits<std::uint32_t>::max(); // The earliest entry's time.
 
         for (const auto& entry : entries) {
@@ -246,9 +248,15 @@ class LateEntries {
 
             if (entry.kind == Entry::Kind::Event)
                 events.push_back(entry);
+
+            if (entry.kind == Entry::Kind::End)
+                ends.push_back(entry);
         }
 
         std::ranges::sort(events, {}, &Entry::number);
+        std::ranges::sort(ends, [](const Entry& a, const Entry& b) {
+            return a.at != b.at ? a.at < b.at : a.number < b.number;
+        });
 
         // The order: each moved `L` before the first event or firing made at or after its time, or where it is.
         struct Item {
@@ -258,30 +266,59 @@ class LateEntries {
         };
 
         std::vector<std::vector<std::uint8_t>> moved;
+        std::vector<std::vector<std::uint8_t>> ended; // The moved ends' `L`s, in the order of `ends`.
         std::vector<std::vector<std::uint8_t>> split; // Each firing of a `C`, as an `E`, so that an entry may come between.
         moved.reserve(events.size());
+        ended.reserve(ends.size());
         std::vector<Item> order;
         std::size_t next = 0;
-        // The events due before a record made at `before`, or up to number `through` where their own `L` is.
-        const auto place = [&](std::uint32_t before, std::uint32_t through) {
-            for (; next < events.size() && (events[next].at <= before || events[next].number <= through); ++next)
-                order.push_back({.at = records.size(), .bytes = moved.at(next)});
-        };
+        std::size_t next_end = 0;
+        // The events due before a record made at `before`, or up to number `through` where their own `L` is; then the
+        // ends due before it, or up to the `through_end`-th where its own `L` is. An event comes before an end of the same
+        // time, as it begins before it ends.
+        const auto place = [&](std::uint32_t before, std::uint32_t through, std::size_t through_end = 0) {
+            while (true) {
+                const auto event = next < events.size() && (events[next].at <= before || events[next].number <= through);
+                const auto end = next_end < ends.size() && (ends[next_end].at <= before || next_end < through_end);
 
-        for (const auto& event : events) {
+                if (event && (!end || events[next].at <= ends[next_end].at || events[next].number <= through)) {
+                    order.push_back({.at = records.size(), .bytes = moved.at(next++)});
+                } else if (end) {
+                    order.push_back({.at = records.size(), .bytes = ended.at(next_end++)});
+                } else {
+                    return;
+                }
+            }
+        };
+        // Whether `bytes` is the `L` of a timeline event, or of an end, that moves.
+        using Kind = LocalRecords::TimelineEvent::Kind;
+        const auto is = [&](std::span<const std::uint8_t> bytes, const Entry& entry) {
+            if (bytes.empty() || bytes[0] != LocalRecords::timeline_event_kind)
+                return false;
+
+            const auto record = LocalRecords::timeline_event(bytes, game);
+            return record.number == entry.number &&
+                   (entry.kind == Entry::Kind::End ? record.kind == Kind::End : record.numbered());
+        };
+        const auto at_its_time = [&](const Entry& entry, std::vector<std::vector<std::uint8_t>>& into) {
             const auto found = std::ranges::find_if(records, [&](std::span<const std::uint8_t> bytes) {
-                return !bytes.empty() && bytes[0] == LocalRecords::timeline_event_kind &&
-                       LocalRecords::timeline_event(bytes, game).number == event.number;
+                return is(bytes, entry);
             });
 
             if (found == records.end())
                 throw std::runtime_error("a late timeline event its device did not apply");
 
-            moved.emplace_back(found->begin(), found->end());
+            into.emplace_back(found->begin(), found->end());
             // At its time: kind, u16 number, u8 type, then the u32 game time.
             for (std::size_t byte = 0; byte < 4; ++byte)
-                moved.back()[4 + byte] = static_cast<std::uint8_t>(event.game >> (8 * byte));
-        }
+                into.back()[4 + byte] = static_cast<std::uint8_t>(entry.game >> (8 * byte));
+        };
+
+        for (const auto& event : events)
+            at_its_time(event, moved);
+
+        for (const auto& end : ends)
+            at_its_time(end, ended);
 
         for (std::size_t at = 0; at < records.size(); ++at) {
             const auto bytes = records[at];
@@ -290,10 +327,17 @@ class LateEntries {
                 place(ran[at].made.front(), 0);
 
             if (!bytes.empty() && bytes[0] == LocalRecords::timeline_event_kind) {
-                const auto number = LocalRecords::timeline_event(bytes, game).number;
+                const auto record = LocalRecords::timeline_event(bytes, game);
 
-                if (std::ranges::find(events, number, &Entry::number) != events.end()) {
-                    place(0, number); // Where it is, at the latest.
+                if (record.numbered() && std::ranges::find(events, record.number, &Entry::number) != events.end()) {
+                    place(0, record.number); // Where it is, at the latest.
+                    continue;
+                }
+
+                const auto end = std::ranges::find_if(ends, [&](const Entry& entry) { return is(bytes, entry); });
+
+                if (end != ends.end()) {
+                    place(0, 0, static_cast<std::size_t>(end - ends.begin()) + 1);
                     continue;
                 }
             }
@@ -403,10 +447,34 @@ class LateEntries {
 
             if (how != Late::Now)
                 candidates.emplace_back(Entry{.kind = Entry::Kind::Event,
-                                              .at = static_cast<std::uint32_t>(pushed->time),
+                                              .at = static_cast<std::uint32_t>(pushed->effective()),
                                               .number = number,
-                                              .game = static_cast<std::uint32_t>(timeline.elapsed(pushed->time))},
+                                              .game = static_cast<std::uint32_t>(timeline.elapsed(pushed->effective()))},
                                         how);
+        }
+
+        // The ends of lasting events since then that came after records made at or after their time: an end, or a
+        // change of one, heard late (docs/sessions.md#lasting-events).
+        std::vector<std::size_t> late_ends; // By candidate: the index of its `L` in `records`.
+
+        for (std::size_t at = fresh; at < records.size(); ++at) {
+            const auto bytes = records[at];
+
+            if (bytes.empty() || bytes[0] != LocalRecords::timeline_event_kind)
+                continue;
+
+            const auto record = LocalRecords::timeline_event(bytes, game);
+            const auto how = record.kind == LocalRecords::TimelineEvent::Kind::End ? event(record.type) : Late::Now;
+            const auto reached = how != Late::Now ? timeline.reach(record.game_time) : std::nullopt;
+
+            if (!reached || *reached > LateRecord::open || !made_before(ran, at, static_cast<std::uint32_t>(*reached)))
+                continue;
+
+            candidates.emplace_back(Entry{.kind = Entry::Kind::End,
+                                          .at = static_cast<std::uint32_t>(*reached),
+                                          .number = record.number,
+                                          .game = record.game_time},
+                                    how);
         }
 
         std::vector<Entry> placed;
@@ -606,6 +674,13 @@ class LateEntries {
         return nullptr;
     }
 
+    /// Whether an event or a firing before record `index` was made at or after `at`: an `L` there came late.
+    static bool made_before(std::span<const Ran> ran, std::size_t index, std::uint32_t at) {
+        return std::ranges::any_of(ran.first(index), [&](const Ran& record) {
+            return std::ranges::any_of(record.made, [&](std::uint32_t made) { return made >= at; });
+        });
+    }
+
     /// Whether an event or a firing was made at or after `at`: something to play again.
     static bool after(std::span<const Ran> ran, std::uint32_t at) {
         return std::ranges::any_of(ran, [&](const Ran& record) {
@@ -620,10 +695,17 @@ class LateEntries {
         for (std::size_t at = 0; at < records.size(); ++at) {
             const auto bytes = records[at];
 
+            const auto own = [&] {
+                if (entry.kind == Entry::Kind::Pause || bytes.empty() || bytes[0] != LocalRecords::timeline_event_kind)
+                    return false;
+
+                const auto record = LocalRecords::timeline_event(bytes, game);
+                return record.number == entry.number &&
+                       (entry.kind == Entry::Kind::End ? record.kind == LocalRecords::TimelineEvent::Kind::End
+                                                       : record.numbered());
+            };
             since = since || std::ranges::any_of(ran[at].made, [&](std::uint32_t made) { return made >= entry.at; }) ||
-                    (entry.kind == Entry::Kind::Event && !bytes.empty() &&
-                     bytes[0] == LocalRecords::timeline_event_kind &&
-                     LocalRecords::timeline_event(bytes, game).number == entry.number);
+                    own();
 
             if (since && ran[at].involves)
                 return true;

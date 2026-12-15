@@ -121,6 +121,9 @@ template <class Node> class RootConsole {
                     Words in(rest);
                     session_console::cancel(node, in, at);
                     out = done(0);
+                } else if (verb == "end") {
+                    Words in(rest);
+                    out = done(session_console::end(node, in, at));
                 } else if (verb == "timeline") {
                     out = done(session_console::list(node, print));
                 } else if (verb == "schedule") {

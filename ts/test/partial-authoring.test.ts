@@ -489,11 +489,12 @@ test("the timeline budget's constants are session_control.hpp's", async () => {
   }
   assert.deepEqual([timelineBudget.capacity, timelineBudget.restartReserve, timelineBudget.organizerReserve,
     timelineBudget.eventFixedBytes, timelineShare], [1397, 18, 12, 7, 1357]);
-  for (const line of ["scheduled_bytes = 1 + 5 + 5 + 2;", "step_bytes = 1 + 5 + 2;", "cancel_bytes = 1 + 5 + 2;"]) {
+  for (const line of ["scheduled_bytes = 1 + 5 + 5 + 2;", "step_bytes = 1 + 5 + 2;", "cancel_bytes = 1 + 5 + 2;",
+    "prepared_bytes = 1 + 5 + 2;"]) {
     assert.ok(header.includes(line), line);
   }
   assert.deepEqual([timelineBudget.boundaryBytes, timelineBudget.scheduledBytes, timelineBudget.cancelBytes,
-    timelineBudget.stepBytes], [6, 13, 8, 8]);
+    timelineBudget.stepBytes, timelineBudget.preparedBytes], [6, 13, 8, 8, 8]);
 });
 
 test("the build reports the timeline's room and warns of overuse (GAME1015)", async () => {

@@ -730,7 +730,7 @@ struct Listener {
     bool refuse = false;
 
     partial::TimelineEvents::Apply apply() {
-        return [this](const partial::TimelineEvent& timeline_event, std::uint32_t game_time) {
+        return [this](const partial::TimelineEvent& timeline_event, std::uint32_t game_time, bool) {
             if (refuse)
                 return false;
 

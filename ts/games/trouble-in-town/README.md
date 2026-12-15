@@ -8,8 +8,8 @@ of the town for a while. The tasks themselves are not part of the game: a task i
 It plays with a full root (`root: "full"`), as the alarm needs one. Every class plays on `generic` devices.
 
 `tet test` plays `scenario.json` and checks `expectations.json`: a station leaves the town's reach during a disaster
-in its district, which the organisers end early, and comes back after it; a second begin there meanwhile is refused;
-a disaster in the north ends by itself. The scores, the alarm and the supplies come out as the rules say.
+in its district, which the organisers end early with `end 1` on the root's console, and comes back after it; a second
+begin there meanwhile is refused; a disaster in the north ends by itself. The scores, the alarm and the supplies come out as the rules say.
 `ts/test/trouble-in-town.test.ts` plays it too, and checks what the stations showed on the way: the station back in
 reach drops what it produced during the disaster, and the board counts its task made out of reach once it hears it.
 
@@ -25,15 +25,16 @@ The rules are in [RULES.md](RULES.md), the guesses in [Open](RULES.md#open). `ga
 | One alarm, raised by noisy tasks, never below zero, any station changes and reads it | The game's `alarm`, a `Bounded({ min: 0, max: 1000 })`. A task adds the station's `noise` (a setup value; 0 is a quiet station). A `Bounded` stops at its bounds at each change, so the order of changes matters: it is a shared value, which the full root keeps in order, and a device out of reach of the root shows the last result plus the changes it has heard of since ([who decides](../../../docs/state.md#who-decides)) |
 | Disabling a surveillance station lowers the alarm, without effect at zero | The class `surveillance`; its `disable` subtracts 1 from `alarm`, which stops at 0. No condition tests the alarm: a disabling at zero is not refused, it changes nothing, as the rules say |
 | Ambiguous alarm changes | Ordered by the root by the time they were made: a disabling made at zero counts after all if a noisy task made earlier, out of reach, raised the alarm first. No conflict is listed, as no rule has a condition on the alarm |
-| Disasters and weather, triggered only by the organisers | The timeline events `begins` and `ends`, each with a `district`, which only the root sends: from the organisers' buttons `beginNorth` and `beginSouth` on the root's device. A timeline event reaches every device, also one that was away ([the game](../../../docs/rules.md#the-game)) |
-| An event lasts a while; two do not overlap in a district | The root keeps whether an event is on in each district (`north`, `south`, its local state); a begin there while one is on is refused. A begin starts the district's timer (`northEnds`, `southEnds`) of the setup's `disasterLength` (ms), whose end sends `ends`; the organisers' `endNorth` and `endSouth` end it sooner and cancel the timer |
-| Which stations an event affects; which conditions are on, also for a station that missed them | A station's `district` (setup value); `struck` is 1 from a `begins` of its district to its `ends`. The timeline holds every entry, so a station back in reach learns all it missed, in order |
-| Production stops during an event, and what a station made during one it missed is discarded | A station's tick `every(seconds(10))` adds to its `supplies` only while `struck` is 0. Both events are `late: "atItsTime"` ([late entries](../../../docs/sessions.md#late-entries)): a station that hears of them late plays its records again with each at its time, so its ticks during the event no longer apply and are dropped |
+| Disasters and weather, triggered only by the organisers | The [lasting timeline event](../../../docs/sessions.md#lasting-events) `disaster`, with a `district`, which only the root sends: from the organisers' buttons `beginNorth` and `beginSouth` on the root's device. A timeline event reaches every device, also one that was away ([the game](../../../docs/rules.md#the-game)) |
+| An event lasts a while; two do not overlap in a district | `disaster` lasts its `length`, which each button gives from the setup's `disasterLength` (seconds); `lasts: seconds(30)` is only its default. Every device ends it by its own clock, also one out of reach. A begin is refused while one is on in the district (`disaster.inactive({ district })`, which the root reads from its timeline). The organisers end one sooner, or make it longer, with `end <n>` on the root's console or the admin page |
+| Which stations an event affects; which conditions are on, also for a station that missed them | A station's `district` (setup value); `struck` is 1 from a `disaster.start` of its district to its `disaster.end`. The timeline holds every entry, so a station back in reach learns all it missed, in order |
+| Production stops during an event, and what a station made during one it missed is discarded | A station's tick `every(seconds(10))` adds to its `supplies` only while `struck` is 0. `disaster` is `late: "atItsTime"` ([late entries](../../../docs/sessions.md#late-entries)): a station that hears of it, or of a change of its end, late plays its records again with its start and its end each at its time, so its ticks during the event no longer apply and are dropped |
 | Every station shows the alarm | Each class's adapter shows `alarm`; a station also its `supplies` and `disaster` or `clear` |
 
 The organisers may also send events by the clock, without pressing: a `send` step of the game's
-[schedule](../../../docs/rules.md#schedule), `{ send: begins.send({ district: 1 }), at: gameTime(600) }` and its end,
-`{ send: ends.send({ district: 1 }), at: after(300) }`. The game has none, as the description gives no times.
+[schedule](../../../docs/rules.md#schedule), `{ send: disaster.send({ district: 1 }), at: gameTime(600), prepared: true }`,
+which every station applies at its time by its own clock, also out of reach. The game has none, as the description
+gives no times.
 
 ## What the language does not say
 
@@ -41,15 +42,15 @@ The organisers may also send events by the clock, without pressing: a `send` ste
   game involves others, as the device sends it at once, so a task completed during an event a station missed counts
   ([late entries](../../../docs/sessions.md#late-entries)). The game therefore lets tasks count during events, and only
   production stops. A rule that refused tasks during an event would not undo those made by a station out of reach.
-- **An event's length is a setup value.** A timer's delay is a constant or a setup value, not an organiser's input,
-  so every event lasts as long, unless the organisers end it sooner. A begin, a timer and an end are three parts for
-  one thing; lasting timeline events, a planned feature, would make them one event with a length, which the organisers
-  may end sooner or extend, and which a rule tests with `.active()`.
-- **No branching on an organiser's input.** An organiser's input is no subject of `guards()` or `match()`, and a rule
-  cannot pick a timer by a value, so each district has its own buttons, timer and rules. More districts means more of
-  each.
-- **The timeline bounds the events.** About 169 begins and ends fit in a session's timeline (`GAME1015`): enough for a
-  game, but a limit the organisers should know.
+- **An event's length is a setup value.** The buttons send the setup's `disasterLength`, so every event lasts as long,
+  unless the organisers end it sooner or make it longer on the console. An organiser's input that gives the length is
+  no part of the language yet.
+- **The organisers end an event on the console, not with a button.** A rule of the game cannot change an event's end:
+  only the organizer's `end <n>` does, naming the event by its number in the timeline (`timeline` lists it).
+- **No branching on an organiser's input.** An organiser's input is no subject of `guards()` or `match()`, so each
+  district has its own button and rule. More districts means more of each.
+- **The timeline bounds the events.** About 135 events fit in a session's timeline (`GAME1015`), less each end the
+  organisers change: enough for a game, but a limit the organisers should know.
 - **Ambiguous alarm changes are settled without a word.** The root orders them by time and the alarm stops at 0 at
   each; a disabling that players saw do nothing may count later. No conflict tells them, as no rule tests the alarm,
   and a test would only list it for the organisers.

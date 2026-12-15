@@ -101,6 +101,9 @@ export const timelineBudget = {
   cancelBytes: 1 + 5 + 2,
   /** A step's mark: the type, the time difference and the step. */
   stepBytes: 1 + 5 + 2,
+  /** What a prepared game event takes beyond the same event for now: its type after the prepared type, how much later it
+   * takes effect, and its step. */
+  preparedBytes: 1 + 5 + 2,
   /** Below this many worst-case events guaranteed to fit, the build warns. */
   fewEvents: 16,
 } as const;

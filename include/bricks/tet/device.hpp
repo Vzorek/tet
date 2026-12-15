@@ -218,7 +218,7 @@ class BasicDevice {
         organizer_command(local_ms);
         const auto& entries = m_register.timeline._entries;
 
-        if (target < entries.size() && entries[target].scheduled() && entries[target].effective() <= now_session())
+        if (target < entries.size() && entries[target].ahead() && entries[target].effective() <= now_session())
             throw std::runtime_error("that entry took effect already");
 
         auto next = m_register;
@@ -227,6 +227,22 @@ class BasicDevice {
         // A step of the game's schedule that the organizer cancels is skipped, not prepared again.
         if (const auto step = entries.at(target).step; step != 0)
             next.timeline.done(step - 1, now_session(), reserve());
+
+        if (!command(std::move(next), local_ms, m_restart_paused))
+            throw std::runtime_error(_error);
+    }
+
+    /**
+     * @brief Root: the lasting game event at index `target` of the timeline lasts `length` ms of game time from its start
+     * (docs/sessions.md#lasting-events): an entry every device applies by its own clock. It leaves the room a game event
+     * leaves. Which events last, and whether one has ended, `Node::end` checks.
+     * @throws std::runtime_error If no session is loaded, it is in provisioning, there is no such game event, or the
+     * timeline has no room.
+     */
+    void change_end(std::size_t target, std::uint32_t length, std::uint64_t local_ms) {
+        organizer_command(local_ms);
+        auto next = m_register;
+        next.timeline.change_end(target, length, now_session(), reserve());
 
         if (!command(std::move(next), local_ms, m_restart_paused))
             throw std::runtime_error(_error);
@@ -255,7 +271,8 @@ class BasicDevice {
      * @return Whether it changed the register.
      */
     bool follow_schedule(std::uint64_t local_ms, const std::function<void(std::size_t step)>& send = {},
-                         const StepBytes& bytes = {}) {
+                         const StepBytes& bytes = {},
+                         const std::function<bool(std::size_t step, std::uint64_t at)>& prepare = {}) {
         m_local_ms = std::max(m_local_ms, local_ms);
 
         if (m_steps.empty() || !commands_session() || !m_clock._synchronized || m_restarted || m_full)
@@ -271,21 +288,40 @@ class BasicDevice {
             return false;
 
         auto next = m_register;
+        std::vector<SchedulePlan::Prepare> sends;
 
         try {
             for (const auto index : planned.cancel)
                 next.timeline.cancel(index, now, reserve());
 
-            for (const auto& item : planned.prepare)
-                next.timeline.schedule(item.start, now, item.at, reserve(), static_cast<std::uint32_t>(item.step + 1));
+            for (const auto& item : planned.prepare) {
+                if (item.send)
+                    sends.push_back(item);
+                else
+                    next.timeline.schedule(item.start, now, item.at, reserve(), static_cast<std::uint32_t>(item.step + 1));
+            }
         } catch (const std::runtime_error&) {
             // What does not fit waits; a step not prepared is done when it comes due.
         }
 
-        if (next.timeline == m_register.timeline)
-            return false;
+        bool changed = false;
 
-        return command(std::move(next), local_ms, m_restart_paused);
+        if (next.timeline != m_register.timeline) {
+            if (!command(std::move(next), local_ms, m_restart_paused))
+                return false;
+
+            changed = true;
+        }
+
+        // A prepared timeline event goes through the root's play, which journals and numbers it, after the cancels;
+        // one that does not fit beside its widest is done when it comes due.
+        for (const auto& item : sends) {
+            if (prepare && (!bytes || m_register.timeline.bytes() + bytes(item.step) + Timeline::prepared_bytes +
+                                              reserve() <= Timeline::capacity))
+                changed = prepare(item.step, item.at) || changed;
+        }
+
+        return changed;
     }
 
     /**
@@ -539,14 +575,22 @@ class BasicDevice {
         return m_relinked;
     }
 
+    /// A game event prepared ahead: when it takes effect, and 1 + the step of the game's schedule that prepares it.
+    struct Prepared {
+        std::uint64_t at = 0;
+        std::uint32_t step = 0;
+    };
+
     /**
-     * @brief The root pushes a game timeline event into the register: a command, numbered and spread like a pause.
+     * @brief The root pushes a game timeline event into the register: a command, numbered and spread like a pause;
+     * `prepared`, it takes effect at its time by each device's own clock (docs/rules.md#schedule).
      *
      * Its record was journaled once `fits` admitted it, so the event is owed: only the timeline's capacity refuses it,
      * not the reserves, which a root restart's pause may have used since (docs/sessions.md).
      * @return False if it is not a game event, exceeds the capacity or the journal refused it; nothing changed.
      */
-    bool push(std::uint8_t type, std::span<const std::uint8_t> args, std::uint64_t local_ms) {
+    bool push(std::uint8_t type, std::span<const std::uint8_t> args, std::uint64_t local_ms,
+              std::optional<Prepared> prepared = std::nullopt) {
         require_binding();
 
         if (m_register.seq == 0 || type < 1 || type > TimelineEntry::last_game_type ||
@@ -557,6 +601,12 @@ class BasicDevice {
         auto& timeline = next.timeline;
         const auto time = std::max(m_clock.now(local_ms), timeline.last_time());
         TimelineEntry event{.type = type, .time = time, .args = {args.begin(), args.end()}};
+
+        // Prepared for later, unless its time has come: then it is for now.
+        if (prepared && prepared->at > time && prepared->at - time <= std::numeric_limits<std::uint32_t>::max()) {
+            event.at = prepared->at;
+            event.step = prepared->step;
+        }
 
         if (!timeline._entries.empty() && time - timeline.last_time() > std::numeric_limits<std::uint32_t>::max())
             return false;

@@ -530,6 +530,149 @@ void late_storm_and_pause(const std::vector<std::uint8_t>& package) {
     std::cout << "a storm and a pause heard late: grain " << grain << " of " << then << "\n";
 }
 
+/// The lasting-storm farm's state words, its fields in name order.
+enum : std::size_t { StormEnds, FogEnds, Crop, StormStarts };
+
+/// The newest timeline event the root sent, not one prepared ahead: its index in the timeline.
+std::size_t newest_event(Field& field) {
+    const auto& entries = field.node(Root).device().state().timeline._entries;
+
+    for (auto i = entries.size(); i-- > 0;) {
+        if (entries[i].game() && !entries[i].prepared())
+            return i;
+    }
+
+    throw std::runtime_error("no timeline event");
+}
+
+/// The organizer's `end <n>` on the root's console.
+void change_end(Field& field, std::size_t entry, tet::test::Node::EndChange change) {
+    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) { n.end(entry, change, local); });
+}
+
+/// Whether the organizer's `end <n>` is refused.
+bool end_refused(Field& field, std::size_t entry) {
+    bool refused = false;
+    field.act(Root, [&](tet::test::Node& n, std::uint64_t local) {
+        try {
+            n.end(entry, {}, local);
+        } catch (const std::runtime_error&) {
+            refused = true;
+        }
+    });
+    return refused;
+}
+
+/// Both farms show `starts` storm starts and `ends` storm ends.
+bool storms(Field& field, std::uint64_t starts, std::uint64_t ends) {
+    return field.value(Ann, StormStarts) == starts && field.value(Ann, StormEnds) == ends &&
+           field.value(Ben, StormStarts) == starts && field.value(Ben, StormEnds) == ends;
+}
+
+/**
+ * Lasting timeline events (docs/sessions.md#lasting-events), on the lasting-storm fixture: a storm starts and ends on
+ * every farm by its own clock, each reaction once; the root refuses a second one in the zone while one lasts; the
+ * organizer ends one sooner, or makes it longer, also for a farm out of reach, whose clock ends it then; a storm heard
+ * late is placed at its time, its end too; a fog heard late is applied when heard; a reboot keeps a storm underway and
+ * ends it once; and the schedule's prepared storm starts and ends on a farm out of reach.
+ */
+void lasting_storms(const std::vector<std::uint8_t>& package) {
+    Field field(package, "farm", 3, "farm");
+    field.open();
+
+    // A storm of 5 s: both farms start it, grow nothing in it, and end it by their clocks, once.
+    require(!field.input(Ann, "harvest"), "no harvest without a storm (active)");
+    require(field.input(Root, "storm"), "the organizer sends a storm");
+    require(!field.input(Root, "storm"), "a second storm in the zone is refused while one lasts (inactive)");
+    require(field.settle([&] { return storms(field, 1, 0); }, 3000ms), "both farms start it");
+    require(field.input(Ann, "harvest"), "a harvest in the storm (active)");
+    const auto crop = field.value(Ann, Crop);
+    field.pass(2000ms);
+    require(field.value(Ann, Crop) == crop, "no grain grows in the storm");
+    require(field.settle([&] { return storms(field, 1, 1); }, 5000ms), "both farms end it by their clocks");
+    field.pass(6000ms);
+    require(storms(field, 1, 1) && field.value(Ann, Crop) >= crop + 4, "each end once, and the grain grows again");
+    require(end_refused(field, newest_event(field)), "an ended storm's end does not change");
+
+    // A storm of 20 s, ended at once.
+    require(field.input(Root, "longStorm"), "a storm of 20 s");
+    require(field.settle([&] { return storms(field, 2, 1); }, 3000ms), "it starts");
+    field.pass(2000ms);
+    change_end(field, newest_event(field), {});
+    require(field.settle([&] { return storms(field, 2, 2); }, 3000ms), "the organizer's end ends it on both");
+    field.pass(20'000ms);
+    require(storms(field, 2, 2), "and not again at its first end");
+
+    // A storm made 10 s longer; Ann, out of reach, ends it by her clock at its new end.
+    require(field.input(Root, "storm"), "a storm of 5 s");
+    require(field.settle([&] { return storms(field, 3, 2); }, 3000ms), "it starts");
+    change_end(field, newest_event(field), {.how = tet::test::Node::EndChange::How::Extend, .seconds = 10});
+    field.pass(1000ms);
+    field.away(Ann);
+    field.pass(6000ms);
+    require(field.value(Ann, StormEnds) == 2 && field.value(Ben, StormEnds) == 2, "not at its first end");
+    require(field.settle([&] { return field.value(Ann, StormEnds) == 3; }, 12'000ms),
+            "Ann, out of reach, ends it by her own clock");
+    require(storms(field, 3, 3), "Ben too");
+    field.near(Ann);
+    field.pass(2000ms);
+
+    // A storm made longer while Ann is out of reach: her clock ends it at its first end; when she hears the change, the
+    // end moves to its new time, by a rebuild, and she ends it once.
+    require(field.input(Root, "storm"), "a storm of 5 s");
+    require(field.settle([&] { return storms(field, 4, 3); }, 3000ms), "it starts");
+    field.away(Ann);
+    field.pass(1000ms);
+    change_end(field, newest_event(field), {.how = tet::test::Node::EndChange::How::Length, .seconds = 12});
+    require(field.settle([&] { return field.value(Ann, StormEnds) == 4; }, 6000ms), "Ann ends it at its first end");
+    field.near(Ann);
+    require(field.settle([&] { return storms(field, 4, 4); }, 12'000ms), "Ben ends it at its new end");
+    field.pass(3000ms);
+    require(storms(field, 4, 4), "Ann, having heard the change, still ended it once");
+    std::cout << "lasting storms: an end changed out of reach, " << field.value(Ann, StormEnds) << " ends on Ann\n";
+
+    // A storm Ann hears late: her ticks in it are undone, those after its end kept.
+    field.away(Ann);
+    field.pass(2000ms);
+    const auto then = field.value(Ann, Crop);
+    require(field.input(Root, "storm"), "a storm Ann does not hear");
+    field.pass(9000ms);
+    require(field.value(Ann, Crop) >= then + 8, "Ann grows on, out of reach");
+    field.near(Ann);
+    require(field.settle([&] { return storms(field, 5, 5); }, 10'000ms), "Ann starts and ends it when she hears");
+    const auto late = field.value(Ann, Crop);
+    require(late + 6 >= then + 9 && late <= then + 5, "her ticks in the storm are undone, those after it kept");
+
+    // A fog Ann hears late is applied when heard: it lasts on her clock from its time, so it has ended.
+    field.away(Ann);
+    field.pass(1000ms);
+    require(field.input(Root, "fog"), "a fog");
+    field.pass(5000ms);
+    field.near(Ann);
+    require(field.settle([&] { return field.value(Ann, FogEnds) == 1 && field.value(Ben, FogEnds) == 1; }, 10'000ms),
+            "the fog ends on both, once");
+
+    // A reboot in a storm keeps it underway, and ends it once.
+    require(field.input(Root, "storm"), "a storm");
+    require(field.settle([&] { return storms(field, 6, 5); }, 3000ms), "it starts");
+    field.restart(Ann);
+    field.pass(1000ms);
+    require(field.value(Ann, StormStarts) == 6 && field.value(Ann, StormEnds) == 5, "Ann's journal replays it underway");
+    require(field.settle([&] { return storms(field, 6, 6); }, 8000ms), "and her clock ends it");
+    field.restart(Ann);
+    field.pass(2000ms);
+    require(storms(field, 6, 6), "a reboot replays each start and end once");
+
+    // The schedule's storm in zone 1 at game time 300 s, prepared: Ann, out of reach since before it, starts and ends
+    // it by her own clock.
+    field.away(Ann);
+    require(field.settle([&] { return field.value(Ben, StormStarts) == 7; }, 300'000ms), "the prepared storm starts");
+    require(field.value(Ann, StormStarts) == 7, "on Ann too, out of reach");
+    require(field.settle([&] { return field.value(Ann, StormEnds) == 7 && field.value(Ben, StormEnds) == 7; }, 5000ms),
+            "and ends by her clock");
+    std::cout << "lasting storms: start, end, early end, extension, late, reboot and prepared, each once\n";
+}
+
 using Status = tet::partial::Corrections::Status;
 using Write = tet::partial::Correction::Write;
 
@@ -1125,6 +1268,7 @@ int main(int argc, char** argv) {
     late_pause_keeps_interactions(read_package(argv[1], "lights-score"));
     late_storm(read_package(argv[1], "late-storm"));
     late_storm_and_pause(read_package(argv[1], "late-storm"));
+    lasting_storms(read_package(argv[1], "lasting-storm"));
     requests(read_package(argv[1], "lights-score"));
     corrections(read_package(argv[1], "lights-score"));
     live_corrections(read_package(argv[1], "lights-score-live"));

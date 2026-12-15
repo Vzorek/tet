@@ -833,8 +833,9 @@ inline PackageIndex decode_package_index(const PackageSource& source, std::size_
         step.keyed = (flags & 2) != 0;
         step.time = static_cast<std::uint32_t>(in.get(4));
 
-        // Only a start or a pause is prepared: it is the one entry a device applies by its own clock.
-        if (step.action > 4 || step.clock > 2 || flags > 3 || (step.prepared && step.action > 1))
+        // A start, a pause or a timeline event is prepared, an entry a device applies by its own clock; provisioning,
+        // the organizer's at the root, is not.
+        if (step.action > 4 || step.clock > 2 || flags > 3 || (step.prepared && (step.action == 2 || step.action == 3)))
             throw std::runtime_error("invalid schedule step");
     }
 

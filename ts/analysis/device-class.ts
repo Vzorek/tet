@@ -14,7 +14,7 @@ import { deviceLimits } from "./device-limits.js";
 import { familyMembers, interfaceNames } from "./device-types.js";
 import { pendArmWarning, unreachableArmCode, unreachableArms } from "./unreachable-arms.js";
 import { frameProblems, partialFrames } from "./partial-frames.js";
-import { maxId } from "./layout.js";
+import { maxId, valueWidth } from "./layout.js";
 import { compareUtf8, stableSetupKey, utf8Length, type SetupKeyHash } from "./setup-keys.js";
 import { invariantBundle, invariantCode } from "./invariants.js";
 import { scheduleClocks } from "./runtime-package.js";
@@ -86,7 +86,7 @@ const guardKinds = ["elapsed", "ReadableU32Field.atLeast", "ReadableU32Field.atM
   "ContainerField.has", "ElementValue.is", "ElementValue.isNot", "ElementValue.inBits", "ElementValue.notInBits",
   "DeviceField.is", "DeviceField.isNot", "DeviceField.present", "DeviceField.absent",
   "LvarThreshold.atLeast", "SharedValue.atLeast", "SharedValue.atMost", "present", "absent", "Stale.heardWithin",
-  "Everyone", "Everyone.where", "DeviceCount.atLeast", "DeviceCount.atMost"];
+  "Everyone", "Everyone.where", "DeviceCount.atLeast", "DeviceCount.atMost", "TimelineEvent.active", "TimelineEvent.inactive"];
 /** A container test by the predicate it calls (docs/state.md). */
 const containerTests: Record<string, Predicate["test"]> = { "ContainerField.has": "has", "ReadableU32Field.atLeast": "atLeast",
   "ReadableU32Field.atMost": "atMost", "DeviceField.is": "is", "DeviceField.isNot": "isNot",
@@ -113,6 +113,12 @@ export const leaveReadCode = 1018;
 export const callbackCode = 1019;
 /** Information: the hosts the build found for a guest class (docs/architecture.md). */
 export const guestHostsCode = 1022;
+/** Error: a lasting timeline event declared, reacted to or tested as it cannot be (docs/sessions.md#lasting-events). */
+export const lastingCode = 1036;
+/** A lasting timeline event's longest length, in seconds of game time: its `length` takes 2 bytes. */
+const maxLastingSeconds = 0xffff;
+/** The most data bytes of a lasting timeline event, its length's included: each device holds them while it lasts (C++ `bayou::Ongoing`). */
+const maxLastingDataBytes = 16;
 /** Warning: two fields read one setup key with different ranges (docs/state.md). */
 export const setupKeyCode = 1023;
 /** What the build says of a function given where a JS callback goes. */
@@ -578,7 +584,9 @@ function readClasses(
   function registerRule(call: Call): void {
     if (call.args.length !== 2) fail(call, "on takes what happens and what to do: cls.on(event, action).");
     const what = callOf(call.args[0]);
-    if (what?.kind === "DeviceClass.timelineEvent") return void reactionCalls.push(call);
+    if (what?.kind === "DeviceClass.timelineEvent" || what?.kind === "TimelineEvent.start" || what?.kind === "TimelineEvent.end") {
+      return void reactionCalls.push(call);
+    }
     if (what?.kind !== "DeviceClass.request") return register(call);
     if (what.owner !== call.owner) fail(call, "A request's rule is the game's: game.on(request, action).");
     if (requestRules.has(what)) fail(call, `Request "${literalOf(argOf(what, 0))}" has two rules: give it one.`);
@@ -591,7 +599,8 @@ function readClasses(
       : ["precondition", preconditions, postconditions] as const;
     if (call.args.length < 1 || call.args.length > 3) fail(call, `${method} takes a condition, and optionally a merge and an application.`);
     const rule = callOf(call.owner)!;
-    const what = callOf(rule.args[0])?.kind;
+    const kind = callOf(rule.args[0])?.kind;
+    const what = kind === "TimelineEvent.start" || kind === "TimelineEvent.end" ? "DeviceClass.timelineEvent" : kind;
     if (method === "postcondition" && (what === "DeviceClass.request" || what === "DeviceClass.timelineEvent")) {
       fail(call, "A postcondition is not built for reactions and request rules: only events and ticks have one.");
     }
@@ -1695,21 +1704,34 @@ function readClasses(
   const paramEvents = [...runtimeParams].map(([label, { call, min, max }]) => ({ call, timelineEvent: {
     name: `param ${label}`, code: 0, data: [{ name: "value", code: 1, min, max, count: 1, payloadWord: 1 }], once: false, param: true,
     sourceNode: nodeOf(call) } as RootTimelineEvent }));
-  const timelineEvents = [...paramEvents, ...timelineEventCalls.map(call => {
+  // A lasting one (`lasts`) has a type of its own for its end, which classes react to (`disaster.end`), by a name no
+  // author may give, with the same data (docs/sessions.md#lasting-events).
+  const timelineEvents: { call: Call; timelineEvent: RootTimelineEvent; end?: true }[] = [...paramEvents, ...timelineEventCalls.flatMap(call => {
     const name = nameOf(argOf(call, 0), "timeline event name");
-    const captures = dataCaptures(argOf(call, 1), "timeline event data");
+    let captures = dataCaptures(argOf(call, 1), "timeline event data");
     let once = false;
     let late: Late | undefined;
+    let lasts: number | undefined;
     if (argOf(call, 2)) {
-      const options = properties(argOf(call, 2), ["once", "late"], "timeline event options");
+      const options = properties(argOf(call, 2), ["once", "late", "lasts"], "timeline event options");
       const value = options.get("once");
       const literal = value && literalOf(value);
       if (value && typeof literal !== "boolean") fail(value, "Use a literal boolean once option.");
       once = literal === true;
       late = lateOf(options.get("late"));
+      const length = options.get("lasts");
+      if (length) {
+        const ms = u32(length, "length of a lasting timeline event in ms", 1000, maxLastingSeconds * 1000);
+        if (ms % 1000) fail(length, "A lasting timeline event lasts whole seconds: seconds(30), minutes(5).", lastingCode);
+        lasts = ms / 1000;
+      }
     }
-    return { call, timelineEvent: { name, code: 0, data: captures, once, sourceNode: nodeOf(call),
-      ...(late && late !== "now" ? { late } : {}) } as RootTimelineEvent };
+    if (lasts !== undefined) captures = lastingData(call, captures);
+    const timelineEvent = { name, code: 0, data: captures, once, sourceNode: nodeOf(call),
+      ...(late && late !== "now" ? { late } : {}), ...(lasts !== undefined ? { lasts } : {}) } as RootTimelineEvent;
+    if (lasts === undefined) return [{ call, timelineEvent }];
+    return [{ call, timelineEvent }, { call, end: true as const, timelineEvent: { name: `${name} end`, code: 0, data: captures,
+      once: false, sourceNode: nodeOf(call), ...(late && late !== "now" ? { late } : {}), ends: 0 } as RootTimelineEvent }];
   })].sort((a, b) => a.timelineEvent.name < b.timelineEvent.name ? -1 : 1);
   timelineEvents.forEach((item, index) => {
     if (index && timelineEvents[index - 1].timelineEvent.name === item.timelineEvent.name) {
@@ -1718,7 +1740,36 @@ function readClasses(
     }
     item.timelineEvent.code = index + 1;
   });
+  for (const item of timelineEvents.filter(entry => entry.end)) {
+    const start = timelineEvents.find(entry => entry.call === item.call && !entry.end)!.timelineEvent;
+    item.timelineEvent.ends = start.code;
+    start.end = item.timelineEvent.code;
+  }
   metadata.timelineEvents = timelineEvents.map(item => item.timelineEvent);
+
+  /**
+   * A lasting timeline event's data: the author's, and its length in seconds of game time, `length`, which a send may
+   * give and otherwise takes from `lasts`. A device holds each one underway, its data too, so they are few bytes.
+   */
+  function lastingData(call: Call, data: Capture[]): Capture[] {
+    if (data.some(item => item.name === "length")) {
+      fail(argOf(call, 1), "A lasting timeline event's data has its length already: name the field otherwise.", lastingCode);
+    }
+    let word = 0;
+    const out = [...data, { name: "length", code: 0, min: 0, max: maxLastingSeconds, count: 1 } as Capture]
+      .sort((a, b) => a.name < b.name ? -1 : 1)
+      .map((item, index) => {
+        const capture = { ...item, code: index + 1, payloadWord: word + 1 };
+        word += item.count;
+        return capture;
+      });
+    const bytes = out.reduce((sum, item) => sum + item.count * valueWidth(item.max), 0);
+    if (bytes > maxLastingDataBytes) {
+      fail(argOf(call, 1), `A lasting timeline event's data take ${bytes} bytes with its length; a device holds at most ` +
+        `${maxLastingDataBytes} of each one underway.`, lastingCode);
+    }
+    return out;
+  }
 
   const requests = requestCalls.map(call => {
     const name = nameOf(argOf(call, 0), "request name");
@@ -1784,10 +1835,32 @@ function readClasses(
     return call.args.length === 2 ? { condition: argOf(call, 0), action: argOf(call, 1)! } : { action: argOf(call, 0)! };
   }
 
-  function declared<T extends { call: Call }>(list: readonly T[], input: Expr | undefined, label: string): T {
-    const found = list.find(item => item.call === callOf(input?.value));
+  function declared<T extends { call: Call; end?: true }>(list: readonly T[], input: Expr | undefined, label: string): T {
+    const found = list.find(item => item.call === callOf(input?.value) && !item.end);
     if (!found) fail(input, `Use a ${label} declared with the game's ${label === "request" ? label : "timelineEvent"} method.`);
     return found;
+  }
+
+  /**
+   * The timeline event a reaction is to: a timeline event, or a lasting one's `start` or `end`
+   * (docs/sessions.md#lasting-events), which a lasting one is reacted to by.
+   */
+  function reactedTo(call: Call): { call: Call; timelineEvent: RootTimelineEvent } {
+    const input = argOf(call, 0);
+    const what = callOf(input?.value);
+    const part = what?.kind === "TimelineEvent.start" ? "start" : what?.kind === "TimelineEvent.end" ? "end" : undefined;
+    const note = declared(timelineEvents, part ? ownerOf(what!) : input, "timeline event");
+    const lasts = note.timelineEvent.lasts !== undefined;
+    if (part && !lasts) {
+      fail(input, `Timeline event "${note.timelineEvent.name}" does not last, so it has no ${part}: react to it itself, or ` +
+        "declare it with lasts.", lastingCode);
+    }
+    if (!part && lasts) {
+      fail(input, `Timeline event "${note.timelineEvent.name}" lasts: react to its start or its end, ` +
+        `${note.timelineEvent.name}.start or ${note.timelineEvent.name}.end.`, lastingCode);
+    }
+    if (part !== "end") return note;
+    return timelineEvents.find(item => item.end && item.call === note.call)!;
   }
 
   /**
@@ -2731,7 +2804,8 @@ function readClasses(
         } else {
           if (!call || !guardKinds.includes(call.kind)) {
             fail(call ?? expression, "An event dependency must be a field atLeast or atMost predicate, a recorded read or LVar " +
-              "threshold, heardWithin, a neighbor (cls.near), absent, elapsed, a count of devices (cls.all), a JS callback in run(), or an all conjunction.");
+              "threshold, heardWithin, a neighbor (cls.near), absent, elapsed, a count of devices (cls.all), whether a lasting " +
+              "timeline event is active, a JS callback in run(), or an all conjunction.");
           }
           guards.push(call);
           if (guards.length > maxEntries) fail(expression, `At most ${maxEntries} predicates are supported per event.`);
@@ -2828,6 +2902,9 @@ function readClasses(
             ...kind === "ReadableU32Field.atLeast" ? [] : [push({ source: "captureAtMost", ...test })]];
         }
         if (kind === "due") return push({ source: "due", code: due!, value: 0 });
+        if (kind === "TimelineEvent.active" || kind === "TimelineEvent.inactive") {
+          return push(activeTest(guard, captures, context, kind === "TimelineEvent.inactive"));
+        }
         if (kind === "elapsed") {
           if (context !== "event" && context !== "root" && context !== "reaction") {
             fail(guard, "elapsed() guards only events and reactions: the record of a request or a transaction holds no game time.");
@@ -2910,7 +2987,43 @@ function readClasses(
     }
 
     // `{ name: operand }` naming every capture of a request or timeline event, in capture-name order.
-    function argumentsOf(input: Expr | undefined, names: readonly Capture[], captures: Binding | undefined, label: string): Operand[] {
+    /**
+     * `disaster.active(where?)` or `.inactive(where?)`: whether a lasting timeline event is underway where the rule runs,
+     * of those whose data equal `where`'s (docs/sessions.md#lasting-events). A device knows from what it applied, which
+     * its records hold, and the root from its timeline as of the record, so replay gives the same: only a request's or a
+     * transaction's rule, and a guest, which applies no timeline, cannot test it.
+     */
+    function activeTest(guard: Call, captures: Binding | undefined, context: Context, inactive: boolean): Omit<Predicate, "name"> {
+      if (game.guest) fail(guard, "A guest applies no timeline events, so it cannot test whether one is active.", lastingCode);
+      if (context !== "event" && context !== "root" && context !== "reaction") {
+        fail(guard, "Only events, ticks and reactions test whether a timeline event is active: not a request's or a " +
+          "transaction's rule.", lastingCode);
+      }
+      if (guard.args.length > 1) fail(guard, `${inactive ? "inactive" : "active"} takes an optional test of its data: active({ district: 0 }).`);
+      const note = declared(timelineEvents, ownerOf(guard), "timeline event").timelineEvent;
+      if (note.lasts === undefined) {
+        fail(guard, `Timeline event "${note.name}" does not last, so it is never active: declare it with lasts.`, lastingCode);
+      }
+      const tests = guard.args.length ? entriesOf(argOf(guard, 0)) : new Map<string, Expr>();
+      if (!tests) fail(argOf(guard, 0), "Test the data with a static object: active({ district: 0 }).");
+      const where = [...tests].map(([name, node]) => {
+        let offset = 0;
+        const datum = note.data.find(item => {
+          if (item.name === name) return true;
+          offset += item.count * valueWidth(item.max);
+          return false;
+        });
+        if (!datum) fail(node, `Timeline event "${note.name}" has no "${name}" in its data.`, lastingCode);
+        if (datum.count > 1) fail(node, `"${name}" is a list: active tests single values.`, lastingCode);
+        const item = operand(node, captures);
+        if (item.arith) fail(node, "active compares the data with a field, an input or a literal, not a computed number.", lastingCode);
+        return { ...item, offset, width: valueWidth(datum.max) };
+      });
+      return { source: "active", code: note.code, value: 0, test: inactive ? "atMost" : "atLeast", ...where.length ? { where } : {} };
+    }
+
+    function argumentsOf(input: Expr | undefined, names: readonly Capture[], captures: Binding | undefined, label: string,
+      defaults?: ReadonlyMap<string, number>): Operand[] {
       const values = entriesOf(input);
       if (!values) fail(input, `Give the ${label} as a static object.`);
       for (const key of values.keys()) {
@@ -2918,6 +3031,7 @@ function readClasses(
       }
       return names.flatMap(item => {
         const value = values.get(item.name);
+        if (!value && defaults?.has(item.name)) return [{ value: defaults.get(item.name)! }];
         if (!value) fail(input, `The ${label} needs "${item.name}".`);
         if (!item.list) return [operand(value, captures)];
         // A list: an array of operands of its length, or a captured list of the same length.
@@ -3223,7 +3337,10 @@ function readClasses(
         case "TimelineEvent.send": {
           if (!onRoot(context)) fail(call, "Only the game's rules send timeline events.");
           const note = declared(timelineEvents, ownerOf(call), "timeline event").timelineEvent;
-          return { code: note.code, kind: "push", value: 0, args: argumentsOf(argOf(call, 0), note.data, captures, "timeline event data") };
+          // A lasting one's length, unless the send gives it, is the one it was declared with.
+          const defaults = note.lasts !== undefined ? new Map([["length", note.lasts]]) : undefined;
+          return { code: note.code, kind: "push", value: 0,
+            args: argumentsOf(argOf(call, 0), note.data, captures, "timeline event data", defaults) };
         }
       }
       if (kind.startsWith("SharedValue.") && targetCode(call.owner) !== undefined) {
@@ -3667,8 +3784,8 @@ function readClasses(
         const preparedNode = step.get("prepared");
         const prepared = preparedNode ? literalOf(preparedNode) : false;
         if (typeof prepared !== "boolean") fail(preparedNode, "Use a literal boolean prepared option.");
-        if (prepared && action !== "start" && action !== "pause") {
-          fail(preparedNode, "Only a start or a pause is prepared: it is the one entry a device applies by its own clock.");
+        if (prepared && action !== "start" && action !== "pause" && action !== "send") {
+          fail(preparedNode, "Only a start, a pause or a send is prepared: provisioning is the organizer's, at the root.");
         }
         const at = step.get("at");
         const timing = at && callOf(at.value);
@@ -3700,6 +3817,10 @@ function readClasses(
             fail(send, `Timeline event "${note.name}" is declared once, so the schedule does not send it: the build proves ` +
               "once only of the game's rules. Drop once, or send it from a rule.");
           }
+          // A prepared one waits on every device until its time, its data held as a lasting one's are.
+          if (prepared && note.lasts === undefined) {
+            fail(preparedNode, `Only a lasting timeline event is sent prepared; "${note.name}" does not last.`, lastingCode);
+          }
           game.operations.push({
             name: `schedule ${index}`, key: `schedule ${index}`, predicate: 0, sourceNode: nodeOf(send), captures: [],
             reconcile: [], rejectOnSubmit: true, apply: [readAction(call, undefined, "root")], schedule: index,
@@ -3712,7 +3833,7 @@ function readClasses(
 
     // This device class's reactions, one per timeline event.
     for (const call of reactionCalls.filter(item => item.owner === definition)) attempt(() => {
-      const { call: noteCall, timelineEvent } = declared(timelineEvents, argOf(call, 0), "timeline event");
+      const { call: noteCall, timelineEvent } = reactedTo(call);
       if (game.reactions?.some(item => item.timelineEvent === timelineEvent.code)) {
         fail(call, `Class "${game.classInfo!.name}" already reacts to "${timelineEvent.name}".`);
       }

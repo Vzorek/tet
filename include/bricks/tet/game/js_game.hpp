@@ -49,6 +49,8 @@ struct DeviceTime {
     std::optional<std::uint32_t> left{};
     bool paused = false;       ///< Local input is refused: loaded but not started, paused, or a root not yet paused again.
     bool provisioning = false; ///< The organizer prepares the game (docs/sessions.md#provisioning).
+    /// The timeline events underway on this device, which the device adapter's `game.lasting` reads; none if null.
+    const OngoingEvents* ongoing = nullptr;
 };
 
 /// Who may see a field, as declared (`local`, `neighborhood`, `global`, `environment`). See docs/state.md.
@@ -332,6 +334,13 @@ class JsGame final {
     /// timeline event, or by transaction type the responder's rule, the initiator's action when it settled, the
     /// initiator's test of its request on the answer, and the responder's making of its answer.
     enum class Entry : std::uint8_t { Event, Request, Reaction, Respond, Settled, Check, Answer };
+
+    /// A lasting timeline event type: the type of its end, and where its data hold its length in seconds.
+    struct Lasting {
+        std::uint8_t type = 0;
+        std::uint8_t end = 0;
+        Placement length{};
+    };
 
     /**
      * @brief One partial-root runtime input: an event code, a request type or a timeline event type, and the record's
@@ -1614,6 +1623,7 @@ class JsGame final {
         m_entry = *index;
         m_values = call.values;
         m_context = context;
+        m_ongoing = context.ongoing;
         m_reads = &reads;
         m_effects = &effects;
         m_shares.clear();
@@ -1879,6 +1889,7 @@ class JsGame final {
             game.m_game_left = time.left;
             game.m_paused = time.paused;
             game.m_provisioning = time.provisioning;
+            game.m_ongoing = time.ongoing;
         }
 
         ~Invocation() {
@@ -1891,6 +1902,7 @@ class JsGame final {
             m_game.m_mutable = false;
             m_game.m_game_time.reset();
             m_game.m_game_left.reset();
+            m_game.m_ongoing = nullptr;
             m_game.m_guest = nullptr;
             m_game.m_callback.containers.clear(); // Left by a callback that threw.
         }
@@ -1992,6 +2004,10 @@ class JsGame final {
     Effects* m_effects = nullptr;
     std::vector<shared::Part> m_shares; ///< What the running rule changed of shared values.
     ExecutionContext m_context{};
+    std::array<Lasting, 32> m_lasting{}; ///< The lasting timeline event types (`lasting`).
+    std::size_t m_lasting_count = 0;
+    /// The timeline events underway, which `active` reads: the rule's context's, or the device adapter's time's.
+    const OngoingEvents* m_ongoing = nullptr;
     std::optional<std::uint32_t> m_game_time; ///< Set only while the `adapter` or `renderer` export runs.
     std::optional<std::uint32_t> m_game_left; ///< `DeviceTime::left`, while `m_game_time` is set.
     bool m_paused = false;       ///< `DeviceTime::paused`, as the device adapter last ran.
@@ -2695,6 +2711,25 @@ class JsGame final {
                                            .min = word(min),
                                            .max = this->id(max)};
         }));
+        // lasting(type, end, offset, width): timeline event `type` lasts (docs/sessions.md#lasting-events); `end` is the
+        // type of its end, which reactions take, with the same data, and its length in seconds is the data's `width`
+        // bytes at `offset`. After its and its end's message layouts.
+        module.addExport("lasting", ff.newFunction([this](double type, double end, double offset, double width) {
+            registration(Phase::Logic);
+            const auto code = word(type), ends = word(end);
+            const auto bytes = message_bytes(Entry::Reaction, code);
+
+            if (code == 0 || code > 0xff || ends == 0 || ends > 0xff || code == ends || !bytes ||
+                message_bytes(Entry::Reaction, ends) != bytes || *bytes > Ongoing::max_data ||
+                (word(width) != 1 && word(width) != 2 && word(width) != 4) ||
+                word(offset) + word(width) > *bytes || lasting(code) || m_lasting_count == m_lasting.size())
+                throw std::runtime_error("invalid lasting timeline event");
+
+            m_lasting[m_lasting_count++] = {.type = static_cast<std::uint8_t>(code),
+                                            .end = static_cast<std::uint8_t>(ends),
+                                            .length = {.offset = static_cast<std::uint16_t>(word(offset)),
+                                                       .width = static_cast<std::uint8_t>(word(width))}};
+        }));
         // The time follows the recorded inputs, so an event defines it after its captures.
         module.addExport("recordTime", ff.newFunction([this](double event) {
             registration(Phase::Logic);
@@ -2834,6 +2869,12 @@ class JsGame final {
         }));
         // Rules read only the time their event recorded, never a live clock, so replay cannot flip.
         module.addExport("eventTime", ff.newFunction([this] { return static_cast<double>(event_time()); }));
+        // active(type, tests): how many timeline events of `type` are underway where the rule runs, or the device
+        // adapter reads, whose data pass `tests`, triples of a byte offset, a width and the value there
+        // (docs/rules.md#lasting-events). A rule reads what its device's records made, so replay gives the same.
+        module.addExport("active", ff.newFunction([this](double type, jac::Array tests) {
+            return static_cast<double>(active(word(type), tests));
+        }));
         // Device ids that are not recorded (docs/storage.md): the device's own, and in a
         // transaction's rules the other side's; 6-byte ids, exact in a double.
         module.addExport("self", ff.newFunction([this] { return static_cast<double>(m_context.owner_identity); }));
@@ -2918,6 +2959,49 @@ class JsGame final {
         module.addExport("reply", ff.newFunction([this](double type, jac::Array values) {
             reply(word(type), values);
         }));
+    }
+
+    /// How many timeline events of `type` are underway (`m_ongoing`), started, whose data pass `tests` (`active`).
+    std::uint32_t active(std::uint32_t type, jac::Array& tests) const {
+        if (!m_ongoing)
+            return 0;
+
+        const auto count = static_cast<std::size_t>(tests.length());
+
+        if (count % 3 != 0)
+            throw std::runtime_error("invalid active() tests");
+
+        std::vector<std::uint64_t> words(count);
+
+        for (std::size_t i = 0; i < count; ++i)
+            words[i] = id(tests.get<double>(static_cast<std::uint32_t>(i)));
+
+        std::uint32_t out = 0;
+
+        for (const auto& event : *m_ongoing) {
+            if (!event.started || event.type != type)
+                continue;
+
+            bool passes = true;
+
+            for (std::size_t i = 0; passes && i < count; i += 3) {
+                const auto offset = words[i], width = words[i + 1];
+
+                if (width == 0 || width > 8 || offset + width > event.data.size())
+                    throw std::runtime_error("invalid active() test");
+
+                std::uint64_t value = 0;
+
+                for (std::size_t byte = 0; byte < width; ++byte)
+                    value |= std::uint64_t{event.data[offset + byte]} << (8 * byte);
+
+                passes = value == words[i + 2];
+            }
+
+            out += passes ? 1 : 0;
+        }
+
+        return out;
     }
 
     /// The transaction side registered last, if it is side `role` of `type`.
@@ -3066,6 +3150,36 @@ class JsGame final {
         return bytes;
     }
 
+  public:
+    /// Timeline event `type`, if it lasts (docs/sessions.md#lasting-events).
+    std::optional<Lasting> lasting(std::uint32_t type) const {
+        for (std::size_t i = 0; i < m_lasting_count; ++i) {
+            if (m_lasting[i].type == type)
+                return m_lasting[i];
+        }
+
+        return std::nullopt;
+    }
+
+    /// A lasting event's length in ms of game time, from its `data`.
+    std::uint32_t lasting_ms(const Lasting& lasting, std::span<const std::uint8_t> data) const {
+        if (lasting.length.offset + lasting.length.width > data.size())
+            return 0;
+
+        return static_cast<std::uint32_t>(std::min<std::uint64_t>(load_value(data, lasting.length) * 1000, UINT32_MAX));
+    }
+
+    /// Whether `type` is the end of a lasting timeline event.
+    bool lasting_end(std::uint32_t type) const {
+        for (std::size_t i = 0; i < m_lasting_count; ++i) {
+            if (m_lasting[i].end == type)
+                return true;
+        }
+
+        return false;
+    }
+
+  private:
     /// Whether this full-game class knows timeline events, so that its state keeps the hidden timeline event word.
     bool has_timeline_events() const {
         return m_abi == bayou_abi && std::any_of(m_layouts.begin(), m_layouts.begin() + m_layout_count,
@@ -3616,9 +3730,10 @@ class JsGame final {
     }
 
     /// Leaves the device adapter only what it may use: the logic keeps the module's
-    /// object (`runtime-game.ts`), and a device adapter that changed it would change the logic.
+    /// object (`runtime-game.ts`), and a device adapter that changed it would change the logic. `active` is what the
+    /// shim's `game.lasting.<name>.active` asks (adapter-core.ts).
     void adapter_module() {
-        m_seat.restrict("tet-bayou", {"game", "adapter", "renderer", "poller", "read", "gameTime"});
+        m_seat.restrict("tet-bayou", {"game", "adapter", "renderer", "poller", "read", "gameTime", "active"});
     }
 
     /**
@@ -3723,6 +3838,33 @@ class JsGame final {
 
         if (!m_scheduled.empty())
             js_set(game, "scheduled", native_method(Method::Scheduled).getVal());
+
+        // The lasting timeline events the adapter reads: each one's type and the place of each of its data's fields,
+        // which the shim's `active(where)` tests (docs/screens.md).
+        std::optional<jac::Object> lasting;
+        table_lines(tables, "lasting", [&](Words line) {
+            if (!lasting) {
+                lasting = jac::Object::create(context);
+                js_set(game, "lasting", lasting->getVal());
+            }
+
+            const auto name = line.next();
+            const auto event = jac::Object::create(context);
+            event.set("type", jac::Value::from(context, static_cast<double>(line.index())));
+            const auto fields = jac::Object::create(context);
+
+            while (!line.done()) {
+                const auto field = line.next();
+                const auto place = jac::Object::create(context);
+                place.set("offset", jac::Value::from(context, static_cast<double>(line.index())));
+                place.set("width", jac::Value::from(context, static_cast<double>(line.index())));
+                fields.set(field, place);
+            }
+
+            event.set("fields", fields);
+            lasting->set(name, event);
+            return false;
+        });
 
         js_set(game, "time", value_object(Method::GameTime).getVal());
         js_set(game, "left", value_object(Method::GameLeft).getVal());

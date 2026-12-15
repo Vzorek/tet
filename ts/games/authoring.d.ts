@@ -12,6 +12,7 @@ declare const setupValueBrand: unique symbol;
 declare const observedBrand: unique symbol;
 declare const fieldScopeBrand: unique symbol;
 declare const timelineEventBrand: unique symbol;
+declare const lastingPartBrand: unique symbol;
 declare const scheduleTimeBrand: unique symbol;
 declare const requestBrand: unique symbol;
 declare const deviceIdBrand: unique symbol;
@@ -469,11 +470,12 @@ export declare function after(seconds: number | ReadableU32Field): ScheduleTime;
 export declare function sinceStart(seconds: number | ReadableU32Field): ScheduleTime;
 /**
  * A step of the game's schedule: a start, a pause, or provisioning's begin or end, which may be `prepared`, written into
- * the timeline ahead, if a start or a pause; or one of the game's timeline events, sent as a rule of the game sends it.
+ * the timeline ahead, if a start or a pause; or one of the game's timeline events, sent as a rule of the game sends it,
+ * also `prepared` if it lasts, so that every device applies it at its time by its own clock.
  */
 export type ScheduleStep =
   | { readonly do: "start" | "pause" | "provision" | "endProvision"; readonly at: ScheduleTime; readonly prepared?: boolean }
-  | { readonly send: Action; readonly at: ScheduleTime };
+  | { readonly send: Action; readonly at: ScheduleTime; readonly prepared?: boolean };
 /** `n` seconds in milliseconds, for timer arguments. `n` must be a literal. */
 export declare function seconds(n: number): number;
 /** `n` minutes in milliseconds, for timer arguments. `n` must be a literal. */
@@ -886,7 +888,8 @@ export type CallbackOf<C, B = undefined> = ClassCallback<C, EventOf<B>>;
  * timeline event; without one, no `inputs` or `neighbor`.
  */
 export type EventOf<B> = [B] extends [undefined] ? unknown : B extends Reach<infer C> ? NeighborValues<C>
-  : B extends TimelineEvent<infer D> ? CallbackInputs<D> : B extends Request<infer D> ? CallbackInputs<D>
+  : B extends TimelineEvent<infer D> ? CallbackInputs<D> : B extends LastingPart<infer D> ? CallbackInputs<D & { readonly length: EventSpec<number> }>
+  : B extends Request<infer D> ? CallbackInputs<D>
   : B extends Captures<infer M> ? CallbackInputs<M> : CallbackEvent;
 /** A callback guard of class `C`. */
 export type CallbackPredicateOf<C, B = undefined> = ClassPredicate<C, EventOf<B>>;
@@ -1266,6 +1269,16 @@ export interface AdapterGame<C> {
   readonly provisioning: AdapterValue<boolean>;
   /** The guest on a host's reader, as the hardware reports it and the last visit read it; undefined while none is. */
   readonly guest: AdapterValue<Guest | undefined>;
+  /**
+   * The game's lasting timeline events by name, as this device applied them (docs/sessions.md#lasting-events):
+   * `game.lasting.disaster.active({ district: 1 })`. A guest has none.
+   */
+  readonly lasting: Readonly<Record<string, AdapterLasting>>;
+}
+/** A lasting timeline event as a device adapter reads it. */
+export interface AdapterLasting {
+  /** Whether one is underway on this device, of those whose data equal `where`'s. */
+  active(where?: Readonly<Record<string, number>>): boolean;
 }
 /** A guest on a host's reader: its kind, its card id once the host read it, and why the host refused it, if it did. */
 export interface Guest {
@@ -1599,6 +1612,14 @@ export interface TimelineEventOptions {
   /** What a device that hears it late does: `"now"` unless said (docs/sessions.md#late-entries). */
   readonly late?: Late;
 }
+/** A lasting timeline event's options (docs/sessions.md#lasting-events). */
+export interface LastingEventOptions extends TimelineEventOptions {
+  /**
+   * How long it lasts in game time when a send gives no `length`: whole seconds, `seconds(30)`, at most 65,535 s. It is
+   * active from its time to its end, which every device applies by its own clock.
+   */
+  readonly lasts: number;
+}
 export interface TimelineEventHandle { readonly [timelineEventBrand]: true }
 /**
  * A timeline event type of the game: the root pushes each into the session's timeline, so every device receives every
@@ -1610,6 +1631,32 @@ export interface TimelineEvent<D extends TimelineEventDataMap> extends TimelineE
   readonly data: Captures<D>;
   /** Send it from one of the game's rules, at most one per event. */
   send(args: DataArguments<D>): Action;
+}
+/** A lasting timeline event's start or end, which a class reacts to: `cls.on(disaster.end, action)`. */
+export interface LastingPart<D extends TimelineEventDataMap> extends TimelineEventHandle {
+  readonly [lastingPartBrand]: D;
+}
+/** A lasting timeline event's data tests: each datum named equals its operand. */
+export type LastingWhere<D extends TimelineEventDataMap> = { readonly [K in keyof D]?: DataArgument<D[K] extends EventSpec<infer T> ? T : never> };
+/**
+ * A lasting timeline event type of the game (docs/sessions.md#lasting-events): active from its time for its length in
+ * game time, which its data carry in seconds (`length`, `lasts` unless a send gives it). The organizer ends one sooner
+ * or makes it longer (`end <n>` on the root's console). Classes react to its `start` and its `end`, which each device
+ * applies by its own clock, and test whether one is `active`.
+ */
+export interface LastingEvent<D extends TimelineEventDataMap> extends TimelineEventHandle {
+  /** The data as captures, for reactions to its start and its end. */
+  readonly data: Captures<D & { readonly length: EventSpec<number> }>;
+  /** It starts: a reaction runs where the device applies it. */
+  readonly start: LastingPart<D>;
+  /** It ends, by the device's own clock: at its length, or as the organizer changed it. Each one ends once. */
+  readonly end: LastingPart<D>;
+  /** Send it from one of the game's rules or a schedule step; its `length` in seconds, `lasts` unless given. */
+  send(args: DataArguments<D> & { readonly length?: U32Operand }): Action;
+  /** Whether one is underway where the rule runs, of those whose data equal `where`'s. */
+  active(where?: LastingWhere<D>): Predicate;
+  /** Whether none is underway, of those whose data equal `where`'s. */
+  inactive(where?: LastingWhere<D>): Predicate;
 }
 /** A request type of the game: a device's action sends it; it has no reply. */
 export interface Request<D extends TimelineEventDataMap> {
@@ -1624,7 +1671,7 @@ export interface Request<D extends TimelineEventDataMap> {
  */
 export type Application = "auto" | "manualHighSeverity" | "manualLowSeverity";
 /** What a rule may be on: an event's name, its input, a timer, a timeline event or a request. */
-export type RuleEvent = string | Timer | CaptureBinding | TimelineEvent<any> | Request<any>;
+export type RuleEvent = string | Timer | CaptureBinding | TimelineEvent<any> | LastingPart<any> | Request<any>;
 /** What a JS callback of a rule on `E` finds besides its state. */
 export type RuleParts<E, P extends CodecMap> = E extends string | Timer ? RuleReads<P>
   : E extends Request<infer D> ? CallbackInputs<D> : EventOf<E> & CallbackReads<P>;
@@ -1723,6 +1770,7 @@ export interface Game<S extends GameStateGroups, I extends ParamMap = Record<nev
   /**
    * Declare a timeline event type, which every class may react to. Data are event inputs.
    */
+  timelineEvent<const D extends TimelineEventDataMap>(name: string, data: D, options: LastingEventOptions): LastingEvent<D>;
   timelineEvent<const D extends TimelineEventDataMap>(name: string, data: D, options?: TimelineEventOptions): TimelineEvent<D>;
   /**
    * Declare a request type: a device's action sends it, and the root runs the rule its `on` gives. A request has no reply.

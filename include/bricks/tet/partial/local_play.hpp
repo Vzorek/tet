@@ -142,6 +142,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         m_initial = m_state;
         m_sequence = 1;
         m_timeline_events = 0;
+        m_ends = 0;
+        m_ongoing.clear();
         m_since = 0;
         m_replayed = 0;
         m_corrected = 0;
@@ -170,7 +172,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
      * journal is full. Entries heard before `open` are not judged.
      */
     void late(const Timeline& timeline, bayou::DeviceTime time) {
-        const Seen seen{.entries = timeline._entries.size(), .events = m_timeline_events};
+        const Seen seen{.entries = timeline._entries.size(), .events = m_timeline_events, .ends = m_ends};
 
         if (!m_late) {
             m_late = Judging{.seen = seen, .judged = newest_entry()};
@@ -216,6 +218,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             return;
 
         m_state = judged->played.state;
+        m_ongoing = judged->played.ongoing;
         ++m_sequence;
         m_late->judged = newest_entry();
         publish();
@@ -508,18 +511,77 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         return applied;
     }
 
-    /// Timeline event `number` with its type and data, applied at the device's game time; only the next one is taken.
+    /**
+     * Timeline event `number` with its type and data, applied at the device's game time; only the next one is taken. A
+     * lasting one starts, and is underway until it ends (`end`); one `pending`, prepared for later, is held with no
+     * reaction until it begins (`begin`). docs/sessions.md#lasting-events.
+     */
     Result timeline_event(std::uint32_t number, std::uint8_t type, std::span<const std::uint8_t> data,
-                          bayou::DeviceTime time) {
+                          bayou::DeviceTime time, bool pending = false) {
         if (number != m_timeline_events + 1)
             return Result::Ignored;
+
+        using Kind = LocalRecords::TimelineEvent::Kind;
+        return apply_timeline(number, type, data, time, pending ? Kind::Pending : Kind::Apply);
+    }
+
+    /// The timeline events underway: lasting ones started and not ended, and prepared ones not yet begun.
+    const bayou::OngoingEvents& ongoing() const {
+        return m_ongoing;
+    }
+
+    /// The pending timeline event `number` begins: its time came, at game time `time.game` (`timeline_event`).
+    Result begin(std::uint32_t number, bayou::DeviceTime time) {
+        const auto held = std::ranges::find(m_ongoing, number, &bayou::Ongoing::number);
+
+        if (held == m_ongoing.end() || held->started)
+            return Result::Ignored;
+
+        const auto data = held->data;
+        return apply_timeline(number, held->type, data, time, LocalRecords::TimelineEvent::Kind::Begin);
+    }
+
+    /// The pending timeline event `number` is dropped: its entry was cancelled before its time.
+    Result drop(std::uint32_t number, bayou::DeviceTime time) {
+        const auto held = std::ranges::find(m_ongoing, number, &bayou::Ongoing::number);
+
+        if (held == m_ongoing.end() || held->started)
+            return Result::Ignored;
+
+        const auto data = held->data;
+        return apply_timeline(number, held->type, data, time, LocalRecords::TimelineEvent::Kind::Dropped);
+    }
+
+    /// The lasting timeline event `number` ends, at game time `time.game`: the class reacts to its end.
+    Result end(std::uint32_t number, bayou::DeviceTime time) {
+        const auto held = std::ranges::find(m_ongoing, number, &bayou::Ongoing::number);
+        const auto lasting = held == m_ongoing.end() ? std::nullopt : m_game.lasting(held->type);
+
+        if (!lasting || !held->started)
+            return Result::Ignored;
+
+        const auto data = held->data;
+        return apply_timeline(number, lasting->end, data, time, LocalRecords::TimelineEvent::Kind::End);
+    }
+
+  private:
+    /**
+     * An `L` record of `kind` for timeline event `number`, its reaction to `type` run unless pending. As replay does
+     * (`Replay::timeline_event`), the events underway change first, so the reaction reads a lasting event as underway at
+     * its start and no longer at its end.
+     */
+    Result apply_timeline(std::uint32_t number, std::uint8_t type, std::span<const std::uint8_t> data,
+                          bayou::DeviceTime time, LocalRecords::TimelineEvent::Kind kind) {
+        using Kind = LocalRecords::TimelineEvent::Kind;
 
         if (m_full)
             return Result::Full;
 
+        const auto before = m_ongoing;
+        Replay::hold(m_ongoing, m_game, number, type, data, kind);
         auto candidate = m_state;
         Live reads(m_interactions, time);
-        const auto values = react(candidate, type, data, time.game, reads);
+        const auto values = kind == Kind::Pending || kind == Kind::Dropped ? std::nullopt : react(candidate, type, data, time.game, reads);
 
         // One that only what an open transaction holds back keeps from reacting waits until it ends.
         const bool held = !values && !m_book.escrows().empty() && reacts(type, data, time.game, reads);
@@ -528,24 +590,37 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         // outcome.
         m_event_waits = held || !room(m_staged.count);
 
-        if (m_event_waits)
+        if (m_event_waits) {
+            m_ongoing = before;
             return Result::Full;
+        }
 
         LocalRecords::Bytes bytes;
         const LocalRecords::TimelineEvent record{.number = number,
                                                  .type = type,
                                                  .game_time = time.game,
                                                  .reacted = values.has_value(),
-                                                 .data = values.value_or(data)};
+                                                 .data = values.value_or(data),
+                                                 .kind = kind};
 
-        if (!journal(LocalRecords::encode(record, bytes)))
+        if (!journal(LocalRecords::encode(record, bytes))) {
+            m_ongoing = before;
             return Result::Full;
+        }
 
         ++m_sequence;
-        ++m_timeline_events;
+
+        if (record.numbered())
+            ++m_timeline_events;
+
+        if (kind == LocalRecords::TimelineEvent::Kind::End)
+            ++m_ends;
+
         commit(candidate);
         return Result::Applied;
     }
+
+  public:
 
     /**
      * Makes the `onEnter` and `onLeave` events of the neighbors that entered or left a binding of one since the last
@@ -1064,6 +1139,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     struct Seen {
         std::size_t entries = 0;
         std::uint32_t events = 0;
+        std::uint32_t ends = 0; ///< Lasting events ended (`m_ends`): an end heard late is judged too.
 
         bool operator==(const Seen&) const = default;
     };
@@ -1092,6 +1168,10 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     std::optional<Judging> m_late; ///< Late entries judged so far; none before the first `late` after `open`.
     std::uint32_t m_sequence = 1;
     std::uint32_t m_timeline_events = 0;
+    std::uint32_t m_ends = 0; ///< Lasting events this device ended since it opened the session, for `late`.
+    /// The timeline events underway, as replay's `Played::ongoing`: what `.active()` reads, and what ends or begins by
+    /// the device's clock (`ended`, `begin`, `end`).
+    bayou::OngoingEvents m_ongoing{};
     std::size_t m_since = 0;    ///< Game records since the newest snapshot.
     std::size_t m_replayed = 0; ///< Events and timeline events the last open replayed.
     bayou::ScheduledEvents m_scheduled;
@@ -1417,7 +1497,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                 .outgoing = std::span(m_reserve.out).first(m_game.field_count()),
                 .incoming = std::span(m_reserve.in).first(m_game.field_count()),
                 .counterpart = counterpart,
-                .outcomes = m_outcomes.count() ? &m_outcomes : nullptr};
+                .outcomes = m_outcomes.count() ? &m_outcomes : nullptr,
+                .ongoing = &m_ongoing};
     }
 
     /**
@@ -2450,6 +2531,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                                         .uploads = uploads ? uploads->journaled() : 0,
                                         .corrected = m_corrected,
                                         .written_at = m_written_at,
+                                        .ongoing = m_ongoing,
                                         .state = std::span(m_state).first(m_game.state_bytes())};
         std::array<std::uint8_t, LocalRecords::max_snapshot_bytes> bytes{};
         const auto encoded = LocalRecords::encode(snapshot, bytes);
@@ -2570,7 +2652,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                     return true;
                 }
 
-                restore(LocalRecords::snapshot(bytes), boot);
+                bayou::OngoingEvents ongoing;
+                restore(LocalRecords::snapshot(bytes, m_game, ongoing), boot);
                 from = index;
                 return false;
             },
@@ -2583,7 +2666,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         Replay::Played played{.state = m_state,
                               .sequence = m_sequence,
                               .timeline_events = m_timeline_events,
-                              .corrected = m_corrected};
+                              .corrected = m_corrected,
+                              .ongoing = m_ongoing};
 
         m_journal.records(
             [&](const DeviceJournal::Entry& entry, std::span<const std::uint8_t> bytes, std::size_t index) {
@@ -2681,6 +2765,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         m_state = played.state;
         m_sequence = played.sequence;
         m_timeline_events = played.timeline_events;
+        m_ongoing = played.ongoing;
         m_corrected = played.corrected;
         relate(from);
 
@@ -2748,6 +2833,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         std::copy(snapshot.state.begin(), snapshot.state.end(), m_state.begin());
         m_sequence = snapshot.next_sequence;
         m_timeline_events = snapshot.timeline_events;
+        m_ongoing.assign(snapshot.ongoing.begin(), snapshot.ongoing.end());
         m_corrected = snapshot.corrected;
         m_written_at = snapshot.written_at;
         boot.made = snapshot.made;
@@ -2765,11 +2851,14 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         return out;
     }
 
-    /// The play a `P` record holds.
-    Replay::Played played(const LocalRecords::Snapshot& snapshot) const {
+    /// The play the `P` record `bytes` holds.
+    Replay::Played played(std::span<const std::uint8_t> bytes) const {
+        bayou::OngoingEvents ongoing;
+        const auto snapshot = LocalRecords::snapshot(bytes, m_game, ongoing);
         Replay::Played out{.sequence = snapshot.next_sequence,
                            .timeline_events = snapshot.timeline_events,
-                           .corrected = snapshot.corrected};
+                           .corrected = snapshot.corrected,
+                           .ongoing = std::move(ongoing)};
         std::copy(snapshot.state.begin(), snapshot.state.end(), out.state.begin());
         return out;
     }
@@ -2802,7 +2891,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                 continue;
 
             if (late_event && late_event(entry.type) != Late::Now)
-                since = std::min(since.value_or(0xffffffffu), static_cast<std::uint32_t>(entry.time));
+                since = std::min(since.value_or(0xffffffffu), static_cast<std::uint32_t>(entry.effective()));
         }
 
         std::optional<std::size_t> first;
@@ -2819,8 +2908,20 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                 }
 
                 if (bytes[0] == LocalRecords::snapshot_kind) {
-                    snapshots.emplace_back(index, played(LocalRecords::snapshot(bytes)));
+                    snapshots.emplace_back(index, played(bytes));
                     return true;
+                }
+
+                // A lasting event's end since then, which its game places at its time: what was made after it may change.
+                if (bytes[0] == LocalRecords::timeline_event_kind && late_event && entry.handle.entry_id > previous.judged) {
+                    const auto ended = LocalRecords::timeline_event(bytes, m_game);
+                    const auto at = ended.kind == LocalRecords::TimelineEvent::Kind::End &&
+                                            late_event(ended.type) != Late::Now
+                                        ? timeline.reach(ended.game_time)
+                                        : std::nullopt;
+
+                    if (at)
+                        since = std::min(since.value_or(0xffffffffu), static_cast<std::uint32_t>(*at));
                 }
 
                 if (bytes[0] != LocalRecords::event_kind && bytes[0] != LocalRecords::run_kind)
@@ -2897,7 +2998,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                     else
                         throw std::runtime_error("a malformed late record");
                 } else if (bytes[0] == LocalRecords::snapshot_kind) {
-                    snapshots.emplace_back(index, played(LocalRecords::snapshot(bytes)));
+                    snapshots.emplace_back(index, played(bytes));
                 } else if (bytes[0] == LocalRecords::event_kind || bytes[0] == LocalRecords::run_kind) {
                     made.emplace_back(index, made_of(bytes).front());
                 }
@@ -2954,6 +3055,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             throw std::runtime_error("a late record's rebuild lost records");
 
         m_state = sequence.played().state;
+        m_ongoing = sequence.played().ongoing;
     }
 
     /// Replay sends no request again: it numbers each one and keeps it until its `R` record is seen.

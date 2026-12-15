@@ -484,6 +484,60 @@ class Node {
         push(local_ms);
     }
 
+    /// The length in ms of a timeline event of `type` with `args` if it lasts, by the game playing here; none if not.
+    std::optional<std::uint32_t> lasting_ms(std::uint8_t type, std::span<const std::uint8_t> args) const {
+        return m_session ? m_session->lasting_ms(type, args) : std::nullopt;
+    }
+
+    /// How the organizer changes a lasting event's end (`end`): now, to a length, or later by some seconds.
+    struct EndChange {
+        enum class How : std::uint8_t { Now, Length, Extend };
+
+        How how = How::Now;
+        std::uint32_t seconds = 0;
+    };
+
+    /**
+     * @brief Root: the lasting timeline event at index `target` of the timeline ends now, lasts `seconds` from its start
+     * (0: as if it never lasted), or ends `seconds` later than it would (`Device::change_end`; docs/sessions.md#lasting-events).
+     * Every device applies the new end by its own clock. Returns the new length in ms of game time.
+     * @throws std::runtime_error If no session plays here, there is no such timeline event, it does not last, it has
+     * ended, it is in provisioning, or the timeline has no room.
+     */
+    std::uint32_t end(std::size_t target, EndChange change, std::uint64_t local_ms) {
+        const auto& timeline = m_device.state().timeline;
+
+        if (!m_session)
+            throw std::runtime_error("no game plays here");
+
+        if (target >= timeline._entries.size() || !timeline._entries[target].game())
+            throw std::runtime_error("no timeline event has that number");
+
+        const auto& entry = timeline._entries[target];
+        const auto length = m_session->lasting_ms(entry.type, entry.args);
+
+        if (!length)
+            throw std::runtime_error("that timeline event does not last");
+
+        if (timeline.cancelled()[target])
+            throw std::runtime_error("that timeline event is cancelled");
+
+        const std::uint64_t start = timeline.elapsed(entry.effective());
+        const std::uint64_t ends = timeline.lasting_end(target, *length);
+        const std::uint64_t now = m_device.game_time(local_ms);
+
+        if (ends <= now)
+            throw std::runtime_error("that timeline event has ended");
+
+        std::uint64_t next = change.how == EndChange::How::Now      ? (now > start ? now - start : 0)
+                             : change.how == EndChange::How::Length ? std::uint64_t{change.seconds} * 1000
+                                                                    : ends - start + std::uint64_t{change.seconds} * 1000;
+        next = std::min<std::uint64_t>(next, std::numeric_limits<std::uint32_t>::max());
+        m_device.change_end(target, static_cast<std::uint32_t>(next), local_ms);
+        push(local_ms);
+        return static_cast<std::uint32_t>(next);
+    }
+
     /**
      * @brief Root: the next prepared step of the game's schedule now, its scheduled entry cancelled (`Device::expedite`).
      * Returns the step. See docs/rules.md#schedule.
@@ -1955,7 +2009,14 @@ class Node {
         if (!m_is_root || !m_session || m_error)
             return;
 
-        if (m_device.follow_schedule(local_ms, [&](std::size_t step) { send_step(step, local_ms); }, step_bytes()))
+        // A prepared step's timeline event goes through the session as an on-demand one's does, with its time.
+        const auto prepare = [&](std::size_t step, std::uint64_t at) {
+            bool made = false;
+            guard([&] { made = m_session->step(step, local_ms, at); });
+            return made;
+        };
+
+        if (m_device.follow_schedule(local_ms, [&](std::size_t step) { send_step(step, local_ms); }, step_bytes(), prepare))
             push(local_ms);
     }
 

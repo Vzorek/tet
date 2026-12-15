@@ -88,6 +88,12 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     /// The most writes of shared values the root makes in a session: `shared::max_write`. Tests lower it to reach it.
     shared::WriteNumber write_limit = shared::max_write;
 
+    /**
+     * The timeline events underway as of session clock `made`, by the timeline as the root pushed it before then, which
+     * a root event's `.active()` reads (docs/sessions.md#lasting-events): live at the root's time, in replay at the
+     * record's. Unset: none.
+     */
+    std::function<bayou::OngoingEvents(std::uint32_t made)> ongoing_at;
     /// Each timeline event once it is durable, to push into the session's timeline; never for one replayed.
     std::function<void(const TimelineEvent&)> on_timeline_event;
     /// Whether a timeline event fits the session's timeline; asked before its record is journaled. Unset: all fit. One that
@@ -908,6 +914,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     std::vector<LvarRead> m_replay_reads; ///< Reads a replayed rule makes.
     /// One journal record: what is appended, and what a timeline event lookup reads back.
     mutable std::vector<std::uint8_t> m_buffer;
+    mutable bayou::OngoingEvents m_ongoing; ///< What the root event being run reads as underway (`event_context`).
 
     /// Requests are seeded by their owner and sequence, root events by the root and their count.
     bayou::ExecutionContext context(DeviceId owner, std::uint32_t sequence) const {
@@ -915,6 +922,18 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
                 .epoch = m_session,
                 .origin_identity = owner,
                 .owner_identity = owner};
+    }
+
+    /// A root event's context, made at session clock `made`, with the timeline events underway then (`ongoing_at`).
+    bayou::ExecutionContext event_context(std::uint32_t made) const {
+        auto out = context(m_owner, m_events + 1);
+        m_ongoing.clear();
+
+        if (ongoing_at)
+            m_ongoing = ongoing_at(made);
+
+        out.ongoing = &m_ongoing;
+        return out;
     }
 
     /// Of the arms of a branched root event, the first whose guard holds on the root's state; the first arm if none.
@@ -928,7 +947,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         return m_game.first_arm(call, m_state, game_time, reads, m_values, [&](const Game::Call& arm) {
             auto probe = m_state;
             Quiet quiet;
-            return m_game.execute(probe, arm, context(m_owner, m_events + 1), reads, quiet, Game::Phases::Guard) ==
+            return m_game.execute(probe, arm, event_context(m_session_time), reads, quiet, Game::Phases::Guard) ==
                    Game::Outcome::Applied;
         });
     }
@@ -938,7 +957,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         m_record.owner = 0;
         m_record.sequence = 0;
         m_record.code = static_cast<std::uint8_t>(call.code);
-        return apply(call, context(m_owner, m_events + 1));
+        return apply(call, event_context(m_session_time));
     }
 
     /**
@@ -1279,7 +1298,7 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         Recorder recorder(m_carrier, m_replay_reads);
         auto candidate = m_state;
         const auto outcome = m_game.execute(
-            candidate, call, request ? context(record.owner, record.sequence) : context(m_owner, m_events + 1), reads,
+            candidate, call, request ? context(record.owner, record.sequence) : event_context(record.made), reads,
             recorder);
         const auto applied = outcome == Game::Outcome::Applied && !recorder.twice;
         auto emitted = applied ? recorder.emitted : std::nullopt;
@@ -1397,16 +1416,21 @@ inline std::string timeline_warning(std::uint32_t refused) {
 
 /**
  * @brief Root: pushes into the register's timeline the timeline events `root`'s records hold and the timeline lacks, in
- * order: the newest at once, and after a restart those whose push the register missed (a crash between a record and
- * its push). Each was admitted by `RootPlay::fits` before its record, so only the timeline's capacity can refuse it
+ * order: the newest at once, `prepared` if a prepared step of the schedule sends it, and after a restart those whose
+ * push the register missed (a crash between a record and its push). Each was admitted by `RootPlay::fits` before its record, so only the timeline's capacity can refuse it
  * (`Device::push`); one that is refused stays owed and is tried at the next call.
  */
 template <class Device, class Log>
-void push_timeline(Device& device, const BasicRootPlay<Log>& root, std::uint64_t local_ms) {
+void push_timeline(Device& device, const BasicRootPlay<Log>& root, std::uint64_t local_ms,
+                   std::optional<typename Device::Prepared> prepared = std::nullopt) {
     while (device.state().timeline.game_events() < root.count()) {
-        const auto timeline_event = root.timeline_event(device.state().timeline.game_events() + 1);
+        const auto number = device.state().timeline.game_events() + 1;
+        const auto timeline_event = root.timeline_event(number);
+        // Only the newest, which a prepared step of the schedule sends now, is prepared; one owed since a restart is
+        // pushed for now.
+        const auto ahead = number == root.count() ? prepared : std::nullopt;
 
-        if (!timeline_event || !device.push(timeline_event->type, root.args(*timeline_event), local_ms))
+        if (!timeline_event || !device.push(timeline_event->type, root.args(*timeline_event), local_ms, ahead))
             return;
     }
 }

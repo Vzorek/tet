@@ -130,6 +130,10 @@ Restarts. The only answer is `TET RESTARTING`.
 
 *Root.* Cancels the scheduled start or pause numbered `<n>` (hexadecimal, as `timeline` numbers it), before it takes effect. It stays in the timeline, and no longer counts. Not in provisioning. One of the [game's schedule](sessions.md#the-games-schedule) is then skipped.
 
+### `end <n>`
+
+*Root.* Ends the [lasting timeline event](sessions.md#lasting-events) numbered `<n>` (hexadecimal, as `timeline` numbers it) now; **`end <n> <s>`**: it lasts `<s>` seconds of game time (decimal) from its start instead, 0 as if it never lasted; **`end <n> +<s>`**: it ends `<s>` seconds later than it would. Every device ends it by its own clock at the new time. Refused for an event that does not last, has ended, or was cancelled, and in provisioning. Result: its new length, in ms. It leaves the room that game events leave.
+
 ### `schedule`
 
 *Root.* Prints `TET STEP <n> <action> <clock> <s> <prepared> <state>` for each step of the [game's schedule](rules.md#schedule): its number; `start`, `pause`, `provision`, `provisioned` or `send`; `game`, `after` or `sinceStart`, and how many seconds; 1 if prepared; `done <time>`, `prepared <at>` or `waiting`, session times in ms as `timeline` gives them. The step's number hexadecimal, times decimal. Result: how many steps there are.
@@ -144,7 +148,7 @@ Restarts. The only answer is `TET RESTARTING`.
 
 ### `timeline`
 
-*Root.* Prints `TET ENTRY <n> <kind> <time> [<at> [step <s>]|<target>] [cancelled]` for each start, pause, cancel, mark of the schedule and begin or end of provisioning: its number; `start`, `pause`, `cancel`, `done`, `provision` or `provisioned`; the session time it was pushed at, in decimal ms; for a scheduled one the time it takes effect at, and the step of the schedule it is, if any; for a cancel the number it cancels, for a mark the step done; numbers of entries and steps hexadecimal. Game events are not listed. Result: how many entries the timeline has.
+*Root.* Prints `TET ENTRY <n> <kind> <time> [<at> [step <s>]|<target>] [cancelled]` for each start, pause, cancel, mark of the schedule and begin or end of provisioning: its number; `start`, `pause`, `cancel`, `done`, `provision` or `provisioned`; the session time it was pushed at, in decimal ms; for a scheduled one the time it takes effect at, and the step of the schedule it is, if any; for a cancel the number it cancels, for a mark the step done; numbers of entries and steps hexadecimal. A game event is listed only if it lasts or is prepared: `TET ENTRY <n> event <time> type <t> [at <at> step <s>] [ends <game time>]`, its type, a prepared one's time and step, and when a lasting one ends, in game time ms; an `end` as `TET ENTRY <n> end <time> <target> <length>`, the event it changes and its new length in ms. Result: how many entries the timeline has.
 
 ### `provision on|off`
 

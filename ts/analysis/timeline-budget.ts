@@ -13,20 +13,23 @@ export const timelineCode = 1015;
  * The most the game's schedule writes into the timeline, out of the bytes game events share (docs/sessions.md#the-games-schedule):
  * each step a mark, as `next` or `skip` writes one for a prepared step too; a step on demand its start or pause, a
  * provisioning step a pause before it, and a `send` step its timeline event at its widest; a prepared step its scheduled
- * entry, and once more with a cancel when its time moves once. Each further move costs a cancel and an entry more, which
+ * entry, or its prepared event, and once more with a cancel when its time moves once. Each further move costs a cancel and an entry more, which
  * the build cannot bound: every pause before a step by game time moves it.
  */
-export function scheduleBytes(game: GameModel): number {
+export function scheduleBytes(game: GameModel, rootClass?: GameModel): number {
   const { boundaryBytes, scheduledBytes, cancelBytes, stepBytes } = timelineBudget;
   const notes = game.package?.timelineEvents ?? [];
   return (game.package?.schedule ?? []).reduce((sum, step, index) => {
-    if (step.prepared) return sum + stepBytes + 2 * scheduledBytes + cancelBytes;
+    if (step.prepared && step.action !== "send") return sum + stepBytes + 2 * scheduledBytes + cancelBytes;
     if (step.action === "provision") return sum + stepBytes + 2 * boundaryBytes;
     if (step.action !== "send") return sum + stepBytes + boundaryBytes;
-    const operation = game.operations.find(item => item.schedule === index);
+    // The root's event that sends it is the root class's.
+    const operation = (rootClass ?? game).operations.find(item => item.schedule === index);
     const push = operation?.apply.find(action => action.kind === "push");
     const note = push && notes.find(item => item.code === push.code);
-    return sum + stepBytes + (note ? timelineEventBytes(note) : timelineBudget.eventFixedBytes);
+    const event = note ? timelineEventBytes(note) : timelineBudget.eventFixedBytes;
+    // A prepared event, with its time and step, written twice with a cancel between, as a prepared start is.
+    return sum + stepBytes + (step.prepared ? 2 * (event + timelineBudget.preparedBytes) + cancelBytes : event);
   }, 0);
 }
 
@@ -40,13 +43,14 @@ export function scheduleBytes(game: GameModel): number {
  */
 export function timelineDiagnostics(game: GameModel, root: ScopedRootVerification | undefined, rootClass?: GameModel): ts.Diagnostic[] {
   // The organizer's changes of runtime params are few, and refused when the timeline is full.
-  const notes = (game.package?.timelineEvents ?? []).filter(item => !item.param);
+  // A lasting one's end is no entry: it comes by each device's clock.
+  const notes = (game.package?.timelineEvents ?? []).filter(item => !item.param && item.ends === undefined);
   const out: ts.Diagnostic[] = [];
   const report = (node: ts.Node | undefined, category: ts.DiagnosticCategory, messageText: string) => out.push({
     file: node?.getSourceFile(), start: node?.getStart(), length: node?.getWidth(), source: "GAME", code: timelineCode,
     category, messageText,
   });
-  const schedule = scheduleBytes(game);
+  const schedule = scheduleBytes(game, rootClass);
   if (schedule > timelineShare) {
     report(undefined, ts.DiagnosticCategory.Warning, `The game's schedule may take up to ${schedule} bytes of the timeline; it holds ` +
       `${timelineShare}, so some of its steps may wait for good.`);

@@ -45,7 +45,7 @@ How Tet works, for who changes it:
 
 - [development.md](development.md): build and test Tet
 - [architecture.md](architecture.md): the parts, the way of one event from a button to the root, and what a game that does not use a feature does not pay for
-- [sessions.md](sessions.md): starting, pausing, joining, the clock
+- [sessions.md](sessions.md): starting, pausing, joining, the clock; the timeline, the game's schedule, lasting events and late entries
 - [radio.md](radio.md): every radio message
 - [timelines.md](timelines.md): how messages get from device to device, in pictures
 - [storage.md](storage.md): what devices keep, and the formats of games and setups

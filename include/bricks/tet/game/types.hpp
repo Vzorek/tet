@@ -11,6 +11,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace bricks::tet::bayou {
 
@@ -285,6 +286,27 @@ class Outcomes {
     virtual void make(std::size_t index, std::span<std::uint8_t> state) const = 0;
 };
 
+/**
+ * @brief A timeline event a device holds beyond applying it (docs/sessions.md#lasting-events): a lasting one that has
+ * started and not ended, or one prepared ahead that waits for its time (`started` false). `number` is its place among
+ * the timeline's game events, from 1; `data` its data at their widths.
+ */
+struct Ongoing {
+    /// The most a device holds at once; the root sends no lasting or prepared event beyond `max - 8` (`Device`).
+    static constexpr std::size_t max = 24;
+    /// The most data bytes of a lasting or prepared event type: the build refuses more.
+    static constexpr std::size_t max_data = 16;
+
+    std::uint32_t number = 0;
+    std::uint8_t type = 0;
+    bool started = true;
+    std::vector<std::uint8_t> data{};
+
+    bool operator==(const Ongoing&) const = default;
+};
+
+using OngoingEvents = std::vector<Ongoing>;
+
 enum class Reason : std::uint8_t { None, DependencyCheck, Late };
 struct ExecutionContext {
     OperationId id{};
@@ -308,6 +330,8 @@ struct ExecutionContext {
     bool exact = false;
     /// Partial-root runtime: the other states the rule's tests must hold on, besides the state itself; none if null.
     const Outcomes* outcomes = nullptr;
+    /// The timeline events underway where the rule runs, which `.active()` reads (docs/rules.md); none if null.
+    const OngoingEvents* ongoing = nullptr;
 };
 
 struct Watermark {

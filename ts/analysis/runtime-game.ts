@@ -1,4 +1,4 @@
-import { layoutOf, targetWidth, type Layout } from "./layout.js";
+import { layoutOf, targetWidth, valueWidth, type Layout } from "./layout.js";
 import { formatVersion } from "./format.js";
 import { callbackEffects, statePartNames, sharedKinds, containerActions, operationPredicates, ruleArms, tableLine, type GameModel, type Action, type CallbackEffect, type Capture, type Operand, type Operation, type Predicate, type RecordPart, type Field, type RootRequest, type RuleArm, type Target } from "./game-model.js";
 
@@ -229,6 +229,11 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
   for (const { kind, type, min, max, count } of messageLayouts(game, requests)) {
     lines.push(`  api.message(${kind}, ${type}, ${min}, ${max}, ${count});`);
   }
+  // Each lasting timeline event: its end's type, and where its data hold its length (docs/sessions.md#lasting-events).
+  for (const note of timelineEvents.filter(item => item.end !== undefined)) {
+    const { offset, width } = dataPlace(note.data, "length");
+    lines.push(`  api.lasting(${note.code}, ${note.end}, ${offset}, ${width});`);
+  }
 
   lines.push(...bitFunction(game), arithmeticPlace, ...callbackScope(game));
   lines.push(`  api.install(function(event, phase) {`, '    switch (event) {');
@@ -278,6 +283,16 @@ export function messageLayouts(game: GameModel, requests: readonly RootRequest[]
   ];
 }
 
+/** Where datum `name` is in a timeline event's data bytes: after those before it by name, each at its width. */
+export function dataPlace(data: readonly Capture[], name: string): { offset: number; width: number } {
+  let offset = 0;
+  for (const item of data) {
+    if (item.name === name) return { offset, width: valueWidth(item.max) };
+    offset += item.count * valueWidth(item.max);
+  }
+  throw new Error(`no datum ${name}`);
+}
+
 /** What a count of devices works out, in the order of the C++ `shared::Count::Of`. */
 const countKinds = ["count", "sum", "max", "min"] as const;
 
@@ -311,6 +326,10 @@ function partialGuard(predicate: Predicate, game: GameModel, mode = 0): string {
     // Not that it fails: in replay it reads NaN, and a guard that held still does.
     // With the bound, one that a precondition makes: the root checks it again.
     case "shared": return `!(n.read(${sharedSlot(predicate)}, ${predicate.test === "atMost" ? 7 : 5}${predicate.condition ? `, ${operand(predicate)}` : ""}) ${predicate.test === "atMost" ? ">" : "<"} ${operand(predicate)})`;
+    // How many of the lasting timeline events underway pass the data tests: a device's from what it applied, the root's
+    // from its timeline.
+    case "active": return `n.active(${predicate.code}, [${(predicate.where ?? []).map(test => `${test.offset}, ${test.width}, ${operand(test)}`)
+      .join(", ")}]) ${predicate.test === "atMost" ? "=== 0" : "> 0"}`;
     case "target": throw Error("a ledger threshold has no partial-root runtime form");
     // A read past the container's size makes the native side refuse the guard, whatever the comparison gives.
     case "container": return predicate.test === "has" ? `n.read(${predicate.code - 1}, 3, ${operand(predicate)})`

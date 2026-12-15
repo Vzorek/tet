@@ -68,7 +68,7 @@ std::vector<std::uint8_t> from_hex(std::string_view text) {
  * existed. It still checks byte offsets and the test encoder independently; its schema hash is arbitrary.
  */
 constexpr std::string_view golden_hex = R"(
-    47  0900  0600 676f6c64656e  07000000  0c 01  44332211
+    47  0a00  0600 676f6c64656e  07000000  0c 01  44332211
     0200
       01000080 04 7465616d 00 00000000 01000000 02  03 726564 00000000  04 626c7565 01000000
       02000080 05 61726d6564 01 00000000 01000000 00
@@ -192,8 +192,11 @@ void malformed_packages() {
     require(rejects([](PackageSpec& spec) { spec.required_root = RootType::Partial; },
                     "live corrections need a full root"),
             "a game with a partial root has paused corrections only");
-    require(rejects([](PackageSpec& spec) { spec.schedule[1].prepared = true; }, "invalid schedule step"),
-            "only a start or a pause is prepared");
+    require(rejects([](PackageSpec& spec) { spec.schedule[1] = {.action = 2, .clock = 1, .prepared = true, .time = 1}; },
+                    "invalid schedule step"),
+            "provisioning is not prepared");
+    require(!rejects([](PackageSpec& spec) { spec.schedule[1].prepared = true; }, "invalid schedule step"),
+            "a send is prepared: the event takes effect by each device's clock");
     require(rejects([](PackageSpec& spec) { spec.schedule[0].clock = 3; }, "invalid schedule step"), "three clocks");
     require(rejects([](PackageSpec& spec) { spec.late_events[0].second = Late::Now; }, "invalid late timeline event"),
             "a timeline event listed late is not taken now");

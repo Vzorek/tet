@@ -3,6 +3,7 @@
 
 #include "bricks/tet/device_journal.hpp"
 #include "bricks/tet/library.hpp"
+#include "bricks/tet/partial/late_entries.hpp"
 #include "bricks/tet/partial/local_play.hpp"
 #include "bricks/tet/partial/local_records.hpp"
 #include "bricks/tet/partial/neighborhood.hpp"
@@ -11,6 +12,7 @@
 #include "support/neighborhood.hpp"
 #include "support/payloads.hpp"
 
+#include <array>
 #include <fstream>
 #include <functional>
 #include <iostream>
@@ -220,16 +222,33 @@ void local_records() {
     require(Records::encode(largest, bytes).size() == Records::max_request_bytes, "the largest request");
     std::array<std::uint8_t, Records::state_bytes> full{};
     full.fill(0xff);
+    // The most timeline events underway, each with the widest data a lasting one has.
+    struct Widest {
+        enum class Entry { Reaction };
+
+        std::optional<std::size_t> data_bytes(Entry, std::uint8_t) const {
+            return bayou::Ongoing::max_data;
+        }
+    };
+    bayou::OngoingEvents underway(bayou::Ongoing::max);
+
+    for (std::size_t i = 0; i < underway.size(); ++i)
+        underway[i] = {.number = static_cast<std::uint32_t>(0xffff - i), .type = 0xff, .started = i % 2 == 0,
+                       .data = std::vector<std::uint8_t>(bayou::Ongoing::max_data, 0xff)};
+
     const Records::Snapshot worst{.next_sequence = 0xffffffffu,
                                   .timeline_events = 0xffffu,
                                   .made = partial::max_request_sequence,
                                   .uploads = 0xffffffffu,
                                   .corrected = 0xffffffffu,
+                                  .ongoing = underway,
                                   .state = full};
     const auto encoded = Records::encode(worst, std::span<std::uint8_t>(bytes));
+    bayou::OngoingEvents decoded;
     require(encoded && encoded->size() <= Records::max_snapshot_bytes &&
-                std::ranges::equal(Records::snapshot(*encoded).state, full),
-            "the worst-case snapshot round-trips");
+                std::ranges::equal(Records::snapshot(*encoded, Widest{}, decoded).state, full) && decoded.size() == underway.size() &&
+                std::ranges::equal(decoded.back().data, underway.back().data) && decoded[1].started == false,
+            "the worst-case snapshot round-trips, with the timeline events underway");
 
     // A record torn at any write is dropped whole; the records before it survive.
     std::size_t lost = 0, kept = 0;
@@ -648,12 +667,31 @@ void reopen(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
             "it plays in the new session");
 }
 
+/// A U record with a pause, a timeline event and a lasting one's end round-trips; an unknown kind is malformed.
+void late_record() {
+    using Entry = partial::LateRecord::Entry;
+    const partial::LateRecord record{
+        .made = 9'000,
+        .entries = {{.kind = Entry::Kind::Pause, .at = 1'000, .until = 2'000},
+                    {.kind = Entry::Kind::Event, .at = 3'000, .number = 2, .game = 2'000},
+                    {.kind = Entry::Kind::End, .at = 8'000, .number = 2, .game = 7'000}}};
+    std::array<std::uint8_t, 64> out{};
+    const auto bytes = record.encode(out);
+    require(bytes.has_value(), "a late record fits");
+    require(partial::LateRecord::decode(*bytes) == record, "a late record with an end round-trips");
+
+    Bytes bad(bytes->begin(), bytes->end());
+    bad[1 + 4 + 1 + 2 * 13] = 3;
+    require(!partial::LateRecord::decode(bad).has_value(), "an unknown kind is malformed");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     require(argc == 2, "usage: partial_local_tests <package-partial-golden.hex>");
     outbox();
     local_records();
+    late_record();
 
     const auto bytes = read_hex(argv[1]);
     bricks::tet::MemoryFileStore library_files(64 * 4096);

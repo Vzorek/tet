@@ -64,7 +64,7 @@ test("a schedule's steps go into the package, and a sent timeline event is the r
 
 test("a schedule refuses what it cannot do", async () => {
   assert.match((await build(`{ send: alarm.send({ team: 0 }), at: after(1000), prepared: true }`)).errors.join("\n"),
-    /Only a start or a pause is prepared/);
+    /Only a lasting timeline event is sent prepared/);
   assert.match((await build(`{ do: "pause", at: gameTime(game.params.hit) }`)).errors.join("\n"),
     /a literal or a setup param of the game, not a runtime one/);
   assert.match((await build(`{ send: alarm.send({ team: 0 }), at: after(1000) }`, true)).errors.join("\n"),

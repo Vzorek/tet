@@ -315,6 +315,25 @@ farm.every(1000, farm.state.local.grain.add(1)).precondition(farm.state.local.st
 
 NOTE: a session has room for some hundred of them. Use them for what matters: a winner, a new round.
 
+#### Lasting events
+
+`{ lasts }` as a third argument: the event lasts that long, in game time, from when it comes, and ends by itself on every device by its own clock, also on one that hears nothing more ([lasting events](sessions.md#lasting-events)). A disaster that strikes a district for 30 s unless the organizer gives it another length:
+
+```ts
+export const disaster = game.timelineEvent("disaster", { district: event.u32(0, 1) }, { lasts: seconds(30) });
+game.on("north", disaster.send({ district: 0, length: game.params.disasterLength }))
+  .precondition(disaster.inactive({ district: 0 }));
+station.on(disaster.start, station.state.local.struck.set(1)).precondition(station.params.district.is(disaster.data.district));
+station.on(disaster.end, station.state.local.struck.set(0)).precondition(station.params.district.is(disaster.data.district));
+station.every(1000, station.state.local.supplies.add(1)).precondition(station.state.local.struck.atMost(0));
+```
+
+- **`lasts`**: whole seconds, at least one (`seconds(30)`, `minutes(2)`). It is the default of the event's `length`, a field every lasting event has besides its own: seconds, up to 65,535, that `send` may give (`length: game.params.disasterLength`) and a reaction reads (`disaster.data.length`). Its data, `length` among it, takes at most 16 bytes.
+- **`disaster.start`** and **`disaster.end`**: what a class reacts to, with `on`, each once on every device for each event: the start when the event comes, the end when it ends by the device's clock, early or late as the organizer changed it. A reaction to the end reads the event's data. `on(disaster, ...)` of a lasting event is refused: say `disaster.start`.
+- **`disaster.active(where?)`** and **`disaster.inactive(where?)`**: a test of whether one is underway by this device's clock, of those whose data has the values `where` gives (`{ district: 0 }`). Two sent together both last, each ending by itself: `active` holds while either does, and each has its end. A rule of the root reads them by the root's timeline. Not in a guest, a request's or a transaction's rule: what they read is the device's own (`GAME1036`).
+- **Ending it sooner, or later**: the organizer's `end <n>` on the root's [console](console.md#end-n) or the admin page ([sessions](sessions.md#lasting-events)). No rule of the game changes an end.
+- **The adapter** reads one: `game.lasting.disaster.active({ district: 0 })` ([screens](screens.md#renderevent-api-ctx-dt)).
+
 ### Schedule
 
 What the root does by itself, and when: `definePackage({ schedule: [...] })`. A 15-minute round, a 5-minute break, a siren a minute into the second round, and the end an hour after the first start:
@@ -339,7 +358,7 @@ export default definePackage({
   - `sinceStart(s)`: that long after the first start.
 
   The time is whole seconds: a number, or a setup param of the game (`game.params.round`), which the [setup](setups.md) gives, read as seconds. A runtime param cannot be. Not `seconds(…)` or `minutes(…)`: those give ms, for timers, and the build refuses them here. A setup value that is a time of the schedule cannot also be a timer's delay, which is ms: the build refuses it at the timer (`GAME1023`).
-- **`prepared: true`**, only a start or a pause: the root sends it to all devices as soon as it knows when it comes, and each takes it by its own clock, also one that is out of reach of the root then. Without it, the root does the step when it comes, and a device hears of it as of the organizer's.
+- **`prepared: true`**, a start, a pause, or a `send` of a [lasting event](#lasting-events): the root sends it to all devices as soon as it knows when it comes, and each takes it by its own clock, also one that is out of reach of the root then, and ends a lasting one so too. Without it, the root does the step when it comes, and a device hears of it as of the organizer's.
 
 Steps come in order: each waits for the one before. A step by game time is not known while the game is paused, so a pause of the organizer moves it on: the root takes back a prepared one and sends it again once the game runs. The organizer can still pause and start at any time, do the next prepared step now, and skip a step ([console](console.md#running-a-game)). The session must still be started, by the organizer or by a start scheduled from now. How it works, and what it costs the timeline: [sessions](sessions.md#the-games-schedule).
 

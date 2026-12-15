@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bricks/tet/game/types.hpp"
 #include "bricks/tet/partial/frames.hpp"
 #include "bricks/tet/partial/outbox.hpp"
 #include "bricks/tet/shared/gossip.hpp"
@@ -26,8 +27,9 @@ namespace bricks::tet::partial {
  * u32, timeline numbers, a `C`'s period count and request sequences u16. An `E` holds the u32 session clock when it was
  * made, then an event's code, in a game with shared values the u16 number of the write it made (0 for none), and its
  * recorded values (a `C` the session clock at its first period), an `L` a
- * timeline event's number, type, the device's game time when it applied it, whether the class's reaction applied, and
- * its data, then the physical values its reaction read, if it read them; the values of both run to the record's end. A
+ * timeline event's number, type, the device's game time when it applied it, a byte of flags (b0 whether the class's
+ * reaction applied, b1–b3 the record's `TimelineEvent::Kind`: applied, pending, begun, ended or dropped), and its data, then the
+ * physical values its reaction read, if it read them; the values of both run to the record's end. A
  * `C` holds the periods it encodes and one period's firings to the record's end, each a code and its recorded values.
  * An `R` holds one request (sequence, type, data bytes as they travel) and is the only record pushed with
  * `should_sync`; one of type 0 is a transaction part's ending
@@ -69,10 +71,13 @@ struct LocalRecords {
     static constexpr std::size_t max_record_bytes = frame_bytes;
     /// Kind, sequence, type, then the data as they travel.
     static constexpr std::size_t max_request_bytes = 1 + request_sequence_width + 1 + Outbox::max_data_bytes;
+    /// The timeline events underway in a snapshot at most: a u8 count, then each a u16 number, a u8 type, a u8 flag
+    /// (started) and its data.
+    static constexpr std::size_t ongoing_bytes = 1 + bayou::Ongoing::max * (timeline_width + 2 + bayou::Ongoing::max_data);
     /// Kind, the u32 sequence, the u16 timeline number, the u32 request count, uploads and correction, the u32 time
-    /// of the newest write, then the state bytes.
+    /// of the newest write, the timeline events underway, then the state bytes.
     static constexpr std::size_t max_snapshot_bytes =
-        1 + number_width + timeline_width + request_sequence_width + 3 * number_width + state_bytes;
+        1 + number_width + timeline_width + request_sequence_width + 3 * number_width + ongoing_bytes + state_bytes;
     /// One record's bytes: the largest of a frame's and a snapshot's.
     static constexpr std::size_t buffer_bytes = std::max(max_record_bytes, max_snapshot_bytes);
     static_assert(1 + device_id_bytes + 1 + number_width + state_bytes <= max_record_bytes,
@@ -87,11 +92,24 @@ struct LocalRecords {
     };
 
     struct TimelineEvent {
+        /// `Apply`: the timeline's next game event, applied now. `Pending`: the next one, prepared for a later time,
+        /// held until then, with no reaction (docs/rules.md#schedule). `Begin`: a pending one whose time came. `End`: a
+        /// lasting one that ended; its `type` is the type of its end (docs/sessions.md#lasting-events). `Dropped`: a
+        /// pending one whose entry was cancelled before its time. Only `Apply` and `Pending` take the next timeline
+        /// number; the others name the number of the event they concern.
+        enum class Kind : std::uint8_t { Apply = 0, Pending = 1, Begin = 2, End = 3, Dropped = 4 };
+
         std::uint32_t number = 0;
         std::uint8_t type = 0;
         std::uint32_t game_time = 0;
         bool reacted = false; ///< Whether the class's reaction applied: replay runs it only then.
         std::span<const std::uint8_t> data{};
+        Kind kind = Kind::Apply;
+
+        /// Whether it takes the next timeline number.
+        bool numbered() const {
+            return kind == Kind::Apply || kind == Kind::Pending;
+        }
     };
 
     /// One firing of a merged run: its tick's code and recorded values.
@@ -114,6 +132,8 @@ struct LocalRecords {
         std::uint32_t uploads = 0; ///< Records journaled to be sent to a full root before this one (`RecordUplink`).
         std::uint32_t corrected = 0;           ///< The number of the newest pause correction applied.
         std::uint32_t written_at = 0;          ///< When the newest write to shared values happened.
+        /// The timeline events underway (`bayou::Ongoing`), each data its type's bytes.
+        std::span<const bayou::Ongoing> ongoing{};
         std::span<const std::uint8_t> state{}; ///< The class's state bytes, the rest of the record.
     };
 
@@ -192,7 +212,7 @@ struct LocalRecords {
         writer.value(timeline_event.number, timeline_width);
         writer.byte(timeline_event.type);
         writer.value(timeline_event.game_time, number_width);
-        writer.byte(timeline_event.reacted ? 1 : 0);
+        writer.byte(static_cast<std::uint8_t>((timeline_event.reacted ? 1 : 0) | static_cast<std::uint8_t>(timeline_event.kind) << 1));
         writer.bytes(timeline_event.data);
         return done(writer.ok(), out, writer.size());
     }
@@ -228,8 +248,19 @@ struct LocalRecords {
         writer.value(snapshot.uploads, number_width);
         writer.value(snapshot.corrected, number_width);
         writer.value(snapshot.written_at, number_width);
+        writer.byte(static_cast<std::uint8_t>(snapshot.ongoing.size()));
+
+        for (const auto& event : snapshot.ongoing) {
+            writer.value(event.number, timeline_width);
+            writer.byte(event.type);
+            writer.byte(event.started ? 1 : 0);
+            writer.bytes(event.data);
+        }
+
         writer.bytes(snapshot.state);
-        return snapshot.state.size() <= state_bytes ? writer.written() : std::nullopt;
+        return snapshot.state.size() <= state_bytes && snapshot.ongoing.size() <= bayou::Ongoing::max
+                   ? writer.written()
+                   : std::nullopt;
     }
 
     /// An `E` record's event; its values view `bytes`. @throws std::runtime_error If malformed.
@@ -281,11 +312,13 @@ struct LocalRecords {
         std::uint8_t reacted = 0;
 
         if (!reader.value(out.number, timeline_width) || !reader.byte(out.type) ||
-            !reader.value(out.game_time, number_width) || !reader.byte(reacted) || reacted > 1)
+            !reader.value(out.game_time, number_width) || !reader.byte(reacted) || (reacted >> 1) > 4 ||
+            (((reacted >> 1) == 1 || (reacted >> 1) == 4) && (reacted & 1) != 0))
             throw std::runtime_error("malformed timeline event record");
 
-        // A reaction's inputs, its game time in the record's; the data alone when it did not react.
-        out.reacted = reacted == 1;
+        // A reaction's inputs, its game time in the record's; the data alone when it did not react, as a pending one.
+        out.reacted = (reacted & 1) != 0;
+        out.kind = static_cast<TimelineEvent::Kind>(reacted >> 1);
         out.data = rest(reader, out.reacted ? game.input_bytes(Game::Entry::Reaction, out.type)
                                             : game.data_bytes(Game::Entry::Reaction, out.type));
         return out;
@@ -338,20 +371,56 @@ struct LocalRecords {
         return std::move(*out);
     }
 
-    /// A `P` record's snapshot; its state views `bytes`. @throws std::runtime_error If malformed.
-    static Snapshot snapshot(std::span<const std::uint8_t> bytes) {
+    /// A `P` record's count of records journaled before it to be sent to a full root. @throws std::runtime_error If
+    /// malformed.
+    static std::uint32_t snapshot_uploads(std::span<const std::uint8_t> bytes) {
+        bayou::detail::PacketReader reader(body(bytes, snapshot_kind));
+        std::uint32_t skipped = 0, out = 0;
+
+        if (!reader.value(skipped, number_width) || !reader.value(skipped, timeline_width) ||
+            !reader.value(skipped, request_sequence_width) || !reader.value(out, number_width))
+            throw std::runtime_error("malformed device snapshot");
+
+        return out;
+    }
+
+    /**
+     * A `P` record's snapshot; its state views `bytes`, its timeline events underway go into `ongoing`, each data as
+     * many bytes as its type's (`Game::data_bytes`). @throws std::runtime_error If malformed.
+     */
+    template <class Game>
+    static Snapshot snapshot(std::span<const std::uint8_t> bytes, const Game& game, bayou::OngoingEvents& ongoing) {
         const auto content = body(bytes, snapshot_kind);
         bayou::detail::PacketReader reader(content);
         Snapshot out;
-        const bool ok = reader.value(out.next_sequence, number_width) &&
-                        reader.value(out.timeline_events, timeline_width) &&
-                        reader.value(out.made, request_sequence_width) && reader.value(out.uploads, number_width) &&
-                        reader.value(out.corrected, number_width) &&
-                        reader.value(out.written_at, number_width);
+        std::uint8_t count = 0;
+        bool ok = reader.value(out.next_sequence, number_width) &&
+                  reader.value(out.timeline_events, timeline_width) &&
+                  reader.value(out.made, request_sequence_width) && reader.value(out.uploads, number_width) &&
+                  reader.value(out.corrected, number_width) && reader.value(out.written_at, number_width) &&
+                  reader.byte(count) && count <= bayou::Ongoing::max;
+        ongoing.clear();
+
+        for (std::uint8_t i = 0; ok && i < count; ++i) {
+            bayou::Ongoing event;
+            std::uint8_t started = 0;
+            ok = reader.value(event.number, timeline_width) && reader.byte(event.type) && reader.byte(started) &&
+                 started <= 1;
+            const auto size = ok ? game.data_bytes(Game::Entry::Reaction, event.type) : std::nullopt;
+            ok = size && *size <= reader.remaining();
+
+            if (ok) {
+                const auto data = reader.take(*size);
+                event.started = started == 1;
+                event.data.assign(data.begin(), data.end());
+                ongoing.push_back(std::move(event));
+            }
+        }
 
         if (!ok || reader.remaining() > state_bytes)
             throw std::runtime_error("malformed device snapshot");
 
+        out.ongoing = ongoing;
         out.state = content.last(reader.remaining());
         return out;
     }

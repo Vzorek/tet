@@ -686,9 +686,10 @@ std::string shared(RootConsole& root, std::chrono::milliseconds budget) try {
 }
 
 /**
- * The game's schedule and the timeline's starts, pauses, cancels, marks and provisioning, as the root's `schedule` and
- * `timeline` list them (docs/console.md#schedule, docs/admin-internals.md): numbers decimal, times in session ms. A root
- * from before the schedule refuses.
+ * The game's schedule and the timeline's starts, pauses, cancels, marks and provisioning, and its lasting or prepared
+ * game events and their ends, as the root's `schedule` and `timeline` list them (docs/console.md#schedule,
+ * docs/admin-internals.md): numbers decimal, times in session ms, a lasting event's end in game ms. A root from before
+ * the schedule refuses.
  */
 std::string schedule(RootConsole& root, std::chrono::milliseconds budget) try {
     Budgeted console(root, budget);
@@ -755,6 +756,39 @@ std::string schedule(RootConsole& root, std::chrono::milliseconds budget) try {
                 throw malformed;
 
             more = ",\"target\":" + std::to_string(number(rest[0], 16));
+        } else if (kind == "event") {
+            // `type <t> [at <at> [step <s>]] [ends <game ms>]`
+            std::size_t i = 2;
+            if (rest.size() < 2 || rest[0] != "type")
+                throw malformed;
+
+            more = ",\"type\":" + std::to_string(number(rest[1], 10));
+            std::string at = "null", step = "null", ends = "null";
+            if (i + 1 < rest.size() && rest[i] == "at") {
+                at = std::to_string(number(rest[i + 1], 10));
+                i += 2;
+            }
+
+            if (i + 1 < rest.size() && rest[i] == "step") {
+                step = std::to_string(number(rest[i + 1], 16));
+                i += 2;
+            }
+
+            if (i + 1 < rest.size() && rest[i] == "ends") {
+                ends = std::to_string(number(rest[i + 1], 10));
+                i += 2;
+            }
+
+            if (i != rest.size())
+                throw malformed;
+
+            more += ",\"at\":" + at + ",\"step\":" + step + ",\"ends\":" + ends;
+        } else if (kind == "end") {
+            if (rest.size() != 2)
+                throw malformed;
+
+            more = ",\"target\":" + std::to_string(number(rest[0], 16)) +
+                   ",\"length\":" + std::to_string(number(rest[1], 10));
         } else if ((kind != "provision" && kind != "provisioned") || !rest.empty())
             throw malformed;
 
@@ -1104,7 +1138,7 @@ RootResult RootProxy::execute(std::string_view form) {
                 {"start", 0}, {"pause", 0}, {"upload", 1}, {"create", 1}, {"install-package", 1},
                 {"unlink", 1}, {"blink", 1}, {"place", 1}, {"nickname", 1}, {"link", 2}, {"param", 2},
                 {"conflict", 3}, {"share", 4}, {"provision", 1}, {"correct", 2}, {"make-root", 0},
-                {"next", 0}, {"skip", 1}, {"cancel", 1}};
+                {"next", 0}, {"skip", 1}, {"cancel", 1}, {"end", 1}};
             const auto found = commands.find(op);
             if (found == commands.end())
                 throw std::invalid_argument("Unknown root command");
@@ -1113,7 +1147,9 @@ RootResult RootProxy::execute(std::string_view form) {
             // seconds they take effect.
             const bool named = op == "place" && fields.contains("setup");
             const bool later = (op == "start" || op == "pause") && fields.contains("in");
-            if (fields.size() != 4 + found->second + named + later)
+            // `end` may say how many seconds later the lasting event ends than it would; without, it ends now.
+            const bool extended = op == "end" && fields.contains("extend");
+            if (fields.size() != 4 + found->second + named + later + extended)
                 throw std::invalid_argument("Unexpected fields");
 
             if (named)
@@ -1181,6 +1217,22 @@ RootResult RootProxy::execute(std::string_view form) {
                     throw std::invalid_argument("Invalid number");
 
                 line = op + " " + hex(number(n, 10), 1);
+            }
+
+            // The lasting timeline event by its entry's number, decimal; `extend` decimal seconds, at most a day.
+            if (op == "end") {
+                const auto& n = fields.at("entry");
+                if (n.size() > 5)
+                    throw std::invalid_argument("Invalid number");
+
+                line = "end " + hex(number(n, 10), 1);
+                if (extended) {
+                    const auto& by = fields.at("extend");
+                    if (by.size() > 5 || number(by, 10) == 0 || number(by, 10) > 86400)
+                        throw std::invalid_argument("Invalid extension");
+
+                    line += " +" + std::to_string(number(by, 10));
+                }
             }
 
             if (op == "provision") {
@@ -1429,8 +1481,9 @@ RootResult RootProxy::execute(std::string_view form) {
                     refuse(reply, op);
             } else if (op == "provision" || op == "skip" || op == "cancel") {
                 command(*console_, line);
-            } else if (op == "next" || scheduled) {
-                // `next`, and a scheduled start or pause: what it answers is the step done, or the entry's number.
+            } else if (op == "next" || op == "end" || scheduled) {
+                // `next`, `end`, and a scheduled start or pause: what it answers is the step done, the event's new
+                // length in ms, or the entry's number.
                 object = std::to_string(command(*console_, op == "next" ? op : line));
             } else if (op == "conflict" || op == "share" || op == "correct") {
                 std::vector<std::string> lines;
@@ -1457,7 +1510,7 @@ RootResult RootProxy::execute(std::string_view form) {
         auto after = status(*console_);
         if (after.mac != observed.mac || (made && (after.session != object || after.running != "0")) ||
             ((linking || !said.empty() || op == "param" || op == "conflict" || op == "share" || op == "correct" ||
-              op == "next" || op == "skip" || op == "cancel" || scheduled) &&
+              op == "next" || op == "skip" || op == "cancel" || op == "end" || scheduled) &&
              after.session != observed.session) ||
             (op == "provision" && (after.session != observed.session || after.provisioning != fields.at("on"))) ||
             ((op == "start" || op == "pause") && !scheduled &&

@@ -495,10 +495,22 @@ export function createAuthoring(): Authoring {
     return target;
   }
 
-  /** A timeline event or a request type: its data, and `send`. */
+  /**
+   * A timeline event or a request type: its data, and `send`. A timeline event also has its `start` and `end`, which
+   * classes react to, and `active` and `inactive`, tests of whether one is underway (docs/sessions.md#lasting-events):
+   * the reader refuses them of one that does not last.
+   */
   function message(type: string, kind: string, args: unknown[], owner: object): object {
-    const target = record(kind, args, owner, { send: `${type}.send` }, {} as Record<string, unknown>, true);
+    const methods: Methods = type === "TimelineEvent"
+      ? { send: `${type}.send`, active: "TimelineEvent.active", inactive: "TimelineEvent.inactive" } : { send: `${type}.send` };
+    const target = record(kind, args, owner, methods, {} as Record<string, unknown>, true);
     target.data = captures(target, args[1], true);
+    if (type === "TimelineEvent") {
+      for (const name of ["start", "end"]) {
+        let made: object | undefined;
+        Object.defineProperty(target, name, { get: () => made ??= record(`TimelineEvent.${name}`, [], target), enumerable: false });
+      }
+    }
     return target;
   }
 

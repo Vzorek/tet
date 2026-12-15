@@ -109,6 +109,8 @@ export type ArithmeticOp = "plus" | "minus" | "times" | "div" | "mod" | "least" 
  * `heard`: the event's recorded game time less the recorded heard time of capture `code` is at most `value` ms.
  * `captureAtMost`: the recorded value of capture `code` is at most the operand: a physical value, fixed in the record.
  * `equal` and `differs`: device id field `code` holds, or does not hold, the operand's id (0: none).
+ * `active`: lasting timeline event type `code` is underway where the rule runs (`atLeast`, one or more) or not (`atMost`,
+ * none), of those whose data hold `where` (docs/sessions.md#lasting-events); nothing recorded.
  * `shared`: the package's shared value `code` (1-based), as the device shows it, is `atLeast` or `atMost` the operand
  * (`test`); nothing recorded.
  * `container`: a test of container `code` (1-based): whether it holds the operand, or its element `index` (-1 its
@@ -117,7 +119,7 @@ export type ArithmeticOp = "plus" | "minus" | "times" | "div" | "mod" | "least" 
 export type Predicate = {
   name: string;
   source: "field" | "target" | "time" | "due" | "atMost" | "capture" | "captureAtMost" | "lvar" | "absent" | "heard"
-    | "equal" | "differs" | "container" | "callback" | "shared";
+    | "equal" | "differs" | "container" | "callback" | "shared" | "active";
   /** For `callback`, the 1-based index of the JS callback in `GameModel.callbacks` (docs/screens.md). */
   code: number; value: number;
   /** `inBits` / `notInBits`: bit `element` of the operand is 1 / 0 (0 for an element of 32 or more). */
@@ -135,6 +137,8 @@ export type Predicate = {
   part?: RecordPart;
   /** Of a shared value's: whether it is of the rule's conditions, not a branch's test. */
   condition?: boolean;
+  /** Of `active`: the data each event tested must hold, an operand by its bytes' place in the data. */
+  where?: (Operand & { offset: number; width: number })[];
 };
 /**
  * What a recorded read takes: an LVar's exact value, the max, sum or number of the neighbours in a range, the 6-byte id a neighbor
@@ -319,6 +323,13 @@ export type RootTimelineEvent = {
   late?: Late;
   /** The organizer's change of a runtime param, not the game's. */
   param?: boolean;
+  /**
+   * A lasting one: its length in seconds unless a send gives its `length`, and the code of its end's type
+   * (docs/sessions.md#lasting-events).
+   */
+  lasts?: number; end?: number;
+  /** The end of a lasting one: the code of its type. Never sent; classes react to it. */
+  ends?: number;
 };
 /** A request type of the root class and the rule the root runs for it. Codes are package-wide, by name. */
 export type RootRequest = {

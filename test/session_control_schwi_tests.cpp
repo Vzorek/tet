@@ -1367,6 +1367,54 @@ void restart_on_full_timeline() {
 // Bounds are against the previous fixed broadcast every 2 s from every resident, measured with this file:
 // 2 and 10 packets/s agreeing; line worst 6.6 s (23.7 s at 30 % loss); grid worst 4.7 s (11.1 s);
 // rejoin worst 0.7 s; restart clock worst 0.9 s; newcomer worst 0.6 s (1.3 s).
+/**
+ * A lasting event's entries (docs/sessions.md#lasting-events): a game event prepared for a later time and an `end`
+ * that changes a game event's length round-trip through the register; the latest `end` counts, from the time it was
+ * pushed; `reach` gives the session time of an end; an end of no game event, or of an entry after it, is invalid.
+ */
+void lasting_entries() {
+    using bricks::tet::Register;
+    using bricks::tet::Timeline;
+    using bricks::tet::TimelineEntry;
+
+    Register state{.seq = 1, .session = 1, .root = 0x100, .game = 7, .setup = 1, .setup_hash = 9};
+    auto& timeline = state.timeline;
+    timeline._entries = {{.type = TimelineEntry::start, .time = 1'000},
+                         {.type = 3, .time = 1'020, .at = 61'000, .step = 2, .args = {1, 2}},
+                         {.type = 3, .time = 3'000, .args = {0}}};
+    require(timeline._entries[1].prepared() && !timeline._entries[2].prepared(), "an event with a time is prepared");
+    require(timeline.lasting_end(2, 5'000) == 7'000, "a lasting event ends its length after its start");
+    require(timeline.lasting_end(1, 3'000) == 63'000, "a prepared one, its length after its time");
+
+    timeline.change_end(2, 30'000, 4'000);
+    timeline.change_end(2, 2'500, 6'000);
+    require(timeline.lasting_end(2, 5'000) == 4'500, "the latest end counts");
+    require(timeline.lasting_end(2, 5'000, 6'000) == 32'000, "an end counts from when it was pushed");
+    require(timeline.reach(4'500) == 5'500, "the session time of a game time");
+    require(timeline.valid(), "the timeline is valid");
+
+    const auto bytes = bricks::tet::encode(state);
+    bricks::tet::detail::Reader in{bytes};
+    const auto decoded = bricks::tet::decode_register(in);
+    require(decoded.timeline == timeline, "the prepared event and the ends round-trip");
+
+    auto bad = timeline;
+    bad._entries.push_back({.type = TimelineEntry::end, .time = 7'000, .target = 0, .length = 1});
+    require(!bad.valid(), "an end of no game event is invalid");
+    bad._entries.back().target = 7;
+    require(!bad.valid(), "an end of an entry after it is invalid");
+    bool refused = false;
+
+    try {
+        timeline.change_end(0, 1'000, 8'000);
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+
+    require(refused, "change_end refuses a boundary");
+    std::cout << "lasting entries: " << bytes.size() << " register bytes\n";
+}
+
 int main() {
     timeline_cap();
     control_and_clock_survive_restart();
@@ -1388,6 +1436,7 @@ int main() {
     schedule_sends_once();
     schedule_keeps_restart_reserve();
     restart_on_full_timeline();
+    lasting_entries();
 
     // The Trickle state, clock forwarding and following, and the device journal's bookkeeping (its newest control and
     // clock) are a few fixed fields; nothing grows with neighbours or time.

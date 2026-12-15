@@ -2,6 +2,7 @@ import type { Message } from "esbuild";
 import ts from "typescript";
 import { deviceEvents, deviceReadings, familyMembers, type DeviceEventTable } from "./device-types.js";
 import { tableLine, type GameModel, type SetupKey } from "./game-model.js";
+import { valueWidth } from "./layout.js";
 import { resolve } from "./virtual-path.js";
 
 // The device adapter build shared by the filesystem build (adapter-bundle.ts) and Studio's in-memory build
@@ -62,6 +63,11 @@ export interface AdapterTables {
   scheduled: Record<string, number>;
   /** Physical field names in index order: what the poll function returns. */
   physical: string[];
+  /**
+   * The game's lasting timeline events by name, which `game.lasting.<name>.active(where)` tests: the type, and each
+   * datum's byte offset and width in its data (docs/sessions.md#lasting-events). A guest has none.
+   */
+  lasting: Record<string, { type: number; fields: Record<string, [number, number]> }>;
 }
 
 export interface AdapterBundleOptions {
@@ -87,8 +93,18 @@ export function adapterTables(game: GameModel): AdapterTables {
   const tables: AdapterTables = {
     className: game.classInfo?.name ?? "game", events: {}, params: {}, local: {}, neighborhood: {}, global: {}, entries: {},
     guest: game.guest !== undefined,
-    scheduled: {}, physical: (game.physical ?? []).map(field => field.name),
+    scheduled: {}, physical: (game.physical ?? []).map(field => field.name), lasting: {},
   };
+  for (const note of game.guest ? [] : (game.package?.timelineEvents ?? []).filter(item => item.lasts !== undefined)) {
+    const fields: Record<string, [number, number]> = {};
+    let offset = 0;
+    for (const datum of note.data) {
+      const width = valueWidth(datum.max);
+      if (datum.count === 1) fields[datum.name] = [offset, width];
+      offset += datum.count * width;
+    }
+    tables.lasting[note.name] = { type: note.code, fields };
+  }
   const later = new Set(game.operations.map(operation => operation.next));
   for (const [index, operation] of game.operations.entries()) {
     // The runtime makes onEnter and onLeave events when neighbors come and go, and ticks; the device adapter cannot.
@@ -154,7 +170,8 @@ export function readTables(tables: AdapterTables, code: string): AdapterTables {
     entries[name] = { ...value, fields: pick(value.fields), ...named?.length ? { named } : {} };
   }
   return { ...tables, events: pick(tables.events), params: pick(tables.params), local: pick(tables.local),
-    neighborhood: pick(tables.neighborhood), global: pick(tables.global), entries, scheduled: pick(tables.scheduled) };
+    neighborhood: pick(tables.neighborhood), global: pick(tables.global), entries, scheduled: pick(tables.scheduled),
+    lasting: pick(tables.lasting) };
 }
 
 // Has the runtime make the device adapter's `game` (`JsGame::adapter_game`) and registers its functions: `adapter` (`on`,
@@ -164,8 +181,24 @@ export function readTables(tables: AdapterTables, code: string): AdapterTables {
 // build refuses a key the context lacks instead. Every adapter carries this, so all it can is in the runtime.
 export const shim = `
 var __tet = __mjaculusModules["tet-bayou"];
+function __tetLasting(game) {
+  var all = game.lasting || {};
+  Object.keys(all).forEach(function (name) {
+    var event = all[name];
+    event.active = function (where) {
+      var tests = [];
+      Object.keys(where || {}).forEach(function (key) {
+        var place = event.fields[key];
+        if (!place) throw new Error("No datum " + key);
+        tests.push(place.offset, place.width, where[key]);
+      });
+      return __tet.active(event.type, tests) > 0;
+    };
+  });
+  return game;
+}
 export function defineAdapter(factory) {
-  var adapter = factory(__tet.game(__tetClass));
+  var adapter = factory(__tetLasting(__tet.game(__tetClass)));
   __tet.adapter(adapter.on);
   __tet.renderer(adapter.render, adapter, adapter.context);
 }
@@ -177,7 +210,8 @@ export function definePoll(poll) { __tet.poller(poll, __tetClass); }
  * `events <name> <code>`; `local`, `neighborhood` or `global`, then `<name> <index> <kind>` (`AdapterRead`); `params`
  * the same and a list's setup key; `entries <value> <room> <list's setup key, or 0> <fixed names...>`, then
  * `entry <value> <field> <index> <kind>` for each field and `named <value> <name>` for each fixed name read as a
- * property; `scheduled <name> <field>`; `physical <names...>`.
+ * property; `scheduled <name> <field>`; `physical <names...>`; `lasting <name> <type>`, then `<datum> <offset> <width>`
+ * for each of its data.
  */
 export function tableText(tables: AdapterTables): string {
   return [
@@ -191,6 +225,8 @@ export function tableText(tables: AdapterTables): string {
     ]),
     ...Object.entries(tables.scheduled).map(([name, field]) => ["scheduled", name, field]),
     ...tables.physical.length ? [["physical", ...tables.physical]] : [],
+    ...Object.entries(tables.lasting).map(([name, { type, fields }]) =>
+      ["lasting", name, type, ...Object.entries(fields).flatMap(([field, place]) => [field, ...place])]),
   ].map(tableLine).join("\n");
 }
 
@@ -203,7 +239,8 @@ export function tableText(tables: AdapterTables): string {
 export function adapterGame(text: string,
   native: { read(...at: number[]): any; lvar?(index: number, slot: number): number; gameTime(): number;
     gameLeft?(): number | undefined; paused?(): boolean; guest?(): object | undefined;
-    names?(list: number): readonly string[] | undefined }): any {
+    names?(list: number): readonly string[] | undefined;
+    active?(type: number, tests: readonly number[]): number }): any {
   const due: Record<string, number> = {};
   const state: any = {};
   const game: any = { events: {}, state, params: {}, time: { get: () => native.gameTime() },
@@ -248,6 +285,15 @@ export function adapterGame(text: string,
       };
     } else if (part === "entry") entries[name].fields.push([words[0], Number(words[1]), Number(words[2])]);
     else if (part === "named") state.global[name][words[0]] = entry(entries[name], entries[name].fixed.indexOf(words[0]));
+    else if (part === "lasting") {
+      const fields: Record<string, [number, number]> = {};
+      for (let i = 1; i + 2 < words.length; i += 3) fields[words[i]] = [Number(words[i + 1]), Number(words[i + 2])];
+      (game.lasting ??= {})[name] = { type: at, fields, active: (where: Record<string, number> = {}) =>
+        (native.active?.(at, Object.entries(where).flatMap(([key, value]) => {
+          if (!fields[key]) throw new Error("No datum " + key);
+          return [...fields[key], value];
+        })) ?? 0) > 0 };
+    }
   }
   return game;
 }

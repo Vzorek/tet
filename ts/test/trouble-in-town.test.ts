@@ -18,8 +18,9 @@ test("trouble in town: a station that missed a disaster drops what it made in it
   assert.deepEqual(played.failures, []);
   const of = (device: string) => played.changes.filter(change => change.split(", ")[1]?.startsWith(device + ":"));
 
-  // The Mill, out of reach from 8 s to 60 s, produced through the south's event (15 s, ended early at 40 s) and,
-  // back, drops the two units it made in it; then it shows the alarm as the root ordered it.
+  // The Mill, out of reach from 8 s to 60 s, produced through the south's event (15 s, which the organisers' `end`
+  // ended early at 40 s) and, back, drops the two units it made in it, the start and the end each at its time; then
+  // it shows the alarm as the root ordered it.
   assert.ok(of("Mill").includes("52 s, Mill: alarm=1 supplies=5 clear"));
   assert.ok(of("Mill").includes("61 s, Mill: alarm=1 supplies=3 clear"));
   assert.ok(of("Mill").includes("63 s, Mill: alarm=0 supplies=4 clear"));
@@ -27,7 +28,7 @@ test("trouble in town: a station that missed a disaster drops what it made in it
   // organisers' end at 40 s started it again.
   assert.ok(of("Bakery").includes("16 s, Bakery: alarm=0 supplies=1 disaster"));
   assert.ok(of("Bakery").includes("41 s, Bakery: alarm=0 supplies=1 clear"));
-  // The north's event, begun at 50 s, ended by itself after the setup's 30 s.
+  // The north's event, begun at 50 s, ended by itself after the setup's 30 s, by the Smithy's own clock.
   assert.ok(of("Smithy").includes("51 s, Smithy: alarm=0 supplies=4 disaster"));
   assert.ok(of("Smithy").includes("81 s, Smithy: alarm=2 supplies=4 clear"));
   // The board counts the Mill's task, made out of reach, once it hears it.

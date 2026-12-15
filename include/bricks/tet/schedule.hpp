@@ -23,8 +23,8 @@ struct ScheduleStep {
     Action action = Action::Pause;
     Clock clock = Clock::Game;
     std::uint64_t ms = 0;
-    /// Written into the timeline ahead, as a scheduled start or pause, so that devices out of reach apply it; only a
-    /// start or a pause. Else the root does it when it comes due.
+    /// Written into the timeline ahead, as a scheduled start or pause or a prepared timeline event, so that devices out
+    /// of reach apply it; not provisioning. Else the root does it when it comes due.
     bool prepared = false;
 
     bool boundary() const {
@@ -43,6 +43,7 @@ struct SchedulePlan {
         std::size_t step;
         bool start;
         std::uint64_t at;
+        bool send = false; ///< A timeline event the root's play sends, prepared (`Device::push`); not a start or pause.
 
         bool operator==(const Prepare&) const = default;
     };
@@ -75,7 +76,7 @@ struct ScheduleProgress {
             if (entry.type == TimelineEntry::step_done && entry.target < steps && !done[entry.target])
                 done[entry.target] = entry.time;
 
-            if (!entry.scheduled() || entry.step == 0 || entry.step > steps || gone[i])
+            if (!entry.ahead() || entry.step == 0 || entry.step > steps || gone[i])
                 continue;
 
             const auto step = entry.step - 1;
@@ -172,8 +173,10 @@ inline SchedulePlan plan(const Timeline& timeline, std::span<const ScheduleStep>
                                      .at = std::max(*time, work.last_time() + 1)});
         }
 
-        if (item.prepared && item.boundary() && !provisioning && !provisioning_ahead)
-            wanted.push_back({.step = step, .start = item.action == ScheduleStep::Action::Start, .at = *time});
+        const auto send = item.action == ScheduleStep::Action::Send;
+
+        if (item.prepared && (item.boundary() || send) && !provisioning && !provisioning_ahead)
+            wanted.push_back({.step = step, .start = item.action == ScheduleStep::Action::Start, .at = *time, .send = send});
 
         provisioning_ahead = provisioning_ahead || item.action == ScheduleStep::Action::Provision;
     }

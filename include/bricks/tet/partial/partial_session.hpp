@@ -66,6 +66,14 @@ inline TimelineEvents::DataBytes timeline_event_bytes(const bayou::SessionGame& 
     };
 }
 
+/// A lasting timeline event type's length in ms of game time, from its data (`TimelineEvents::Length`).
+inline TimelineEvents::Length lasting_length(const bayou::SessionGame& game) {
+    return [&game](std::uint8_t type, std::span<const std::uint8_t> data) -> std::optional<std::uint32_t> {
+        const auto lasting = game.lasting(type);
+        return lasting ? std::optional(game.lasting_ms(*lasting, data)) : std::nullopt;
+    };
+}
+
 /**
  * @brief A session of a game with a partial root (of the format version, `format.hpp`): the device's or the root's play, timeline events and the
  * state carrier.
@@ -229,16 +237,26 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
             return m_local->input(hardware_event, time(local_ms), parameters) == LocalPlay::Result::Applied;
         }
 
-        return m_root && m_root->input(hardware_event, time(local_ms), parameters) == RootPlay::Result::Applied;
+        return m_root && m_root->input(hardware_event, adapter_time(local_ms), parameters) == RootPlay::Result::Applied;
     }
 
     std::span<const bayou::RuntimeParam> runtime_params() const override {
         return m_root ? m_game->params() : std::span<const bayou::RuntimeParam>{};
     }
 
-    bool step(std::size_t step, std::uint64_t local_ms) override {
+    bool step(std::size_t step, std::uint64_t local_ms, std::uint64_t at = 0) override {
         m_now = local_ms;
-        return m_root && m_root->step(step, time(local_ms)) == RootPlay::Result::Applied;
+
+        if (at != 0)
+            m_preparing = {.at = at, .step = static_cast<std::uint32_t>(step + 1)};
+
+        const auto made = m_root && m_root->step(step, time(local_ms)) == RootPlay::Result::Applied;
+        m_preparing.reset();
+        return made;
+    }
+
+    std::optional<std::uint32_t> lasting_ms(std::uint8_t type, std::span<const std::uint8_t> args) const override {
+        return m_game ? lasting_length(*m_game)(type, args) : std::nullopt;
     }
 
     std::size_t step_bytes(std::size_t step) const override {
@@ -335,7 +353,8 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
         join_members();
         check_invariants(local_ms);
         meet(local_ms);
-        m_timeline.poll(m_device.state().timeline);
+        if (m_local)
+            m_timeline.poll(m_device.state().timeline, time(local_ms).session, m_local->ongoing());
 
         // Timeline entries heard late, placed at their time if the game says so (docs/sessions.md#late-entries).
         if (m_local)
@@ -380,12 +399,15 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
             const typename RootPlay::Live reads(*m_root);
             m_render_reads.begin(reads);
             const Ended ended{m_render_reads};
-            return m_game->render(m_root->state(), time(local_ms), guest, event, dt, &m_render_reads);
+            const auto at = adapter_time(local_ms);
+            m_rendered_underway = m_underway;
+            return m_game->render(m_root->state(), at, guest, event, dt, &m_render_reads);
         }
 
         const Interactions::Live reads(m_local->interactions(), time(local_ms));
         m_render_reads.begin(reads);
         const Ended ended{m_render_reads};
+        m_rendered_underway = m_local->ongoing();
         return m_game->render(m_local->state(), time(local_ms), guest, event, dt, &m_render_reads);
     }
 
@@ -393,13 +415,15 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
         if (!m_game || !m_game->has_renderer())
             return false;
 
+        // A lasting timeline event that started or ended renders again, also where no state changed with it.
         if (!m_local) {
             const typename RootPlay::Live reads(*m_root);
-            return m_render_reads.changed(reads);
+            adapter_time(local_ms);
+            return m_render_reads.changed(reads) || m_underway != m_rendered_underway;
         }
 
         const Interactions::Live reads(m_local->interactions(), time(local_ms));
-        return m_render_reads.changed(reads);
+        return m_render_reads.changed(reads) || m_local->ongoing() != m_rendered_underway;
     }
 
     std::string state_text(std::uint64_t local_ms) override {
@@ -783,6 +807,10 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
     Outbox m_outbox;
     AckBatch m_acks;
     TimelineEvents m_timeline;
+    mutable bayou::OngoingEvents m_underway; ///< On the root, what its device adapter last read as underway.
+    bayou::OngoingEvents m_rendered_underway; ///< What the last render read as underway (`heard_changed`).
+    /// Root: while a prepared step of the schedule sends its event, when it takes effect (`step`).
+    std::optional<typename Device::Prepared> m_preparing;
     std::unique_ptr<LocalPlay> m_local;
     std::unique_ptr<RootPlay> m_root;
     Exchange m_exchange{m_local};
@@ -826,10 +854,22 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
         return frame ? frame->owner : 0;
     }
 
+    /// Root: the lasting events underway at session time `now`, and the prepared events not yet in effect, which
+    /// devices hold (`bayou::Ongoing`).
+    std::size_t underway(const Timeline& timeline, std::uint64_t now) const {
+        const auto gone = timeline.cancelled();
+        std::size_t pending = 0;
+
+        for (std::size_t i = 0; i < timeline._entries.size(); ++i)
+            pending += timeline._entries[i].prepared() && !gone[i] && timeline._entries[i].effective() > now ? 1 : 0;
+
+        return underway_at(timeline, *m_game, now + 1).size() + pending;
+    }
+
     /// Root: the timeline events its records hold and the register's timeline lacks (`partial::push_timeline`).
     void push_timeline(std::uint64_t local_ms) {
         if (m_root)
-            partial::push_timeline(m_device, *m_root, local_ms);
+            partial::push_timeline(m_device, *m_root, local_ms, m_preparing);
     }
 
     /// A running session whose clock passed u32 stops with the hard error `Clock` (docs/troubleshooting.md).
@@ -844,7 +884,23 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
                 .session = m_device.session_time(local_ms),
                 .left = m_device.left(local_ms),
                 .paused = !m_device.active(),
-                .provisioning = m_device.provisioning()};
+                .provisioning = m_device.provisioning(),
+                .ongoing = m_local ? &m_local->ongoing() : nullptr};
+    }
+
+    /**
+     * The time a device adapter reads at `local_ms`: as `time`, and on the root the lasting timeline events underway by
+     * its timeline (`underway_at`), which its adapter's `game.lasting` reads.
+     */
+    bayou::DeviceTime adapter_time(std::uint64_t local_ms) const {
+        auto out = time(local_ms);
+
+        if (m_root && m_game) {
+            m_underway = underway_at(m_device.state().timeline, *m_game, std::uint64_t{out.session} + 1);
+            out.ongoing = &m_underway;
+        }
+
+        return out;
     }
 
     /**
@@ -969,10 +1025,22 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
                 m_root->settle_ms = index.auto_merge_ms;
                 m_root->expected_entries = m_devices * index.expected_hours * shared::Order::entries_per_device_hour;
                 m_root->live = m_live;
+                // A lasting or prepared event fits only while devices hold room for it among those underway, with
+                // room to spare for devices whose clocks end theirs a little later (`bayou::Ongoing::max`).
                 m_root->fits = [this](const TimelineEvent& timeline_event) {
-                    return m_device.fits(timeline_event.type, m_root->args(timeline_event));
+                    const auto& timeline = m_device.state().timeline;
+                    const auto held = m_game->lasting(timeline_event.type) || m_preparing;
+
+                    if (held && underway(timeline, time(m_now).session) + 8 >= bayou::Ongoing::max)
+                        return false;
+
+                    return m_device.fits(timeline_event.type, m_root->args(timeline_event),
+                                         m_preparing ? Timeline::prepared_bytes : 0);
                 };
                 m_root->on_timeline_event = [this](const TimelineEvent&) { push_timeline(m_now); };
+                m_root->ongoing_at = [this](std::uint32_t made) {
+                    return underway_at(m_device.state().timeline, *m_game, made);
+                };
                 m_root->corrections().phase = [this] {
                     return m_device.state().timeline.phase();
                 };
@@ -1010,15 +1078,29 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
 
                 // Ticks whose period came before the event go first, so the journal holds what happened in order. The
                 // reaction runs at the game time of the event's place in the timeline, the same on every device.
-                m_timeline.open(m_local->timeline_events(), timeline_event_bytes(*m_game),
-                                [this](const TimelineEvent& timeline_event, std::uint32_t game_time) {
-                                    if (m_device.active())
-                                        m_local->tick(time(m_now));
+                // A lasting one ends, and a prepared one begins, by this device's own clock, at the game time of its
+                // end or its time (docs/sessions.md#lasting-events).
+                m_timeline.open(
+                    m_local->timeline_events(), timeline_event_bytes(*m_game),
+                    [this](const TimelineEvent& timeline_event, std::uint32_t game_time, bool pending) {
+                        if (m_device.active())
+                            m_local->tick(time(m_now));
 
-                                    return m_local->timeline_event(
-                                               timeline_event.number, timeline_event.type, timeline_event.data,
-                                               {.now = m_now, .game = game_time}) == LocalPlay::Result::Applied;
-                                });
+                        return m_local->timeline_event(timeline_event.number, timeline_event.type, timeline_event.data,
+                                                       {.now = m_now, .game = game_time},
+                                                       pending) == LocalPlay::Result::Applied;
+                    },
+                    [this](std::uint32_t number, TimelineEvents::Change change, std::uint32_t game_time) {
+                        if (m_device.active())
+                            m_local->tick(time(m_now));
+
+                        const bayou::DeviceTime at{.now = m_now, .game = game_time};
+                        const auto result = change == TimelineEvents::Change::Begin ? m_local->begin(number, at)
+                                            : change == TimelineEvents::Change::End ? m_local->end(number, at)
+                                                                                    : m_local->drop(number, at);
+                        return result == LocalPlay::Result::Applied || result == LocalPlay::Result::Ignored;
+                    },
+                    lasting_length(*m_game));
             }
 
             start_values(environment);

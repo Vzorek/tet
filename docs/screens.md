@@ -84,6 +84,7 @@ It may read:
 - **`game.time.get()`**: how long the game has run, in ms.
 - **`game.left.get()`**: how much game time is left, in ms like `game.time`, until a scheduled pause stops the game, by this device's clock: one the organizer [scheduled](sessions.md#scheduled-starts-and-pauses), or a prepared one of the [schedule](rules.md#schedule); `undefined` while none is scheduled. For a countdown.
 - **`game.scheduled("<timer>").get()`**: when a timer ends, in game time; `undefined` while it is not running.
+- **`game.lasting.<event>.active(where?)`**: whether a [lasting timeline event](rules.md#lasting-events) is underway by this device's clock, of those whose data has the values `where` gives: `game.lasting.disaster.active({ district: 0 })`. On the root, by its timeline. The rules' `disaster.active(...)` reads the same; a guest's adapter has none. A start or end renders again, also where no state changes with it (`PartialSession::heard_changed`).
 - **`game.paused.get()`**: whether the game takes no input: loaded but not started, or paused. How a paused game looks is the adapter's.
 - **`game.provisioning.get()`**: whether the organizer [prepares](sessions.md#provisioning) the game: for example, how to prepare a card.
 - **`game.guest.get()`**: the [card](cards.md) on a host's reader, `{ type, id, refused }`: its id once a visit read it, why the visit refused it if it did; `undefined` while none is there.

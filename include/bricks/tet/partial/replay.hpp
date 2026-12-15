@@ -42,6 +42,8 @@ class Replay {
         std::uint32_t timeline_events = 0;
         std::uint32_t covered = 0;   ///< The number of the newest record that changed a global field.
         std::uint32_t corrected = 0; ///< The number of the newest pause correction applied.
+        /// The timeline events underway: lasting ones started and not ended, and prepared ones not yet begun.
+        bayou::OngoingEvents ongoing{};
     };
 
     /// What a replayed record reads outside its record: a threshold that held stays true.
@@ -211,7 +213,8 @@ class Replay {
             .epoch = m_session,
             .origin_identity = m_owner,
             .owner_identity = m_owner,
-            .counterpart = counterpart};
+            .counterpart = counterpart,
+            .ongoing = &played.ongoing};
 
         if (m_game.execute(state, call, context, m_recorded, m_effects, phases) != Game::Outcome::Applied)
             throw std::runtime_error("a device's record no longer applies");
@@ -274,12 +277,20 @@ class Replay {
         }
     }
 
-    /// An `L` record: its reaction, if it applied, as the timeline event's.
+    /**
+     * An `L` record: its reaction, if it applied, as the timeline event's. One that takes the next number counts it. The
+     * events underway change before its reaction runs (`hold`).
+     */
     void timeline_event(Played& played, const LocalRecords::TimelineEvent& timeline_event) const {
-        if (timeline_event.number != played.timeline_events + 1)
-            throw std::runtime_error("a device's timeline event is out of order");
+        if (timeline_event.numbered()) {
+            if (timeline_event.number != played.timeline_events + 1)
+                throw std::runtime_error("a device's timeline event is out of order");
 
-        played.timeline_events = timeline_event.number;
+            played.timeline_events = timeline_event.number;
+        }
+
+        hold(played.ongoing, m_game, timeline_event.number, timeline_event.type, timeline_event.data,
+             timeline_event.kind);
 
         if (!timeline_event.reacted) {
             number(played, played.state);
@@ -294,6 +305,40 @@ class Replay {
         step(played, *call);
     }
 
+  public:
+    /**
+     * What an `L` record of `kind` makes of the timeline events underway (docs/sessions.md#lasting-events): a lasting
+     * event applied joins them started, a pending one joins them waiting, with the data of `type` (the first bytes of
+     * `data`); one begun starts, or leaves them if it does not last; one ended leaves them. A begun or ended one is named
+     * by its `number`, as one dropped, which leaves them.
+     * @throws std::runtime_error If a begun or ended one is not underway as it should be.
+     * @throws HardError With `Error::Package` if a device would hold more than `Ongoing::max`.
+     */
+    static void hold(bayou::OngoingEvents& ongoing, const Game& game, std::uint32_t number, std::uint8_t type,
+                     std::span<const std::uint8_t> data, LocalRecords::TimelineEvent::Kind kind) {
+        using Kind = LocalRecords::TimelineEvent::Kind;
+        const auto held = std::ranges::find(ongoing, number, &bayou::Ongoing::number);
+
+        if (((kind == Kind::Begin || kind == Kind::Dropped) && (held == ongoing.end() || held->started || held->type != type)) ||
+            (kind == Kind::End && (held == ongoing.end() || !held->started || !game.lasting(held->type) ||
+                                   game.lasting(held->type)->end != type)))
+            throw std::runtime_error("a device's timeline event is not underway");
+
+        const auto own = data.first(std::min(data.size(), game.data_bytes(Game::Entry::Reaction, type).value_or(0)));
+        const auto join = kind == Kind::Pending || (kind == Kind::Apply && game.lasting(type));
+
+        if (join && ongoing.size() == bayou::Ongoing::max)
+            throw HardError(Error::Package, "too many lasting or prepared timeline events at once");
+
+        if (join)
+            ongoing.push_back({.number = number, .type = type, .started = kind == Kind::Apply, .data = {own.begin(), own.end()}});
+        else if (kind == Kind::Begin && game.lasting(type))
+            held->started = true;
+        else if (kind == Kind::Begin || kind == Kind::End || kind == Kind::Dropped)
+            ongoing.erase(held);
+    }
+
+  private:
     /**
      * An `R` record of type 0, a part's ending: what it made of its held part (`Part`), its changes and writes; or, of a responder that held nothing back and
      * accepted, its rule's action, if it applied live, on the data and then the physical values
