@@ -1,0 +1,1279 @@
+{
+ "schema": 1,
+ "builds": [
+  {
+   "device": "semaphore",
+   "name": {
+    "en": "Semaphore",
+    "cs": "Semafor"
+   },
+   "description": {
+    "en": "ESP32-C3 board with lamps; console over USB",
+    "cs": "Deska ESP32-C3 se sv\u011btly; konzole p\u0159es USB"
+   },
+   "chip": "esp32c3",
+   "root": [
+    "partial",
+    "full-via-computer"
+   ],
+   "tested": true,
+   "notices": "files/ef70925b419d206e98c7.txt",
+   "flash": {
+    "size": "4MB",
+    "mode": "dio",
+    "freq": "80m"
+   },
+   "psram": false,
+   "commit": "dfef4ab7110748ff7524041cbc9be0a357060575",
+   "branch": "v0.2.1",
+   "version": "0.2.1",
+   "bricks": "f33ea108c066bf7c2a2190baa22d56a2c20baf79",
+   "date": "2026-12-15T19:08:21Z",
+   "power": "field",
+   "parts": [
+    {
+     "offset": 0,
+     "path": "files/26276cf20c0921f204bf.bin",
+     "size": 21232,
+     "sha256": "26276cf20c0921f204bf2d7fbf362c241511af9d11b8ffa1c4894b14ff427c25",
+     "md5": "e605102195b544ac350d309f45dbb22d"
+    },
+    {
+     "offset": 32768,
+     "path": "files/88fbc836fe4e9594e9d0.bin",
+     "size": 3072,
+     "sha256": "88fbc836fe4e9594e9d08ed6bce4c461ef0d5831de348ba99feae4946e4724dd",
+     "md5": "52bb7b1a55e385e979c32f3bf6f25646"
+    },
+    {
+     "offset": 65536,
+     "path": "files/9e1247dc22d5e4172384.bin",
+     "size": 1721840,
+     "sha256": "9e1247dc22d5e41723841c13c5ed6f9a96f2bb39ea6f1500da03bd3be3dfabda",
+     "md5": "7b4db153187472ae594e5d9d94ade038"
+    }
+   ],
+   "photos": []
+  },
+  {
+   "device": "s3-root",
+   "name": {
+    "en": "Root (S3)",
+    "cs": "\u00dast\u0159edna (S3)"
+   },
+   "description": {
+    "en": "ESP32-S3 N16R8 board that can be a full root; console over UART",
+    "cs": "Deska ESP32-S3 N16R8, m\u016f\u017ee b\u00fdt plnou \u00fast\u0159ednou; konzole p\u0159es UART"
+   },
+   "chip": "esp32s3",
+   "root": [
+    "partial",
+    "full",
+    "full-via-computer"
+   ],
+   "tested": true,
+   "notices": "files/d5d5b21ce344cfc100c1.txt",
+   "flash": {
+    "size": "16MB",
+    "mode": "dio",
+    "freq": "80m"
+   },
+   "psram": true,
+   "commit": "dfef4ab7110748ff7524041cbc9be0a357060575",
+   "branch": "v0.2.1",
+   "version": "0.2.1",
+   "bricks": "f33ea108c066bf7c2a2190baa22d56a2c20baf79",
+   "date": "2026-12-15T19:08:21Z",
+   "power": "field",
+   "parts": [
+    {
+     "offset": 0,
+     "path": "files/a6d10f1160abd2f2abf9.bin",
+     "size": 21120,
+     "sha256": "a6d10f1160abd2f2abf9e3e1aa92b34a693c980721fef6106404b3a39b0bc120",
+     "md5": "1203cb861b635683aa510d7859bb7035"
+    },
+    {
+     "offset": 32768,
+     "path": "files/6549d900e9cf2c99d6a4.bin",
+     "size": 3072,
+     "sha256": "6549d900e9cf2c99d6a4b4f1f0b7e3ce37ef431669c32d65720e4ddb4e9aa1ce",
+     "md5": "0ee3bc0c39e7968e93d42dc24a43d140"
+    },
+    {
+     "offset": 65536,
+     "path": "files/bb219509b438b03d7040.bin",
+     "size": 1837008,
+     "sha256": "bb219509b438b03d7040f3096fceaa95c065581b6f5cd0b411c15f6d81573b64",
+     "md5": "7f85a261c223921ae196a64f2334a74b"
+    }
+   ],
+   "photos": []
+  },
+  {
+   "device": "robodeck",
+   "name": {
+    "en": "RoboDeck",
+    "cs": "RoboDeck"
+   },
+   "description": {
+    "en": "RoboticsBrno's RoboDeck (ESP32-S3 Saturn board): a 64\u00d764 LED panel, BOOT and a D-pad module; console over UART",
+    "cs": "RoboDeck od RoboticsBrno (deska Saturn s ESP32-S3): LED panel 64\u00d764, tla\u010d\u00edtko BOOT a modul D-pad; konzole p\u0159es UART"
+   },
+   "chip": "esp32s3",
+   "root": [
+    "partial",
+    "full-via-computer"
+   ],
+   "tested": true,
+   "notices": "files/69803231d0b4f68df93e.txt",
+   "flash": {
+    "size": "4MB",
+    "mode": "dio",
+    "freq": "80m"
+   },
+   "psram": false,
+   "commit": "dfef4ab7110748ff7524041cbc9be0a357060575",
+   "branch": "v0.2.1",
+   "version": "0.2.1",
+   "bricks": "f33ea108c066bf7c2a2190baa22d56a2c20baf79",
+   "date": "2026-12-15T19:08:21Z",
+   "power": "field",
+   "parts": [
+    {
+     "offset": 0,
+     "path": "files/b739960ef1a351df1960.bin",
+     "size": 21120,
+     "sha256": "b739960ef1a351df196066c3ca34829bf5ce59f9f5bd6ea3fa228ededab48fc4",
+     "md5": "03f5d8324178c38e9d03417646532c64"
+    },
+    {
+     "offset": 32768,
+     "path": "files/88fbc836fe4e9594e9d0.bin",
+     "size": 3072,
+     "sha256": "88fbc836fe4e9594e9d08ed6bce4c461ef0d5831de348ba99feae4946e4724dd",
+     "md5": "52bb7b1a55e385e979c32f3bf6f25646"
+    },
+    {
+     "offset": 65536,
+     "path": "files/ea080c0b19b65dc8deac.bin",
+     "size": 1586352,
+     "sha256": "ea080c0b19b65dc8deacca2d6a0164023fa1cd71b4065f6475880395ece51ea9",
+     "md5": "246c3d226e80daa1fae40dfd72a3d752"
+    }
+   ],
+   "photos": []
+  },
+  {
+   "device": "rg_box",
+   "name": {
+    "en": "RG box",
+    "cs": "RG box"
+   },
+   "description": {
+    "en": "ESP32 box of the routing game: touch screen, card reader, speaker",
+    "cs": "Krabi\u010dka ESP32 ze sm\u011brovac\u00ed hry: dotykov\u00e1 obrazovka, \u010dte\u010dka karet, reproduktor"
+   },
+   "chip": "esp32",
+   "root": [
+    "partial",
+    "full-via-computer"
+   ],
+   "tested": true,
+   "notices": "files/e78b2a8fa2bef1f99ac5.txt",
+   "flash": {
+    "size": "4MB",
+    "mode": "dio",
+    "freq": "40m"
+   },
+   "psram": false,
+   "commit": "dfef4ab7110748ff7524041cbc9be0a357060575",
+   "branch": "v0.2.1",
+   "version": "0.2.1",
+   "bricks": "f33ea108c066bf7c2a2190baa22d56a2c20baf79",
+   "date": "2026-12-15T19:08:21Z",
+   "power": "field",
+   "parts": [
+    {
+     "offset": 4096,
+     "path": "files/0bd4a5393da3188233ab.bin",
+     "size": 26176,
+     "sha256": "0bd4a5393da3188233ab3247dcde1a97841bd063ec4a9cbdc0ec7113daa67b7e",
+     "md5": "9663573ecef66a43456e290efac3082e"
+    },
+    {
+     "offset": 32768,
+     "path": "files/fa4d813eed03f68587af.bin",
+     "size": 3072,
+     "sha256": "fa4d813eed03f68587af9a1dd0f6839bb03e9c4e455ac427ab67a4a5ea136715",
+     "md5": "dd62119a89eb45cfb8fa093a32fb22da"
+    },
+    {
+     "offset": 65536,
+     "path": "files/4510ff93a11415d11da6.bin",
+     "size": 1864432,
+     "sha256": "4510ff93a11415d11da676aa83c96c930f0ed96b321d0017e583542580ea565e",
+     "md5": "d5b5fe6356ca643d3036f186535a1293"
+    }
+   ],
+   "photos": []
+  },
+  {
+   "device": "logic-v2.1",
+   "name": {
+    "en": "Logic v2.1",
+    "cs": "Logic v2.1"
+   },
+   "description": {
+    "en": "RoboticsBrno's Logic v2.1 (ESP32-S3): ten buttons, two LED strips and a buzzer; console over UART",
+    "cs": "Logic v2.1 od RoboticsBrno (ESP32-S3): deset tla\u010d\u00edtek, dva LED p\u00e1sky a bzu\u010d\u00e1k; konzole p\u0159es UART"
+   },
+   "chip": "esp32s3",
+   "root": [
+    "partial",
+    "full-via-computer"
+   ],
+   "tested": false,
+   "notices": "files/b8b594d5cdce29948de4.txt",
+   "flash": {
+    "size": "4MB",
+    "mode": "dio",
+    "freq": "80m"
+   },
+   "psram": false,
+   "commit": "dfef4ab7110748ff7524041cbc9be0a357060575",
+   "branch": "v0.2.1",
+   "version": "0.2.1",
+   "bricks": "f33ea108c066bf7c2a2190baa22d56a2c20baf79",
+   "date": "2026-12-15T19:08:21Z",
+   "power": "field",
+   "parts": [
+    {
+     "offset": 0,
+     "path": "files/bacc8939d2f6474a0b16.bin",
+     "size": 21120,
+     "sha256": "bacc8939d2f6474a0b16ee09624e60d43f3b3261048a498ad09b4ae234f1434b",
+     "md5": "56e260941a515da19da8c9537a97ce79"
+    },
+    {
+     "offset": 32768,
+     "path": "files/88fbc836fe4e9594e9d0.bin",
+     "size": 3072,
+     "sha256": "88fbc836fe4e9594e9d08ed6bce4c461ef0d5831de348ba99feae4946e4724dd",
+     "md5": "52bb7b1a55e385e979c32f3bf6f25646"
+    },
+    {
+     "offset": 65536,
+     "path": "files/6c9d63c1cc3c4a6e395a.bin",
+     "size": 1594112,
+     "sha256": "6c9d63c1cc3c4a6e395a599b729290917ef63897105b8012c5f1b614a58e88c7",
+     "md5": "c5ec0917dfce3763728d85083770439f"
+    }
+   ],
+   "photos": []
+  },
+  {
+   "device": "logic-v2.0",
+   "name": {
+    "en": "Logic v2.0",
+    "cs": "Logic v2.0"
+   },
+   "description": {
+    "en": "RoboticsBrno's Logic v2.0 (ESP32-S3): ten buttons, two LED strips and a buzzer; console over UART",
+    "cs": "Logic v2.0 od RoboticsBrno (ESP32-S3): deset tla\u010d\u00edtek, dva LED p\u00e1sky a bzu\u010d\u00e1k; konzole p\u0159es UART"
+   },
+   "chip": "esp32s3",
+   "root": [
+    "partial",
+    "full-via-computer"
+   ],
+   "tested": true,
+   "notices": "files/27845a94caf903b75c4f.txt",
+   "flash": {
+    "size": "4MB",
+    "mode": "dio",
+    "freq": "80m"
+   },
+   "psram": false,
+   "commit": "dfef4ab7110748ff7524041cbc9be0a357060575",
+   "branch": "v0.2.1",
+   "version": "0.2.1",
+   "bricks": "f33ea108c066bf7c2a2190baa22d56a2c20baf79",
+   "date": "2026-12-15T19:08:21Z",
+   "power": "field",
+   "parts": [
+    {
+     "offset": 0,
+     "path": "files/f5ab39fc2e2ba069f211.bin",
+     "size": 21120,
+     "sha256": "f5ab39fc2e2ba069f2114783ae8da4f39a88230c57cb51e03152212795a993d3",
+     "md5": "4938266be9f8abf8470ad06b28d78631"
+    },
+    {
+     "offset": 32768,
+     "path": "files/88fbc836fe4e9594e9d0.bin",
+     "size": 3072,
+     "sha256": "88fbc836fe4e9594e9d08ed6bce4c461ef0d5831de348ba99feae4946e4724dd",
+     "md5": "52bb7b1a55e385e979c32f3bf6f25646"
+    },
+    {
+     "offset": 65536,
+     "path": "files/2c596f76d93927b2a18c.bin",
+     "size": 1594112,
+     "sha256": "2c596f76d93927b2a18c5959744256c8ef4cf5aa9c4df8bb444cf7aed0cf749e",
+     "md5": "4fbbec3316c7c36b395f440c56a29994"
+    }
+   ],
+   "photos": []
+  },
+  {
+   "device": "semaphore",
+   "name": {
+    "en": "Semaphore",
+    "cs": "Semafor"
+   },
+   "description": {
+    "en": "ESP32-C3 board with lamps; console over USB",
+    "cs": "Deska ESP32-C3 se sv\u011btly; konzole p\u0159es USB"
+   },
+   "chip": "esp32c3",
+   "root": [
+    "partial",
+    "full-via-computer"
+   ],
+   "tested": true,
+   "notices": "files/0e4c348a3206a167d0b5.txt",
+   "flash": {
+    "size": "4MB",
+    "mode": "dio",
+    "freq": "80m"
+   },
+   "psram": false,
+   "commit": "629739e1405e3ebd63641af847bd9b56ac3cdbe0",
+   "branch": "v0.1.0",
+   "version": "0.1.0",
+   "bricks": "51d6c763948129d4bb51a6a934ccfe9adeab062b",
+   "date": "2026-12-13T21:36:43Z",
+   "power": "field",
+   "parts": [
+    {
+     "offset": 0,
+     "path": "files/6a54fa0626738d5de228.bin",
+     "size": 21232,
+     "sha256": "6a54fa0626738d5de228cde92b8ae04ca6d7155e4e87cc7f2fedc9287a90a443",
+     "md5": "a8a89728bf873b251230ae1010cb81e2"
+    },
+    {
+     "offset": 32768,
+     "path": "files/88fbc836fe4e9594e9d0.bin",
+     "size": 3072,
+     "sha256": "88fbc836fe4e9594e9d08ed6bce4c461ef0d5831de348ba99feae4946e4724dd",
+     "md5": "52bb7b1a55e385e979c32f3bf6f25646"
+    },
+    {
+     "offset": 65536,
+     "path": "files/4623c1f12d2687cfcd49.bin",
+     "size": 1634832,
+     "sha256": "4623c1f12d2687cfcd49aab27ce7771f279b938f2cc582bb4755c178467c793d",
+     "md5": "8e3a7f4d61cebeb719bf873b90b34d15"
+    }
+   ],
+   "photos": []
+  },
+  {
+   "device": "s3-root",
+   "name": {
+    "en": "Root (S3)",
+    "cs": "\u00dast\u0159edna (S3)"
+   },
+   "description": {
+    "en": "ESP32-S3 N16R8 board that can be a full root; console over UART",
+    "cs": "Deska ESP32-S3 N16R8, m\u016f\u017ee b\u00fdt plnou \u00fast\u0159ednou; konzole p\u0159es UART"
+   },
+   "chip": "esp32s3",
+   "root": [
+    "partial",
+    "full",
+    "full-via-computer"
+   ],
+   "tested": true,
+   "notices": "files/aa07eaac1c1dffdbb5c3.txt",
+   "flash": {
+    "size": "16MB",
+    "mode": "dio",
+    "freq": "80m"
+   },
+   "psram": true,
+   "commit": "629739e1405e3ebd63641af847bd9b56ac3cdbe0",
+   "branch": "v0.1.0",
+   "version": "0.1.0",
+   "bricks": "51d6c763948129d4bb51a6a934ccfe9adeab062b",
+   "date": "2026-12-13T21:36:43Z",
+   "power": "field",
+   "parts": [
+    {
+     "offset": 0,
+     "path": "files/4f8f73e690849ef0b2ac.bin",
+     "size": 21120,
+     "sha256": "4f8f73e690849ef0b2ace09c53e6ce5149747b120e32209dc689a72b94d973d8",
+     "md5": "88798893b89bb085f5990f72a3f9b053"
+    },
+    {
+     "offset": 32768,
+     "path": "files/6549d900e9cf2c99d6a4.bin",
+     "size": 3072,
+     "sha256": "6549d900e9cf2c99d6a4b4f1f0b7e3ce37ef431669c32d65720e4ddb4e9aa1ce",
+     "md5": "0ee3bc0c39e7968e93d42dc24a43d140"
+    },
+    {
+     "offset": 65536,
+     "path": "files/31ae04a1c226858be5fc.bin",
+     "size": 1760192,
+     "sha256": "31ae04a1c226858be5fc78ea2dc91c6ea6ece2eff85b5e4b31dbf58d5d61cc2f",
+     "md5": "45f9d7c00ea75967bec606928645e44e"
+    }
+   ],
+   "photos": []
+  },
+  {
+   "device": "robodeck",
+   "name": {
+    "en": "RoboDeck",
+    "cs": "RoboDeck"
+   },
+   "description": {
+    "en": "RoboticsBrno's RoboDeck (ESP32-S3 Saturn board): a 64\u00d764 LED panel, BOOT and a D-pad module; console over UART",
+    "cs": "RoboDeck od RoboticsBrno (deska Saturn s ESP32-S3): LED panel 64\u00d764, tla\u010d\u00edtko BOOT a modul D-pad; konzole p\u0159es UART"
+   },
+   "chip": "esp32s3",
+   "root": [
+    "partial",
+    "full-via-computer"
+   ],
+   "tested": false,
+   "notices": "files/056a4832f943d79347dc.txt",
+   "flash": {
+    "size": "4MB",
+    "mode": "dio",
+    "freq": "80m"
+   },
+   "psram": false,
+   "commit": "629739e1405e3ebd63641af847bd9b56ac3cdbe0",
+   "branch": "v0.1.0",
+   "version": "0.1.0",
+   "bricks": "51d6c763948129d4bb51a6a934ccfe9adeab062b",
+   "date": "2026-12-13T21:36:43Z",
+   "power": "field",
+   "parts": [
+    {
+     "offset": 0,
+     "path": "files/3444b16f64da947954fa.bin",
+     "size": 21120,
+     "sha256": "3444b16f64da947954fa9956cd7ae2b22de815c0a1e7fd3c2fa521e17077b8fb",
+     "md5": "6e2a240272ebc4adf9c7c499a78c8ea1"
+    },
+    {
+     "offset": 32768,
+     "path": "files/88fbc836fe4e9594e9d0.bin",
+     "size": 3072,
+     "sha256": "88fbc836fe4e9594e9d08ed6bce4c461ef0d5831de348ba99feae4946e4724dd",
+     "md5": "52bb7b1a55e385e979c32f3bf6f25646"
+    },
+    {
+     "offset": 65536,
+     "path": "files/2af85457842d627284a1.bin",
+     "size": 1505712,
+     "sha256": "2af85457842d627284a1073a87a54dd7ad077ec1fe5982c9af7a02c2f554c8e3",
+     "md5": "8380d2a381dbefc7c9fa2f080e23255e"
+    }
+   ],
+   "photos": []
+  },
+  {
+   "device": "rg_box",
+   "name": {
+    "en": "RG box",
+    "cs": "RG box"
+   },
+   "description": {
+    "en": "ESP32 box of the routing game: touch screen, card reader, speaker",
+    "cs": "Krabi\u010dka ESP32 ze sm\u011brovac\u00ed hry: dotykov\u00e1 obrazovka, \u010dte\u010dka karet, reproduktor"
+   },
+   "chip": "esp32",
+   "root": [
+    "partial",
+    "full-via-computer"
+   ],
+   "tested": true,
+   "notices": "files/758b692a21c2c85ba962.txt",
+   "flash": {
+    "size": "4MB",
+    "mode": "dio",
+    "freq": "40m"
+   },
+   "psram": false,
+   "commit": "629739e1405e3ebd63641af847bd9b56ac3cdbe0",
+   "branch": "v0.1.0",
+   "version": "0.1.0",
+   "bricks": "51d6c763948129d4bb51a6a934ccfe9adeab062b",
+   "date": "2026-12-13T21:36:43Z",
+   "power": "field",
+   "parts": [
+    {
+     "offset": 4096,
+     "path": "files/30354cd4b2711ff73bfe.bin",
+     "size": 26176,
+     "sha256": "30354cd4b2711ff73bfe3367f52d00497b49934e4ab4aaed60d7f7229252e0d9",
+     "md5": "6d9b3218f1f187ca43716b74c32fec02"
+    },
+    {
+     "offset": 32768,
+     "path": "files/fa4d813eed03f68587af.bin",
+     "size": 3072,
+     "sha256": "fa4d813eed03f68587af9a1dd0f6839bb03e9c4e455ac427ab67a4a5ea136715",
+     "md5": "dd62119a89eb45cfb8fa093a32fb22da"
+    },
+    {
+     "offset": 65536,
+     "path": "files/9abc7ae2089005750efc.bin",
+     "size": 2096144,
+     "sha256": "9abc7ae2089005750efceb51f72bf60e2cf2ed2a99e3a07fdefc1b1330ff7531",
+     "md5": "656d35107322f40a26274327babaa3c9"
+    }
+   ],
+   "photos": []
+  },
+  {
+   "device": "logic-v2.1",
+   "name": {
+    "en": "Logic v2.1",
+    "cs": "Logic v2.1"
+   },
+   "description": {
+    "en": "RoboticsBrno's Logic v2.1 (ESP32-S3): ten buttons, two LED strips and a buzzer; console over UART",
+    "cs": "Logic v2.1 od RoboticsBrno (ESP32-S3): deset tla\u010d\u00edtek, dva LED p\u00e1sky a bzu\u010d\u00e1k; konzole p\u0159es UART"
+   },
+   "chip": "esp32s3",
+   "root": [
+    "partial",
+    "full-via-computer"
+   ],
+   "tested": false,
+   "notices": "files/713e4e3bad30beb7bead.txt",
+   "flash": {
+    "size": "4MB",
+    "mode": "dio",
+    "freq": "80m"
+   },
+   "psram": false,
+   "commit": "629739e1405e3ebd63641af847bd9b56ac3cdbe0",
+   "branch": "v0.1.0",
+   "version": "0.1.0",
+   "bricks": "51d6c763948129d4bb51a6a934ccfe9adeab062b",
+   "date": "2026-12-13T21:36:43Z",
+   "power": "field",
+   "parts": [
+    {
+     "offset": 0,
+     "path": "files/c90c3f91fce992f4bda2.bin",
+     "size": 21120,
+     "sha256": "c90c3f91fce992f4bda2d3c6e55d44d1cf730c53dced45ad2366f580ccd187db",
+     "md5": "3bbcf386270e7dad2c48018549bc478b"
+    },
+    {
+     "offset": 32768,
+     "path": "files/88fbc836fe4e9594e9d0.bin",
+     "size": 3072,
+     "sha256": "88fbc836fe4e9594e9d08ed6bce4c461ef0d5831de348ba99feae4946e4724dd",
+     "md5": "52bb7b1a55e385e979c32f3bf6f25646"
+    },
+    {
+     "offset": 65536,
+     "path": "files/4bfc6797d9e8b7182d6f.bin",
+     "size": 1513136,
+     "sha256": "4bfc6797d9e8b7182d6f2d1b774360e4a6c4acedb9c85b47547cb0db5518586b",
+     "md5": "e951e8fc2e0bd51d2095b7fbad6cbd82"
+    }
+   ],
+   "photos": []
+  },
+  {
+   "device": "logic-v2.0",
+   "name": {
+    "en": "Logic v2.0",
+    "cs": "Logic v2.0"
+   },
+   "description": {
+    "en": "RoboticsBrno's Logic v2.0 (ESP32-S3): ten buttons, two LED strips and a buzzer; console over UART",
+    "cs": "Logic v2.0 od RoboticsBrno (ESP32-S3): deset tla\u010d\u00edtek, dva LED p\u00e1sky a bzu\u010d\u00e1k; konzole p\u0159es UART"
+   },
+   "chip": "esp32s3",
+   "root": [
+    "partial",
+    "full-via-computer"
+   ],
+   "tested": true,
+   "notices": "files/bbedf9b227db702e72f5.txt",
+   "flash": {
+    "size": "4MB",
+    "mode": "dio",
+    "freq": "80m"
+   },
+   "psram": false,
+   "commit": "629739e1405e3ebd63641af847bd9b56ac3cdbe0",
+   "branch": "v0.1.0",
+   "version": "0.1.0",
+   "bricks": "51d6c763948129d4bb51a6a934ccfe9adeab062b",
+   "date": "2026-12-13T21:36:43Z",
+   "power": "field",
+   "parts": [
+    {
+     "offset": 0,
+     "path": "files/c05aefae4c89865236ba.bin",
+     "size": 21120,
+     "sha256": "c05aefae4c89865236bad18dd2aeda4e7b0ebbe17c9521d9471698a25935e3d2",
+     "md5": "ff01fde5ab5ba0fce81773f7b7284022"
+    },
+    {
+     "offset": 32768,
+     "path": "files/88fbc836fe4e9594e9d0.bin",
+     "size": 3072,
+     "sha256": "88fbc836fe4e9594e9d08ed6bce4c461ef0d5831de348ba99feae4946e4724dd",
+     "md5": "52bb7b1a55e385e979c32f3bf6f25646"
+    },
+    {
+     "offset": 65536,
+     "path": "files/6b500f4dba751685915d.bin",
+     "size": 1513136,
+     "sha256": "6b500f4dba751685915dc5ca4d28ed0221b70a22fae71cf3a9436859346604c7",
+     "md5": "3f0f68dd51ed0cfa455c8e15f24497f4"
+    }
+   ],
+   "photos": []
+  },
+  {
+   "device": "semaphore",
+   "name": {
+    "en": "Semaphore",
+    "cs": "Semafor"
+   },
+   "description": {
+    "en": "ESP32-C3 board with lamps; console over USB",
+    "cs": "Deska ESP32-C3 se sv\u011btly; konzole p\u0159es USB"
+   },
+   "chip": "esp32c3",
+   "root": [
+    "partial",
+    "full-via-computer"
+   ],
+   "flash": {
+    "size": "4MB",
+    "mode": "dio",
+    "freq": "80m"
+   },
+   "psram": false,
+   "commit": "da042d8fad9009b51f816f323b50d901b7ddf7f6",
+   "branch": "main",
+   "version": "0.1.0",
+   "bricks": "51d6c763948129d4bb51a6a934ccfe9adeab062b",
+   "date": "2026-12-12T23:10:20Z",
+   "power": "field",
+   "parts": [
+    {
+     "offset": 0,
+     "path": "files/1dcb1b27f916195bcbb3.bin",
+     "size": 21232,
+     "sha256": "1dcb1b27f916195bcbb33a0d6c60d749e7bc913d850f00166f51beaafec95130",
+     "md5": "187cb4df8c68c90192a1611b071c54ba"
+    },
+    {
+     "offset": 32768,
+     "path": "files/486a122657ec47387a89.bin",
+     "size": 3072,
+     "sha256": "486a122657ec47387a896aed99c4b6a3b4213936f5de7dba80a0f8236621f6bc",
+     "md5": "ad4e25e8ff529acec154cefe1b84db5c"
+    },
+    {
+     "offset": 65536,
+     "path": "files/07be2b66f23312de7627.bin",
+     "size": 1558992,
+     "sha256": "07be2b66f23312de7627f8c6ba126583a500e772ef3f5e61437c85ac57c666eb",
+     "md5": "71183fc6674b85ceb23ac1965491e22f"
+    }
+   ],
+   "photos": []
+  },
+  {
+   "device": "s3-root",
+   "name": {
+    "en": "Root (S3)",
+    "cs": "\u00dast\u0159edna (S3)"
+   },
+   "description": {
+    "en": "ESP32-S3 N16R8 board that can be a full root; console over UART",
+    "cs": "Deska ESP32-S3 N16R8, m\u016f\u017ee b\u00fdt plnou \u00fast\u0159ednou; konzole p\u0159es UART"
+   },
+   "chip": "esp32s3",
+   "root": [
+    "partial",
+    "full",
+    "full-via-computer"
+   ],
+   "flash": {
+    "size": "16MB",
+    "mode": "dio",
+    "freq": "80m"
+   },
+   "psram": true,
+   "commit": "da042d8fad9009b51f816f323b50d901b7ddf7f6",
+   "branch": "main",
+   "version": "0.1.0",
+   "bricks": "51d6c763948129d4bb51a6a934ccfe9adeab062b",
+   "date": "2026-12-12T23:10:20Z",
+   "power": "field",
+   "parts": [
+    {
+     "offset": 0,
+     "path": "files/df85733f8701e46cc2e7.bin",
+     "size": 21120,
+     "sha256": "df85733f8701e46cc2e7fa8460920314bbcfa2bb38a04772cb51ddfbcda4d73e",
+     "md5": "a13d2ced7aa74aa24cf29869cbd2a060"
+    },
+    {
+     "offset": 32768,
+     "path": "files/413f8317e6de421c649d.bin",
+     "size": 3072,
+     "sha256": "413f8317e6de421c649dd2f4b7e8fa18776b7fadcb5ee4188a5e176e9967dbbf",
+     "md5": "77314a6cc4f1739079c127336ab1dd95"
+    },
+    {
+     "offset": 65536,
+     "path": "files/7074184e936996df0a6d.bin",
+     "size": 1684624,
+     "sha256": "7074184e936996df0a6d6f07798e0da6ac91ab697e83b525bb9395110ef6dd35",
+     "md5": "0d103ef93860ced4a150dd4b3b522669"
+    }
+   ],
+   "photos": []
+  },
+  {
+   "device": "robodeck",
+   "name": {
+    "en": "RoboDeck",
+    "cs": "RoboDeck"
+   },
+   "description": {
+    "en": "RoboticsBrno's RoboDeck (ESP32-S3 Saturn board): a 64\u00d764 LED panel, BOOT and a D-pad module; console over UART",
+    "cs": "RoboDeck od RoboticsBrno (deska Saturn s ESP32-S3): LED panel 64\u00d764, tla\u010d\u00edtko BOOT a modul D-pad; konzole p\u0159es UART"
+   },
+   "chip": "esp32s3",
+   "root": [
+    "partial",
+    "full-via-computer"
+   ],
+   "flash": {
+    "size": "4MB",
+    "mode": "dio",
+    "freq": "80m"
+   },
+   "psram": false,
+   "commit": "da042d8fad9009b51f816f323b50d901b7ddf7f6",
+   "branch": "main",
+   "version": "0.1.0",
+   "bricks": "51d6c763948129d4bb51a6a934ccfe9adeab062b",
+   "date": "2026-12-12T23:10:20Z",
+   "power": "field",
+   "parts": [
+    {
+     "offset": 0,
+     "path": "files/d6cd875d989ae76a8f1d.bin",
+     "size": 21120,
+     "sha256": "d6cd875d989ae76a8f1dd1892d0e4f44e360d39d3917a15473f58504be222d7e",
+     "md5": "b9f5991e3423f3a45635020598d5b08c"
+    },
+    {
+     "offset": 32768,
+     "path": "files/486a122657ec47387a89.bin",
+     "size": 3072,
+     "sha256": "486a122657ec47387a896aed99c4b6a3b4213936f5de7dba80a0f8236621f6bc",
+     "md5": "ad4e25e8ff529acec154cefe1b84db5c"
+    },
+    {
+     "offset": 65536,
+     "path": "files/703decb38deeae7b0dc9.bin",
+     "size": 1443088,
+     "sha256": "703decb38deeae7b0dc948c5e3249631edf8d766dea6670563714fe6fa71f99d",
+     "md5": "1584d784868cf648a2e2300f9771a703"
+    }
+   ],
+   "photos": []
+  },
+  {
+   "device": "rg_box",
+   "name": {
+    "en": "RG box",
+    "cs": "RG box"
+   },
+   "description": {
+    "en": "ESP32 box of the routing game: touch screen, card reader, speaker",
+    "cs": "Krabi\u010dka ESP32 ze sm\u011brovac\u00ed hry: dotykov\u00e1 obrazovka, \u010dte\u010dka karet, reproduktor"
+   },
+   "chip": "esp32",
+   "root": [
+    "partial",
+    "full-via-computer"
+   ],
+   "flash": {
+    "size": "4MB",
+    "mode": "dio",
+    "freq": "40m"
+   },
+   "psram": false,
+   "commit": "da042d8fad9009b51f816f323b50d901b7ddf7f6",
+   "branch": "main",
+   "version": "0.1.0",
+   "bricks": "51d6c763948129d4bb51a6a934ccfe9adeab062b",
+   "date": "2026-12-12T23:10:20Z",
+   "power": "field",
+   "parts": [
+    {
+     "offset": 4096,
+     "path": "files/d10ce25cd9d1602f4fc2.bin",
+     "size": 26176,
+     "sha256": "d10ce25cd9d1602f4fc2d97b90844aa1ca7842ca65f098cd0655508e997f9d6b",
+     "md5": "ea4701110a44230baf688ff1c11fb77f"
+    },
+    {
+     "offset": 32768,
+     "path": "files/3389f2f2b76a8ae673f0.bin",
+     "size": 3072,
+     "sha256": "3389f2f2b76a8ae673f06ca9d1f7bea7c1d6765399f6c5d22df68754cd759022",
+     "md5": "bd638185dd6aaca6dc0f1e99f044023d"
+    },
+    {
+     "offset": 65536,
+     "path": "files/b934629b84c7dd4f8dbf.bin",
+     "size": 2027280,
+     "sha256": "b934629b84c7dd4f8dbf793e9114c8b714c49a1a5a8c4c64ed4bd20ebb4bb56c",
+     "md5": "7c347c16556b63d701e593f74619515d"
+    }
+   ],
+   "photos": []
+  },
+  {
+   "device": "logic-v2.1",
+   "name": {
+    "en": "Logic v2.1",
+    "cs": "Logic v2.1"
+   },
+   "description": {
+    "en": "RoboticsBrno's Logic v2.1 (ESP32-S3): ten buttons, two LED strips and a buzzer; console over UART",
+    "cs": "Logic v2.1 od RoboticsBrno (ESP32-S3): deset tla\u010d\u00edtek, dva LED p\u00e1sky a bzu\u010d\u00e1k; konzole p\u0159es UART"
+   },
+   "chip": "esp32s3",
+   "root": [
+    "partial",
+    "full-via-computer"
+   ],
+   "flash": {
+    "size": "4MB",
+    "mode": "dio",
+    "freq": "80m"
+   },
+   "psram": false,
+   "commit": "da042d8fad9009b51f816f323b50d901b7ddf7f6",
+   "branch": "main",
+   "version": "0.1.0",
+   "bricks": "51d6c763948129d4bb51a6a934ccfe9adeab062b",
+   "date": "2026-12-12T23:10:20Z",
+   "power": "field",
+   "parts": [
+    {
+     "offset": 0,
+     "path": "files/8e5f4b2cbc0a67efb401.bin",
+     "size": 21120,
+     "sha256": "8e5f4b2cbc0a67efb40113b67b9b02ac05b6c10dfbb81c6338d9fb69e3d0f94d",
+     "md5": "c0159b3c6459d7f7af47eca7de755318"
+    },
+    {
+     "offset": 32768,
+     "path": "files/486a122657ec47387a89.bin",
+     "size": 3072,
+     "sha256": "486a122657ec47387a896aed99c4b6a3b4213936f5de7dba80a0f8236621f6bc",
+     "md5": "ad4e25e8ff529acec154cefe1b84db5c"
+    },
+    {
+     "offset": 65536,
+     "path": "files/6b8c12f2b6644fe77cf1.bin",
+     "size": 1456560,
+     "sha256": "6b8c12f2b6644fe77cf1981ef697783d29aed1ec6c808b61955e9cc01d3b0573",
+     "md5": "ec8e75d0f5a4b1ecbd243164f34102ac"
+    }
+   ],
+   "photos": []
+  },
+  {
+   "device": "logic-v2.0",
+   "name": {
+    "en": "Logic v2.0",
+    "cs": "Logic v2.0"
+   },
+   "description": {
+    "en": "RoboticsBrno's Logic v2.0 (ESP32-S3): ten buttons, two LED strips and a buzzer; console over UART",
+    "cs": "Logic v2.0 od RoboticsBrno (ESP32-S3): deset tla\u010d\u00edtek, dva LED p\u00e1sky a bzu\u010d\u00e1k; konzole p\u0159es UART"
+   },
+   "chip": "esp32s3",
+   "root": [
+    "partial",
+    "full-via-computer"
+   ],
+   "flash": {
+    "size": "4MB",
+    "mode": "dio",
+    "freq": "80m"
+   },
+   "psram": false,
+   "commit": "da042d8fad9009b51f816f323b50d901b7ddf7f6",
+   "branch": "main",
+   "version": "0.1.0",
+   "bricks": "51d6c763948129d4bb51a6a934ccfe9adeab062b",
+   "date": "2026-12-12T23:10:20Z",
+   "power": "field",
+   "parts": [
+    {
+     "offset": 0,
+     "path": "files/470e96613245fd0c9ea0.bin",
+     "size": 21120,
+     "sha256": "470e96613245fd0c9ea0a7ebd24f19e744af653bfb6c7fc9ecb62c0104940880",
+     "md5": "49502b8722e2069b87fe13033a1ad8b0"
+    },
+    {
+     "offset": 32768,
+     "path": "files/486a122657ec47387a89.bin",
+     "size": 3072,
+     "sha256": "486a122657ec47387a896aed99c4b6a3b4213936f5de7dba80a0f8236621f6bc",
+     "md5": "ad4e25e8ff529acec154cefe1b84db5c"
+    },
+    {
+     "offset": 65536,
+     "path": "files/fd5f5e54610f4be9d39d.bin",
+     "size": 1456560,
+     "sha256": "fd5f5e54610f4be9d39d4d6c32a60b30d2ea617e44ae95d1d6b5b3bc1ca9a618",
+     "md5": "8a1a2ed4af8078ea0b20bc2021975839"
+    }
+   ],
+   "photos": []
+  },
+  {
+   "device": "semaphore",
+   "name": {
+    "en": "Semaphore",
+    "cs": "Semafor"
+   },
+   "description": {
+    "en": "ESP32-C3 board with lamps; console over USB",
+    "cs": "Deska ESP32-C3 se sv\u011btly; konzole p\u0159es USB"
+   },
+   "chip": "esp32c3",
+   "root": [
+    "partial",
+    "full-via-computer"
+   ],
+   "flash": {
+    "size": "4MB",
+    "mode": "dio",
+    "freq": "80m"
+   },
+   "psram": false,
+   "commit": "56b837bbf3f2b784b13c094af7e8dd55a0db0758",
+   "branch": "main",
+   "version": "0.1.0",
+   "bricks": "51d6c763948129d4bb51a6a934ccfe9adeab062b",
+   "date": "2026-12-12T21:19:46Z",
+   "power": "field",
+   "parts": [
+    {
+     "offset": 0,
+     "path": "files/3dc9d715180a2f5fc03a.bin",
+     "size": 21232,
+     "sha256": "3dc9d715180a2f5fc03a27a44d6dae8fd2767625980773291339df7080764ad1",
+     "md5": "626fc3dda8eb7514ee8a34df3180ddd8"
+    },
+    {
+     "offset": 32768,
+     "path": "files/486a122657ec47387a89.bin",
+     "size": 3072,
+     "sha256": "486a122657ec47387a896aed99c4b6a3b4213936f5de7dba80a0f8236621f6bc",
+     "md5": "ad4e25e8ff529acec154cefe1b84db5c"
+    },
+    {
+     "offset": 65536,
+     "path": "files/cb03b09824ee80581830.bin",
+     "size": 1558048,
+     "sha256": "cb03b09824ee80581830f88304e06c3ba76436c187c6755101b1ddacd0359b5f",
+     "md5": "ed3cdacfa9f931edfff660e45ed79f7e"
+    }
+   ],
+   "photos": []
+  },
+  {
+   "device": "s3-root",
+   "name": {
+    "en": "Root (S3)",
+    "cs": "\u00dast\u0159edna (S3)"
+   },
+   "description": {
+    "en": "ESP32-S3 N16R8 board that can be a full root; console over UART",
+    "cs": "Deska ESP32-S3 N16R8, m\u016f\u017ee b\u00fdt plnou \u00fast\u0159ednou; konzole p\u0159es UART"
+   },
+   "chip": "esp32s3",
+   "root": [
+    "partial",
+    "full"
+   ],
+   "flash": {
+    "size": "16MB",
+    "mode": "dio",
+    "freq": "80m"
+   },
+   "psram": true,
+   "commit": "56b837bbf3f2b784b13c094af7e8dd55a0db0758",
+   "branch": "main",
+   "version": "0.1.0",
+   "bricks": "51d6c763948129d4bb51a6a934ccfe9adeab062b",
+   "date": "2026-12-12T21:19:46Z",
+   "power": "field",
+   "parts": [
+    {
+     "offset": 0,
+     "path": "files/c40d6f22530664e3ab8b.bin",
+     "size": 21120,
+     "sha256": "c40d6f22530664e3ab8ba6d633902b452dd38486b8b7275fa6c637139cc202de",
+     "md5": "e2102f5fcad1916f31b791690f6c6b12"
+    },
+    {
+     "offset": 32768,
+     "path": "files/413f8317e6de421c649d.bin",
+     "size": 3072,
+     "sha256": "413f8317e6de421c649dd2f4b7e8fa18776b7fadcb5ee4188a5e176e9967dbbf",
+     "md5": "77314a6cc4f1739079c127336ab1dd95"
+    },
+    {
+     "offset": 65536,
+     "path": "files/6846a7c8f1f28c66bc59.bin",
+     "size": 1674688,
+     "sha256": "6846a7c8f1f28c66bc59a6b388faf996028d61b6e9ad5571495d2c88b953123a",
+     "md5": "980031b8f42715b51083a32ded80e833"
+    }
+   ],
+   "photos": []
+  },
+  {
+   "device": "robodeck",
+   "name": {
+    "en": "RoboDeck",
+    "cs": "RoboDeck"
+   },
+   "description": {
+    "en": "RoboticsBrno's RoboDeck (ESP32-S3 Saturn board): a 64\u00d764 LED panel, BOOT and a D-pad module; console over UART",
+    "cs": "RoboDeck od RoboticsBrno (deska Saturn s ESP32-S3): LED panel 64\u00d764, tla\u010d\u00edtko BOOT a modul D-pad; konzole p\u0159es UART"
+   },
+   "chip": "esp32s3",
+   "root": [
+    "partial",
+    "full-via-computer"
+   ],
+   "flash": {
+    "size": "4MB",
+    "mode": "dio",
+    "freq": "80m"
+   },
+   "psram": false,
+   "commit": "56b837bbf3f2b784b13c094af7e8dd55a0db0758",
+   "branch": "main",
+   "version": "0.1.0",
+   "bricks": "51d6c763948129d4bb51a6a934ccfe9adeab062b",
+   "date": "2026-12-12T21:19:46Z",
+   "power": "field",
+   "parts": [
+    {
+     "offset": 0,
+     "path": "files/f1c10a7330c650ecfde7.bin",
+     "size": 21120,
+     "sha256": "f1c10a7330c650ecfde7ee266ef789d2d65d1b375e06cbda713889596f46e17b",
+     "md5": "4ac3e067d768a35d6c60a4c7a87a7c19"
+    },
+    {
+     "offset": 32768,
+     "path": "files/486a122657ec47387a89.bin",
+     "size": 3072,
+     "sha256": "486a122657ec47387a896aed99c4b6a3b4213936f5de7dba80a0f8236621f6bc",
+     "md5": "ad4e25e8ff529acec154cefe1b84db5c"
+    },
+    {
+     "offset": 65536,
+     "path": "files/a2f52784e24552ffc2df.bin",
+     "size": 1420288,
+     "sha256": "a2f52784e24552ffc2dfdbce8d2617a622f8003c36431ddb6e063c4221e474ad",
+     "md5": "5a6c48164f756b203a846de80c29c7a9"
+    }
+   ],
+   "photos": []
+  },
+  {
+   "device": "rg_box",
+   "name": {
+    "en": "RG box",
+    "cs": "RG box"
+   },
+   "description": {
+    "en": "ESP32 box of the routing game: touch screen, card reader, speaker",
+    "cs": "Krabi\u010dka ESP32 ze sm\u011brovac\u00ed hry: dotykov\u00e1 obrazovka, \u010dte\u010dka karet, reproduktor"
+   },
+   "chip": "esp32",
+   "root": [
+    "partial"
+   ],
+   "flash": {
+    "size": "4MB",
+    "mode": "dio",
+    "freq": "40m"
+   },
+   "psram": false,
+   "commit": "56b837bbf3f2b784b13c094af7e8dd55a0db0758",
+   "branch": "main",
+   "version": "0.1.0",
+   "bricks": "51d6c763948129d4bb51a6a934ccfe9adeab062b",
+   "date": "2026-12-12T21:19:46Z",
+   "power": "field",
+   "parts": [
+    {
+     "offset": 4096,
+     "path": "files/c635efb1b90626358802.bin",
+     "size": 26176,
+     "sha256": "c635efb1b9062635880202f258ea50f0c94ae7bff15476e26fac371233f181c8",
+     "md5": "7721bccab35b2078ee93a5287bd05f28"
+    },
+    {
+     "offset": 32768,
+     "path": "files/3389f2f2b76a8ae673f0.bin",
+     "size": 3072,
+     "sha256": "3389f2f2b76a8ae673f06ca9d1f7bea7c1d6765399f6c5d22df68754cd759022",
+     "md5": "bd638185dd6aaca6dc0f1e99f044023d"
+    },
+    {
+     "offset": 65536,
+     "path": "files/1327fecb77f6a67cc47d.bin",
+     "size": 2044704,
+     "sha256": "1327fecb77f6a67cc47d54c3e897b23ef2da761cbb7e45f6ff7705ed3adfd906",
+     "md5": "ae45bb27d37a77b3937c004708f74abb"
+    }
+   ],
+   "photos": []
+  },
+  {
+   "device": "logic-v2.1",
+   "name": {
+    "en": "Logic v2.1",
+    "cs": "Logic v2.1"
+   },
+   "description": {
+    "en": "RoboticsBrno's Logic v2.1 (ESP32-S3): ten buttons, two LED strips and a buzzer; console over UART",
+    "cs": "Logic v2.1 od RoboticsBrno (ESP32-S3): deset tla\u010d\u00edtek, dva LED p\u00e1sky a bzu\u010d\u00e1k; konzole p\u0159es UART"
+   },
+   "chip": "esp32s3",
+   "root": [
+    "partial",
+    "full-via-computer"
+   ],
+   "flash": {
+    "size": "4MB",
+    "mode": "dio",
+    "freq": "80m"
+   },
+   "psram": false,
+   "commit": "56b837bbf3f2b784b13c094af7e8dd55a0db0758",
+   "branch": "main",
+   "version": "0.1.0",
+   "bricks": "51d6c763948129d4bb51a6a934ccfe9adeab062b",
+   "date": "2026-12-12T21:19:46Z",
+   "power": "field",
+   "parts": [
+    {
+     "offset": 0,
+     "path": "files/e1db484146e2aa4a1794.bin",
+     "size": 21120,
+     "sha256": "e1db484146e2aa4a17943b513cc57c26c9a2a79f48e039983f2c976433ba18f8",
+     "md5": "be6002ea05b21fbc8d0660c4cbed70b1"
+    },
+    {
+     "offset": 32768,
+     "path": "files/486a122657ec47387a89.bin",
+     "size": 3072,
+     "sha256": "486a122657ec47387a896aed99c4b6a3b4213936f5de7dba80a0f8236621f6bc",
+     "md5": "ad4e25e8ff529acec154cefe1b84db5c"
+    },
+    {
+     "offset": 65536,
+     "path": "files/4462d070d77b01c91afa.bin",
+     "size": 1456096,
+     "sha256": "4462d070d77b01c91afa75198178ba700720f2f2b2606339e3d41a2d314e7f18",
+     "md5": "b5f6805d3015ff29517d75011bad588c"
+    }
+   ],
+   "photos": []
+  },
+  {
+   "device": "logic-v2.0",
+   "name": {
+    "en": "Logic v2.0",
+    "cs": "Logic v2.0"
+   },
+   "description": {
+    "en": "RoboticsBrno's Logic v2.0 (ESP32-S3): ten buttons, two LED strips and a buzzer; console over UART",
+    "cs": "Logic v2.0 od RoboticsBrno (ESP32-S3): deset tla\u010d\u00edtek, dva LED p\u00e1sky a bzu\u010d\u00e1k; konzole p\u0159es UART"
+   },
+   "chip": "esp32s3",
+   "root": [
+    "partial",
+    "full-via-computer"
+   ],
+   "flash": {
+    "size": "4MB",
+    "mode": "dio",
+    "freq": "80m"
+   },
+   "psram": false,
+   "commit": "56b837bbf3f2b784b13c094af7e8dd55a0db0758",
+   "branch": "main",
+   "version": "0.1.0",
+   "bricks": "51d6c763948129d4bb51a6a934ccfe9adeab062b",
+   "date": "2026-12-12T21:19:46Z",
+   "power": "field",
+   "parts": [
+    {
+     "offset": 0,
+     "path": "files/af229eaebfb3d1bb66ce.bin",
+     "size": 21120,
+     "sha256": "af229eaebfb3d1bb66cebb3c3e4a3a95ff67f8c197159cb40a95beae73e841f5",
+     "md5": "3ab1a575c3f4373d961f2424e0030f89"
+    },
+    {
+     "offset": 32768,
+     "path": "files/486a122657ec47387a89.bin",
+     "size": 3072,
+     "sha256": "486a122657ec47387a896aed99c4b6a3b4213936f5de7dba80a0f8236621f6bc",
+     "md5": "ad4e25e8ff529acec154cefe1b84db5c"
+    },
+    {
+     "offset": 65536,
+     "path": "files/32de1ba8c495c70aeae6.bin",
+     "size": 1456096,
+     "sha256": "32de1ba8c495c70aeae66f960d75b5bae63f7633bfd3f930c7018ec6061bd64c",
+     "md5": "33bbaaa91e4f697d98d5ed57e716f26b"
+    }
+   ],
+   "photos": []
+  }
+ ]
+}

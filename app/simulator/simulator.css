@@ -1,0 +1,14 @@
+/* What a simulated game adds to the admin's page. */
+.simulating :is(#no-picture,#switch-mode){display:none}
+#tool-speed{font-size:13px;font-weight:700}
+#tool-view[aria-pressed=true]{background:#ffffff38}
+#simulated-time{font-size:13px;font-variant-numeric:tabular-nums;padding:0 6px;min-width:44px;text-align:center}
+
+.simulating:not(.root-view) .dot::before{background:var(--kind,var(--calm-dot))}
+.simulating:not(.root-view) :is(.dot[hidden],#map-unlocated){display:none}
+.simulating .dot.busy::before{box-shadow:0 0 0 1px #0007,0 0 0 5px color-mix(in srgb,var(--kind) 45%,transparent)}
+.simulating:not(.root-view) .dot.taken{cursor:grab;z-index:2}.simulating:not(.root-view) .dot.taken::before{box-shadow:0 0 0 3px #2f6fd0,0 0 0 5px white}
+.simulated .hint:empty{display:none}.controls{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 8px}.controls button{touch-action:none}
+.controls .icon[aria-pressed=true]{background:#2f6fd0;color:white}.hold.on{background:var(--green-fill);color:white}
+.controls .card.armed{background:#e3b81f;color:#1b1b1b}
+.simulated .stopped:empty{display:none}.simulated .stopped{margin:0 0 8px;color:var(--red);overflow-wrap:anywhere}

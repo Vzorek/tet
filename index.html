@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Tet</title>
+<script>try{var c=localStorage.getItem('bricks-theme')}catch{}document.documentElement.dataset.theme=c||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light')</script>
+<link rel="stylesheet" href="./style.css"><link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="./icon-192.png"></head>
+<body>
+<header><strong>Tet</strong><h1 data-t="heading"></h1><button id="kept" class="icon"></button><a id="app" class="icon" href="app/" data-icon="app" data-title="toApp"></a><button id="language" class="icon" data-title="inOther"></button><button id="theme" class="icon"></button></header>
+<main>
+<section id="work">
+<div id="state" role="status"><span id="sign"></span><div><h2 id="title"></h2><p id="words"></p></div></div>
+<div id="bar" role="progressbar" hidden><i></i></div>
+<div id="asking" hidden><button id="yes" class="danger"></button><button id="no" class="secondary" data-t="cancel"></button></div>
+<button id="go"></button>
+</section>
+<section id="what">
+<div id="devices" role="radiogroup" data-label="device" hidden></div>
+<h2 id="device-name"></h2>
+<p><select id="version" data-label="version" hidden></select><span id="version-text"></span> <span id="chip"></span> <span id="power"></span> <span id="untested" hidden></span> <a id="notices" class="icon" data-icon="notices" data-title="notices" target="_blank" rel="noopener" hidden></a></p>
+<label><input id="wipe" type="checkbox"><span data-t="wipe"></span></label>
+</section>
+<section id="done" hidden><h2><span data-t="doneList"></span> <span id="count"></span></h2><ol></ol></section>
+<details id="log"><summary data-t="log"></summary>
+<div id="log-tools"><button id="console" class="icon"></button><button id="reset" class="icon" data-icon="restart" data-title="reset"></button><span></span><button id="copy" class="icon" data-icon="copy" data-title="copy"></button><button id="clear" class="icon" data-icon="bin" data-title="clear"></button></div>
+<pre id="lines" tabindex="0" data-label="log"></pre>
+<form id="typing" hidden><input id="command" autocomplete="off" autocapitalize="none" spellcheck="false" data-label="command" data-as="command"><button class="icon" data-icon="send" data-title="send"></button></form>
+<label><span data-t="speed"></span><select id="speed"><option>921600<option selected>460800<option>115200</select></label>
+</details>
+</main>
+<script type="module" src="./app.js"></script></body></html>
