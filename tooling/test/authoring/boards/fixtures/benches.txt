@@ -1,0 +1,14 @@
+c3-1           free
+               group: radio
+               arch=riscv console=usbjtag family=esp32 host=bench jtag=builtin net=bt net=wifi soc=esp32c3
+               ESP32-C3 board 1 on bench
+c3-2           held by someone (12m left)
+               group: radio
+               arch=riscv console=usbjtag family=esp32 host=bench jtag=builtin net=bt net=wifi soc=esp32c3
+               ESP32-C3 board 2 on bench
+esp32s3-n16r8  free
+               arch=xtensa console=uart family=esp32 flash=16mb host=bench net=bt net=wifi psram=octal soc=esp32s3
+               ESP32-S3-DevKitC-1 N16R8, 16 MiB flash and 8 MiB octal PSRAM, UART console
+nxp-mcxn947    free
+               console=uart host=bench soc=mcxn947
+               NXP FRDM-MCXN947 via onboard MCU-LINK CMSIS-DAP probe

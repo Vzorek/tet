@@ -3,7 +3,8 @@
 The RoboDeck is the product of RoboticsBrno's RoboCamp 2026: a Saturn board (ESP32-S3), an RP-HUB75 display board
 (RP2350) and a 64×64 RGB HUB75 LED panel, in a wooden frame. It is modular: further inputs and outputs are PMOD modules
 plugged into the Saturn. Everything here comes from RoboticsBrno's repositories (and the Jaculus libraries their camp
-documentation uses), read at the commits given. Nothing here was checked on a device.
+documentation uses), read at the commits given. On a deck, Tet's firmware boots, plays over the radio and draws on the panel the right way up;
+its buttons were not pressed yet, and nothing here was measured.
 
 ## Sources
 
@@ -33,7 +34,8 @@ packages are the only working host-side code for the display link found.
 - **Chip**: ESP32-S3, module ESP32-S3-WROOM-1-N16R8 (`jlc/bom.csv`, LCSC C2913202): 16 MB flash, 8 MB octal PSRAM.
 - **USB**: a USB-C at the ESP32-S3's own USB (GPIO 19, 20), and a micro-USB through a CP2102N bridge to UART0 (GPIO 43
   TX, 44 RX) with auto-reset into the bootloader (transistors on EN and GPIO 0). RoboCamp-2026's FAQ advises the micro-USB
-  when a program has broken the ESP32's own USB.
+  when a program has broken the ESP32's own USB. Tet's console is the micro-USB one; a build with `usb-console.defaults`
+  (`-DSDKCONFIG_DEFAULTS="sdkconfig.defaults;usb-console.defaults"`) has it at the USB-C.
 - **Power**: 5 V from either USB; a 3.3 V regulator (SGM2212-3.3), "+3V3 current limit: 800mA total" on the silkscreen.
   No battery, no battery measurement found.
 - **Buttons**: BOOT on GPIO 0 (to ground when pressed, 10k pull-up R1, 100 nF), EN (reset). No other button on the board.

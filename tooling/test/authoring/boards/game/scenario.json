@@ -1,0 +1,21 @@
+{
+  "seed": 3,
+  "duration": 76000,
+  "devices": [
+    { "name": "Root", "className": "game", "x": 10, "y": 10 },
+    { "name": "A", "className": "cutter", "x": 12, "y": 10, "values": { "team": 1 }, "deviceType": "semaphore" },
+    { "name": "B", "className": "cutter", "x": 13, "y": 10, "values": { "team": 2 }, "deviceType": "logic-v2.1" },
+    { "name": "C", "className": "cutter", "x": 14, "y": 11, "values": { "team": 3 }, "deviceType": "rg_box" },
+    { "name": "D", "className": "cutter", "x": 15, "y": 11, "values": { "team": 4 }, "deviceType": "robodeck" }
+  ],
+  "actions": [
+    { "time": 1000, "type": "command", "name": "start" },
+    { "time": 3000, "type": "input", "device": 1, "name": "tap" },
+    { "time": 3500, "type": "input", "device": 2, "name": "right_enter_clicked" },
+    { "time": 4000, "type": "input", "device": 3, "name": "primary" },
+    { "time": 4500, "type": "input", "device": 4, "name": "up_clicked" },
+    { "time": 8000, "type": "input", "device": 0, "name": "tap" },
+    { "time": 12000, "type": "input", "device": 1, "name": "tap" },
+    { "time": 72000, "type": "input", "device": 1, "name": "tap" }
+  ]
+}

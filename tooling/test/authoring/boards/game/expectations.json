@@ -1,0 +1,10 @@
+[
+  { "action": 1, "accepted": true },
+  { "action": 2, "accepted": true },
+  { "action": 3, "accepted": true },
+  { "action": 4, "accepted": true },
+  { "action": 5, "accepted": true },
+  { "action": 6, "accepted": false },
+  { "action": 7, "accepted": true },
+  { "device": 0, "field": "shown", "equals": "pile=5 storm=0" }
+]
