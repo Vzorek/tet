@@ -166,7 +166,7 @@ function sideShown(name, open) { $(name).hidden = !open; $('toggle-' + name).set
 for (const name of ['devices', 'panel']) $('toggle-' + name).onclick = () => side(name, $(name).hidden);
 for (const item of document.querySelectorAll('[data-close]')) item.onclick = () => { side(item.dataset.close, false); $('toggle-' + item.dataset.close).focus(); };
 /// The sidebars as they were left on this browser: first, the devices and not the details. Where the screen is narrow, none.
-function layout() { sideShown('devices', !narrow.matches && kept.get('bricks-side-devices') !== 'closed'); sideShown('panel', !narrow.matches && kept.get('bricks-side-panel') === 'open'); }
+function layout() { sideShown('devices', !narrow.matches && kept.get('bricks-side-devices') !== 'closed'); sideShown('panel', preparing() || !narrow.matches && kept.get('bricks-side-panel') === 'open'); }
 narrow.addEventListener('change', layout);
 /// A sidebar's edge can be dragged, or moved with the arrow keys; double-clicked, it goes back. Its width is kept on this browser.
 for (const [name, way] of [['devices', 1], ['panel', -1]]) {

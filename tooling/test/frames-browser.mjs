@@ -102,6 +102,10 @@ try {
   await shows(app, "#real-devices", "prepare");
   assert.equal(await app.frameLocator("#real-devices").locator("#panel").isVisible(), true, "the app's Prepare has its panel");
   await app.close();
+  const admin = await late(host.origin + "/admin/", (page) => page.evaluate(() => { location.hash = "prepare"; }));
+  await admin.locator("body.setting[data-ready]").waitFor();
+  assert.equal(await admin.locator("#panel").isVisible(), true, "the admin page's Prepare has its panel");
+  await admin.close();
 
   // An agent's session, whose game ran before the page opened.
   agentHost = await serve(new Workspace(root), { session: "agent" });
