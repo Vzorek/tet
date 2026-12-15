@@ -531,7 +531,7 @@ void late_storm_and_pause(const std::vector<std::uint8_t>& package) {
 }
 
 /// The lasting-storm farm's state words, its fields in name order.
-enum : std::size_t { StormEnds, FogEnds, Crop, StormStarts };
+enum : std::size_t { StormEnds, FogEnds, Crop, Rings, StormStarts };
 
 /// The newest timeline event the root sent, not one prepared ahead: its index in the timeline.
 std::size_t newest_event(Field& field) {
@@ -670,7 +670,15 @@ void lasting_storms(const std::vector<std::uint8_t>& package) {
     require(field.value(Ann, StormStarts) == 7, "on Ann too, out of reach");
     require(field.settle([&] { return field.value(Ann, StormEnds) == 7 && field.value(Ben, StormEnds) == 7; }, 5000ms),
             "and ends by her clock");
-    std::cout << "lasting storms: start, end, early end, extension, late, reboot and prepared, each once\n";
+
+    // The schedule's bell at 320 s, prepared too, though it does not last: Ann, still out of reach, rings it then.
+    require(field.value(Ann, Rings) == 0, "no bell before its time");
+    require(field.settle([&] { return field.value(Ann, Rings) == 2 && field.value(Ben, Rings) == 2; }, 30'000ms),
+            "the prepared bell rings on Ann out of reach, and on Ben");
+    field.restart(Ann);
+    field.pass(2000ms);
+    require(field.value(Ann, Rings) == 2, "once, also after a reboot");
+    std::cout << "lasting storms: start, end, early end, extension, late, reboot and prepared, each once; a prepared bell\n";
 }
 
 using Status = tet::partial::Corrections::Status;

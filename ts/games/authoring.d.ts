@@ -471,7 +471,7 @@ export declare function sinceStart(seconds: number | ReadableU32Field): Schedule
 /**
  * A step of the game's schedule: a start, a pause, or provisioning's begin or end, which may be `prepared`, written into
  * the timeline ahead, if a start or a pause; or one of the game's timeline events, sent as a rule of the game sends it,
- * also `prepared` if it lasts, so that every device applies it at its time by its own clock.
+ * also `prepared`, so that every device applies it at its time by its own clock.
  */
 export type ScheduleStep =
   | { readonly do: "start" | "pause" | "provision" | "endProvision"; readonly at: ScheduleTime; readonly prepared?: boolean }

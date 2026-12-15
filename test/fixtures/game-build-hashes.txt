@@ -145,17 +145,18 @@ ghostbuster/adapter-ghost-generic.js 86d0fe4690c5f4ebf0bcd111a73f359399ece139a1a
 ghostbuster/adapter-pack-semaphore.js 5e562b569f821f57b743c22332820c1b31bbe21b9ce277d88f20dfe1caa9cd03
 ghostbuster/adapter-pack-generic.js 14f3dec50bbba75775250337b164b830f75759eb7a3a27039739f7933d07eeac
 ghostbuster/package.bin 6372029054613de555ff523e48cc6b07dfdf26a0b5421d86fca0348501f7effe
-lasting-storm message GAME1015 ts/games/lasting-storm/game.ts:9:22 The timeline holds at least 130 timeline events of the widest type, "storm" (10 bytes each), in 1305 bytes (1357 less up to 52 for the game's schedule); each organizer pause and resume takes 12 of them.
-lasting-storm message GAME1031 ts/games/lasting-storm/game.ts:17:27 Nothing reads field "ends" of class "farm": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
-lasting-storm message GAME1031 ts/games/lasting-storm/game.ts:17:69 Nothing reads field "fogEnds" of class "farm": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
-lasting-storm message GAME1031 ts/games/lasting-storm/game.ts:18:56 Nothing reads field "starts" of class "farm": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
-lasting-storm warning GAME1015 ts/games/lasting-storm/game.ts:10:20 Timeline event "fog" may be pushed an unbounded number of times in one session (after fog [game.ts:13] emit "fog", a later root input can emit "fog" again); once the timeline is full the root refuses further pushes and the game goes on without them. Only the organizer's inputs push it: about 145 fit.
-lasting-storm warning GAME1015 ts/games/lasting-storm/game.ts:9:22 Timeline event "storm" may be pushed an unbounded number of times in one session (after longStorm [game.ts:12] emit "storm", a later root input can emit "storm" again); once the timeline is full the root refuses further pushes and the game goes on without them.
-lasting-storm/class-1.js a00181620234c894f7b252d4d2e63b23502e928595f905a8b525221f64671e42
-lasting-storm/class-2.js d39ac1995ec0c793685da5161660823df4cc24569191e146793f0a79c70c4321
-lasting-storm/adapter-game-generic.js f92dffe9d3b048dfef64b3bf187ee63c71ba87225f3f2d63bd094ed2a2c670de
-lasting-storm/adapter-farm-generic.js 54bb31c027f5c7aa655df5fa331a5c05db74992d837dea45ef54ee8200f2b480
-lasting-storm/package.bin 777a4b73b695e0936d0369ab4f628eb8735e30c70c573013e67914c40a25db59
+lasting-storm message GAME1015 ts/games/lasting-storm/game.ts:9:22 The timeline holds at least 125 timeline events of the widest type, "storm" (10 bytes each), in 1257 bytes (1357 less up to 100 for the game's schedule); each organizer pause and resume takes 12 of them.
+lasting-storm message GAME1031 ts/games/lasting-storm/game.ts:18:27 Nothing reads field "ends" of class "farm": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
+lasting-storm message GAME1031 ts/games/lasting-storm/game.ts:18:69 Nothing reads field "fogEnds" of class "farm": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
+lasting-storm message GAME1031 ts/games/lasting-storm/game.ts:19:55 Nothing reads field "rings" of class "farm": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
+lasting-storm message GAME1031 ts/games/lasting-storm/game.ts:20:13 Nothing reads field "starts" of class "farm": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
+lasting-storm warning GAME1015 ts/games/lasting-storm/game.ts:10:20 Timeline event "fog" may be pushed an unbounded number of times in one session (after fog [game.ts:14] emit "fog", a later root input can emit "fog" again); once the timeline is full the root refuses further pushes and the game goes on without them. Only the organizer's inputs push it: about 139 fit.
+lasting-storm warning GAME1015 ts/games/lasting-storm/game.ts:9:22 Timeline event "storm" may be pushed an unbounded number of times in one session (after longStorm [game.ts:13] emit "storm", a later root input can emit "storm" again); once the timeline is full the root refuses further pushes and the game goes on without them.
+lasting-storm/class-1.js f2f97da7d6cfa0eb9b6627f9c6a03346ceb6489c5b733be2af111ae904cf52a8
+lasting-storm/class-2.js ac82bbb3a3297d2d1399b596e7b7627b4e7985cb0da8e362bb3ecde448f87898
+lasting-storm/adapter-game-generic.js 8b364d8ed7985ee9413ada43eb5698a088887bb46a65234c754bd0f2ba3bb853
+lasting-storm/adapter-farm-generic.js 1e8703f6499c8343662dac58fffe4b3441708861fa408884fad92a9a2c7272eb
+lasting-storm/package.bin 457193e0d596bb2dfb759d623e12559c42c60894d1af4eede33f307104b3bc49
 late-storm message GAME1015 ts/games/late-storm/game.ts:8:22 The timeline holds at least 169 timeline events of the widest type, "storm" (8 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
 late-storm warning GAME1015 ts/games/late-storm/game.ts:8:22 Timeline event "storm" may be pushed an unbounded number of times in one session (after calm [game.ts:11] emit "storm", a later root input can emit "storm" again); once the timeline is full the root refuses further pushes and the game goes on without them. Only the organizer's inputs push it: about 169 fit.
 late-storm warning GAME1034 ts/games/late-storm/game.ts:9:14 This request rule runs at most 100 times in a session: it adds 1 to calls, which starts at 0 and only grows (organizer corrections aside), and its guard needs calls at most 99. After that it does nothing. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and calls stops at 100.

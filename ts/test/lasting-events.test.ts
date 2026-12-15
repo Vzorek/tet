@@ -103,6 +103,11 @@ test("the schedule sends a lasting event prepared", async () => {
   await built(game(reactions, undefined, `, schedule: [{ send: storm.send({ zone: 1 }), at: gameTime(60), prepared: true }]`));
 });
 
+test("the schedule sends any timeline event prepared whose data a device can hold", async () => {
+  await built(game(`farm.on(storm, farm.state.local.grain.set(0));`, `{ zone: event.u32(0, 1) }`,
+    `, schedule: [{ send: storm.send({ zone: 1 }), at: gameTime(60), prepared: true }]`));
+});
+
 test("GAME1036: what a lasting event cannot be", async () => {
   await refused(game(reactions, `{ zone: event.u32(0, 1) }, { lasts: 1500 }`), /whole seconds/);
   await refused(game(`farm.on(storm.start, farm.state.local.grain.set(0));`, `{ length: event.u32(0, 1) }, { lasts: seconds(5) }`),
@@ -116,6 +121,8 @@ test("GAME1036: what a lasting event cannot be", async () => {
 farm.every(1000, farm.state.local.grain.add(1)).precondition(storm.active());`, `{ zone: event.u32(0, 1) }`), /never active/);
   await refused(game(`farm.on(storm.start, farm.state.local.grain.set(0));
 farm.every(1000, farm.state.local.grain.add(1)).precondition(storm.active({ nothing: 1 } as any));`), /has no "nothing"/);
-  await refused(game(`farm.on(storm, farm.state.local.grain.set(0));`, `{ zone: event.u32(0, 1) }`,
-    `, schedule: [{ send: storm.send({ zone: 1 }), at: gameTime(60), prepared: true }]`), /Only a lasting timeline event is sent prepared/);
+  await refused(game(`farm.on(storm, farm.state.local.grain.set(0));`,
+    `{ a: event.u32(0, 0xffffffff), b: event.u32(0, 0xffffffff), c: event.u32(0, 0xffffffff), d: event.u32(0, 0xffffffff), e: event.u32(0, 1) }`,
+    `, schedule: [{ send: storm.send({ a: 1, b: 1, c: 1, d: 1, e: 1 }), at: gameTime(60), prepared: true }]`),
+    /A prepared timeline event's data takes at most 16 bytes/);
 });

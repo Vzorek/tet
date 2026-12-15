@@ -3817,9 +3817,11 @@ function readClasses(
             fail(send, `Timeline event "${note.name}" is declared once, so the schedule does not send it: the build proves ` +
               "once only of the game's rules. Drop once, or send it from a rule.");
           }
-          // A prepared one waits on every device until its time, its data held as a lasting one's are.
-          if (prepared && note.lasts === undefined) {
-            fail(preparedNode, `Only a lasting timeline event is sent prepared; "${note.name}" does not last.`, lastingCode);
+          // A prepared one waits on every device until its time, its data held among the events underway.
+          const width = note.data.reduce((sum, datum) => sum + datum.count * valueWidth(datum.max), 0);
+          if (prepared && width > maxLastingDataBytes) {
+            fail(preparedNode, `A prepared timeline event's data takes at most ${maxLastingDataBytes} bytes, as each device ` +
+              `holds it until its time; "${note.name}" takes ${width}.`, lastingCode);
           }
           game.operations.push({
             name: `schedule ${index}`, key: `schedule ${index}`, predicate: 0, sourceNode: nodeOf(send), captures: [],
