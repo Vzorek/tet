@@ -2,7 +2,6 @@
  "property": "differential",
  "found": "The engine and the reference differ:",
  "seed": 0,
- "known": "F1",
  "value": {
   "game": {
    "root": "partial",

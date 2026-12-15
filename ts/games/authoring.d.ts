@@ -1691,7 +1691,10 @@ export interface Rule<S extends AnyGroups, I extends ParamMap, E> {
   postcondition(test: Guard<CallbackPredicate<S, I, E>>, merge?: Handler<Callback<S, I, E>>, application?: Application): Rule<S, I, E>;
 }
 declare const timerBrand: unique symbol;
-/** A class's timer: its event happens at its time, made by the device itself, with no inputs. */
+/**
+ * A class's timer: its event happens at its time, made by the device itself, with no inputs. If its rule is refused then,
+ * the timer is spent: the rule does not run later, when its condition comes to hold.
+ */
 export interface Timer {
   readonly [timerBrand]: true;
   /**

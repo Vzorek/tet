@@ -89,6 +89,10 @@ NOTE: when two devices of one class meet, only the one with the lower id runs th
 - **`<timer>.start(<delay>)`**: at least a second, or a param. Starting again begins anew.
 - **`<timer>.cancel()`**
 
+A timer's rule has one chance, when the timer runs out. If its precondition fails then, no arm of its `guards` or `match` holds, or its action does not fit (a full `stack`, a transaction's request past a field's limit), the timer is spent: the rule does not run later, when the condition comes to hold. To go on without it, give the action an `else`, or start the timer again.
+
+What passes by itself only holds the rule up, and it runs right after: a pause, a test that a trade's held part leaves open ([transactions](#transactions)), numbers such a part reserves, 64 requests the root has not acknowledged. So does, until the state lets it run, an action refused by its [postcondition](state.md#postconditiontest-merge-application) or inside a [JS callback](screens.md#javascript-in-rules).
+
 ```ts
 const rest = player.timer("rest");
 player.on("sleep", rest.start(seconds(30)));

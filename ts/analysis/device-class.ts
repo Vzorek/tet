@@ -13,6 +13,7 @@ import {
 } from "./game-model.js";
 import { deviceLimits } from "./device-limits.js";
 import { familyMembers, interfaceNames } from "./device-types.js";
+import { misfit } from "./spent-timers.js";
 import { neverTaken, pendArmWarning, unreachableArmCode, unreachableArms } from "./unreachable-arms.js";
 import { frameProblems, partialFrames } from "./partial-frames.js";
 import { maxId, valueWidth } from "./layout.js";
@@ -3881,7 +3882,36 @@ function readClasses(
           attempt(() => failUnstarted(callOf(events.get(names.find(key => eventOf(key) === name)!)!.args[0])!, name));
         }
       }
+      if (!refusals.any && !game.guest) for (const [timer, due] of dueFields) spendRefused(timer, due);
     };
+
+    /**
+     * The events that spend timer `timer` when its rule is refused, so that it does not fire once the rule's condition
+     * comes to hold (docs/rules.md#timers): before each arm whose action may not fit, one for when it does not; after
+     * the last arm, unless one always holds, one for when none does. A rule that cannot be refused has none.
+     */
+    function spendRefused(timer: string, due: number): void {
+      const dueTest = (code: number) => game.predicates[code - 1].source === "due";
+      const codes = game.operations.flatMap((item, index) => item.due === due ? [index + 1] : []);
+      const first = game.operations[codes[0] - 1];
+      const spending = (key: string, given: Partial<Operation>) => game.operations.push({
+        name: `${timer}: refused`, key: `${timer}: refused${key}`, predicate: 0, sourceNode: first.sourceNode, event: timer,
+        apply: [{ code: due, kind: "set", value: 0 }], reconcile: [], rejectOnSubmit: true, timed: true, due, ...given,
+      });
+      const chain = codes.flatMap(code => {
+        const { predicate, predicates, captures } = game.operations[code - 1];
+        if (misfit(game, game.operations[code - 1]) === undefined) return [code];
+        return [spending(` ${code}`, { predicate, predicates, captures, spends: { of: code } }), code];
+      });
+      const tests = codes.map(code => game.operations[code - 1].predicates ?? [game.operations[code - 1].predicate]);
+      if (tests.every(list => !list.every(dueTest))) chain.push(spending("", { predicate: tests[0].find(dueTest)!, spends: {} }));
+      if (chain.length === codes.length) return;
+      for (const [index, code] of chain.entries()) {
+        const operation = game.operations[code - 1];
+        delete operation.next;
+        if (index + 1 < chain.length) operation.next = chain[index + 1];
+      }
+    }
 
     /**
      * This class's parts in transactions, by code and role: the responder's rule, the initiator's on a yes and on an

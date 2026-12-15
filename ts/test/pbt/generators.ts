@@ -199,14 +199,7 @@ function deviceClass(g: G, names: Names, index: number, root: Game["root"], opti
   const buttons = int(g, 1, Math.max(1, maxRules - inputs.length - timers.length));
   for (let i = 0; i < buttons; i++) cls.rules.push(rule(g, scope(), { k: "button", name: names.next("e") }));
   for (const item of inputs) cls.rules.push(rule(g, scope(item), { k: "input", input: item.name }));
-  for (const timer of timers) {
-    // A timer's rule refused when it falls due stays pending, and runs once its condition holds (F1 of the report): the
-    // reference does not model when, so in a differential game a timer's rule always applies.
-    if (!differential) { cls.rules.push(rule(g, scope(), { k: "timer", timer })); continue; }
-    const list = acts(g, scope(), 1);
-    if (list.length === 1 && list[0].k === "branch") list.push(act(g, { ...scope(), timers: [] }, 0));
-    cls.rules.push({ trigger: { k: "timer", timer }, body: { k: "acts", acts: list } });
-  }
+  for (const timer of timers) cls.rules.push(rule(g, scope(), { k: "timer", timer }));
   const ticks = int(g, 0, chance(g, 50) ? 0 : 2);
   // A tick that starts a timer would have it fall due on a tick's time, which the reference cannot order.
   for (let i = 0; i < ticks; i++) {

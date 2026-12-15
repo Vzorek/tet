@@ -916,7 +916,8 @@ export const neverHoldsCode = 1020;
 function inputPlaces(game: GameModel): { node?: ts.Node; guarded: boolean }[] {
   const rule = (node: ts.Node | undefined) => (arm: RuleArm) => ({ node, guarded: arm.predicates.length > 0 });
   return [
-    ...game.operations.map(operation =>
+    // One that spends a refused timer has no condition of the author's.
+    ...game.operations.map(operation => operation.spends ? { guarded: false } :
       ({ node: operation.armNode ?? operation.sourceNode, guarded: operationPredicates(game, operation).length > 0 })),
     ...(game.requests ?? []).flatMap(request => ruleArms(request).map(rule(request.sourceNode))),
     ...(game.reactions ?? []).flatMap(reaction => ruleArms(reaction).map(rule(reaction.sourceNode))),

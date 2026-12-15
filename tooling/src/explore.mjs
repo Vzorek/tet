@@ -247,8 +247,9 @@ export async function explore(module, built, files, { seeds, minutes, libraries 
       game.dispose();
     }
   }
-  // A change of a runtime param is the organizer's, who does nothing here.
-  const neverAccepted = [...rules].filter(([key, { rule }]) => !applied.has(key) && !rule.startsWith("param_")).map(([, rule]) => rule);
+  // A change of a runtime param is the organizer's, who does nothing here; a timer that runs out refused is spent by an
+  // event the build made.
+  const neverAccepted = [...rules].filter(([key, { rule }]) => !applied.has(key) && !rule.startsWith("param_") && !rule.endsWith(":_refused")).map(([, rule]) => rule);
   const failing = new Set(["hardError", "invariant", "engine", "players", "journal"]);
   return {
     ok: !findings.some((f) => failing.has(f.kind)),

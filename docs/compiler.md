@@ -47,6 +47,17 @@ Each message points at the game's code. An error inside a helper of the definiti
 
 A device caches a package of at most 64 KiB (`maxPackageSize`). After each build, `game-build-cli.js` prints the package's size against it, then what takes it, largest first: each class's logic, each device adapter by class and device type, the invariants, and the rest, its tables and names (`formatSizes` in `package-size.ts`). `tet` gives the same as `sizes` in its JSON, and Studio shows it under the build's result. Past 64 KiB, the build's `GAME1005` points at `definePackage` and lists the same parts, so that the author sees what to cut.
 
+## Timers that run out refused
+
+The device tries an event that is due until it applies, which clears the timer's hidden `<timer>__due`. So that a rule refused when its timer runs out does not run later ([timers](rules.md#timers)), the build adds events that only clear that field (`spendRefused` in `device-class.ts`, `Operation.spends`), named `<timer>: refused`:
+
+- one after the last arm, where every arm has a condition: the runtime tries the arms in order, so it applies only when none holds;
+- one before each arm whose action may not fit, with that arm's condition and a test that the action does not fit (`misfit` in `spent-timers.ts`).
+
+They are journaled as any event, so a replay, a snapshot or a late entry gives the same state. The first tests only that the timer is due, not that the arms fail: a test of a value of the game has no answer in a replay. Where a response of the class may hold back writes that the arms test, it also tests that the held parts leave those values as they are (`undecided`), and waits otherwise. Of an arm that tests a list such a response changes and also something that is not the class's own state, it does not see that.
+
+Each takes one of the 64 handlers a device has for a class's events, requests, reactions and transactions (`deviceLimits.events`), not one of the [32 events](errors.md#limits) an author writes. A timer whose rule cannot be refused has none, nor has a guest, whose timers never fire. The build says nothing of their conditions.
+
 ## What the build tells of rules
 
 Beside its errors, the build says what it found out about the game's conditions, each at the rule or arm it is about ([errors](errors.md)):

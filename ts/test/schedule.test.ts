@@ -72,10 +72,11 @@ test("the schedule example builds; scheduled events read a mutable due time", as
     let time = 0;
     let valid = true;
     let handler: (event: number, phase: number) => boolean = () => false;
-    const registered: number[][] = [];
+    const registered: number[][] = [], arms: number[][] = [];
     runInNewContext(logic, { __mjaculusModules: { "tet-bayou": {
       configure() {}, field() {}, event() {}, captureDefinition() {}, recordTime() {},
       schedule(event: number, field: number) { registered.push([event, field]); },
+      arm(event: number, next: number) { arms.push([event, next]); },
       install(callback: typeof handler) { handler = callback; },
       read: (code: number) => state[code],
       set: (code: number, value: number) => { if (valid) state[code] = value; },
@@ -85,7 +86,9 @@ test("the schedule example builds; scheduled events read a mutable due time", as
       subtract: (code: number, value: number) => { state[code] -= value; },
       eventTime: () => time,
     } } });
-    assert.deepEqual(registered, [[2, 4], [5, 5]]);
+    // Each timer's rule has a condition, so an event that spends a refused timer follows it.
+    assert.deepEqual(registered, [[2, 4], [5, 5], [6, 4], [7, 5]]);
+    assert.deepEqual(arms, [[2, 6], [5, 7]]);
     const run = (event: number, at: number) => {
       time = at;
       valid = true;
@@ -98,6 +101,12 @@ test("the schedule example builds; scheduled events read a mutable due time", as
     assert.equal(run(2, 30_999), false);
     assert.equal(run(2, 31_000), true);
     assert.deepEqual([state[2], state[4]], [1, 0]);
+    // None left to tick: the timer's rule does not hold, and the event after it only clears the timer.
+    state[5] = 32_000;
+    assert.equal(run(5, 32_000), false);
+    assert.equal(run(7, 31_999), false);
+    assert.equal(run(7, 32_000), true);
+    assert.deepEqual([state[2], state[5]], [1, 0]);
     // A schedule past the u32 clock fails the action as a whole.
     assert.equal(run(1, 0xffff_ffff - 10), false);
   } finally {

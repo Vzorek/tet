@@ -19,7 +19,7 @@ player.on("press", press).precondition(player.state.global.presses.atLeast(0));
 player.on(ring, player.state.global.rings.add(1)).precondition(player.state.global.rings.atLeast(0));
 
 // A periodic flow: tick starts itself again every 10 seconds while ticks are left, three after each start.
-// Once none are left its guard fails, so the device submits nothing more; the pending time stays until a stop.
+// Once none are left its guard fails when the timer runs out, which spends it: nothing ticks until the next start.
 const tick = player.timer("tick");
 const start = [player.state.global.left.set(3), tick.start(seconds(10))];
 player.on("start", start).precondition(player.state.global.left.atLeast(0));

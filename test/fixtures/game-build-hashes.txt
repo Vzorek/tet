@@ -249,9 +249,9 @@ roll-call/class-2.js 0eb0d0b815c01dcf1c0764348879a4228971d5063a6f5e6123a912270b6
 roll-call/adapter-member-generic.js 3599f38f791473de9791b59eb643ccd79e4d562db25ee024da7674bacc5cee3d
 roll-call/package.bin 191afc10eccbbbb3ba3aa0ccc9f00145d24cdb5dfd72266aa2d57d5b5322df92
 routing-game message GAME1022 ts/games/routing-game/game.ts:169:25 Guest class "truck" is hosted by "factory", "sink", "source".
-routing-game/class-1.js bf6dd71eb7c86e3a412c438366d59a64e877b949d631e553f16e90801415cad1
-routing-game/class-2.js af3a2f885dde12f568129f502a5d0f7af09eb1fd73254ba3b18ef5b637bf1374
-routing-game/class-3.js 6a02d6404aa8f1a591a1ac43af0cec8e2cd9bf8cb77b8f4e8711ab532aab9ab5
+routing-game/class-1.js fc3b7e5589a6f911ed01dee693a738dd400f0e9ca31c9f0d0a1c439d4722116c
+routing-game/class-2.js 921c6d8e9897e02cd56ee32a1697914658827e0a88f1fbfca611337943f1fed2
+routing-game/class-3.js 99eff0deb9b382ad626578fa6aa8dc17991eb0be64d0af74b3859535e6e2f869
 routing-game/class-4.js 1017e2c531fafafcf5e487787ea2454b16bad664c6616f331151d9b6b74acc7b
 routing-game/class-5.js 8635a3750b98adcee72ea829f94fb444b0ea8dc95bfa5f9f43c2e159c087fb2b
 routing-game/adapter-game-generic.js 0a776a78daf0df94d56c8cdb44063980b22d7280882aa8ce6bcc91292971243f
@@ -261,15 +261,15 @@ routing-game/adapter-factory-generic.js c45993d43516d6d4ba6522381b973286ed8b2502
 routing-game/adapter-factory-rg_box.js 3daa0dc6e079ade416a802e2332005d4317b2974fc4ec444ed87f0a6d4d65f0a
 routing-game/adapter-sink-generic.js 170f6fd7baaeff4172a4d423229bcd340c99fb94b47f617e88b82d69d66ec369
 routing-game/adapter-sink-rg_box.js 5e29e48cb1d0827db65844338b94fa322595aacd5eeefb495495aad2b0e3049e
-routing-game/package.bin 0b555a258c6e3d48478262380b35b3e6250decbdc3d56d37d8441a4cd2015005
+routing-game/package.bin 1e2ae91cfdd12849ec931941002ab61643053d292fa9e9883ab58291054e586d
 routing-game/setup-1.json 387c54cbcab10403ac2820421b0a455dbe46fe3c04c2d8cc3ad7e7525b0610dc
 schedule warning GAME1033 ts/games/schedule/game.ts:18:40 The condition of "press" always holds: every value in the declared ranges of what it reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.
 schedule warning GAME1033 ts/games/schedule/game.ts:25:40 The condition of "start" always holds: every value in the declared ranges of what it reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.
 schedule warning GAME1033 ts/games/schedule/game.ts:29:38 The condition of "stop" always holds: every value in the declared ranges of what it reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.
-schedule/class-1.js 7b6f5a955d68a946a7150eadbe4f850285b182e5d419cea43dfa6e79dc296e7a
+schedule/class-1.js de8cc5ebb0517ea7aff86cf861cfcddf95e690931fa681a392e954e2189d5a54
 schedule/class-2.js 2f51096b92d6fdf2318c32b4f98c41d7474b9d65b0f1767385447109906b80c7
 schedule/adapter-player-generic.js 2c58bf5ea7177addf5f041ea9251a97943b7f121fcac2e057a06891d39666c75
-schedule/package.bin 77d7ae66908a32bbddfda832b3d62a161fd2c7d5777a671afce8868fd36ee18f
+schedule/package.bin fe7cff3afc7ce0872fe1ec0bff5782c43b45f163f0b25e983b1295618138778d
 scoped-setup message GAME1031 ts/games/scoped-setup/game.ts:18:22 Nothing changes field "health" of class "player": it keeps its start value. A param, or a literal, says so.
 scoped-setup message GAME1031 ts/games/scoped-setup/game.ts:4:21 Nothing reads param "season" of the game: no rule, adapter or invariant does, so the value a setup gives it changes nothing.
 scoped-setup message GAME1031 ts/games/scoped-setup/game.ts:6:21 Nothing reads field "storm" of class "game": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
