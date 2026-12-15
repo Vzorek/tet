@@ -33,10 +33,12 @@ export function app(page) {
     /** Answers the question that is asked. */
     agree: (name) => asking.getByRole("button", { name, exact: true }).click(),
     /** A device's row in the list, by its name. */
-    row: (name) => game.locator("#live-devices .pick", { hasText: name }).first(),
+    row: (name) => game.locator("#live-devices .pick", { has: page.locator("strong", { hasText: new RegExp(`^\\s*${name}`) }) }).first(),
     link: (name, className) => game.getByRole("combobox", { name: `Class of ${name}` }).selectOption(className),
     classOf: (name, className) => until(async () =>
       (await game.getByRole("combobox", { name: `Class of ${name}`, exact: true }).inputValue().catch(() => "")) === className, `${name} as ${className}`),
+    /** Waits until the device `name` plays its class: until then its dot in the list is hollow. */
+    joined: (name) => game.locator("#live-devices li.online", { hasText: name }).waitFor({ timeout: 60_000 }),
     /** Presses the speed until it says `wanted`. */
     async speed(wanted) {
       for (let i = 0; i < 6 && (await game.locator("#tool-speed").innerText()) !== wanted; ++i) await game.locator("#tool-speed").click();
@@ -47,8 +49,8 @@ export function app(page) {
 /** What can be pressed in the frame and is seen, smaller than `least` px either way: too small for a thumb outdoors. */
 export async function smallTargets(game, least = 44) {
   return game.locator("button:visible, select:visible, input:visible, summary:visible, a:visible").evaluateAll((all, least) => all.flatMap((item) => {
-    const { width, height, x, y } = item.getBoundingClientRect();
-    if (Math.min(width, height) >= least || x + width < 0 || y + height < 0 || x > innerWidth || y > innerHeight) return [];
+    const { width, height, x, y } = item.getBoundingClientRect(), on = document.elementFromPoint(x + width / 2, y + height / 2);
+    if (Math.round(Math.min(width, height)) >= least || !on || !(item.contains(on) || on.contains(item))) return [];
     return [`${Math.round(width)}×${Math.round(height)}  ${item.getAttribute("aria-label") || item.title || item.textContent.trim() || item.id}`];
   }), least);
 }
