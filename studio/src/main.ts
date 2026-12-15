@@ -644,6 +644,7 @@ async function play(): Promise<boolean> {
       scenario: played(project.files["scenario.json"]),
       players: players.code,
       lines: players.lines,
+      setups: builtSetups,
     };
     app.simulate(game);
     return true;

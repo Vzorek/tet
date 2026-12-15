@@ -327,7 +327,7 @@ await journey("terminal-and-browser", "The terminal and the browser on one folde
     await game.locator("#map-field .dot").nth(2).waitFor();
     await shot(page, "it plays");
     await mode(page, "Prepare");
-    await game.locator("#setup-list").getByRole("button", { name: /^More: my-game/ }).click();
+    await game.locator("#setup-list").getByRole("button", { name: /^More: Scenario/ }).click();
     await game.getByRole("button", { name: "Edit setup" }).click();
     await game.getByRole("textbox", { name: "Setup name" }).fill("Saturday trail");
     await game.getByRole("button", { name: "Save setup" }).click();

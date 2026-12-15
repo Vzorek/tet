@@ -1,5 +1,5 @@
 import { ago, askRoot, countWarnings, cut, errorText, eventName, heardText, icons, initLive, language, locale, noRootText, openTrouble, renderMap, renewing, sharedName, shortName, t, texts, translate, warnings, withoutClass } from './live.js';
-import { base64, bundleLimit, bytesOf as fromBase64, follow, fromBuilt, fromBundled, isBundle, readBundle, revisionFor, same, toBundled, writeBundle } from './setups.js';
+import { base64, bundleLimit, bytesOf as fromBase64, followAll, fromBuilt, fromBundled, isBundle, readBundle, revisionFor, same, toBundled, writeBundle } from './setups.js';
 /// In a page built to work without a service, the root is at this computer's USB (docs/admin-internals.md).
 const usb = 'offline' in document.documentElement.dataset ? await import('./usb.js') : null;
 const mode = usb || new URLSearchParams(location.search).get('mode') === 'browser' ? 'browser' : 'service';
@@ -311,19 +311,10 @@ async function resetSetup(anchor, setup, own) {
 /// Takes the game's setups, as `tet build` writes them: each comes into the workspace, or follows the game's change there, which drops
 /// the patch. Returns the workspace's setups of them.
 async function gameSetups(built) {
-  const was = ownSetups, now = built.map(fromBuilt), reset = [];
+  const now = built.map(fromBuilt), { save, gone, reset } = followAll(state, ownSetups, now);
   ownSetups = now; kept.set(ownKey, JSON.stringify(now));
-  for (const own of now) {
-    const there = state.setups.find(s => s.number === own.number), { save, reset: dropped } = follow(there, was.find(w => w.number === own.number), own);
-    if (save && !await execute({ op: 'save-setup', revision: state.revision, ...save, id: there?.id ?? '' }, true)) return null;
-    if (dropped) reset.push(own.name);
-  }
-  // A setup of the game's that this build no longer has goes, unless Prepare changed it or a session was made from it.
-  for (const gone of was.filter(w => !now.some(own => own.number === w.number))) {
-    const there = state.setups.find(s => s.number === gone.number);
-    if (there && same(there, gone) && !state.sessions.some(s => s.setup.id === there.id) &&
-      !await execute({ op: 'delete-setup', revision: state.revision, id: there.id }, true)) return null;
-  }
+  for (const setup of save) if (!await execute({ op: 'save-setup', revision: state.revision, ...setup }, true)) return null;
+  for (const id of gone) if (!await execute({ op: 'delete-setup', revision: state.revision, id }, true)) return null;
   render();
   if (reset.length) notice(t('setupReset', { name: reset.join(', ') }));
   return now.map(own => state.setups.find(s => s.number === own.number));

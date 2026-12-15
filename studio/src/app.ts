@@ -16,6 +16,10 @@ export interface SimulatedGame {
   scenario: unknown;
   players: string;
   lines: number[];
+  /** The game's own setups, as `tet build` writes them: they stand in Prepare beside the scenario's, which is the one played. */
+  setups?: unknown[];
+  /** The number and name of the bundle's setup that the scenario is made of. */
+  setup?: { number: number; name: string };
   /**
    * In an agent session, the simulation of the session that the page watches, number `run`: the simulator's page asks the session, with
    * Studio's access token, and runs no game of its own (docs/tet.md#agents-in-the-app).
@@ -97,6 +101,7 @@ export function bundleGame(bundle: ReturnType<typeof readBundle>, source: string
     scenario: { seed: 1, duration: 86400000, field, range: 1000, values, devices: [{ name: "Root", className: "game", x: field.width / 2, y: field.height / 2 }, ...devices] },
     players: "",
     lines: [],
+    ...(setup && { setup: { number: setup.number, name: own!.name! } }),
     bundle: source,
   };
 }

@@ -313,8 +313,8 @@ test("the simulated root keeps its workspace and what Prepare made for the next 
   const { default: create } = await import("../dist/web/wasm/tet_simulator.js");
   const module = await create({ print: () => {}, printErr: () => {} });
   const scenario = JSON.parse(project.files["scenario.json"]);
-  const play = (kept) => {
-    const game = new SimulatedGame(module, { hex: Buffer.from(built.packageBytes).toString("hex"), names: "", name: "game", scenario,
+  const play = (kept, setups) => {
+    const game = new SimulatedGame(module, { setups, hex: Buffer.from(built.packageBytes).toString("hex"), names: "", name: "game", scenario,
       players: {}, buttons: buttonsOf(project.files), kept });
     try {
       game.prepare();
@@ -337,6 +337,22 @@ test("the simulated root keeps its workspace and what Prepare made for the next 
     assert.deepEqual(state.sessions.map((s) => s.id), [kept.session]);
     assert.deepEqual(state.setups.map((s) => s.id), [setup]);
   }
+  // The game's own setups stand beside the scenario's, which gives way to their numbers, and stays the one made ready.
+  const named = () => state.setups.map((s) => `${s.number} ${s.name}`);
+  const own = (number, name) => ({ number, name, game: kept.base.game, values: "", devices: "", cards: "" });
+  assert.deepEqual(named(), ["1 Scenario"]);
+  ({ kept, state } = play(kept, [own(1, "Saturday")]));
+  assert.deepEqual(named(), ["2 Scenario", "1 Saturday"]);
+  ({ kept, state } = play(kept, [own(1, "Sunday"), own(2, "Monday")]));
+  assert.deepEqual(named(), ["3 Scenario", "1 Sunday", "2 Monday"]);
+  ({ kept, state } = play(kept, [own(2, "Monday")]));
+  assert.deepEqual(named(), ["3 Scenario", "2 Monday"]);
+  assert.equal(kept.setup, setup);
+  assert.deepEqual(state.sessions.map((s) => s.setup.id), [setup]);
+  // As many as a workspace holds leave no room for one of them, and the game is made ready all the same.
+  ({ kept, state } = play(null, Array.from({ length: 16 }, (_, i) => own(i + 1, "Own " + (i + 1)))));
+  assert.equal(state.setups.length, 16);
+  assert.equal(state.sessions[0].setup.id, kept.setup);
 });
 
 test("an agent's simulation leaves the person's tet studio on real devices alone", async (t) => {

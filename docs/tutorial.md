@@ -115,7 +115,7 @@ Press **Build**, the hammer beside ▶ (Ctrl+B). Under the code stands what is w
 
 ## Who plays
 
-Replace `scenario.json`. The map is 80 by 60 metres; near means 10 metres.
+▶ plays the setup of `scenario.json` on simulated devices; those of `setup.ts` stand beside it in Prepare, to be made ready by hand. Replace `scenario.json`. The map is 80 by 60 metres; near means 10 metres.
 
 ```json
 {

@@ -101,11 +101,12 @@ await journey("rules-to-event", "From the rules to the event", async (j) => {
     await game.locator("#bar.running").waitFor({ timeout: 120_000 });
     await shot(page, "It plays");
     await at.mode("Prepare");
-    const row = game.locator("#setup-list .row").first();
+    const row = game.locator("#setup-list .row", { hasText: "Saturday harvest" });
     await row.waitFor();
     await shot(page, "Prepare");
-    // Today the simulated devices take scenario.json's values and devices as their setup: setup.ts is not there, and nothing says so.
-    assert.match(await row.innerText(), /^1 · my-game/);
+    // What plays is the scenario's; the game's own stands beside it.
+    assert.match(await row.innerText(), /^1 · Saturday harvest/);
+    assert.match(await game.locator("#setup-list .row").first().innerText(), /^2 · Scenario/);
   });
 
   await j.step("Load the setup file", {
@@ -121,7 +122,7 @@ await journey("rules-to-event", "From the rules to the event", async (j) => {
     await shot(page, "The setup in the form");
     await game.getByRole("button", { name: "Save setup" }).click();
     await game.locator("#ready-saved").waitFor();
-    assert.match(await game.locator("#setup-list .row").first().innerText(), /^1 · Saturday harvest/);
+    assert.match(await game.locator("#setup-list .row", { hasText: "Saturday harvest" }).innerText(), /^1 · Saturday harvest/);
     await shot(page, "Saved");
     await game.locator("#setup-form").getByRole("button", { name: "Make ready" }).click();
     await game.locator("#notice", { hasText: "Prepared. my-game goes on." }).waitFor();
@@ -138,7 +139,7 @@ await journey("rules-to-event", "From the rules to the event", async (j) => {
     await at.agree("Pause");
     await game.locator("#bar.paused").waitFor();
     await at.mode("Prepare");
-    await game.locator("#setup-list .row").first().getByRole("button", { name: "Make ready" }).click();
+    await game.locator("#setup-list .row", { hasText: "Saturday harvest" }).getByRole("button", { name: "Make ready" }).click();
     await at.asking.waitFor();
     await shot(page, "Replacing asks");
     await at.agree("Replace");

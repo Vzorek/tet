@@ -309,7 +309,8 @@ game, in Play, and asks the session for what it shows and what it does, as the s
 `studio/simulator/simulator.js`; `watchSession` in `studio/src/main.ts`): pressing, moving, taking a player over, Prepare, speed and
 step act on the session's game, which the agent sees too. The page runs no game of its own: **▶** has the session build the files on
 disk and play them anew (`runSession`), **Play it again from the start** has it play the same build again, and when an agent runs a
-new game, the page shows that one. It has only simulated devices: the session serves neither the admin page nor a root.
+new game, the page shows that one. Its Prepare has the scenario's setup, without the game's own. It has only simulated devices: the
+session serves neither the admin page nor a root.
 
 The session's requests, with the session's access token:
 

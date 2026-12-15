@@ -6,6 +6,7 @@
 import { IsolatedWorker } from "./isolated.js";
 import { simulatorAgent } from "./agent.js";
 import { buttonsFor } from "./buttons.js";
+import { fromBuilt } from "./setups.js";
 
 const $ = id => document.getElementById(id);
 const make = (tag, text = "", props = {}) => Object.assign(document.createElement(tag), { textContent: text, ...props });
@@ -126,6 +127,9 @@ try {
 /// The session keeps it for its own: a page that watches keeps nothing.
 const kept = async () => watching || parent.postMessage({ type: "tet-simulator-kept", kept: await call("keep") }, location.origin);
 void kept();
+
+// The game's own setups, which the simulated root has, as the page keeps them: so it says which of them Prepare changed (ownSetups in app.js).
+localStorage.setItem("tet-game-setups-service", JSON.stringify((payload.game.setups ?? []).map(fromBuilt)));
 
 // The page asks its service as ever, and the simulation answers. Its root is the simulated one: there is no other at a USB.
 const ownFetch = window.fetch.bind(window);

@@ -1,6 +1,6 @@
 // One simulated game: the Wasm engine, the simulated players' movement, and what the admin's page asks of a service and
 // its root. It runs in a worker (worker.js) and in Node's tests. See docs/tutorial.md and docs/app.md.
-import { follow } from "../../admin/web/setups.js";
+import { follow, followAll, fromBuilt, setupFields } from "../../admin/web/setups.js";
 import { buttonsFor } from "./buttons.js";
 
 export { adapterFile, buttonsFor, buttonsOf } from "./buttons.js";
@@ -10,6 +10,8 @@ const stepMs = 100;
 const mostEvents = 5000;
 /// The map the scenario's devices that stay in one place are put on, as the admin's page names a first map.
 const fieldName = "Playing field";
+/// The most setups that a workspace holds (docs/app.md#build-and-run).
+const mostSetups = 16;
 
 /** Each class's values by name, from a names table (docs/compiler.md). */
 export function valuesOf(names) {
@@ -70,9 +72,11 @@ function seen(device) {
 
 export class SimulatedGame {
   /**
-   * `game` is `{hex, names, name, scenario, players, buttons?, lines?, kept?}`: `players` is the default export of players.ts,
+   * `game` is `{hex, names, name, scenario, players, buttons?, lines?, setups?, setup?, kept?}`: `players` is the default export of players.ts,
    * `buttons` what `buttonsOf` gives, `lines` the line of players.ts of each of the lines that run, and `kept` what `keep` gave in the
-   * game played before: its workspace, what Prepare made of the scenario's setup there, and the session it made.
+   * game played before: its workspace, what Prepare made of the scenario's setup there, and the session it made. `setups` are the game's
+   * own, as `tet build` writes them, which stand in Prepare beside the scenario's; `setup` is the number and name of a bundle's setup that
+   * the scenario is made of, in place of "Scenario".
    */
   constructor(module, game) {
     this.module = module;
@@ -132,13 +136,22 @@ export class SimulatedGame {
     if (this.game.names)
       ({ state } = workspace({ op: "save-names", revision: state.revision, names: this.game.names }));
 
-    // The scenario's setup is the game's own here: what Prepare changed in it stays, until the scenario's changes (docs/app.md).
-    const own = { name, game: list.name, info: Object.entries(this.scenario.values ?? {}).map(([key, value]) => `${key}=${value}`).join(" "),
+    // What Prepare changed in the scenario's setup stays, until the scenario's changes (docs/app.md).
+    const own = { name: this.game.setup?.name ?? "Scenario", game: list.name, info: Object.entries(this.scenario.values ?? {}).map(([key, value]) => `${key}=${value}`).join(" "),
       assignments: rows.join("\n"), cards: cards.join("\n") };
     const there = state.setups.find(setup => setup.id === this.game.kept?.setup), { save } = follow(there, this.game.kept?.base ?? null, own);
 
-    if (save)
-      ({ state } = workspace({ op: "save-setup", revision: state.revision, id: there?.id ?? "", ...(there && { number: there.number }), ...save }));
+    // Its number is one that none of the game's own setups has: each of those keeps its own.
+    const setups = (this.game.setups ?? []).map(fromBuilt);
+    const taken = number => setups.some(one => one.number === number) || state.setups.some(one => one !== there && one.number === number);
+    let number = there?.number ?? this.game.setup?.number ?? 1;
+
+    while (taken(number))
+      ++number;
+
+    if (save || number !== there.number)
+      ({ state } = workspace({ op: "save-setup", revision: state.revision, id: there?.id ?? "", number,
+        ...Object.fromEntries(setupFields.map(key => [key, (save ?? there)[key]])) }));
 
     const setup = there ? state.setups.find(one => one.id === there.id) : state.setups.at(-1);
 
@@ -146,9 +159,19 @@ export class SimulatedGame {
     if (state.sessions.some(one => one.id === this.game.kept?.session))
       ({ state } = workspace({ op: "delete-session", revision: state.revision, id: this.game.kept.session, runs: "1" }));
 
+    // The game's own setups beside it, as far as the workspace has room: none of them is what is played.
+    const followed = followAll(state, this.game.kept?.setups ?? [], setups);
+
+    for (const id of followed.gone)
+      ({ state } = workspace({ op: "delete-setup", revision: state.revision, id }));
+
+    for (const one of followed.save)
+      if (one.id || state.setups.length < mostSetups)
+        ({ state } = workspace({ op: "save-setup", revision: state.revision, ...one }));
+
     ({ state } = workspace({ op: "create-session", revision: state.revision, name, seed: 1, setup: setup.id }));
     const prepared = state.sessions.at(-1);
-    this.preparation = { setup: setup.id, base: own, session: prepared.id };
+    this.preparation = { setup: setup.id, base: own, session: prepared.id, setups };
     const { artifact } = workspace({ op: "export-session-setup", id: prepared.id, revision: state.revision });
     const { object } = root({ op: "upload", ...observed(), artifact });
     const { runtime } = root({ op: "create", ...observed(), setup: object.slice(-4) });

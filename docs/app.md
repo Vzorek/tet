@@ -36,8 +36,11 @@ and the simulated board only keeps the calls.
 **▶** (F5) builds the game and runs it on the target, in Play:
 
 - **Simulated devices**: a new simulation of the game. Its root installs it, makes it ready with the setup of the scenario's values
-  and devices, places the devices that stay in one place on the map *Playing field*, and starts it. **Play it again from the
-  start**, in the bar, is a new simulation of the same build.
+  and devices, named *Scenario*, places the devices that stay in one place on the map *Playing field*, and starts it. **Play it
+  again from the start**, in the bar, is a new simulation of the same build. The game's own setups, of `setup.ts`, stand in Prepare beside the
+  scenario's, each under its own number; the scenario's takes the first number that is free (`prepare` in `studio/simulator/game.js`).
+  They are not what **▶** plays: their rows are for real boxes, so most simulated devices would have no class. Made ready by hand, a
+  setup reaches the simulated devices whose `identifier` its rows name.
 - **Real devices**: the page installs the build on the root, takes the game's setups (below), makes the first one ready in a test
   session, `<setup> · test`, and starts it (`tetPage.run` in `admin/web/app.js`). Without a root, it opens Prepare and asks to
   connect one. A test session that runs is paused first.
@@ -82,7 +85,8 @@ they do on **▶**; with simulated devices, the newest build's setups reach it o
 The game's setups, as the build makes them ([setups](setups.md)), come into the workspace under their numbers. What Prepare
 changes in one of them is a *patch* over the game's: its row says *changed here*, and the arrow beside it, **Back to the game's
 setup**, drops the patch after a question. The patch stays over builds whose setup is the same. A build that changes the setup
-drops the patch, and the page says so. `follow` in `admin/web/setups.js` decides it, for the page and the simulated root alike.
+drops the patch, and the page of real devices says so. `follow` and `followAll` in `admin/web/setups.js` decide it, for the page and
+the simulated root alike. On simulated devices the row of *Scenario* does not say *changed here*: that setup is not the game's.
 
 Map icons are not part of the patch: they stay with the workspace's setup over builds, also when the patch is dropped
 ([map icons](admin.md#map-icons)).

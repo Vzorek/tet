@@ -48,6 +48,21 @@ export function follow(kept, was, now) {
   return { save: now, reset: !same(kept, was) };
 }
 
+/// How the workspace's setups `there` follow all of the game's own, from `was` to `now`: `save`, the setups to save, each with the `id`
+/// of the one it goes over, or ''; `gone`, the ids of those that the game no longer has, unless Prepare changed them or one of `sessions`
+/// was made from them; and `reset`, the names of those whose patch is dropped.
+export function followAll({ setups: there, sessions }, was, now) {
+  const at = number => there.find(setup => setup.number === number), save = [], reset = [];
+  for (const own of now) {
+    const kept = at(own.number), next = follow(kept, was.find(one => one.number === own.number), own);
+    if (next.save) save.push({ ...next.save, id: kept?.id ?? '' });
+    if (next.reset) reset.push(own.name);
+  }
+  const gone = was.filter(one => !now.some(own => own.number === one.number)).map(one => [one, at(one.number)])
+    .filter(([one, kept]) => kept && same(kept, one) && !sessions.some(session => session.setup.id === kept.id)).map(([, kept]) => kept.id);
+  return { save, gone, reset };
+}
+
 /// What the file says it is, and the version of its container. The package inside has a format version of its own.
 export const bundleFormat = 'tet-bundle';
 export const bundleVersion = 2;
