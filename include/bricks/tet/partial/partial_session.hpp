@@ -226,6 +226,7 @@ template <chronicler::Journal Log> class BasicPartialSession final : public Sess
 
     /// Device input only while the session is active; the root's organizer events also while it is paused.
     bool input(const std::string& hardware_event, std::uint64_t local_ms, EventParameters parameters) override {
+        m_now = local_ms;
         check_clock(local_ms);
 
         if (m_local) {
