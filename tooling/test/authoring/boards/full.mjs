@@ -18,8 +18,8 @@ cutter.linkManually({ min: 0 }, { team: 4 });
 export default setup;
 `;
 
-/** The page has no names for the values of a game that ▶ put on a real root, only numbers: the pile is the first that all share. */
-const pileOnPage = "value 0";
+/** What the page calls the value that all share. */
+const pileOnPage = "pile";
 
 await part("boards-full", "A game from the app, with a board as the root", async (j, bench) => {
   const boards = await claimed(j, bench, ["s3-root", "semaphore", "semaphore"], ["semaphore", "rg_box", "logic-v2.1", "logic-v2.0", "robodeck"]);
