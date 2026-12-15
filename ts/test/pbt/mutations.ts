@@ -175,8 +175,6 @@ export const mutators: readonly Mutator[] = [
       const cls = pickClass(game, choose, c => numbers(c).length > 0);
       if (!cls) return undefined;
       const field = numbers(cls)[choose(numbers(cls).length)];
-      // Finding F5: the build reports only the first of two such tests.
-      if (game.extra.some(item => item.text.includes("unused")) && !knownMade("F5")) throw new Conflict();
       game.extra.push({ mark, text: `const unused${mark.slice(8)} = ${ref(cls, field)}.atLeast(1);` });
       return { code: "GAME1003" };
     },
@@ -188,7 +186,6 @@ export const mutators: readonly Mutator[] = [
       if (!cls) return undefined;
       const field = numbers(cls)[choose(numbers(cls).length)];
       game.setup = true;
-      if (game.extra.some(item => item.text.includes("unused")) && !knownMade("F5")) throw new Conflict();
       game.extra.push({ mark, text: `export const unused${mark.slice(8)} = ${ref(cls, field)}.atLeast(1);` });
       return { code: "GAME1003" };
     },

@@ -36,6 +36,14 @@ async function refused(game: string, files: Record<string, string> = {}): Promis
   return { ...error, text: text.slice(error.start, error.start! + error.length!) };
 }
 
+/** The errors a build reports, in order, each with the source text at its position. */
+async function refusals(game: string, files: Record<string, string> = {}): Promise<{ message: string; text: string }[]> {
+  const result = await compile(game, files);
+  assert.equal(result.packageBytes, undefined);
+  return result.diagnostics.filter(item => item.category === "error").map(({ message, file, start, length }) =>
+    ({ message, text: (files[file ?? ""] ?? game).slice(start, start! + length!) }));
+}
+
 async function builds(game: string, files: Record<string, string> = {}) {
   const result = await compile(game, files);
   assert.deepEqual(result.diagnostics.filter(item => item.category === "error"), []);
@@ -283,6 +291,17 @@ test("an action or predicate nothing declared uses is refused where it was made"
   const predicate = await refused(head + `const unused = p.state.local.b.atLeast(2);\np.on("e", p.state.local.a.add(1));` + tail);
   assert.match(predicate.message, /^This predicate is not part of any event/);
   assert.equal(predicate.text, "p.state.local.b.atLeast(2)");
+});
+
+test("each action and predicate nothing uses is refused, and what one is made of only with it", async () => {
+  const errors = await refusals(head + `const one = p.state.local.b.atLeast(2);
+const two = p.state.local.b.atLeast(2);
+const chain = guards().when(p.state.local.b.atLeast(3), p.state.local.b.add(1)).else(p.state.local.b.add(2));
+p.on("e", p.state.local.a.add(1));` + tail);
+  assert.deepEqual(errors.map(item => item.message.slice(0, 45)), ["This predicate is not part of any event, reac",
+    "This predicate is not part of any event, reac", "This action is not part of any event, reactio"]);
+  assert.deepEqual(errors.map(item => item.text), ["p.state.local.b.atLeast(2)", "p.state.local.b.atLeast(2)",
+    "guards().when(p.state.local.b.atLeast(3), p.state.local.b.add(1)).else(p.state.local.b.add(2))"]);
 });
 
 test("an invariant's function from a let is refused: the root would run its declaration's text", async () => {

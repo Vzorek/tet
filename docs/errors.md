@@ -14,7 +14,7 @@ Each code has its section here; the command line prints its link under each mess
 
 As an error: the build cannot have this here, or cannot see what it is. The message says what to write instead. Most often:
 
-- *"This predicate is not part of any event..."*: a test that nothing uses. Delete it, or give it to a rule.
+- *"This predicate is not part of any event..."*: a test or an action that nothing uses, each with its message. Delete it, or give it to a rule.
 - an `if`, `?:`, `&&` or `||` on a test or value of the game: the build decides it once, when it runs the definition, never on the device. Use `all()` for a rule that needs both tests, `guards()` for one that chooses. The build finds it by type, and, where the type does not say (`any`, `unknown`, a type parameter), as the definition runs: there a field, test or action in a condition, compared, turned into a string or given to `Boolean` (`[x].filter(Boolean)`) is refused too. Comparing two classes (`cls === shop`) is allowed: it chooses between declarations.
 - a duplicate event, timeline event, request or class name: the message names where the first is.
 - *"a game definition must be deterministic: it cannot use ..."*: the definition read the clock, chance, or the computer it runs on, such as `process.env` or its time zone ([running the definition](compiler.md#running-the-definition)).

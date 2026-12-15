@@ -652,8 +652,8 @@ function readClasses(
     if (arity !== undefined && call.args.length !== arity && !entry) fail(call, `${kind} requires ${arity} arguments.`);
   });
   // A call the library refused is left out of the statements, so what it was given may look unused.
-  const stray = definition.trace.problems.length ? undefined : unusedRecords(definition.trace, exported.exports.default);
-  if (stray) attempt(() => {
+  const strays = definition.trace.problems.length ? [] : unusedRecords(definition.trace, exported.exports.default);
+  for (const stray of strays) attempt(() => {
     fail(stray, `This ${stray.kind === "run" ? "JS callback" : actionKinds.has(stray.kind) ? "action" : /^(Reach|observe)\./.test(stray.kind) ? "read of other devices" : "predicate"} is not part of any event, reaction, transaction ` +
       "or invariant: the definition made it, and nothing it declares uses it.");
   });
@@ -4201,15 +4201,24 @@ const predicateKinds = new Set([...guardKinds, "all", "Reach.max", "Reach.sum", 
   "conserved", "invariant"]);
 
 /**
- * The first action or predicate the definition made that nothing it declared reaches: not a registration (an encounter's
+ * The actions and predicates the definition made that nothing it declared reaches: not a registration (an encounter's
  * callback's action included), a reaction, nor the exported package. Such a record is a
  * dropped rule (a stray `p.state.b.add(1);`, the left operand of an `&&` that got past the operator check), which would
- * otherwise build without it.
+ * otherwise build without it. One that another unused one is made of, such as a test in an unused `all(...)`, is told
+ * of with that one.
  */
-function unusedRecords(trace: Trace, exported: unknown): Call | undefined {
-  const reached = new Set<unknown>();
+function unusedRecords(trace: Trace, exported: unknown): Call[] {
   // An encounter's action is what its callback returned.
-  const pending: unknown[] = [exported, ...trace.statements.flatMap(call => [...call.args, call.owner, call.returned])];
+  const reached = reachedFrom([exported, ...trace.statements.flatMap(call => [...call.args, call.owner, call.returned])]);
+  const unused = trace.calls.filter(call => (actionKinds.has(call.kind) || predicateKinds.has(call.kind)) && !reached.has(call));
+  const parts = reachedFrom(unused.flatMap(call => [...call.args, call.owner]));
+  return unused.filter(call => !parts.has(call));
+}
+
+/** Everything that `values` hold, they included: the records, what each was called with and on, and arrays' and objects' members. */
+function reachedFrom(values: readonly unknown[]): Set<unknown> {
+  const reached = new Set<unknown>();
+  const pending = [...values];
   while (pending.length) {
     const value = pending.pop();
     if (typeof value !== "object" || value === null || reached.has(value)) continue;
@@ -4224,7 +4233,7 @@ function unusedRecords(trace: Trace, exported: unknown): Call | undefined {
     if (Array.isArray(value)) pending.push(...value);
     else if (!call && !ref && Object.getPrototypeOf(value) === Object.prototype) pending.push(...Object.values(value));
   }
-  return trace.calls.find(call => (actionKinds.has(call.kind) || predicateKinds.has(call.kind)) && !reached.has(call));
+  return reached;
 }
 
 /** The field a handle stands for, if it is a field's. */
