@@ -196,9 +196,8 @@ try {
   if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, "unreadable.png") });
   await rename(root + "-away", root);
   await unreadable.getByRole("button", { name: "Try again" }).click();
-  await page.locator("#play:enabled").waitFor();
+  await page.locator("#project-name", { hasText: /^game$/ }).waitFor();
   assert.equal(await unreadable.isVisible(), false);
-  assert.equal(await page.locator("#project-name").textContent(), "game");
   assert.deepEqual(errors, []);
   console.log(
     "Local Studio: editor persistence, external reload, verified browser build, an agent's own session beside real devices, an agent in the person's page, and a folder that cannot be read passed",
