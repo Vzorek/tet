@@ -3,7 +3,6 @@
  "found": "Mutation \"exported test that no rule uses, beside a setup file\" (`export const unused0 = c0.state.local.f0.atLeast(1);`, /game.ts 1089-1141) gives no error GAME1003 there.",
  "seed": 6,
  "path": "4:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0",
- "known": "F2",
  "value": {
   "game": {
    "root": "partial",

@@ -180,7 +180,7 @@ export const mutators: readonly Mutator[] = [
     },
   },
   {
-    kind: "exported test that no rule uses, beside a setup file", stage: "rules", known: "F2",
+    kind: "exported test that no rule uses, beside a setup file", stage: "rules",
     apply(game, choose, mark) {
       const cls = pickClass(game, choose, c => numbers(c).length > 0);
       if (!cls) return undefined;

@@ -4204,12 +4204,13 @@ const predicateKinds = new Set([...guardKinds, "all", "Reach.max", "Reach.sum", 
  * The actions and predicates the definition made that nothing it declared reaches: not a registration (an encounter's
  * callback's action included), a reaction, nor the exported package. Such a record is a
  * dropped rule (a stray `p.state.b.add(1);`, the left operand of an `&&` that got past the operator check), which would
- * otherwise build without it. One that another unused one is made of, such as a test in an unused `all(...)`, is told
+ * otherwise build without it. The module that `createSetup` is given is the game's own: being exported is no use. One that another unused one is made of, such as a test in an unused `all(...)`, is told
  * of with that one.
  */
 function unusedRecords(trace: Trace, exported: unknown): Call[] {
   // An encounter's action is what its callback returned.
-  const reached = reachedFrom([exported, ...trace.statements.flatMap(call => [...call.args, call.owner, call.returned])]);
+  const reached = reachedFrom([exported, ...trace.statements.flatMap(call =>
+    [...call.kind === "createSetup" ? call.args.slice(1) : call.args, call.owner, call.returned])]);
   const unused = trace.calls.filter(call => (actionKinds.has(call.kind) || predicateKinds.has(call.kind)) && !reached.has(call));
   const parts = reachedFrom(unused.flatMap(call => [...call.args, call.owner]));
   return unused.filter(call => !parts.has(call));

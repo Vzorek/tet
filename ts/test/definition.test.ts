@@ -304,6 +304,22 @@ p.on("e", p.state.local.a.add(1));` + tail);
     "guards().when(p.state.local.b.atLeast(3), p.state.local.b.add(1)).else(p.state.local.b.add(2))"]);
 });
 
+test("an exported action or predicate nothing uses is refused also beside a setup, which is given the game's module", async () => {
+  const setup = `import { createSetup } from "./authoring.js";
+import * as rules from "./game.js";
+const setup = createSetup(rules, { number: 1, name: "s" });
+setup.materialize(rules.p).linkByName("D0", {});
+export default setup;
+`;
+  const game = (used: string) => head + `export const high = p.state.local.b.atLeast(2);
+export const more = p.state.local.b.add(1);
+p.on("e", p.state.local.a.add(1))${used};` + tail;
+  assert.deepEqual((await refusals(game(""), { "/setup.ts": setup })).map(item => item.text),
+    ["p.state.local.b.atLeast(2)", "p.state.local.b.add(1)"]);
+  assert.deepEqual((await refusals(game(".precondition(high)"), { "/setup.ts": setup })).map(item => item.text),
+    ["p.state.local.b.add(1)"]);
+});
+
 test("an invariant's function from a let is refused: the root would run its declaration's text", async () => {
   const invariant = (declaration: string) => `import { definePackage, deviceClass, Flag, number } from "./authoring.js";
 export const p = deviceClass({ name: "p", state: { local: { a: number({ min: 0, max: 100 }, 0) } } });

@@ -3,7 +3,6 @@
  "found": "Mutation \"exported test that no rule uses, beside a setup file\" (`export const unused1 = c0.state.local.f0.atLeast(1);`, /game.ts 1128-1180) gives no error GAME1003 there; it is reported elsewhere: GAME1003 /game.ts:12:1 Duplicate event \"e0\": a class has one rule for each event. Give this one another name, or join the two with guards()..",
  "seed": 7,
  "path": "3:1:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:3:1",
- "known": "F2",
  "value": {
   "game": {
    "root": "partial",
