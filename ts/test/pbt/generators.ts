@@ -33,11 +33,17 @@ class Names {
 // Every draw is of one arbitrary, fc.nat() made once: fast-check's gen() keeps each arbitrary it is asked for by its
 // arguments, in a list it searches on every draw, so drawing from fc.integer({ min, max }) of each range (or
 // fc.constantFrom of whole fields and classes) made the list grow with every game, and generation slower, to a stop.
-// fc.nat() leans to small numbers and shrinks to 0, so a range's draw leans to its minimum and shrinks to it.
+// fc.nat() leans to small numbers, which would make every `chance` hold and every game as large as it may be, so a
+// draw is mixed to spread evenly over its range; 0, where shrinking goes, stays the range's minimum.
 const nat = () => fc.nat();
+const mix = (n: number): number => {
+  let x = Math.imul(n ^ (n >>> 16), 0x45d9f3b);
+  x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);
+  return (x ^ (x >>> 16)) >>> 0;
+};
 const int = (g: G, min: number, max: number): number => {
   const size = max - min + 1;
-  const n = size <= 0x80000000 ? g(nat) : g(nat) * 0x80000000 + g(nat);
+  const n = size <= 0x100000000 ? mix(g(nat)) : mix(g(nat)) * 0x100000000 + mix(g(nat));
   return min + n % size;
 };
 const pick = <T>(g: G, items: readonly T[]): T => items[int(g, 0, items.length - 1)];
@@ -325,22 +331,32 @@ export function gameArbitrary(options: GameOptions = {}): fc.Arbitrary<Game> {
         game.invariants = invariants;
       }
     }
-    return game;
-  }).filter(fitsEvents);
+    return fitEvents(game);
+  });
 }
 
 /** A class has at most this many events, each arm of a guards or match one (`maxEntries` of device-class.ts). */
 const maxEvents = 32;
 
 /**
- * Whether each class keeps within the events a class may have. An upper bound of the build's count: a rule is an event
- * for each way through its branches, two branches side by side multiply, and a branch without `else` counts one more.
+ * Keeps each class within the events a class may have, by an upper bound of the build's count: a rule is an event for
+ * each way through its branches, two branches side by side multiply, and a branch without `else` counts one more.
+ * Over it, the rule with the most ways loses its branches and keeps all their steps, until the class fits. (Not a
+ * filter: a filter of fc.gen() draws the same game again, and never ends.)
  */
-function fitsEvents(game: Game): boolean {
+function fitEvents(game: Game): Game {
   const ways = (acts: readonly Act[]): number => acts.reduce((n, a) => a.k === "branch" ? n * bodyWays(a.body) : n, 1);
   const bodyWays = (body: Body): number => body.k === "acts" ? ways(body.acts)
     : body.arms.reduce((n, arm) => n + ways(arm.acts), 0) + (body.otherwise ? ways(body.otherwise) : 1);
-  const count = (rules: readonly Rule[], extra: number) => rules.reduce((n, rule) => n + bodyWays(rule.body), extra);
-  return game.classes.every(cls => count(cls.rules, cls.inputs.length + cls.timers.length) <= maxEvents) &&
-    (!game.game || count(game.game.rules, game.game.inputs.length + game.game.timers.length) <= maxEvents);
+  const steps = (body: Body): Act[] => body.k === "acts" ? body.acts.flatMap(a => a.k === "branch" ? steps(a.body) : [a])
+    : [...body.arms, ...body.otherwise ? [{ acts: body.otherwise }] : []].flatMap(arm => steps({ k: "acts", acts: arm.acts }));
+  for (const holder of [...game.classes, ...game.game ? [game.game] : []]) {
+    const count = () => holder.rules.reduce((n, rule) => n + bodyWays(rule.body), holder.inputs.length + holder.timers.length);
+    while (count() > maxEvents) {
+      const widest = holder.rules.reduce((a, b) => bodyWays(b.body) > bodyWays(a.body) ? b : a);
+      if (bodyWays(widest.body) === 1) break;
+      widest.body = { k: "acts", acts: steps(widest.body) };
+    }
+  }
+  return game;
 }

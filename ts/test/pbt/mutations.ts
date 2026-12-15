@@ -350,6 +350,15 @@ export function mutate(game: Game, picks: readonly number[], kinds: readonly num
 /** A valid game with one mutation: the game arbitrary's value, the mutation's choices. */
 export function mutationArbitrary(games: fc.Arbitrary<Game>, count = 1, stages?: readonly Stage[]): fc.Arbitrary<Mutated> {
   const choices = fc.tuple(fc.array(fc.nat(), { minLength: 8, maxLength: 8 }), fc.array(fc.nat(), { minLength: count, maxLength: count }));
-  return games.chain(game => choices.map(([picks, kinds]) => mutate(game, picks, kinds, stages)))
+  // A choice that does not apply to the game tries the next kinds in turn, rather than being filtered out: a filter
+  // would draw the same game from fc.gen() again, and could go on for ever on a game no choice of its stages fits.
+  const firstThatApplies = (game: Game, picks: number[], kinds: number[]) => {
+    for (let turn = 0; turn < mutators.length; turn++) {
+      const mutated = mutate(game, picks, kinds.map(kind => kind + turn), stages);
+      if (mutated) return mutated;
+    }
+    return undefined;
+  };
+  return games.chain(game => choices.map(([picks, kinds]) => firstThatApplies(game, picks, kinds)))
     .filter((mutated): mutated is Mutated => mutated !== undefined);
 }
