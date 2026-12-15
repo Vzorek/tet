@@ -259,7 +259,7 @@ export function gameArbitrary(options: GameOptions = {}): fc.Arbitrary<Game> {
     const classes = Array.from({ length: int(g, 1, options.maxClasses ?? 3) }, (_, i) => deviceClass(g, names, i, root, options));
     const game: Game = { root, classes, timeline: [], requests: [], invariants: [], setup: chance(g, 30), extra: [], setupExtra: [] };
     if (game.setup) for (const cls of classes) if (chance(g, 30)) cls.linkBy = pick(g, ["colour", "manually"] as const);
-    if (differential) return game;
+    if (differential) return fitEvents(game);
 
     if (chance(g, 40)) {
       const gc: GameClass = { params: [], fields: [], sums: [], inputs: [], timers: [], rules: [] };

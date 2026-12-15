@@ -216,9 +216,36 @@ function claimOf(game: Game, project: Project, item: BrowserDiagnostic): Claim |
   // Two branches side by side make one condition for each pair of their arms, reported at one of the arms: which
   // pair a message names is not known here, so it is not checked.
   if (arm && item.message.startsWith("The condition of") && composed(cls.rules[Number(match[3])].body)) return undefined;
+  // An else that is one branch: the build numbers that branch's arms after the outer ones and reports them at the
+  // branch (finding F6), so "Arm N" there is one of the inner arms, not the else.
+  if (arm.endsWith("/else") && /^Arm \d/.test(item.message) && loneBranchElse(cls.rules[Number(match[3])], arm)) return undefined;
   // A message of an arm that is not at an arm's mark: the claim's place is not known.
   if (!arm && /^Arm \d/.test(item.message)) return undefined;
   return { code: item.code as Claim["code"], item, cls, rule: Number(match[3]), arm };
+}
+
+/** Whether the else at the end of an arm's path is one branch. */
+function loneBranchElse(rule: Rule, arm: string): boolean {
+  const parent = arm.slice(0, -"/else".length);
+  let body: Body = rule.body;
+  for (const step of parent.matchAll(/(?::(\d+))?\/(arm(\d+)|else)/g)) {
+    if (step[1] !== undefined && body.k === "acts") {
+      const a = body.acts[Number(step[1])];
+      if (a?.k !== "branch") return false;
+      body = a.body;
+    }
+    if (body.k === "acts") return false;
+    const acts = step[2] === "else" ? body.otherwise ?? [] : body.arms[Number(step[3])].acts;
+    body = acts.length === 1 && acts[0].k === "branch" ? acts[0].body : { k: "acts", acts };
+  }
+  const tail = /:(\d+)$/.exec(parent);
+  if (tail && body.k === "acts") {
+    const a = body.acts[Number(tail[1])];
+    if (a?.k !== "branch") return false;
+    body = a.body;
+  }
+  if (body.k === "acts") return false;
+  return body.otherwise?.length === 1 && body.otherwise[0].k === "branch";
 }
 
 /** Whether some list of steps in the body has two branches. */
