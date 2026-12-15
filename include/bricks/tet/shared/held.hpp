@@ -125,19 +125,19 @@ class Held {
     }
 
     /// The last write of `device` that the root has counted or this device holds.
-    std::uint16_t heard(DeviceId device) const {
+    WriteNumber heard(DeviceId device) const {
         const auto at = m_devices.find(device);
         return at ? m_progress[*at].heard : 0;
     }
 
     /// The last write of `device` that the root has counted, as far as this device knows.
-    std::uint16_t counted(DeviceId device) const {
+    WriteNumber counted(DeviceId device) const {
         const auto at = m_devices.find(device);
         return at ? m_progress[*at].counted : 0;
     }
 
     /// A write held whole, to hand over.
-    std::optional<Write> write(DeviceId device, std::uint16_t number) const {
+    std::optional<Write> write(DeviceId device, WriteNumber number) const {
         const auto at = m_devices.find(device);
         Write out{.device = device, .number = number, .parts = {}};
 
@@ -234,23 +234,23 @@ class Held {
   private:
     /// How far one device's writes are known, by number.
     struct Progress {
-        std::uint16_t counted = 0;
-        std::uint16_t whole = 0; ///< Held whole up to here,
-        std::uint16_t heard = 0; ///< and combined from there up to here.
+        WriteNumber counted = 0;
+        WriteNumber whole = 0; ///< Held whole up to here,
+        WriteNumber heard = 0; ///< and combined from there up to here.
     };
 
     /// One device's combined writes to one value, at the newest one's place: of the game, or its own (`Field`).
     struct Combined {
         Effect effect;
         std::uint32_t when = 0;
-        std::uint16_t number = 0;
+        WriteNumber number = 0;
         DeviceIndex device = 0;
         std::uint8_t slot = 0;
         bool own = false;
     };
 
     /// Device `id`'s writes up to `counted` are in the root's values.
-    void count(DeviceId id, std::uint16_t counted) {
+    void count(DeviceId id, WriteNumber counted) {
         const auto index = add(id);
 
         if (!index)

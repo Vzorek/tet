@@ -709,7 +709,8 @@ void live_corrections(const std::vector<std::uint8_t>& package) {
 
     require(field.value(Ann, LiveScore) == 151, "every bust counts on her device");
     field.near(Ann);
-    require(field.settle([&] { return field.agreed(Ann); }, 120'000ms), "the root holds all of them");
+    // About 4 records a second, and the last frame, not full, waits up to Uplink::fill_ms to fill.
+    require(field.settle([&] { return field.agreed(Ann); }, 180'000ms), "the root holds all of them");
     require(field.root(Ann, LiveScore) == 151, "and counts them");
 
     // A restarted root replays its journal, the merges included, to the same views.

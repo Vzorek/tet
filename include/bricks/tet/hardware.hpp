@@ -23,7 +23,7 @@ enum class Error : std::uint8_t {
     StorageFull, ///< The device journal refused a record.
     Journal,     ///< A journaled record is malformed or no longer replays the same.
     Clock,       ///< The session clock passed `UINT32_MAX`.
-    Requests,    ///< A game with a partial root needed a request past the session's 65,535 (`max_request_sequence`).
+    Requests,    ///< A request or a write of shared values past the session's last number, 2^32 - 1 (docs/errors.md#limits).
     Setup,       ///< This device's part cannot run in the setup.
     Package,     ///< The package or class cannot be loaded here.
     Memory,      ///< An allocation failed (`std::bad_alloc`): the game outgrew this device's memory.

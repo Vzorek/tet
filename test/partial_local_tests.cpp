@@ -161,11 +161,11 @@ void outbox() {
     require(!restarted.restore(box.requests()[0]), "a request already restored is refused");
     require(sequences(*sent(restarted, 0)).front() == 3, "after a restart it sends again from the oldest");
 
-    // A record's sequence is a u16: the 65,535th request is the last.
+    // A sequence is a u32 and never wraps: the 4,294,967,295th request is the last.
     partial::Outbox last;
     last.open(3, 7, partial::max_request_sequence - 1);
     require(last.push(1, one) == partial::max_request_sequence && !last.push(1, one),
-            "no request past 65,535");
+            "no request past the last");
 }
 
 /// A device: one partition and its journal, with a started session.
@@ -213,8 +213,6 @@ void local_records() {
     partial::Outbox::Request request{.sequence = partial::max_request_sequence, .type = 1, .data = data};
     const auto back = Records::request(Records::encode(request, bytes));
     require(back.sequence == request.sequence && back.type == 1 && back.data == request.data, "a request");
-    request.sequence = partial::max_request_sequence + 1;
-    require(throws([&] { Records::encode(request, bytes); }), "a request's sequence is a u16");
 
     // The worst cases: a request with the most data a frame carries, a snapshot of a whole state's bytes.
     partial::Outbox::Request largest{
@@ -232,9 +230,6 @@ void local_records() {
     require(encoded && encoded->size() <= Records::max_snapshot_bytes &&
                 std::ranges::equal(Records::snapshot(*encoded).state, full),
             "the worst-case snapshot round-trips");
-    auto past = worst;
-    past.made = partial::max_request_sequence + 1;
-    require(!Records::encode(past, std::span<std::uint8_t>(bytes)), "a snapshot's request count is a u16");
 
     // A record torn at any write is dropped whole; the records before it survive.
     std::size_t lost = 0, kept = 0;
@@ -475,8 +470,8 @@ void outbox_bounds(const std::function<std::unique_ptr<bayou::SessionGame>()>& l
     require(resident.play->input("claim", {.now = 300, .game = 0}) == R::Full, "and still no more");
 }
 
-/// A device that made the session's 65,535 requests stops at the next one with `Error::Requests`: a record's u16
-/// sequence never wraps. The count comes from a `P` record forged at 65,534.
+/// A device that made the session's 4,294,967,295 requests stops at the next one with `Error::Requests`: a sequence
+/// never wraps. The count comes from a `P` record forged one short of it.
 void requests_exhausted(const std::function<std::unique_ptr<bayou::SessionGame>()>& load) {
     esp_partition_t flash(64 * 4096);
     {
@@ -492,14 +487,14 @@ void requests_exhausted(const std::function<std::unique_ptr<bayou::SessionGame>(
 
     Resident resident(load, flash, false);
     resident.hear(3, 1, 10, 0);
-    require(resident.outbox.made() == partial::max_request_sequence - 1, "65,534 made");
+    require(resident.outbox.made() == partial::max_request_sequence - 1, "one short made");
     require(resident.play->input("claim", {.now = 1, .game = 0}) == Play::Result::Applied &&
                 resident.outbox.made() == partial::max_request_sequence,
-            "the 65,535th request");
+            "the last request");
 
     try {
         resident.play->input("claim", {.now = 2, .game = 0});
-        require(false, "a 65,536th request");
+        require(false, "one past the last");
     } catch (const tet::HardError& error) {
         require(error.code() == tet::Error::Requests, "stops with Error::Requests");
     }

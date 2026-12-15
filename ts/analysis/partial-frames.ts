@@ -17,6 +17,8 @@ export const partialFrames = {
   datagramBytes: 1447,
   /** Journal record `E`: u8 kind, u32 session clock when it was made, u8 event code. */
   eventFixedBytes: 6,
+  /** In a game with shared values, an `E` record's number of the write it made: a u32 (`write_number_bytes`). */
+  writeNumberBytes: 4,
   /**
    * Journal record `L`: u8 kind, u16 timeline number, u8 type, u32 game time for a reaction's schedule, u8 whether the
    * reaction applied.
@@ -43,11 +45,11 @@ export const partialFrames = {
    */
   answerFixedBytes: 14,
   /**
-   * The responder's ending, its one journal record (`R`): u8 kind, u16 request sequence, u8 type 0 and the 60-byte
+   * The responder's ending, its one journal record (`R`): u8 kind, u32 request sequence, u8 type 0 and the 60-byte
    * report, which holds the words (data, offer and answer); then the physical values its rule read, or 6 B for each of
    * at most 8 changes it held back. It travels to a full root as one uplink event.
    */
-  endingRecordFixedBytes: 64,
+  endingRecordFixedBytes: 66,
   /** A recorded game time is a u32. */
   gameTimeBytes: 4,
   /**
@@ -151,7 +153,7 @@ export function frameProblems(games: readonly GameModel[], kind: "partial" | "fu
       const bytes = capturedBytes(operation.captures ?? []) + (operation.timed ? partialFrames.gameTimeBytes : 0);
       check(operation.sourceNode, `Event ${name}.${operation.name} in its journal record`,
         // In a game with shared values, also the number of the write it made.
-        partialFrames.eventFixedBytes + (game.package?.shared?.length || game.package?.devices ? 2 : 0), bytes,
+        partialFrames.eventFixedBytes + (game.package?.shared?.length || game.package?.devices ? partialFrames.writeNumberBytes : 0), bytes,
         "inputs, recorded reads and game time", record);
     }
     // A reaction that reads physical state records those values in its L record, after the timeline event's data.

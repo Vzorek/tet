@@ -166,7 +166,9 @@ An event:
 
 A session:
 
-- 65535 requests, or changes of values of the game and of its own values that `all` reads, from each device; past either the device stops with `Requests`
+- 4,294,967,295 requests from each device. Past them, under a partial root the device stops with `Requests`; under a full root, which numbers each device's requests itself, the root does
+- 4,294,967,295 writes of shared values by each device: an event that changes values of the game, or its own values that `all` reads, is one. Past them the device stops with `Requests`
+- 4,294,967,295 writes of shared values by the root: its own events and the rules of all devices' requests count together. Past them the root stops with `Requests`, before it keeps the event that would make one more
 - with a partial root, 64 requests of a device that the root has not acknowledged: until it does, an event that sends one more is refused ([`game.request`](rules.md#gamerequestname---))
 
 A number is whole, from 0 to 4294967295; a value of the game's, and one that `all` reads, up to 2147483647. A timer and an advertisement period are at least a second; a tick's period at least 100 ms.

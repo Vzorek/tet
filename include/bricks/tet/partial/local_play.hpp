@@ -432,16 +432,16 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         return m_held->uncounted();
     }
 
-    std::uint16_t heard(DeviceId device) const override {
+    shared::WriteNumber heard(DeviceId device) const override {
         return m_held->heard(device);
     }
 
-    std::uint16_t counted(DeviceId device) const override {
+    shared::WriteNumber counted(DeviceId device) const override {
         return m_held->counted(device);
     }
 
     /// This device's own is in its journal if `Held` combined it.
-    std::optional<shared::Write> held(DeviceId device, std::uint16_t number) const override {
+    std::optional<shared::Write> held(DeviceId device, shared::WriteNumber number) const override {
         auto out = m_held->write(device, number);
 
         if (out || device != m_owner || number > m_written || number <= m_held->counted(m_owner))
@@ -1101,7 +1101,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     Staged m_staged{}; ///< Reused: one record's requests while it runs.
     std::unique_ptr<shared::Held> m_held; ///< The shared values, in a game with any.
     std::vector<std::int32_t> m_own;    ///< The values of this device that `all` reads, as it last wrote them.
-    std::uint16_t m_written = 0;        ///< The number of this device's newest write,
+    shared::WriteNumber m_written = 0;  ///< The number of this device's newest write,
     std::uint32_t m_written_at = 0;     ///< and when it happened.
     std::optional<std::uint32_t> m_saved_at; ///< When the root's answer was last saved.
 
@@ -1423,15 +1423,15 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     /**
      * Whether `requests` more fit the outbox's 64 unacknowledged; after a restart the journal holds the same count.
      * Always under a full root, where no request goes through the outbox. A part's ending never takes room.
-     * @throws HardError With `Error::Requests` if they would number past `max_request_sequence`: a record's u16
-     * sequence never wraps.
+     * @throws HardError With `Error::Requests` if they would number past `max_request_sequence`: a sequence never
+     * wraps.
      */
     bool room(std::size_t requests) const {
         if (uploads)
             return true;
 
-        if (m_outbox.made() + requests > max_request_sequence)
-            throw HardError(Error::Requests, "the session's 65,535 requests are made");
+        if (requests > max_request_sequence - m_outbox.made())
+            throw HardError(Error::Requests, "the session's 4,294,967,295 requests are made");
 
         return m_outbox.requests().size() + requests <= Outbox::capacity;
     }
@@ -2187,7 +2187,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                 const LocalRecords::Event event{.code = firing.code,
                                                 .values = firing.values,
                                                 .made = m_made,
-                                                .write = m_held ? std::optional<std::uint16_t>(0) : std::nullopt};
+                                                .write = m_held ? std::optional<shared::WriteNumber>(0) : std::nullopt};
 
                 if (!append(LocalRecords::encode(event, bytes)))
                     return;
@@ -2293,24 +2293,24 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     }
 
     /// The number of this device's next write: past every one that anyone has been heard to hold.
-    std::uint16_t next_write() {
+    shared::WriteNumber next_write() {
         if (m_held->heard(m_owner) < m_written)
             retake();
 
         const auto last = std::max(m_written, m_held->heard(m_owner));
 
-        if (last == std::numeric_limits<std::uint16_t>::max())
-            throw HardError(Error::Requests, "the session's 65,535 writes to shared values are made");
+        if (last == shared::max_write)
+            throw HardError(Error::Requests, "the session's 4,294,967,295 writes to shared values are made");
 
         return last + 1;
     }
 
     /// What the record of the event that staged a write says of it (`LocalRecords::Event::write`).
-    std::optional<std::uint16_t> linked() {
+    std::optional<shared::WriteNumber> linked() {
         if (!m_held)
             return std::nullopt;
 
-        return m_staged.write.parts.empty() ? std::uint16_t{0} : next_write();
+        return m_staged.write.parts.empty() ? shared::WriteNumber{0} : next_write();
     }
 
     /**

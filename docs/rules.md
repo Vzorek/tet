@@ -347,7 +347,7 @@ Steps come in order: each waits for the one before. A step by game time is not k
 
 A question to the root, with either kind of root. A device sends it with `.send({ ... })`; the root's `on` decides, as requests arrive. There is no answer: the root can send a timeline event.
 
-Under a partial root a device keeps its requests until the root acknowledges them, at most 64 (`Outbox::capacity`). With 64 unacknowledged, as when the root is long out of reach, an event that would send one more is refused, without a word, until the root acknowledges some: its button does nothing (`LocalPlay::room`). A device makes at most 65,535 requests in a session; then it stops with `Requests` ([troubleshooting](troubleshooting.md#a-device-shows-an-error)).
+Under a partial root a device keeps its requests until the root acknowledges them, at most 64 (`Outbox::capacity`). With 64 unacknowledged, as when the root is long out of reach, an event that would send one more is refused, without a word, until the root acknowledges some: its button does nothing (`LocalPlay::room`). A device makes at most 4,294,967,295 requests in a session; then it stops with `Requests`, or under a full root the root does ([limits](errors.md#limits)).
 
 ```
 const claim = game.request("claim", { team: event.u32(0, 1) });

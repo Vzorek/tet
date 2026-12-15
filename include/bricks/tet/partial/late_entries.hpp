@@ -313,7 +313,7 @@ class LateEntries {
                             .code = one.code,
                             .values = one.values,
                             .made = run.made + i * period,
-                            .write = game.shares() ? std::optional<std::uint16_t>(0) : std::nullopt};
+                            .write = game.shares() ? std::optional<shared::WriteNumber>(0) : std::nullopt};
                         const auto encoded = LocalRecords::encode(event, out);
                         place(event.made, 0);
                         split.emplace_back(encoded.begin(), encoded.end());

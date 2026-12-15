@@ -69,8 +69,8 @@ struct LocalRecords {
     static constexpr std::size_t max_record_bytes = frame_bytes;
     /// Kind, sequence, type, then the data as they travel.
     static constexpr std::size_t max_request_bytes = 1 + request_sequence_width + 1 + Outbox::max_data_bytes;
-    /// Kind, the u32 sequence, the u16 timeline number and request count, the u32 uploads and correction, the u32
-    /// time of the newest write, then the state bytes.
+    /// Kind, the u32 sequence, the u16 timeline number, the u32 request count, uploads and correction, the u32 time
+    /// of the newest write, then the state bytes.
     static constexpr std::size_t max_snapshot_bytes =
         1 + number_width + timeline_width + request_sequence_width + 3 * number_width + state_bytes;
     /// One record's bytes: the largest of a frame's and a snapshot's.
@@ -83,7 +83,7 @@ struct LocalRecords {
         std::span<const std::uint8_t> values{};
         std::uint32_t made = 0; ///< The session clock when it was made.
         /// In a game with shared values, the number of the write it made, 0 for none: its `W`.
-        std::optional<std::uint16_t> write{};
+        std::optional<shared::WriteNumber> write{};
     };
 
     struct TimelineEvent {
@@ -135,7 +135,7 @@ struct LocalRecords {
         writer.byte(event.code);
 
         if (event.write)
-            writer.value(*event.write, 2);
+            writer.value(*event.write, shared::write_number_bytes);
 
         writer.bytes(event.values);
         return done(writer.ok(), out, writer.size());
@@ -240,7 +240,7 @@ struct LocalRecords {
         if (!reader.value(out.made, number_width) || !reader.byte(out.code))
             throw std::runtime_error("malformed event record");
 
-        if (game.shares() && !reader.value(out.write.emplace(), 2))
+        if (game.shares() && !reader.value(out.write.emplace(), shared::write_number_bytes))
             throw std::runtime_error("malformed event record");
 
         out.values = rest(reader, game.record_bytes(Game::Entry::Event, out.code));

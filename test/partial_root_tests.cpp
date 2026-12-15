@@ -91,7 +91,7 @@ void root_records() {
                                 .timeline_events = 40};
     request.emitted = partial::TimelineEvent{.number = 40, .type = 2, .data = tet::test::bytes({{7, 1}, {300, 2}, {1, 1}})};
     const auto bytes = *request.encode();
-    require(bytes.size() == 1 + 6 + 2 + 1 + 1 + 1 + (1 + 4) + 2 + 1 + 1 + 4, "a request record at its widths");
+    require(bytes.size() == 1 + 6 + 4 + 1 + 1 + 1 + (1 + 4) + 2 + 1 + 1 + 4, "a request record at its widths");
     const auto back = partial::RootRecord::decode(bytes, game);
     require(partial::RootRecord::is(bytes) && back.owner == request.owner && back.sequence == request.sequence &&
                 back.values == request.values && back.reads == request.reads && back.applied &&
@@ -132,11 +132,7 @@ void root_records() {
 
     require(refused, "a snapshot claiming 65,535 owners");
 
-    // Encoding never throws: a record past its bounds has no bytes; one with values its layout does not have reads
-    // back as malformed.
-    auto late = request;
-    late.sequence = partial::max_request_sequence + 1;
-    require(!late.encode(), "a sequence past its u16");
+    // Encoding never throws: one with values its layout does not have reads back as malformed.
     partial::RootRecord huge{.code = 1, .values = {1, 1}};
     refused = false;
 

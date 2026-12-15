@@ -88,7 +88,7 @@ struct Digest {
     bool complete = true;
 
     /// Its counter of `device`, if it names it.
-    std::optional<std::uint16_t> named(DeviceId device) const {
+    std::optional<WriteNumber> named(DeviceId device) const {
         const auto at = std::ranges::find(counters, device, &Counter::device);
         return at == counters.end() ? std::nullopt : std::optional(at->counted);
     }
@@ -112,7 +112,7 @@ struct AnswerFrame {
     /// A digest before its counters, at its widest: tag, session, number and whether it is complete.
     static constexpr std::size_t digest_header_bytes = 1 + 5 + 4 + 1;
     /// The devices one digest names.
-    static constexpr std::size_t digest_devices = (frame_bytes - digest_header_bytes) / (device_id_bytes + 2);
+    static constexpr std::size_t digest_devices = (frame_bytes - digest_header_bytes) / (device_id_bytes + write_number_bytes);
 
     static_assert(page_header_bytes + bayou::device_limits::game_values * 8 <= frame_bytes,
                   "the values of the game fit the first page");
@@ -135,7 +135,7 @@ struct AnswerFrame {
 
         for (const auto& counter : answer.counters) {
             mix(counter.device, device_id_bytes);
-            mix(counter.counted, 2);
+            mix(counter.counted, write_number_bytes);
             mix(counter.owns, 1);
             mix(counter.owns ? counter.cls : 0, 1);
             mix(counter.owns ? counter.own : 0, 4);
@@ -146,7 +146,7 @@ struct AnswerFrame {
 
     /// What `counter` takes in a page.
     static std::size_t bytes(const Counter& counter) {
-        return device_id_bytes + 2 + 1 + (counter.owns ? 1 + counter.owns : 0);
+        return device_id_bytes + write_number_bytes + 1 + (counter.owns ? 1 + counter.owns : 0);
     }
 
     /// The first counter of each page of `answer`, in pages of at most `room` bytes.
@@ -192,7 +192,7 @@ struct AnswerFrame {
         for (auto i = starts[page]; i < end; ++i) {
             const auto& counter = answer.counters[i];
             writer.value(counter.device, device_id_bytes);
-            writer.value(counter.counted, 2);
+            writer.value(counter.counted, write_number_bytes);
             writer.byte(counter.owns);
 
             if (counter.owns) {
@@ -237,7 +237,7 @@ struct AnswerFrame {
         while (reader.ok() && reader.remaining()) {
             auto& counter = out.answer.counters.emplace_back();
             reader.value(counter.device, device_id_bytes);
-            reader.value(counter.counted, 2);
+            reader.value(counter.counted, write_number_bytes);
             reader.byte(counter.owns);
 
             if (counter.owns > Devices::max_bytes)
@@ -262,7 +262,7 @@ struct AnswerFrame {
 
         for (const auto& counter : std::span(digest.counters).first(std::min(digest.counters.size(), digest_devices))) {
             writer.value(counter.device, device_id_bytes);
-            writer.value(counter.counted, 2);
+            writer.value(counter.counted, write_number_bytes);
         }
 
         return writer.size();
@@ -282,7 +282,7 @@ struct AnswerFrame {
         while (reader.ok() && reader.remaining()) {
             auto& counter = out.counters.emplace_back();
             reader.value(counter.device, device_id_bytes);
-            reader.value(counter.counted, 2);
+            reader.value(counter.counted, write_number_bytes);
         }
 
         return reader.ok() && tag == digest_tag && of == session ? std::optional(std::move(out)) : std::nullopt;
@@ -367,11 +367,11 @@ class Store {
     virtual std::vector<Counter> uncounted() const = 0;
 
     /// The last write heard or counted, and the last counted, of `device`.
-    virtual std::uint16_t heard(DeviceId device) const = 0;
-    virtual std::uint16_t counted(DeviceId device) const = 0;
+    virtual WriteNumber heard(DeviceId device) const = 0;
+    virtual WriteNumber counted(DeviceId device) const = 0;
 
     /// A write to hand over, if it is held whole.
-    virtual std::optional<Write> held(DeviceId device, std::uint16_t number) const = 0;
+    virtual std::optional<Write> held(DeviceId device, WriteNumber number) const = 0;
 
     /// Takes a write heard at session clock `session`; false if it is not the next of its device or there is no room.
     virtual bool take(const Write& write, std::uint32_t session) = 0;
@@ -512,7 +512,7 @@ class Gossip final : public Airtime::Source {
     std::function<std::uint64_t()> m_random;
     std::function<std::uint32_t(std::uint64_t)> m_session_time;
     Trickle m_trickle;
-    std::uint16_t m_flooded;             ///< A device's last own write flooded.
+    WriteNumber m_flooded;               ///< A device's last own write flooded.
     std::vector<std::uint32_t> m_answers; ///< The numbers of the root's last answers, oldest first.
     std::uint64_t m_answered_ms = 0;
     std::optional<Repair> m_repair;
@@ -603,7 +603,7 @@ class Gossip final : public Airtime::Source {
 
     /// Whether the write is one to hand over that happened `settle_ms` ago, so that its flood is past. One of a clock
     /// ahead counts as long ago, or it would not be handed over until then.
-    bool settled(DeviceId device, std::uint16_t number, std::uint64_t now) const {
+    bool settled(DeviceId device, WriteNumber number, std::uint64_t now) const {
         const auto write = m_store.held(device, number);
         return write && m_session_time(now) - write->when >= settle_ms;
     }

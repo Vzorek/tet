@@ -250,8 +250,8 @@ class Order {
     struct Event {
         DeviceId device = 0;
         std::uint32_t when = 0;
-        std::uint16_t write = 0; ///< The number of what it wrote, or 0.
-        std::uint16_t last = 0;  ///< The number of the device's last write before it.
+        WriteNumber write = 0; ///< The number of what it wrote, or 0.
+        WriteNumber last = 0;  ///< The number of the device's last write before it.
         std::uint8_t code = 0;
         Application application = Application::ManualHighSeverity;
         bool merges = false; ///< It has a merge.
@@ -269,7 +269,7 @@ class Order {
             return;
 
         // What wrote nothing comes before the device's next write.
-        const auto number = event.write ? event.write : static_cast<std::uint16_t>(std::min(event.last + 1, 0xffff));
+        const auto number = event.write ? event.write : event.last == max_write ? max_write : event.last + 1;
         Entry entry{.when = event.when, .amount = part.amount, .number = number, .device = *index, .event = event.code,
                     .slot = part.slot};
         entry.operation = part.operation;
@@ -449,7 +449,7 @@ class Order {
     }
 
     /// The last write of `device` that is counted.
-    std::uint16_t counted(DeviceId device) const {
+    WriteNumber counted(DeviceId device) const {
         const auto at = m_devices.find(device);
         return at && *at < m_counted.size() ? m_counted[*at].write : 0;
     }
@@ -512,7 +512,7 @@ class Order {
 
     /// The last write counted of a device, and how many were counted in all by then.
     struct Counted {
-        std::uint16_t write = 0;
+        WriteNumber write = 0;
         std::uint32_t at = 0;
     };
 

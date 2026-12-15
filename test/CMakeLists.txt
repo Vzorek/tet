@@ -415,6 +415,15 @@ if (TET_BUILD_RUNTIME_TESTS)
     endif()
     add_test(NAME partial_tick_tests COMMAND partial_tick_tests ${BAYOU_JS_DIR}/partial-packs/package.bin)
 
+    # The root's own writes to shared values, on lights-score: at its last write number it stops before keeping the event.
+    add_executable(root_writes_tests root_writes_tests.cpp)
+    add_dependencies(root_writes_tests bayou_js_packages)
+    target_link_libraries(root_writes_tests PRIVATE tet_runtime)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(root_writes_tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME root_writes_tests COMMAND root_writes_tests ${BAYOU_JS_DIR}/lights-score/package.bin)
+
     # Ticks under a second apart, on the fast-tick test game: a device's every 250 ms and the root's every 500 ms, replay
     # after a boot and the root's view of the records, merged or not.
     add_executable(fast_tick_tests fast_tick_tests.cpp)

@@ -385,6 +385,10 @@ test("the frame budget is the firmware's datagram", async () => {
     requestFixedBytes: partialFrames.requestFixedBytes,
     beaconFixedBytes: partialFrames.beaconFixedBytes, offerFixedBytes: partialFrames.offerFixedBytes,
     answerFixedBytes: partialFrames.answerFixedBytes });
+  // An E record's write number and an ending's request sequence are as wide as the C++ writes them.
+  const values = await readFile(fileURLToPath(new URL("../../../include/bricks/tet/shared/values.hpp", import.meta.url)), "utf8");
+  assert.equal(Number(/write_number_bytes = (\d+);/.exec(values)?.[1]), partialFrames.writeNumberBytes);
+  assert.equal(1 + constant("request_sequence_width") + 1 + 60, partialFrames.endingRecordFixedBytes);
 });
 
 test("requests, timeline events and reactions are declared where the spec puts them", async () => {

@@ -54,8 +54,8 @@ class RootViews {
      */
     static constexpr std::size_t archive_bytes_per_hour = 14'000;
 
-    /// And its `W` records, in a game with shared values: 21 bytes each, one every 30 s.
-    static constexpr std::size_t shared_bytes_per_hour = 2'520;
+    /// And its `W` records, in a game with shared values: 23 bytes each, one every 30 s.
+    static constexpr std::size_t shared_bytes_per_hour = 2'760;
 
     /// Next: admit it. Duplicate: admitted already. Gap: a record before it is missing. Unlisted: no device of the session
     /// yet, so it is retried once the device joins.
@@ -100,7 +100,7 @@ class RootViews {
         std::unique_ptr<DeviceView> view{};
         std::unique_ptr<Values> values{}; ///< None for a guest.
         std::uint32_t admitted = 0;       ///< For a guest, the card's event number its view shows.
-        std::uint16_t written = 0;        ///< The number of its last write to shared values, by these.
+        shared::WriteNumber written = 0;  ///< The number of its last write to shared values, by these.
         std::string broken{};             ///< Why a record of it no longer applied; its later records are not applied.
     };
 

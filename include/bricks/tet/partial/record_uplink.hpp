@@ -49,7 +49,7 @@ class BasicRecordUplink final : public Airtime::Source,
         const auto unsynced = journal.log().get_unsynced();
         std::uint32_t present = 0, synced = 0, before = 0;
         std::optional<std::uint32_t> uploads;
-        std::optional<std::pair<std::uint32_t, std::uint16_t>> answer; ///< The first page's entry id, and its counter.
+        std::optional<std::pair<std::uint32_t, shared::WriteNumber>> answer; ///< The first page's entry id, and its counter.
         m_oldest.reset();
         m_snapshot.reset();
         m_answer = 0;
@@ -128,7 +128,7 @@ class BasicRecordUplink final : public Airtime::Source,
     }
 
     /// An `A` was journaled, which says that the root has counted this device's writes up to `counted`.
-    void answered(std::uint32_t entry_id, std::uint16_t counted) {
+    void answered(std::uint32_t entry_id, shared::WriteNumber counted) {
         m_answer = entry_id;
         m_counted = counted;
     }
@@ -205,7 +205,7 @@ class BasicRecordUplink final : public Airtime::Source,
     std::optional<Place> m_oldest;         ///< The oldest record not acknowledged.
     std::optional<std::uint32_t> m_snapshot; ///< Entry id of the newest `P`.
     std::uint32_t m_answer = 0;  ///< Entry id of the first `A` of the newest answer,
-    std::uint16_t m_counted = 0; ///< and how many of this device's writes it says are counted.
+    shared::WriteNumber m_counted = 0; ///< and how many of this device's writes it says are counted.
     mutable std::optional<Place> m_cursor; ///< The record last read, where the next read starts.
     mutable std::vector<std::uint8_t> m_buffer;
 

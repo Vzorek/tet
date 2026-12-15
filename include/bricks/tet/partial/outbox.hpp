@@ -70,10 +70,10 @@ template <chronicler::Journal Log> class BasicOutbox final : public Airtime::Sou
         return push(request) ? std::optional(request.sequence) : std::nullopt;
     }
 
-    /// Adds the next request, numbered `made() + 1`; false if the outbox is full, it is numbered otherwise or past
-    /// `max_request_sequence`.
+    /// Adds the next request, numbered `made() + 1`; false if the outbox is full, it is numbered otherwise or `made()`
+    /// is `max_request_sequence`.
     bool push(const Request& request) {
-        if (!m_open || full() || request.sequence != m_made + 1 || request.sequence > max_request_sequence)
+        if (!m_open || full() || m_made == max_request_sequence || request.sequence != m_made + 1)
             return false;
 
         m_requests[m_count++] = request;

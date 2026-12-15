@@ -40,7 +40,7 @@ A device works out a count from the root's answer and the writes it holds on top
 
 The build lays these values out, and the runtime checks the table as the game's code registers it (`JsGame`, `field(…, 4)` and `field(…, 5)`): a class's fields together, each from 0 to at most 2^31 − 1, in at most 4 bytes of the answer, and every count reading fields of its own class. A package that breaks this does not load.
 
-The table of writes and tests (`shared::Order`) keeps every entry of the session, 16 bytes each. When the session starts it takes what the session is expected to need: one write a device every 30 seconds, with one test each, for the devices of the setup and the game's `expectedHours` (`Order::entries_per_device_hour`). That is about 3 MB in 8 hours at 100 devices. Past that it grows by blocks of 64 KB, so it never needs a second copy of itself. A root without the memory for it stops with `Memory`: at the start, if the expected size does not fit, else when a block does not.
+The table of writes and tests (`shared::Order`) keeps every entry of the session, 20 bytes each. When the session starts it takes what the session is expected to need: one write a device every 30 seconds, with one test each, for the devices of the setup and the game's `expectedHours` (`Order::entries_per_device_hour`). That is about 4 MB in 8 hours at 100 devices. Past that it grows by blocks of 64 KB, so it never needs a second copy of itself. A root without the memory for it stops with `Memory`: at the start, if the expected size does not fit, else when a block does not.
 
 ## Conflicts
 

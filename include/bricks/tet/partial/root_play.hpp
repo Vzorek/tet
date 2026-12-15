@@ -85,6 +85,8 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     /// Under `corrections: "liveCorrections"`: an event whose merge takes its place has its device run the merge too,
     /// as a correction (`take_back`); set before `open`.
     bool live = false;
+    /// The most writes of shared values the root makes in a session: `shared::max_write`. Tests lower it to reach it.
+    shared::WriteNumber write_limit = shared::max_write;
 
     /// Each timeline event once it is durable, to push into the session's timeline; never for one replayed.
     std::function<void(const TimelineEvent&)> on_timeline_event;
@@ -190,10 +192,6 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     Result request(DeviceId owner, std::uint32_t sequence, std::uint8_t type, std::span<const std::uint8_t> data) {
         // An id no ack frame can carry (a `0xc1` frame never holds one) would be applied but never acknowledged.
         if (owner == 0 || owner > max_device_id)
-            return Result::Refused;
-
-        // A device never numbers one past it (`Outbox`), and a record's u16 could not hold it.
-        if (sequence > max_request_sequence)
             return Result::Refused;
 
         const auto last = applied(owner);
@@ -408,7 +406,8 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
      * Under a full root, a device's `R` record of a request that the root's class has a rule for, once archived: applied
      * as a partial root applies one, in the order records arrive, numbered by the device's requests so far. Its `Q`
      * record follows the `D`, so boot replays it and never runs it again from the `D` (docs/full-root.md).
-     * @throws HardError With `Error::Requests` past the device's 65,535th request: a record's u16 sequence never wraps.
+     * @throws HardError With `Error::Requests` past the device's 4,294,967,295th request, which stops the root: a
+     * sequence never wraps.
      */
     void asked(DeviceId owner, std::span<const std::uint8_t> record) {
         if (record.empty() || record[0] != LocalRecords::request_kind)
@@ -419,10 +418,10 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         if (made.type == Report::type || request_bytes(made.type) != made.data.size())
             return;
 
-        const auto sequence = applied(owner) + 1;
+        if (applied(owner) == max_request_sequence)
+            throw HardError(Error::Requests, "a device's 4,294,967,295 requests are made");
 
-        if (sequence > max_request_sequence)
-            throw HardError(Error::Requests, "a device's 65,535 requests are made");
+        const auto sequence = applied(owner) + 1;
 
         const Game::Call call{.entry = Game::Entry::Request, .code = made.type, .values = made.data};
         m_record.kind = RootRecord::request_kind;
@@ -594,7 +593,12 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
             throw std::invalid_argument("not a change of this game's shared values, or past their limits");
 
         m_session_time = std::max(m_session_time, session);
-        const auto number = static_cast<std::uint16_t>(m_order->counted(shared::organizer) + 1);
+        const auto counted = m_order->counted(shared::organizer);
+
+        if (counted == shared::max_write)
+            throw std::runtime_error("the organizer made too many changes");
+
+        const auto number = counted + 1;
 
         if (!take({.device = shared::organizer,
                    .number = number,
@@ -653,15 +657,15 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         return {};
     }
 
-    std::uint16_t heard(DeviceId device) const override {
+    shared::WriteNumber heard(DeviceId device) const override {
         return m_order->counted(device);
     }
 
-    std::uint16_t counted(DeviceId device) const override {
+    shared::WriteNumber counted(DeviceId device) const override {
         return m_order->counted(device);
     }
 
-    std::optional<shared::Write> held(DeviceId, std::uint16_t) const override {
+    std::optional<shared::Write> held(DeviceId, shared::WriteNumber) const override {
         return std::nullopt;
     }
 
@@ -959,6 +963,11 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         if (record.kind == RootRecord::event_kind && !applied)
             return Result::Refused;
 
+        // Before the record, so that the root stops with nothing of the event kept, not with its state changed and its
+        // write lost.
+        if (applied && !recorder.shares.empty() && m_order && m_order->counted(m_owner) >= write_limit)
+            throw HardError(Error::Requests, "the root's 4,294,967,295 writes to shared values are made");
+
         record.values.assign(call.values.begin(), call.values.end());
         record.applied = applied;
         record.emitted.reset();
@@ -1017,10 +1026,10 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         const auto merges = application && m_game.execute(state, call, context(m_owner, m_events), reads, merge, Game::Phases::Merge) ==
                                                Game::Outcome::Applied;
         const auto last = m_order->counted(m_owner);
-        const auto write = m_staged.parts.empty() ? 0 : last + 1;
+        const shared::WriteNumber write = m_staged.parts.empty() ? 0 : last + 1;
         check({.device = m_owner,
                .when = record.made + 1,
-               .write = static_cast<std::uint16_t>(write),
+               .write = write,
                .last = last,
                .code = record.code,
                .application = application.value_or(shared::Application::ManualHighSeverity),
@@ -1029,16 +1038,13 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     }
 
     /// Counts what the last root event changed as the root's own write, which happened now: after all it had counted.
+    /// `apply` stopped before an event that would number past `write_limit`.
     void share() {
         if (m_staged.parts.empty())
             return;
 
         auto write = std::exchange(m_staged, {});
         const auto last = m_order->counted(m_owner);
-
-        if (last == std::numeric_limits<std::uint16_t>::max())
-            throw HardError(Error::Requests, "the root's 65,535 writes to shared values are made");
-
         write.device = m_owner;
         write.number = last + 1;
         write.when = ++m_session_time;

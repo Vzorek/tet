@@ -41,9 +41,9 @@ struct Device final : Store {
     std::uint32_t number() const override { return has.number(); }
     Confirmation answer(std::uint32_t) override { return has.confirmation(); }
     std::vector<Counter> uncounted() const override { return has.uncounted(); }
-    std::uint16_t heard(DeviceId device) const override { return has.heard(device); }
-    std::uint16_t counted(DeviceId device) const override { return has.counted(device); }
-    std::optional<Write> held(DeviceId device, std::uint16_t n) const override { return has.write(device, n); }
+    WriteNumber heard(DeviceId device) const override { return has.heard(device); }
+    WriteNumber counted(DeviceId device) const override { return has.counted(device); }
+    std::optional<Write> held(DeviceId device, WriteNumber n) const override { return has.write(device, n); }
     bool take(const Write& write, std::uint32_t) override { return has.hold(write); }
     void take(const Confirmation& answer, std::uint32_t) override { has.confirm(answer); }
 };
@@ -56,9 +56,9 @@ struct Root final : Store {
     std::uint32_t number() const override { return order.number(); }
     Confirmation answer(std::uint32_t since) override { return order.confirm(since); }
     std::vector<Counter> uncounted() const override { return {}; }
-    std::uint16_t heard(DeviceId device) const override { return order.counted(device); }
-    std::uint16_t counted(DeviceId device) const override { return order.counted(device); }
-    std::optional<Write> held(DeviceId, std::uint16_t) const override { return std::nullopt; }
+    WriteNumber heard(DeviceId device) const override { return order.counted(device); }
+    WriteNumber counted(DeviceId device) const override { return order.counted(device); }
+    std::optional<Write> held(DeviceId, WriteNumber) const override { return std::nullopt; }
     bool take(const Write& write, std::uint32_t session) override { return order.count(write, session); }
     void take(const Confirmation&, std::uint32_t) override {}
 };
@@ -205,7 +205,7 @@ void repairs_wait() {
 /// The root's answer takes as many pages as its counters need, and a device takes it once it has them all, in any
 /// order; a device that has it hands it over to a neighbour in pages too.
 void answers_in_pages() {
-    constexpr std::size_t many = 400; // Past the 256 that a table once named.
+    constexpr std::size_t many = 380; // Past the 256 that a table once named.
     Root root;
 
     for (std::size_t i = 1; i <= many; ++i)
@@ -221,7 +221,7 @@ void answers_in_pages() {
             pages.emplace_back(output.begin(), output.begin() + static_cast<std::ptrdiff_t>(frame->bytes));
     }
 
-    require(pages.size() == 3, "400 counters take three pages");
+    require(pages.size() == 3, "380 counters take three pages");
 
     Device device(1);
     Gossip gossip(device, 7, 1, [] { return 0; }, time);

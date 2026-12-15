@@ -62,6 +62,13 @@ struct Count {
     std::vector<Bound> where;
 };
 
+/// A writer's number of one of its writes: from 1 in each session, without gaps, at most `max_write`.
+using WriteNumber = std::uint32_t;
+/// What a write number takes in frames and records.
+inline constexpr std::size_t write_number_bytes = 4;
+/// A writer that made this many writes makes no more: it stops with `Error::Requests` (docs/errors.md#limits).
+inline constexpr WriteNumber max_write = std::numeric_limits<WriteNumber>::max();
+
 /// A device's value before it has written one: it is not counted.
 inline constexpr std::int32_t absent = std::numeric_limits<std::int32_t>::min();
 
@@ -77,7 +84,7 @@ struct Place {
 /// packed (`Devices::pack`): `owns` bytes of `own`, none if it has written none.
 struct Counter {
     DeviceId device = 0;
-    std::uint16_t counted = 0;
+    WriteNumber counted = 0;
     std::uint8_t owns = 0;
     std::uint8_t cls = Place::none; ///< The device's class, with its values.
     std::uint32_t own = 0;
@@ -298,11 +305,11 @@ inline constexpr DeviceId organizer = environment_id;
 /**
  * @brief What one event of a device did to shared values, complete in itself, so that anyone can hand it to the root.
  *
- * As bytes: the device's 6, u16 number, u32 when, u8 event, then each part's u8 operation, u8 slot and 4 bytes of
+ * As bytes: the device's 6, u32 number, u32 when, u8 event, then each part's u8 operation, u8 slot and 4 bytes of
  * amount to the end, so one change takes 11 bytes besides the device and number.
  */
 struct Write {
-    static constexpr std::size_t fixed_bytes = device_id_bytes + 2 + 4 + 1;
+    static constexpr std::size_t fixed_bytes = device_id_bytes + write_number_bytes + 4 + 1;
     static constexpr std::size_t part_bytes = 1 + 1 + 4;
     /// What one event may change of the values of the game: the build's limit for an action, and the runtime's for a callback.
     static constexpr std::size_t max_game_parts = 4;
@@ -313,8 +320,8 @@ struct Write {
     static constexpr std::size_t max_parts = max_game_parts + max_own_parts;
 
     DeviceId device = 0;
-    std::uint16_t number = 0; ///< From 1, without gaps.
-    std::uint32_t when = 0;   ///< The session clock when it happened.
+    WriteNumber number = 0; ///< From 1, without gaps.
+    std::uint32_t when = 0; ///< The session clock when it happened.
     std::uint8_t event = 0;
     std::vector<Part> parts; ///< At least one.
 
@@ -325,7 +332,7 @@ struct Write {
             return false;
 
         out.bytes(id_bytes(device));
-        out.value(number, 2);
+        out.value(number, write_number_bytes);
         out.value(when, 4);
         out.byte(event);
 
@@ -349,7 +356,7 @@ struct Write {
             out.device = out.device << 8 | byte;
         }
 
-        in.value(out.number, 2);
+        in.value(out.number, write_number_bytes);
         in.value(out.when, 4);
         in.byte(out.event);
 
@@ -388,9 +395,9 @@ struct Confirmation {
     std::vector<Counter> counters;
 
     /// Its counter of `device`, or 0.
-    std::uint16_t counted(DeviceId device) const {
+    WriteNumber counted(DeviceId device) const {
         const auto at = std::ranges::find(counters, device, &Counter::device);
-        return at == counters.end() ? std::uint16_t{0} : at->counted;
+        return at == counters.end() ? WriteNumber{0} : at->counted;
     }
 };
 
@@ -402,7 +409,7 @@ using DeviceIndex = std::uint16_t;
 struct Entry {
     std::uint32_t when = 0;
     std::int32_t amount = 0;
-    std::uint16_t number = 0; ///< Of an event that wrote nothing (`alone`), that of its device's next write.
+    WriteNumber number = 0;   ///< Of an event that wrote nothing (`alone`), that of its device's next write.
     DeviceIndex device = 0;   ///< Its index.
     std::uint8_t event = 0;
     std::uint8_t slot = 0;
@@ -433,7 +440,7 @@ struct Entry {
     }
 };
 
-static_assert(sizeof(Entry) == 16);
+static_assert(sizeof(Entry) == 20);
 
 /// The devices that tables of writes name by a two-byte index.
 class DeviceTable {
@@ -473,7 +480,7 @@ class DeviceTable {
   private:
     struct Moment {
         std::uint32_t when = 0;
-        std::uint16_t number = 0;
+        WriteNumber number = 0;
         DeviceIndex device = 0;
         std::uint8_t wrote = 0;
         std::uint8_t event = 0;

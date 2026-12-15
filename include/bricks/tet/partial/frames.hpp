@@ -26,11 +26,12 @@ inline constexpr std::size_t offer_fixed_bytes = 18;    ///< A `0xc5` frame with
 inline constexpr std::size_t answer_fixed_bytes = 14;   ///< A `0xc6` frame with one answer, without its values.
 
 /**
- * A request's sequence in records (`R`, the root's `Q` and `P`) is a u16: a device makes at most 65,535 requests in a
- * session, and one that needs more stops with `Error::Requests` rather than wrap (docs/storage.md).
+ * A request's sequence in records (`R`, the root's `Q` and `P`) is a u32, as on the radio: a device makes at most
+ * 4,294,967,295 requests in a session, and one that needs more stops with `Error::Requests` rather than wrap
+ * (docs/errors.md#limits).
  */
-inline constexpr std::uint8_t request_sequence_width = 2;
-inline constexpr std::uint32_t max_request_sequence = 0xffff;
+inline constexpr std::uint8_t request_sequence_width = 4;
+inline constexpr std::uint32_t max_request_sequence = 0xffff'ffff;
 
 /**
  * @brief Typed items of a `0xc1` frame: each a u8 type and its data bytes, its values at their widths.
