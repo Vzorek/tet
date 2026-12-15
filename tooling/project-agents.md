@@ -14,7 +14,7 @@ These are instructions for the agent that makes the game. The person you work fo
 2. **Write the rules** into `RULES.md`: one page, in the players' words, no code. Show them, and go on when the person agrees.
 3. **Read the manual**: `tet docs rules`, `tet docs state` and `tet docs screens`, before the first line of code. This is a language of its own; do not guess it.
 4. **Take small steps.** Add one rule, then `tet build`, then `tet test`. Begin with the fewest that can be played.
-5. **Show it.** Run `tet studio` in the background, which opens the game in a browser, and say: press **▶** at the top right (Build and run, on simulated devices). Ask what was fun, and change the game.
+5. **Show it.** Run the game in your session (`simulator_run`), see that it plays, and only then give the person the link to it (`session.address`), as [below](#playing-it-with-the-person). Ask what was fun, and change the game.
 
 When the rules change, change `RULES.md` too.
 
@@ -51,8 +51,12 @@ The MCP server's `simulator_*` tools play the game in a session of your own: sim
 the person's `tet studio`, which you never change. The first tool starts it. Build and run it (`simulator_run`), press, hold and
 release buttons, move devices, add and remove them, pause, step and change the speed, and read the state and the event log, in the
 god view (everything) or the root view (what the organizer's device knows). Use them to playtest: run it, play a round as the
-players would, and read what happened before you say it works. Each result has `session.address`: give it to the person, who opens
-it to watch your game and play along. `tet docs tet` lists the tools.
+players would, and read what happened before you say it works. `tet docs tet` lists the tools.
+
+Each result has `session.address`, the link for the person, who opens it to watch your game and play along. Run the game before you
+give it: otherwise they find nothing running, and may not know how to start. Say with it that the link works only while you run. For
+a page that stays, the person runs `tet studio <folder>` themselves, with this project's folder, and presses **▶** at the top right
+(Build and run, on simulated devices).
 
 Only when the person asks you to play in their own page, pass `session: "person"`: the tools then act on the simulation they see.
 `simulator_run` there is refused while their page shows real devices; pass `switchTarget: true` only if they asked you to switch it

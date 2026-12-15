@@ -264,7 +264,9 @@ Each game that runs, on real devices or simulated ones, runs in a session of its
 - **The agent's session** is where the simulator tools play: a `tet studio --session agent` of the project, with a page and a
   simulated game of its own. The MCP server starts it on the first simulator tool, and takes it up again while it runs; it stops
   when the MCP server that started it stops. Each tool's result names it, with its address, `session.address`: the person opens it
-  to watch the game and play along.
+  to watch the game and play along. The instructions that `tet init` writes for agents (`tooling/project-agents.md`) have the agent run
+  the game before it gives the address, as a page with nothing running does not say how to start, and say that it works only while
+  the agent runs; for a page that stays, the person runs `tet studio` themselves.
 
 An agent session edits the project's own files, the ones that the person's Studio edits, but its game is its own: its time, its
 players, its simulated root and what Prepare made there (`.tet/sessions/<name>/kept.json`, as the app keeps it for a simulation).
