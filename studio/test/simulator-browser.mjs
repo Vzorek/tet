@@ -150,8 +150,10 @@ try {
   const line = (file, text) => project.files[file].split("\n").findIndex(line => line.includes(text)) + 1;
   await play("Misspelt", [["players.ts", "player.state.charge", "player.state.chrage"], ["players.ts", 'hold("sw1")', 'hold("trigger")'],
     ["scenario.json", '"className": "ghost"', '"className": "gost"'], ["scenario.json", '"chargeRate"', '"chrgeRate"'], ["scenario.json", '"Ben"', '"Ann"']]);
-  const problems = page.locator("#build-problems button");
-  await page.waitForFunction(() => document.querySelectorAll("#build-problems button").length === 5, {}, { timeout: 90000 });
+  // Below them stands what the build remarks, which keeps no game from playing.
+  const problems = page.locator("#build-problems button", { hasText: /^ERROR · / });
+  await problems.nth(4).waitFor({ timeout: 90000 });
+  assert.equal(await problems.count(), 5);
   const said = (await problems.allInnerTexts()).join("\n");
   await shot("10-mistakes");
 
@@ -162,7 +164,7 @@ try {
   await play("Throws", [["players.ts", "const next =", "(undefined as any).x; const next ="]]);
   const notice = game.locator("#notice");
   await game.locator("#bar.running").waitFor({ timeout: 90000 });
-  assert.equal(await page.locator("#build-problems button").count(), 0);
+  assert.equal(await problems.count(), 0);
   await page.waitForFunction(() => document.querySelector("#played").contentDocument.querySelector("#notice").textContent.includes("players.ts"), {}, { timeout: 60000 });
   assert.match(await notice.innerText(), new RegExp(`players\\.ts, line ${line("players.ts", "const next =")}: Cannot read`));
   await back();

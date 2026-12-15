@@ -3,7 +3,7 @@
 import { follow } from "../../admin/web/setups.js";
 import { buttonsFor } from "./buttons.js";
 
-export { buttonsFor, buttonsOf } from "./buttons.js";
+export { adapterFile, buttonsFor, buttonsOf } from "./buttons.js";
 
 const stepMs = 100;
 /// The most entries the god view's event log keeps: the oldest go first.
@@ -414,7 +414,7 @@ export class SimulatedGame {
     };
     const objectives = names.map((name, n) => {
       const its = movement.objectives[name];
-      return { position: n ? this.position(its.position, i) : this.devices[i],
+      return { position: n ? this.objective(kind, name, its.position, i) : this.devices[i],
         dwellSeconds: n ? its.dwellSeconds : { min: 0, max: 3 },
         transitions: list(its?.transitions ?? anywhere(name)) };
     });
@@ -443,6 +443,15 @@ export class SimulatedGame {
   whereIn(error) {
     const line = /players\.js:(\d+)/.exec(error.stack ?? "")?.[1];
     return line ? `players.ts, line ${this.game.lines?.[line - 1] ?? line}: ` : "";
+  }
+
+  /** Where player `i` of `kind` stands at its objective `name`; a device that is not there is a mistake of players.ts, which `place` says. */
+  objective(kind, name, where, i) {
+    if (typeof where === "string" && !this.devices.some(device => device.name === where))
+      throw Object.assign(new Error(`players.ts: "${kind}" goes to "${where}" for its objective "${name}", but scenario.json has no device called "${where}"; it has ${
+        this.devices.map(device => device.name).filter(Boolean).join(", ")}.`), { place: { file: "players.ts", word: where } });
+
+    return this.position(where, i);
   }
 
   /** A place to stand by an objective: not all on one spot. */
@@ -616,6 +625,8 @@ export class SimulatedGame {
       time: this.time, flowing: !this.frozen, problem: this.problem, session: this.session,
       devices: this.frame.devices.map((device, i) => ({
         id: device.id, index: i, name: device.name, className: device.className, deviceType: device.deviceType, on: device.on, shown: device.shown,
+        // Why the game stopped on it by itself, as when its render threw.
+        stopped: device.error ? device.problem || device.error : "",
         lit: device.lit ?? {}, device: device.device,
         state: device.on && device.classIndex !== null ? this.stateOf(device) : null,
         x: device.x / field.width, y: device.y / field.height, mobile: !!this.devices[i].player,

@@ -57,6 +57,12 @@
         <p data-say="noSimulation">No simulated devices yet: Build and run makes them.</p>
       </div>
     </section>
+    <div id="unreadable" role="alert" hidden>
+      <h1>The game cannot be shown</h1>
+      <p></p>
+      <p>Nothing in its folder was changed.</p>
+      <button>Try again</button>
+    </div>
     <main id="main">
       <aside>
         <div id="files" aria-label="Project Explorer"></div>
@@ -73,10 +79,10 @@
         <div id="editor" aria-label="Game source editor"></div>
         <section class="diagnostics">
           <h2>Build &amp; verification</h2>
+          <div id="build-problems" aria-label="Build problems"></div>
           <pre id="diagnostics" role="status">
 Press ▶ Build and run (F5) to play the game.</pre
           >
-          <div id="build-problems" aria-label="Build problems"></div>
         </section>
       </section>
       <section class="simulation">

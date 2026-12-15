@@ -6,25 +6,16 @@ import { journey, until } from "./journey.mjs";
 
 /**
  * The mistakes that authors make, each made in the Editor, read, followed to its place, compared with what `tet build` and `tet test`
- * print, mended, and played again. The game is the tutorial's campfire with a setup of its own, so that it starts without a warning.
+ * print, mended, and played again. The game is the tutorial's campfire.
  */
 const docs = join(import.meta.dirname, "../../../docs");
 const errors = await readFile(join(docs, "errors.md"), "utf8");
 const fenced = /```(?:ts|json)\n([\s\S]*?)```/g;
 const codeOf = async () => {
   const blocks = [...(await readFile(join(docs, "tutorial.md"), "utf8")).matchAll(fenced)].map((match) => match[1]);
-  const [game, player, fire, scenario, players] = blocks;
-  return { "game.ts": game.replace("}, 5) }", "}, 30) }"), "player-generic.ts": player, "fire-generic.ts": fire, "scenario.json": scenario, "players.ts": players,
-    "setup.ts": `import { createSetup } from "./authoring.js";
-import * as rules from "./game.js";
-
-const setup = createSetup(rules, { number: 1, name: "Campfire" });
-
-setup.materialize(rules.fire).linkByName("Fire");
-setup.materialize(rules.player).linkManually();
-
-export default setup;
-` };
+  const [game, player, fire, setup, scenario, players] = blocks;
+  return { "game.ts": game.replace("}, 5) }", "}, 30) }"), "player-generic.ts": player, "fire-generic.ts": fire, "setup.ts": setup,
+    "scenario.json": scenario, "players.ts": players };
 };
 
 await journey("mistakes", "The mistakes that authors make", async (j) => {
@@ -57,7 +48,7 @@ await journey("mistakes", "The mistakes that authors make", async (j) => {
       await page.locator("#file-name").getByText(file, { exact: true }).waitFor();
       await page.locator("#editor .active-line-number").getByText(line, { exact: true }).waitFor();
       await shot(page, `Problem ${i + 1} pressed`);
-      const link = row.locator("xpath=..").locator("a");
+      const link = row.locator("xpath=following-sibling::*[1]/self::a");
       if (!code?.startsWith("GAME")) { assert.equal(await link.count(), 0); continue; }
       const href = await link.getAttribute("href");
       assert.ok(href.endsWith(`docs/errors.md#${code.toLowerCase()}`), href);
@@ -70,12 +61,11 @@ await journey("mistakes", "The mistakes that authors make", async (j) => {
    * One mistake, made in `edits` (`[file, from, to]`), and mended at the end.
    * - `says`: the problems that ▶ lists, in order, each `[file:line, code, words]`; with `plays`, the game plays all the same;
    * - `builds`: those that the hammer lists, where they are others;
-   * - `tests`: what `tet test` gives as its failures, where `tet build` has none;
+   * - `tests`: what `tet test` gives as its error, where `tet build` has none;
    * - `underlined`: the editor says it before any build;
-   * - `stale`: the bar goes on saying "Build failed" though it is mended and plays, until the next build;
    * - `meanwhile`: what else the author looks at before mending it.
    */
-  const mistake = (title, { goal, expect, edits, says, plays = false, builds = says, tests, underlined = false, stale = false, meanwhile }) =>
+  const mistake = (title, { goal, expect, edits, says, plays = false, builds = says, tests, underlined = false, meanwhile }) =>
     j.step(title, { goal, expect }, async ({ shot, text }) => {
       const right = {};
       for (const [file, from, to] of edits) {
@@ -109,20 +99,15 @@ await journey("mistakes", "The mistakes that authors make", async (j) => {
         assert.deepEqual([built.status, built.rows], [0, []]);
         const tested = terminal("test", text);
         assert.equal(tested.status, 1);
-        assert.match(JSON.stringify(tested.failures), tests);
+        assert.match(tested.error, tests);
       } else assert.deepEqual(built.rows, await listed(), "the terminal says the same");
       await meanwhile?.({ shot, text });
 
       for (const [file, was] of Object.entries(right)) await me.replace(file, was);
       await me.play();
-      if (stale) {
-        await page.locator("#build-state").getByText("Build failed").waitFor();
-        await shot(page, "Mended, and it plays");
-      }
+      assert.doesNotMatch(await page.locator("#build-state").innerText(), /failed/);
       await me.mode("Editor");
       assert.equal(await me.problems.locator("button").count(), 0, "no problem is left");
-      if (stale) assert.equal(await me.build(), "Built");
-      assert.doesNotMatch(await page.locator("#build-state").innerText(), /failed/);
     });
 
   await j.step("The game before the mistakes", { goal: "Have the campfire play without an error or a warning.",
@@ -161,15 +146,14 @@ await journey("mistakes", "The mistakes that authors make", async (j) => {
   await mistake("A method is misspelled", { goal: "Cool the fire, and write substract.", expect: "The line, and the method that was meant.", underlined: true,
     edits: [["game.ts", "fire.state.local.heat.subtract(1)", "fire.state.local.heat.substract(1)"]], says: [["game.ts:9", "TS2551", /Did you mean 'subtract'/]] });
 
-  // Today ▶ plays it and lists nothing: what the build warned of is cleared as the game starts. Only the hammer shows it.
   await mistake("A rule can never run", { goal: "Let the player give wood with at least 6 pieces, where 5 are the most.",
     expect: "The game plays, with a warning that the rule never runs.", plays: true,
-    edits: [["game.ts", "wood.atLeast(1)", "wood.atLeast(6)"]], says: [], builds: [["game.ts:17", "GAME1020", /never holds/]] });
+    edits: [["game.ts", "wood.atLeast(1)", "wood.atLeast(6)"]], says: [["game.ts:17", "GAME1020", /never holds/]] });
 
-  // Today ▶ lists only the mistake of players.ts; the warning that the event never happens shows after the hammer.
+  // ▶ lists the mistake of players.ts first, then the warning that the event never happens, which the hammer has too.
   await mistake("No button makes an event", { goal: "Empty the player's buttons, and forget that chop needs one.",
     expect: "That nothing fires chop any more.", edits: [["player-generic.ts", "on: { chop: () => game.events.chop() }", "on: {}"]],
-    says: [["players.ts:18", "", /chop/]], builds: [["game.ts:15", "GAME1030", /chop/]] });
+    says: [["players.ts:18", "", /chop/], ["game.ts:15", "GAME1030", /chop/]], builds: [["game.ts:15", "GAME1030", /chop/]] });
 
   await mistake("A test is used by nothing", { goal: "Write a test to use later.", expect: "That nothing uses it, and what to do.",
     edits: [["game.ts", "export default definePackage", "const rich = player.state.local.wood.atLeast(3);\n\nexport default definePackage"]],
@@ -185,11 +169,9 @@ await journey("mistakes", "The mistakes that authors make", async (j) => {
     edits: [["game.ts", "wood.add(1)", "wood.add(-1)"], ["player-generic.ts", "game.events.chop()", "game.events.chopp()"]],
     says: [["game.ts:15", "GAME1003", /amount is -1/]] });
 
-  // Today "Build failed" stays in the bar once it is mended: a change of scenario.json alone needs no build, and only a build clears it.
   await mistake("A class of the scenario is misspelled", { goal: "Place a fire, and write fier.", expect: "The line, and the classes that there are.",
-    edits: [["scenario.json", `"className": "fire"`, `"className": "fier"`]], says: [["scenario.json:8", "", /no class "fier"; it has fire, player, game/]], stale: true,
-    // Today tet test says only that the device is unassigned, not that the class is none of the game's.
-    tests: /^\[\{"device":1,"error":null,"problem":"unassigned"\}\]$/ });
+    edits: [["scenario.json", `"className": "fire"`, `"className": "fier"`]], says: [["scenario.json:8", "", /no class "fier"; it has fire, player, game/]],
+    tests: /^scenario\.json:8:\d+: The game has no class "fier"; it has fire, player, game\.$/ });
 
   await mistake("A name of the setup is wrong", { goal: "Link the fire by a name with a space.", expect: "The line, and what a name may be.",
     edits: [["setup.ts", `linkByName("Fire")`, `linkByName("Fire 1")`]], says: [["setup.ts:6", "GAME1024", /1 to 12 letters, digits/]] });
@@ -204,15 +186,16 @@ await journey("mistakes", "The mistakes that authors make", async (j) => {
     await page.locator("#editor .squiggly-error").first().waitFor();
     await me.open("game.ts");
     await page.getByRole("button", { name: "Build and run", exact: true }).click();
-    // Today the message names no file, is no row to press, and the bar does not say that it failed.
-    await me.status.getByText(/SyntaxError: Expected ',' .* \(line 6 column 3\)/).waitFor();
-    assert.doesNotMatch(await me.status.innerText(), /scenario\.json/);
-    assert.equal(await me.problems.locator("button").count(), 0);
-    assert.doesNotMatch(await page.locator("#build-state").innerText(), /failed/);
+    await page.locator("#build-state").getByText("Build failed").waitFor();
+    const row = me.problems.locator("button").filter({ hasText: "scenario.json:6:3" });
+    assert.match(await row.innerText(), /not JSON.*comma/s);
     await shot(page, "What ▶ says, with another file open");
     assert.equal(terminal("build", text).status, 0);
     const tested = terminal("test", text);
     assert.equal(tested.status, 1);
+    assert.match(tested.error, /^scenario\.json:6:3: /);
+    await row.click();
+    await page.locator("#file-name").getByText("scenario.json", { exact: true }).waitFor();
     await me.replace("scenario.json", right);
     await me.play();
     await me.mode("Editor");
@@ -243,15 +226,17 @@ await journey("mistakes", "The mistakes that authors make", async (j) => {
     await shot(page, `The fire stands at ${heat} for 30 seconds`);
     const shown = await me.game.locator("body").innerText();
     text("What Play says", shown);
-    // Today nothing in Play says so, nor in the Editor.
-    assert.doesNotMatch(shown, /needs a look|internal|fire-generic|toUpperCase/i);
+    assert.match(shown, /needs a look/i);
+    assert.match(shown, /Fire has stopped: .*toUpperCase/);
     await me.mode("Editor");
     await shot(page, "Back in the Editor");
-    assert.equal(await me.problems.locator("button").count(), 0);
-    // tet test does not see it either, as no player plays there; --explore finds it, without its line.
+    const problem = me.problems.locator("button").filter({ hasText: "fire-generic.ts" });
+    assert.match(await problem.innerText(), /Fire has stopped: .*toUpperCase/);
+    // tet test does not see it, as no player plays there; --explore finds it, and why.
     assert.equal(terminal("test", text).status, 0);
     const { findings } = terminal("test", text, "--explore", "--seeds", "1", "--minutes", "3");
     assert.deepEqual(findings.map(({ kind, device }) => [kind, device]), [["hardError", "Fire"]]);
+    assert.match(findings[0].problem, /toUpperCase/);
     await me.replace("fire-generic.ts", right);
     await me.play();
     await shot(page, "Mended, it plays again");

@@ -201,11 +201,11 @@ export async function explore(module, built, files, { seeds, minutes, libraries 
         game.step();
         if (game.problem) once("players", { kind: "players", time: at(), problem: game.problem });
         for (const d of game.frame.devices) {
-          if (d.error) once(`error ${d.index} ${d.error}`, { kind: "hardError", time: at(), device: d.name, error: d.error });
+          if (d.error) once(`error ${d.index} ${d.error}`, { kind: "hardError", time: at(), device: d.name, error: d.error, ...(d.problem && { problem: d.problem }) });
           // A problem a device has for a while after it boots, such as waiting for its setup, counts once it lasts.
           const began = problems.get(d.index);
           if (!d.problem || began?.problem !== d.problem) problems.set(d.index, d.problem ? { problem: d.problem, time: at() } : undefined);
-          else if (at() - began.time >= LASTING)
+          else if (!d.error && at() - began.time >= LASTING)
             once(`problem ${d.index} ${d.problem}`, { kind: "hardError", time: began.time, device: d.name, problem: d.problem });
           for (const v of d.violations ?? [])
             once(`invariant ${v.name}`, { kind: "invariant", time: at(), invariant: v.name, ...(v.threw ? { threw: true } : {}) });

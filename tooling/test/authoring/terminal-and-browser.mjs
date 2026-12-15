@@ -93,17 +93,14 @@ await journey("terminal-and-browser", "The terminal and the browser on one folde
   await j.step("Only looked at another file", {
     goal: "Read another file while the folder has changed. I type nothing.",
     expect: "The same note as before: nothing of mine is unsaved.",
-  }, async ({ shot, text }) => {
-    // Opening a file saves the project (onActive in studio/src/workbench.ts), which the changed folder refuses.
-    j.allowed.push(/409 \(Conflict\).*\/api\/tet\/project$/);
+  }, async ({ shot }) => {
     await edit("game-generic.ts", '"Playing"', '"Go!"');
     await says(page, "Files changed on disk.");
-    // Today: "Save failed", though nothing was edited, and Reload asks whether to discard edits that nobody made.
-    await refusedSave(page, () => open(page, "setup.ts"));
+    await open(page, "setup.ts");
+    await says(page, "Files changed on disk. File → Reload from disk shows them.");
     await shot(page, "after opening setup.ts");
-    const asked = answer(page, true);
+    // It asks nothing: there is nothing to lose.
     await menu(page, "File", "Reload from disk");
-    text("Reload from disk asks", await asked);
     await says(page, "Saved to disk.");
     await open(page, "game-generic.ts");
     await line(page, "Go!").waitFor();
@@ -199,10 +196,11 @@ await journey("terminal-and-browser", "The terminal and the browser on one folde
     await open(page, "game.ts");
     await says(page, "Saved to disk.");
     await edit("game.ts", "discoveries.add(1)", "discoveries.add(2)");
+    j.allowed.push(/409 \(Conflict\).*\/api\/tet\/project$/);
     await refusedSave(page, () => typeAfter(page, "What the whole game shares", " MINE"));
     await shot(page, "as the save is refused");
-    // Two seconds later the note is the one of a folder that changed while nothing was edited here.
-    await says(page, "Files changed on disk. File → Reload from disk shows them.");
+    // It goes on saying that the edits are not saved, and how to keep them.
+    await says(page, "Your edits are not saved: files changed on disk too.");
     await shot(page, "two seconds later");
     assert.ok((await onDisk("game.ts")).includes("add(2)") && !(await onDisk("game.ts")).includes("MINE"));
     await page.keyboard.press("ControlOrMeta+S");
@@ -365,13 +363,13 @@ await journey("terminal-and-browser", "The terminal and the browser on one folde
     j.allowed.push(/ERR_CONNECTION_REFUSED/, /Failed to fetch/, /ERR_EMPTY_RESPONSE|ERR_CONNECTION_RESET/);
     await studio.stop();
     text("tet studio, stopped with Ctrl+C", studio.output());
-    await until(async () => /fetch/.test(await saved(page).textContent()), "the page to notice");
+    await until(async () => /^tet studio does not answer\. Start it again/.test(await saved(page).textContent()), "the page to notice");
     await shot(page, "in Prepare, on real devices");
     await mode(page, "Editor");
     await shot(page, "in the Editor");
     await open(page, "game.ts");
     await typeAfter(page, "MINE", " LATER");
-    await says(page, "Failed to fetch");
+    await says(page, "tet studio does not answer, and your edits are not saved.");
     await shot(page, "after typing");
     assert.ok(!(await onDisk("game.ts")).includes("LATER"));
   });
@@ -381,25 +379,20 @@ await journey("terminal-and-browser", "The terminal and the browser on one folde
     goal: "Start it again and go on where I was.",
     expect: "The same address; the page recovers, and saves what I typed.",
   }, async ({ shot, text }) => {
-    j.allowed.push(/401 \(Unauthorized\)/);
     again = await j.serve("studio", "my-game");
     text("tet studio my-game", again.output());
     const port = (url) => new URL(url).port;
     assert.equal(port(again.url), port(studio.url));
-    // Today the page does not recover: each start has another access token, which only the new address holds.
-    await says(page, "Missing Studio access token");
-    await page.keyboard.press("ControlOrMeta+S");
-    await page.locator("#status").filter({ hasText: "Missing Studio access token" }).waitFor();
-    await shot(page, "the page that was open, after Ctrl+S");
-    assert.ok(!(await onDisk("game.ts")).includes("LATER"));
+    await until(async () => (await onDisk("game.ts")).includes("LATER"), "the page that was open to save what was typed");
+    await says(page, "Saved to disk.");
+    await shot(page, "the page that was open goes on");
   });
 
   let fresh;
   await j.step("The address it printed", {
-    goal: "Open the new address beside the old page, and bring over what I typed.",
+    goal: "Open the new address beside the old page.",
     expect: "The app is as I left it: real devices, my setup, and the simulation's workspace.",
   }, async ({ shot, text }) => {
-    const mine = await copy(page);
     fresh = await j.tab(page.context());
     await fresh.goto(again.url);
     await real(fresh).locator("body[data-ready]").waitFor();
@@ -407,17 +400,13 @@ await journey("terminal-and-browser", "The terminal and the browser on one folde
     assert.match(await fresh.locator("#target").getAttribute("title"), /Real devices/);
     await mode(fresh, "Editor");
     await open(fresh, "game.ts");
-    await paste(fresh, mine);
-    await until(async () => (await onDisk("game.ts")).includes("LATER"), "the new page to save");
-    await says(fresh, "Saved to disk.");
-    // The old page reloaded: it asks first, and cannot load the project.
-    const asked = answer(page, true);
+    await line(fresh, "LATER").waitFor();
+    // The old page reloaded is the same game.
     await page.reload();
-    await asked;
-    await page.locator("#play").waitFor();
+    await page.locator("#play:enabled").waitFor();
     await mode(page, "Editor");
-    await page.locator("#status").filter({ hasText: "Missing Studio access token" }).waitFor();
-    text("the old page's files after a reload", await page.locator("#files").innerText());
+    await file(page, "game.ts").waitFor();
+    assert.equal(await page.locator("#project-name").innerText(), "my-game");
     await shot(page, "the old page, reloaded");
     await page.close();
     page = fresh;

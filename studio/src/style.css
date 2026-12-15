@@ -795,3 +795,21 @@ main.files-hidden:has(#trace-panel[open], #scenario-panel[open], #deployment-pan
     font-size: 14px;
   }
 }
+
+#unreadable {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+  background: #0b1320;
+  color: #dbe5f1;
+}
+#unreadable[hidden] {
+  display: none;
+}

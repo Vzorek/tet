@@ -48,6 +48,13 @@ another program has it, the next free one. The port it listens at is kept in `.t
 (`projectPort` and `keepPort` in `tooling/src/server.mjs`). An agent session has a port of its own in the same way, chosen by the
 folder's path and the session's name, and kept in `.tet/sessions/<name>/port`.
 
+Studio's access token, which the printed address holds and each request of its page gives, is kept too, in `.tet/studio-token`, or
+`.tet/sessions/<name>/token`, readable by its owner alone (`accessToken` in `tooling/src/server.mjs`). So a page that stayed open goes on
+once `tet studio` is started again in the folder, and saves what was typed meanwhile. With a new token at each start, it could never
+save again. Whoever can read the folder's `.tet/` could already read the token of a `tet studio` that runs, in `.tet/studio.json`; other
+sites are refused by their `Origin`, token or not. Deleting the file makes the next start take a new one. `.tet/.gitignore`, written with it,
+keeps the whole folder out of the author's Git repository.
+
 ### `tet root [folder]`
 
 The admin page and the root of `tet studio` without Studio, for a computer without a screen, such as a Raspberry Pi. It prints the page's address.
@@ -120,7 +127,7 @@ text all the way to the file, which is not parsed and written again (`simulate` 
 `TRACE_LIMIT`; `trace` in a scenario as the engine reads it, `simulator/bindings.cpp`). `run_scenario` over MCP keeps no
 trace, as its result has none.
 
-A `scenario.json` or `expectations.json` that cannot be played or checked ends the test, as does an action the engine refuses, such as an input to a device that is off or carries no device (`"device": false`). The result says why in `error`, with what was played before, and so does `.tet/trace.json`. So does a build or a test that cannot run at all, such as one whose `game.build.json` is wrong or that takes longer than two minutes.
+A `scenario.json` or `expectations.json` that cannot be played or checked ends the test, as does an action the engine refuses, such as an input to a device that is off or carries no device (`"device": false`). The result says why in `error`, with what was played before, and so does `.tet/trace.json`. Mistakes of `scenario.json` that Studio's **▶** lists, such as a class that the game lacks or a missing comma, are said as there, each with its line and column, before anything is played (`scenarioMistakes` in `studio/src/scenario.ts`). So does a build or a test that cannot run at all, such as one whose `game.build.json` is wrong or that takes longer than two minutes.
 
 ### `tet test [folder] --explore`
 
@@ -153,6 +160,7 @@ A seed of ten minutes takes seconds. The result, in JSON:
 
 - **`findings`**: each with the `seed` and the `time`, in seconds since the start, that show it:
   - `hardError`: a device's [error](troubleshooting.md#a-device-shows-an-error), such as `StorageFull` or `Requests`,
+    with its reason in `problem`, such as what a render threw,
     or a problem that lasts 30 s (`LASTING`): a device that has just booted waits for its setup for a few seconds, which
     is no finding;
   - `invariant`: one of the game's [invariants](rules.md#invariants) that did not hold on the full root, or threw

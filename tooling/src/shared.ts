@@ -9,5 +9,5 @@ export { rootOver } from "../../admin/offline/root-link.js";
 export { SimulatedGame, buttonsOf, buttonsFor, valuesOf } from "../../studio/simulator/game.js";
 export { simulatedMethods } from "../../studio/simulator/methods.js";
 export { compilePlayers } from "../../studio/src/check-players";
-export { scenarioMistakes } from "../../studio/src/scenario";
+export { keysOfRows, scenarioMistakes } from "../../studio/src/scenario";
 export { normalizeDiagnostic } from "../../studio/src/diagnostics";

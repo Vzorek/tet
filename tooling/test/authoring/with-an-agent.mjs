@@ -318,7 +318,7 @@ await journey("with-an-agent", "An agent in the same folder", async (j) => {
       await agent.stop();
       agent = null;
       await until(async () => !(await fetch(new URL(address).origin).catch(() => null)), "the session to stop");
-      await until(async () => /fetch/.test(await saved(watcher).textContent()), "its page to notice");
+      await until(async () => /^The agent's session has ended\.$/.test(await saved(watcher).textContent()), "its page to notice");
       await shot(watcher, "the agent's page");
       await mode(watcher, "Editor");
       await shot(watcher, "its Editor");

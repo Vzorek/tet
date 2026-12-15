@@ -7,4 +7,5 @@ export function buttonsFor(
   className: string,
   deviceType?: string,
 ): Buttons;
+export function adapterFile(files: Record<string, string>, className: string, deviceType?: string): string | undefined;
 export function valuesOf(names: string): Map<string, string[]>;

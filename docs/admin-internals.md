@@ -101,7 +101,7 @@ Every 5 seconds the page reads the root's copy of each device, and who met whom 
 `window.tetPage`: `run({artifact, setups})` installs a build, takes its setups, and starts a test session (Build and run);
 `gameSetups(setups)` takes the setups of a build. In Studio's simulator the page is the same, run against `SimulatedGame`
 (`studio/simulator`), which `window.tetSimulator` lets add its speed, its step and the god view's places and states
-(`placements`, `fill`, `bar`).
+(`placements`, `fill`, `bar`), and which devices the game has stopped on by itself (`stopped`).
 
 The page opens in Prepare unless the root's first answer shows a game that has begun (`loaded` and `started`): then on the map
 (`opening` in `web/app.js`).

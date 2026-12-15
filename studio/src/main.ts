@@ -26,7 +26,7 @@ import { scenarioValues } from "../../ts/analysis/scenario-values";
 import type { RuntimePackage } from "../../ts/analysis/runtime-package";
 import { formatSizes } from "../../ts/analysis/package-size";
 import { IsolatedWorker } from "../simulator/isolated.js";
-import { buttonsOf, valuesOf } from "../simulator/game.js";
+import { adapterFile, buttonsOf, valuesOf } from "../simulator/game.js";
 import { bundleLimit, bundleTooLarge, readyFirst, withRevision, writeBundle } from "../../admin/web/setups.js";
 import "./style.css";
 // On the site, the app keeps itself for use offline, and its service worker isolates it, as the compiler needs; the first visit is
@@ -51,6 +51,13 @@ const status = (text: string, error = false) => {
  * Editor (docs/app.md#build-and-run). Each says it once: a failure stays until the next build, or until it is closed.
  */
 let shownBuild: ReturnType<typeof setTimeout> | undefined;
+/** What the status line says of a build that failed, until one that does not takes it back. */
+let buildFault = "";
+const faulty = (text: string) => status((buildFault = text), true);
+const mended = () => {
+  if (buildFault && el("status").textContent === buildFault) status("");
+  buildFault = "";
+};
 function buildState(state: "building" | "built" | "failed" | "", text = "") {
   const box = el("build-state"), open = button("build-state-open");
   clearTimeout(shownBuild);
@@ -82,6 +89,8 @@ let project: Project = examples[0].project(),
   /** The built game's metadata, for the values the setup tool works out for the scenario's devices (`played`). */
   builtMetadata: RuntimePackage | undefined,
   builtSources = "",
+  /** What the newest build that succeeded warns of or remarks: ▶ shows it too, also when it need not build again. */
+  builtProblems: BuildDiagnostic[] = [],
   builtName = "studio-game",
   selected = 0,
   busy = false,
@@ -112,12 +121,26 @@ try {
   projectId = record.id;
   project = record.project;
 } catch (e) {
+  // A folder that cannot be read shows no other game in its place: it would look as if the author's was gone.
+  if (disk) await unreadable(e);
   storageBlocked = true;
   status("Saved project could not be loaded: " + String(e), true);
+}
+/** Says why the folder of `tet studio` cannot be shown, and goes no further: its button loads the page again. */
+async function unreadable(e: unknown): Promise<never> {
+  const box = el("unreadable");
+  box.querySelector("p")!.textContent = e instanceof Error ? e.message : String(e);
+  box.querySelector("button")!.onclick = () => location.reload();
+  box.hidden = false;
+  return new Promise(() => {});
 }
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let saveRevision = 0,
   savedRevision = 0;
+/** What of a project `tet studio` keeps on the disk: not which file is open. */
+const onDisk = ({ files, directories }: Project) => JSON.stringify([Object.entries(files).sort(([a], [b]) => (a < b ? -1 : 1)), [...(directories ?? [])].sort()]);
+let savedContent = onDisk(project);
+const unsaved = () => saveRevision !== savedRevision;
 const workbench = await createWorkbench(
   project,
   (next) => {
@@ -160,6 +183,8 @@ function controls() {
 const idle = () => !busy && !switching;
 const built = () => !!packageBytes && sources() === builtSources;
 function save() {
+  // Opening a file changes nothing on the disk, and must not fail because something there did.
+  if (disk && !unsaved() && onDisk(project) === savedContent) return;
   const revision = ++saveRevision;
   if (storageBlocked || !projectId) {
     el("storage-status").textContent =
@@ -175,18 +200,21 @@ function save() {
       void persist(id, copy).then(
         () => {
           savedRevision = revision;
+          savedContent = onDisk(copy);
           if (revision !== saveRevision) return;
-          el("storage-status").textContent = savedMessage;
-          el("storage-status").classList.remove("error");
+          saidOfDisk(savedMessage);
         },
         (e) => {
           if (revision !== saveRevision) return;
-          el("storage-status").textContent = "Save failed: " + e.message;
-          el("storage-status").classList.add("error");
+          saidOfDisk("Save failed: " + e.message, true);
         },
       ),
     250,
   );
+}
+function saidOfDisk(text: string, error = false) {
+  el("storage-status").textContent = text;
+  el("storage-status").classList.toggle("error", error);
 }
 async function install(next: Project) {
   await workbench.replace(next);
@@ -209,6 +237,15 @@ const app = mountApp({
   targetMenu: el("target-menu"),
   status,
   project: () => projectId ?? project.name,
+  trouble: (what) => {
+    if ("why" in what) {
+      const file = adapterFile(project.files, what.className, what.deviceType);
+      void addProblem({ file, message: `${what.name} has stopped: ${what.why}. Its device runs ${file ?? "no adapter that was found"} and the rules of "${what.className}".` });
+    } else {
+      void addProblem({ ...what.place, message: what.message });
+      buildState("failed");
+    }
+  },
   onChange: () => menu?.refresh(),
   // In an agent session, the same game again is the session's.
   again: () => void sessionRequest("run", { again: true }).then(() => watchSession()).catch((e) => status(String(e.message ?? e), true)),
@@ -394,9 +431,16 @@ function compilerAssets() {
     },
   ));
 }
+/** What the bar says of a build that succeeded: with how many warnings, if it has any. */
+function builtText() {
+  const n = builtProblems.filter((item) => item.severity === "warning").length;
+  return n ? say(n === 1 ? "builtWarning" : "builtWarnings", { n: String(n) }) : "";
+}
 /** The problems shown last, for an agent whose game did not run. */
 let shownProblems: BuildDiagnostic[] = [];
-async function showProblems(diagnostics: BuildDiagnostic[]) {
+async function showProblems(all: BuildDiagnostic[]) {
+  const rank = { error: 0, warning: 1, info: 2 };
+  const diagnostics = [...all].sort((a, b) => rank[a.severity] - rank[b.severity]);
   shownProblems = diagnostics;
   if (diagnostics.length)
     el("diagnostics").textContent =
@@ -409,6 +453,25 @@ async function showProblems(diagnostics: BuildDiagnostic[]) {
     (e) => status(String(e), true),
   );
   await workbench.setDiagnostics(diagnostics);
+}
+/** Lists a mistake that showed only as the game was played, at the first `word` in `file`, or at the line of players.ts its message says. */
+async function addProblem({ file, word, message }: { file?: string; word?: string; message: string }) {
+  const threw = /players\.ts, line (\d+): /.exec(message);
+  const text = file ? (project.files[file] ?? "") : "";
+  const at = word ? [`"${word}"`, `'${word}'`, `\`${word}\``].map((one) => text.indexOf(one)).find((n) => n >= 0) : undefined;
+  const before = text.slice(0, at ?? 0).split("\n");
+  await showProblems([
+    ...shownProblems,
+    {
+      file: file ?? (threw ? "players.ts" : undefined),
+      line: threw ? Number(threw[1]) : before.length,
+      column: threw ? 1 : before.at(-1)!.length + 1,
+      length: word ? word.length + 2 : 1,
+      severity: "error",
+      code: "",
+      message,
+    },
+  ]);
 }
 type Built = { ok: boolean; diagnostics: BuildDiagnostic[]; error?: string } | undefined;
 /**
@@ -485,14 +548,16 @@ async function compile(give: boolean): Promise<Built> {
         sources() === builtSources ? "Built source" : "Source changed";
     } else {
       packageBytes = undefined;
-      status("Build failed. See diagnostics.", true);
+      faulty("Build failed. See the problems under the code.");
     }
-    buildState(r.packageBytes ? "built" : "failed");
+    builtProblems = r.packageBytes ? diagnostics : [];
+    if (r.packageBytes) mended();
+    buildState(r.packageBytes ? "built" : "failed", r.packageBytes ? builtText() : "");
     return { ok: !!r.packageBytes, diagnostics };
   } catch (e) {
     packageBytes = undefined;
     el("diagnostics").textContent = String(e);
-    status("Compiler failed. Fix the source or build again to restart.", true);
+    faulty("Compiler failed. Fix the source or build again to restart.");
     buildState("failed");
     return { ok: false, diagnostics: [], error: String(e) };
   } finally {
@@ -549,16 +614,20 @@ async function play(): Promise<boolean> {
       : { diagnostics: [], code: "", lines: [] };
     // A device's values in scenario.json are its setup row's: its fields', and the setup keys of its class, as the router a name gives.
     const allowed = new Map([...values].map(([name, own]) => [name, [...new Set([...own, ...(rowKeys.get(name) ?? [])])]]));
-    const mistakes = [
+    const mistakes: BuildDiagnostic[] = [
       ...scenarioMistakes(project.files["scenario.json"], allowed),
       ...players.diagnostics.map(normalizeDiagnostic),
     ];
-    await showProblems(mistakes);
+    // What the build said stays with them: a warning would go unseen if ▶ took it away.
+    await showProblems([...builtProblems, ...mistakes]);
     if (mistakes.some((item) => item.severity === "error")) {
-      status("The game cannot be played yet. See the problems.", true);
+      faulty("The game cannot be played yet. See the problems.");
       buildState("failed");
       return false;
     }
+    // A scenario that was mended needs no build, which would say that all is well again.
+    mended();
+    buildState("built", builtText());
     const game = {
       name: project.name,
       hex: hexOf(bytes),
@@ -810,7 +879,8 @@ async function flushAndSave() {
   await persist(projectId, project);
   if (revision === saveRevision) {
     savedRevision = revision;
-    el("storage-status").textContent = savedMessage;
+    savedContent = onDisk(project);
+    saidOfDisk(savedMessage);
   }
   return project;
 }
@@ -831,6 +901,13 @@ async function activateProject(record: StoredProject) {
     await library.open(record.id);
     projectId = record.id;
     storageBlocked = false;
+    if (disk) {
+      // What opens is what the folder holds: nothing of it is to be saved, and what was not saved before is given up.
+      savedRevision = saveRevision;
+      savedContent = onDisk(record.project);
+      saidOfDisk(savedMessage);
+    }
+    builtProblems = [];
     packageBytes = undefined;
     builtSources = "";
     compiler?.dispose();
@@ -927,7 +1004,7 @@ deployment = mountDeployment(el("deployment"), {
 async function reloadFromDisk() {
   if (busy || switching) return;
   if (
-    saveRevision !== savedRevision &&
+    unsaved() &&
     !confirm(
       "Discard unsaved browser edits and reload disk files? Export first to keep them.",
     )
@@ -946,17 +1023,31 @@ async function reloadFromDisk() {
 }
 if (disk) {
   document.title = "Tet · local workspace";
-  let checking = false;
+  saidOfDisk(savedMessage);
+  let checking = false,
+    away = false;
   setInterval(async () => {
     if (checking || busy || switching) return;
     checking = true;
     try {
-      if (await disk.changed()) {
-        el("storage-status").textContent =
-          "Files changed on disk. File → Reload from disk shows them.";
-      }
+      const changed = await disk.changed();
+      if (changed && unsaved())
+        saidOfDisk("Your edits are not saved: files changed on disk too. File → Export project file keeps yours; only then Reload from disk, which drops them.", true);
+      else if (changed) saidOfDisk("Files changed on disk. File → Reload from disk shows them.");
+      // tet studio is there again: what was typed meanwhile is saved now.
+      else if (away && unsaved()) save();
+      else if (away) saidOfDisk(savedMessage);
+      away = false;
     } catch (e) {
-      el("storage-status").textContent = String(e);
+      away = true;
+      saidOfDisk(
+        e instanceof TypeError
+          ? document.body.dataset.session
+            ? `The agent's session has ended${unsaved() ? ", and your edits are not saved" : ""}.`
+            : `tet studio does not answer${unsaved() ? ", and your edits are not saved" : ""}. Start it again in the game's folder: this page then goes on.`
+          : e instanceof Error ? e.message : String(e),
+        true,
+      );
     } finally {
       checking = false;
     }

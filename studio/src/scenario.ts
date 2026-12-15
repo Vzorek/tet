@@ -247,7 +247,20 @@ export function scenarioMistakes(
   text: string,
   values: ReadonlyMap<string, readonly string[]>,
 ): BuildDiagnostic[] {
-  const { devices } = validateScenario(JSON.parse(text)),
+  let scenario: Scenario;
+  try {
+    scenario = validateScenario(JSON.parse(text));
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    // Where JSON.parse says it is: V8 in brackets, with the position before; others as "at line 6 column 3 of".
+    const at = e instanceof SyntaxError ? /line (\d+) column (\d+)/.exec(message) : null;
+    const position = e instanceof SyntaxError && !at ? /position (\d+)/.exec(message) : null;
+    const before = position ? text.slice(0, Number(position[1])).split("\n") : null;
+    return [{ file: "scenario.json", line: at ? Number(at[1]) : (before?.length ?? 1), column: at ? Number(at[2]) : before ? before.at(-1)!.length + 1 : 1,
+      length: 1, severity: "error", code: "",
+      message: e instanceof SyntaxError ? `This is not JSON: ${message.replace(/ in JSON at position.*| at line \d+ column.*/s, "")}. Is a comma or a bracket missing, or one too many, here or just before?` : message }];
+  }
+  const { devices } = scenario,
     out: BuildDiagnostic[] = [],
     names = new Set<string>();
   const list = (all: Iterable<string>) => [...all].join(", ") || "none";

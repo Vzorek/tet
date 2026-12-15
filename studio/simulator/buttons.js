@@ -7,13 +7,32 @@
  * the key that names its file in the package's `adapters` (a family, such as `logic`, as it is), else `*`, any type.
  */
 export function buttonsOf(files) {
+  const out = {};
+
+  for (const { name, type, text } of adaptersOf(files)) {
+    const held = [...text.matchAll(/\.read\(\s*["'`]([^"'`]+)/g)].map(match => match[1]);
+    (out[name] ??= {})[type] = { held: [...new Set(held)], pressed: keys(text, /\bon:\s*\{/.exec(text)) };
+  }
+
+  return out;
+}
+
+/** The file of the device adapter that a device of `className` and `deviceType` runs, as `buttonsOf` finds them; undefined if none. */
+export function adapterFile(files, className, deviceType = "generic") {
+  const own = adaptersOf(files).filter(({ name }) => name === className);
+  const of = wanted => own.findLast(({ type }) => wanted(type))?.file;
+  return of(type => type === deviceType) ?? of(type => deviceType.startsWith(type + "-")) ?? of(type => type === "*");
+}
+
+/** The device adapters among the game's files: each its file, its text, its class's name and its device type (`buttonsOf`). */
+function adaptersOf(files) {
   const types = new Map();
 
   for (const text of Object.values(files))
     for (const [, type, file] of text.matchAll(/["']?([\w.-]+)["']?\s*:\s*["'`]\.\/([\w.-]+)\.(?:ts|js)["'`]/g))
       types.set(file, type);
 
-  const out = {};
+  const out = [];
 
   for (const [file, text] of Object.entries(files)) {
     const adapter = /defineAdapter<\s*typeof\s+(\w+)\s*(?:,\s*["'`]([\w.-]+)["'`]\s*)?>/.exec(text);
@@ -23,8 +42,7 @@ export function buttonsOf(files) {
 
     const [, name, typed] = adapter;
     const type = typed ?? types.get(file.replace(/^.*\//, "").replace(/\.ts$/, "")) ?? "*";
-    const held = [...text.matchAll(/\.read\(\s*["'`]([^"'`]+)/g)].map(match => match[1]);
-    (out[name] ??= {})[type] = { held: [...new Set(held)], pressed: keys(text, /\bon:\s*\{/.exec(text)) };
+    out.push({ file, text, name, type });
   }
 
   return out;

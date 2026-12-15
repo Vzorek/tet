@@ -68,9 +68,10 @@ await journey("first-game", "The tutorial, as it is written", async (j) => {
     await shot(page, "Faster");
     await me.mode("Editor");
     await me.file("game.ts").waitFor();
-    // Built and played by ▶, the Editor lists nothing; the hammer says what there is to say of the untouched example.
-    assert.equal(await me.problems.getByRole("button").count(), 0);
+    // ▶ lists what the hammer does: what there is to say of the untouched example.
+    const remarks = await me.problems.getByRole("button").count();
     assert.equal(await me.build(), "Built");
+    assert.equal(await me.problems.getByRole("button").count(), remarks);
     await page.locator("#build-problems").scrollIntoViewIfNeeded();
     await shot(page, "The example built with the hammer");
     text("What the build says of the untouched example", `${await me.status.innerText()}\n\n${await me.problems.innerText()}`);
@@ -85,25 +86,18 @@ await journey("first-game", "The tutorial, as it is written", async (j) => {
 
   await j.step("Screens and buttons", { goal: "Give the player and the fire their screens, and build.",
     expect: "The build passes, or says under the code what is wrong." }, async ({ shot, text }) => {
-    const [player, fire] = codeUnder("Screens and buttons");
+    const [player, fire, setup] = codeUnder("Screens and buttons");
     await me.replace("player-generic.ts", player);
     await me.newFile("fire-generic.ts", fire);
     await shot(page, "The new file");
+    await me.replace("setup.ts", setup);
     assert.equal(await me.build(), "Built");
     await shot(page, "Built");
-    // Today the tutorial's own game gets a warning that the tutorial does not mention: the setup.ts that tet init made
-    // gives no device the class fire. It stands under the package's sizes, out of sight until one scrolls.
-    const warning = me.problems.getByRole("button").first();
-    assert.match(await warning.innerText(), /GAME1030\s+No setup links a device to class "fire"/);
-    await warning.scrollIntoViewIfNeeded();
-    await shot(page, "What the build says, scrolled to");
+    assert.equal(await me.problems.getByRole("button").count(), 0, "the tutorial's own game has nothing to mend");
     const built = j.tet("build", "campfire");
     assert.equal(built.status, 0, built.stderr);
-    assert.deepEqual(JSON.parse(built.stdout).diagnostics.map((one) => one.code), ["GAME1030"]);
+    assert.deepEqual(JSON.parse(built.stdout).diagnostics, []);
     text("$ tet build campfire", built.stdout);
-    await warning.click();
-    await page.locator("#file-name").getByText("game.ts", { exact: true }).waitFor();
-    await shot(page, "The warning pressed");
   });
 
   await j.step("Who plays", { goal: "Put a fire and two woodcutters on the map.",
@@ -113,6 +107,10 @@ await journey("first-game", "The tutorial, as it is written", async (j) => {
     await shot(page, "scenario.json");
     await me.replace("players.ts", players);
     await shot(page, "players.ts");
+    await me.file("expectations.json").click();
+    await page.keyboard.press("Delete");
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await until(() => me.onDisk("expectations.json").then(() => false, () => true), "expectations.json to go");
   });
 
   await j.step("Play", { goal: "Watch the fire at ten times the speed.", expect: "Press the fire's dot: it goes out, after about a minute." },
@@ -249,8 +247,8 @@ await journey("first-game", "The tutorial, as it is written", async (j) => {
     const names = downloads.map((one) => one.suggestedFilename()).sort();
     assert.deepEqual(names, ["campfire-setup-1.json", "campfire.tet"]);
     const setup = await readFile(await downloads.find((one) => one.suggestedFilename().endsWith(".json")).path(), "utf8");
-    // Today it is still the setup of the game that tet init made: the tutorial never has the author change setup.ts.
-    assert.match(setup, /Discovery trail/);
+    assert.match(setup, /"name": ?"Campfire"/);
+    assert.match(setup, /name=Fire fire/);
     text("campfire-setup-1.json", setup);
     await shot(page, "After the export");
   });
@@ -259,9 +257,7 @@ await journey("first-game", "The tutorial, as it is written", async (j) => {
     expect: "The game as it ended, and what is wrong with it, if anything." }, async ({ text }) => {
     const tested = j.tet("test", "campfire");
     text("$ tet test campfire", tested.stdout + tested.stderr);
-    // Today it fails: expectations.json, which tet init made, is for its own example, and the tutorial does not say so.
-    assert.equal(tested.status, 1);
-    assert.match(JSON.parse(tested.stdout).error, /expectations\.json/);
+    assert.equal(tested.status, 0, tested.stdout);
     text("$ tet studio campfire, all it printed", studio.output());
     await page.context().close();
     await studio.stop();

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, readdir, writeFile, symlink, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, writeFile, symlink, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
@@ -383,6 +383,44 @@ throw new Error(told.join(" "));
   await runProject(project);
   await assert.rejects(readFile(outside), /ENOENT/);
   assert.equal(connections.length, 0);
+});
+test("a page that was open goes on after tet studio starts again: its token is kept, readable by its owner alone", async (t) => {
+  const ws = await fixture(t);
+  const first = await serve(ws);
+  const token = first.token;
+  await first.close();
+  const file = join(ws.root, ".tet", "studio-token");
+  if (process.platform !== "win32") assert.equal((await stat(file)).mode & 0o777, 0o600);
+  assert.equal(await readFile(join(ws.root, ".tet", ".gitignore"), "utf8"), "*\n");
+  const second = await serve(ws);
+  const read = await fetch(second.origin + "/api/tet/project", { headers: { Authorization: "Bearer " + token } });
+  await second.close();
+  assert.equal(read.status, 200);
+  // What is no token is not taken for one.
+  await writeFile(file, "x\n");
+  const third = await serve(ws);
+  await third.close();
+  assert.match(third.token, /^[0-9a-f]{48}$/);
+  assert.notEqual(third.token, token);
+});
+test("a folder that is not there, one without a game, and a file are named as what they are", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "tet-none-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await assert.rejects(new Workspace(join(dir, "gone")).read(), /There is no folder .*gone/);
+  await assert.rejects(new Workspace(dir).read(), /There is no game in .*tet init/);
+  await writeFile(join(dir, "file"), "");
+  await assert.rejects(new Workspace(join(dir, "file")).read(), /is a file/);
+});
+test("tet test names the mistakes of scenario.json at their lines", async (t) => {
+  const ws = await fixture(t);
+  const { project } = await ws.read();
+  const scenario = project.files["scenario.json"];
+  project.files["scenario.json"] = scenario.replace('"className": "player"', '"className": "plyaer"');
+  const wrong = await runProject(project, { simulate: true });
+  assert.equal(wrong.ok, false);
+  assert.match(wrong.error, /^scenario\.json:\d+:\d+: The game has no class "plyaer"; it has /);
+  project.files["scenario.json"] = scenario.replace(",", "");
+  assert.match((await runProject(project, { simulate: true })).error, /^scenario\.json:\d+:\d+: This is not JSON/);
 });
 test("local HTTP token, origin checks, disk persistence and isolation headers", async (t) => {
   const ws = await fixture(t);

@@ -26,6 +26,6 @@ self.onmessage = async ({ data: { id, method, args } }) => {
   try {
     self.postMessage({ id, result: await methods[method](...args) });
   } catch (error) {
-    self.postMessage({ id, error: error instanceof Error ? error.message : String(error) });
+    self.postMessage({ id, error: error instanceof Error ? error.message : String(error), ...(error?.place && { place: error.place }) });
   }
 };

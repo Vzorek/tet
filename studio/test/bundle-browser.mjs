@@ -1,9 +1,10 @@
 // Bundles on simulated devices (docs/app.md#bundles): Prepare exports the simulation's game with its setups, the package read back from
 // the simulated root and the places of the scenario's fixed devices from its notes; its setup rows keep each device's class. Opened,
-// after a question, a bundle plays its own game on simulated devices made of its setup, and exported again it says the same. A bundle
-// over 4 MiB says so. STUDIO_URL is Studio.
+// after a question, a bundle plays its own game on simulated devices made of its setup, and exported again it says the same, also where
+// the setup gives the game numbers and lists of names. A bundle over 4 MiB says so. STUDIO_URL is Studio.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { command } from "./menu.mjs";
 const { readBundle, writeBundle } = await import("../../admin/web/setups.js");
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH });
@@ -53,6 +54,28 @@ try {
   await game.locator("#live-devices .group", { hasText: "charger · 3" }).waitFor();
   const again = await exportAll("Ghost copy");
   assert.deepEqual([Buffer.from(again.game), again.setups.find(setup => setup.number === 12)], [Buffer.from(exported.game), copy]);
+
+  // A setup that gives the game values: the routing game's numbers and its list of routers, Flag race's team names.
+  for (const [example, name, given, group] of [["Routing game", "Routing game", /(^| )round=30( |$).*routers=A,B,C|routers=A,B,C.*round=30/, "factory · 1"],
+    ["Flag race", "Flag race", /(^| )teamNames=1,2( |$)/, "player · 3"]]) {
+    await page.reload();
+    await editor();
+    await command(page, "File", "Open example", example);
+    await page.waitForFunction(title => document.querySelector("#project-name").textContent === title, name);
+    await page.locator("#play").click();
+    await game.locator("#bar.running").waitFor({ timeout: 120000 });
+    await page.locator("#mode-prepare").click();
+    const valued = await exportAll("");
+    assert.match(valued.setups[0].values, given);
+    await page.reload();
+    await editor();
+    await page.locator("#open-bundle-file").setInputFiles({ name: "valued.tet-bundle", mimeType: "application/json",
+      buffer: Buffer.from(writeBundle(valued)) });
+    await game.locator("#bar", { hasText: " is ready" }).waitFor({ timeout: 120000 });
+    await game.locator("#live-devices .group", { hasText: group }).waitFor();
+    const same = await exportAll("");
+    assert.deepEqual([same.setups[0].values.split(" ").sort(), same.setups[0].devices], [valued.setups[0].values.split(" ").sort(), valued.setups[0].devices]);
+  }
 
   // Larger than a bundle may be: it says so.
   await editor();

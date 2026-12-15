@@ -221,7 +221,7 @@ async function readLive() {
     }
     // The root keeps only its newest encounters: some were dropped if the oldest kept is past the next one wanted.
     const missed = since > 0 && result.encounters.oldest > since + 1 ? result.encounters.oldest - since - 1 : 0;
-    const last = live?.read; live = result; live.read = new Date(); refusedFor = ''; track(result.encounters, joined && last ? last.getTime() : 0); look(result.devices); since = result.encounters.newest; if (result.encounters.entries.length) remember();
+    const last = live?.read; live = result; live.read = new Date(); markStopped(); refusedFor = ''; track(result.encounters, joined && last ? last.getTime() : 0); look(result.devices); since = result.encounters.newest; if (result.encounters.entries.length) remember();
     workspace.observe(observed, mark, labels.name, trouble());
     const hard = observed.error && observed.error !== 'none', auto = $('live-auto').checked;
     status = { bad: hard, text: () => [hard && t('stoppedBy', { error: errorText(observed.error) }), missed && t('missed', { n: missed }), !auto && t('readAt', { time: clock(live.read) }), !table_ && t('unnamed')].filter(Boolean).join(' ') };
@@ -357,6 +357,10 @@ function properName(device) {
 export function shortName(id) { const device = deviceOf(id); return nameOf(device || { id, kind: 'known', class: '' }); }
 /// Not numbered ones, which say nothing at a glance: without a names file they are only in the device's box.
 function valuesText(device, own = false) { return bare(device) ? device.values : table_ ? valuesOf(device, own) : ''; }
+/// In a simulated game, a device whose game stopped by itself needs a look too, which the root does not know (docs/admin-internals.md).
+function markStopped() {
+  for (const device of live.devices) if (simulated?.stopped?.(device.id)) device.stopped = device.broken = true;
+}
 /// What is wrong with a device, if anything.
 function stateOf(device) {
   if (device.broken) return t('needsLook');
@@ -1068,7 +1072,7 @@ function fillBox(key, box) {
   const set = (el, text) => { if (el.textContent !== text) el.textContent = text; };
   const old = !bare(device) && live && (!o || Date.now() - live.read > 15000) ? t('asOf', { time: clock(live.read) }) + ' ' : '';
   set(box.title, nameOf(device)); box.pen.onclick = () => nickname(device, box.title);
-  set(box.note, old + (device.broken ? t('lostTrack') : ''));
+  set(box.note, old + (device.broken && !device.stopped ? t('lostTrack') : ''));
   if (!box.pre) {
     box.pre = element('pre', ''); box.where = element('p', '', { className: 'hint' }); box.place = element('span', ''); box.more = element('details', ''); box.rest = element('pre', ''); box.parameters = element('details', ''); box.fixed = element('pre', '');
     for (const [fold, text, inside] of [[box.parameters, 'parameters', box.fixed], [box.more, 'details', box.rest]]) {

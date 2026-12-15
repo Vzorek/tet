@@ -22,6 +22,8 @@ export function checkExpectations(frame, actions, value) {
       )
         throw Error("Unknown assertion field");
     } else {
+      if (Number.isInteger(e.action) && e.action >= actions.length)
+        throw Error(`assertion ${index} is about action ${e.action}, but scenario.json has ${actions.length} actions, counted from 0. Mend the assertions, or delete expectations.json`);
       if (
         !Number.isInteger(e.action) ||
         e.action < 0 ||

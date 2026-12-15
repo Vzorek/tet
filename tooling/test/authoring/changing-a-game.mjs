@@ -188,8 +188,7 @@ await journey("changing-a-game", "Changing a game mid-work", async (j) => {
     await edit("scenario.json", scenario);
     await run(page);
     await anew();
-    // The red "Build failed" of the run before stays over the game that now plays, as the sources were built already.
-    assert.match(await page.locator("#build-state").innerText(), /^Build failed/);
+    assert.doesNotMatch(await page.locator("#build-state").innerText(), /failed/);
     await shot(page, "Growers play");
     // The change of class changed the scenario's setup, so what Prepare had made of it is gone; only looking there shows it.
     const now = await form();
@@ -222,11 +221,12 @@ await journey("changing-a-game", "Changing a game mid-work", async (j) => {
     without.devices.splice(1, 1);
     for (const action of without.actions) if (action.device) --action.device;
     await edit("scenario.json", JSON.stringify(without, null, 2));
-    // The player still walks to Mill. Only a line at the right says so, without the file it is in; the list of problems is empty.
-    j.allowed.push(/^scenario\.json has no device called "Mill"$/);
+    // The player still walks to Mill.
+    j.allowed.push(/^players\.ts: "farmer" goes to "Mill"/);
     await pressRun();
-    await page.locator("#status", { hasText: 'scenario.json has no device called "Mill"' }).waitFor();
-    assert.deepEqual(await errors(), []);
+    await problem("players.ts");
+    assert.match((await errors()).join("\n"), /^ERROR · players\.ts:\d+:\d+ players\.ts: "farmer" goes to "Mill".*scenario\.json has no device called "Mill"; it has /);
+    await failed();
     await shot(page, "A player walks to the mill that is gone");
     await edit("players.ts", replaced(files["players.ts"], ['"Mill"', "{ x: 40, y: 30 }"]));
     await run(page);

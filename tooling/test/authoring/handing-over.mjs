@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { journey, until } from "./journey.mjs";
-import { answer, assert, build, download, file, line, menu, mode, open, play, result, says, simulated } from "./hands.mjs";
+import { answer, assert, build, download, file, line, menu, mode, open, play, says, simulated } from "./hands.mjs";
 
 // A game passed on as a bundle (docs/setups.md#bundles, docs/app.md#bundles): its author makes the file, an organizer opens it in a browser
 // of their own, prepares and plays it on simulated devices, changes it and passes it on; and files that are no good bundle.
@@ -242,15 +242,13 @@ await journey("handing-over", "Handing a game over", async (j) => {
     for (const name of ["setup.ts", "setups/evening.ts"]) await edit(name, ["const player =", "setup.setParams({ bonus: 3 });\nconst player ="]);
     const { holds } = await bundled("values.tet-bundle");
     assert.equal(holds.setups[0].values, "bonus=3");
-    // Today no such bundle opens on simulated devices: the app gives the value to the simulator as text (`bundleGame` in studio/src/app.ts).
-    j.allowed.push(/^bonus must be a number$/);
     await mode(organizer, "Editor");
     const asked = answer(organizer, true);
     await inEditor(organizer, "values.tet-bundle");
     await asked;
-    await organizer.locator("#status").filter({ hasText: "bonus must be a number" }).waitFor({ timeout: 60_000 });
+    await row(simulated(organizer), "Afternoon").waitFor({ timeout: 60_000 });
     await shot(organizer, "the app's way");
-    // Prepare's way takes it.
+    // Prepare's way.
     const game = simulated(friend);
     await inPrepare(friend, "values.tet-bundle");
     await question(game).waitFor({ timeout: 30_000 });
@@ -279,6 +277,7 @@ await journey("handing-over", "Handing a game over", async (j) => {
       ["with a broken game", JSON.stringify({ ...good, game: flipped.toString("base64") }), null, null],
     ];
     const game = simulated(friend), notice = game.locator("#notice"), status = organizer.locator("#status");
+    await mode(organizer, "Editor");
     const shown = ["cut off", "of a newer Tet", "a photo"], said = [];
     for (const [name, data, prepareSays, editorSays] of bad) {
       const at = `${name.replaceAll(" ", "-")}.tet-bundle`;

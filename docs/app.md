@@ -49,6 +49,12 @@ in `admin/src/core.cpp`). A test session is one named `<setup> · test` after th
 that name by hand is taken for one. A setup of the game that a build no longer has is deleted as the build's setups come in, if Prepare
 did not change it and no session was made from it (`gameSetups`, `delete-setup`).
 
+What shows only as a game is played on simulated devices is listed there too (`addProblem` in `studio/src/main.ts`). A player of
+`players.ts` sent to a device that the scenario lacks is told at its place in `players.ts`, and the game does not start. A device whose
+game stops by itself, as when its render throws, has a red dot, stands first in the list of devices, and its box says why; a notice in Play
+says so too, and the Editor's list names the device adapter that it runs. The reason is the device's own (`Node::problem`), which has no
+line. It is the god view that says it: the root only stops hearing from the device.
+
 A session on the root is thrown away only after a question. One that the app started as a test session (`tet-test-sessions` in the
 browser) asks only once it was played, and its question has **Don't ask again** (`tet-discard-tests`); any other asks each time,
 without that box. Cancelled, nothing changes.
@@ -62,8 +68,9 @@ play another build after all, the page says so, and asks to raise `revision`. An
 own, or, told to act in the person's page, gives the real root's page nothing ([agents in the app](tet.md#agents-in-the-app)).
 
 While it builds, the hammer turns, and the bar beside it says *Building…*; then *Built* for some seconds, or *Build failed* in red,
-which stays until the next build, with **Problems**, which opens the Editor at its list of problems. A scenario that does not fit the
-game fails the same way. So the bar says it in Prepare and Play too, where the Editor's status line is out of sight (`buildState` in
+which stays until a build succeeds or the game runs, with **Problems**, which opens the Editor at its list of problems. A scenario that
+does not fit the game fails the same way. A build with warnings says how many, as its game plays all the same; **▶** lists them in the
+Editor as the hammer does, errors first, and with them the mistakes of `scenario.json` and `players.ts`. So the bar says it in Prepare and Play too, where the Editor's status line is out of sight (`buildState` in
 `studio/src/main.ts`).
 
 **Build** (Ctrl+B), the hammer, builds only. With real devices, it raises the revision as **▶** does, and its setups reach the page as
@@ -95,7 +102,7 @@ A [bundle](setups.md#bundles) is a game, and perhaps setups of it, in one file, 
   on the root of the admin page beside the app, which asks first. With simulated devices, the app asks first whether to play the
   bundle's game in place of the project's; then it simulates that game (`bundleGame`): the root, and the devices of the setup that was
   made ready, else of the first, each of the class and with the values of its row, where the setup placed it, else around the root, all in
-  reach of each other, without players. Its page then opens the bundle on them without a second question. What Prepare made of the project's own
+  reach of each other, without players. The setup's values for the game, numbers and lists of names, go with it. Its page then opens the bundle on them without a second question. What Prepare made of the project's own
   game stays as it was: **▶** plays that again.
 - In **Prepare**, the file icon, which installs a game from a file, opens a bundle too; and a setup's **More → Export bundle** exports
   its game with all its setups as Prepare left them ([admin page](admin.md#prepare)).

@@ -11,3 +11,4 @@
 .simulated .hint:empty{display:none}.controls{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 8px}.controls button{touch-action:none}
 .controls .icon[aria-pressed=true]{background:#2f6fd0;color:white}.hold.on{background:var(--green-fill);color:white}
 .controls .card.armed{background:#e3b81f;color:#1b1b1b}
+.simulated .stopped:empty{display:none}.simulated .stopped{margin:0 0 8px;color:var(--red);overflow-wrap:anywhere}

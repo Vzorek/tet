@@ -15,7 +15,10 @@ const ignored = new Set(["node_modules", ".git", ".tet"]);
 /// What a project without `game.build.json` is built as: its name and revision.
 export const defaultBuildFile = '{"name":"tet-game","revision":1}';
 export async function readProject(root) {
-  root = await realpath(root);
+  root = await realpath(root).catch((e) => {
+    throw e.code === "ENOENT" ? Error("There is no folder " + root) : e;
+  });
+  if (!(await lstat(root)).isDirectory()) throw Error(root + " is a file, not a game's folder");
   const files = Object.create(null),
     directories = [];
   let bytes = 0;
@@ -44,6 +47,8 @@ export async function readProject(root) {
     }
   }
   await walk(root);
+  if (!Object.keys(files).length)
+    throw Error(`There is no game in ${root}: tet init <new folder> makes one to begin from`);
   const project = validateProject({
     version: 1,
     name: basename(root),

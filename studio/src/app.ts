@@ -51,6 +51,8 @@ interface Options {
   /** The project, by which what the simulated devices were prepared with is kept. */
   project(): string;
   onChange(): void;
+  /** The simulation could not be played, `place` the file and the word in it that say why; or a device's game in it stopped by itself. */
+  trouble(what: { message: string; place?: { file: string; word: string } } | { name: string; className: string; deviceType: string; why: string }): void;
   /** The game again from the start, as the simulator's page asks, of a game that the page watches in an agent session. */
   again(): void;
 }
@@ -66,7 +68,11 @@ const field = { width: 80, height: 60 };
 export function bundleGame(bundle: ReturnType<typeof readBundle>, source: string): SimulatedGame {
   const setup = bundle.setups.find((one) => one.ready) ?? bundle.setups[0];
   const own = setup?.prepared ?? setup;
-  const values = Object.fromEntries((own?.values ?? "").split(/\s+/).filter((word) => word.includes("=")).map((word) => word.split(/=(.*)/s).slice(0, 2)));
+  const values = Object.fromEntries((own?.values ?? "").split(/\s+/).filter((word) => word.includes("=")).map((word) => {
+    const [key, value] = word.split(/=(.*)/s);
+    // A number, else a list of names, as the engine takes it.
+    return [key, /^\d+$/.test(value) ? Number(value) : value.split(",")];
+  }));
   // A manual row (`manual[=MIN-MAX] <class>`) names no device, nor does one by colour or marking name one device.
   const rows = (own?.devices ?? "").split("\n").map((line) => line.trim().split(/\s+/)).filter((words) => words[0] && !/^(manual|colour=|marking=)/.test(words[0]));
   const devices = rows.slice(0, 31).map(([first, ...rest], at) => {
@@ -189,10 +195,13 @@ export function mountApp(options: Options) {
       if (game.session) options.again();
       else simulate(game);
     }
+    if (data?.type === "tet-simulator-stopped")
+      options.trouble({ name: data.name, className: data.className, deviceType: data.deviceType, why: data.why });
     if (data?.type === "tet-simulator-failed") {
       simulated?.remove();
       simulated = undefined;
       options.status(data.message ?? "", true);
+      options.trouble({ message: data.message ?? "", place: data.place });
       if (target === "simulated") setMode("editor");
       else show();
     }

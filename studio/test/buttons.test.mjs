@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buttonsFor, buttonsOf } from "../simulator/game.js";
+import { adapterFile, buttonsFor, buttonsOf } from "../simulator/game.js";
 
 // The buttons the simulator offers for a device are those of its class's adapter for its type (simulator/game.js).
 const files = {
@@ -35,4 +35,11 @@ test("a device gets its type's buttons, else its family's, else those of an adap
   assert.deepEqual(buttonsFor(buttons, "ghost", "semaphore").pressed, ["scare"]);
   assert.deepEqual(buttonsFor(buttons, "player", "rg_box"), { held: [], pressed: [] });
   assert.deepEqual(buttonsFor(buttons, "nobody"), { held: [], pressed: [] });
+});
+
+test("a device's adapter file is found as its buttons are", () => {
+  const all = { ...files, "player-generic.ts": "defineAdapter<typeof player>(game => ({ on: {} }));", "game.ts": `adapters: { player: { generic: "./player-generic.ts" } }` };
+  assert.equal(adapterFile(all, "player"), "player-generic.ts");
+  assert.equal(adapterFile(all, "ghost", "semaphore"), "loose.ts");
+  assert.equal(adapterFile(all, "nobody"), undefined);
 });

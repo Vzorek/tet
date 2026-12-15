@@ -20,6 +20,8 @@ export function diskProjectLibrary():
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const result = await response.json();
+    if (response.status === 401)
+      throw Error("This page is of another tet studio: open the address that tet studio printed last. Copy what is not saved first.");
     if (!response.ok)
       throw Error(result.error ?? "Local workspace unavailable");
     return result as { project: Project; revision: string };

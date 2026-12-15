@@ -37,6 +37,18 @@ async function run({ project, simulate: simulated, scenario, trace, names, explo
   }
   // A scenario or expectations that cannot be played or checked is a result too: it says why (docs/tet.md#tet-test-folder).
   try {
+    // The mistakes that Studio's ▶ lists, at their lines; those of a scenario given in its place have none.
+    const text = scenario === undefined || scenario === null ? project.files["scenario.json"] : undefined;
+    if (text !== undefined) {
+      const { keysOfRows, scenarioMistakes, valuesOf } = await import("../dist/shared.mjs");
+      const rows = keysOfRows(built.metadata);
+      const known = new Map([...valuesOf(built.names ?? "")].map(([name, own]) => [name, [...new Set([...own, ...(rows.get(name) ?? [])])]]));
+      const mistakes = scenarioMistakes(text, known);
+      if (mistakes.length)
+        // One at the file's very start is about the whole file.
+        return { ...result, ok: false, error: mistakes.map(({ file, line, column, message }) =>
+          `${file}${line === 1 && column === 1 ? "" : `:${line}:${column}`}: ${message}`).join("\n") };
+    }
     const value = parsed(project, "scenario.json", scenario);
     let played;
     try {

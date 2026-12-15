@@ -23,6 +23,7 @@ On the left are the files:
 - `player-generic.ts`, `game-generic.ts`: buttons and screens
 - `scenario.json`: which devices play, and where they stand
 - `players.ts`: how the simulated players behave
+- `setup.ts`: which box plays what, outdoors
 
 ## The rules
 
@@ -96,6 +97,20 @@ defineAdapter<typeof fire>(game => ({
 }));
 ```
 
+`setup.ts` says which box plays what on real devices: the box named *Fire* is the fire, and the organizer makes players of the others. Replace it too, as the one that is there is of the example ([setups](setups.md)):
+
+```ts
+import { createSetup } from "./authoring.js";
+import * as rules from "./game.js";
+
+const setup = createSetup(rules, { number: 1, name: "Campfire" });
+
+setup.materialize(rules.fire).linkByName("Fire");
+setup.materialize(rules.player).linkManually();
+
+export default setup;
+```
+
 Press **Build**, the hammer beside ▶ (Ctrl+B). Under the code stands what is wrong, if something is; press it to go there.
 
 ## Who plays
@@ -145,6 +160,8 @@ export default {
 ```
 
 A woodcutter walks to a forest, chops, and walks to the fire.
+
+Delete `expectations.json`, if it is there: it is what [`tet test`](tet.md#tet-test-folder) checks in the example.
 
 ## Play
 

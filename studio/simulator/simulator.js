@@ -13,10 +13,10 @@ const texts = {
   en: { speed: "Speed", step: "A second further", again: "Play it again from the start", take: "Take this player over", give: "Let the player play again", time: "Time of the game",
     dragMe: "Drag the dot to walk", going: "goes to", hold: "Hold", god: "God view: where devices really are, and the state of each. Press for the root view",
     rootView: "Root view: only what the root knows. Press for the god view",
-    card: "Hold it to the station", sure: "Once more to hold it there", away: "Take it away" },
+    stopped: "{name} has stopped: {why}", card: "Hold it to the station", sure: "Once more to hold it there", away: "Take it away" },
   cs: { speed: "Rychlost", step: "O sekundu dál", again: "Hrát znovu od začátku", take: "Převzít hráče", give: "Vrátit hráče", time: "Čas hry", dragMe: "Táhni tečku a jdi", going: "jde k",
     hold: "Drž", god: "Pohled boha: kde zařízení opravdu jsou a stav každého. Stiskem pohled ústředny", rootView: "Pohled ústředny: jen co ví ústředna. Stiskem pohled boha",
-    card: "Přilož ke stanovišti", sure: "Ještě jednou a přiložíš", away: "Odeber" },
+    stopped: "{name} se zastavilo: {why}", card: "Přilož ke stanovišti", sure: "Ještě jednou a přiložíš", away: "Odeber" },
 };
 
 /// The page keeps what it remembers here, so that a simulated game leaves nothing in the admin's own memory.
@@ -52,7 +52,7 @@ if (worker) {
 
     calls.delete(data.id);
     clearTimeout(its.timer);
-    data.error !== undefined ? its.reject(new Error(String(data.error))) : its.resolve(data.result);
+    data.error !== undefined ? its.reject(Object.assign(new Error(String(data.error)), { place: data.place })) : its.resolve(data.result);
   };
   worker.onerror = event => end(event.message);
 }
@@ -112,11 +112,13 @@ const payload = await new Promise(resolve => {
   parent.postMessage({ type: "tet-simulator-ready" }, location.origin);
 });
 let view, seen, seenAt = 0;
+/// The devices whose stop was told.
+const stopped = new Set();
 
 try {
   view = seen = watching ? await call("play", 0) : await call("load", { engine, wasm }, payload.game);
 } catch (error) {
-  parent.postMessage({ type: "tet-simulator-failed", message: error.message }, location.origin);
+  parent.postMessage({ type: "tet-simulator-failed", message: error.message, place: error.place }, location.origin);
   throw error;
 }
 
@@ -168,6 +170,8 @@ window.tetSimulator = {
   placements: () => godly() ? view.devices.filter(d => d.on).map(d => ({ device: d.id, x: d.x * 10000, y: d.y * 10000, kind: d.mobile ? "mobile" : "static" })) : null,
   // Players who carry no device, only cards: the root knows nothing of them, so only the god sees them.
   people: () => godly() ? view.devices.filter(d => !d.device).map(d => ({ id: d.id, kind: "member", class: "", name: d.name, heard: 0, values: [], broken: false })) : [],
+  // A device whose game stopped by itself needs a look; the root only stops hearing from it.
+  stopped: id => godly() && !!deviceOf(id)?.stopped,
   fill,
   bar: () => bar(),
 };
@@ -185,9 +189,10 @@ function fill({ id }, box) {
 
   if (!box.simulated) {
     box.simulated = make("div", "", { className: "simulated" });
+    box.stopped = make("p", "", { className: "stopped" });
     box.going = make("p", "", { className: "hint" });
     box.controls = make("div", "", { className: "controls" });
-    box.simulated.append(box.going, box.controls);
+    box.simulated.append(box.stopped, box.going, box.controls);
     box.body.prepend(box.simulated);
     const { held, pressed } = buttonsFor(payload.game.buttons, device.className, device.deviceType);
 
@@ -241,6 +246,7 @@ function fill({ id }, box) {
   if (godly() && device.state && box.pre)
     write(box.pre, JSON.stringify(device.state, null, 1));
 
+  write(box.stopped, godly() && device.stopped ? stoppedText(device) : "");
   write(box.going, !godly() ? "" : device.taken ? say("dragMe") : device.going && device.going !== "start" ? `${say("going")} ${device.going}` : "");
   box.controls.hidden = !box.pinned || !device.on || !box.controls.childElementCount;
 
@@ -269,6 +275,7 @@ function fill({ id }, box) {
     }
   }
 }
+const stoppedText = ({ name, stopped }) => say("stopped").replace("{name}", name).replace("{why}", () => stopped);
 /// A card button back from asking to be pressed once more.
 function disarm(button) {
   clearTimeout(button.timer);
@@ -357,6 +364,14 @@ function show(next) {
 
   if (view.problem)
     trouble(view.problem);
+
+  for (const device of view.devices.filter(one => one.stopped && !stopped.has(one.id))) {
+    stopped.add(device.id);
+    trouble(stoppedText(device));
+    // The app lists it among the Editor's problems, at the device's adapter (docs/app.md#build-and-run).
+    parent.postMessage({ type: "tet-simulator-stopped", name: device.name, className: device.className, deviceType: device.deviceType,
+      why: device.stopped }, location.origin);
+  }
 }
 let troubled = "";
 function trouble(message) {

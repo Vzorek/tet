@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve, sep, extname } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
@@ -24,6 +24,26 @@ const mime = {
 /// Where `tet studio` of `project` remembers the port it listened at; that of agent session `session`, in its folder.
 const portFile = (project, session) => (session ? join(sessionFolder(project, session), "port") : join(project, ".tet", "studio-port"));
 
+/// Where Studio's access token of `project`, or of its agent session, is kept, so that a page that was open goes on after `tet studio`
+/// starts again (docs/tet.md#tet-studio-folder).
+const tokenFile = (project, session) => (session ? join(sessionFolder(project, session), "token") : join(project, ".tet", "studio-token"));
+
+/// The token kept for `project`, or a new one, which is then kept, readable by its owner alone. The folder is held by then: nobody else
+/// makes one at the same time.
+async function accessToken(project, session) {
+  const file = tokenFile(project, session);
+  const there = await lstat(file).catch(() => null);
+  const kept = there?.isFile() ? (await readFile(file, "utf8").catch(() => "")).trim() : "";
+  if (/^[0-9a-f]{48}$/.test(kept)) return kept;
+  const token = randomBytes(24).toString("hex");
+  await rm(file, { force: true });
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, token + "\n", { mode: 0o600, flag: "wx" });
+  // All of `.tet/` is made anew or of this computer alone: an author's repository does not take it, and so not the token.
+  await writeFile(join(project, ".tet", ".gitignore"), "*\n", { flag: "wx" }).catch(() => {});
+  return token;
+}
+
 /// The port `tet studio` of `project` listens at unless told another (docs/tet.md#tet-studio-folder): the one it listened at last, else
 /// one from 20000 to 29999 by the project's path, and the name of agent session `session`. The same port is the same origin for the
 /// browser, which keeps the app's choices by it.
@@ -47,7 +67,6 @@ export async function keepPort(project, port, session) {
 /// With `session`, its name, an agent session instead (docs/tet.md#agents-in-the-app): Studio, and a simulated game of its own in Node,
 /// without the admin page or a root.
 export async function serve(workspace, { port = 0, serial, studio = true, address = "127.0.0.1", fallback = false, serialPort = null, session = null } = {}) {
-  const token = randomBytes(24).toString("hex");
   const folder = session ? sessionFolder(workspace.root, session) : join(workspace.root, ".tet", "admin");
   // One process at a time has the folder's root, workspace and studio.json (docs/tet.md#one-tet-a-folder); an agent session's folder,
   // its game and session.json.
@@ -62,6 +81,7 @@ export async function serve(workspace, { port = 0, serial, studio = true, addres
   }
   const simulated = session ? new SimulatedSession(workspace, folder) : null;
   const project = await projectId(workspace.root);
+  const token = await accessToken(workspace.root, session);
   // The person's page, which takes an agent's requests when the agent acts on the person's session (docs/tet.md#agents-in-the-app).
   const channel = session ? null : new PageChannel();
   let origin,

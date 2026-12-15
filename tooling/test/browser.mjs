@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rename, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Workspace, initProject } from "../src/workspace.mjs";
@@ -186,9 +186,22 @@ try {
   assert.equal(await page.evaluate(() => localStorage.getItem("tet-app-target")), "simulated");
   assert.equal(await page.locator("#played").evaluate((frame) => frame.hidden), false);
   assert.equal((await person("state")).body.result.devices.length, 3);
+  // A folder that cannot be read: the page says so, and shows no other game in its place, until it can be read again.
+  await rename(root, root + "-away");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.reload();
+  const unreadable = page.locator("#unreadable");
+  await unreadable.getByText(`There is no folder ${root}`).waitFor();
+  assert.ok(!(await page.locator("body").innerText()).includes("GhostBuster"));
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, "unreadable.png") });
+  await rename(root + "-away", root);
+  await unreadable.getByRole("button", { name: "Try again" }).click();
+  await page.locator("#play:enabled").waitFor();
+  assert.equal(await unreadable.isVisible(), false);
+  assert.equal(await page.locator("#project-name").textContent(), "game");
   assert.deepEqual(errors, []);
   console.log(
-    "Local Studio: editor persistence, external reload, verified browser build, an agent's own session beside real devices, and an agent in the person's page passed",
+    "Local Studio: editor persistence, external reload, verified browser build, an agent's own session beside real devices, an agent in the person's page, and a folder that cannot be read passed",
   );
 } finally {
   await browser.close();
