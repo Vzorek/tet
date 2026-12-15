@@ -131,7 +131,6 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         m_record.values.reserve(Game::max_record_bytes);
         m_record.reads.reserve(LvarTable::max_slots);
         m_floors.fill(0);
-        m_scheduled.reset();
         m_next_ticks.assign(m_game.ticks().size(), 0);
         m_timeline_events = 0;
         m_events = 0;
@@ -300,8 +299,8 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     }
 
     /**
-     * The root class's ticks whose period came by this game time (`ticks`), then its scheduled event due now whose
-     * turn it is (`ScheduledEvents`), if any.
+     * The root class's ticks whose period came by this game time (`ticks`), then the rule of its first timer that ran
+     * out, if any, once; refused, the class's event that spends the timer follows, as on a device (`LocalPlay::due`).
      */
     Result due(bayou::DeviceTime time) {
         if (m_full)
@@ -309,19 +308,26 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
 
         m_session_time = std::max(m_session_time, time.session);
         ticks(time.game);
-        const auto due = m_scheduled.next(m_game, m_state, time.game, m_changes);
+        const auto due = m_game.due(m_state, time.game);
+
         if (!due)
             return Result::Ignored;
 
         Live reads(*this);
-        auto call = m_game.scheduled(due->code, m_state, time.game, reads, m_values);
+        auto call = m_game.scheduled(*due, m_state, time.game, reads, m_values);
 
         if (call)
             call = first_arm(*call, reads, time.game);
 
-        const auto result = call ? event_record(*call) : Result::Refused;
-        m_scheduled.tried(*due, result == Result::Applied, time.game, m_changes);
-        return result;
+        if (call && event_record(*call) == Result::Applied)
+            return Result::Applied;
+
+        if (const auto spending = m_game.spending(*due); spending && !m_full) {
+            if (const auto spent = m_game.scheduled(*spending, m_state, time.game, reads, m_values))
+                event_record(*spent);
+        }
+
+        return m_full ? Result::Full : Result::Refused;
     }
 
     /**
@@ -880,8 +886,6 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
     std::uint32_t m_timeline_events = 0;
     std::uint32_t m_events = 0;
     std::uint32_t m_refused = 0; ///< Timeline events the timeline refused.
-    std::uint32_t m_changes = 0; ///< Records since boot that set the state, for `m_scheduled`.
-    bayou::ScheduledEvents m_scheduled;
     std::vector<std::uint64_t> m_next_ticks; ///< By root tick: its next period's game time, 0 until known.
     bool m_full = false;
     bool m_oversized = false;
@@ -1084,7 +1088,6 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
 
         if (candidate) {
             m_state = *candidate;
-            ++m_changes;
             publish();
         }
 

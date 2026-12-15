@@ -3,7 +3,6 @@
 #include "bricks/tet/codec.hpp"
 #include "bricks/tet/device_limits.hpp"
 #include "bricks/tet/game/container.hpp"
-#include "bricks/tet/game/scheduled_events.hpp"
 #include "bricks/tet/game/setup.hpp"
 #include "bricks/tet/hardware.hpp"
 #include "bricks/tet/package.hpp"
@@ -1056,23 +1055,37 @@ class JsGame final {
         return found == m_steps.end() ? std::nullopt : std::optional(Call{.code = found->second});
     }
 
-    /// The first scheduled event after `after` that is due at this game time.
-    std::optional<Due> due(const State& state, std::uint32_t game_time, Due after = {}) const {
-        std::optional<Due> out;
+    /// The scheduled event that is due at this game time, the earliest by its due time and then by its code.
+    std::optional<std::uint8_t> due(const State& state, std::uint32_t game_time) const {
+        std::optional<std::uint8_t> out;
+        std::uint64_t first = std::uint64_t{game_time} + 1;
 
         for (std::size_t i = 0; i < m_event_count; ++i) {
             const auto field = m_events[i].due_field;
             // The arms of a scheduled event share its due time; it fires as its first arm.
-            if (field == no_due_field || m_later.test(i))
+            if (field == no_due_field || m_events[i].spends || m_later.test(i))
                 continue;
 
-            const Due due{.at = static_cast<std::uint32_t>(value(state, field)),
-                          .code = static_cast<std::uint8_t>(i + 1)};
-            if (due.at != 0 && due.at <= game_time && due > after && (!out || due < *out))
-                out = due;
+            const auto at = value(state, field);
+
+            if (at != 0 && at < first) {
+                first = at;
+                out = static_cast<std::uint8_t>(i + 1);
+            }
         }
 
         return out;
+    }
+
+    /// The event that spends the timer of scheduled event `code` (`due`) once that is refused: all it does is clear the
+    /// due time. Nothing for a timer whose rule is never refused.
+    std::optional<std::uint8_t> spending(std::uint8_t code) const {
+        for (std::size_t i = 0; i < m_event_count; ++i) {
+            if (m_events[i].spends && m_events[i].due_field == m_events[code - 1].due_field)
+                return static_cast<std::uint8_t>(i + 1);
+        }
+
+        return std::nullopt;
     }
 
     bool has_renderer() const {
@@ -1623,6 +1636,11 @@ class JsGame final {
         m_entry = *index;
         m_values = call.values;
         m_context = context;
+
+        // What open transactions hold back never keeps a timer from being spent: a part that starts it lands later.
+        if (m_events[*index].spends)
+            m_context.outcomes = nullptr;
+
         m_ongoing = context.ongoing;
         m_reads = &reads;
         m_effects = &effects;
@@ -1765,6 +1783,7 @@ class JsGame final {
         std::uint16_t observed_bytes = 0; ///< Bytes of the recorded reads among them.
         std::uint16_t adapter_inputs = 0; ///< Values the `adapter` export supplies.
         std::uint16_t due_field = no_due_field; ///< A scheduled event: the field holding its due game time.
+        bool spends = false; ///< Only clears `due_field`, once the timer's rule is refused (`spending`).
         bool reject_on_submit = false;
         bool timed = false; ///< After the recorded inputs, a u32 holds the game time of its creation.
         Encounter encounter = Encounter::None;
@@ -2743,8 +2762,9 @@ class JsGame final {
 
             operation.timed = true;
         }));
-        // A scheduled event's device submits it once the game time reaches the time in its due field.
-        module.addExport("schedule", ff.newFunction([this](double event, double code) {
+        // A scheduled event's device submits it once the game time reaches the time in its due field:
+        // schedule(event, field). With a third argument, the event spends that timer instead (`spending`).
+        module.addExport("schedule", ff.newFunction([this](double event, double code, jac::Value spends) {
             registration(Phase::Logic);
             if (word(event) != m_entry_count || m_entry_count == 0)
                 throw std::runtime_error("schedule ordering");
@@ -2758,6 +2778,7 @@ class JsGame final {
                 throw std::runtime_error("invalid schedule descriptor");
 
             operation.due_field = static_cast<std::uint16_t>(field);
+            operation.spends = !spends.isUndefined();
             m_fields[field].whole = true;
         }));
         // The root class's last event is the organizer's change of a runtime param, which pushes timeline event `type`:

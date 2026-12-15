@@ -13,7 +13,6 @@ import {
 } from "./game-model.js";
 import { deviceLimits } from "./device-limits.js";
 import { familyMembers, interfaceNames } from "./device-types.js";
-import { misfit } from "./spent-timers.js";
 import { neverTaken, pendArmWarning, unreachableArmCode, unreachableArms } from "./unreachable-arms.js";
 import { frameProblems, partialFrames } from "./partial-frames.js";
 import { maxId, valueWidth } from "./layout.js";
@@ -3886,31 +3885,22 @@ function readClasses(
     };
 
     /**
-     * The events that spend timer `timer` when its rule is refused, so that it does not fire once the rule's condition
-     * comes to hold (docs/rules.md#timers): before each arm whose action may not fit, one for when it does not; after
-     * the last arm, unless one always holds, one for when none does. A rule that cannot be refused has none.
+     * The event that spends timer `timer` when its rule is refused (docs/rules.md#timers). A rule that nothing refuses
+     * has none: one without a condition that only writes known amounts to its own numbers, in a class without
+     * transactions, which would hold some back.
      */
     function spendRefused(timer: string, due: number): void {
-      const dueTest = (code: number) => game.predicates[code - 1].source === "due";
-      const codes = game.operations.flatMap((item, index) => item.due === due ? [index + 1] : []);
-      const first = game.operations[codes[0] - 1];
-      const spending = (key: string, given: Partial<Operation>) => game.operations.push({
-        name: `${timer}: refused`, key: `${timer}: refused${key}`, predicate: 0, sourceNode: first.sourceNode, event: timer,
-        apply: [{ code: due, kind: "set", value: 0 }], reconcile: [], rejectOnSubmit: true, timed: true, due, ...given,
+      const arms = game.operations.filter(item => item.due === due);
+      const [rule] = arms;
+      const dueTest = (rule.predicates ?? [rule.predicate]).find(code => game.predicates[code - 1].source === "due")!;
+      const known = (item: Action) => ["set", "add", "subtract"].includes(item.kind) && item.capture === undefined &&
+        (item as Operand).container === undefined && !item.arith;
+      if (arms.length === 1 && (rule.predicates ?? []).length <= 1 && !rule.post && !rule.start && !game.transactions?.length &&
+        rule.apply.every(known)) return;
+      game.operations.push({
+        name: `${timer}: refused`, key: `${timer}: refused`, predicate: dueTest, sourceNode: rule.sourceNode,
+        apply: [{ code: due, kind: "set", value: 0 }], reconcile: [], rejectOnSubmit: true, timed: true, due, spends: true,
       });
-      const chain = codes.flatMap(code => {
-        const { predicate, predicates, captures } = game.operations[code - 1];
-        if (misfit(game, game.operations[code - 1]) === undefined) return [code];
-        return [spending(` ${code}`, { predicate, predicates, captures, spends: { of: code } }), code];
-      });
-      const tests = codes.map(code => game.operations[code - 1].predicates ?? [game.operations[code - 1].predicate]);
-      if (tests.every(list => !list.every(dueTest))) chain.push(spending("", { predicate: tests[0].find(dueTest)!, spends: {} }));
-      if (chain.length === codes.length) return;
-      for (const [index, code] of chain.entries()) {
-        const operation = game.operations[code - 1];
-        delete operation.next;
-        if (index + 1 < chain.length) operation.next = chain[index + 1];
-      }
     }
 
     /**

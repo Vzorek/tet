@@ -148,7 +148,6 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         m_replayed = 0;
         m_corrected = 0;
         m_full = false;
-        m_scheduled.reset();
         m_held.reset();
         m_written = 0;
         m_written_at = 0;
@@ -462,10 +461,17 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         return out;
     }
 
-    /// The scheduled event due at this game time whose turn it is (`ScheduledEvents`), if any.
+    /**
+     * Tries the rule of the first timer that ran out by this game time, if any, once, as an input's. If it is refused,
+     * for whatever reason, the class's event that spends the timer follows (docs/rules.md#timers). A full journal stops
+     * the device instead.
+     */
     Result due(bayou::DeviceTime time) {
-        // The beacon's sequence grows with every change of the state.
-        const auto due = m_scheduled.next(m_game, m_state, time.game, beacon_sequence());
+        if (m_full)
+            return Result::Full;
+
+        const auto due = m_game.due(m_state, time.game);
+
         if (!due)
             return Result::Ignored;
 
@@ -473,19 +479,25 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         std::optional<Game::Call> call;
 
         try {
-            call = m_game.scheduled(due->code, m_state, time.game, reads, m_values);
+            call = m_game.scheduled(*due, m_state, time.game, reads, m_values);
 
             if (call)
                 call = first_arm(*call, m_state, time.game, reads);
         } catch (const HardError&) {
             throw; // An arm's logic failed, not its poll.
         } catch (const std::runtime_error&) {
-            // A failed poll: refused, like a false guard.
+            call.reset(); // A failed poll: refused, like a false guard.
         }
 
-        const auto result = call ? play(*call, reads, reads.time) : Result::Refused;
-        m_scheduled.tried(*due, result == Result::Applied, time.game, beacon_sequence());
-        return result;
+        if (call && play(*call, reads, reads.time) == Result::Applied)
+            return Result::Applied;
+
+        if (const auto spending = m_game.spending(*due); spending && !m_full) {
+            if (const auto spent = m_game.scheduled(*spending, m_state, time.game, reads, m_values))
+                play(*spent, reads, reads.time);
+        }
+
+        return m_full ? Result::Full : Result::Refused;
     }
 
     /**
@@ -1176,7 +1188,6 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     bayou::OngoingEvents m_ongoing{};
     std::size_t m_since = 0;    ///< Game records since the newest snapshot.
     std::size_t m_replayed = 0; ///< Events and timeline events the last open replayed.
-    bayou::ScheduledEvents m_scheduled;
     std::uint32_t m_corrected = 0; ///< The number of the newest pause correction applied.
     bool m_full = false;
     std::array<std::uint8_t, Game::max_record_bytes> m_values{};

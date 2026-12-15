@@ -1,6 +1,5 @@
 import { layoutOf, targetWidth, valueWidth, type Layout } from "./layout.js";
 import { formatVersion } from "./format.js";
-import { spentGuard } from "./spent-timers.js";
 import { callbackEffects, statePartNames, sharedKinds, containerActions, operationPredicates, ruleArms, tableLine, type GameModel, type Action, type CallbackEffect, type Capture, type Operand, type Operation, type Predicate, type RecordPart, type Field, type RootRequest, type RuleArm, type Target } from "./game-model.js";
 
 /**
@@ -164,7 +163,7 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     }
     if (timedEntry) lines.push(`  api.recordTime(${entry});`);
   };
-  const entries: { guards: Predicate[]; also?: string[]; apply: Action[]; start?: Operation["start"]; mode?: number; post?: Predicate[];
+  const entries: { guards: Predicate[]; apply: Action[]; start?: Operation["start"]; mode?: number; post?: Predicate[];
     reply?: { code: number; args: Operand[] } }[] = [];
   const guardsOf = (rule: RuleArm) => rule.predicates.map(index => game.predicates[index - 1]);
   /** A rule's handler entry, the last registered; a branched one's arms are handler codes after every entry's. */
@@ -177,7 +176,7 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
     const entry = entries.length + 1;
     lines.push(`  api.event(${entry}, true, 0, 255, 0, 255, 0);`);
     define(entry, operation.captures ?? [], !!operation.timed);
-    if (operation.due !== undefined) lines.push(`  api.schedule(${entry}, ${operation.due - 1});`);
+    if (operation.due !== undefined) lines.push(`  api.schedule(${entry}, ${operation.due - 1}${operation.spends ? ", true" : ""});`);
     if (operation.encounter) lines.push(`  api.encounter(${entry}, ${operation.encounter === "enter" ? 1 : 2}, ${sourceRank(game, operation)});`);
     if (operation.next) lines.push(`  api.arm(${entry}, ${operation.next});`);
     if (operation.tick) lines.push(`  api.tick(${entry}, ${operation.tick.period}, ${operation.tick.maxMerge});`);
@@ -189,7 +188,6 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
       lines.push(`  api.param(${entry}, ${operation.param.timelineEvent}, [${JSON.stringify(operation.param.name)}, ${operation.param.value}]);`);
     }
     entries.push({ guards: operationPredicates(game, operation), apply: [...contribution, ...operation.apply],
-      ...(operation.spends ? { also: spentGuard(game, operation, operand, item => partialGuard(item, game)) } : {}),
       ...(operation.post ? { post: operation.post.map(index => game.predicates[index - 1]) } : {}),
       ...(operation.start ? { start: operation.start } : {}) });
   }
@@ -242,8 +240,7 @@ export function partialGameSource(game: GameModel, requests: readonly RootReques
   for (const [index, entry] of entries.entries()) {
     lines.push(`    case ${index + 1}:`);
     const mode = entry.mode ?? 0;
-    lines.push(`      if (phase === 0) return ${
-      [...entry.guards.map(item => partialGuard(item, game, mode)), ...entry.also ?? []].join(' && ') || 'true'};`);
+    lines.push(`      if (phase === 0) return ${entry.guards.map(item => partialGuard(item, game, mode)).join(' && ') || 'true'};`);
     for (const action of entry.apply) lines.push(`      ${partialStatement(action, game, mode)}`);
     // A postcondition, on the shared values as the action leaves them.
     for (const test of entry.post ?? []) lines.push(`      n.read(${test.code - 1}, ${test.test === "atMost" ? 9 : 8}, ${operand(test)});`);

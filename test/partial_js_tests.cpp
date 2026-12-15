@@ -311,7 +311,7 @@ void reactions_and_schedules(const Golden& golden) {
     require(game.value(state, Finished) == 1 && game.value(state, CelebrateDue) == 6000);
 
     // The schedule counts from the game time recorded in the reaction, so the celebration is due at 6000.
-    require(!game.due(state, 5999) && game.due(state, 6000)->code == celebrate);
+    require(!game.due(state, 5999) && game.due(state, 6000) == celebrate);
     const auto due = game.scheduled(celebrate, state, 6000, heard, out);
     require(due && due->entry == Entry::Event && due->code == celebrate && copy(due->values) == bytes({{6000}}));
     require(game.execute(state, *due, {}, heard, emitted) == Outcome::Applied);
@@ -1878,8 +1878,9 @@ void callback_shared() {
  * Scheduled events 1 `shut` and 3 `ring`, due at 1000 and 2000 from the start: shut's guard wants field 3 set and ring
  * counts in field 4. Inputs 4 `open` sets field 3, 6 `break` schedules 5 `broken`, whose guard throws, at 4000, and
  * 7 `poll` and 9 `ask` schedule 2 `polled`, which reads physical state, and 8 `asked`, which sends a request, at 1500.
+ * 10 to 12 spend 1, 2 and 8, and the inputs 13 `read` and 14 `send` do what 2 and 8 do.
  */
-const std::string stuck_logic = R"(
+const std::string timer_logic = R"(
     (function(n) {
         n.configure(false, 1, @FORMAT@);
         n.field([0, 0, 4294967295, 0, 1000, 0, 65537, 0, 0, 1, 4, 0]);
@@ -1899,6 +1900,11 @@ const std::string stuck_logic = R"(
         n.event(7, false, 0, 255, 0, 255, 0);
         n.event(8, false, 0, 255, 0, 255, 0); n.recordTime(8); n.schedule(8, 6);
         n.event(9, false, 0, 255, 0, 255, 0);
+        n.event(10, false, 0, 255, 0, 255, 0); n.recordTime(10); n.schedule(10, 0, true);
+        n.event(11, false, 0, 255, 0, 255, 0); n.recordTime(11); n.schedule(11, 1, true);
+        n.event(12, false, 0, 255, 0, 255, 0); n.recordTime(12); n.schedule(12, 6, true);
+        n.event(13, false, 0, 255, 0, 255, 0); n.observe(13, 1, 0, 9, 7, 0, 0, 0);
+        n.event(14, false, 0, 255, 0, 255, 0);
         n.message(0, 1, 0, 1, 1);
         n.install(function(event, phase) {
             if (phase === 0) {
@@ -1912,117 +1918,123 @@ const std::string stuck_logic = R"(
             if (event === 7) n.set(1, 1500);
             if (event === 8) { n.set(6, 0); n.request(1, [1]); }
             if (event === 9) n.set(6, 1500);
+            if (event === 10) n.set(0, 0);
+            if (event === 11) n.set(1, 0);
+            if (event === 12) n.set(6, 0);
+            if (event === 14) n.request(1, [1]);
             return true;
         });
     })(__mjaculusModules["tet-bayou"]);
 )";
-const std::string stuck_adapter = R"(
+const std::string timer_adapter = R"(
     (function(n) {
-        var codes = { open: 4, break: 6, poll: 7, ask: 9 };
+        var codes = { open: 4, break: 6, poll: 7, ask: 9, read: 13, send: 14 };
         n.adapter(function(event) { return [codes[event]]; });
     })(__mjaculusModules["tet-bayou"]);
 )";
 
 /**
- * A refused scheduled event waits its second while a later one fires, and one whose logic throws still stops the game;
- * `play` is a device's or the root's, opened in the first session, and `open` opens it in a session.
+ * A refused scheduled event is spent, so that each has one try, in order, also when several are due at once; one whose
+ * logic throws still stops the game. `play` is a device's or the root's, opened in the first session, and `open` opens
+ * it in a session.
  */
 template <class Play>
-void stuck_events(Game& game, Play& play, bricks::tet::DeviceJournal& journal,
+void spent_timers(Game& game, Play& play, bricks::tet::DeviceJournal& journal,
                   const std::function<void(std::uint32_t session)>& open) {
     using Result = typename Play::Result;
     const auto at = [](std::uint64_t now) {
         return bayou::DeviceTime{.now = now, .game = static_cast<std::uint32_t>(now)};
     };
     const auto due = [&](std::uint64_t now) { return play.due(at(now)); };
-    // Guards and actions run by a second's polls, one each 10 ms, less one.
-    const auto work = [&](std::uint64_t now) {
-        const auto before = game.logic_calls();
+    const auto value = [&](std::size_t field) { return game.value(play.state(), field); };
 
-        for (std::uint64_t i = 0; i < 99; ++i)
-            due(now + i * 10);
+    require(due(999) == Result::Ignored && due(1000) == Result::Refused && value(0) == 0);
 
-        return game.logic_calls() - before;
-    };
-
-    require(due(999) == Result::Ignored && due(1000) == Result::Refused);
-    require(due(1010) == Result::Ignored); // Not tried again at once, but in a new session.
-    require(journal.start_session(Bytes{2}));
-    open(6);
-    require(due(1010) == Result::Refused);
-
-    // Shut waits, and ring fires after it.
-    require(due(2000) == Result::Applied && game.value(play.state(), 4) == 1);
-
-    // What is stuck is tried once more, as the state changed, then costs nothing for a second.
-    require(due(2003) == Result::Refused);
-    require(work(2010) == 0);
-    require(work(3010) == 1);
-
-    // A change of state gives shut its turn at once; ring, gone, does not fire again.
-    require(play.input("open", at(4010)) == Result::Applied && due(4010) == Result::Applied);
-    require(game.value(play.state(), 0) == 0 && game.value(play.state(), 4) == 1);
+    // It does not run later, when its guard would hold.
+    require(play.input("open", at(1010)) == Result::Applied && due(1010) == Result::Ignored);
+    require(due(2000) == Result::Applied && value(4) == 1 && due(2000) == Result::Ignored);
 
     // What is recorded replays alike.
     const auto live = play.state();
-    open(6);
-    require(play.state() == live);
+    open(5);
+    require(play.state() == live && due(2010) == Result::Ignored);
 
-    // A guard that throws is a hard error, also behind a refused event.
-    require(play.input("break", at(4020)) == Result::Applied);
+    // A device that was busy or off tries each once, the earliest first.
+    require(journal.start_session(Bytes{2}));
+    open(6);
+    require(due(9000) == Result::Refused && value(0) == 0 && value(2) == 2000);
+    require(due(9000) == Result::Applied && value(4) == 1 && due(9000) == Result::Ignored);
+
+    // A guard that throws is a hard error, and spends nothing.
+    require(play.input("break", at(9010)) == Result::Applied);
     bool stopped = false;
 
     try {
-        due(4030);
+        due(9020);
     } catch (const bricks::tet::HardError& failure) {
         stopped = failure.code() == bricks::tet::Error::Logic;
     }
 
-    require(stopped);
+    require(stopped && value(5) == 4000);
 }
 
-void stuck_schedules() {
+void timers_spent() {
     namespace partial = bricks::tet::partial;
     const Alone alone;
-    Game game(versioned(stuck_logic), stuck_adapter);
-
-    // On a device, a failed poll lets the later event pass too.
+    Game game(versioned(timer_logic), timer_adapter);
     using Result = partial::LocalPlay::Result;
     const auto at = [](std::uint32_t now) { return bayou::DeviceTime{.now = now, .game = now}; };
-    {
+
+    { // A failed poll refuses an input, and spends a timer.
         Viewed device(game, alone);
         auto& play = device.play;
-        require(play.input("poll", at(10)) == Result::Applied);
-        require(play.due(at(2000)) == Result::Refused && play.due(at(2001)) == Result::Refused);
-        require(play.due(at(2002)) == Result::Applied && game.value(play.state(), 4) == 1);
+        require(play.input("poll", at(10)) == Result::Applied && play.input("open", at(20)) == Result::Applied);
+        require(play.due(at(1000)) == Result::Applied && play.input("read", at(1500)) == Result::Refused);
+        require(play.due(at(1500)) == Result::Refused && game.value(play.state(), 1) == 0);
+        require(play.due(at(1600)) == Result::Ignored);
+
+        // A root's view of the device replays it alike.
+        partial::DeviceView view(game, 5, 2);
+        device.admit(view);
+        require(view.actual() == play.state());
     }
 
-    // As does one whose request the full outbox has no room for; it fires once there is room.
-    {
+    { // So does an outbox without room for its request.
         Viewed device(game, alone);
         auto& play = device.play;
-        require(play.input("ask", at(10)) == Result::Applied);
+        require(play.input("ask", at(10)) == Result::Applied && play.input("open", at(20)) == Result::Applied);
+        require(play.due(at(1000)) == Result::Applied);
 
         while (!device.outbox.full())
             require(device.outbox.push(1, Bytes{1}).has_value());
 
-        require(play.due(at(2000)) == Result::Refused && play.due(at(2001)) == Result::Full);
-        require(play.due(at(2002)) == Result::Applied && game.value(play.state(), 4) == 1);
-        require(play.due(at(2003)) == Result::Refused && play.due(at(2004)) == Result::Full);
-        require(play.due(at(2005)) == Result::Ignored && !play.full());
+        require(play.input("send", at(1500)) == Result::Full && !play.full());
+        require(play.due(at(1500)) == Result::Refused && game.value(play.state(), 6) == 0 && !play.full());
 
         bricks::tet::AckFrame ack{.session = 5};
         ack.add({.owner = 2, .sequence = 1});
         Bytes frame(bricks::tet::frame_bytes);
         frame.resize(*ack.write(frame));
         require(device.outbox.receive(frame) && !device.outbox.full());
-        require(play.due(at(3004)) == Result::Refused && play.due(at(3005)) == Result::Applied);
-        require(device.outbox.requests().back().sequence == 65);
+        require(play.due(at(1600)) == Result::Ignored && play.input("send", at(1600)) == Result::Applied);
+    }
+
+    { // A full journal stops the device, with its timer as it was.
+        Viewed device(game, alone);
+
+        while (device.journal.append(Bytes(200, 'x')))
+            continue;
+
+        while (device.journal.append(Bytes{'x'}))
+            continue;
+
+        require(device.play.due(at(1000)) == Result::Full && device.play.full());
+        require(device.play.due(at(1010)) == Result::Full && game.value(device.play.state(), 0) == 1000);
     }
 
     {
         Viewed device(game, alone);
-        stuck_events(game, device.play, device.journal, [&](std::uint32_t session) { device.play.open(session, 2); });
+        spent_timers(game, device.play, device.journal, [&](std::uint32_t session) { device.play.open(session, 2); });
     }
 
     {
@@ -2033,7 +2045,7 @@ void stuck_schedules() {
         bricks::tet::AckBatch acks;
         partial::RootPlay play(game, journal, carrier, acks);
         play.open(5, 1);
-        stuck_events(game, play, journal, [&](std::uint32_t session) { play.open(session, 1); });
+        spent_timers(game, play, journal, [&](std::uint32_t session) { play.open(session, 1); });
     }
 }
 
@@ -2064,7 +2076,7 @@ int main(int argc, char** argv) {
     adapter_entries();
     global_device();
     random_draws();
-    stuck_schedules();
+    timers_spent();
     views();
     root_views();
     callbacks(argv[2]);

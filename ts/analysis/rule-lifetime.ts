@@ -53,8 +53,8 @@ export function rulesOf(game: GameModel): Rule[] {
       role: "event", name: operation.name, node: operation.armNode ?? operation.sourceNode,
       predicates: operationPredicates(game, operation), apply: operation.apply,
       // An encounter's arms share their rule's place; the runtime chains an event's.
-      arms: operation.arm === undefined ? "none" : game.operations.some(other => (operation.encounter ? other.encounter &&
-        other.sourceNode === operation.sourceNode : other.event === operation.event) && (other.arm ?? 0) > operation.arm!) ? "later" : "last",
+      arms: operation.arm === undefined ? "none" : operation.next || game.operations.some(other => other.encounter &&
+        other.sourceNode === operation.sourceNode && (other.arm ?? 0) > operation.arm!) ? "later" : "last",
       made: !!operation.spends || operation.schedule !== undefined || !!operation.param, tick: !!operation.tick,
     })),
     ...(game.requests ?? []).flatMap(request => ruleArms(request).map((arm): Rule => ({

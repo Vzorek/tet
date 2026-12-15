@@ -49,14 +49,9 @@ A device caches a package of at most 64 KiB (`maxPackageSize`). After each build
 
 ## Timers that run out refused
 
-The device tries an event that is due until it applies, which clears the timer's hidden `<timer>__due`. So that a rule refused when its timer runs out does not run later ([timers](rules.md#timers)), the build adds events that only clear that field (`spendRefused` in `device-class.ts`, `Operation.spends`), named `<timer>: refused`:
+The device tries the rule of a timer once it runs out (`LocalPlay::due`, on the root `RootPlay::due`). So that a refused one does not run later ([timers](rules.md#timers)), the build gives the class an event named `<timer>: refused`, which only clears the timer's hidden `<timer>__due` (`spendRefused` in `device-class.ts`, `Operation.spends`), and marks it in the package, `api.schedule(<event>, <field>, true)`. The device plays it right after a refusal, whatever the reason; it is no arm of the rule. Its only test is that the timer is due, and what open trades hold back does not refuse it. It is journaled as any event, so a replay, a snapshot or a late entry gives the same state.
 
-- one after the last arm, where every arm has a condition: the runtime tries the arms in order, so it applies only when none holds;
-- one before each arm whose action may not fit, with that arm's condition and a test that the action does not fit (`misfit` in `spent-timers.ts`).
-
-They are journaled as any event, so a replay, a snapshot or a late entry gives the same state. The first tests only that the timer is due, not that the arms fail: a test of a value of the game has no answer in a replay. Where a response of the class may hold back writes that the arms test, it also tests that the held parts leave those values as they are (`undecided`), and waits otherwise. Of an arm that tests a list such a response changes and also something that is not the class's own state, it does not see that.
-
-Each takes one of the 64 handlers a device has for a class's events, requests, reactions and transactions (`deviceLimits.events`), not one of the [32 events](errors.md#limits) an author writes. A timer whose rule cannot be refused has none, nor has a guest, whose timers never fire. The build says nothing of their conditions.
+It takes one of the 64 handlers a device has for a class's events, requests, reactions and transactions (`deviceLimits.events`), not one of the [32 events](errors.md#limits) an author writes. A timer whose rule nothing refuses has none: one without a condition that only writes known amounts to the class's numbers, in a class without transactions. Nor has a guest, whose timers never fire. The build says nothing of its condition.
 
 ## What the build tells of rules
 

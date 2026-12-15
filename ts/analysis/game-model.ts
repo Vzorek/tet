@@ -265,12 +265,8 @@ export type Operation = {
   timed?: boolean;
   /** A scheduled event: the scalar field holding its pending due game time; its apply starts by clearing it. */
   due?: number;
-  /**
-   * Spends the timer of a rule that its game refuses (`spendRefused` in `device-class.ts`): all it does is clear `due`.
-   * With `of`, that event's condition holds and its action cannot be made (`misfit` in `spent-timers.ts`); without, no
-   * arm's condition holds.
-   */
-  spends?: { of?: number };
+  /** Made by the runtime once the rule of timer `due` is refused (`spendRefused` in `device-class.ts`): it only clears `due`. */
+  spends?: boolean;
   /** Made by the runtime when a neighbor enters (`onEnter`) or leaves (`onLeave`) its binding, never by the adapter. */
   encounter?: "enter" | "leave";
   /** Unique within its class, which orders the codes; `name` is human-facing and may repeat (an arm's). */
