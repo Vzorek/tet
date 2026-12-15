@@ -319,7 +319,7 @@ with service() as (root, request, port):
 
 with service() as (root, request, port):
     # Classes linked by hand, and what the setup on the root says of the devices.
-    root.classes, root.types = ['root', 'router', 'truck'], {'semaphore': ['router', 'truck'], 'reader': ['truck']}
+    root.classes, root.types = ['root', 'router', 'truck'], {'semaphore': ['router', 'truck'], 'reader': ['truck'], 'logic-v2.0': ['router']}
     data = artifact(request)
     setup = request({'op':'upload', **observation(request), 'artifact':data})[1]['object']
     assert request({'op':'devices'})[0] == 409  # No session.
@@ -335,6 +335,11 @@ with service() as (root, request, port):
     devices, body = listed()
     assert (devices[a]['state'], devices[a]['class'], devices[a]['name'], body['setup'], body['started']) == ('waiting', '', 'box-3', setup[-4:], False), body
     assert body['classes'] == {'semaphore': ['router', 'truck'], 'reader': ['truck']}
+    # A type with its version in its name has its classes too; one that is no word is not asked about.
+    for mac, kind in (('0200000000c3', 'logic-v2.0'), ('0200000000d4', 'a;b')): root.waiting[int(mac, 16)] = dict(type=kind, name='box-4', at=time.monotonic())
+    assert listed()[1]['classes'] == {'semaphore': ['router', 'truck'], 'reader': ['truck'], 'logic-v2.0': ['router']}
+    assert not any('a;b' in command for command in root.commands)
+    for mac in ('0200000000c3', '0200000000d4'): del root.waiting[int(mac, 16)]
     # Nothing but classes and addresses reaches the console.
     identity = observation(request)
     before = len(root.commands)

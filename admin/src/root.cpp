@@ -444,12 +444,15 @@ std::uint16_t current_setup(RootConsole& console) {
     return static_cast<std::uint16_t>(number(words[1], 16));
 }
 
-/// Whether a word is fit to be sent to the console: a class or a device type.
-bool plain_word(std::string_view word) {
-    return word.size() < 64 && std::ranges::all_of(word, [](unsigned char c) {
-        return std::isalnum(c) || c == '_' || c == '-';
+/// Whether a word is fit to be sent to the console, as a class is: letters, digits, `_`, `-`, and what `more` has.
+bool plain_word(std::string_view word, std::string_view more = "") {
+    return word.size() < 64 && std::ranges::all_of(word, [&](unsigned char c) {
+        return std::isalnum(c) || c == '_' || c == '-' || more.find(static_cast<char>(c)) != more.npos;
     });
 }
+
+/// The same of a device type, whose name may have its version in it, as `logic-v2.0` has.
+bool plain_type(std::string_view type) { return plain_word(type, "."); }
 
 /**
  * The devices the root knows of, also those waiting for a class, the current setup's id, whether the session was ever
@@ -479,7 +482,7 @@ std::string devices(RootConsole& root, std::chrono::milliseconds budget) {
 
             std::string classes;
             for (const auto& type : types) {
-                if (!plain_word(type))
+                if (!plain_type(type))
                     continue;
 
                 const auto offered = live_query(console, type.empty() ? "classes" : "classes " + type);
