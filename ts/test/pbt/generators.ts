@@ -262,7 +262,7 @@ export function gameArbitrary(options: GameOptions = {}): fc.Arbitrary<Game> {
         const adder = pick(g, classes);
         const entry = pick(g, k.names);
         adder.rules.push({ trigger: { k: "button", name: names.next("e") }, body: { k: "acts", acts: [{ k: "keyedAdd", keyed: k.name, entry, amount: int(g, 1, 5) }] },
-          ...chance(g, 50) ? { pre: { k: "keyed", keyed: k.name, entry: pick(g, k.names), test: pick(g, ["atLeast", "atMost"] as const), v: int(g, 0, 20) } } : {} });
+          ...chance(g, 50) ? { pre: { k: "keyed", keyed: k.name, entry: pick(g, k.names), test: root === "full" ? pick(g, ["atLeast", "atMost"] as const) : "atLeast", v: int(g, 0, 20) } } : {} });
       }
       for (const b of gc.bounded) {
         const changer = pick(g, classes);
@@ -317,5 +317,21 @@ export function gameArbitrary(options: GameOptions = {}): fc.Arbitrary<Game> {
       }
     }
     return game;
-  });
+  }).filter(fitsEvents);
+}
+
+/** A class has at most this many events, each arm of a guards or match one (`maxEntries` of device-class.ts). */
+const maxEvents = 32;
+
+/**
+ * Whether each class keeps within the events a class may have. An upper bound of the build's count: a rule is an event
+ * for each way through its branches, two branches side by side multiply, and a branch without `else` counts one more.
+ */
+function fitsEvents(game: Game): boolean {
+  const ways = (acts: readonly Act[]): number => acts.reduce((n, a) => a.k === "branch" ? n * bodyWays(a.body) : n, 1);
+  const bodyWays = (body: Body): number => body.k === "acts" ? ways(body.acts)
+    : body.arms.reduce((n, arm) => n + ways(arm.acts), 0) + (body.otherwise ? ways(body.otherwise) : 1);
+  const count = (rules: readonly Rule[], extra: number) => rules.reduce((n, rule) => n + bodyWays(rule.body), extra);
+  return game.classes.every(cls => count(cls.rules, cls.inputs.length + cls.timers.length) <= maxEvents) &&
+    (!game.game || count(game.game.rules, game.game.inputs.length + game.game.timers.length) <= maxEvents);
 }
