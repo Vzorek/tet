@@ -12,6 +12,9 @@
 /// What a setup is made of besides its number, as the workspace keeps it.
 export const setupFields = ['name', 'game', 'info', 'assignments', 'cards'];
 
+/// The most setups that a workspace holds (admin/src/core.cpp, docs/admin.md#setups).
+export const mostSetups = 16;
+
 /// A setup as `tet build` writes it to `.tet/setups/` (docs/setups.md), in the workspace's fields.
 export function fromBuilt(setup) {
   return { number: setup.number, name: setup.name ?? '', game: setup.game ?? '', info: setup.values ?? '', assignments: setup.devices ?? '', cards: setup.cards ?? '' };

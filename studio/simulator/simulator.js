@@ -6,7 +6,7 @@
 import { IsolatedWorker } from "./isolated.js";
 import { simulatorAgent } from "./agent.js";
 import { buttonsFor } from "./buttons.js";
-import { fromBuilt } from "./setups.js";
+import { fromBuilt, mostSetups } from "./setups.js";
 
 const $ = id => document.getElementById(id);
 const make = (tag, text = "", props = {}) => Object.assign(document.createElement(tag), { textContent: text, ...props });
@@ -14,10 +14,10 @@ const texts = {
   en: { speed: "Speed", step: "A second further", again: "Play it again from the start", take: "Take this player over", give: "Let the player play again", time: "Time of the game",
     dragMe: "Drag the dot to walk", going: "goes to", hold: "Hold", god: "God view: where devices really are, and the state of each. Press for the root view",
     rootView: "Root view: only what the root knows. Press for the god view",
-    stopped: "{name} has stopped: {why}", card: "Hold it to the station", sure: "Once more to hold it there", away: "Take it away" },
+    stopped: "{name} has stopped: {why}", noRoom: "Not in Prepare: {names}. There is room for {n} setups, Scenario included.", card: "Hold it to the station", sure: "Once more to hold it there", away: "Take it away" },
   cs: { speed: "Rychlost", step: "O sekundu dál", again: "Hrát znovu od začátku", take: "Převzít hráče", give: "Vrátit hráče", time: "Čas hry", dragMe: "Táhni tečku a jdi", going: "jde k",
     hold: "Drž", god: "Pohled boha: kde zařízení opravdu jsou a stav každého. Stiskem pohled ústředny", rootView: "Pohled ústředny: jen co ví ústředna. Stiskem pohled boha",
-    stopped: "{name} se zastavilo: {why}", card: "Přilož ke stanovišti", sure: "Ještě jednou a přiložíš", away: "Odeber" },
+    stopped: "{name} se zastavilo: {why}", noRoom: "V Přípravě chybí: {names}. Vejde se {n} příprav, i se Scenario.", card: "Přilož ke stanovišti", sure: "Ještě jednou a přiložíš", away: "Odeber" },
 };
 
 /// The page keeps what it remembers here, so that a simulated game leaves nothing in the admin's own memory.
@@ -125,8 +125,15 @@ try {
 
 /// The app keeps the workspace and what Prepare made of the setup for the next game of the project (docs/app.md).
 /// The session keeps it for its own: a page that watches keeps nothing.
-const kept = async () => watching || parent.postMessage({ type: "tet-simulator-kept", kept: await call("keep") }, location.origin);
-void kept();
+const kept = async () => {
+  if (watching)
+    return null;
+
+  const made = await call("keep");
+  parent.postMessage({ type: "tet-simulator-kept", kept: made }, location.origin);
+  return made;
+};
+const made = await kept();
 
 // The game's own setups, which the simulated root has, as the page keeps them: so it says which of them Prepare changed (ownSetups in app.js).
 localStorage.setItem("tet-game-setups-service", JSON.stringify((payload.game.setups ?? []).map(fromBuilt)));
@@ -385,6 +392,10 @@ function trouble(message) {
   troubled = message;
   $("notice").textContent = message; $("notice").className = "error"; $("notice-close").hidden = false;
 }
+
+// The game's own setups that the workspace has no room for: without a word, an author would look for them in Prepare.
+if (made?.leftOut.length)
+  trouble(say("noRoom").replace("{names}", () => made.leftOut.join(", ")).replace("{n}", mostSetups));
 
 // Time passes in tenths of a second of the game; between them the dots walk on. In an agent session, it passes there, and the page
 // looks at it as often.

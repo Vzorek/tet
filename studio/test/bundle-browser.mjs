@@ -88,6 +88,40 @@ try {
     await game.locator("#bar", { hasText: its }).filter({ hasText: " is ready" }).waitFor({ timeout: 60000 });
   }
 
+  // More setups of the game's own than the workspace has room for beside the scenario's: the notice names those left out, in both
+  // languages, and at each run.
+  await page.reload();
+  await editor();
+  const [file] = await Promise.all([page.waitForEvent("download"), command(page, "File", "Export project file")]);
+  const many = JSON.parse(await readFile(await file.path(), "utf8"));
+  many.name = "Many setups";
+  // Without its own list of files, the build takes those in setups/ too.
+  delete many.files["tsconfig.json"];
+  for (let number = 2; number <= 17; ++number)
+    many.files[`setups/s${String(number).padStart(2, "0")}.ts`] = many.files["setup.ts"].replace("number: 1,", `number: ${number},`)
+      .replace('"Foxes and owls"', `"Day ${number}"`).replaceAll('"./', '"../').replaceAll("'./", "'../");
+  await page.locator("#import-project").setInputFiles({ name: "many.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(many)) });
+  await page.waitForFunction(() => document.querySelector("#project-name").textContent === "Many setups");
+  for (const said of ["Not in Prepare: Day 16, Day 17. There is room for 16 setups, Scenario included.",
+    "V Přípravě chybí: Day 16, Day 17. Vejde se 16 příprav, i se Scenario."]) {
+    await page.locator("#play").click();
+    await game.locator("#bar.running").waitFor({ timeout: 120000 });
+    await page.locator("#mode-prepare").click();
+    await game.locator("#notice", { hasText: said }).waitFor({ timeout: 10000 });
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/no-room-${said[0]}.png` });
+    const names = (await game.locator("#setup-list .row strong").allInnerTexts()).filter(Boolean);
+    assert.equal(names.length, 16);
+    assert.equal(names[0], "18 · Scenario");
+    await page.locator("#mode-editor").click();
+    // The next run is in the other language, and starts from this one's workspace.
+    if (said.startsWith("Not")) {
+      await page.locator("#mode-prepare").click();
+      await game.locator("#language").click();
+      await page.locator("#mode-editor").click();
+    }
+    await page.locator("#played").evaluate((frame) => { frame.dataset.old = ""; });
+  }
+
   // Larger than a bundle may be: it says so.
   await editor();
   await page.locator("#open-bundle-file").setInputFiles({ name: "big.tet-bundle", mimeType: "application/json", buffer: Buffer.alloc((4 << 20) + 1, 32) });

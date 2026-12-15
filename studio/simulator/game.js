@@ -1,6 +1,6 @@
 // One simulated game: the Wasm engine, the simulated players' movement, and what the admin's page asks of a service and
 // its root. It runs in a worker (worker.js) and in Node's tests. See docs/tutorial.md and docs/app.md.
-import { follow, followAll, fromBuilt, setupFields } from "../../admin/web/setups.js";
+import { follow, followAll, fromBuilt, mostSetups, setupFields } from "../../admin/web/setups.js";
 import { buttonsFor } from "./buttons.js";
 
 export { adapterFile, buttonsFor, buttonsOf } from "./buttons.js";
@@ -10,8 +10,6 @@ const stepMs = 100;
 const mostEvents = 5000;
 /// The map the scenario's devices that stay in one place are put on, as the admin's page names a first map.
 const fieldName = "Playing field";
-/// The most setups that a workspace holds (docs/app.md#build-and-run).
-const mostSetups = 16;
 
 /** Each class's values by name, from a names table (docs/compiler.md). */
 export function valuesOf(names) {
@@ -159,8 +157,8 @@ export class SimulatedGame {
     if (state.sessions.some(one => one.id === this.game.kept?.session))
       ({ state } = workspace({ op: "delete-session", revision: state.revision, id: this.game.kept.session, runs: "1" }));
 
-    // The game's own setups beside it, as far as the workspace has room: none of them is what is played.
-    const followed = followAll(state, this.game.kept?.setups ?? [], setups);
+    // The game's own setups beside it, as far as the workspace has room: none of them is what is played. The page says which have none.
+    const followed = followAll(state, this.game.kept?.setups ?? [], setups), leftOut = [];
 
     for (const id of followed.gone)
       ({ state } = workspace({ op: "delete-setup", revision: state.revision, id }));
@@ -168,10 +166,12 @@ export class SimulatedGame {
     for (const one of followed.save)
       if (one.id || state.setups.length < mostSetups)
         ({ state } = workspace({ op: "save-setup", revision: state.revision, ...one }));
+      else
+        leftOut.push(one.name);
 
     ({ state } = workspace({ op: "create-session", revision: state.revision, name, seed: 1, setup: setup.id }));
     const prepared = state.sessions.at(-1);
-    this.preparation = { setup: setup.id, base: own, session: prepared.id, setups };
+    this.preparation = { setup: setup.id, base: own, session: prepared.id, setups, leftOut };
     const { artifact } = workspace({ op: "export-session-setup", id: prepared.id, revision: state.revision });
     const { object } = root({ op: "upload", ...observed(), artifact });
     const { runtime } = root({ op: "create", ...observed(), setup: object.slice(-4) });

@@ -40,7 +40,8 @@ and the simulated board only keeps the calls.
   again from the start**, in the bar, is a new simulation of the same build. The game's own setups, of `setup.ts`, stand in Prepare beside the
   scenario's, each under its own number; the scenario's takes the first number that is free (`prepare` in `studio/simulator/game.js`).
   They are not what **▶** plays: their rows are for real boxes, so most simulated devices would have no class. Made ready by hand, a
-  setup reaches the simulated devices whose `identifier` its rows name.
+  setup reaches the simulated devices whose `identifier` its rows name. The workspace has room for 16 setups, *Scenario* included: the
+  page's notice names those of the game's own that did not fit, at every **▶** until they do.
 - **Real devices**: the page installs the build on the root, takes the game's setups (below), makes the first one ready in a test
   session, `<setup> · test`, and starts it (`tetPage.run` in `admin/web/app.js`). Without a root, it opens Prepare and asks to
   connect one. A test session that runs is paused first.
