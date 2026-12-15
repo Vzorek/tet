@@ -110,7 +110,7 @@ jobs:
           retention-days: 3
 
   # The tests in a browser, on what is to be published, the firmware for the flasher's page among it (docs/development.md#browser-tests).
-  # Without a browser they fail. Playwright is at the version of scripts/browser/package-lock.json, which is of one Chromium.
+  # Without a browser they fail. Playwright is at the version of scripts/browser/package-lock.json, which is of one Chromium and one Firefox.
   browser:
     needs: [check, build]
     runs-on: ubuntu-latest
@@ -129,10 +129,10 @@ jobs:
         with:
           name: firmware
           path: stage
-      - name: Chromium
+      - name: Chromium and Firefox
         run: |
           npm ci --prefix scripts/browser --no-audit --no-fund
-          npx --prefix scripts/browser playwright install --with-deps --only-shell chromium
+          npx --prefix scripts/browser playwright install --with-deps --only-shell chromium firefox
       - name: Package
         run: node scripts/package.mjs
       - name: Browser tests

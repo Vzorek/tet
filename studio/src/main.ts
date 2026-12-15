@@ -232,6 +232,7 @@ const app = mountApp({
   editor: el("main"),
   stage: el("stage"),
   empty: el("stage-empty"),
+  silent: el("stage-silent"),
   modes: el("modes"),
   target: button("target"),
   targetMenu: el("target-menu"),

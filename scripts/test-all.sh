@@ -49,7 +49,7 @@ if ! command -v idf.py >/dev/null && [ -n "${IDF_PATH:-}" ]; then
     . "$IDF_PATH/export.sh" >/dev/null 2>&1
 fi
 
-# Whether a browser can be driven: the browser tests (scripts/browser-tests.mjs) need Playwright and Chromium.
+# Whether a browser can be driven: the browser tests (scripts/browser-tests.mjs) need Playwright, Chromium and Firefox.
 browser=0
 no_browser_why=$(node "$repo/scripts/browser-tests.mjs" --check 2>&1 >/dev/null) && browser=1
 

@@ -11,6 +11,13 @@ its buttons; its own switch and name are hidden, as the app's switch takes their
 `admin/web/app.js`). A host that cannot edit games has no Editor: the [admin page](admin.md) alone, at `/admin/`, is the app
 without it.
 
+A frame opens in its mode by its address. A mode chosen while its page still loads is kept, and the page told once it is ready and says its first
+(`chosen` in `studio/src/app.ts`): Firefox gives up loading a frame whose address is touched before it has its document, and stays
+white. A page that is not there after 15 seconds is said in its place.
+
+The app is tested in Chromium, all of it, and in Firefox, where the tests open Play and Prepare on simulated and real devices and in an
+agent session ([browser tests](development.md#browser-tests)). It is not tested in Safari.
+
 It opens at `tet studio` ([the `tet` command](tet.md#tet-studio-folder)) and at `https://tet.vzorek.com/app/` ([the site](flasher.md#the-site)).
 
 ## The target

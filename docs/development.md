@@ -82,7 +82,7 @@ Each release:
 1. Set the version in both places, `devices/VERSION` and `version` in `tooling/package.json` (and `tooling/package-lock.json`),
    and commit.
 2. Run [all tests](#all-tests) on that commit. The tag's run does the [browser tests](#browser-tests) itself, and publishes nothing
-   without them; running them before, with `--browser` where Playwright and Chromium launch, saves a version number if one fails.
+   without them; running them before, with `--browser` where Playwright, Chromium and Firefox launch, saves a version number if one fails.
 3. Push it to `main`, so that the tag is on a branch of GitHub.
 4. Tag it and push the tag:
 
@@ -104,7 +104,7 @@ What the tag's run does, job by job:
    run in [all tests](#all-tests), step 2.
 3. **`build`**, beside them: every firmware, in ESP-IDF's container ([firmware](#firmware)). `scripts/firmware.py build`
    checks the tag's version again, as each image says it.
-4. **`browser`**, after `check` and `build`: all [browser tests](#browser-tests), with the Playwright and Chromium that
+4. **`browser`**, after `check` and `build`: all [browser tests](#browser-tests), with the Playwright, Chromium and Firefox that
    `scripts/browser/package-lock.json` pins, the flasher's page on the firmwares of `build`. A browser that is missing is an error. If
    a test fails, the run keeps its output and screenshots as `browser-failures-<attempt>`, 14 days (`gh run download <run>`).
 5. **`publish`**, once `check`, `test`, `build` and `browser` passed: the firmware into the `firmware` branch, with the pages.
@@ -176,11 +176,11 @@ Most tests that end in `schwi_tests` play whole games on a simulated radio, Schw
 ## Browser tests
 
 ```sh
-npm ci --prefix scripts/browser                                        # Playwright, once
-npx --prefix scripts/browser playwright install --only-shell chromium  # and its Chromium
-node scripts/package.mjs                                               # Studio and the tooling, after each change to what they carry
-node scripts/browser-tests.mjs                                         # all of them
-node scripts/browser-tests.mjs admin tooling/admin-browser             # a group, or one; --list names them
+npm ci --prefix scripts/browser                                                # Playwright, once
+npx --prefix scripts/browser playwright install --only-shell chromium firefox  # and its browsers
+node scripts/package.mjs                                                       # Studio and the tooling, after each change to what they carry
+node scripts/browser-tests.mjs                                                 # all of them
+node scripts/browser-tests.mjs admin tooling/admin-browser                     # a group, or one; --list names them
 ```
 
 `scripts/browser-tests.mjs` runs every test that needs a browser and no board, by itself, in [all tests](#all-tests) and in the Action
@@ -188,7 +188,10 @@ that [releases](#releasing). Each suite is in its list once, so that one added t
 
 - **`studio`**: Studio's pages and the simulated devices, on `studio/dist`.
 - **`tooling`**: Studio and the admin page as `tet studio` serves them, on simulated boards. `admin-browser` plays on the real root on
-  this computer, [lasting events](sessions.md#lasting-events) among it.
+  this computer, [lasting events](sessions.md#lasting-events) among it. `frames` is the pages that the app
+  shows in frames: after **▶**, as the mode changes while they load, on real devices and in an agent session. `firefox` is the same in
+  Firefox, which gives up loading a frame whose address is touched too early, where Chromium goes on; all other suites run in Chromium
+  alone.
 - **`admin`**: the admin page without a service, and on the admin's service with a simulated root.
 - **`live`**: the admin's live view and conflicts on Tet's own root with simulated devices (`test/live_console_demo.cpp`).
 - **`flasher`**: the flasher's page, with the admin page and the app beside it, on a site of real firmwares: those of `--stage`, else it
@@ -200,9 +203,9 @@ result and time. What failed leaves its output and a screenshot of each page tha
 `build/browser/failures` (`--failures`).
 
 Without a browser it fails rather than leave anything out: a run that skipped them looks like one that passed. Playwright's exact
-version is in `scripts/browser/package.json`, and each version of Playwright drives one build of Chromium, so both are pinned there; to
+version is in `scripts/browser/package.json`, and each version of Playwright drives one build of Chromium and one of Firefox, so all are pinned there; to
 move them, change it and run `npm install --prefix scripts/browser`. `PLAYWRIGHT_MODULE` (the path of a Playwright's `index.mjs`) and
-`CHROMIUM_PATH` take installed ones instead.
+`CHROMIUM_PATH` and `FIREFOX_PATH` take installed ones instead.
 
 ## Property-based tests of the compiler
 
@@ -264,7 +267,7 @@ script, and every firmware in `devices/`. It builds what the tests need first, b
 and page, `tooling/dist`, the C++ tests. It needs what [Needs](#needs) lists but Java, with Emscripten and ESP-IDF in its
 environment (or `IDF_PATH` set).
 
-The [browser tests](#browser-tests) run when Playwright and Chromium can be launched, each group in the suite of its part, and `live` as
+The [browser tests](#browser-tests) run when Playwright, Chromium and Firefox can be launched, each group in the suite of its part, and `live` as
 a suite of its own after the C++ tests' build and the admin's. Without a browser the rest of those suites
 runs, and each of them shows as `partial (no browser)`, which does not fail the run. With `--browser`, or
 `TET_REQUIRE_BROWSER=1`, a missing browser is an error: it stops before building anything. The output and screenshots of browser

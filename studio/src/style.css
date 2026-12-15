@@ -109,6 +109,13 @@ main[hidden],
   border: 0;
   background: #f4f4ed;
 }
+#stage-silent {
+  position: absolute;
+  inset: 40% 24px auto;
+  margin: 0;
+  text-align: center;
+  color: #31404f;
+}
 #stage-empty {
   height: 100%;
   display: grid;

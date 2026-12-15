@@ -47,6 +47,8 @@ interface Options {
   editor: HTMLElement;
   stage: HTMLElement;
   empty: HTMLElement;
+  /** Says that the target's page is not there yet, some seconds after it should be. */
+  silent: HTMLElement;
   modes: HTMLElement;
   target: HTMLButtonElement;
   targetMenu: HTMLElement;
@@ -109,6 +111,12 @@ export function bundleGame(bundle: ReturnType<typeof readBundle>, source: string
 const pageOf = (frame: HTMLIFrameElement | undefined) =>
   (frame?.contentWindow as (Window & { tetPage?: Page }) | null | undefined)?.tetPage;
 
+/** Whether a frame's page is there and works: not the empty document it begins with, nor a page that still starts. */
+const arrived = (frame: HTMLIFrameElement) => !!frame.contentDocument?.body?.hasAttribute("data-ready");
+const hashOf = (mode: Mode) => (mode === "prepare" ? "#prepare" : "#map");
+/** How long a page may take to come before the app says that it is not there. */
+const patienceMs = 15000;
+
 /** What an agent may do on the simulated devices (`tetSimulator.agent`, studio/simulator/agent.js): each method takes its arguments in one object. */
 export type SimulatorAgent = Record<string, (args: Record<string, unknown>) => Promise<unknown>>;
 
@@ -129,6 +137,11 @@ export function mountApp(options: Options) {
       .then(async (reply) => reply.ok && (await reply.text()).includes('id="tools"'))
       .catch(() => false);
 
+  /**
+   * The mode chosen while a frame's page loads: the page is told once it says its first, as Firefox gives up loading a frame whose
+   * address is touched before it has its document (docs/app.md).
+   */
+  const chosen = new WeakMap<HTMLIFrameElement, Mode>();
   const frameOf = (which: Target) => (which === "real" ? real : simulated);
   const keptKey = () => "tet-simulated-" + options.project();
   const kept = () => {
@@ -167,12 +180,13 @@ export function mountApp(options: Options) {
   function setMode(next: Mode) {
     opening = false;
     mode = next;
-    const page = frameOf(target)?.contentWindow;
-    if (next !== "editor" && page) {
-      const hash = next === "prepare" ? "#prepare" : "#map";
-      if (page.location.hash !== hash) page.location.hash = hash;
-    }
+    const page = frameOf(target);
+    if (next !== "editor" && page) tell(page, next);
     show();
+  }
+  function tell(page: HTMLIFrameElement, next: Mode) {
+    if (!arrived(page)) chosen.set(page, next);
+    else if (page.contentWindow!.location.hash !== hashOf(next)) page.contentWindow!.location.hash = hashOf(next);
   }
 
   /** The page that says which mode it shows: the app follows it, unless it shows the Editor. */
@@ -180,6 +194,12 @@ export function mountApp(options: Options) {
     if (origin !== location.origin) return;
     const from = source === simulated?.contentWindow ? "simulated" : source === real?.contentWindow ? "real" : null;
     if (!from) return;
+    const page = frameOf(from)!, wanted = chosen.get(page);
+    if (data?.type === "tet-page-mode" && wanted) {
+      chosen.delete(page);
+      // It answers with the mode it then shows.
+      if (wanted !== data.mode) return tell(page, wanted);
+    }
     if (data?.type === "tet-page-mode" && from === target && (mode !== "editor" || opening)) {
       mode = data.mode === "play" ? "play" : "prepare";
       opening = false;
@@ -217,6 +237,7 @@ export function mountApp(options: Options) {
     item.id = id;
     item.className = "page";
     item.src = new URL(src, base).href;
+    item.dataset.since = String(Date.now());
     options.stage.append(item);
     return item;
   }
@@ -227,7 +248,7 @@ export function mountApp(options: Options) {
       real = frame("real-devices", "admin/?app");
       show();
     }
-    for (let i = 0; i < 600 && !real.contentDocument?.body?.hasAttribute("data-ready"); ++i)
+    for (let i = 0; i < 600 && !arrived(real); ++i)
       await new Promise((done) => setTimeout(done, 100));
     return pageOf(real);
   }
@@ -240,9 +261,15 @@ export function mountApp(options: Options) {
     target = next;
     localStorage.setItem("tet-app-target", next);
     if (next === "real") void realPage().then(giveSetups);
-    if (mode !== "editor") setMode(mode);
+    const page = frameOf(next);
+    // A page that still loads opens where it would by itself: only its mode was not chosen, the target was.
+    if (mode !== "editor" && (!page || arrived(page))) setMode(mode);
     else show();
   }
+  setInterval(() => {
+    const page = frameOf(target);
+    options.silent.hidden = !page || arrived(page) || Date.now() - Number(page.dataset.since) < patienceMs;
+  }, 1000);
 
   for (const button of options.modes.querySelectorAll<HTMLButtonElement>("[data-mode]"))
     button.onclick = () => setMode(button.dataset.mode as Mode);
@@ -296,16 +323,18 @@ export function mountApp(options: Options) {
   function simulate(next: SimulatedGame) {
     game = next;
     simulated?.remove();
-    simulated = frame("played", "simulator/index.html?mode=service&app" + (next.session ? "&watch" : ""));
+    // It opens in its mode by its address.
+    const opens = next.bundle ? "prepare" : "play";
+    simulated = frame("played", "simulator/index.html?mode=service&app" + (next.session ? "&watch" : "") + (target === "simulated" ? hashOf(opens) : ""));
     simulated.title = next.name;
-    if (target === "simulated") setMode(next.bundle ? "prepare" : "play");
+    if (target === "simulated") setMode(opens);
     else show();
     if (next.bundle) void openOn(simulated, next.bundle);
   }
 
   /** Opens a bundle on the simulation in `frame` once its page is ready, as agreed already: in Prepare, as the page does. */
   async function openOn(frame: HTMLIFrameElement, source: string) {
-    for (let i = 0; i < 600 && frame === simulated && !(frame.contentDocument?.body?.hasAttribute("data-ready") && pageOf(frame)); ++i)
+    for (let i = 0; i < 600 && frame === simulated && !(arrived(frame) && pageOf(frame)); ++i)
       await new Promise((done) => setTimeout(done, 100));
     const page = pageOf(frame);
     if (frame !== simulated || !page) return;

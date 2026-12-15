@@ -4,7 +4,7 @@
 import { join } from "node:path";
 import { mkdir } from "node:fs/promises";
 
-const { chromium: real } = await import(process.env.TET_PLAYWRIGHT);
+const real = await import(process.env.TET_PLAYWRIGHT);
 let shots = 0;
 
 async function shoot(browser) {
@@ -17,9 +17,9 @@ async function shoot(browser) {
   }
 }
 
-export const chromium = {
+const shooting = kind => ({
   async launch(options) {
-    const browser = await real.launch(options), close = browser.close.bind(browser);
+    const browser = await kind.launch(options), close = browser.close.bind(browser);
 
     browser.close = async (...args) => {
       await shoot(browser).catch(() => {});
@@ -27,4 +27,6 @@ export const chromium = {
     };
     return browser;
   },
-};
+});
+
+export const chromium = shooting(real.chromium), firefox = shooting(real.firefox);

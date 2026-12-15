@@ -14,8 +14,9 @@
  *     --failures <folder>  where the output and screenshots of the suites that failed go (<builds>/failures)
  *
  * `node scripts/package.mjs` comes first: it builds Studio and the tooling. Playwright is the module PLAYWRIGHT_MODULE names, else the
- * one of scripts/browser/package.json, once `npm ci --prefix scripts/browser` and its `playwright install chromium` put it there;
- * CHROMIUM_PATH names another Chromium. Without a browser it fails, whatever was asked. All suites run, one after another, also after
+ * one of scripts/browser/package.json, once `npm ci --prefix scripts/browser` and its `playwright install chromium firefox` put it there;
+ * CHROMIUM_PATH and FIREFOX_PATH name others. All suites are of Chromium but tooling/firefox. Without a browser that a suite asked for
+ * needs, it fails before any runs. All suites run, one after another, also after
  * one that failed; then it prints each with its result and time, and fails if one did.
  */
 import { spawn } from "node:child_process";
@@ -141,6 +142,9 @@ const suites = {
   tooling: {
     browser: how => run(["node", "tooling/test/browser.mjs"], how),
     "admin-browser": how => run(["node", "tooling/test/admin-browser.mjs"], how),
+    // The pages that the app shows in frames, in both browsers: the one suite in Firefox.
+    frames: how => run(["node", "tooling/test/frames-browser.mjs"], how),
+    firefox: how => run(["node", "tooling/test/frames-browser.mjs"], also(how, { BROWSER: "firefox" })),
   },
   admin: {
     offline: how => run(["python3", "admin/test/offline.py", at("admin-wasm/static")], how),
@@ -186,24 +190,27 @@ for (const what of asked)
     process.exit(2);
   }
 
-// Whether a browser can be driven, before anything is built.
+const wanted = all.filter(suite => !asked.length || asked.includes(suite.name) || asked.includes(suite.group));
+
+// Whether the browsers can be driven, before anything is built.
 const installed = join(own, "node_modules/playwright/index.mjs");
 const named = process.env.PLAYWRIGHT_MODULE ?? (existsSync(installed) ? installed : "playwright");
 const playwright = named.startsWith("/") ? pathToFileURL(named).href : named;
 try {
-  const { chromium } = await import(playwright);
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH });
-  const version = browser.version();
-  await browser.close();
-  console.log(`Chromium ${version}`);
+  const kinds = await import(playwright), inFirefox = ({ name }) => name === "tooling/firefox";
+  for (const [kind, title, needed] of [["chromium", "Chromium", !wanted.every(inFirefox)], ["firefox", "Firefox", wanted.some(inFirefox)]]) {
+    if (!needed) continue;
+    const browser = await kinds[kind].launch({ headless: true, executablePath: process.env[kind.toUpperCase() + "_PATH"] });
+    console.log(`${title} ${browser.version()}`);
+    await browser.close();
+  }
 } catch (error) {
-  console.error(`No browser: ${error.message}\nInstall it with\n  npm ci --prefix scripts/browser\n  npx --prefix scripts/browser playwright install chromium\n` +
-    "or name an installed one in PLAYWRIGHT_MODULE and CHROMIUM_PATH.");
+  console.error(`No browser: ${error.message}\nInstall it with\n  npm ci --prefix scripts/browser\n  npx --prefix scripts/browser playwright install chromium firefox\n` +
+    "or name an installed one in PLAYWRIGHT_MODULE, CHROMIUM_PATH and FIREFOX_PATH.");
   process.exit(1);
 }
 if (options.check) process.exit();
 
-const wanted = all.filter(suite => !asked.length || asked.includes(suite.name) || asked.includes(suite.group));
 const groups = new Set(wanted.map(suite => suite.group));
 
 for (const [group, file] of [["studio", "studio/dist/index.html"], ["tooling", "tooling/dist/web/index.html"], ["flasher", "studio/dist/index.html"]])

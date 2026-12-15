@@ -157,7 +157,7 @@ try {
   await seen();
   await watcher.locator("#play").click();
   await next(120000);
-  assert.match(await watcher.locator("#played").getAttribute("src"), /&watch$/);
+  assert.match(await watcher.locator("#played").getAttribute("src"), /&watch#map$/);
   assert.equal((await agent("state")).time < 30, true);
   await watcher.close();
   // The person's own build gives the page its setups, once the person takes the files that changed on disk.
