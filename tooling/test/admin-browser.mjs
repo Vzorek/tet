@@ -2,7 +2,9 @@
 // device at the USB with its switch, nothing asked as the page opens, its role changed only once the organizer has
 // agreed (as the root, the gateway, and the gateway that plays), the next device plugged in in its place, and a root that is unplugged waited for, or given up. Then Build and run, 40 times, each with a changed setup, on this computer as
 // the root: the workspace does not fill up (docs/app.md#build-and-run). Then ▶ in the app on real devices, and again after the game changed:
-// the build takes the next revision, which game.build.json then says, and the root plays it.
+// the build takes the next revision, which game.build.json then says, and the root plays it. Then the lasting
+// timeline events underway (docs/admin.md#schedule), on this computer as the root: one made a minute longer, one ended, and the
+// root's refusal of one that ended meanwhile.
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -259,6 +261,112 @@ try {
     assert.equal(await real.locator("#notice.error").count(), 0, await real.locator("#notice").textContent());
     assert.deepEqual(errors, []);
     console.log("App: ▶ on real devices raises the revision of a changed build, in game.build.json too, and plays it, passed");
+  } finally {
+    await browser.close();
+    await host.close();
+    await rm(base, { recursive: true, force: true });
+  }
+}
+
+{
+  const base = await mkdtemp(join(tmpdir(), "tet-admin-lasting-"));
+  const root = join(base, "game");
+  await initProject(root);
+  // The fixture lasting-storm, whose schedule sends other storms: of two minutes, of two minutes, and of five seconds.
+  const fixture = new URL("../../ts/games/lasting-storm/", import.meta.url);
+  const files = { "game.build.json": JSON.stringify({ name: "lasting-storm", revision: 1 }) };
+  for (const name of ["game.ts", "game-generic.ts", "farm-generic.ts"])
+    files[name] = (await readFile(new URL(name, fixture), "utf8")).replaceAll("../authoring.js", "./authoring.js");
+  const schedule = /schedule: \[[^]*?\n {2}\]/;
+  assert.match(files["game.ts"], schedule);
+  files["game.ts"] = files["game.ts"].replace(schedule, `schedule: [${[120, 120, 5].map((length, i) =>
+    `{ send: storm.send({ zone: 1, length: ${length} }), at: gameTime(${300 + i}), prepared: true }`)}]`);
+  const built = await runProject({ version: 1, name: "Lasting storm", active: "game.ts", files });
+  assert.ok(built.ok, JSON.stringify(built.diagnostics));
+  const host = await serve(new Workspace(root), { serial: serial({ "/simulated/a": new Board("0a0000000001", { gateway: true }) }) });
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH });
+  const errors = [];
+  try {
+    const page = await browser.newPage();
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(host.admin + "?app#prepare");
+    await page.locator("body[data-ready]").waitFor();
+    await page.locator("#tool-connect.on").waitFor({ timeout: 15000 });
+    const artifact = Buffer.from(built.packageBytes).toString("hex");
+    const setups = [{ number: 1, name: "Storms", game: "lasting-storm", values: "", devices: "", cards: "" }];
+    assert.equal(await page.evaluate((game) => tetPage.run(game), { artifact, setups }), true, await page.locator("#notice").textContent());
+    await page.locator("#bar.running").waitFor();
+    if (!(await page.locator("#panel").isVisible())) await page.locator("#toggle-panel").click();
+
+    // The root, asked as the page asks it.
+    const ask = async (fields) => (await (await fetch(host.origin + "/api/root", {
+      method: "POST",
+      headers: { "X-Bricks-Admin": "1", "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(fields),
+    })).json());
+    const entry = async (n) => (await ask({ op: "schedule" })).schedule.entries.find((e) => e.entry === n);
+    const asking = page.locator(".ask[role=alertdialog]"), notice = page.locator("#notice");
+    const lasting = page.locator("#schedule-list .row.lasting");
+    const left = async () => {
+      const [, minutes, seconds] = /^ends in (\d+):(\d\d) of play$/.exec(await lasting.locator("small").innerText());
+      return Number(minutes) * 60 + Number(seconds);
+    };
+    /// The next storm of the schedule begins now, by the button; its number in the timeline.
+    const begin = async () => {
+      await page.locator("#schedule-next").click();
+      await asking.getByRole("button", { name: "Now" }).click();
+      await lasting.waitFor();
+      assert.equal(await lasting.count(), 1);
+      const n = Number(await lasting.getAttribute("data-entry"));
+      assert.equal(await lasting.locator("strong").innerText(), "Lasting event " + n);
+      return n;
+    };
+    const longer = lasting.getByRole("button", { name: "A minute longer" }), end = lasting.getByRole("button", { name: "End it now" });
+
+    // Underway, it is listed with the time left; a question declined changes nothing.
+    assert.equal(await lasting.count(), 0);
+    const first = await begin(), { ends } = await entry(first), listed = await left();
+    assert.ok(listed > 100 && listed <= 120, `${listed} s left`);
+    await longer.click();
+    await asking.filter({ hasText: `Make lasting event ${first} last a minute of play longer?` }).getByRole("button", { name: "Cancel" }).click();
+    await asking.waitFor({ state: "detached" });
+    assert.equal((await entry(first)).ends, ends);
+
+    // A minute longer: its end moves by a minute, on the root and in the list.
+    await longer.click();
+    await asking.getByRole("button", { name: "Longer" }).click();
+    await notice.filter({ hasText: "A minute longer." }).waitFor();
+    assert.equal((await entry(first)).ends, ends + 60000);
+    const extended = await left();
+    assert.ok(extended > 150 && extended <= 180, `${extended} s left`);
+
+    // Ended now: it leaves the list, and the root has its end in the past.
+    await end.click();
+    await asking.filter({ hasText: `End lasting event ${first} now, on every device?` }).getByRole("button", { name: "End it" }).click();
+    await notice.filter({ hasText: "Ended." }).waitFor();
+    await lasting.waitFor({ state: "detached" });
+    assert.ok((await entry(first)).ends < ends);
+
+    // Ended by somebody else while the question stands: the root refuses, the page says why, and the event leaves the list.
+    const second = await begin();
+    await end.click();
+    const { mac, session, running } = (await ask({ op: "status" })).observed;
+    assert.ok((await ask({ op: "end", mac, session, running, entry: second })).acknowledged);
+    await asking.getByRole("button", { name: "End it" }).click();
+    await page.locator("#notice.error", { hasText: "The root refused: that timeline event has ended." }).waitFor();
+    await lasting.waitFor({ state: "detached" });
+
+    // Run out by itself meanwhile: it leaves the list by the page's clock, and is not made longer any more.
+    const third = await begin(), { ends: over } = await entry(third);
+    assert.equal(await notice.getAttribute("class").then((name) => /error/.test(name)), false);
+    await longer.click();
+    await lasting.waitFor({ state: "detached" });
+    await asking.getByRole("button", { name: "Longer" }).click();
+    await page.locator("#notice.error", { hasText: "The root refused: that timeline event has ended." }).waitFor();
+    assert.equal((await entry(third)).ends, over);
+    assert.equal(await lasting.count(), 0);
+    assert.deepEqual(errors, []);
+    console.log("Admin page: a lasting event listed, made longer, ended, and one that ended meanwhile refused, passed");
   } finally {
     await browser.close();
     await host.close();

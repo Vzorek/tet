@@ -127,7 +127,7 @@ In Play, the panel on the right, which the last button of the bar opens, has the
 - **Later**, the stopwatch: a start or a pause in some minutes from now, by the session's clock. Set the minutes, 1 to 1440, with the field or its minus and plus, and press the start or the pause; it asks first. Every device applies it at that time by its own clock, also one out of reach then.
 - **Skip**, beside a step not done yet: the step counts as done, without being done. It asks first.
 - **Call off**, the cross beside what was scheduled by hand: it no longer takes effect. It asks first. To call off a prepared step, skip it.
-- **Lasting events**: under them, each [lasting event](sessions.md#lasting-events) of the game underway, by its number in the timeline, with the game time left until it ends. The cross ends it now, the plus makes it last a minute of play longer (`end <n>`, `end <n> +60`, `endEvent`, `extendEvent` and `underway` in `admin/web/app.js`); each asks first. Every device ends it at the new time by its own clock. Any other length is the console's `end <n> <s>`.
+- **Lasting events**: under them, each [lasting event](sessions.md#lasting-events) of the game underway, by its number in the timeline, with the game time left until it ends. The cross ends it now, the plus makes it last a minute of play longer (`end <n>`, `end <n> +60`, `endEvent`, `extendEvent` and `underway` in `admin/web/app.js`); each asks first. Every device ends it at the new time by its own clock. Any other length is the console's `end <n> <s>`, which takes the number in hexadecimal: the page's 10 is `a` there.
 
 None of them works in provisioning, or once the game has stopped.
 
