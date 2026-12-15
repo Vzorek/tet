@@ -16,6 +16,8 @@ import {
 const DEFAULT_HOURS = 8;
 /** Seconds a device's problem lasts before it is a finding: one after a boot passes sooner. */
 export const LASTING = 30;
+/** Seconds after a root restart, which pauses the game, that the organizer starts it again (docs/sessions.md). */
+const RESTART_SECONDS = 10;
 
 /** Random numbers from 0 to 1 (mulberry32), as the simulated players have theirs. */
 function randomNumbers(seed) {
@@ -165,11 +167,17 @@ export async function explore(module, built, files, { seeds, minutes, libraries 
             if (a.run) { attempt(a.run); continue; }
             if (a.cut !== undefined) {
               if (!on(a.device)) continue;
+              // A root restart pauses the game (docs/sessions.md): the organizer starts it again, if it ran.
+              const ran = a.device === 0 && game.frame.devices[0].active;
               game.power(a.device, false);
               later.push({ time: game.time + a.cut, run: () => {
                 // Who players.ts walks walks again once the device is back.
                 game.players.delete(a.device);
                 game.power(a.device, true);
+                if (ran) {
+                  later.push({ time: game.time + RESTART_SECONDS, run: () => game.engine.command("start") });
+                  later.sort((p, q) => p.time - q.time);
+                }
               } });
             } else if (a.card !== undefined) {
               const readers = game.frame.devices.filter((d) => d.on && d.reader);

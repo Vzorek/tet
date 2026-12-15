@@ -134,14 +134,15 @@ not played. In their place, from the seed alone:
 - each device other than the root takes a step of 1 to 10 m every 10 to 60 s, unless `players.ts` walks some of them:
   then those walk, and the others stay where the scenario puts them, where `players.ts` sends its players;
 - each device loses power about once in five minutes, the root once in fifteen, for 1 to 20 s, and boots again from its
-  journal;
+  journal; a root restart pauses the game ([sessions](sessions.md#scheduled-starts-and-pauses)), so 10 s after the root
+  is back the organizer starts it again, if it ran when the root lost its power;
 - a device other than the root joins late, in the first half, about one time in three, and leaves for good, in the second
   half, about one time in five, unless the scenario gives its `joinsAt` or `leavesAt`;
 - each card is held to a reader of a device that is on every 15 to 60 s, for 1 to 5 s, with no input or one the scenario's
   `present` actions give.
 
 A visit that a simulated player cannot make, to a station that is off or out of reach, is not made, and is no finding.
-The radio loses nothing: the simulator has no packet loss. The organizer does nothing either: no pause, schedule step or
+The radio loses nothing: the simulator has no packet loss. The organizer does nothing else: no pause, schedule step or
 correction.
 
 - **`--seeds <n>`**: seeds 1 to `n`, 10 unless said.
