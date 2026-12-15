@@ -1,0 +1,245 @@
+{
+ "property": "mutation-reported",
+ "found": "Mutation \"exported test that no rule uses, beside a setup file\" (`export const unused0 = c0.state.local.f0.atLeast(1);`, /game.ts 1089-1141) gives no error GAME1003 there.",
+ "seed": 6,
+ "path": "4:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0",
+ "known": "F2",
+ "value": {
+  "game": {
+   "root": "partial",
+   "classes": [
+    {
+     "name": "c0",
+     "params": [],
+     "fields": [
+      {
+       "kind": "number",
+       "name": "f0",
+       "scope": "local",
+       "min": 0,
+       "max": 1,
+       "init": 0,
+       "setup": true
+      },
+      {
+       "kind": "flag",
+       "name": "f1",
+       "scope": "local"
+      },
+      {
+       "kind": "sum",
+       "name": "f2",
+       "scope": "local",
+       "init": 0
+      },
+      {
+       "kind": "oneOf",
+       "name": "f3",
+       "scope": "local",
+       "names": [
+        "up",
+        "right"
+       ],
+       "init": 0
+      }
+     ],
+     "inputs": [],
+     "timers": [],
+     "rules": [
+      {
+       "trigger": {
+        "k": "button",
+        "name": "e0"
+       },
+       "pre": {
+        "k": "all",
+        "items": [
+         {
+          "k": "elapsed",
+          "ms": 0
+         },
+         {
+          "k": "elapsed",
+          "ms": 0
+         }
+        ]
+       },
+       "body": {
+        "k": "acts",
+        "acts": [
+         {
+          "k": "branch",
+          "body": {
+           "k": "acts",
+           "acts": [
+            {
+             "k": "write",
+             "op": "set",
+             "field": "f0",
+             "amount": {
+              "k": "bound",
+              "field": "f0",
+              "which": "min"
+             }
+            }
+           ]
+          }
+         }
+        ]
+       }
+      },
+      {
+       "trigger": {
+        "k": "transaction",
+        "name": "x0",
+        "other": "c0"
+       },
+       "pre": {
+        "k": "near",
+        "cls": "c0"
+       },
+       "body": {
+        "k": "acts",
+        "acts": []
+       },
+       "transaction": {
+        "onPart": "assumeFailed",
+        "offer": {
+         "o": {
+          "field": "f0"
+         }
+        },
+        "answer": {
+         "a": {
+          "field": "f0"
+         }
+        },
+        "request": [
+         {
+          "k": "write",
+          "op": "add",
+          "field": "f0",
+          "amount": {
+           "k": "raw",
+           "text": "x0.answer.a"
+          }
+         }
+        ],
+        "response": [
+         {
+          "k": "write",
+          "op": "add",
+          "field": "f0",
+          "amount": {
+           "k": "raw",
+           "text": "x0.offer.o"
+          }
+         }
+        ],
+        "requestTest": {
+         "k": "cmp",
+         "field": "f0",
+         "test": "atLeast",
+         "rhs": {
+          "k": "lit",
+          "v": 0
+         }
+        }
+       }
+      }
+     ],
+     "shows": [
+      "f0",
+      "f1",
+      "f2",
+      "f3"
+     ],
+     "linkBy": "colour"
+    }
+   ],
+   "timeline": [],
+   "requests": [],
+   "invariants": [],
+   "setup": true,
+   "extra": [
+    {
+     "mark": "mutation0",
+     "text": "export const unused0 = c0.state.local.f0.atLeast(1);"
+    }
+   ],
+   "setupExtra": [],
+   "game": {
+    "params": [],
+    "fields": [
+     {
+      "kind": "number",
+      "name": "f4",
+      "scope": "local",
+      "min": 0,
+      "max": 1,
+      "init": 0,
+      "setup": true
+     }
+    ],
+    "sums": [],
+    "inputs": [],
+    "timers": [],
+    "rules": [
+     {
+      "trigger": {
+       "k": "button",
+       "name": "e1"
+      },
+      "pre": {
+       "k": "all",
+       "items": [
+        {
+         "k": "elapsed",
+         "ms": 0
+        },
+        {
+         "k": "elapsed",
+         "ms": 0
+        }
+       ]
+      },
+      "body": {
+       "k": "acts",
+       "acts": [
+        {
+         "k": "branch",
+         "body": {
+          "k": "acts",
+          "acts": [
+           {
+            "k": "write",
+            "op": "set",
+            "field": "f4",
+            "amount": {
+             "k": "bound",
+             "field": "f4",
+             "which": "min"
+            }
+           }
+          ]
+         }
+        }
+       ]
+      }
+     }
+    ],
+    "keyed": [],
+    "bounded": []
+   }
+  },
+  "expected": [
+   {
+    "kind": "exported test that no rule uses, beside a setup file",
+    "code": "GAME1003",
+    "category": "error",
+    "mark": "mutation0",
+    "stage": "rules"
+   }
+  ]
+ }
+}

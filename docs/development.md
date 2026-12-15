@@ -159,6 +159,7 @@ Tet uses components of [bricks](https://github.com/haberturdeur/bricks), at the 
 - **The runtime**: `ctest`, as above. `-DTET_BUILD_RUNTIME_TESTS=OFF` leaves out those that need games. [`test/`](../test/README.md) says what most of them play.
 - **The compiler**: `npm test --prefix ts`. It builds every game and compares the packages with `test/fixtures/game-build-hashes.txt`; `TET_UPDATE_BUILD_HASHES=1` before it rewrites the file.
 - **One of them**: `npm run compile --prefix ts`, then `node --test ts/dist/test/<name>.test.js`.
+- **The compiler on random games**: `npm run test:pbt --prefix ts`, [below](#property-based-tests-of-the-compiler).
 - **Studio**: [built](../studio/README.md) first, `npm --prefix studio test`; those in a browser are `npm --prefix studio run test:<name>`.
 - **`tet`**: [prepared](tet.md#install) as for `npm pack`, `npm --prefix tooling test`; in a browser, `npm --prefix tooling run test:browser` and `test:admin-browser`.
 - **The admin**: [its README](../admin/README.md).
@@ -166,6 +167,54 @@ Tet uses components of [bricks](https://github.com/haberturdeur/bricks), at the 
 - **These pages**: `docs.test.ts`, of the compiler's tests, checks that links lead somewhere.
 
 Most tests that end in `schwi_tests` play whole games on a simulated radio, Schwi. Their devices are the real runtime.
+
+## Property-based tests of the compiler
+
+`ts/test/pbt/` makes random games and checks what the [compiler](compiler.md) does with them, with
+[fast-check](https://fast-check.dev/), which shrinks a game that fails to a small one and says the seed that finds it
+again.
+
+```sh
+npm run test:pbt --prefix ts                                  # each property, 100 games
+TET_PBT_RUNS=100000 TET_PBT_MINUTES=10 npm run test:pbt --prefix ts   # the long run: 10 minutes a property
+TET_PBT_SEED=1234 npm run test:pbt --prefix ts -- differential # one property, again with the seed it printed
+```
+
+`TET_PBT_VERBOSE=1` prints each game's time and outcome, and `TET_PBT_CURRENT=<file>` writes each game to the file
+before it runs, to catch one that never ends. `TET_PBT_SAVE=0` keeps failures out of the fixtures, and
+`TET_PBT_KNOWN=1` also makes the mistakes of findings not fixed yet; `TET_PBT_FINDING=<name>` saves a failure with
+that finding as `known`.
+
+- **The games** (`generators.ts`): from one class and a few rules up to three classes, as plain data (`game-ir.ts`) that
+  is written out as the TypeScript an author writes, a device adapter for each class and maybe a setup file, so that a
+  build runs the whole pipeline, its types first. They have number fields of each group, Flags, Sums and `oneOf`s, params of each
+  kind, buttons, inputs, timers and ticks, preconditions, `guards` and `match`, nested, arithmetic, and, beside those
+  that the reference plays, the game's own rules, `keyed` and `Bounded` values, timeline events, requests, transactions with offer and
+  answer, invariants, and devices linked by name, by colour or by hand.
+- **The mistakes** (`mutations.ts`): one known mistake made in a valid game, such as a start value out of range, `&&`
+  on two tests, a duplicate event, a timer under a second, `Math.random` in the definition, a setup value out of range,
+  with the code the build must give there.
+- **The properties** (`properties.ts`):
+  - `never-inside`: the build never fails inside Tet, no exception and no `GAME1099`, on valid and on mistaken games;
+  - `valid-clean`: a valid game builds without errors, and every message points at a line of the game's own files;
+  - `deterministic`: a second build, in another time zone and environment, gives the same package and messages;
+  - `mutation-reported`: a mistake gets its code at its place; `multi-error`: two or three mistakes of one
+    [step](compiler.md#steps) each get theirs, in one build;
+  - `differential`: the game plays on the devices' engine (`simulator/`), its buttons pressed at random, and each
+    device's state after every press is what `reference.ts` says, a small interpreter of [rules](rules.md) for one
+    device's rules on its own state;
+  - `claims-sound`: what the build [tells of a condition](compiler.md#what-the-build-tells-of-rules), that it always
+    or never holds, that an arm never runs (`GAME1033`, `GAME1020`) or a rule stops after so many times (`GAME1034`), is
+    not contradicted by any state in the declared ranges that sampling finds, nor by the plays.
+- **The engine**: `differential` and `claims-sound` need it built, as `TET_ENGINE` (Studio's `tet_simulator.js`, which
+  `npm --prefix studio run build:wasm` makes); without it they are skipped.
+- **A failure** is saved in `ts/test/fixtures/pbt/`, the shrunk game as it was found, with its property, seed and what
+  failed. The compiler's tests replay each one (`compiler-pbt.test.ts`), beside each property with a few games of a
+  fixed seed (`TET_PBT_SUITE_RUNS`, 3). A failure not fixed yet names its finding in `known`, and the tests list it as
+  to do rather than fail; once it is fixed, remove `known`.
+
+The generators make only games that build: a valid game that does not is a mistake of the compiler or of the generator,
+and either is fixed where it is.
 
 ## All tests
 
