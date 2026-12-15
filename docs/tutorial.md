@@ -206,7 +206,7 @@ The eye in the bar switches between the *god view*, where the dots are where the
 
 1. If the devices do not have Tet yet, [put it on them](devices.md#building).
 2. Give each class a file for your type of device, next to `generic`: [screens](screens.md).
-3. Choose *real devices*, the plug, by the caret beside the flask, and press **▶**: the root gets the game and its setups, and a test session starts ([build and run](app.md#build-and-run)). Or press **Build**, then choose **File → Export package**: it downloads the game, `<name>.tet`, and each of its [setups](setups.md), `<name>-setup-<number>.json`, the files `tet build` writes, for the [admin page](admin.md).
+3. Choose *real devices*, the plug, by the caret beside the flask, and press **▶**: the root gets the game and its setups, and a test session starts ([build and run](app.md#build-and-run)). Or press **Build**, then choose **File → Export package**: it downloads the game, `<name>.tet`, the [names](admin.md#names) of its values, `<name>-names.txt`, and each of its [setups](setups.md), `<name>-setup-<number>.json`, the files `tet build` writes, for the [admin page](admin.md).
 
 ## Examples
 

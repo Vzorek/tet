@@ -99,7 +99,7 @@ export function bundleGame(bundle: ReturnType<typeof readBundle>, source: string
   return {
     name: own?.name ?? setup?.game ?? "bundle",
     hex: Array.from(bundle.game, (b) => b.toString(16).padStart(2, "0")).join(""),
-    names: "",
+    names: bundle.names,
     buttons: {},
     scenario: { seed: 1, duration: 86400000, field, range: 1000, values, devices: [{ name: "Root", className: "game", x: field.width / 2, y: field.height / 2 }, ...devices] },
     players: "",

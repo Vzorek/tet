@@ -80,7 +80,7 @@ export function bundleTooLarge() { return fail('bundleTooLarge', 'This bundle is
 const text = ['name', 'game', 'values', 'devices', 'cards'];
 const pictureTypes = ['image/png', 'image/jpeg', 'image/webp'];
 
-/// An error with the key of the admin page's text for it (`notBundle`, `newerBundle`, `olderBundle`, `bundleGame` or `bundleSetup`).
+/// An error with the key of the admin page's text for it (`notBundle`, `newerBundle`, `olderBundle`, `bundleGame`, `bundleNames` or `bundleSetup`).
 function fail(code, message, values = {}) { return Object.assign(new Error(message), { code, values }); }
 
 /// Bytes as base64, and back.
@@ -157,12 +157,22 @@ export async function namesTable(game, names) {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', game.slice()));
   return `TETNAMES1 ${Array.from(digest, b => b.toString(16).padStart(2, '0')).join('')}\n${names}`;
 }
-/// The bundle of `game`, a package's bytes, and `setups` (each as `setupOf` takes it), as the text of its file.
-export function writeBundle({ game, setups = [] }) {
+/// The id of the game that a names table says it is of. Throws on what is none: the workspace checks the lines as it saves them.
+export function namesGame(names) {
+  const game = typeof names === 'string' && new TextEncoder().encode(names).length <= namesLimit && /^TETNAMES1 ([0-9a-f]{16})[0-9a-f]{48}\r?(\n|$)/.exec(names)?.[1];
+  if (!game) throw fail('bundleNames', 'The names in this bundle are no names table, or larger than 16 KiB.');
+  return game;
+}
+
+/// The bundle of `game`, a package's bytes, `setups` (each as `setupOf` takes it) and `names`, the game's names table if there is one, as the
+/// text of its file. A table larger than the workspace keeps is left out: the game plays without names.
+export function writeBundle({ game, setups = [], names = '' }) {
   if (!(game instanceof Uint8Array) || !game.length || game.length > packageLimit) throw new Error('A game is at most 64 KiB and not empty.');
   const own = setups.map(setupOf);
   if (new Set(own.map(s => s.number)).size !== own.length) throw new Error('Two setups of the bundle have one number.');
-  const out = JSON.stringify({ format: bundleFormat, version: bundleVersion, game: base64(game), setups: own }, null, 1) + '\n';
+  if (new TextEncoder().encode(names).length > namesLimit) names = '';
+  if (names) namesGame(names);
+  const out = JSON.stringify({ format: bundleFormat, version: bundleVersion, game: base64(game), ...(names && { names }), setups: own }, null, 1) + '\n';
   if (new TextEncoder().encode(out).length > bundleLimit) throw bundleTooLarge();
   return out;
 }
@@ -176,7 +186,8 @@ export function isBundle(bytes) {
   return false;
 }
 
-/// The game and the setups of a bundle's text: `{ version, game, setups }`, `game` the package's bytes. Throws, saying why, on anything
+/// What a bundle's text holds: `{ version, game, setups, names }`, `game` the package's bytes and `names` '' without a names table. Throws,
+/// saying why, on anything
 /// that is not a bundle of this version.
 export function readBundle(source) {
   if (source.length > bundleLimit || (source.length > bundleLimit / 4 && new TextEncoder().encode(source).length > bundleLimit)) throw bundleTooLarge();
@@ -190,7 +201,9 @@ export function readBundle(source) {
   if (!game.length || game.length > packageLimit) throw fail('bundleGame', 'The game of this bundle is missing or larger than 64 KiB.');
   const setups = (Array.isArray(made.setups) ? made.setups : []).map(setupOf);
   if (new Set(setups.map(s => s.number)).size !== setups.length) throw fail('bundleSetup', 'Two setups of the bundle have one number.');
-  return { version: made.version, game, setups };
+  const names = made.names ?? '';
+  if (names !== '') namesGame(names);
+  return { version: made.version, game, setups, names };
 }
 
 /// The revision that a build `{ id, name, revision }` needs for a root that holds `games` (its catalog) to play it, or null if it plays

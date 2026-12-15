@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { resolve, join } from "node:path";
-import { mkdir, readFile, writeFile, lstat, readdir, unlink, stat, access } from "node:fs/promises";
+import { mkdir, readFile, writeFile, lstat, readdir, unlink, stat, access, rm } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { Workspace, initProject, defaultBuildFile } from "./workspace.mjs";
 import { runProject } from "./operations.mjs";
@@ -16,8 +16,8 @@ Usage: tet <command> [directory] [options]
   studio [directory]     Serve Studio and the admin page, open a browser (--no-open, --port); with --session <name>,
                          an agent session: Studio and a simulated game of its own, on a port of its own
   root [directory]       Serve the admin page and the root only (--listen, --address, --port)
-  build [directory]      Verify and write .tet/game.tet and .tet/setups/
-  bundle [directory]     Build, and write .tet/game.tet-bundle: the game and its setups (--game-only: without them)
+  build [directory]      Verify and write .tet/game.tet, .tet/names.txt and .tet/setups/
+  bundle [directory]     Build, and write .tet/game.tet-bundle: the game, its names and its setups (--game-only: without setups)
   test [directory]       Build and run scenario.json; write .tet/trace.json (--trace, --no-trace)
                          --explore: play it over many seeds with random inputs, movement, power cuts, joins and leaves,
                          and report hard errors, invariant failures, rules never accepted, journal and timeline use and
@@ -155,6 +155,8 @@ async function main() {
     runProject(project, {
       simulate: command === "test" && !explore,
       explore,
+      // The admin page shows the game's values by them (docs/admin.md#names).
+      names: command === "build" || command === "bundle",
       // Each seed takes seconds; a slow machine gets a minute a simulated minute.
       ...(explore && { timeout: 120000 + explore.seeds.length * explore.minutes * 60000 }),
       // Unsaid, a long scenario keeps no trace (docs/tet.md#tet-test-folder).
@@ -199,6 +201,10 @@ async function main() {
       await writeFile(path, data);
     };
     await save("game.tet", result.packageBytes);
+    const names = result.names === undefined ? "" : await (await bundles()).namesTable(result.packageBytes, result.names);
+    if (names) await save("names.txt", names);
+    // Names of a build before would be of another game.
+    else await rm(join(out, "names.txt"), { force: true });
     // Each setup file as the admin page loads it; those of setups that are gone go too.
     await mkdir(join(out, "setups"), { recursive: true });
     const folder = await lstat(join(out, "setups"));
@@ -215,7 +221,7 @@ async function main() {
     if (command === "bundle") {
       const { readyFirst, writeBundle } = await bundles();
       const setups = values["game-only"] ? [] : readyFirst((result.setups ?? []).map(({ file, ...setup }) => setup));
-      await save("game.tet-bundle", writeBundle({ game: result.packageBytes, setups }));
+      await save("game.tet-bundle", writeBundle({ game: result.packageBytes, setups, names }));
     }
     // The engine's trace is JSON text already, hundreds of megabytes in a long scenario: it is written as it is, uncopied.
     if (command === "test" && !explore) {
@@ -236,7 +242,7 @@ async function main() {
       ? { ...result, packageBytes: undefined, setups: undefined }
       : command === "test"
       ? { ...report(result), ...(result.traced === false ? { traced: false } : {}) }
-      : { ...result, packageBytes: undefined },
+      : { ...result, packageBytes: undefined, names: undefined, metadata: undefined },
   );
   if (!result.ok) process.exitCode = 1;
 }

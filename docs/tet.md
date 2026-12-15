@@ -91,11 +91,11 @@ one session a port, beside the person's `tet studio` and other sessions of the f
 
 ### `tet build [folder]`
 
-[Checks](errors.md) the game and its [setups](setups.md), and writes `.tet/game.tet`, the file to [install](admin.md#prepare), and each setup to `.tet/setups/<number>.json`, for the admin page. As Studio does, it loads each class into the devices' engine, the one `tet test` plays in, to check that it fits in a device's memory and renders. Its JSON says what the package's bytes go to, as `sizes`: `total` and `limit` (65536), each class's `logic`, each adapter's `code`, the `invariants` and the `rest` ([package size](compiler.md#package-size)).
+[Checks](errors.md) the game and its [setups](setups.md), and writes `.tet/game.tet`, the file to [install](admin.md#prepare), `.tet/names.txt`, the [names](admin.md#names) of its values for the admin page, and each setup to `.tet/setups/<number>.json`, for the admin page. As Studio does, it loads each class into the devices' engine, the one `tet test` plays in, to check that it fits in a device's memory and renders. Its JSON says what the package's bytes go to, as `sizes`: `total` and `limit` (65536), each class's `logic`, each adapter's `code`, the `invariants` and the `rest` ([package size](compiler.md#package-size)).
 
 ### `tet bundle [folder]`
 
-Builds the game as `tet build` does, and writes `.tet/game.tet-bundle` too: the game and its setups in one file, a
+Builds the game as `tet build` does, and writes `.tet/game.tet-bundle` too: the game, its names and its setups in one file, a
 [bundle](setups.md#bundles), to open in the app or on the admin page. Where it opens, the first setup is made ready.
 
 - **`--game-only`**: the game alone, without its setups.
@@ -207,7 +207,7 @@ result, and, once the root has taken the game, writes it to `game.build.json`, w
 the root refuses, such as while a game runs there, leaves `game.build.json` as it was, so that the revision is not raised for nothing.
 
 Given a [bundle](setups.md#bundles) in place of the folder, such as `tet deploy game.tet-bundle --port /dev/ttyACM0`, it installs the
-bundle's game without building, of the revision it has. Its setups are for the admin page.
+bundle's game without building, of the revision it has. Its setups and names are for the admin page.
 
 After installing, it reads the root's games: if the root then plays another build of the game, of a newer revision, the deploy is
 refused, as the admin page refuses such a bundle: `The root plays another build of trail: revision 2 of the bundle is not the newest

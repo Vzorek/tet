@@ -2,7 +2,7 @@
 // admin page and `tet` share.
 // Usage: node admin/test/bundle.mjs
 import assert from 'node:assert/strict';
-import { base64, bundleLimit, bundleVersion, isBundle, readBundle, readyFirst, writeBundle } from '../web/setups.js';
+import { base64, bundleLimit, bundleVersion, isBundle, namesGame, namesLimit, namesTable, readBundle, readyFirst, writeBundle } from '../web/setups.js';
 
 const game = Uint8Array.from({ length: 40000 }, (_, i) => (i * 7) & 255);
 game[0] = 0x47; // A package begins with its kind, `G`.
@@ -13,6 +13,19 @@ const picture = base64(Uint8Array.from({ length: 30000 }, (_, i) => i & 255));
 const alone = readBundle(writeBundle({ game }));
 assert.deepEqual([alone.version, alone.game, alone.setups], [bundleVersion, game, []]);
 assert.equal(bundleVersion, 2);
+
+// With the game's names table, if there is one: of its package, and only a table. A bundle without says nothing of it.
+const names = await namesTable(game, 'class 0 player\nvalue 0 1 score\n');
+assert.match(names, /^TETNAMES1 [0-9a-f]{64}\nclass 0 player\n/);
+assert.equal(readBundle(writeBundle({ game, names })).names, names);
+assert.equal(alone.names, '');
+assert.ok(!('names' in JSON.parse(writeBundle({ game }))));
+assert.equal(namesGame(names), names.slice(10, 26));
+assert.equal(await namesTable(game, ''), '');
+// One larger than the workspace keeps is left out.
+assert.equal(readBundle(writeBundle({ game, names: await namesTable(game, 'x'.repeat(namesLimit)) })).names, '');
+for (const wrong of ['value 0 1 score', 7, names + 'x'.repeat(namesLimit)])
+  assert.throws(() => readBundle(JSON.stringify({ ...JSON.parse(writeBundle({ game })), names: wrong })), { code: 'bundleNames' });
 
 // A build's setups, as Studio and `tet bundle` write them: the first is made ready where it opens.
 assert.deepEqual(readyFirst([setup, { ...setup, number: 4 }]), [{ ...setup, ready: true }, { ...setup, number: 4 }]);

@@ -140,6 +140,7 @@ It is JSON, and a person can read all but the game and the pictures:
   "format": "tet-bundle",
   "version": 2,
   "game": "RwAB…",
+  "names": "TETNAMES1 9f86d0…\nclass 0 player\nvalue 0 196609 score\n",
   "setups": [
     {
       "number": 1, "name": "Foxes and owls", "game": "flag-race",
@@ -158,6 +159,8 @@ It is JSON, and a person can read all but the game and the pictures:
   [format version](storage.md#format-version): the package keeps that, and the root checks it as it checks any package. A reader
   refuses a bundle of another version than its own, newer or older.
 - **`game`**: the package, as `tet build` writes it to `.tet/game.tet`, in base64. At most 64 KiB.
+- **`names`**: the [names](admin.md#names) of the game's values, the text of `.tet/names.txt`, at most 16 KiB; left out where there are none, or more than that. A bundle
+  without them opens as well, and the page then numbers the values. A bundle with the names of another game is refused, before anything changes.
 - **`setups`**: none, one, or more, each as `tet build` writes it ([above](#what-the-build-writes)), with these fields more, each left
   out where there is nothing to say:
   - **`prepared`**: the setup as Prepare changed it, a patch on the game's own ([setups changed in
@@ -172,7 +175,7 @@ It is JSON, and a person can read all but the game and the pictures:
 
 Opening one asks first. Then:
 
-1. The game goes on the root, as installing its package does.
+1. The game goes on the root, as installing its package does, and its names into the workspace.
 2. Each setup comes into the workspace over the setup of its number, if there is one, with its patch and its map icons.
 3. Each map picture goes to the workspace's map of that name, or to a new map of it.
 4. Where a setup has `places`, they go into the root's notes of its number, loaded or not, in place of the places there; a setup
@@ -190,8 +193,8 @@ Who writes them:
 
 - **The Editor**: **File → Export bundle**, the game alone or the game and its setups, as the build makes them; the first setup is
   `ready`.
-- **Prepare**: a setup's **More → Export bundle**, the game and every setup of it in the workspace, each as Prepare left it. The
-  game is read back from the root, the build of it that the root plays (`package` of [the root's side](admin-internals.md#talking-to-the-root));
+- **Prepare**: a setup's **More → Export bundle**, the game and every setup of it in the workspace, each as Prepare left it, with
+  the game's names if the workspace has them. The game is read back from the root, the build of it that the root plays (`package` of [the root's side](admin-internals.md#talking-to-the-root));
   the places from the root's notes of each setup (`places`); the pictures from the workspace (`map-image`). It needs the root
   connected.
 - **`tet bundle`**, from a project ([the `tet` command](tet.md#tet-bundle-folder)); the first setup is `ready`.

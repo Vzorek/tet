@@ -46,15 +46,17 @@ try {
   page.removeAllListeners("dialog");
   page.on("dialog", dialog => { asked.push(dialog.message()); dialog.accept(); });
   await page.locator("#open-bundle-file").setInputFiles({ name: "ghostbuster.tet-bundle", mimeType: "application/json",
-    buffer: Buffer.from(writeBundle({ game: exported.game, setups: [own, copy] })) });
+    buffer: Buffer.from(writeBundle({ game: exported.game, setups: [own, copy], names: exported.names })) });
   await game.locator("#bar", { hasText: "Scenario" }).filter({ hasText: " is ready" }).waitFor({ timeout: 120000 });
   assert.match(asked[0] ?? "", /^Play the game of this bundle, ghostbuster, on simulated devices/);
   assert.equal(await page.locator("#mode-prepare").getAttribute("aria-checked"), "true");
   await game.locator("#setup-list .row", { hasText: "12 · Ghost copy" }).waitFor();
   // Each device of its setup plays its class.
   await game.locator("#live-devices .group", { hasText: "charger · 3" }).waitFor();
+  // The bundle brought the names of its values too.
+  assert.match(exported.names, /^TETNAMES1 [0-9a-f]{64}\n/);
   const again = await exportAll("Ghost copy");
-  assert.deepEqual([Buffer.from(again.game), again.setups.find(setup => setup.number === 12)], [Buffer.from(exported.game), copy]);
+  assert.deepEqual([Buffer.from(again.game), again.setups.find(setup => setup.number === 12), again.names], [Buffer.from(exported.game), copy, exported.names]);
 
   // A setup that gives the game values: the routing game's numbers and its list of routers, Flag race's team names.
   // Each has a setup of its own too.

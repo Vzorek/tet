@@ -163,15 +163,16 @@ The page shows the fields, events and classes of a game by the names its author 
 they are for this page alone. So they come beside the game:
 
 - **▶** in [the app](app.md#build-and-run) gives them to the page with the game.
-- For a game installed from its file, add the file of names under **More** in **Game**: `names.txt`, which the
-  [compiler](compiler.md) writes.
+- A [bundle](setups.md#bundles) has them in it.
+- For a game installed from its bare `.tet`, add the file of names under **More** in **Game**: `.tet/names.txt`, which `tet build` writes, or
+  `<name>-names.txt`, which Studio's **File → Export package** downloads.
 
 Without names the game plays the same, and the page numbers its values, *field 0*, and its events. Each build has names of its own:
 those of another build do not fit it, so a changed game needs its new file. The page keeps the names of 8 builds and drops the oldest for a
 new one, but not those of the game on the root.
 
 A table of names is at most 16 KiB. One larger, or that is no table of names, is refused, whichever way it comes
-(`names_game` in `admin/src/core.cpp`). If **▶** brings names that cannot be kept, the page says
+(`names_game` in `admin/src/core.cpp`, `namesGame` in `admin/web/setups.js`). If **▶** or a bundle brings names that cannot be kept, the page says
 so, and the game is made ready all the same (`withoutNames` in `admin/web/app.js`).
 
 ## Change

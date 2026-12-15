@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readFile, readdir, writeFile, symlink, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { createServer } from "node:net";
@@ -737,6 +738,10 @@ test("tet bundle writes the game with its setups, or alone", async (t) => {
   assert.deepEqual(bundle.setups, [
     { ...JSON.parse(await readFile(join(ws.root, ".tet/setups/1.json"), "utf8")), ready: true },
   ]);
+  // And the names of its values, of this very game, as the file beside it.
+  assert.equal(bundle.names, await readFile(join(ws.root, ".tet/names.txt"), "utf8"));
+  assert.equal(bundle.names.split("\n")[0], "TETNAMES1 " + createHash("sha256").update(bundle.game).digest("hex"));
+  assert.match(bundle.names, /^value \d+ \d+ \w+$/m);
   await exec(process.execPath, [cli, "bundle", ws.root, "--json", "--game-only"]);
   assert.deepEqual(
     readBundle(await readFile(join(ws.root, ".tet/game.tet-bundle"), "utf8")).setups,

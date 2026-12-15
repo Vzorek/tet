@@ -1,5 +1,5 @@
 import { ago, askRoot, countWarnings, cut, errorText, eventName, heardText, icons, initLive, language, locale, noRootText, openTrouble, renderMap, renewing, saveNames, sharedName, shortName, t, texts, translate, warnings, withoutClass } from './live.js';
-import { base64, bundleLimit, bytesOf as fromBase64, followAll, fromBuilt, fromBundled, isBundle, readBundle, revisionFor, same, toBundled, writeBundle } from './setups.js';
+import { base64, bundleLimit, bytesOf as fromBase64, followAll, fromBuilt, fromBundled, isBundle, namesGame, readBundle, revisionFor, same, toBundled, writeBundle } from './setups.js';
 /// In a page built to work without a service, the root is at this computer's USB (docs/admin-internals.md).
 const usb = 'offline' in document.documentElement.dataset ? await import('./usb.js') : null;
 const mode = usb || new URLSearchParams(location.search).get('mode') === 'browser' ? 'browser' : 'service';
@@ -404,7 +404,7 @@ async function exportSetup(op, id) {
 }
 /// A game with every setup of it as Prepare left it, as a bundle (docs/setups.md#bundles): each the game's own setup with what was changed
 /// here as a patch on it, whether a game was made ready of it, its map icons, and where the root's notes of it place devices, with the
-/// pictures of those maps. The game's package is read back from the root, which plays it.
+/// pictures of those maps; and the game's names, if the workspace has them. The game's package is read back from the root, which plays it.
 async function exportBundle(game) {
   if (dirty && !confirm(t('exportUnsavedQ'))) return;
   await free();
@@ -433,8 +433,9 @@ async function exportBundle(game) {
     }
     setups.push(entry);
   }
+  const names = (state.names ?? []).includes(played.id) ? (await read({ op: 'names', game: played.id }))?.artifact : '';
   let text;
-  try { text = writeBundle({ game: bytesOf(packaged.artifact), setups }); } catch (error) { notice(error.code === 'bundleTooLarge' ? t('bundleTooLarge') : t('bundleSetup') + ' ' + error.message, true); return; }
+  try { text = writeBundle({ game: bytesOf(packaged.artifact), setups, names }); } catch (error) { notice(error.code === 'bundleTooLarge' ? t('bundleTooLarge') : t('bundleSetup') + ' ' + error.message, true); return; }
   download(new TextEncoder().encode(text), `${game}.tet-bundle`);
   notice(t('bundleExported', { name: `${game}.tet-bundle` }));
 }
@@ -1495,7 +1496,7 @@ async function dropTests(which) {
 /// root. `anchor` is where the question shows; `askedFirst`, that the app that holds the page asked already. Returns whether all of it went.
 async function openBundle(source, anchor = $('tool-ready'), askedFirst = false) {
   let bundle;
-  try { bundle = readBundle(source); } catch (error) { notice(['notBundle', 'newerBundle', 'olderBundle', 'bundleGame', 'bundleSetup', 'bundleTooLarge'].includes(error.code) ? t(error.code, error.values) : error.message, true); return false; }
+  try { bundle = readBundle(source); } catch (error) { notice(['notBundle', 'newerBundle', 'olderBundle', 'bundleGame', 'bundleNames', 'bundleSetup', 'bundleTooLarge'].includes(error.code) ? t(error.code, error.values) : error.message, true); return false; }
   await free();
   // Opened in Prepare, and kept there, also where the page has yet to choose where it opens.
   opening = false; location.hash = 'prepare';
@@ -1506,6 +1507,7 @@ async function openBundle(source, anchor = $('tool-ready'), askedFirst = false) 
   const p = selectedPackage = { artifact, ...inspected.package }; showPackage(); rootButtons();
   const other = bundle.setups.find(s => s.game !== p.name), first = bundle.setups.find(s => s.ready);
   if (other) { notice(t('bundleOtherGame', { name: other.name, game: p.name }), true); return false; }
+  if (bundle.names && namesGame(bundle.names) !== p.id) { notice(t('bundleNames'), true); return false; }
   if (observedRoot.format !== String(p.format)) { notice(t('formatMismatch', { game: p.format, root: observedRoot.format || t('noFormat') }), true); return false; }
   if (!askedFirst && !await ask(anchor, first ? t('bundleReadyQ', { name: p.name, n: p.revision, setup: first.prepared?.name || first.name }) : t('installQ', { name: p.name, n: p.revision }),
     t('install'), hasSession() ? t('bundleLoses', { name: onRootName() }) : t('installNote'))) return false;
@@ -1514,10 +1516,10 @@ async function openBundle(source, anchor = $('tool-ready'), askedFirst = false) 
   if (!await rootCommand('install-package', { artifact }) || !await readCatalog()) return false;
   const playing = rootGames.games.find(game => game.selected && game.name === p.name);
   if (playing?.id !== p.id) { notice(t('bundleNotPlayed', { name: p.name, n: p.revision }), true); return false; }
-  const made = await bundleSetups(bundle.setups);
+  const unnamed = await withoutNames(bundle.names), made = await bundleSetups(bundle.setups);
   if (!made || !await bundleMaps(bundle.setups) || !await bundlePlaces(bundle.setups)) return false;
   const ready = made.filter((_, i) => bundle.setups[i].ready);
-  if (!ready.length) { notice(t('gameInstalled')); return true; }
+  if (!ready.length) { notice(unnamed || t('gameInstalled'), !!unnamed); return true; }
   let onRoot = null;
   for (const setup of ready) {
     let session = state.sessions.findLast(s => s.setup.id === setup.id && !lacksChange(s) && !s.associations?.length);
@@ -1530,6 +1532,7 @@ async function openBundle(source, anchor = $('tool-ready'), askedFirst = false) 
   picked = true; $('root-draft').value = onRoot.id; chooseSession();
   agreed = gameKey();
   await runSteps();
+  if (unnamed && loadedWell()) notice(unnamed, true);
   return loadedWell();
 }
 /// The revision that a build, as hex, needs for the root to play it, or null if it plays as it is, or there is no root to ask: the app

@@ -366,7 +366,9 @@ try {
       // A bundle opens from Prepare's file icon (docs/setups.md#bundles): after a question its game is installed, and its setups come in
       // with what Prepare had changed in them, their map icons and the pictures of their maps; the places of their devices go into the
       // root's notes of each, and each setup that was ready is made ready again, the first of them on the root.
-      const { readBundle, writeBundle } = await import('../web/setups.js');
+      // And its names table into the workspace, if it has one.
+      const { namesTable, readBundle, writeBundle } = await import('../web/setups.js');
+      const names = await namesTable(packageBytes, 'class 0 player\nvalue 0 1 score\n');
       const picture = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
       const bundled = [
         { number: 9, name: 'Golden bundle', game: 'golden', values: '', devices: '', cards: '', prepared: { name: 'Golden bundle here', values: '', devices: '', cards: '' },
@@ -385,18 +387,20 @@ try {
         return readBundle(await readFile(await file.path(), 'utf8'));
       };
       await app.goto(process.env.ADMIN_URL + '/?app#prepare'); await app.locator('body[data-ready]').waitFor();
-      await app.locator('#package-file').setInputFiles({ name: 'golden.tet-bundle', mimeType: 'application/json', buffer: Buffer.from(writeBundle({ game: packageBytes, setups: bundled })) });
+      await app.locator('#package-file').setInputFiles({ name: 'golden.tet-bundle', mimeType: 'application/json', buffer: Buffer.from(writeBundle({ game: packageBytes, setups: bundled, names })) });
       await asking.filter({ hasText: 'Install golden, revision 7, and make Golden bundle here ready?' }).getByRole('button', { name: 'Install', exact: true }).click();
       await app.locator('#notice', { hasText: /^Ready: golden/ }).waitFor();
       await app.locator('#setup-list .row', { hasText: '9 · Golden bundle here' }).locator('small.changed').waitFor();
       const { state } = await api(app, '/api/workspace', { op: 'list' }), setupOf = number => state.setups.find(s => s.number === number);
       assert.deepEqual([9, 10, 11].map(number => state.sessions.filter(s => s.setup.id === setupOf(number).id).length), [1, 1, 0]);
       assert.equal(setupOf(9).icons, bundled[0].icons);
+      assert.equal((await api(app, '/api/workspace', { op: 'names', game: names.slice(10, 26) })).artifact, names);
       assert.deepEqual(state.maps.map(m => [m.name, m.image?.type]), [['Playing field', 'image/png']]);
       assert.deepEqual([await places(app, '0009'), await places(app, '000a')], [[{ id: '020000000001', map: 'Playing field', x: 2500, y: 10000 }], [{ id: '020000000002', map: 'Cellar', x: 1, y: 2 }]]);
       // Prepare exports the game with all its setups so, the package read back from the root.
       const exported = await exportAll(app, 'Golden bundle here');
       assert.deepEqual(Buffer.from(exported.game), packageBytes);
+      assert.equal(exported.names, names);
       assert.deepEqual(exported.setups.filter(s => s.number >= 9), bundled);
       assert.ok(exported.setups.length > 3 && exported.setups.every(s => s.game === 'golden'));
       // Opened in a fresh workspace, a root's notes without those places, it gives back all of it: exported again, it is the same.
@@ -412,8 +416,12 @@ try {
       await other.locator('#setup-list .row', { hasText: '9 · Golden bundle here' }).locator('small.changed').waitFor();
       assert.deepEqual(await places(other, '0009'), [{ id: '020000000001', map: 'Playing field', x: 2500, y: 10000 }]);
       const again = await exportAll(other, 'Golden bundle here');
-      assert.deepEqual([Buffer.from(again.game), again.setups], [packageBytes, exported.setups]);
+      assert.deepEqual([Buffer.from(again.game), again.setups, again.names], [packageBytes, exported.setups, names]);
       await fresh.close();
+      // Names of another game are refused, before anything changes.
+      const strange = writeBundle({ game: packageBytes, names: 'TETNAMES1 ' + 'a'.repeat(64) + '\nclass 0 player\n' });
+      await app.locator('#package-file').setInputFiles({ name: 'strange.tet-bundle', mimeType: 'application/json', buffer: Buffer.from(strange) });
+      await app.locator('#notice', { hasText: 'The names in this bundle are not of its game' }).waitFor();
       // What is no bundle says so, and changes nothing.
       await app.locator('#package-file').setInputFiles({ name: 'other.tet-bundle', mimeType: 'application/json', buffer: Buffer.from('{"format":"other"}') });
       await app.locator('#notice', { hasText: 'This is not a Tet bundle.' }).waitFor();

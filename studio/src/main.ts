@@ -719,12 +719,14 @@ async function exportPackage() {
     project = await workbench.flush();
     if (!packageBytes || sources() !== builtSources)
       throw new Error("Build the current source before exporting a package.");
-    // The game and its setups, as `tet build` writes them: what the admin page installs and loads.
+    // The game, its names and its setups, as `tet build` writes them: what the admin page installs and loads.
     download(
       builtName + ".tet",
       packageBytes.slice().buffer,
       "application/octet-stream",
     );
+    const names = await namesTable(packageBytes, fieldNames);
+    if (names) download(`${builtName}-names.txt`, names);
     for (const setup of builtSetups)
       download(
         `${builtName}-setup-${setup.number}.json`,
@@ -744,7 +746,7 @@ async function exportBundle(withSetups: boolean) {
     if (!packageBytes || sources() !== builtSources)
       throw new Error("Build the current source before exporting a bundle.");
     const setups = withSetups ? readyFirst(builtSetups as NonNullable<Parameters<typeof writeBundle>[0]["setups"]>) : [];
-    download(builtName + ".tet-bundle", writeBundle({ game: packageBytes, setups }));
+    download(builtName + ".tet-bundle", writeBundle({ game: packageBytes, setups, names: await namesTable(packageBytes, fieldNames) }));
   } catch (e) {
     status(String(e), true);
   }
