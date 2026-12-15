@@ -87,7 +87,7 @@ test sessions of [the app](app.md#build-and-run) are deleted by the app.
 
 NOTE: the root checks a setup only as it is made ready, and then says what is wrong.
 
-NOTE: a device that already has a setup does not notice when you change it under the same number. Change a setup before its devices get it, give it a new number, or wipe the devices.
+NOTE: when a changed setup is put on the root under the same number, a device that has the old copy plays on with it until it is beside the root, and then fetches the new one ([sessions](sessions.md#the-register)).
 
 ## Map icons
 
