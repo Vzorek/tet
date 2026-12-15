@@ -45,7 +45,10 @@ async function install(base) {
  * Runs the journey `name`: `play(j)` gets
  * - `j.folder`: an empty folder of its own; `j.tet(...args)`: the installed command run to its end, `{ status, stdout, stderr }`;
  * - `j.serve(...args)`: `tet studio` or `tet root` started, `{ url, output(), stop() }`;
+ * - `j.refused(...args)`: `tet studio` or `tet root` that should not start, run to its end, `{ status, output }`;
+ * - `j.env`: the environment of every command, for a program of the journey's own that starts `tet`;
  * - `j.page(options)`: a new browser window whose page errors fail the journey, unless `j.allowed` matches them;
+ * - `j.tab(page.context())`: one more tab in the window of `page`, watched for errors as it is;
  * - `j.step(title, { goal, expect }, run)`: one step of the author. `goal` is what they want to do, `expect` what they should
  *   see; `run({ shot, text })` acts and checks, and keeps what they saw: `shot(page, caption)`, `text(caption, output)`.
  */
@@ -62,6 +65,7 @@ export async function journey(name, title, play) {
 
   const j = {
     base,
+    env,
     /** Errors in a page that are no fault: the page asks for an agent session to watch, which 404 says there is none. */
     allowed: [/404 \(Not Found\).*\/api\/tet\/session\/watch$/],
     folder: join(base, "my-game"),
@@ -85,9 +89,23 @@ export async function journey(name, title, play) {
       }, `the address of tet ${kind}`);
       return { url, output: () => output, async stop() { child.kill("SIGINT"); await exit; } };
     },
+    async refused(kind, ...args) {
+      assert.ok(["studio", "root"].includes(kind), "only studio and root serve");
+      const board = args.includes("--port") ? [] : ["--port", noBoard];
+      const child = spawn(j.command, [kind, ...args, ...board, ...(kind === "studio" ? ["--no-open"] : [])], { cwd: base, env });
+      let output = "", status;
+      for (const stream of [child.stdout, child.stderr]) stream.on("data", (bytes) => (output += bytes));
+      running.add(child);
+      child.on("close", (code) => { status = code; running.delete(child); });
+      await until(() => status !== undefined, `tet ${kind} to refuse: ${output}`);
+      return { status, output };
+    },
     async page(options = {}) {
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: "light", ...options });
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      return j.tab(context);
+    },
+    async tab(context) {
       const page = await context.newPage();
       const problem = (text) => { if (!j.allowed.some((pattern) => pattern.test(text))) problems.push(text); };
       page.on("pageerror", (error) => problem(error.message));
