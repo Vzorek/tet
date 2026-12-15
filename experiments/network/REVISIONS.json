@@ -1,0 +1,70 @@
+{
+  "artifacts": {
+    "flag-race/package.bin": "0b62b3460f8a5d271c418315ad929bbc1d3f2cba152c824124c2a1fed6580857",
+    "tet_network_eval": "2d6105766d46c64a80c63bed6ed3bb14c45cb4fc2324d2cf67639e0a3927de61"
+  },
+  "bricks": {
+    "commit": "f33ea108c066bf7c2a2190baa22d56a2c20baf79",
+    "described": "f33ea108",
+    "tracked_changes": []
+  },
+  "files": {
+    "bricks.commit": "865fe72e661c1f5e0b8e64b945ce052d9e495ef3657471804f070d20a590adcb",
+    "experiments/network/CMakeLists.txt": "3bf69cee011dfb813ae4ab2392e2b7f15f4a2bc78a94c49754dc948166e88577",
+    "experiments/network/build.sh": "75d697840e27e814b20e910023a560df83880f5cd1f59b6990f6163c50634002",
+    "experiments/network/config/propagation-pilots.json": "011b3d3997e443a284f54bed3b60d4ef50692332215d5d3110e197716a32baf6",
+    "experiments/network/config/propagation.json": "a30b5e8d1d6d80c11afff5ca8223e06fdeec2ccc2af3f5c02ed4da3f28079567",
+    "experiments/network/config/scale.json": "2c638f991c1ad9d425972620ab18ef031f06b15f36eee37d5667106d544b6c96",
+    "experiments/network/config/traffic.json": "5636bf9a7386f0b354b604b8ed19175351a77c53a1baf38bdc5dfa23b0fe14d2",
+    "experiments/network/config/ttl.json": "baea67133c156856ee0f4534079eda0a573b227efc67e939355a6cf095f34954",
+    "experiments/network/fixture.patch": "2f141424b00636a8424c4a6d9e096ef9960f9c44ab6683c2479931bdbff9c4e3",
+    "experiments/network/run_grid.py": "2482b7c3bc99649db5140ff117c31947ace70ca4e06e74e8bbad7edda8be7d62",
+    "experiments/network/src/main.cpp": "33faae062ce638e3ad2e9cfa453cfe288079ea988f1f41d1e7cd7c972c122f75",
+    "experiments/network/src/radio_observer.cpp": "49818ec1f3fa4f6280d6241499418ab291c3e991c05530929c66b62102c79c58",
+    "experiments/network/src/radio_observer.hpp": "1eb4ccec7cb1136a22402c7f561a179fb3c6ae8a1e41cbba647f5017e8dce454",
+    "experiments/network/src/scale.inc": "a8c697f7b2ee3c065643f3e7de25399398d8e04ddd0dc1478712bc283554e0aa",
+    "experiments/network/src/traffic.inc": "3d24e4ef527b44a494137c1abe197cf39dddb083765f7566a38732ad36944159",
+    "experiments/network/src/traffic_overlay.py": "900e5fa8d6ab96d2d518b4f34c05e2b11b049db5ff8ffdaca7b62fb2e6b8d442",
+    "experiments/network/src/ttl.inc": "6525738bd34d2a877e0832b700bf6893b1aa40c5924be0224d7811584d6c8cd1",
+    "test/flag_race_schwi_tests.cpp": "96b76bf2409dbd7d4f1925b60a9a113f0f34e8f7c9ac5a94255c0b18a385b72b",
+    "test/support/flag_race_field.hpp": "e9665ce4044752eba81a4bf21ecf65f791f910b6eb1a571b9620e86b872104f5",
+    "test/support/schwi_mesh.hpp": "b2e14e3f2685b77c39e2fcf348551c304b027ae3e36f6b4431a3f26fc73ae7b0",
+    "ts/package-lock.json": "e891f99dceb9d6de232b2ce014ee1c69fe0db7699ea4198372f0788c88f16998"
+  },
+  "mquickjs": {
+    "commit": "7dbcb772e3370951dda120de9ce38a749b5ca6eb",
+    "described": "7dbcb77",
+    "tracked_changes": []
+  },
+  "ns3": {
+    "commit": "43dce6710b8df69685e3479c1d33a571dda714ea",
+    "described": "ns-3.44",
+    "tracked_changes": []
+  },
+  "ns3_libraries": {
+    "libns3.44-antenna.so": "69753551a19ad85a269e4e5886920d3769e9bc3ed2cc4f0c3b9d70f9bf9d699e",
+    "libns3.44-core.so": "f0899bbac9265bfcec87f88203c4190e1dca39cddc4156541082f87fbfb822e0",
+    "libns3.44-energy.so": "ac46294b57215e1f111c07f035fb6edf418403c942c784442e5e9476e5219dbe",
+    "libns3.44-mobility.so": "92206526caa4960a465ad128fef8bd310d7e689b369e04a194f56dc9adf3b582",
+    "libns3.44-network.so": "0d9616c1f5eef59e7206d9baad1a15aadb2fd143da04c400c998f1b3668bf4e7",
+    "libns3.44-propagation.so": "009fe3937ee5f99327fbabc24a92f5cc2e0bf6bbd20a534b8b024143f06f96d5",
+    "libns3.44-spectrum.so": "70a02351babda0fd0fae62a525b136273c768e23f8342ee6465fb32ebdcb1ef0",
+    "libns3.44-stats.so": "23c6076bc4042b69989d94eda0e93651017d7bc8800d83d5afb30cb13b1ccc6a",
+    "libns3.44-wifi.so": "187cade9e8ccf7fc91950c5080ca5d88400c9dcf61938ec06406e309c1b17103"
+  },
+  "tet": {
+    "commit": "c191de69fa92327ba6af632ea77b64a59d415300",
+    "described": "v0.1.0-101-gc191de69-dirty",
+    "tracked_changes": [
+      "M test/flag_race_schwi_tests.cpp",
+      " M test/support/schwi_mesh.hpp"
+    ]
+  },
+  "tools": {
+    "c++": "c++ (GCC) 16.2.1 20260810",
+    "cmake": "cmake version 4.5.1",
+    "ninja": "1.13.2",
+    "node": "v24.22.2",
+    "npm": "11.19.1"
+  }
+}

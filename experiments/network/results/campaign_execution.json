@@ -1,0 +1,24 @@
+{
+  "binary_sha256": "2d6105766d46c64a80c63bed6ed3bb14c45cb4fc2324d2cf67639e0a3927de61",
+  "campaign_wall_seconds": 127.461687,
+  "cases": 36,
+  "families": {
+    "propagation": 20,
+    "scale": 160,
+    "traffic": 80,
+    "ttl": 100
+  },
+  "finished_utc": "2026-12-15T11:27:15.927159+00:00",
+  "hosts": {
+    "worker-1": 180,
+    "worker-2": 180
+  },
+  "package_sha256": "0b62b3460f8a5d271c418315ad929bbc1d3f2cba152c824124c2a1fed6580857",
+  "runs_per_case": 10,
+  "started_utc": "2026-12-15T11:25:08.465472+00:00",
+  "statuses": {
+    "ok": 360
+  },
+  "summed_process_wall_seconds": 5388.636,
+  "trials": 360
+}

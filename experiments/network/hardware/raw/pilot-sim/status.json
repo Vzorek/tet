@@ -1,0 +1,34 @@
+[
+  {
+    "backend": "ns3",
+    "block": 11,
+    "topology": "relay",
+    "period_ms": 500,
+    "token": 1110,
+    "status": "complete"
+  },
+  {
+    "backend": "ns3",
+    "block": 11,
+    "topology": "direct",
+    "period_ms": 500,
+    "token": 1100,
+    "status": "complete"
+  },
+  {
+    "backend": "ns3",
+    "block": 11,
+    "topology": "direct",
+    "period_ms": 40,
+    "token": 1101,
+    "status": "complete"
+  },
+  {
+    "backend": "ns3",
+    "block": 11,
+    "topology": "relay",
+    "period_ms": 40,
+    "token": 1111,
+    "status": "complete"
+  }
+]

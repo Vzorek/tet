@@ -1,0 +1,18 @@
+case,scheduled_runs,analyzable_runs,metric,estimate,low,high,interval
+traffic-current,1,1,any_unfinished_admitted_operation,0.0,0,0.7934506856227626,95% Wilson interval over independent runs
+traffic-current,1,1,package_incomplete,0.0,0,0.7934506856227626,95% Wilson interval over independent runs
+traffic-current,1,1,largest_no_new_package_bytes_ms,1400,1400,1400,median and observed range across independent runs
+traffic-current,1,1,peak_mac_queue_frames,2,2,2,median and observed range across independent runs
+traffic-current,1,1,mac_drop,0,0,0,median and observed range across independent runs
+traffic-current,1,1,mac_expired,0,0,0,median and observed range across independent runs
+traffic-current,1,1,local_busy_device_time_mean_pct,7.560874515675676,7.560874515675676,7.560874515675676,median and observed range across independent runs
+traffic-current,1,1,max_local_busy_pct,11.609504300000001,11.609504300000001,11.609504300000001,median and observed range across independent runs
+traffic-current,1,1,peak_offered_pct,11.9056,11.9056,11.9056,median and observed range across independent runs
+traffic-current,1,1,mean_offered_pct,7.873772972972973,7.873772972972973,7.873772972972973,median and observed range across independent runs
+traffic-current,1,1,claim_accepted,63,63,63,median and observed range across independent runs
+traffic-current,1,1,claim_still_pending,0,0,0,median and observed range across independent runs
+traffic-current,1,1,claim_refused,5,5,5,median and observed range across independent runs
+traffic-current,1,1,package_chunk_application_submits,44,44,44,median and observed range across independent runs
+traffic-current,1,1,register_application_submits,62,62,62,median and observed range across independent runs
+traffic-current,1,1,uplink_application_submits,63,63,63,median and observed range across independent runs
+traffic-current,1,1,ack_application_submits,61,61,61,median and observed range across independent runs

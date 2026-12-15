@@ -1,0 +1,77 @@
+[
+  {
+    "id": "pilot-line-12",
+    "args": [
+      "--scenario",
+      "propagation",
+      "--layout",
+      "line",
+      "--devices",
+      "12",
+      "--policy",
+      "adaptive",
+      "--duration-s",
+      "32"
+    ]
+  },
+  {
+    "id": "pilot-grid-50",
+    "args": [
+      "--scenario",
+      "propagation",
+      "--layout",
+      "grid",
+      "--devices",
+      "50",
+      "--policy",
+      "adaptive",
+      "--duration-s",
+      "70"
+    ]
+  },
+  {
+    "id": "pilot-mobile-12-adaptive",
+    "args": [
+      "--scenario",
+      "ttl",
+      "--layout",
+      "moving",
+      "--devices",
+      "12",
+      "--policy",
+      "adaptive",
+      "--duration-s",
+      "120"
+    ]
+  },
+  {
+    "id": "pilot-mobile-12-fixed3",
+    "args": [
+      "--scenario",
+      "ttl",
+      "--layout",
+      "moving",
+      "--devices",
+      "12",
+      "--policy",
+      "3",
+      "--duration-s",
+      "120"
+    ]
+  },
+  {
+    "id": "pilot-static-12",
+    "args": [
+      "--scenario",
+      "ttl",
+      "--layout",
+      "line",
+      "--devices",
+      "12",
+      "--policy",
+      "6",
+      "--duration-s",
+      "90"
+    ]
+  }
+]

@@ -1,0 +1,522 @@
+[
+  {
+    "backend": "c3",
+    "block": 1,
+    "topology": "direct",
+    "period_ms": 500,
+    "token": 100,
+    "status": "complete",
+    "role_macs": [
+      "80659992dd6c",
+      "806599919ab0",
+      "806599931150"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 1,
+    "topology": "relay",
+    "period_ms": 500,
+    "token": 110,
+    "status": "complete",
+    "role_macs": [
+      "80659992dd6c",
+      "806599919ab0",
+      "806599931150"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 1,
+    "topology": "direct",
+    "period_ms": 40,
+    "token": 101,
+    "status": "complete",
+    "role_macs": [
+      "80659992dd6c",
+      "806599919ab0",
+      "806599931150"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 1,
+    "topology": "relay",
+    "period_ms": 40,
+    "token": 111,
+    "status": "complete",
+    "role_macs": [
+      "80659992dd6c",
+      "806599919ab0",
+      "806599931150"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 2,
+    "topology": "relay",
+    "period_ms": 500,
+    "token": 210,
+    "status": "complete",
+    "role_macs": [
+      "806599919ab0",
+      "806599931150",
+      "80659992dd6c"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 2,
+    "topology": "direct",
+    "period_ms": 40,
+    "token": 201,
+    "status": "complete",
+    "role_macs": [
+      "806599919ab0",
+      "806599931150",
+      "80659992dd6c"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 2,
+    "topology": "direct",
+    "period_ms": 500,
+    "token": 200,
+    "status": "complete",
+    "role_macs": [
+      "806599919ab0",
+      "806599931150",
+      "80659992dd6c"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 2,
+    "topology": "relay",
+    "period_ms": 40,
+    "token": 211,
+    "status": "complete",
+    "role_macs": [
+      "806599919ab0",
+      "806599931150",
+      "80659992dd6c"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 3,
+    "topology": "relay",
+    "period_ms": 500,
+    "token": 310,
+    "status": "complete",
+    "role_macs": [
+      "806599931150",
+      "80659992dd6c",
+      "806599919ab0"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 3,
+    "topology": "direct",
+    "period_ms": 500,
+    "token": 300,
+    "status": "complete",
+    "role_macs": [
+      "806599931150",
+      "80659992dd6c",
+      "806599919ab0"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 3,
+    "topology": "direct",
+    "period_ms": 40,
+    "token": 301,
+    "status": "complete",
+    "role_macs": [
+      "806599931150",
+      "80659992dd6c",
+      "806599919ab0"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 3,
+    "topology": "relay",
+    "period_ms": 40,
+    "token": 311,
+    "status": "complete",
+    "role_macs": [
+      "806599931150",
+      "80659992dd6c",
+      "806599919ab0"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 4,
+    "topology": "relay",
+    "period_ms": 40,
+    "token": 411,
+    "status": "complete",
+    "role_macs": [
+      "80659992dd6c",
+      "806599919ab0",
+      "806599931150"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 4,
+    "topology": "direct",
+    "period_ms": 500,
+    "token": 400,
+    "status": "complete",
+    "role_macs": [
+      "80659992dd6c",
+      "806599919ab0",
+      "806599931150"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 4,
+    "topology": "relay",
+    "period_ms": 500,
+    "token": 410,
+    "status": "complete",
+    "role_macs": [
+      "80659992dd6c",
+      "806599919ab0",
+      "806599931150"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 4,
+    "topology": "direct",
+    "period_ms": 40,
+    "token": 401,
+    "status": "complete",
+    "role_macs": [
+      "80659992dd6c",
+      "806599919ab0",
+      "806599931150"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 5,
+    "topology": "relay",
+    "period_ms": 500,
+    "token": 510,
+    "status": "complete",
+    "role_macs": [
+      "806599919ab0",
+      "806599931150",
+      "80659992dd6c"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 5,
+    "topology": "direct",
+    "period_ms": 40,
+    "token": 501,
+    "status": "complete",
+    "role_macs": [
+      "806599919ab0",
+      "806599931150",
+      "80659992dd6c"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 5,
+    "topology": "relay",
+    "period_ms": 40,
+    "token": 511,
+    "status": "complete",
+    "role_macs": [
+      "806599919ab0",
+      "806599931150",
+      "80659992dd6c"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 5,
+    "topology": "direct",
+    "period_ms": 500,
+    "token": 500,
+    "status": "complete",
+    "role_macs": [
+      "806599919ab0",
+      "806599931150",
+      "80659992dd6c"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 6,
+    "topology": "direct",
+    "period_ms": 500,
+    "token": 600,
+    "status": "complete",
+    "role_macs": [
+      "806599931150",
+      "80659992dd6c",
+      "806599919ab0"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 6,
+    "topology": "direct",
+    "period_ms": 40,
+    "token": 601,
+    "status": "complete",
+    "role_macs": [
+      "806599931150",
+      "80659992dd6c",
+      "806599919ab0"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 6,
+    "topology": "relay",
+    "period_ms": 500,
+    "token": 610,
+    "status": "complete",
+    "role_macs": [
+      "806599931150",
+      "80659992dd6c",
+      "806599919ab0"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 6,
+    "topology": "relay",
+    "period_ms": 40,
+    "token": 611,
+    "status": "complete",
+    "role_macs": [
+      "806599931150",
+      "80659992dd6c",
+      "806599919ab0"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 7,
+    "topology": "relay",
+    "period_ms": 40,
+    "token": 711,
+    "status": "complete",
+    "role_macs": [
+      "80659992dd6c",
+      "806599919ab0",
+      "806599931150"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 7,
+    "topology": "direct",
+    "period_ms": 500,
+    "token": 700,
+    "status": "complete",
+    "role_macs": [
+      "80659992dd6c",
+      "806599919ab0",
+      "806599931150"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 7,
+    "topology": "relay",
+    "period_ms": 500,
+    "token": 710,
+    "status": "complete",
+    "role_macs": [
+      "80659992dd6c",
+      "806599919ab0",
+      "806599931150"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 7,
+    "topology": "direct",
+    "period_ms": 40,
+    "token": 701,
+    "status": "complete",
+    "role_macs": [
+      "80659992dd6c",
+      "806599919ab0",
+      "806599931150"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 8,
+    "topology": "relay",
+    "period_ms": 40,
+    "token": 811,
+    "status": "complete",
+    "role_macs": [
+      "806599919ab0",
+      "806599931150",
+      "80659992dd6c"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 8,
+    "topology": "direct",
+    "period_ms": 40,
+    "token": 801,
+    "status": "complete",
+    "role_macs": [
+      "806599919ab0",
+      "806599931150",
+      "80659992dd6c"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 8,
+    "topology": "direct",
+    "period_ms": 500,
+    "token": 800,
+    "status": "complete",
+    "role_macs": [
+      "806599919ab0",
+      "806599931150",
+      "80659992dd6c"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 8,
+    "topology": "relay",
+    "period_ms": 500,
+    "token": 810,
+    "status": "complete",
+    "role_macs": [
+      "806599919ab0",
+      "806599931150",
+      "80659992dd6c"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 9,
+    "topology": "relay",
+    "period_ms": 40,
+    "token": 911,
+    "status": "complete",
+    "role_macs": [
+      "806599931150",
+      "80659992dd6c",
+      "806599919ab0"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 9,
+    "topology": "direct",
+    "period_ms": 40,
+    "token": 901,
+    "status": "complete",
+    "role_macs": [
+      "806599931150",
+      "80659992dd6c",
+      "806599919ab0"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 9,
+    "topology": "relay",
+    "period_ms": 500,
+    "token": 910,
+    "status": "complete",
+    "role_macs": [
+      "806599931150",
+      "80659992dd6c",
+      "806599919ab0"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 9,
+    "topology": "direct",
+    "period_ms": 500,
+    "token": 900,
+    "status": "complete",
+    "role_macs": [
+      "806599931150",
+      "80659992dd6c",
+      "806599919ab0"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 10,
+    "topology": "direct",
+    "period_ms": 40,
+    "token": 1001,
+    "status": "complete",
+    "role_macs": [
+      "80659992dd6c",
+      "806599919ab0",
+      "806599931150"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 10,
+    "topology": "direct",
+    "period_ms": 500,
+    "token": 1000,
+    "status": "complete",
+    "role_macs": [
+      "80659992dd6c",
+      "806599919ab0",
+      "806599931150"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 10,
+    "topology": "relay",
+    "period_ms": 500,
+    "token": 1010,
+    "status": "complete",
+    "role_macs": [
+      "80659992dd6c",
+      "806599919ab0",
+      "806599931150"
+    ]
+  },
+  {
+    "backend": "c3",
+    "block": 10,
+    "topology": "relay",
+    "period_ms": 40,
+    "token": 1011,
+    "status": "complete",
+    "role_macs": [
+      "80659992dd6c",
+      "806599919ab0",
+      "806599931150"
+    ]
+  }
+]

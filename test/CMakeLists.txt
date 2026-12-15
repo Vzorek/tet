@@ -670,7 +670,7 @@ if (TET_BUILD_RUNTIME_TESTS)
     # residents is a ctest entry of its own, as it takes longer.
     add_executable(flag_race_schwi_tests flag_race_schwi_tests.cpp)
     add_dependencies(flag_race_schwi_tests bayou_js_packages)
-    target_include_directories(flag_race_schwi_tests PRIVATE
+    target_include_directories(flag_race_schwi_tests PRIVATE .
         ${bricks_SOURCE_DIR}/disnet/include ${bricks_SOURCE_DIR}/disnet/test ${bricks_SOURCE_DIR}/utility/include)
     target_link_libraries(flag_race_schwi_tests PRIVATE tet_runtime schwi)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")

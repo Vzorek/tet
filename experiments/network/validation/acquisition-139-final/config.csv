@@ -1,0 +1,11 @@
+key,value
+scenario,scale
+layout,dense
+policy,adaptive
+load,idle
+management,current
+devices,100
+seed,139
+duration_s,12
+observer,0
+packages,"build/network-eval/packages"

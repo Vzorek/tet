@@ -1,0 +1,4 @@
+experiment,scenario,policy,population,seed,path,completed_run,status,operation_groups,counters_present
+propagation,grid,adaptive,50,102,propagation-grid-50-adaptive/102,1,ok,81,1
+ttl,moving,3,12,102,ttl-moving-12-3/102,1,ok,15,1
+ttl,moving,adaptive,12,102,ttl-moving-12-adaptive/102,1,ok,15,1

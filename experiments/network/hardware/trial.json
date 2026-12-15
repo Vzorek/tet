@@ -1,0 +1,18 @@
+{
+  "test": "three_station_targeted_request_echo",
+  "topologies": {"direct": [[0, 2]], "relay": [[0, 1], [1, 2]]},
+  "link_mask_applies": "receive_callback_after_PHY_and_MAC",
+  "payload_bytes": 32, "mesh_header_bytes": 16, "target_count": 1,
+  "kind": "Flood", "priority": 4, "ttl": 3, "application_retries": 0,
+  "channel": 6, "configured_tx_power_dbm": 2, "firmware_loop_ms": 20,
+  "board_type": "ESP32-C3", "firmware_esp_idf": "fff9895c82d744c7237be8847347bdd1b07c6643",
+  "probe_image_sha256": "e26ac6059e064e616b82b197703e97b7bedb15b9d47d2215898d79b7100eb34d",
+  "tet": "c191de69fa92327ba6af632ea77b64a59d415300",
+  "bricks": "f33ea108c066bf7c2a2190baa22d56a2c20baf79",
+  "ns3": "43dce6710b8df69685e3479c1d33a571dda714ea",
+  "ns3_mode": "EspNow", "ns3_positions_m": [[0,0],[1,0],[2,0]], "ns3_loss": "Friis, no fading",
+  "warmup_ms": 3000, "offers_for_ms": 6000, "collect_from_first_offer_ms": 9000,
+  "echo_deadline_ms": 2000, "periods_ms": [500,40],
+  "blocks": [1,2,3,4,5,6,7,8,9,10], "excluded_pilot_block": 11,
+  "bootstrap_resamples": 20000, "bootstrap_seed": 20261215
+}

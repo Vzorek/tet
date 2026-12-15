@@ -1,0 +1,32 @@
+[
+  {
+    "id": "propagation-line-12-adaptive",
+    "args": [
+      "--scenario",
+      "propagation",
+      "--layout",
+      "line",
+      "--devices",
+      "12",
+      "--policy",
+      "adaptive",
+      "--duration-s",
+      "150"
+    ]
+  },
+  {
+    "id": "propagation-grid-50-adaptive",
+    "args": [
+      "--scenario",
+      "propagation",
+      "--layout",
+      "grid",
+      "--devices",
+      "50",
+      "--policy",
+      "adaptive",
+      "--duration-s",
+      "150"
+    ]
+  }
+]

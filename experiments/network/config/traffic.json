@@ -1,0 +1,130 @@
+[
+  {
+    "id": "traffic-current",
+    "args": [
+      "--scenario",
+      "traffic",
+      "--devices",
+      "20",
+      "--layout",
+      "cluster",
+      "--management",
+      "current",
+      "--duration-s",
+      "40"
+    ]
+  },
+  {
+    "id": "traffic-no_forward",
+    "args": [
+      "--scenario",
+      "traffic",
+      "--devices",
+      "20",
+      "--layout",
+      "cluster",
+      "--management",
+      "no_forward",
+      "--duration-s",
+      "40"
+    ]
+  },
+  {
+    "id": "traffic-no_app",
+    "args": [
+      "--scenario",
+      "traffic",
+      "--devices",
+      "20",
+      "--layout",
+      "cluster",
+      "--management",
+      "no_app",
+      "--duration-s",
+      "40"
+    ]
+  },
+  {
+    "id": "traffic-neither",
+    "args": [
+      "--scenario",
+      "traffic",
+      "--devices",
+      "20",
+      "--layout",
+      "cluster",
+      "--management",
+      "neither",
+      "--duration-s",
+      "40"
+    ]
+  },
+  {
+    "id": "traffic-burst-current",
+    "args": [
+      "--scenario",
+      "traffic",
+      "--devices",
+      "50",
+      "--layout",
+      "cluster",
+      "--management",
+      "current",
+      "--duration-s",
+      "40",
+      "--load",
+      "burst"
+    ]
+  },
+  {
+    "id": "traffic-burst-no_forward",
+    "args": [
+      "--scenario",
+      "traffic",
+      "--devices",
+      "50",
+      "--layout",
+      "cluster",
+      "--management",
+      "no_forward",
+      "--duration-s",
+      "40",
+      "--load",
+      "burst"
+    ]
+  },
+  {
+    "id": "traffic-burst-no_app",
+    "args": [
+      "--scenario",
+      "traffic",
+      "--devices",
+      "50",
+      "--layout",
+      "cluster",
+      "--management",
+      "no_app",
+      "--duration-s",
+      "40",
+      "--load",
+      "burst"
+    ]
+  },
+  {
+    "id": "traffic-burst-neither",
+    "args": [
+      "--scenario",
+      "traffic",
+      "--devices",
+      "50",
+      "--layout",
+      "cluster",
+      "--management",
+      "neither",
+      "--duration-s",
+      "40",
+      "--load",
+      "burst"
+    ]
+  }
+]

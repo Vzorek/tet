@@ -1,0 +1,8 @@
+{
+  "checked_successful_runs": 360,
+  "failed_simulations": [],
+  "max_absolute_peer_outcomes_shifted_at_window_boundaries": 99,
+  "paired_seed_groups": 40,
+  "missing_arms": {},
+  "errors": []
+}

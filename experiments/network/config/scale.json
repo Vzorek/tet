@@ -1,0 +1,338 @@
+[
+  {
+    "id": "scale-10-idle",
+    "args": [
+      "--scenario",
+      "scale",
+      "--devices",
+      "10",
+      "--load",
+      "idle",
+      "--duration-s",
+      "45",
+      "--layout",
+      "dense"
+    ],
+    "playing_area_m": [
+      10,
+      10
+    ],
+    "warmup_after_admission_s": 10,
+    "drain_s": 10
+  },
+  {
+    "id": "scale-10-ordinary",
+    "args": [
+      "--scenario",
+      "scale",
+      "--devices",
+      "10",
+      "--load",
+      "ordinary",
+      "--duration-s",
+      "45",
+      "--layout",
+      "dense"
+    ],
+    "playing_area_m": [
+      10,
+      10
+    ],
+    "warmup_after_admission_s": 10,
+    "drain_s": 10
+  },
+  {
+    "id": "scale-10-burst",
+    "args": [
+      "--scenario",
+      "scale",
+      "--devices",
+      "10",
+      "--load",
+      "burst",
+      "--duration-s",
+      "45",
+      "--layout",
+      "dense"
+    ],
+    "playing_area_m": [
+      10,
+      10
+    ],
+    "warmup_after_admission_s": 10,
+    "drain_s": 10
+  },
+  {
+    "id": "scale-10-heavy",
+    "args": [
+      "--scenario",
+      "scale",
+      "--devices",
+      "10",
+      "--load",
+      "heavy",
+      "--duration-s",
+      "45",
+      "--layout",
+      "dense"
+    ],
+    "playing_area_m": [
+      10,
+      10
+    ],
+    "warmup_after_admission_s": 10,
+    "drain_s": 10
+  },
+  {
+    "id": "scale-25-idle",
+    "args": [
+      "--scenario",
+      "scale",
+      "--devices",
+      "25",
+      "--load",
+      "idle",
+      "--duration-s",
+      "45",
+      "--layout",
+      "dense"
+    ],
+    "playing_area_m": [
+      10,
+      10
+    ],
+    "warmup_after_admission_s": 10,
+    "drain_s": 10
+  },
+  {
+    "id": "scale-25-ordinary",
+    "args": [
+      "--scenario",
+      "scale",
+      "--devices",
+      "25",
+      "--load",
+      "ordinary",
+      "--duration-s",
+      "45",
+      "--layout",
+      "dense"
+    ],
+    "playing_area_m": [
+      10,
+      10
+    ],
+    "warmup_after_admission_s": 10,
+    "drain_s": 10
+  },
+  {
+    "id": "scale-25-burst",
+    "args": [
+      "--scenario",
+      "scale",
+      "--devices",
+      "25",
+      "--load",
+      "burst",
+      "--duration-s",
+      "45",
+      "--layout",
+      "dense"
+    ],
+    "playing_area_m": [
+      10,
+      10
+    ],
+    "warmup_after_admission_s": 10,
+    "drain_s": 10
+  },
+  {
+    "id": "scale-25-heavy",
+    "args": [
+      "--scenario",
+      "scale",
+      "--devices",
+      "25",
+      "--load",
+      "heavy",
+      "--duration-s",
+      "45",
+      "--layout",
+      "dense"
+    ],
+    "playing_area_m": [
+      10,
+      10
+    ],
+    "warmup_after_admission_s": 10,
+    "drain_s": 10
+  },
+  {
+    "id": "scale-50-idle",
+    "args": [
+      "--scenario",
+      "scale",
+      "--devices",
+      "50",
+      "--load",
+      "idle",
+      "--duration-s",
+      "45",
+      "--layout",
+      "dense"
+    ],
+    "playing_area_m": [
+      10,
+      10
+    ],
+    "warmup_after_admission_s": 10,
+    "drain_s": 10
+  },
+  {
+    "id": "scale-50-ordinary",
+    "args": [
+      "--scenario",
+      "scale",
+      "--devices",
+      "50",
+      "--load",
+      "ordinary",
+      "--duration-s",
+      "45",
+      "--layout",
+      "dense"
+    ],
+    "playing_area_m": [
+      10,
+      10
+    ],
+    "warmup_after_admission_s": 10,
+    "drain_s": 10
+  },
+  {
+    "id": "scale-50-burst",
+    "args": [
+      "--scenario",
+      "scale",
+      "--devices",
+      "50",
+      "--load",
+      "burst",
+      "--duration-s",
+      "45",
+      "--layout",
+      "dense"
+    ],
+    "playing_area_m": [
+      10,
+      10
+    ],
+    "warmup_after_admission_s": 10,
+    "drain_s": 10
+  },
+  {
+    "id": "scale-50-heavy",
+    "args": [
+      "--scenario",
+      "scale",
+      "--devices",
+      "50",
+      "--load",
+      "heavy",
+      "--duration-s",
+      "45",
+      "--layout",
+      "dense"
+    ],
+    "playing_area_m": [
+      10,
+      10
+    ],
+    "warmup_after_admission_s": 10,
+    "drain_s": 10
+  },
+  {
+    "id": "scale-100-idle",
+    "args": [
+      "--scenario",
+      "scale",
+      "--devices",
+      "100",
+      "--load",
+      "idle",
+      "--duration-s",
+      "45",
+      "--layout",
+      "dense"
+    ],
+    "playing_area_m": [
+      10,
+      10
+    ],
+    "warmup_after_admission_s": 10,
+    "drain_s": 10
+  },
+  {
+    "id": "scale-100-ordinary",
+    "args": [
+      "--scenario",
+      "scale",
+      "--devices",
+      "100",
+      "--load",
+      "ordinary",
+      "--duration-s",
+      "45",
+      "--layout",
+      "dense"
+    ],
+    "playing_area_m": [
+      10,
+      10
+    ],
+    "warmup_after_admission_s": 10,
+    "drain_s": 10
+  },
+  {
+    "id": "scale-100-burst",
+    "args": [
+      "--scenario",
+      "scale",
+      "--devices",
+      "100",
+      "--load",
+      "burst",
+      "--duration-s",
+      "45",
+      "--layout",
+      "dense"
+    ],
+    "playing_area_m": [
+      10,
+      10
+    ],
+    "warmup_after_admission_s": 10,
+    "drain_s": 10
+  },
+  {
+    "id": "scale-100-heavy",
+    "args": [
+      "--scenario",
+      "scale",
+      "--devices",
+      "100",
+      "--load",
+      "heavy",
+      "--duration-s",
+      "45",
+      "--layout",
+      "dense"
+    ],
+    "playing_area_m": [
+      10,
+      10
+    ],
+    "warmup_after_admission_s": 10,
+    "drain_s": 10
+  }
+]

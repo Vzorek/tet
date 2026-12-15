@@ -1,0 +1,11 @@
+experiment,scenario,policy,population,seed,path,completed_run,status,operation_groups,counters_present
+propagation,grid,adaptive,50,101,pilot-grid-50/101,1,ok,79,1
+propagation,line,adaptive,12,101,pilot-line-12/101,1,ok,36,1
+ttl,moving,adaptive,12,101,pilot-mobile-12-adaptive/101,1,ok,12,1
+ttl,moving,3,12,101,pilot-mobile-12-fixed3/101,1,ok,12,1
+ttl,line,6,12,101,pilot-static-12/101,1,ok,3,1
+scale,heavy,adaptive,10,3141,scale-10-heavy/3141,1,ok,4,1
+traffic,ordinary,current,20,101,traffic-current/101,1,ok,4,1
+traffic,ordinary,neither,20,101,traffic-neither/101,1,ok,4,1
+traffic,ordinary,no_app,20,101,traffic-no_app/101,1,ok,4,1
+traffic,ordinary,no_forward,20,101,traffic-no_forward/101,1,ok,4,1

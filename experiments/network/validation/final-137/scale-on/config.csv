@@ -1,0 +1,11 @@
+key,value
+scenario,scale
+layout,grid
+policy,adaptive
+load,burst
+management,current
+devices,25
+seed,137
+duration_s,15
+observer,1
+packages,"build/network-eval/packages"

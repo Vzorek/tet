@@ -1,0 +1,9 @@
+experiment,scenario,policy,population,seed,path,completed_run,status,operation_groups,counters_present
+traffic,burst,current,50,101,traffic-burst-current/101,1,ok,4,1
+traffic,burst,neither,50,101,traffic-burst-neither/101,1,ok,4,1
+traffic,burst,no_app,50,101,traffic-burst-no_app/101,1,ok,4,1
+traffic,burst,no_forward,50,101,traffic-burst-no_forward/101,1,ok,4,1
+traffic,ordinary,current,20,101,traffic-current/101,1,ok,4,1
+traffic,ordinary,neither,20,101,traffic-neither/101,1,ok,4,1
+traffic,ordinary,no_app,20,101,traffic-no_app/101,1,ok,4,1
+traffic,ordinary,no_forward,20,101,traffic-no_forward/101,1,ok,4,1

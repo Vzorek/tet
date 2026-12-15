@@ -1,0 +1,11 @@
+key,value
+scenario,propagation
+layout,line
+policy,adaptive
+load,ordinary
+management,current
+devices,10
+seed,137
+duration_s,12
+observer,1
+packages,"build/network-eval/packages"

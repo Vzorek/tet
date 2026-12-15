@@ -38,6 +38,7 @@ inline double frame_air_us(std::size_t bytes) {
 /// What a device put on the air.
 struct Air {
     std::size_t _sent = 0;  ///< Frames, forwarded ones included.
+    std::size_t _local = 0; ///< Raw submissions whose mesh origin is this radio.
     std::size_t _bytes = 0; ///< Their payloads, without the mesh's header.
     double _air = 0;        ///< Their airtime, in µs (`frame_air_us`).
 };
@@ -61,6 +62,9 @@ class CountingRadio {
 
     bool broadcast_raw(std::span<const std::uint8_t> frame) {
         ++m_air._sent;
+        // A gateway can also transmit as an alias. The radio experiments have no aliases.
+        if (const auto packet = disnet::mesh::decode(frame); packet && packet->id.origin == my_address())
+            ++m_air._local;
         m_air._bytes += frame.size() - std::min(frame.size(), disnet::mesh::header_bytes);
         m_air._air += frame_air_us(frame.size());
         return m_radio.broadcast_raw(frame);

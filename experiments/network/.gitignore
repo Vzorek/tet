@@ -1,0 +1,4 @@
+!build.sh
+# The dataset, kept outside the repository (datasets/README.md), and the analysis input it expands to.
+/datasets/network-raw.tar.xz
+/raw/

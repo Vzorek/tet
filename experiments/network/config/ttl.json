@@ -1,0 +1,152 @@
+[
+  {
+    "id": "ttl-line-12-adaptive",
+    "args": [
+      "--scenario",
+      "ttl",
+      "--layout",
+      "line",
+      "--devices",
+      "12",
+      "--policy",
+      "adaptive",
+      "--duration-s",
+      "600"
+    ]
+  },
+  {
+    "id": "ttl-line-12-3",
+    "args": [
+      "--scenario",
+      "ttl",
+      "--layout",
+      "line",
+      "--devices",
+      "12",
+      "--policy",
+      "3",
+      "--duration-s",
+      "600"
+    ]
+  },
+  {
+    "id": "ttl-line-12-6",
+    "args": [
+      "--scenario",
+      "ttl",
+      "--layout",
+      "line",
+      "--devices",
+      "12",
+      "--policy",
+      "6",
+      "--duration-s",
+      "600"
+    ]
+  },
+  {
+    "id": "ttl-line-12-10",
+    "args": [
+      "--scenario",
+      "ttl",
+      "--layout",
+      "line",
+      "--devices",
+      "12",
+      "--policy",
+      "10",
+      "--duration-s",
+      "600"
+    ]
+  },
+  {
+    "id": "ttl-line-12-16",
+    "args": [
+      "--scenario",
+      "ttl",
+      "--layout",
+      "line",
+      "--devices",
+      "12",
+      "--policy",
+      "16",
+      "--duration-s",
+      "600"
+    ]
+  },
+  {
+    "id": "ttl-moving-12-adaptive",
+    "args": [
+      "--scenario",
+      "ttl",
+      "--layout",
+      "moving",
+      "--devices",
+      "12",
+      "--policy",
+      "adaptive",
+      "--duration-s",
+      "2040"
+    ]
+  },
+  {
+    "id": "ttl-moving-12-3",
+    "args": [
+      "--scenario",
+      "ttl",
+      "--layout",
+      "moving",
+      "--devices",
+      "12",
+      "--policy",
+      "3",
+      "--duration-s",
+      "2040"
+    ]
+  },
+  {
+    "id": "ttl-moving-12-6",
+    "args": [
+      "--scenario",
+      "ttl",
+      "--layout",
+      "moving",
+      "--devices",
+      "12",
+      "--policy",
+      "6",
+      "--duration-s",
+      "2040"
+    ]
+  },
+  {
+    "id": "ttl-moving-12-10",
+    "args": [
+      "--scenario",
+      "ttl",
+      "--layout",
+      "moving",
+      "--devices",
+      "12",
+      "--policy",
+      "10",
+      "--duration-s",
+      "2040"
+    ]
+  },
+  {
+    "id": "ttl-moving-12-16",
+    "args": [
+      "--scenario",
+      "ttl",
+      "--layout",
+      "moving",
+      "--devices",
+      "12",
+      "--policy",
+      "16",
+      "--duration-s",
+      "2040"
+    ]
+  }
+]

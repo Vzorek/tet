@@ -1,0 +1,23 @@
+{
+  "case": "traffic-current",
+  "configuration_check": "all values equal after omitting the packages path",
+  "equal_measurement_csv_sha256": {
+    "acquisition.csv": "4304acea26ea12a85fa40d672fa70dd234ca19f8189da8fa7c122555f200a3dd",
+    "counters.csv": "60f2f03df91ae5b0e4b5e36184bbedb6f1a93379068ac53163ccb962845b692b",
+    "radio_bins.csv": "8c0043f8f0249bdcbf237cc2e0ee0db326e0ccec59020bbd2c76b71448363004",
+    "radio_classes.csv": "51d6e396a9eb153606bf8857f1f293f3536322904a5833669573fe77e23aa0aa",
+    "radio_deliveries.csv": "cfb1c4d71e35cf893bfaf8d115e14cdad006bf77bc2753c862157cde43d8e14a",
+    "radio_messages.csv": "d675c5ca6ec0462d8b61facd1d8042987b44f03159b0aff93d35432c43b8252f",
+    "traffic_classes.csv": "932ce26f60a338dcee390c633cf63311c693ca10a875fd639e1521e0ffab0c17",
+    "traffic_events.csv": "e913e886d98a26980495d50bf5ae5cf751b7130063b43c552433181cb5dc0079",
+    "traffic_operations.csv": "46b0e4cf1d9645ca2c6cb3caf82efec129368beec67ed7de7472af160da33319",
+    "window.csv": "745064912326ae5eccb7ccb84650c18c72c7c43bac46b117b9619b32a1476168"
+  },
+  "exit_code": 0,
+  "matching_input_sha256_count": 21,
+  "package_sha256": "0b62b3460f8a5d271c418315ad929bbc1d3f2cba152c824124c2a1fed6580857",
+  "rebuild_binary": "743317cfe40523463decb0d9436f9aea020cad8ce197b7b11830fe109cf6a086",
+  "seed": 101,
+  "source_snapshot": "c191de69fa92327ba6af632ea77b64a59d415300",
+  "study_binary": "2d6105766d46c64a80c63bed6ed3bb14c45cb4fc2324d2cf67639e0a3927de61"
+}
