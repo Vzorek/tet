@@ -25,8 +25,6 @@ interface Mutator {
    * `TET_PBT_KNOWN=1`, or it names the finding (`TET_PBT_KNOWN=F2,F4`). Its saved failure in test/fixtures/pbt/ names the finding too.
    */
   known?: string;
-  /** A finding, as `known`, that shows only beside another mistake: then the mistake is left out the same way. */
-  knownWithOthers?: string;
   /**
    * Made only alone: a mistake after which the build reads nothing more of the class (its name), or one that moves a
    * field that another mistake's text names.
@@ -191,7 +189,7 @@ export const mutators: readonly Mutator[] = [
     },
   },
   {
-    kind: "timer that nothing starts", stage: "rules", knownWithOthers: "F4",
+    kind: "timer that nothing starts", stage: "rules",
     apply(game, choose, mark) {
       const cls = pickClass(game, choose, c => numbers(c).length > 0);
       if (!cls) return undefined;
@@ -327,7 +325,7 @@ export function mutate(game: Game, picks: readonly number[], kinds: readonly num
   let at = 0;
   const choose = (n: number) => picks[at++ % picks.length] % n;
   const pool = mutators.filter(m => (!stages || stages.includes(m.stage)) && (!m.known || knownMade(m.known)) &&
-    (!m.alone || kinds.length === 1) && (!m.knownWithOthers || kinds.length === 1 || knownMade(m.knownWithOthers)));
+    (!m.alone || kinds.length === 1));
   for (const [i, kind] of kinds.entries()) {
     const mutator = pool[kind % pool.length];
     const mark = `mutation${i}`;

@@ -320,6 +320,32 @@ p.on("e", p.state.local.a.add(1))${used};` + tail;
     ["p.state.local.b.add(1)"]);
 });
 
+test("a refused rule hides no other error, and no error follows from it", async () => {
+  const add = "p.state.local.a.add(1)";
+  const duplicate = `p.on("e", ${add});\np.on("e", p.state.local.b.add(1));\n`;
+  const idle = `const idle = p.timer("idle");\np.on(idle, ${add});\n`;
+  const said = async (body: string, files = {}) => (await refusals(head.replace("guards,", "guards, run, seconds, transaction, defineGame, Bounded,") + body + tail, files))
+    .map(item => item.message.split(/[:,.] /)[0]).sort();
+  const twice = 'Duplicate event "e"', nothing = 'Nothing starts the timer "idle"';
+  assert.deepEqual(await said(duplicate + idle), [twice, nothing]);
+  // Started by the refused rule alone, or maybe by a callback that takes the api.
+  assert.deepEqual(await said(`p.on("e", ${add});\nconst idle = p.timer("idle");\np.on("e", idle.start(seconds(5)));\np.on(idle, ${add});\n`), [twice]);
+  assert.deepEqual(await said(`${duplicate}${idle}p.on("f", run(({ api }) => { api.timers.idle.start(5000); }));\n`), [twice]);
+  assert.deepEqual(await said(`${duplicate}${idle}p.on("f", run(({ local }) => { local.a += 1; }));\n`), [twice, nothing]);
+  // The timer's own rule is refused: what starts it is right, and that nothing does is an error too.
+  const wrong = `const idle = p.timer("idle");\np.on(idle, p.state.local.a.add(-1));\n`;
+  const amount = (await said(`${wrong}p.on("e", idle.start(seconds(5)));\n`));
+  assert.equal(amount.length, 1);
+  assert.deepEqual(await said(wrong), [...amount, nothing].sort());
+  // A response that is refused, beside a rule that is, and what a partial root cannot have.
+  const bad = `p.on("buy", transaction({ onPart: "assumeFailed" }).request(p.state.local.a.subtract(1))
+  .response([p.state.local.b.add(1), p.state.local.b.add(-1)])).precondition(p.near);\n`;
+  assert.deepEqual(await said(duplicate + bad), [...amount, twice].sort());
+  assert.deepEqual(await said(`const game = defineGame({ state: { global: { hp: Bounded({ min: 0, max: 9 }, 9) } } });
+${duplicate}p.on("f", ${add}).precondition(game.state.global.hp.atMost(3));\n`),
+    [twice, 'A game with a partial root cannot have Bounded "hp" of the game'].sort());
+});
+
 test("an invariant's function from a let is refused: the root would run its declaration's text", async () => {
   const invariant = (declaration: string) => `import { definePackage, deviceClass, Flag, number } from "./authoring.js";
 export const p = deviceClass({ name: "p", state: { local: { a: number({ min: 0, max: 100 }, 0) } } });

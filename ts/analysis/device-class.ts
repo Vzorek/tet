@@ -3549,19 +3549,24 @@ function readClasses(
     // fields, so replay, checkpoints and recovery carry it like any state. 0 means nothing is pending.
     const dueFields = new Map<string, number>();
     let nextFieldCode = Math.max(0, ...[...game.fields, ...game.targets].map(item => item.fieldCode ?? 0));
+    const dueField = (timer: string) => {
+      // Field names a designer declares cannot contain "__", so this name never collides with a declared one.
+      game.fields.push({
+        name: `${timer}__due`, scope: "local", section: "state", initializer: { kind: "literal", value: 0 },
+        ownerClass: game.classInfo!.code, fieldCode: ++nextFieldCode, codecKind: "number", min: 0, max: maxU32, value: 0,
+      });
+      dueFields.set(timer, game.fields.length);
+    };
     for (const name of names) forEvent(name, () => {
       const uses = (dependencies.get(name)?.guards ?? []).filter((guard): guard is Call => guardKind(guard) === "due");
       if (!uses.length || dueFields.has(eventOf(name))) return;
-      // Field names a designer declares cannot contain "__", so this name never collides with a declared one.
-      game.fields.push({
-        name: `${eventOf(name)}__due`, scope: "local", section: "state", initializer: { kind: "literal", value: 0 },
-        ownerClass: game.classInfo!.code, fieldCode: ++nextFieldCode, codecKind: "number", min: 0, max: maxU32, value: 0,
-      });
+      dueField(eventOf(name));
       if (game.fields.length > maxEntries) {
         fail(uses[0], `At most ${maxEntries} scalar fields are supported per class, due times of scheduled events included.`);
       }
-      dueFields.set(eventOf(name), game.fields.length);
     });
+    // A timer whose own rule is refused has one too: a rule that starts it is not wrong for that.
+    for (const name of refusals.any ? timersByClass().get(definition)?.keys() ?? [] : []) if (!dueFields.has(name)) dueField(name);
     const scheduled = new Set<string>();
 
     // The root class's own events (organizer inputs) run on the root, where its state has one writer.
@@ -3856,9 +3861,11 @@ function readClasses(
     // Events, reactions and responses may start a timer: checked once the transactions' parts are lowered.
     return () => {
       transactionParts();
+      // Past a refusal, `unstartedTimers` tells.
+      if (refusals.any) return;
       for (const name of dueFields.keys()) {
         if (!scheduled.has(name)) {
-          attempt(() => fail(callOf(events.get(names.find(key => eventOf(key) === name)!)!.args[0])!, `Nothing starts the timer "${name}": no event, reaction or response has ${name}.start(ms).`));
+          attempt(() => failUnstarted(callOf(events.get(names.find(key => eventOf(key) === name)!)!.args[0])!, name));
         }
       }
     };
@@ -3981,23 +3988,25 @@ function readClasses(
       return lowerEvents(definition, game);
     }) };
   });
-  // Every class's rules: what the transactions' parts are read against.
-  checkpoint();
+  // Each class's parts in transactions, once every class's rules are read.
   const lowered = read.map(({ game, parts }) => {
-    attempt(() => parts!());
+    attempt(() => parts?.());
     return game;
   });
-  checkpoint();
-  for (const [label, param] of runtimeParams) changeParam(label, param);
+  // Past a refused rule, what each rule read and each declaration says is still checked; what is judged of all the rules
+  // together is not, as some are missing.
+  const whole = !refusals.any;
+  if (!whole) unstartedTimers();
+  if (whole) for (const [label, param] of runtimeParams) changeParam(label, param);
   // One setup value read as seconds by the schedule and as ms by a timer is wrong in one of them (docs/rules.md#schedule).
-  for (const [key, at] of timerKeys) {
+  for (const [key, at] of timerKeys) attempt(() => {
     const step = scheduleKeys.get(key);
-    if (!step) continue;
+    if (!step) return;
     const name = metadata.keys.find(item => item.key === key)?.name ?? String(key);
     fail(at, `Setup value "${name}" is a timer's delay here, in ms, and a time of the schedule, in seconds ` +
       `(${placeOf(nodeOf(step)).file}:${placeOf(nodeOf(step)).line}): one of them is 1000 times off. Give each its own setup value.`, setupKeyCode);
-  }
-  if (shortDelays.length) fail(shortDelays[0], `A timer's delay must be at least ${minScheduleDelay} ms: declare the param's min so.`);
+  });
+  for (const delay of shortDelays) attempt(() => fail(delay, `A timer's delay must be at least ${minScheduleDelay} ms: declare the param's min so.`));
 
   // One owner per relationship: the class whose onEnter, onLeave or tick binds another owns their
   // relationship, so the other binds it back in none of them; a class meeting its own class runs both sides. A host's
@@ -4012,7 +4021,7 @@ function readClasses(
     });
   }
 
-  markAdvertised(lowered);
+  if (whole) markAdvertised(lowered);
 
   // The package's root byte follows its kind: a game with a partial root is built for the partial-root runtime and a game with a full root asks
   // for a full root (docs/rules.md step 7).
@@ -4022,10 +4031,10 @@ function readClasses(
   }
   metadata.kind = classify();
   for (const game of lowered) game.requiredRoot = metadata.kind;
-  if (metadata.kind === "full") unmergedRules();
+  if (whole && metadata.kind === "full") unmergedRules();
   // Under a full root every record travels to the root as one uplink event.
   const uploaded = metadata.kind === "full";
-  for (const problem of frameProblems(lowered, metadata.kind)) {
+  for (const problem of whole ? frameProblems(lowered, metadata.kind) : []) {
     report(problem.node ?? exportNode, problem.code ?? frameSizeCode, problem.message, ts.DiagnosticCategory.Error);
   }
   // Only a full root holds every device's state to check them against.
@@ -4037,6 +4046,7 @@ function readClasses(
     shared: sharedValues, root: "game",
   }, invariantCalls, invariantsNode));
   oneEncounterPerBinding();
+  checkpoint();
   // An arm the author wrote that never runs: every arm of the event that takes it never does, as the arms before them
   // hold whenever they do. It is reported at its own condition, once.
   const armBindings = branchedEvents.flatMap(branched => {
@@ -4091,6 +4101,45 @@ function readClasses(
     for (const { game, code: field } of fields) {
       if (game !== root.game) (game.reactions ??= []).push({ timelineEvent: code, predicates: [], apply: [set(field)], sourceNode });
     }
+  }
+
+  /**
+   * Refuses each timer with a rule that nothing starts, of a game with a rule refused: by the calls the definition made,
+   * so that one only a refused rule starts is not refused too, nor one that a JS callback with an `api` may start. With
+   * every rule read, `lowerEvents` knows exactly.
+   */
+  function unstartedTimers(): void {
+    const started = new Map<object, Set<string>>();
+    for (const call of definition.trace.calls) {
+      const timer = call.kind === "Timer.start" ? callOf(call.owner) : undefined;
+      if (!timer) continue;
+      const names = started.get(timer.owner as object) ?? new Set();
+      started.set(timer.owner as object, names.add(String(literalOf(argOf(timer, 0)))));
+    }
+    for (const [cls, timers] of timersByClass()) {
+      const rules = definition.trace.statements.filter(call => call.owner === cls || callOf(call.owner)?.owner === cls);
+      const callbacks = [...reachedFrom(rules.flatMap(call => [...call.args, call.returned]))].map(callOf).filter(call => call?.kind === "run");
+      if (callbacks.some(call => /\bapi\b/.test(String(call!.args[0])))) continue;
+      for (const [name, timer] of timers) if (!started.get(cls)?.has(name)) attempt(() => failUnstarted(timer, name));
+    }
+  }
+
+  function failUnstarted(timer: Call, name: string): never {
+    fail(timer, `Nothing starts the timer "${name}": no event, reaction or response has ${name}.start(ms).`);
+  }
+
+  /** The timers that each class has a rule on, by name, also where that rule is refused. */
+  function timersByClass(): Map<object, Map<string, Call>> {
+    const out = new Map<object, Map<string, Call>>();
+    for (const call of definition.trace.statements) {
+      const timer = call.kind === "DeviceClass.on" ? callIn(call.args[0], "DeviceClass.timer") : undefined;
+      const name = timer && literalOf(argOf(timer, 0));
+      if (!timer || timer.owner !== call.owner || typeof name !== "string") continue;
+      const timers = out.get(call.owner as object) ?? new Map<string, Call>();
+      out.set(call.owner as object, timers);
+      if (!timers.has(name)) timers.set(name, timer);
+    }
+    return out;
   }
 
   /**

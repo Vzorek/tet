@@ -3,7 +3,6 @@
  "found": "Mutation \"timer that nothing starts\" (`const idle0 = c0.timer(\"idle0\");`, /game.ts 1089-1121) gives no error GAME1003 there; it is reported elsewhere: GAME1003 /game.ts:14:1 Duplicate event \"e0\": a class has one rule for each event. Give this one another name, or join the two with guards()..",
  "seed": 7,
  "path": "8:1:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:5",
- "known": "F4",
  "value": {
   "game": {
    "root": "partial",
