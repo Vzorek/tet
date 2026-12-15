@@ -71,6 +71,8 @@ export const bundleFormat = 'tet-bundle';
 export const bundleVersion = 2;
 /// The largest package a root takes (docs/storage.md#package), and the largest map picture a workspace keeps.
 const packageLimit = 65536, pictureLimit = 32768;
+/// The largest names table, as the workspace keeps one (admin/src/core.cpp).
+export const namesLimit = 16384;
 /// The largest bundle that opens, in bytes (docs/setups.md#bundles).
 export const bundleLimit = 4 << 20;
 /// What a file too large to be opened as a bundle says.
@@ -149,6 +151,12 @@ function setupOf(setup, at) {
   return out;
 }
 
+/// A build's names table as the page takes it (docs/compiler.md), of `game`, the package's bytes, and `names`, its lines; '' without any.
+export async function namesTable(game, names) {
+  if (!names) return '';
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', game.slice()));
+  return `TETNAMES1 ${Array.from(digest, b => b.toString(16).padStart(2, '0')).join('')}\n${names}`;
+}
 /// The bundle of `game`, a package's bytes, and `setups` (each as `setupOf` takes it), as the text of its file.
 export function writeBundle({ game, setups = [] }) {
   if (!(game instanceof Uint8Array) || !game.length || game.length > packageLimit) throw new Error('A game is at most 64 KiB and not empty.');

@@ -84,7 +84,7 @@ Start and Pause for now are sent until the root's status shows them done (`retri
 
 ## Where things are kept
 
-- **In the workspace**: setups with their [map icons](admin.md#map-icons), maps with their pictures, names of games' values.
+- **In the workspace**: setups with their [map icons](admin.md#map-icons), maps with their pictures, [names](admin.md#names) of the values of 8 builds, the newest given (`save-names` in `src/core.cpp`).
 - **In the root's notes of the setup** (`Notes`, written by `say` in `src/root.cpp` and by `link`): classes given by hand, places, nicknames.
 - **In the browser**: nicknames for one session, unsaved edits, language, colours.
 

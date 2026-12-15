@@ -1,4 +1,4 @@
-import { ago, askRoot, countWarnings, cut, errorText, eventName, heardText, icons, initLive, language, locale, noRootText, openTrouble, renderMap, renewing, sharedName, shortName, t, texts, translate, warnings, withoutClass } from './live.js';
+import { ago, askRoot, countWarnings, cut, errorText, eventName, heardText, icons, initLive, language, locale, noRootText, openTrouble, renderMap, renewing, saveNames, sharedName, shortName, t, texts, translate, warnings, withoutClass } from './live.js';
 import { base64, bundleLimit, bytesOf as fromBase64, followAll, fromBuilt, fromBundled, isBundle, readBundle, revisionFor, same, toBundled, writeBundle } from './setups.js';
 /// In a page built to work without a service, the root is at this computer's USB (docs/admin-internals.md).
 const usb = 'offline' in document.documentElement.dataset ? await import('./usb.js') : null;
@@ -1433,7 +1433,7 @@ async function pauseSession() { if (await ask($('tool-play'), t('pauseQ', { name
 /// the game's first setup as Prepare left it, and starts as a test session. What is on the root goes only once agreed to: a real game always
 /// asks, a test session that was played asks unless told not to ask again. Returns whether the test session runs.
 const testsKey = 'tet-test-sessions', quietKey = 'tet-discard-tests';
-async function run({ artifact, setups = [] }) {
+async function run({ artifact, setups = [], names = '' }) {
   await free();
   if (!observedRoot) await look(false, true);
   if (!observedRoot) { location.hash = 'prepare'; notice(t('runConnect'), true); return false; }
@@ -1454,7 +1454,7 @@ async function run({ artifact, setups = [] }) {
   // The root plays the newest revision of a game; of two of one revision, either.
   const playing = rootGames.games.find(game => game.selected && game.name === selectedPackage.name);
   if (playing?.id !== selectedPackage.id) { notice(t('otherBuild', { name: selectedPackage.name, n: selectedPackage.revision }), true); return false; }
-  const made = await gameSetups(setups);
+  const unnamed = await withoutNames(names), made = await gameSetups(setups);
   if (!made) return false;
   let setup = made.find(Boolean) ?? state.setups.find(s => s.game === selectedPackage.name && !s.info.trim() && !s.assignments.trim() && !s.cards.trim());
   if (!setup) {
@@ -1477,9 +1477,12 @@ async function run({ artifact, setups = [] }) {
   kept.set(testsKey, JSON.stringify([...tests.filter(key => key !== sessionKey()), sessionKey()].slice(-20)));
   if (!await rootCommand('start')) return false;
   location.hash = 'map';
-  notice(t('testStarted'));
+  notice(unnamed || t('testStarted'), !!unnamed);
   return true;
 }
+/// Keeps the names of a game that was just installed (docs/admin.md#names). Returns what to say if they cannot be kept, once all else is
+/// done: the game plays without them.
+async function withoutNames(names) { return !names || await saveNames(names) ? '' : t('namesNotKept', { error: said }); }
 /// Deletes the test sessions that `which` picks, with their runs, but the one on the root: one test session of a setup stays, so that
 /// Build and run does not fill the workspace (docs/app.md#build-and-run). Returns whether all of them went.
 async function dropTests(which) {

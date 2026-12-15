@@ -10,7 +10,7 @@ npm run compile --prefix ts
 node ts/dist/analysis/game-build-cli.js --project ts/games/ghostbuster/tsconfig.json --out-dir out
 ```
 
-`out/package.bin` is the game, `out/names.txt` the names of its values, and `out/setup-<number>.json` each of its setups, when its `tsconfig.json` includes them.
+`out/package.bin` is the game, `out/names.txt` the [names](admin.md#names) of its values, and `out/setup-<number>.json` each of its setups, when its `tsconfig.json` includes them.
 
 ## Steps
 

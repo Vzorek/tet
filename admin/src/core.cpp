@@ -1205,19 +1205,19 @@ Result execute(std::string_view snapshot, std::string_view command) {
             if (!removed)
                 throw std::runtime_error("Select an existing map");
         } else if (op == "save-names") {
-            // Adds a build's names table, or replaces the one kept for the same game.
-            if (f.size() != 3)
+            // Adds a build's names table, the newest, in place of the one kept for the same game. Each changed build is a
+            // new game, so the oldest table makes room, but not the one of `playing`, the game on the root.
+            if (f.size() != 3u + f.contains("playing"))
                 throw std::runtime_error("Unexpected fields");
 
             Names names{names_game(f.at("names")), f.at("names")};
-            auto same = std::find_if(state.names.begin(), state.names.end(),
-                                     [&](const auto& n) { return n.game == names.game; });
-            if (same != state.names.end())
-                *same = std::move(names);
-            else if (state.names.size() == max_names)
-                throw std::runtime_error("Names table limit reached");
-            else
-                state.names.push_back(std::move(names));
+            std::erase_if(state.names, [&](const auto& n) { return n.game == names.game; });
+            if (state.names.size() == max_names)
+                state.names.erase(std::ranges::find_if(state.names, [&](const auto& n) {
+                    return !f.contains("playing") || n.game != f.at("playing");
+                }));
+
+            state.names.push_back(std::move(names));
         } else if (op == "save-icons") {
             // A setup's map icons, and those of the sessions made from it: a new session starts with them.
             if (f.size() != 4)

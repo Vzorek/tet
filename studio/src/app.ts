@@ -29,10 +29,11 @@ export interface SimulatedGame {
   bundle?: string;
 }
 
-/** A built game for the real root: the package as hex, and its setups as `tet build` writes them. */
+/** A built game for the real root: the package as hex, its setups as `tet build` writes them, and its names table (docs/admin.md#names). */
 export interface BuiltGame {
   artifact: string;
   setups: unknown[];
+  names: string;
 }
 
 /** What the admin page offers the app that holds it (`tetPage` in admin/web/app.js). */

@@ -121,6 +121,33 @@ int main(int argc, char** argv) {
     auto replaced = execute(named.snapshot, "op=save-names&revision=1&names=" + encoded(newer));
     assert(replaced.changed && has(replaced, "\"names\":[\"0123456789abcdef\"]"));
     assert(execute(replaced.snapshot, "op=names&game=0123456789abcdef").artifact == newer);
+    // Eight are kept. The ninth takes the place of the oldest, but not of the game that is playing; saved again, one is the newest.
+    const auto game = [](char n) { return std::string(15, '0') + n; };
+    const auto listed_names = [&](std::string_view games) {
+        std::string out = "\"names\":[";
+        for (const char n : games)
+            out += (out.back() == '[' ? "\"" : ",\"") + game(n) + "\"";
+
+        return out + "]";
+    };
+    Result kept{};
+    int n_saved = 0;
+    const auto keep = [&](char n, const std::string& more = "") {
+        const auto revision = std::to_string(n_saved++);
+        kept = execute(kept.snapshot, "op=save-names&revision=" + revision + "&names=" +
+                                          encoded("TETNAMES1 " + game(n) + std::string(48, 'a') + "\n") + more);
+        assert(kept.changed);
+    };
+    for (const char n : std::string("12345678"))
+        keep(n);
+
+    assert(has(kept, listed_names("12345678")));
+    keep('9', "&playing=" + game('1'));
+    assert(has(kept, listed_names("13456789")));
+    keep('3');
+    assert(has(kept, listed_names("14567893")));
+    keep('a');
+    assert(has(kept, listed_names("4567893a")));
     for (const std::string& invalid :
          std::vector<std::string>{"", "class 1 pack\n", "TETNAMES1 0123\n", "TETNAMES1 " + digest + "\nfield 1 2 x\n",
                                   "TETNAMES1 " + digest + "\nvalue 1 x charge\n",

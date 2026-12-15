@@ -142,7 +142,7 @@ next seconds, as the root moves the steps after one as it passes through its sch
 
 **Provisioning**, the card with a pencil, is for preparing devices and cards while the game is paused: before it starts, or between its parts. No rules run, and devices show their provisioning screen. Press it again to go back to the pause. Both ask first. **Start** waits until then.
 
-To set values, open the box of a device, or of a card held to a reader: each value has a field. Fill in those to change and press the tick. A partial root names values only with the file of names, under **More**.
+To set values, open the box of a device, or of a card held to a reader: each value has a field. Fill in those to change and press the tick. A partial root names values only with the game's [names](#names).
 
 ## Watch
 
@@ -150,12 +150,29 @@ The list on the left shows who plays. One not heard for a minute shows how long 
 
 The map shows where devices are. A square stays in its place. A circle walks; it is drawn at the last square it met, and fades as time passes. A device with a [map icon](#map-icons) is drawn as its icon instead.
 
-Press a dot to see its state. Without a file of names, added under **More**, its values are only numbered. The pencil gives it a nickname for this session.
+Press a dot to see its state. Without the game's [names](#names), its values are only numbered. The pencil gives it a nickname for this session.
 
 NOTE: the state of devices, and where they walk, show only in a game with a full root. Under a partial root the list says so, calmly,
 and counts the devices that its root says joined.
 
 A game with a full root needs a root that can be one: an S3 root, or this computer, with a gateway at its USB. Pressing such a game on another root says so. When the root runs in the service, a bell says when its board is unplugged: the game goes on, but the root hears nobody until the board is back.
+
+## Names
+
+The page shows the fields, events and classes of a game by the names its author gave them. The package and the devices hold no names:
+they are for this page alone. So they come beside the game:
+
+- **▶** in [the app](app.md#build-and-run) gives them to the page with the game.
+- For a game installed from its file, add the file of names under **More** in **Game**: `names.txt`, which the
+  [compiler](compiler.md) writes.
+
+Without names the game plays the same, and the page numbers its values, *field 0*, and its events. Each build has names of its own:
+those of another build do not fit it, so a changed game needs its new file. The page keeps the names of 8 builds and drops the oldest for a
+new one, but not those of the game on the root.
+
+A table of names is at most 16 KiB. One larger, or that is no table of names, is refused, whichever way it comes
+(`names_game` in `admin/src/core.cpp`). If **▶** brings names that cannot be kept, the page says
+so, and the game is made ready all the same (`withoutNames` in `admin/web/app.js`).
 
 ## Change
 

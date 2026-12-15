@@ -34,7 +34,7 @@ devices*, the plug. The caret beside it, or **Build → Simulated devices / Real
   (`/api/root`, `/api/host`), or, on the site, a board at the browser's USB over Web Serial. A host without the admin page beside it,
   such as Studio's development server, offers only simulated devices.
 
-Both are the same page and show the same: a device is a dot on the map, or the [map icon](admin.md#map-icons) that Prepare gave it,
+Both are the same page and show the same, with the same names of the game's values ([names](admin.md#names)): a device is a dot on the map, or the [map icon](admin.md#map-icons) that Prepare gave it,
 and pressing it shows its game state in its box. Nothing draws what a device shows: a render [calls its board](screens.md#what-a-device-can-do),
 and the simulated board only keeps the calls.
 
@@ -49,7 +49,7 @@ and the simulated board only keeps the calls.
   They are not what **▶** plays: their rows are for real boxes, so most simulated devices would have no class. Made ready by hand, a
   setup reaches the simulated devices whose `identifier` its rows name. The workspace has room for 16 setups, *Scenario* included: the
   page's notice names those of the game's own that did not fit, at every **▶** until they do.
-- **Real devices**: the page installs the build on the root, takes the game's setups (below), makes the first one ready in a test
+- **Real devices**: the page installs the build on the root, keeps the names of its values ([names](admin.md#names)), takes the game's setups (below), makes the first one ready in a test
   session, `<setup> · test`, and starts it (`tetPage.run` in `admin/web/app.js`). Without a root, it opens Prepare and asks to
   connect one. A test session that runs is paused first.
 

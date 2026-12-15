@@ -27,7 +27,7 @@ import type { RuntimePackage } from "../../ts/analysis/runtime-package";
 import { formatSizes } from "../../ts/analysis/package-size";
 import { IsolatedWorker } from "../simulator/isolated.js";
 import { adapterFile, buttonsOf, valuesOf } from "../simulator/game.js";
-import { bundleLimit, bundleTooLarge, readyFirst, withRevision, writeBundle } from "../../admin/web/setups.js";
+import { bundleLimit, bundleTooLarge, namesTable, readyFirst, withRevision, writeBundle } from "../../admin/web/setups.js";
 import "./style.css";
 // On the site, the app keeps itself for use offline, and its service worker isolates it, as the compiler needs; the first visit is
 // isolated once that worker is there (docs/flasher.md#the-site).
@@ -584,7 +584,7 @@ async function play(): Promise<boolean> {
   if (!packageBytes || builtSources !== sources()) return false;
   if (on === "real") {
     try {
-      await app.run({ artifact: hexOf(packageBytes), setups: builtSetups });
+      await app.run({ artifact: hexOf(packageBytes), setups: builtSetups, names: await namesTable(packageBytes, fieldNames) });
     } catch (e) {
       status(String(e), true);
       return false;
@@ -632,15 +632,7 @@ async function play(): Promise<boolean> {
     const game = {
       name: project.name,
       hex: hexOf(bytes),
-      names:
-        "TETNAMES1 " +
-        hexOf(
-          new Uint8Array(
-            await crypto.subtle.digest("SHA-256", bytes.slice().buffer),
-          ),
-        ) +
-        "\n" +
-        fieldNames,
+      names: await namesTable(bytes, fieldNames),
       buttons,
       scenario: played(project.files["scenario.json"]),
       players: players.code,

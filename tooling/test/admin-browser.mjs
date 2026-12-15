@@ -2,7 +2,7 @@
 // device at the USB with its switch, nothing asked as the page opens, its role changed only once the organizer has
 // agreed (as the root, the gateway, and the gateway that plays), the next device plugged in in its place, and a root that is unplugged waited for, or given up. Then Build and run, 40 times, each with a changed setup, on this computer as
 // the root: the workspace does not fill up (docs/app.md#build-and-run). Then ▶ in the app on real devices, and again after the game changed:
-// the build takes the next revision, which game.build.json then says, and the root plays it. Then the lasting
+// the build takes the next revision, which game.build.json then says, and the root plays it; a device's value shows by its name. Then the lasting
 // timeline events underway (docs/admin.md#schedule), on this computer as the root: one made a minute longer, one ended, and the
 // root's refusal of one that ended meanwhile.
 import assert from "node:assert/strict";
@@ -180,7 +180,8 @@ try {
     await page.locator("#tool-connect.on").waitFor({ timeout: 15000 });
     const { file: _, ...setup } = built.setups[0];
     const artifact = Buffer.from(built.packageBytes).toString("hex");
-    const run = (i) => page.evaluate((game) => tetPage.run(game), { artifact, setups: [{ ...setup, name: "Trail " + i }] });
+    const run = (i) => page.evaluate((game) => tetPage.run(game), {
+      artifact, setups: [{ ...setup, name: "Trail " + i }], ...(i === 40 && { names: "no names table" }) });
     const asking = page.locator(".ask[role=alertdialog]");
     for (let i = 1; i <= 40; ++i) {
       const ran = run(i);
@@ -193,6 +194,8 @@ try {
       assert.equal(await ran, true, "run " + i + ": " + (await page.locator("#notice").textContent()));
       await page.locator("#bar.running", { hasText: "Trail " + i + " · test" }).waitFor();
     }
+    // Names that the workspace cannot keep are said, and the game plays without them.
+    await page.locator("#notice.error", { hasText: "its names could not be kept" }).waitFor();
     // One setup, and one test session of it, the last.
     const { state } = await (await fetch(host.origin + "/api/workspace")).json();
     assert.deepEqual(state.setups.map((s) => s.name), ["Trail 40"]);
@@ -239,6 +242,21 @@ try {
     await running.waitFor({ timeout: 120000 });
     assert.deepEqual(await catalog(), [["game", 1]]);
     assert.equal(await revision(), 1);
+
+    // The game's names came with it: a player that the root says it has shows its values by them, not by numbers.
+    const { names } = await runProject((await new Workspace(root).read()).project, { names: true });
+    const [, type, code, value] = names.split("\n").map((line) => /^value (\d+) (\d+) (\w+)$/.exec(line))
+      .find((found) => found && !names.includes(`param ${found[1]} ${found[2]}`));
+    await page.route("**/api/root", async (route) => {
+      if (new URLSearchParams(route.request().postData()).get("op") !== "live") return route.continue();
+      const reply = await route.fetch(), live = await reply.json();
+      live.devices.push({ id: "0b0000000001", class: Number(type), kind: "member", heard: 100, admitted: 1, broken: false, values: ["41"] });
+      live.classes[type] = { fields: [{ code: Number(code), kind: 0, scope: "" }], components: [] };
+      await route.fulfill({ response: reply, json: live });
+    });
+    await real.locator("#live-devices", { hasText: value + "=41" }).waitFor({ timeout: 30000 });
+    assert.doesNotMatch(await real.locator("#live-status").innerText(), /no names/);
+    await page.unroute("**/api/root");
 
     // Changed, of the same revision, it takes the next one, which game.build.json says, and the root plays it.
     await page.locator("#modes [data-mode=editor]").click();
