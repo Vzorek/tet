@@ -478,11 +478,11 @@ test("the offer and the responder's ending must fit one frame", () => {
   });
   assert.equal(partialFrames.offerFixedBytes + 4 * 4, 34, "four u32 data values always fit an offer");
   assert.deepEqual(frameProblems([side("initiator", 4, 0)], "partial"), []);
-  // 64 fixed bytes, the words among them, and 4 a u32 physical value: 340 fit one uplink event's 1,427 bytes (1,424),
-  // 341 do not (1,428), as a full root gets the record whole.
+  // 66 fixed bytes, the words among them, and 4 a u32 physical value: 340 fit one uplink event's 1,427 bytes (1,426),
+  // 341 do not (1,430), as a full root gets the record whole.
   assert.deepEqual(frameProblems([side("responder", 4, 340)], "partial"), []);
   const [problem] = frameProblems([side("responder", 4, 341)], "partial");
-  assert.match(problem.message, /The response of responder to transaction "t" in its ending \(R record\) may take 1428 bytes \(64 fixed \+ 1364/);
+  assert.match(problem.message, /The response of responder to transaction "t" in its ending \(R record\) may take 1430 bytes \(66 fixed \+ 1364/);
 });
 
 test("a responder does not hear its initiators: it resends an accept without knowing whether one is near", async () => {
