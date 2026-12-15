@@ -92,15 +92,16 @@ await journey("changing-a-game", "Changing a game mid-work", async (j) => {
 
     await at.link("Eva", "mill");
     await at.agree("Change");
-    await notice.filter({ hasText: "Eva" }).waitFor();
-    await shot(page, "Eva as a mill");
-    if (await game.locator("#notice-details summary").isVisible()) {
-      await game.locator("#notice-details summary").click();
-      await shot(page, "Why not");
-      text("why", await game.locator("#toast").innerText());
-    }
-    await page.keyboard.press("Escape");
-    if (await game.getByRole("checkbox", { name: "Choose Eva", exact: true }).isChecked()) await game.getByRole("checkbox", { name: "Choose Eva", exact: true }).uncheck();
+    // The setup made from the scenario says no power for another mill, and Prepare has no field to give one.
+    await notice.filter({ hasText: "Not given to Eva." }).waitFor();
+    await shot(page, "Eva cannot be a mill");
+    await game.locator("#notice-details summary").click();
+    await shot(page, "Why not");
+    const why = await game.locator("#toast").innerText();
+    assert.match(why, /class mill requires setup key power/);
+    text("Why not", why);
+    await game.locator("#notice-close").click();
+    await game.getByRole("checkbox", { name: "Choose Eva", exact: true }).uncheck();
     await game.getByRole("checkbox", { name: /^Choose (A )?Ann$/ }).check();
     await game.locator("#give").getByRole("button", { name: /^Map icon/ }).click();
     await game.getByRole("button", { name: "Give them this icon" }).click();
@@ -323,6 +324,9 @@ await journey("changing-a-game", "Changing a game mid-work", async (j) => {
     await realForm(6);
     assert.match(await realRows.first().innerText(), /changed here/i);
     await shot(page, "Changed here");
+    for (let i = 0; i < 2; ++i) await real.locator("#theme").click();
+    await shot(page, "The same in dark colours");
+    await real.locator("#theme").click();
     await edit("game.ts", source + "\n// Ready for the evening.\n");
     await pressBuild(); await built();
     await at.mode("Prepare");
@@ -348,11 +352,12 @@ await journey("changing-a-game", "Changing a game mid-work", async (j) => {
   }, async ({ shot }) => {
     await realForm(6);
     await edit("setup.ts", replaced(organizer, ["stormLoss: 4", "stormLoss: 5"]));
-    await pressBuild(); await built();
+    // The page says it at once and for some seconds only, while the author still looks at the Editor, where nothing is said.
+    const said = real.locator("#notice", { hasText: "changed, so what was changed here was dropped." }).waitFor({ state: "attached", timeout: 120_000 });
+    await pressBuild(); await built(); await said;
     await shot(page, "Built, in the Editor");
     await at.mode("Prepare");
-    await shot(page, "Prepare afterwards");
-    console.log("NOTICE", await real.locator("#notice").innerText());
+    await shot(page, "Prepare right afterwards");
     assert.equal(await realForm(), "stormLoss=5");
     assert.doesNotMatch(await realRows.first().innerText(), /changed here/i);
   });
