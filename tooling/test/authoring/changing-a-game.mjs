@@ -316,9 +316,7 @@ await journey("changing-a-game", "Changing a game mid-work", async (j) => {
     await at.mode("Prepare");
     await realRows.filter({ hasText: "Saturday harvest" }).waitFor({ state: "attached" });
     await shot(page, "Prepare for real devices, with none connected");
-    // The panel with the setups is closed at first here, unlike with simulated devices.
-    assert.ok(await realRows.first().isHidden());
-    await real.getByRole("button", { name: "Set up", exact: true }).click();
+    // The panel with the setups is open, as with simulated devices.
     await realRows.first().waitFor();
     await shot(page, "The setup of setup.ts");
     await realForm(6);

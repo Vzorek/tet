@@ -248,8 +248,8 @@ await journey("with-an-agent", "An agent in the same folder", async (j) => {
       await page.getByRole("menuitemradio", { name: "Real devices" }).click();
       await mode(page, "Prepare");
       await real(page).locator("#bar-game").getByText("Not connected").waitFor();
-      // Today the panel on the right, with the root, is closed: the page was loaded out of sight, without a width, as on a phone.
-      assert.equal(await real(page).getByText("No device at the USB answers. Connect one.").isVisible(), false);
+      // The panel on the right, with the root, is open, though the page was loaded out of sight.
+      await real(page).getByText("No device at the USB answers. Connect one.").waitFor();
       const refused = await agent.call("simulator_run", { session: "person" });
       assert.equal(refused.refused, true);
       assert.match(refused.value, /real devices/);

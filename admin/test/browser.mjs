@@ -81,7 +81,8 @@ try {
     // A setup file of tet build opens in the form, where its values may change before it is saved.
     const built = { number: 7, name: 'Chain ' + mode, game: 'routing-game', values: 'duty=1', devices: 'name=A source', cards: 'colour=2 truck' };
     await page.locator('#setup-file').setInputFiles({ name: '7.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(built)) });
-    assert.equal(await page.locator('#setup-form [name=number]').inputValue(), '7');
+    // The page reads the file first.
+    await page.waitForFunction(() => document.querySelector('#setup-form [name=number]').value === '7');
     assert.equal(await page.locator('[name=cards]').inputValue(), 'colour=2 truck');
     await page.locator('#setup-form [name=info]').fill('duty=2');
     await page.getByRole('button',{name:'Save setup',exact:true}).click();

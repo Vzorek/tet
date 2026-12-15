@@ -1,7 +1,8 @@
 // The Snake example, from Studio's examples to what the admin page takes: File → Open example → Snake opens
 // ts/games/snake, Build builds it, and File → Export package downloads snake.tet, the bytes of
-// `tet build ts/games/snake`, and its setup. Then every example plays with ▶ as it comes, its scenario as it is: Flag race's
+// `tet build ts/games/snake`, its names and its setup. Then every example plays with ▶ as it comes, its scenario as it is: Flag race's
 // gives no team names, which the setup that ▶ makes takes as "1" and "2" (docs/tutorial.md#scenariojson).
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { command } from "./menu.mjs";
 import { readFile } from "node:fs/promises";
@@ -50,20 +51,23 @@ try {
   const downloads = [];
   page.on("download", (d) => downloads.push(d));
   await command(page, "File", "Export package");
-  for (let tries = 0; downloads.length < 2 && tries < 100; tries++)
+  for (let tries = 0; downloads.length < 3 && tries < 100; tries++)
     await page.waitForTimeout(100);
   const files = Object.fromEntries(
     await Promise.all(
       downloads.map(async (d) => [d.suggestedFilename(), await readFile(await d.path())]),
     ),
   );
-  assert.deepEqual(Object.keys(files).sort(), ["snake-setup-1.json", "snake.tet"]);
+  assert.deepEqual(Object.keys(files).sort(), ["snake-names.txt", "snake-setup-1.json", "snake.tet"]);
   assert.deepEqual(files["snake.tet"], Buffer.from(cli.packageBytes));
+  // The names of its values, of this very package (docs/admin.md#names).
+  const digest = createHash("sha256").update(cli.packageBytes).digest("hex");
+  assert.ok(files["snake-names.txt"].toString().startsWith(`TETNAMES1 ${digest}\n`));
   const { file: _, ...setup } = cli.setups[0];
   assert.deepEqual(JSON.parse(files["snake-setup-1.json"].toString()), setup);
   assert.deepEqual(errors, []);
   console.log(
-    "Examples: Snake opens from File → Open example, and exports the package of tet build and its setup",
+    "Examples: Snake opens from File → Open example, and exports the package of tet build, its names and its setup",
   );
   for (const name of examples) {
     const played = await browser.newPage({ viewport: { width: 1440, height: 900 } });

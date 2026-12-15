@@ -237,15 +237,15 @@ await journey("first-game", "The tutorial, as it is written", async (j) => {
   });
 
   await j.step("Take the game out", { goal: "Export the package and its setups, as On real devices says.",
-    expect: "campfire.tet and a setup for each, for this game." }, async ({ shot, text }) => {
+    expect: "campfire.tet, the names of its values, and its setup." }, async ({ shot, text }) => {
     await me.mode("Editor");
     assert.equal(await me.build(), "Built");
     const downloads = [];
     page.on("download", (download) => downloads.push(download));
     await command(page, "File", "Export package");
-    await until(() => downloads.length === 2, "the package and its setup");
+    await until(() => downloads.length === 3, "the package, its names and its setup");
     const names = downloads.map((one) => one.suggestedFilename()).sort();
-    assert.deepEqual(names, ["campfire-setup-1.json", "campfire.tet"]);
+    assert.deepEqual(names, ["campfire-names.txt", "campfire-setup-1.json", "campfire.tet"]);
     const setup = await readFile(await downloads.find((one) => one.suggestedFilename().endsWith(".json")).path(), "utf8");
     assert.match(setup, /"name": ?"Campfire"/);
     assert.match(setup, /name=Fire fire/);

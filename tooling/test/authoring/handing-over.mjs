@@ -145,10 +145,10 @@ await journey("handing-over", "Handing a game over", async (j) => {
     await dot(game, "A").click();
     const box = game.locator(".box.pinned");
     await box.locator("pre").first().filter({ hasText: /\d/ }).waitFor();
-    // Today a bundle's devices have no buttons and no players, and its values no names: the game runs, and nothing can happen in it.
+    // Today a bundle's devices have no buttons and no players: the game runs, and nothing can happen in it. Its values have their names.
     assert.equal(await box.getByRole("button", { name: "discover" }).count(), 0);
-    assert.match(await box.locator("pre").first().innerText(), /"\d+":/);
-    await game.getByText("Values have no names: add the names file.").waitFor();
+    assert.match(await box.locator("pre").first().innerText(), /"discoveries": 0/);
+    assert.equal(await game.getByText("Values have no names: add the names file.").count(), 0);
     text("A's box", await box.innerText());
     await shot(organizer, "A's box");
   });
@@ -274,7 +274,8 @@ await journey("handing-over", "Handing a game over", async (j) => {
       ["too large", JSON.stringify(good) + " ".repeat(4 << 20), /too large: a bundle is at most 4 MiB/, /too large: a bundle is at most 4 MiB/],
       ["a photo", Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), /^unsupported Tet package$/, /This is not a Tet bundle\./],
       ["of two games", JSON.stringify({ ...good, setups: [{ ...good.setups[0], game: "chess" }] }), /^The setup Afternoon of the bundle is not for its game, my-game\.$/, null],
-      ["with a broken game", JSON.stringify({ ...good, game: flipped.toString("base64") }), null, null],
+      ["with a broken game", JSON.stringify({ ...good, game: flipped.toString("base64") }), /^The names in this bundle are not of its game/, null],
+      ["with a broken game and no names", JSON.stringify({ ...good, names: undefined, game: flipped.toString("base64") }), null, null],
     ];
     const game = simulated(friend), notice = game.locator("#notice"), status = organizer.locator("#status");
     await mode(organizer, "Editor");
@@ -295,8 +296,8 @@ await journey("handing-over", "Handing a game over", async (j) => {
         if (name === "of a newer Tet") await shot(organizer, `${name}, in the Editor`);
       }
     }
-    // A byte of the game is wrong. Nothing checks it before the question; then Prepare names another reason, and the app an inner one.
-    await inPrepare(friend, "with-a-broken-game.tet-bundle");
+    // A byte of the game is wrong. With names, they are not of it any more; without, nothing checks it before the question, and then Prepare names another reason, and the app an inner one.
+    await inPrepare(friend, "with-a-broken-game-and-no-names.tet-bundle");
     await question(game).waitFor({ timeout: 30_000 });
     await question(game).getByRole("button", { name: "Install" }).click();
     await notice.filter({ hasText: "The root plays another build of my-game: revision 1 of the bundle is not the newest there." }).waitFor({ timeout: 30_000 });
@@ -304,7 +305,7 @@ await journey("handing-over", "Handing a game over", async (j) => {
     await shot(friend, "a broken game, in Prepare");
     j.allowed.push(/SyntaxError/);
     let asked = answer(organizer, true);
-    await inEditor(organizer, "with-a-broken-game.tet-bundle");
+    await inEditor(organizer, "with-a-broken-game-and-no-names.tet-bundle");
     await asked;
     await status.filter({ hasText: "SyntaxError" }).waitFor({ timeout: 60_000 });
     said.push(`with a broken game, in the Editor, after OK: ${await status.innerText()}`);
