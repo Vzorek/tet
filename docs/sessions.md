@@ -29,6 +29,8 @@ A setup stored on the root anew under the session's number changes the hash in t
 
 One root per area is assumed, and nothing settles two. A device follows the highest register it hears, whichever root sent it, and takes pieces from any root it hears. A root takes no other root's register or summary: it only numbers its next session above them ([what it keeps](devices.md#what-it-keeps)). So a second root in reach, of another game or a board on the bench left on as a root, takes every device that hears its next command, and the two roots take them back and forth. A device that was the root when it was switched off listens as it boots, and stays an ordinary device if it hears any root ([the root](devices.md#one-of-them-is-the-root)). Keep one root switched on where a game is played.
 
+Devices left switched on from an earlier game are the same risk: a root whose storage was erased numbers from the start again, so the command they hold may be higher than its own, and its players follow it when they hear it, also from the root itself, which takes it and spreads it while it listens as an ordinary device at a restart. Only its next session is numbered above what it heard (`Device::floor`), so switch off or [wipe](console.md) the devices of other games first.
+
 `Device` (`device.hpp`) holds it, writes it to the journal before anything else, and spreads it:
 
 - **A command** goes out at once, flooded as far as its TTL.
