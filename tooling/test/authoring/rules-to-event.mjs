@@ -397,6 +397,7 @@ await journey("rules-to-event", "From the rules to the event", async (j) => {
     await shot(organizer, "The admin page opens");
     text("What can be pressed there, smaller than 44 px either way", (await smallTargets(organizer)).join("\n"));
     await organizer.getByRole("link", { name: /^(Play|Done setting up)/ }).click();
+    await organizer.locator("#bar:not(.setting)").waitFor();
     await shot(organizer, "Play, without a root");
   });
 });

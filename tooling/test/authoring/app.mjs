@@ -54,3 +54,12 @@ export async function smallTargets(game, least = 44) {
     return [`${Math.round(width)}×${Math.round(height)}  ${item.getAttribute("aria-label") || item.title || item.textContent.trim() || item.id}`];
   }), least);
 }
+
+/** Presses Build and run and waits until the new simulation runs: each has a frame of its own, so the old one is marked. */
+export async function run(page, key = false) {
+  await page.evaluate(() => document.querySelector("#played")?.setAttribute("data-seen", ""));
+  if (key) await page.keyboard.press("F5");
+  else await page.getByRole("button", { name: "Build and run", exact: true }).first().click();
+  await page.locator("#played:not([data-seen])").waitFor({ state: "attached", timeout: 120_000 });
+  await page.frameLocator("#played").locator("#bar.running").waitFor({ timeout: 120_000 });
+}
