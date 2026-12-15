@@ -1,0 +1,16 @@
+lease 2 — expires at 1797333600 (unix seconds)
+note: requested 1200s, granted 900s (the limit); renew if you need longer
+  LAB_A_CONSOLE = /run/benchd/tet-boards/c0-l2/a/console
+
+--- notes for slot a ---
+ESP32-S3-DevKitC-1 N16R8, identified by the operator.
+16 MiB flash and 8 MiB octal PSRAM; PSRAM has not been runtime-tested.
+Connected through the QinHeng USB UART bridge, serial 0000000000.
+Use the leased console path at 115200 baud. Standard ESP32 DTR/RTS
+auto-reset wiring; RTS reset with DTR deasserted produced a normal boot.
+USB-JTAG is not exposed through this connection.
+Observed chip revision v0.2 and 16 MB flash in the boot log.
+Existing firmware reports: READY esp32s3-bus-tool version=2.
+No firmware was flashed during bench setup.
+
+If a device later gives ENOENT or EIO, your lease ended — claim again. The board is not broken; do not power-cycle it.
