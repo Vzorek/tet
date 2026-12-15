@@ -79,7 +79,11 @@ struct Altar {
     }
 
     R hit(std::uint32_t session) {
-        return play.input("hit", {.now = session, .game = session, .session = session});
+        return input("hit", session);
+    }
+
+    R input(const char* event, std::uint32_t session) {
+        return play.input(event, {.now = session, .game = session, .session = session});
     }
 
     std::int32_t hp() {
@@ -478,32 +482,235 @@ void input_reads(const Package& gated) {
     require(altar.hit(6) == R::Ignored && altar.hp() == 500, "which the adapter ignores at 500");
 }
 
+// The own-values fixture (test/fixtures/own-values): `up`, which `all` reads, and `taps`, a value of the game.
+
+/// A member's state fields.
+enum Member : std::size_t { Power, Up };
+
+constexpr shared::Part raised{.operation = shared::Operation::Own, .slot = 0, .amount = 1};
+
+/// A session running from 0, paused from `pause` on if given.
+tet::Timeline timeline(std::optional<std::uint64_t> pause = {}) {
+    tet::Timeline out{._entries = {{.type = tet::TimelineEntry::start}}};
+
+    if (pause)
+        out._entries.push_back({.type = tet::TimelineEntry::pause, .time = *pause});
+
+    return out;
+}
+
+/// A member joins: its own values are written.
+void join(Altar& altar) {
+    altar.play.tick({.now = 10, .game = 10, .session = 10});
+    require(altar.kinds() == Bytes{'W'}, "the device's own values as it joins");
+}
+
+/// Tells `altar` at session clock `now` of a pause at 1000, which it did not hear of then.
+void hear_pause(Altar& altar, std::uint32_t now) {
+    altar.play.late(timeline(1000), {.now = now, .game = now, .session = now});
+}
+
+/// An event that writes only the device's own value involves others, so a pause heard late does not undo it.
+void own_write_in_late_pause(const Package& member) {
+    esp_partition_t flash(32 * 4096);
+    Altar altar(member, flash, true);
+    join(altar);
+    altar.play.late_pause = tet::Late::AtItsTime;
+    altar.play.late(timeline(), {});
+    require(altar.input("train", 500) == R::Applied && altar.input("train", 2500) == R::Applied &&
+                altar.input("rise", 3000) == R::Applied,
+            "two in a pause not heard of");
+    require(altar.kinds() == Bytes{'W', 'E', 'E', 'E', 'W'}, "of which one is written");
+
+    hear_pause(altar, 6000);
+    require(altar.kinds()[5] == 'U' && altar.play.value(Power) == 1, "the device's own is undone");
+    require(altar.play.value(Up) == 1, "what others count is not");
+}
+
+/// What the flash holds after `act` on a copy of `before`, its power lost at the write that leaves the journal ending in
+/// records of `kinds`.
+esp_partition_t cut_at(const Package& member, const esp_partition_t& before, const Bytes& kinds,
+                       const std::function<void(Altar&)>& act) {
+    for (int writes = 0; writes < 40; ++writes) {
+        auto flash = before;
+        {
+            Altar altar(member, flash, false);
+            altar.play.late_pause = tet::Late::AtItsTime;
+            altar.play.late(timeline(), {});
+            flash.writes_until_failure = writes;
+
+            try {
+                act(altar);
+            } catch (const std::exception&) {
+            }
+
+            flash.writes_until_failure = -1;
+        }
+
+        Bytes found;
+        DeviceJournal(&flash).records([&](const auto&, std::span<const std::uint8_t> bytes, std::size_t) {
+            found.push_back(bytes[0]);
+            return true;
+        });
+
+        if (found.size() >= kinds.size() && std::equal(kinds.rbegin(), kinds.rend(), found.rbegin()))
+            return flash;
+    }
+
+    require(false, "power was lost there");
+    std::abort();
+}
+
+/// Power lost between an event and its write: the restart makes it whole, with the device's own values.
+void own_write_cut(const Package& member) {
+    esp_partition_t flash(16 * 4096);
+    {
+        Altar altar(member, flash, true);
+        join(altar);
+        require(altar.input("train", 50) == R::Applied, "a power of one");
+    }
+
+    for (const auto* event : {"rise", "strike"}) {
+        auto whole = flash;
+        Altar lucky(member, whole, false);
+        require(lucky.input(event, 100) == R::Applied, "an event");
+        const auto expected = *lucky.play.shared()->write(own, 2);
+        require(expected.parts.back() == raised, "which writes the device's own value");
+
+        auto torn = cut_at(member, flash, {'E', 'E'}, [&](Altar& altar) { altar.input(event, 100); });
+
+        for (int restart = 0; restart < 2; ++restart) {
+            Altar altar(member, torn, false);
+            require(altar.play.shared()->write(own, 2) == expected, "the same write");
+            altar.play.tick({.now = 200, .game = 200, .session = 200});
+            require(altar.kinds() == Bytes{'W', 'E', 'E', 'W'}, "and no other");
+        }
+    }
+}
+
+/// The same with a number past writes that only an answer not saved told of: none of theirs is used again.
+void own_write_cut_unheard(const Package& member) {
+    esp_partition_t flash(16 * 4096);
+    {
+        Altar altar(member, flash, true);
+        join(altar);
+    }
+
+    auto torn = cut_at(member, flash, {'A', 'E'}, [](Altar& altar) {
+        altar.play.take({.number = 1, .values = {{.value = 0}}, .counters = {{own, 1}}}, 0);
+        altar.play.take({.number = 2, .values = {{.value = 0}}, .counters = {{own, 3}}}, 1);
+        altar.input("rise", 100);
+    });
+    Altar altar(member, torn, false);
+    altar.play.tick({.now = 200, .game = 200, .session = 200});
+    const auto write = altar.play.shared()->write(own, 4);
+    require(write && write->parts == std::vector<shared::Part>{raised} && altar.play.shared()->heard(own) == 4,
+            "the fourth is the fourth");
+}
+
+/// Power lost after a `U`, before its `P`: the records that follow ran on the state it rebuilt, and replay on it.
+void write_cut_after_late_pause(const Package& member) {
+    esp_partition_t flash(16 * 4096);
+    {
+        Altar altar(member, flash, true);
+        join(altar);
+        require(altar.input("train", 500) == R::Applied, "before the pause");
+    }
+
+    const auto late = cut_at(member, flash, {'E', 'E', 'U'}, [](Altar& altar) {
+        altar.input("train", 2500);
+        hear_pause(altar, 6000);
+    });
+
+    auto torn = cut_at(member, late, {'U', 'E'}, [](Altar& altar) {
+        require(altar.play.value(Power) == 1, "one is undone");
+        altar.input("strike", 7000);
+    });
+    Altar altar(member, torn, false);
+    const auto write = altar.play.shared()->write(own, 2);
+    require(altar.play.value(Power) == 1 && write && write->when == 7000, "the write is made again");
+    require(write->parts == std::vector<shared::Part>{{.operation = shared::Operation::Add, .slot = 0, .amount = 1}, raised},
+            "by the power the device had");
+}
+
+/// As above, with an event that the state as it first ran would refuse.
+void event_after_late_pause(const Package& member) {
+    esp_partition_t flash(16 * 4096);
+    {
+        Altar altar(member, flash, true);
+        join(altar);
+    }
+
+    auto late = cut_at(member, flash, {'E', 'U'}, [](Altar& altar) {
+        altar.input("train", 2500);
+        hear_pause(altar, 6000);
+    });
+
+    for (int restart = 0; restart < 3; ++restart) {
+        Altar altar(member, late, false);
+        require(altar.play.value(Power) == (restart ? 1u : 0u), "the state goes on from the rebuilt one");
+        require(altar.input("first", 7000 + restart) == (restart ? R::Refused : R::Applied), "a first once");
+    }
+}
+
+/// A reaction that wrote a value of the game, which the build refuses, would name no event, nor the time of the last.
+void staged_afresh(const Package& sharing) {
+    esp_partition_t flash(16 * 4096);
+    Altar altar(sharing, flash, true);
+    join(altar);
+    require(altar.input("train", 500) == R::Applied, "an event that writes nothing");
+    const Bytes storm{1};
+    require(altar.play.timeline_event(1, 1, storm, {.now = 600, .game = 600, .session = 600}) == R::Applied, "a reaction");
+    const auto write = altar.play.shared()->write(own, 2);
+    require(write && write->event == 0 && write->when == 10, "a write of its own");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
-    require(argc == 2, "usage: shared_play_tests <raid-boss package.bin>");
-    std::ifstream input(argv[1], std::ios::binary);
-    const Bytes bytes{std::istreambuf_iterator<char>(input), {}};
+    require(argc == 3, "usage: shared_play_tests <raid-boss package.bin> <own-values package.bin>");
     bricks::tet::MemoryFileStore library_files(64 * 4096);
     tet::Library library(library_files);
-    const auto id = library.put(bytes);
-    const auto index = tet::decode_package_index(library.package_source(id));
 
-    const auto load = [&](const char* adapter) {
-        const auto altar = *index.find_class("altar");
-        const auto range = *index.adapter_range(altar, "generic");
-        const tet::PackageCode code = [&](tet::PackageIndex::Range at) {
-            return adapter && at.offset == range.offset ? std::string(adapter) : library.package_code(id)(at);
-        };
-        return bayou::load_class<bayou::SessionGame>(index, code, altar, range, bayou::SessionGame::arena_bytes);
+    // The class `name` of the package in `path`, with `adapter` for its own if given, and its logic through `change`.
+    const auto package_of = [&](const char* path, const char* name, const char* adapter = nullptr,
+                                const std::function<std::string(std::string)>& change = {}) {
+        std::ifstream input(path, std::ios::binary);
+        const auto id = library.put(Bytes{std::istreambuf_iterator<char>(input), {}});
+        const auto index = tet::decode_package_index(library.package_source(id));
+        Package out{.load =
+                        [&library, id, index, name, adapter, change] {
+                            const auto of = *index.find_class(name);
+                            const auto range = *index.adapter_range(of, "generic");
+                            const tet::PackageCode code = [&](tet::PackageIndex::Range at) {
+                                const auto adapts = at.offset == range.offset;
+
+                                if (adapts && adapter)
+                                    return std::string(adapter);
+
+                                const auto text = library.package_code(id)(at);
+                                return change && !adapts ? change(text) : text;
+                            };
+                            return bayou::load_class<bayou::SessionGame>(index, code, of, range,
+                                                                         bayou::SessionGame::arena_bytes);
+                        },
+                    .row = {}};
+
+        for (const auto& key : index.keys)
+            out.row.push_back({.key = key.key, .value = 100});
+
+        return out;
     };
-    Package package{.load = [&] { return load(nullptr); }, .row = {}};
-    Package gated{.load = [&] { return load(gated_adapter); }, .row = {}};
+    const auto package = package_of(argv[1], "altar");
+    const auto gated = package_of(argv[1], "altar", gated_adapter);
+    const auto member = package_of(argv[2], "member");
+    const auto sharing = package_of(argv[2], "member", nullptr, [](std::string logic) {
+        const std::string reaction = "n.set(0, 0);";
+        const auto at = logic.find(reaction);
+        require(at != std::string::npos, "the reaction to a storm");
+        return logic.replace(at, reaction.size(), "n.set(0, 1, 4);");
+    });
 
-    for (const auto& key : index.keys)
-        package.row.push_back({.key = key.key, .value = 100});
-
-    gated.row = package.row;
     signs_of_life(package);
     hitting(package);
     sparing(package);
@@ -518,5 +725,11 @@ int main(int argc, char** argv) {
     quiet_run(package);
     numbered(package);
     input_reads(gated);
+    own_write_in_late_pause(member);
+    own_write_cut(member);
+    own_write_cut_unheard(member);
+    write_cut_after_late_pause(member);
+    event_after_late_pause(member);
+    staged_afresh(sharing);
     std::cout << "writes to shared values passed\n";
 }

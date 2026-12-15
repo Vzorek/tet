@@ -25,7 +25,7 @@ namespace bricks::tet::partial {
  * docs/storage.md describes. Protocol integers have fixed widths too, each the narrowest its range
  * allows (docs/storage.md): event sequences, times and counters
  * u32, timeline numbers, a `C`'s period count and request sequences u16. An `E` holds the u32 session clock when it was
- * made, then an event's code, in a game with shared values the u16 number of the write it made (0 for none), and its
+ * made, then an event's code, in a game with shared values the u32 number of the write it made (0 for none), and its
  * recorded values (a `C` the session clock at its first period), an `L` a
  * timeline event's number, type, the device's game time when it applied it, a byte of flags (b0 whether the class's
  * reaction applied, b1–b3 the record's `TimelineEvent::Kind`: applied, pending, begun, ended or dropped), and its data, then the
@@ -39,9 +39,9 @@ namespace bricks::tet::partial {
  * A `V`, journaled by a host under a full root, holds a guest's event that a visit committed on its card: the
  * card's 6-byte id, the guest class's index, the card's event number and the card's state after it (the guest class's
  * state bytes) to the record's end; it changes nothing on the host (docs/storage.md). A `W`,
- * right after the `E` that made it, holds the device's `shared::Write`; it is never synced, and gossip sends it, not the uplink
- * (docs/full-root.md). An `A` holds a page of the last answer, as its frame does (`shared::AnswerFrame`, of
- * session 0), its pages in consecutive records; only the newest whole answer is kept. A `P` holds
+ * right after the `E` that made it, holds the device's `shared::Write` without the device's id, which is the journal's
+ * own (`Write::encode_own`); it is never synced, and gossip sends it, not the uplink (docs/full-root.md). An `A` holds a
+ * page of the last answer, as its frame does (`shared::AnswerFrame`, of session 0), its pages in consecutive records; only the newest whole answer is kept. A `P` holds
  * the device's own play (counters, the number of the newest correction applied and the time of its newest
  * write, then state bytes: the apparent state,
  * with no transaction tables, which are RAM only, and no LVar table). See
@@ -161,11 +161,11 @@ struct LocalRecords {
         return done(writer.ok(), out, writer.size());
     }
 
-    /// A write's bytes, into `out`.
+    /// The bytes of a write of the journal's device, into `out`.
     static std::span<const std::uint8_t> encode(const shared::Write& write, Bytes& out) {
         bayou::detail::PacketWriter writer{out};
         writer.byte(write_kind);
-        const auto encoded = write.encode(writer);
+        const auto encoded = write.encode_own(writer);
         return done(encoded && writer.ok(), out, writer.size());
     }
 
@@ -351,9 +351,9 @@ struct LocalRecords {
         return out;
     }
 
-    /// A `W` record's write. @throws std::runtime_error If malformed.
-    static shared::Write write(std::span<const std::uint8_t> bytes) {
-        auto out = shared::Write::decode(body(bytes, write_kind));
+    /// A `W` record's write, of `device`, whose journal holds it. @throws std::runtime_error If malformed.
+    static shared::Write write(std::span<const std::uint8_t> bytes, DeviceId device) {
+        auto out = shared::Write::decode_own(device, body(bytes, write_kind));
 
         if (!out)
             throw std::runtime_error("malformed write record");

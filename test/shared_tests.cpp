@@ -128,6 +128,13 @@ void write_bytes() {
     require(bytes.size() == Write::fixed_bytes + 3 * Write::part_bytes, "a write's size");
     require(Write::decode(bytes) == made, "a write comes back as it was");
 
+    // In its device's own journal: the same without the device.
+    std::array<std::uint8_t, 64> own_buffer{};
+    bayou::detail::PacketWriter own(own_buffer);
+    require(made.encode_own(own) && std::ranges::equal(*own.written(), bytes.subspan(device_id_bytes)),
+            "a write without its device");
+    require(Write::decode_own(west, *own.written()) == made, "comes back as its journal's device's");
+
     for (std::size_t size = 0; size < bytes.size(); ++size) {
         const auto cut = Write::decode(bytes.first(size));
         require(!cut || cut->parts.size() < 3, "a cut write is refused or shorter");

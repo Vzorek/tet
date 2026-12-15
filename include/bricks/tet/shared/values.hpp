@@ -306,10 +306,12 @@ inline constexpr DeviceId organizer = environment_id;
  * @brief What one event of a device did to shared values, complete in itself, so that anyone can hand it to the root.
  *
  * As bytes: the device's 6, u32 number, u32 when, u8 event, then each part's u8 operation, u8 slot and 4 bytes of
- * amount to the end, so one change takes 11 bytes besides the device and number.
+ * amount to the end, so one change takes 11 bytes besides the device and number. The device's own journal leaves the
+ * device out (`encode_own`), as it is always the journal's.
  */
 struct Write {
-    static constexpr std::size_t fixed_bytes = device_id_bytes + write_number_bytes + 4 + 1;
+    static constexpr std::size_t own_fixed_bytes = write_number_bytes + 4 + 1; ///< Without the device.
+    static constexpr std::size_t fixed_bytes = device_id_bytes + own_fixed_bytes;
     static constexpr std::size_t part_bytes = 1 + 1 + 4;
     /// What one event may change of the values of the game: the build's limit for an action, and the runtime's for a callback.
     static constexpr std::size_t max_game_parts = 4;
@@ -328,10 +330,15 @@ struct Write {
     bool operator==(const Write&) const = default;
 
     bool encode(bayou::detail::PacketWriter& out) const {
+        out.bytes(id_bytes(device));
+        return encode_own(out);
+    }
+
+    /// Its bytes but the device's.
+    bool encode_own(bayou::detail::PacketWriter& out) const {
         if (parts.size() > max_parts)
             return false;
 
-        out.bytes(id_bytes(device));
         out.value(number, write_number_bytes);
         out.value(when, 4);
         out.byte(event);
@@ -347,15 +354,21 @@ struct Write {
 
     /// The write `bytes` hold, or nothing if they are malformed.
     static std::optional<Write> decode(std::span<const std::uint8_t> bytes) {
-        Write out;
+        if (bytes.size() < device_id_bytes)
+            return std::nullopt;
+
+        DeviceId device = 0;
+
+        for (const auto byte : bytes.first(device_id_bytes))
+            device = device << 8 | byte;
+
+        return decode_own(device, bytes.subspan(device_id_bytes));
+    }
+
+    /// The write of `device` that `bytes`, from `encode_own`, hold, or nothing if they are malformed.
+    static std::optional<Write> decode_own(DeviceId device, std::span<const std::uint8_t> bytes) {
+        Write out{.device = device, .parts = {}};
         bayou::detail::PacketReader in(bytes);
-
-        for (std::size_t i = 0; i < device_id_bytes; ++i) {
-            std::uint8_t byte = 0;
-            in.byte(byte);
-            out.device = out.device << 8 | byte;
-        }
-
         in.value(out.number, write_number_bytes);
         in.value(out.when, 4);
         in.byte(out.event);

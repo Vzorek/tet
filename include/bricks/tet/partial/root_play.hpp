@@ -574,9 +574,10 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
         if (!m_order->count(counted, m_session_time))
             return false;
 
-        LocalRecords::Bytes bytes;
+        LocalRecords::Bytes buffer;
+        const auto bytes = CountedWrite::encode(counted, buffer);
 
-        if (!m_journal.append(LocalRecords::encode(counted, bytes)))
+        if (!bytes || !m_journal.append(*bytes))
             m_full = true;
 
         return !m_full;
@@ -1201,8 +1202,8 @@ template <chronicler::Journal Log> class BasicRootPlay final : public shared::St
                     return true;
                 }
 
-                if (m_order && bytes[0] == LocalRecords::write_kind) {
-                    const auto write = LocalRecords::write(bytes);
+                if (m_order && bytes[0] == CountedWrite::kind) {
+                    const auto write = CountedWrite::decode(bytes);
                     m_session_time = std::max(m_session_time, write.when);
                     m_order->count(write, write.when);
 

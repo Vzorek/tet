@@ -363,6 +363,14 @@ if (TET_BUILD_RUNTIME_TESTS)
             --out-dir ${BAYOU_JS_DIR}/arithmetic
         DEPENDS game_build ${game_build_sources} fixtures/arithmetic/game.ts
         VERBATIM)
+    # Writes of a device's own values that `all` reads.
+    add_custom_command(OUTPUT ${BAYOU_JS_DIR}/own-values/package.bin
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../ts/dist/analysis/game-build-cli.js
+            --project ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/own-values/tsconfig.json
+            --out-dir ${BAYOU_JS_DIR}/own-values
+        DEPENDS game_build ${game_build_sources}
+            fixtures/own-values/game.ts fixtures/own-values/member-generic.ts
+        VERBATIM)
     add_custom_target(bayou_js_packages DEPENDS
         ${BAYOU_JS_DIR}/full-charging/package.bin ${BAYOU_JS_DIR}/full-ticks/package.bin
         ${BAYOU_JS_DIR}/lights-score/package.bin ${BAYOU_JS_DIR}/lights-score-live/package.bin
@@ -377,7 +385,8 @@ if (TET_BUILD_RUNTIME_TESTS)
         ${BAYOU_JS_DIR}/ghostbuster/package.bin ${BAYOU_JS_DIR}/fast-tick/package.bin
         ${BAYOU_JS_DIR}/barter/package.bin ${BAYOU_JS_DIR}/teammates/package.bin ${BAYOU_JS_DIR}/widths/package.bin ${BAYOU_JS_DIR}/callbacks/package.bin
         ${BAYOU_JS_DIR}/partial-callbacks/package.bin ${BAYOU_JS_DIR}/late-storm/package.bin
-        ${BAYOU_JS_DIR}/lasting-storm/package.bin ${BAYOU_JS_DIR}/arithmetic/package.bin)
+        ${BAYOU_JS_DIR}/lasting-storm/package.bin ${BAYOU_JS_DIR}/arithmetic/package.bin
+        ${BAYOU_JS_DIR}/own-values/package.bin)
 
     # The partial-root runtime's JsGame (of the format version) on the golden package shared with the TypeScript build.
     add_executable(partial_js_tests partial_js_tests.cpp)
@@ -389,14 +398,15 @@ if (TET_BUILD_RUNTIME_TESTS)
     add_test(NAME partial_js_tests COMMAND partial_js_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/package-partial-golden.hex
         ${BAYOU_JS_DIR})
 
-    # A device's writes to shared values, as the raid-boss example makes them, and their `W` records.
+    # A device's writes to shared values and of its own values that `all` reads, and their `W` records.
     add_executable(shared_play_tests shared_play_tests.cpp)
     add_dependencies(shared_play_tests bayou_js_packages)
     target_link_libraries(shared_play_tests PRIVATE tet_runtime)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(shared_play_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
-    add_test(NAME shared_play_tests COMMAND shared_play_tests ${BAYOU_JS_DIR}/raid-boss/package.bin)
+    add_test(NAME shared_play_tests COMMAND shared_play_tests ${BAYOU_JS_DIR}/raid-boss/package.bin
+        ${BAYOU_JS_DIR}/own-values/package.bin)
 
     # A device's own play in games with a partial root (Outbox, its records, LocalPlay on the device journal) on the same golden package.
     add_executable(partial_local_tests partial_local_tests.cpp)

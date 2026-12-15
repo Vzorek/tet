@@ -14,7 +14,8 @@ including wraparound, recovery, write cuts and erase failures, with control and 
 
 `shared_tests` covers the values and order of the [shared state](../docs/full-root.md)
 without radio or a game; `shared_play_tests` the writes one device of the `raid-boss` example makes
-and journals, and `full_final_schwi_tests` the same through `Node`.
+and journals, and one of `test/fixtures/own-values`, which also writes a value of its own that `all` reads, also when power
+is lost before the write and after a late pause; `full_final_schwi_tests` the same through `Node`.
 
 `bayou_setup_tests` checks setup resolution and the fixed random-draw vectors that a
 replay depends on.

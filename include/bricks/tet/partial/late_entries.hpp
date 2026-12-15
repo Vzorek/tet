@@ -123,9 +123,9 @@ struct LateRecord {
  * is skipped, and one made after an entry's time is tried: if it no longer applies, it changes nothing. Everything else
  * must apply as it did, or the rebuild fails. Every record keeps its number.
  *
- * Involving another is: starting a transaction or ending a part of one, a request, a write to shared values, changing
- * a neighborhood field or its part of an LVar, an `onEnter` or `onLeave`, and a visit of a card (`V`, `H`). `classify`
- * tells them apart by replaying the records as they ran.
+ * Involving another is: starting a transaction or ending a part of one, a request, a write to shared values or of the
+ * device's own values that `all` reads, changing a neighborhood field or its part of an LVar, an `onEnter` or
+ * `onLeave`, and a visit of a card (`V`, `H`). `classify` tells them apart by replaying the records as they ran.
  *
  * `judge` is the device's: of the entries it heard late, those its game places at their time (`Late`), but under
  * `AtItsTimeIfAlone` one with a record involving another after its time; then, while the rebuild fails, without the
@@ -220,6 +220,10 @@ class LateEntries {
             probe.before = played.state;
             replay.apply(played, bytes);
             probe.end(game, played.state);
+
+            // Also one that wrote only the device's own values, which `all` reads.
+            if (kind == LocalRecords::event_kind && LocalRecords::event(bytes, game).write.value_or(0))
+                probe.involve();
 
             for (const auto& step : probe.steps) {
                 ran.made.push_back(step.made);
@@ -601,10 +605,6 @@ class LateEntries {
         }
 
         void start(std::uint32_t, DeviceId, std::span<const std::uint8_t>, std::uint32_t) override {
-            involve();
-        }
-
-        void share(const shared::Part&) override {
             involve();
         }
 

@@ -306,6 +306,29 @@ struct DeviceRecord {
     }
 };
 
+/// A full root's `W` record: a write of any device as it was counted, the organizer's and the root's own too.
+struct CountedWrite {
+    static constexpr std::uint8_t kind = 'W';
+
+    /// The bytes, into `out_bytes`; nothing if they do not fit it.
+    static std::optional<std::span<const std::uint8_t>> encode(const shared::Write& write,
+                                                               std::span<std::uint8_t> out_bytes) {
+        bayou::detail::PacketWriter out(out_bytes);
+        out.byte(kind);
+        return write.encode(out) ? out.written() : std::nullopt;
+    }
+
+    /// @throws std::runtime_error If `bytes` are not a `W` record.
+    static shared::Write decode(std::span<const std::uint8_t> bytes) {
+        auto out = shared::Write::decode(bytes.subspan(1));
+
+        if (!out)
+            throw std::runtime_error("a malformed write in a root's journal");
+
+        return std::move(*out);
+    }
+};
+
 /// A full root's `J` record: what becomes of the conflicts of the event `device` made at session clock `when`
 /// (`shared::Decision`; `Settle` is of no device).
 struct Ruling {

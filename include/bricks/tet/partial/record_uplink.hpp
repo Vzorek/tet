@@ -54,6 +54,7 @@ class BasicRecordUplink final : public Airtime::Source,
         m_snapshot.reset();
         m_answer = 0;
         m_counted = 0;
+        m_owner = owner;
 
         journal.records([&](const typename DeviceJournal::Entry& entry, std::span<const std::uint8_t> bytes,
                             std::size_t index) {
@@ -145,7 +146,7 @@ class BasicRecordUplink final : public Airtime::Source,
             return false;
 
         if (bytes[0] == LocalRecords::write_kind)
-            return LocalRecords::write(bytes).number <= m_counted;
+            return LocalRecords::write(bytes, m_owner).number <= m_counted;
 
         return (!m_oldest || id < m_oldest->entry_id);
     }
@@ -198,6 +199,7 @@ class BasicRecordUplink final : public Airtime::Source,
     };
 
     DeviceJournal* m_journal = nullptr;
+    DeviceId m_owner = 0;
     Uplink m_uplink;
     std::uint32_t m_made = 0;
     std::optional<std::uint64_t> m_alive_ms; ///< When a sign of life is due.

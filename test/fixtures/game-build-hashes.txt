@@ -7,17 +7,17 @@ barter message GAME1031 ts/games/barter/game.ts:34:27 Nothing changes field "ope
 barter message GAME1032 ts/games/barter/game.ts:142:21 Class "stall" takes trade "trader.zzkeep" one at a time: its response tests "zzsold", which it also sets. While one trade's part is held, another's test must hold whether that part settles or not, so it is refused until the first settles (docs/rules.md#transactions).
 barter warning GAME1015 ts/games/barter/game.ts:153:22 Timeline event "round" may be pushed an unbounded number of times in one session (after again [game.ts:154] emit "round", a later root input can emit "round" again); once the timeline is full the root refuses further pushes and the game goes on without them. Only the organizer's inputs push it: about 193 fit.
 barter warning GAME1019 ts/games/barter/game.ts:106:16 Class trader's JS callbacks (6) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
-barter/class-1.js 7ecfcba7af1d096fa6f46175cde69a9f83d12ba58db75158798e0a1a9c2ac00b
-barter/class-2.js 10de2f852db805df7c86594e2c88b413cbac90742f96c9f3a0d0f1c7b3f9ec54
-barter/class-3.js 2e5f9574850f29068efe10709dfcb19ca26477f45846dff64b3620bc165b40a9
+barter/class-1.js 0e06577807dfe926db210e7dd56f589e2f9f3578fe7a88000a2fed334d808657
+barter/class-2.js b4051cb48d7e8d8f7b899953517687be4341e22115fb415b08988e5be674349a
+barter/class-3.js 2d067c3ba901f780205464058c599828b29590c237088d5ded6164c0e920324b
 barter/adapter-stall-generic.js f7ba7f558e0948197a5116a193872facb6c8b1dae71eb5a38959699e44738838
 barter/adapter-trader-generic.js 4dea021ef76cf6c587553e602a751dcfca834725c6977fcdc2ee073550806880
-barter/package.bin 540fb0a4da4251f2924211a78fc37939067fd969f483cf76f1cc4123c4c369fc
+barter/package.bin 272ba9df41acbf7fa50a6daae921415e2ec544e2dca04b376989bebf8ee29de8
 callbacks warning GAME1019 ts/games/callbacks/game.ts:30:42 Class player's JS callbacks (4) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 callbacks warning GAME1033 ts/games/callbacks/game.ts:40:47 The condition of "broken" always holds: every value in the declared ranges of what it reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.
-callbacks/class-1.js 42a003f12543abc1ded864dfd3a6da3069ac68cd6d16b384fd994442f79c7a91
-callbacks/class-2.js 3d228aaac83e8fc07647233ea2e10ac85504f0edb4d830fd0eed326035ebfb2b
-callbacks/package.bin 62acca4986ec0ebc61e9712dfe127849418bf745ada12c6f8ebd5bb44429d370
+callbacks/class-1.js 4a145081a13b8e749f87627de4a274c325bad36e9b840460cd1e80d7dc7d58af
+callbacks/class-2.js 2f51096b92d6fdf2318c32b4f98c41d7474b9d65b0f1767385447109906b80c7
+callbacks/package.bin 2add7df1d8e1a8561780eb90adb839e672ccc352ad4a08af0c3e9d23e5777348
 card-trucks message GAME1015 ts/games/card-trucks/game.ts:8:22 The timeline holds at least 169 timeline events of the widest type, "shift" (8 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
 card-trucks message GAME1022 ts/games/card-trucks/game.ts:36:25 Guest class "truck" is hosted by "box".
 card-trucks message GAME1031 ts/games/card-trucks/game.ts:21:17 Nothing reads field "undocked" of class "box": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
@@ -31,41 +31,41 @@ card-trucks warning GAME1015 ts/games/card-trucks/game.ts:8:22 Timeline event "s
 card-trucks warning GAME1033 ts/games/card-trucks/game.ts:32:61 The condition of "serve" always holds: every value in the declared ranges of what it reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.
 card-trucks warning GAME1034 ts/games/card-trucks/game.ts:10:17 Event "shift" runs at most 255 times in a session: it adds 1 to shifts, which starts at 0 and only grows (organizer corrections aside), and its guard needs shifts at most 254. After that the whole event is refused. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and shifts stops at 255.
 card-trucks warning GAME1034 ts/games/card-trucks/game.ts:93:1 This reaction runs at most 255 times in a session: it adds 1 to shifts, which starts at 0 and only grows (organizer corrections aside), and its guard needs shifts at most 254. After that it does nothing. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and shifts stops at 255.
-card-trucks/class-1.js d56736d264dc60645c6e903f50687d41ccee5632175cc7149b15b3e65a5d88ed
-card-trucks/class-2.js 567b962cd115d6039cce83ae6b4bd64d19652862324ee701187982d2317f81dd
-card-trucks/class-3.js 74c721ae6db56e2e7249025f06316b0492d3bd4b9a9a2af6c2608aadc5569d34
+card-trucks/class-1.js 2fda24b7384012cd94e8f4e2b4e89733b6f2df05ce7b01011b1eb9596c06d89f
+card-trucks/class-2.js 7ef5c8ce54358dd14cbe47d649df16ee2b4e6c39d33b0e131aff5385e9561a33
+card-trucks/class-3.js 2e2a872a498a05cd7a13b0e09ba118b5c15787ad16dd3aed2b0d1206955a69b4
 card-trucks/adapter-game-laptop.js bbcb9f3e7399ee57d5c5094daa976abcab91db8a3a5e3c8ace727fea22582dab
 card-trucks/adapter-box-reader.js 45f6815937e4495254dae1e62a93d8db3cb7a870c31cdf912f86b1cab0cd4895
 card-trucks/adapter-truck-reader.js 88f6128e04805c0379629ce7206cf2f584e019c908dc0fb831007b723ccc3b23
-card-trucks/package.bin 83503aedfa58a4c58e2f0e6df10c0fcb3f97fe4b76728843862f06799530744e
+card-trucks/package.bin 003e218bcc3ce8b78988f2a0af8a49fc41df3baab10e03d9e83e9881c5cc6c76
 charging warning GAME1034 ts/games/charging/game.ts:28:53 This arm runs at most 1000 times in a session: it adds 1 to welcomed, which starts at 0 and only grows (organizer corrections aside), and its guard needs welcomed at most 999. After that no arm runs. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and welcomed stops at 1000.
 charging warning GAME1034 ts/games/charging/game.ts:56:9 This arm runs at most 1000 times in a session: it adds 1 to undocked, which starts at 0 and only grows (organizer corrections aside), and its guard needs undocked at most 999. After that no arm runs. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and undocked stops at 1000.
-charging/class-1.js a5b2be1cdde18bca7151715ca32e0761305e6f233d4304d49d2afd048a350e45
-charging/class-2.js dc149def8cf2b000a1b92b45ace98b12f066aee3d3789547bcc0340da1ee03c0
-charging/class-3.js fa95b5363b0d6e1701ee06363f7d7a2f082e694b92c79e3df700b7c1fbe384cc
+charging/class-1.js 5ff515b6061514e7bd3669bfb7c21cecf695078c5d4e72b708610bfe8a768754
+charging/class-2.js 1b37cb000a96a4a8f3f9ed51bdb290608ad2afda0f57340a22d1e5c1da9d91a6
+charging/class-3.js f36fec4147962ebf6650f9de160b3b407db1dcd7fb313047673d6e5d383991e7
 charging/adapter-charger-generic.js c516e36c904a75b4ee6ff9eba7e2c892ea43209f5f5387b89874c657bb47c877
 charging/adapter-player-generic.js 78cfa4b71276d22e7c2a6be9b24bafe4b4a48b3b4dba93e7ca23eb4e9a0ed681
-charging/package.bin ea0319c062ab514b4f997444918c853a5e32e925ec743b1aae48ad7dc3209340
-chords/class-1.js aec1e198b0c62d0e2e1939ba63f3dc577907ca4d861d3e9f5c49ac1913a6a9ff
-chords/class-2.js bb74fda28eec58d205312b28211645ea64bdba4104eb2ec5d3db05b5d7d412b5
+charging/package.bin a8c5d90e513253fb575e48b2732e796f19129319b2e0254aaaf23c9bce66f26e
+chords/class-1.js 4c1a463f02d7aa3dae66f078fb93f94f7eadc4f089bc509b159981501195a737
+chords/class-2.js c45909f085ae218f022a0e2ef2e02bf13fc0f0c115681b1eba559c073f0ee998
 chords/adapter-player-generic.js d6bd3fe222d0bad7ce518cda5393c2584a363fe1273e8ecb039f1e7331e6e9d4
 chords/adapter-player-logic-v2.0.js 5e28c32169543aadb45ab5f487b1f3ad66bfd61b62036218829ecefe5aa96231
 chords/adapter-player-logic-v2.1.js 5e28c32169543aadb45ab5f487b1f3ad66bfd61b62036218829ecefe5aa96231
 chords/adapter-game-generic.js 1fc558c15f578af0cb7a24ad7db6ae396871e1ffddbbbf65b4f9ad2248667129
-chords/package.bin 66591f30e32b9cfca37742f8baab2cac7dac09135bf6b7a025cab994b5b938a0
+chords/package.bin 41911d8d990ec3b315555b3d166507417d84061ba46b3b62d5a08024ef347661
 fast-tick message GAME1034 ts/games/fast-tick/game.ts:13:64 This tick runs at most 100000 times in a session: it adds 1 to pulses, which starts at 0 and only grows (organizer corrections aside), and its guard needs pulses at most 99999. After that it does nothing. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and pulses stops at 100000.
 fast-tick message GAME1034 ts/games/fast-tick/game.ts:7:61 This tick runs at most 100000 times in a session: it adds 1 to beats, which starts at 0 and only grows (organizer corrections aside), and its guard needs beats at most 99999. After that it does nothing. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and beats stops at 100000.
 fast-tick warning GAME1025 ts/games/fast-tick/game.ts:13:13 A tick every 250 ms writes up to one journal record of about 9 B a firing, 127 KB an hour: a 576 KB journal holds about 4.6 h of them, under the session's expected 8 h.
 fast-tick warning GAME1025 ts/games/fast-tick/game.ts:7:12 A tick every 500 ms writes up to one journal record of about 9 B a firing, 63 KB an hour: a 576 KB journal holds about 9.1 h of them.
-fast-tick/class-1.js b079864fcaae665f4a48e809060ad3a8fd27a3b71f08e7d5911e992fd4d2feaf
-fast-tick/class-2.js e52a25a976cf34b0ea8754fb999f3c991932c2ec85b60ee82496dfd9764be79b
+fast-tick/class-1.js 6eb7e044dc582d9e35688ea520e5c7cc9951e276d2950cb78c877e3d62a691dd
+fast-tick/class-2.js bb138e9f4d4b26f8365c1a8c537e32eb8999ffc727794b0ac75e6c09b3b3f364
 fast-tick/adapter-game-generic.js d2ee0210e5ef1b552a78b52f904bc0a9ac6cda0fb5dd18d6d78c97094db29057
 fast-tick/adapter-pulse-generic.js e8863d1f10d21108306aac2ffb8386f571617b5b036acbcb6e6e68c59bac9cb4
-fast-tick/package.bin 7ba1bb7711e76047cbd5c3c74908d81aa963580af7a28d0551fc59de5db2cdbf
+fast-tick/package.bin 8a33591ae3633fc92a8bb66ec992a239cc4eff2af183540a297434147dc4d392
 flag-race message GAME1015 ts/games/flag-race/game.ts:22:22 The timeline holds at least 135 timeline events of the widest type, "bonus" (10 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
 flag-race warning GAME1015 ts/games/flag-race/game.ts:22:22 Timeline event "bonus" may be pushed an unbounded number of times in one session (after award [game.ts:31] emit "bonus", a later root input can emit "bonus" again); once the timeline is full the root refuses further pushes and the game goes on without them. Only the organizer's inputs push it: about 135 fit.
-flag-race/class-1.js c25744e686d03ab9f43b69d5750179ffdef3aec922ba7a128c670725bf0977af
-flag-race/class-2.js e3a7fed4d69e7ee79d197c9d31538a31fa61838586b1eaad53f20f11147a3094
+flag-race/class-1.js 9cef689efd02c3162cfac567537d0172d4378e29d74c6c19b27d00744502998d
+flag-race/class-2.js acb64ac11bbe831c84ac587b9128e573dd034b9ad2ce76ec47b47659abe28b49
 flag-race/adapter-player-generic.js 234a7662e4e48b3c153db4456c6839a6d4035b3b195a6fb00c58c6bfffd752f3
 flag-race/adapter-player-semaphore.js 4c554e4f0b220e89c851e7d0785af80b135b41eaadeb61d7935cd1474a5bcd1d
 flag-race/adapter-player-logic-v2.0.js 66c3a1f0007974f0c910121198a7f147ac88950cb7bf75ff53f9f00978316f7b
@@ -73,69 +73,69 @@ flag-race/adapter-player-logic-v2.1.js 66c3a1f0007974f0c910121198a7f147ac88950cb
 flag-race/adapter-player-robodeck.js 89fdc23110e3a257f00a49a3441be20364c282ecdfc87684aa9fce2f72ba9af1
 flag-race/adapter-game-generic.js bf852592c2031d0ab0232f6e1d8ea2fa0eebc145c02ee555b856512a0797cb90
 flag-race/adapter-game-semaphore.js 8e8030e8e7ca6305346fa28e1c75035384be6ce63f8d50cb0a4f61e032364e78
-flag-race/package.bin cda405bf0e2cf0440dca5102d5cc8f94317a17ed3b7487a23d9df0ed419290a2
+flag-race/package.bin 0b62b3460f8a5d271c418315ad929bbc1d3f2cba152c824124c2a1fed6580857
 flag-race/setup-1.json 0881352e89c3c8ff595a5cbf19a58b6a5b60ff3f2164bd0b1ce08d81176cb9c7
 full-bench message GAME1031 ts/games/full-bench/game.ts:27:27 Nothing changes field "open" of class "stall": it keeps its start value. A param, or a literal, says so.
 full-bench warning GAME1019 ts/games/full-bench/game.ts:48:22 Class panel's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
-full-bench/class-1.js ae4705a1ce52a254f25a855781c56440f4480bd3637333259c8c358251f273a2
-full-bench/class-2.js e6debbcbfa8e31fd7a293592fb48eeaad4d289742e98ad3515147ecb4cf6b406
-full-bench/class-3.js ac3fdb9008a05d76824c8adc43f407a6e56a1333501c4e7b86418c03427fae4a
+full-bench/class-1.js e0ef38e97e30dd3f9bcf48fdf8884305f9468dff3eb1dfc6db0cc8651ba86924
+full-bench/class-2.js 860c739d0f77d7aeb3f79fdb3ab7a609563d2abff228e25c8cf753689daea841
+full-bench/class-3.js 80d5d4f8b5f187eb9786d0feb5a3204a085853b2a861b9c86fb2aa9b1911ca09
 full-bench/adapter-game-s3-root.js b53f0df6508f80e31919abc1fd5ef6965e04ae224a78f8e3356f9d0328ce90b1
 full-bench/adapter-panel-semaphore.js d7d0fc5d0ed7148cce52fdf058df7068ff7d15529ff970fcc5316cc3f7933da2
 full-bench/adapter-stall-semaphore.js 66d11b5139eb0a3255d8f2f4b3a366614fb3eecaa61f33e314eaeda6cfd89a37
-full-bench/package.bin dab70364a108f3db50154afd31e7d6d2c8effae29b33291c88b4538eef03b3b9
+full-bench/package.bin 3a041ae184bba5671100e1c29d98998db976a14b32614e836705fc0cbefcb61b
 full-charging message GAME1015 ts/games/full-charging/game.ts:23:22 The timeline holds at least 150 timeline events of the widest type, "storm" (9 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
 full-charging warning GAME1015 ts/games/full-charging/game.ts:23:22 Timeline event "storm" may be pushed up to 1000 times in one session (warn [game.ts:25] runs at most 1000 times, as its guard needs storms at most 999), 9 bytes each; the timeline holds 1357 bytes, about 150 of them: once the timeline is full the root refuses further pushes and the game goes on without them.
 full-charging warning GAME1033 ts/games/full-charging/game.ts:93:81 The condition of "check" always holds: every value in the declared ranges of what it reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.
 full-charging warning GAME1034 ts/games/full-charging/game.ts:25:17 Event "warn" runs at most 1000 times in a session: it adds 1 to storms, which starts at 0 and only grows (organizer corrections aside), and its guard needs storms at most 999. After that the whole event is refused. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and storms stops at 1000.
 full-charging warning GAME1034 ts/games/full-charging/game.ts:72:9 This arm runs at most 1000 times in a session: it adds 1 to undocked, which starts at 0 and only grows (organizer corrections aside), and its guard needs undocked at most 999. After that the arms after it are tried instead. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and undocked stops at 1000.
 full-charging warning GAME1034 ts/games/full-charging/game.ts:73:9 This arm runs at most 1000 times in a session: it adds 1 to undocked, which starts at 0 and only grows (organizer corrections aside), and its guard needs undocked at most 999. After that no arm runs. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and undocked stops at 1000.
-full-charging/class-1.js 353f2e0a5279e21831caae5fe3e139bddae39a990bf4df05d7d668619353990d
-full-charging/class-2.js ba45c8181ada9389296cf15aeb4c19324340e6dfe7dfeef450d562cf0c162b51
-full-charging/class-3.js 168d116a8eb27ecb70eed44fab985e7dc1f558992b457f3d93e35f5436133337
+full-charging/class-1.js 68e5a4a2fa69caaea7f90b5aeefcae3be8a58e4159e7fc65e8c4e815fbd1f2fd
+full-charging/class-2.js 9267ac60983e34dcebcd1d8d19dd4af0219c34fde8cfaaa736638f3490fc252d
+full-charging/class-3.js b6c31ce4b38668339a9725ee86629cafdb078338a373718d13b21b7abd59c4a2
 full-charging/adapter-game-generic.js 50832ef4adde1fb6150eb0b3aba56d5be9954a58819fb5cadb71d3e1be72bd38
 full-charging/adapter-game-s3-root.js d1a89c20ef4098e97a0d233b5edec5df7aa74e8ff0999e5f6510bbf9f9d0129e
 full-charging/adapter-charger-generic.js 6d463ffa0c4ae0982baf96a1c267dd858a8d4dd587b53016a5d1b470864c3f2f
 full-charging/adapter-pack-generic.js b1b07828c406b6ed1d9457df60cd75286a0b8f50e4a6cbfeb2d1ddb8cc7f83f9
 full-charging/invariants.js e073dc83c3b55c3c2637218779ad392742ff28d7bc37466cc8ba733b2ec95d84
-full-charging/package.bin d37ec898c5a026e2ab5d12e5669b30a73b91579290c530340f81d41b14da972c
+full-charging/package.bin 7fc4bd42f47f62680f5729ff971a7a30c760fab2f0f30646cea626f8b0e3deb3
 full-claims message GAME1015 ts/games/full-claims/game.ts:15:22 The timeline holds at least 150 timeline events of the widest type, "round" (9 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
 full-claims message GAME1031 ts/games/full-claims/game.ts:24:11 Nothing changes stack "path" of class "player": it stays as it starts.
 full-claims warning GAME1015 ts/games/full-claims/game.ts:15:22 Timeline event "round" may be pushed up to 1000 times in one session (call [game.ts:17] runs at most 1000 times, as its guard needs rounds at most 999), 9 bytes each; the timeline holds 1357 bytes, about 150 of them: once the timeline is full the root refuses further pushes and the game goes on without them.
 full-claims warning GAME1034 ts/games/full-claims/game.ts:17:17 Event "call" runs at most 1000 times in a session: it adds 1 to rounds, which starts at 0 and only grows (organizer corrections aside), and its guard needs rounds at most 999. After that the whole event is refused. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and rounds stops at 1000.
-full-claims/class-1.js 7fcd6b51804e8f83c7143502bc246f0bf7925861b8696191f24168e26a9d9eb5
-full-claims/class-2.js 0d368ab074e466b1004e1901ef5450f043eaa52291b63bf9ad481f11a3905c32
+full-claims/class-1.js 3b1913a6a3f3dea81f00b5879112b74999565e917d98ca762defbdc521a80661
+full-claims/class-2.js b31779fc8854fb6079b54be3e0be27428809cf6a3941d9b0ffbd60534b49ce6d
 full-claims/adapter-player-generic.js 5482a47591ede3f27f73f958fc05b509207cb44b8f9313e9cfb895dbec4892fe
 full-claims/adapter-game-generic.js 7006632510e27ea6075c4647973b8ef57e5e537a1e5f713ef2724092366afe47
-full-claims/package.bin f14697499a1cb7c864edcd2d0a8907be5969812d41f8c384b9b436cf29bd1dc5
+full-claims/package.bin b0348c8e0f99b515d80754b17844c7dadb648b48fde110c78682a8774cd42d96
 full-invariants message GAME1031 ts/games/full-invariants/game.ts:18:13 Nothing changes field "gems" of class "player": it keeps its start value. A param, or a literal, says so.
 full-invariants message GAME1031 ts/games/full-invariants/game.ts:19:13 Nothing changes field "keys" of class "player": it keeps its start value. A param, or a literal, says so.
 full-invariants message GAME1031 ts/games/full-invariants/game.ts:20:14 Nothing uses field "lives" of class "player": no rule, adapter or invariant reads or changes it.
 full-invariants message GAME1031 ts/games/full-invariants/game.ts:21:13 Nothing uses field "team" of class "player": no rule, adapter or invariant reads or changes it.
 full-invariants message GAME1031 ts/games/full-invariants/game.ts:25:13 Nothing uses field "rank" of class "player": no rule, adapter or invariant reads or changes it.
 full-invariants warning GAME1034 ts/games/full-invariants/game.ts:30:100 Event "bust" runs at most 100 times in a session: it adds 1 to ecto, which starts at 0 and only grows (organizer corrections aside), and its guard needs ecto at most 99. After that the whole event is refused. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and ecto stops at 100.
-full-invariants/class-1.js a03e2591a9a08a5a8c85c18baeaefb49454e8bf44f33d78f49c1bc324b3584b5
-full-invariants/class-2.js 3d228aaac83e8fc07647233ea2e10ac85504f0edb4d830fd0eed326035ebfb2b
+full-invariants/class-1.js 3b0f17487566bcdaa904429858c289475e6864a8f4a57b90ed00669be3bb5024
+full-invariants/class-2.js 2f51096b92d6fdf2318c32b4f98c41d7474b9d65b0f1767385447109906b80c7
 full-invariants/adapter-player-generic.js af49d255077a0c33176af18c99e05e9ec7e68413286160029f95cc48b643b24f
 full-invariants/invariants.js 82d9f4996ac8593688cea8a3f1dc1493329c3d998efcf2d2197e302aa175056e
-full-invariants/package.bin dfb635b916bc373b168982d531ba07598b261026f318e0cc90a72b25fd0b2c51
+full-invariants/package.bin 226e229abecaf2bc5dd963d314af8e8133fbdccbe31766ac11575fd014b69f57
 full-ticks message GAME1031 ts/games/full-ticks/game.ts:10:34 Nothing changes field "open" of class "charger": it keeps its start value. A param, or a literal, says so.
 full-ticks message GAME1031 ts/games/full-ticks/game.ts:6:59 Nothing changes field "round" of class "game": it keeps its start value. A param, or a literal, says so.
 full-ticks warning GAME1030 ts/games/full-ticks/game.ts:24:63 No device adapter of class "pack" (generic) fires event "empty": no device makes it, so it never happens. Return game.events.empty(...) from a button's handler.
-full-ticks/class-1.js 1067ebcaca88330338ebb15248009e5c3eaf95395577f5452871b196261e63b2
-full-ticks/class-2.js abfd400ee94477dcd62f5b60beab25ff927c3eadc79767940d57bd56de4dd74d
-full-ticks/class-3.js 56e525da403b22c870d4737c1b49ebde0ded1071d15d7bb97af2619b7d16fd8d
+full-ticks/class-1.js de918171a3d6a09bd4a138419031f9271043d4cbc82001471eb4a768ae9db807
+full-ticks/class-2.js 4eca753d32b659984e980a9b6ccf3959a8ae7702ac91c5afc01c685bd84eb48a
+full-ticks/class-3.js cebdf51f300e5d5634f83297181de409f7e46b1a1d224bad24b9bbd0d2f08af9
 full-ticks/adapter-game-generic.js 4ca5d6b7b19a866c128af3390a08b09eae0ec23c1a57bd499d8e69767b3635d9
 full-ticks/adapter-charger-generic.js 6e66bf912688c90c8886da658f90d5647fbcd00d77c2cd7694f82ef2b87b2fc7
 full-ticks/adapter-pack-generic.js 33618cb4c136b3e5c50c2d5c8f3dc03c78df52db4302b02945f14804f05d2a89
-full-ticks/package.bin 27ee04439338bc988c7fe6b25be7c64528716eba79a91d10302798dd13867a72
+full-ticks/package.bin 37d89a812c2bed549815434e012b9763ca80612fcdd7228c6ff14d1f0a9064ea
 ghostbuster warning GAME1019 ts/games/ghostbuster/game.ts:62:28 Class pack's JS callbacks (1) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 ghostbuster warning GAME1019 ts/games/ghostbuster/game.ts:96:32 Class artefact's JS callbacks (2) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
-ghostbuster/class-1.js 8a0b302167cee1d5727e00b588826a7e918853ec4121834c32dd793efc848752
-ghostbuster/class-2.js 79a2ca75e56d5d8990fd5bdfcee501e8774a669b1f747d790f689d87db1c9605
-ghostbuster/class-3.js fd08c0739d4782061880264cd6634d52f9e6866bb655c585771272a15cd0f4f2
-ghostbuster/class-4.js b93851bf205a68e3202878fd8400b716edfd1d7c92cd8640c71bf82d227d4041
-ghostbuster/class-5.js dec930f24a5378f32cf735e4ef4876e786e5237bb8dd9a382a9996bc00b10b89
+ghostbuster/class-1.js ac666a3e39c09c30ad0955ef00b4b1f8d97041610041f54f0bde15e73e82068f
+ghostbuster/class-2.js d4259317f222ee6c109fa5f5b6174926ed147f3850e677b9bfa7dc50f3e99c79
+ghostbuster/class-3.js c5a4b9f23b153d3dd6af7cc0c2f0485e63564ea96b53e5dde58cb52b9a7025fc
+ghostbuster/class-4.js b121329cfb95d5bf19a763a819f60e92f7ec486e1ad387bc0bfe1369fc996d1d
+ghostbuster/class-5.js 8b6d7fde12db6463487825c848b190d03181bbb414b89045132eb0d87a86bc64
 ghostbuster/adapter-artefact-semaphore.js e1193d91abceb6e249c59c4f46fc0fba4c7e9b47b1cf2f6f864b8c59dc9eef93
 ghostbuster/adapter-artefact-generic.js 8cc281de9593c194f6815574999ba64c5733924030d86fed1901a768a2145c64
 ghostbuster/adapter-charger-semaphore.js 040a694100804e7dc7624131f9054a226a7b438e65e3351c0f37c5113695b367
@@ -144,7 +144,7 @@ ghostbuster/adapter-ghost-semaphore.js e51e5667cd854c5de158aa2200e24cd2c202b7181
 ghostbuster/adapter-ghost-generic.js 86d0fe4690c5f4ebf0bcd111a73f359399ece139a1adfaf3ec7577ef4207876c
 ghostbuster/adapter-pack-semaphore.js 5e562b569f821f57b743c22332820c1b31bbe21b9ce277d88f20dfe1caa9cd03
 ghostbuster/adapter-pack-generic.js 14f3dec50bbba75775250337b164b830f75759eb7a3a27039739f7933d07eeac
-ghostbuster/package.bin 6372029054613de555ff523e48cc6b07dfdf26a0b5421d86fca0348501f7effe
+ghostbuster/package.bin 1f7f7f2eaa3a30d90da84df713a74211be39fd36c66a8acf9d8a354d7ebf139f
 lasting-storm message GAME1015 ts/games/lasting-storm/game.ts:9:22 The timeline holds at least 125 timeline events of the widest type, "storm" (10 bytes each), in 1257 bytes (1357 less up to 100 for the game's schedule); each organizer pause and resume takes 12 of them.
 lasting-storm message GAME1031 ts/games/lasting-storm/game.ts:18:27 Nothing reads field "ends" of class "farm": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
 lasting-storm message GAME1031 ts/games/lasting-storm/game.ts:18:69 Nothing reads field "fogEnds" of class "farm": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
@@ -152,46 +152,46 @@ lasting-storm message GAME1031 ts/games/lasting-storm/game.ts:19:55 Nothing read
 lasting-storm message GAME1031 ts/games/lasting-storm/game.ts:20:13 Nothing reads field "starts" of class "farm": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
 lasting-storm warning GAME1015 ts/games/lasting-storm/game.ts:10:20 Timeline event "fog" may be pushed an unbounded number of times in one session (after fog [game.ts:14] emit "fog", a later root input can emit "fog" again); once the timeline is full the root refuses further pushes and the game goes on without them. Only the organizer's inputs push it: about 139 fit.
 lasting-storm warning GAME1015 ts/games/lasting-storm/game.ts:9:22 Timeline event "storm" may be pushed an unbounded number of times in one session (after longStorm [game.ts:13] emit "storm", a later root input can emit "storm" again); once the timeline is full the root refuses further pushes and the game goes on without them.
-lasting-storm/class-1.js f2f97da7d6cfa0eb9b6627f9c6a03346ceb6489c5b733be2af111ae904cf52a8
-lasting-storm/class-2.js ac82bbb3a3297d2d1399b596e7b7627b4e7985cb0da8e362bb3ecde448f87898
+lasting-storm/class-1.js 70c229c96a8cca8d9ab63c3cfff9647a26a8b1bf624c28ea45f2aa8bd8507f4b
+lasting-storm/class-2.js a2053ad0f4d326fc67636cde6c1fffb158034216b91734e0e1447f2529b0a674
 lasting-storm/adapter-game-generic.js 8b364d8ed7985ee9413ada43eb5698a088887bb46a65234c754bd0f2ba3bb853
 lasting-storm/adapter-farm-generic.js 1e8703f6499c8343662dac58fffe4b3441708861fa408884fad92a9a2c7272eb
-lasting-storm/package.bin 457193e0d596bb2dfb759d623e12559c42c60894d1af4eede33f307104b3bc49
+lasting-storm/package.bin 279c417e165c6f7c990a860def0d2117276b48e709aaf47a926d93b3b87a0a35
 late-storm message GAME1015 ts/games/late-storm/game.ts:8:22 The timeline holds at least 169 timeline events of the widest type, "storm" (8 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
 late-storm warning GAME1015 ts/games/late-storm/game.ts:8:22 Timeline event "storm" may be pushed an unbounded number of times in one session (after calm [game.ts:11] emit "storm", a later root input can emit "storm" again); once the timeline is full the root refuses further pushes and the game goes on without them. Only the organizer's inputs push it: about 169 fit.
 late-storm warning GAME1034 ts/games/late-storm/game.ts:9:14 This request rule runs at most 100 times in a session: it adds 1 to calls, which starts at 0 and only grows (organizer corrections aside), and its guard needs calls at most 99. After that it does nothing. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and calls stops at 100.
-late-storm/class-1.js 00692fdf8cd84c48189b18abbdbd8e792e574e38216bffba82aa4abbd466acd0
-late-storm/class-2.js 207b7a6ab1118c743fcefb54150a71d257251551583d429f185c28089426fe01
+late-storm/class-1.js 1eb05beff19aca849fc3131f5eb2a6c53d89d18cc72e8cbb01bc4c7b46ac3f58
+late-storm/class-2.js 300c15c5d02b17607ea250ca38b287aa69c06b5dc371bba077e6f70bd1f23f22
 late-storm/adapter-game-generic.js 9c85dc4a31843ec7632a71e06e249ed536eea7644e32c6a8449d7aaf11bf6c91
 late-storm/adapter-farm-generic.js e89e2284d070c4cbbc5539a154e24cc5831a7826c6a449bf5ebd8e2484d528f5
-late-storm/package.bin 80d80f05b8b1375a5d681fdae106d66dc58e763a47b3ff1e4fb511a31857d7b1
-lights-score-live/class-1.js 75033a4e4df422f4964273e5b9224f9fb7c67b13489c5152a91c6eaa7bd342c3
-lights-score-live/class-2.js 49dbabda6df999dfb30e59dde907913cf24068138f43ef35d3e9e4ea20bbffea
+late-storm/package.bin 5f250dc8cfb558cc4e41bdb4ab37a51a649e1df31df29a7b33042ac9440d0f6c
+lights-score-live/class-1.js f1165405e44c936d77e0870cab28039e98e820f957e9287ea6870b0efe34d886
+lights-score-live/class-2.js bd97cbc5d143c12d4c6b74b9020b7e74e2aa8237e7f5d75e94fa024de9829fb2
 lights-score-live/adapter-game-generic.js fc76056f1a3ec32f2eb9be76779e33a03cb49d4c98cad8e589767a75ef304c13
 lights-score-live/adapter-player-generic.js 71926acd32862ab414f912fe0a121b5bab05087a6ae8e750ae848e928bedc5f9
-lights-score-live/package.bin ba1d995fefb68ff486d36342cda7b4f5cdb296396f5901b28518a60d1682b201
+lights-score-live/package.bin defd54caa84d9bc28e2b669bcd30caae5d709b443cb1802e1c8601856764cb1d
 lights-score warning GAME1034 ts/games/lights-score/game.ts:11:14 This request rule runs at most 3 times in a session: it adds 1 to calls, which starts at 0 and only grows (organizer corrections aside), and its guard needs calls at most 2. After that it does nothing. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and calls stops at 3.
-lights-score/class-1.js eec4c099b57a0fa295f1316c49183c7619299ff74a9689c3b0e34b99857a51a5
-lights-score/class-2.js 433dd1e617c720709a737edce2aa1c9c28c92c6db0d4c9c6c5710ca30cb0c027
+lights-score/class-1.js 3861ffc6009bf19c2c04415577f4870975d65296f627a30eb76b653ee3d2110e
+lights-score/class-2.js 173058dd24e7ff3b2e1248aef0b15c0dc87f1ceea69e15c30cba497568e3c06b
 lights-score/adapter-game-generic.js dbb5449573fa70284fe5cc6ab97688a2e91097c6c19adb635099e774dec6bbd8
 lights-score/adapter-player-generic.js 2ed74cde1a981d1fe03cd67fe73aca652be95a5f72356e8e6f23484c88fa6c23
-lights-score/package.bin a3a00e2bbfb66e9fdb6daa3f34c29135d4e3babdff851581a40f7ecc731cdc3c
-owner-combat/class-1.js 55677a8dc7ed810d1f3a1f5f54671c488be33fc64ed212f34ce3d2d801c945c3
-owner-combat/class-2.js 6ced502598c9a25d9431ff07a2bfccc74c4d983beaaadfabfe5af72756b2bbf2
-owner-combat/package.bin 6aa19ac7163d171b317f70f598b849f7a6d2a8d83d88376e61c3ddc4249925dc
+lights-score/package.bin 227bc9a438d68e49769e2d1b642d02b1a5567314445b730b6414d935888da166
+owner-combat/class-1.js 0affa98c68544a1f3ae28bba96d9cd81c7170b30676b0b55ceddd6bce18bb484
+owner-combat/class-2.js 32e2a4df9f7d26d0b9b3786d7f159b79104038efaf94a676d35d571414005675
+owner-combat/package.bin b1dc2bd963e1fd1828cc9618e7704d51328e240fdc86a6c370d0844247cf233b
 partial-bench message GAME1015 ts/games/partial-bench/game.ts:14:21 The timeline holds at least 123 timeline events of the widest type, "rang" (11 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
 partial-bench message GAME1034 ts/games/partial-bench/game.ts:15:21 This request rule runs at most 100000 times in a session: it adds 1 to rings, which starts at 0 and only grows (organizer corrections aside), and its guard needs rings at most 99999. After that it does nothing. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and rings stops at 100000.
 partial-bench message GAME1034 ts/games/partial-bench/game.ts:32:17 Event "tap" runs at most 100000 times in a session: it adds 1 to taps, which starts at 0 and only grows (organizer corrections aside), and its guard needs taps at most 99999. After that the whole event is refused. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and taps stops at 100000.
 partial-bench message GAME1034 ts/games/partial-bench/game.ts:33:1 This reaction runs at most 100000 times in a session: it adds 1 to heard, which starts at 0 and only grows (organizer corrections aside), and its guard needs heard at most 99999. After that it does nothing. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and heard stops at 100000.
 partial-bench message GAME1034 ts/games/partial-bench/game.ts:44:65 Event "ping" runs at most 100000 times in a session: it adds 1 to pings, which starts at 0 and only grows (organizer corrections aside), and its guard needs pings at most 99999. After that the whole event is refused. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and pings stops at 100000.
 partial-bench warning GAME1015 ts/games/partial-bench/game.ts:14:21 Timeline event "rang" may be pushed up to 100000 times in one session (ring [game.ts:15] runs at most 100000 times, as its guard needs rings at most 99999), 11 bytes each; the timeline holds 1357 bytes, about 123 of them: once the timeline is full the root refuses further pushes and the game goes on without them.
-partial-bench/class-1.js 2d9aadd1f9a8588f8cd15098f905fc50affab4390caa996a00ecfb0d9ad72446
-partial-bench/class-2.js 64e20cc048a7748457f446ac0cfa12fc6904978cc3e94979e1b50dd4209f7f1b
-partial-bench/class-3.js 406a1d4f3406c90ce42fa4a0bf966fb22bc4b641b0718862842bd13bd5046488
+partial-bench/class-1.js 2a92eb7c5115f709a5a5638b173a3f9489e604f4a278b733b0cdd0519d9d6615
+partial-bench/class-2.js bfada88569f4dbf89da0fefa3b001275e5ef0eb079c0d0476d6e090448fdb55f
+partial-bench/class-3.js 58418e885a777f19fbd783349841da48fda1c6738e74e6ac395ab9f79b32a8e5
 partial-bench/adapter-panel-semaphore.js b2016eab7913485c39a1c9e049751af7434ea245f54924334f2f4be862e2e184
 partial-bench/adapter-game-semaphore.js 478977df558b2d074f05400aca5c0a0a27faafb03d691af05d50039e6c2c59c1
 partial-bench/adapter-sensor-generic.js 11f7df19728fc5d263a061d810d1963f8d041e3ef1041fe7623b528b7682ee1b
-partial-bench/package.bin 41a03d0ec6f0330a8cac0dd90497bf460069f3e2bb80f022fa806470861a640c
+partial-bench/package.bin b6ed61b9707ae4c75762805c3d49c6096ba46097b5fa881887bc2941f74e0410
 partial-callbacks message GAME1015 ts/games/partial-callbacks/game.ts:9:1 The timeline holds at least 169 timeline events of the widest type, "announce" (8 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
 partial-callbacks message GAME1031 ts/games/partial-callbacks/game.ts:20:103 Nothing changes field "open" of class "stall": it keeps its start value. A param, or a literal, says so.
 partial-callbacks warning GAME1015 ts/games/partial-callbacks/game.ts:9:1 Timeline event "announce" may be pushed an unbounded number of times in one session (unverified: A JS callback is not verified: a counterexample may use values it never produces); once the timeline is full the root refuses further pushes and the game goes on without them.
@@ -199,61 +199,61 @@ partial-callbacks warning GAME1019 ts/games/partial-callbacks/game.ts:12:21 Clas
 partial-callbacks warning GAME1019 ts/games/partial-callbacks/game.ts:54:38 Class player's JS callbacks (9) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 partial-callbacks warning GAME1019 ts/games/partial-callbacks/game.ts:59:17 Class stall's JS callbacks (2) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
 partial-callbacks warning GAME1030 ts/games/partial-callbacks/game.ts:9:1 No class reacts to timeline event "announce": sending it changes nothing, and takes room in the timeline. React to it with cls.on(announce, action), or do not send it.
-partial-callbacks/class-1.js 71867c7bfb1af16fa4d13e239f7aeb5618e432e43e42290577e81f4fcfbcc7cb
-partial-callbacks/class-2.js c6cafe7d500ef8ad4e5a908b734096fa416ee293cb1f464ee08b7bc070009756
-partial-callbacks/class-3.js f281afe39894f201e09b6e1cd8a903c1b8d03cce27ad478300411dc4f094625a
-partial-callbacks/package.bin aa58b8454997e5d0bb866b9bedf7fd666ea0b96f6f2f61269537b8053ff083d8
+partial-callbacks/class-1.js 102c8033d4fe4329e20b0c5e1b4e91abd96314d04213f44e3501d344a34c1b11
+partial-callbacks/class-2.js 4dbb92b2fc5614ab8d94fac266f64e1d00ea77c0bb66719b46a03d9bfdb5367b
+partial-callbacks/class-3.js 525581740b2f405c9901f3c911cca664ae66226858012b5f073e1f1d409854c5
+partial-callbacks/package.bin 57054e64b22aaafafb60cd1ab7c13530dce97a561c1c0e57f3589af705308070
 partial-counter message GAME1031 ts/games/partial-counter/game.ts:4:34 Nothing reads field "discoveries" of class "player": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
-partial-counter/class-1.js 946ceda66cdb379b07e04bc95cef29bb0bf71ea0b443fbe22bd7bbb1ef40051f
-partial-counter/class-2.js 3d228aaac83e8fc07647233ea2e10ac85504f0edb4d830fd0eed326035ebfb2b
+partial-counter/class-1.js 9b28c53e024934b34034a0dbd71789db4ebf07695b97697bf99039835a291581
+partial-counter/class-2.js 2f51096b92d6fdf2318c32b4f98c41d7474b9d65b0f1767385447109906b80c7
 partial-counter/adapter-player-generic.js f950bcde0ed5d42a200c4fbc971c07503e96a89039d854ff3529a0ef21afd8d1
-partial-counter/package.bin c9f36eda904e708215af42d28ee41b678b7c26d02befaf0aa4d2b886c8fbf5d9
+partial-counter/package.bin ede6786ff336f7dac43a161c90e6fba78ec6840eb9a351834ef6453df70594ad
 partial-packs message GAME1015 ts/games/partial-packs/game.ts:25:22 The timeline holds at least 169 timeline events of the widest type, "storm" (8 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
 partial-packs warning GAME1015 ts/games/partial-packs/game.ts:25:22 Timeline event "storm" may be pushed up to 1000 times in one session (warn [game.ts:26] runs at most 1000 times, as its guard needs storms at most 999), 8 bytes each; the timeline holds 1357 bytes, about 169 of them: once the timeline is full the root refuses further pushes and the game goes on without them.
 partial-packs warning GAME1033 ts/games/partial-packs/game.ts:86:81 The condition of "check" always holds: every value in the declared ranges of what it reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.
 partial-packs warning GAME1033 ts/games/partial-packs/game.ts:89:56 The condition of "alarm" always holds: every value in the declared ranges of what it reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.
 partial-packs warning GAME1034 ts/games/partial-packs/game.ts:26:21 This request rule runs at most 1000 times in a session: it adds 1 to storms, which starts at 0 and only grows (organizer corrections aside), and its guard needs storms at most 999. After that it does nothing. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and storms stops at 1000.
-partial-packs/class-1.js e0bbc5ced9c4c59b8737ecb962d7b0a0eb4316382cba6adbe06de5397c2ba78a
-partial-packs/class-2.js 0fcb147e23bd47576be239d8fd92a341120586ebd1ee0ab3823533afdd5f86d2
-partial-packs/class-3.js a292acdff0d7e1528d2f8aac5d4ccff56037559f1bd2432748203d6c4a78b835
-partial-packs/class-4.js c4c6aeeb3bd72c77e7d92d40ddcfca2a87a4f8329458aec35655b6bec29e9fd4
-partial-packs/class-5.js 47f8d3eaa340e76af379175a521855dce3700d91280414c8cb97cb2f7f8e14a7
+partial-packs/class-1.js 5ea2ef9cb5692b02e379e5deddf807ace8c9ac58473c9b597d37c1136d04067c
+partial-packs/class-2.js a78e81ba4f15998a7a1b361527f619e218a3336380bfb1b54f9e774a52d3894d
+partial-packs/class-3.js dd674e5f1a7a3d4e624dd32c9c20de2d0ce03a1017cde2a7ba1bb71d81bc8eb5
+partial-packs/class-4.js a9a708f9a25814f63a475671212775c43fbaeeca7dac576b0dc8e836e5f76efd
+partial-packs/class-5.js 119787e7df4da060d2b6a3d04f5ad7a4fcdb04a8cc35c770dd2b15a3285eef4a
 partial-packs/adapter-charger-generic.js 39d3dce1d5dc47fa7b368b5cdcda89ea620b197ecd27609266c5e86fc2aa2d41
 partial-packs/adapter-ghost-generic.js 0dafaa1f9ef9c9282870024b1a63fc62f7f0c5be7d11c223472e757b60140d9d
 partial-packs/adapter-pack-generic.js 6d2edac7790d9bed6d541826d363c38ffe30633cf4d2f94f70fdda9f3a1205eb
 partial-packs/adapter-tent-generic.js fba4751d17f36d1b9a88ebf4fa69e221b83f0d07629a6efb836724adc85c1229
-partial-packs/package.bin 5eff5e09d5b5d8636d220870fd6877c466d57889041f3bb593d56da21925d1fb
+partial-packs/package.bin 17947d36877a99b11f01345829d20d160b3a8655f13c995158c4d271383c2594
 partial-publications warning GAME1034 ts/games/partial-publications/game.ts:22:73 Event "ping" runs at most 1000 times in a session: it adds 1 to beacon, which starts at 0 and only grows (organizer corrections aside), and its guard needs beacon at most 999. After that the whole event is refused. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and beacon stops at 1000.
 partial-publications warning GAME1034 ts/games/partial-publications/game.ts:23:73 Event "score" runs at most 1000 times in a session: it adds 1 to score, which starts at 0 and only grows (organizer corrections aside), and its guard needs score at most 999. After that the whole event is refused. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and score stops at 1000.
 partial-publications warning GAME1034 ts/games/partial-publications/game.ts:27:70 Event "echo" runs at most 1000 times in a session: it adds 1 to score, which starts at 0 and only grows (organizer corrections aside), and its guard needs score at most 999. After that the whole event is refused. A write stops at its field's bounds by itself, so the guard is not needed: drop it, and score stops at 1000.
-partial-publications/class-1.js fcc2a6d6d72db81bdca3c860a315c32b029c4094bb28270e556bdfbd7de787b7
-partial-publications/class-2.js 81bdd5cce07ba8fca8feed63b26f346fad2b4cfe11f6cacbcf723001f8f513fb
+partial-publications/class-1.js 6a6ca83527251a32dd56e6e23d170e05f4911d89d0d8412152f262d327f02ef8
+partial-publications/class-2.js 7064f6eedb63faf7f6309a5dc24e40619e65ebe0482fcb60e60576fa89bb08d2
 partial-publications/adapter-player-generic.js abc8aa3a17362eb1751b66df467e5fd7c94193842d4f6718433db50f709e09bb
-partial-publications/package.bin 25678387c3e0c2aa3aff3f22c9bcdfece0dc7fb0301f4b37f346174510682899
+partial-publications/package.bin c5101ebda7b534c3d49e83a1eb7b664b754ffdaf82cc4b97047f4f3f490f4bba
 publications message GAME1031 ts/games/publications/game.ts:17:17 Nothing reads field "trophies" of class "player": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
 publications warning GAME1033 ts/games/publications/game.ts:24:38 The condition of "ping" always holds: every value in the declared ranges of what it reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.
 publications warning GAME1033 ts/games/publications/game.ts:26:40 The condition of "score" always holds: every value in the declared ranges of what it reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.
-publications/class-1.js 30c182350e069a6e6658ab71742ae5cedcae25b344d759ead6e558869c64021b
-publications/class-2.js 213ef55cba3471af6cb2d10b9c369665f8257da151c9bbc73d39a4ee177ab682
+publications/class-1.js a792289b0067175073ee4788351d51fe3da51054261a3c8c19beec388e2ef88e
+publications/class-2.js af22ade18aecbd81b52afe843275048fc6fb94f867c9f44fb80ea08cb79b1b95
 publications/adapter-player-generic.js bec9346563125a5d8645671f9e4aee23d09cec650423c9098498e9fd9b8a61c2
-publications/package.bin de0553c56032eb8e41e008b3d9feed846673a6a06257bf5145fae9cf6efd2263
-raid-boss/class-1.js 5a2f7492def0d7158e84bf24e67c06b59581976c8a6372246e3bbe2ca47e2790
-raid-boss/class-2.js 8fc7831467c8b6058038d794019625dcf9f17d36461f18310678dc129f549599
-raid-boss/class-3.js 104d5513abb0f3b0b9a6ee2e1517cb2f01a4f3b8c3de87543ba60ddec7696587
+publications/package.bin b6601cdb78fbf889bb16eb9b2c3dd9dd1eea59c80fc7a7520e20414f47837b4b
+raid-boss/class-1.js 96eed8671993a783d9a63b6addb18d5628cce8a0733a7b651a4cb6a1d2ef2baf
+raid-boss/class-2.js 447f7c51a65f4227b2aa5fc5efe72b8f0c32b8e932c8f3693ee1b717dd3c77cb
+raid-boss/class-3.js a35e6266ac05b6824d048514e0fed29320e3ba75d21d57b4f955e87cffe5291d
 raid-boss/adapter-game-generic.js 018825b62c4815296f08063c48c0afb27d37081f2619446a8ce33d0abf234134
 raid-boss/adapter-altar-generic.js cf24962170b3f21cbdb9394e57093d36f85652af86a6790a1f6d823142a700c0
 raid-boss/adapter-shrine-generic.js 42ae7b7e20faaf392fca9f2a3ce45dd9e121f800d97af3e9ae828ff349160589
-raid-boss/package.bin 9cc47c1922febba3a1b2be1fe369a85f620e5df82d823bc6a34abf709c5e4164
-roll-call/class-1.js 6f816f57d4a0f5dc87cb47274e9d7d541293eca3eb0905cbafcea9bc3b6ecbfa
-roll-call/class-2.js df3cbd8d2f667189bbe3b8373d20ef9f030e7dd892dc26dc02bec4c9afdef32d
+raid-boss/package.bin e222ef1176e35cca5d1c12d6047d75f8f87f883154311e06dec2e132403a043b
+roll-call/class-1.js 380f99aed79b5438c1fc92214d993feca73aab83f10ea73316768e37683f1472
+roll-call/class-2.js 0eb0d0b815c01dcf1c0764348879a4228971d5063a6f5e6123a912270b66c073
 roll-call/adapter-member-generic.js 3599f38f791473de9791b59eb643ccd79e4d562db25ee024da7674bacc5cee3d
-roll-call/package.bin fd83ed327eb7605ce5d9ae4f4652079ba42ad889327af8b04f44670871b1212e
+roll-call/package.bin 191afc10eccbbbb3ba3aa0ccc9f00145d24cdb5dfd72266aa2d57d5b5322df92
 routing-game message GAME1022 ts/games/routing-game/game.ts:169:25 Guest class "truck" is hosted by "factory", "sink", "source".
-routing-game/class-1.js ff536372fb635a648351ed2fca2de1390dfaf12802944760693c93082b256c81
-routing-game/class-2.js 2d9960bd96429ab34aeb8bb75827eea5360dc8cc797f4c54fb36d095979e5222
-routing-game/class-3.js f32f6176c9156d869bd0a043e76c143a728a185176ccdec88cca52f929530137
-routing-game/class-4.js d043a44addd47b49c7db397921baf3a23cad878cf893f17d9159ce19f4a2e21f
-routing-game/class-5.js fe1c358123b1fa89ccc77f8fab99d4394ad4b29310ce70a935ef8202ac008ce0
+routing-game/class-1.js bf6dd71eb7c86e3a412c438366d59a64e877b949d631e553f16e90801415cad1
+routing-game/class-2.js af3a2f885dde12f568129f502a5d0f7af09eb1fd73254ba3b18ef5b637bf1374
+routing-game/class-3.js 6a02d6404aa8f1a591a1ac43af0cec8e2cd9bf8cb77b8f4e8711ab532aab9ab5
+routing-game/class-4.js 1017e2c531fafafcf5e487787ea2454b16bad664c6616f331151d9b6b74acc7b
+routing-game/class-5.js 8635a3750b98adcee72ea829f94fb444b0ea8dc95bfa5f9f43c2e159c087fb2b
 routing-game/adapter-game-generic.js 0a776a78daf0df94d56c8cdb44063980b22d7280882aa8ce6bcc91292971243f
 routing-game/adapter-source-generic.js 320b7bd65c25aff391a0e84bb5cf051ff8c0467009554c18f3e4c38e7300905f
 routing-game/adapter-source-rg_box.js 5e3b2af9fdf0a41bf5c0237742fc487289422d9e1708cae5156f2fce2814ca60
@@ -261,29 +261,29 @@ routing-game/adapter-factory-generic.js c45993d43516d6d4ba6522381b973286ed8b2502
 routing-game/adapter-factory-rg_box.js 3daa0dc6e079ade416a802e2332005d4317b2974fc4ec444ed87f0a6d4d65f0a
 routing-game/adapter-sink-generic.js 170f6fd7baaeff4172a4d423229bcd340c99fb94b47f617e88b82d69d66ec369
 routing-game/adapter-sink-rg_box.js 5e29e48cb1d0827db65844338b94fa322595aacd5eeefb495495aad2b0e3049e
-routing-game/package.bin 10fd67fbf0c63e267e6b755ad6bc596aee9d341a73bb7130b8f5232775ff97fb
+routing-game/package.bin 0b555a258c6e3d48478262380b35b3e6250decbdc3d56d37d8441a4cd2015005
 routing-game/setup-1.json 387c54cbcab10403ac2820421b0a455dbe46fe3c04c2d8cc3ad7e7525b0610dc
 schedule warning GAME1033 ts/games/schedule/game.ts:18:40 The condition of "press" always holds: every value in the declared ranges of what it reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.
 schedule warning GAME1033 ts/games/schedule/game.ts:25:40 The condition of "start" always holds: every value in the declared ranges of what it reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.
 schedule warning GAME1033 ts/games/schedule/game.ts:29:38 The condition of "stop" always holds: every value in the declared ranges of what it reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.
-schedule/class-1.js d2c075a0486be9bd41ce68fc62fb34380a92dc7164b41cbba56c02e832b9aaa6
-schedule/class-2.js 3d228aaac83e8fc07647233ea2e10ac85504f0edb4d830fd0eed326035ebfb2b
+schedule/class-1.js 7b6f5a955d68a946a7150eadbe4f850285b182e5d419cea43dfa6e79dc296e7a
+schedule/class-2.js 2f51096b92d6fdf2318c32b4f98c41d7474b9d65b0f1767385447109906b80c7
 schedule/adapter-player-generic.js 2c58bf5ea7177addf5f041ea9251a97943b7f121fcac2e057a06891d39666c75
-schedule/package.bin 1572f360a668cf414b2b2c968c47cc92fe3aae272ed1d04d4165a375705a9df6
+schedule/package.bin 77d7ae66908a32bbddfda832b3d62a161fd2c7d5777a671afce8868fd36ee18f
 scoped-setup message GAME1031 ts/games/scoped-setup/game.ts:18:22 Nothing changes field "health" of class "player": it keeps its start value. A param, or a literal, says so.
 scoped-setup message GAME1031 ts/games/scoped-setup/game.ts:4:21 Nothing reads param "season" of the game: no rule, adapter or invariant does, so the value a setup gives it changes nothing.
 scoped-setup message GAME1031 ts/games/scoped-setup/game.ts:6:21 Nothing reads field "storm" of class "game": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
 scoped-setup warning GAME1033 ts/games/scoped-setup/game.ts:28:38 The condition of "storm" always holds: every value in the declared ranges of what it reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.
-scoped-setup/class-1.js aabffd6dcdd264e31d77587605cfc41892cb151ce342e1411cd3773275b001bb
-scoped-setup/class-2.js 02d0924f2ac1ce328cb7d118f872580cbef38c37b518bf12201e07747f5ec4fa
+scoped-setup/class-1.js 2b0fbd15a641463ed6ec4c15467c91134d19967e5964277e8576e3f83a27435f
+scoped-setup/class-2.js 1705daa3496977fa73bd2627cd75d0e620b5c0cba09b05fa0523ae84815b8b77
 scoped-setup/adapter-player-generic.js 32560a2a7a31e0976bd967de0f38a27c17d625e57f81e18547ad853bb929b239
-scoped-setup/package.bin 2495743b4eb8a03ad78d54f8fccf2ce56e193ae40437460ea6599089a0798b69
+scoped-setup/package.bin 798286932fc1c7b9f51d044fb93b5adfc72dc62a5d65cd50adf27730c29911d8
 snake warning GAME1019 ts/games/snake/game.ts:42:28 Class game's JS callbacks (2) are not verified: the checker takes each to set each field of the state it names to any value, leaves unknown what that touches, and its event is never stable.
-snake/class-1.js 0158c0bf6c42c227d457b67c126eb574a9ede3f58cc45913fdaf0d15aa3f674b
+snake/class-1.js c0163c6f4e1851c702595300ed75fc1563934df123bfbac8fdb7612a92b5746f
 snake/adapter-game-generic.js 3890f880e6423c6368a6eb34f7e4d4051952a782b39ec8350a82efeeda40615f
 snake/adapter-game-logic-v2.0.js 5a20b60a3f9619983f0f029e69f2d489bc2e13378a3013170de729bc8bebdd57
 snake/adapter-game-logic-v2.1.js 5a20b60a3f9619983f0f029e69f2d489bc2e13378a3013170de729bc8bebdd57
-snake/package.bin c98b4e9394e712fc1d68b351958361b55127aa10ce510dcdf36fe3402d486b6a
+snake/package.bin 600f5e6736d1fb85abd3e9fcd9af7fb55cb50960c0b148fb497e4ae93102b08a
 snake/setup-1.json faa777204ce068c5891a5b9246d1f4f96f3bba433db877d42ac822e5d9d537e9
 stress-games/quest message GAME1031 ts/games/stress-games/quest/game.ts:12:20 Nothing reads field "chapterDays" of class "game": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
 stress-games/quest message GAME1031 ts/games/stress-games/quest/game.ts:13:15 Nothing reads field "hazard" of class "game": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
@@ -294,10 +294,10 @@ stress-games/quest warning GAME1033 ts/games/stress-games/quest/game.ts:282:56 T
 stress-games/quest warning GAME1033 ts/games/stress-games/quest/game.ts:328:53 The condition of "receiveFuel" always holds: every value in the declared ranges of what it reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.
 stress-games/quest warning GAME1033 ts/games/stress-games/quest/game.ts:347:57 The condition of "takeInPatient" always holds: every value in the declared ranges of what it reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.
 stress-games/quest warning GAME1033 ts/games/stress-games/quest/game.ts:397:65 The condition of "relayInterference" always holds: every value in the declared ranges of what it reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.
-stress-games/quest/class-1.js 5f4661a71234a3647c898669b0cd36a5a10d31c75c7b861e18b1e86f7d5637b8
-stress-games/quest/class-2.js ff509e89df2910a3bd5d095ca211c6857f96732ce3926b5d8c4f42713b2d6e4e
-stress-games/quest/class-3.js edfc7914ba623a72a89a92d067e43ce30d327442699dea079e67da46b0ab0689
-stress-games/quest/package.bin 04975222ae87c94cd843f95e9204a047c0be66845c64a27dc80d6e54e3e09660
+stress-games/quest/class-1.js dac14392f0f4bf485140e3079c2160f5df20ebf09809f4e0938ec29617611959
+stress-games/quest/class-2.js 59d5a3183f24a6ebf868483332825112e1755443ae81967f63d1fc8c3a6ecdfe
+stress-games/quest/class-3.js 1d0a370b0fbf7fecec88f2d6f0f3a881de7df2ed93926e8e7980cb0b6789eda5
+stress-games/quest/package.bin 490f205888cbc0711d0e33a8a047cf929d25b06954ae988db4738eca37810d2b
 stress-games/survival message GAME1031 ts/games/stress-games/survival/game.ts:10:20 Nothing reads field "radioRadius" of class "game": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
 stress-games/survival message GAME1031 ts/games/stress-games/survival/game.ts:12:19 Nothing reads field "airQuality" of class "game": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
 stress-games/survival message GAME1031 ts/games/stress-games/survival/game.ts:13:20 Nothing reads field "daysElapsed" of class "game": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
@@ -310,10 +310,10 @@ stress-games/survival warning GAME1033 ts/games/stress-games/survival/game.ts:26
 stress-games/survival warning GAME1033 ts/games/stress-games/survival/game.ts:290:57 The condition of "chargeStorage" always holds: every value in the declared ranges of what it reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.
 stress-games/survival warning GAME1033 ts/games/stress-games/survival/game.ts:315:53 The condition of "stormDamage" always holds: every value in the declared ranges of what it reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.
 stress-games/survival warning GAME1033 ts/games/stress-games/survival/game.ts:326:61 The condition of "acceptFoodCrate" always holds: every value in the declared ranges of what it reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.
-stress-games/survival/class-1.js 8b928e9d6b11f631b4f6e74dd3c9fbd8d3ec4e77f355d5a1649b4aeb3db589da
-stress-games/survival/class-2.js e358a6e7ca1fec1f5f3f5c78f67336c217cc26df04800dffda0954b3769deea3
-stress-games/survival/class-3.js 47db2e9baa530b00eec214a2166bf902f6b275428379856b2bdc297e4fc84996
-stress-games/survival/package.bin abee3d255a0e5ddac87be338e02a8ad31ff988653c1cf3a2572541b6674ccb3e
+stress-games/survival/class-1.js a54b9d4b6d9ce51ae6baca95cf40ceb7d47c645c557ef298f04bb3a7d34a7662
+stress-games/survival/class-2.js 6f7fb7c92403ffd5143dc0562704b6b51d17e384cf0e73f10fa4c50fe0e4a0e9
+stress-games/survival/class-3.js b61d456642464744143286cb937eb67581a8d8b89e89a08e2ce0a6c057f03663
+stress-games/survival/package.bin 56d3fc8b1cbb8d3cd6084eb0ce5f8a59d39887a38343d5168018fabaf302ad73
 stress-games/territory message GAME1031 ts/games/stress-games/territory/game.ts:10:23 Nothing reads field "patrolCoverage" of class "game": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
 stress-games/territory message GAME1031 ts/games/stress-games/territory/game.ts:11:21 Nothing reads field "marketDemand" of class "game": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
 stress-games/territory message GAME1031 ts/games/stress-games/territory/game.ts:16:24 Nothing reads field "roadsMaintained" of class "game": no rule, adapter, invariant or other class does, so only the admin's live view shows it.
@@ -325,30 +325,30 @@ stress-games/territory warning GAME1033 ts/games/stress-games/territory/game.ts:
 stress-games/territory warning GAME1033 ts/games/stress-games/territory/game.ts:266:59 The condition of "receiveCoolant" always holds: every value in the declared ranges of what it reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.
 stress-games/territory warning GAME1033 ts/games/stress-games/territory/game.ts:277:57 The condition of "restoreEnergy" always holds: every value in the declared ranges of what it reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.
 stress-games/territory warning GAME1033 ts/games/stress-games/territory/game.ts:312:51 The condition of "clearDocks" always holds: every value in the declared ranges of what it reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.
-stress-games/territory/class-1.js a55580c4ae74e1ab945bde6833c731dcb0da436c0f0be128774e7f3d61eee160
-stress-games/territory/class-2.js 945c4beb287c7e785c74e3aaa076ba02ec10afa394d12f9ba49c75d267002590
-stress-games/territory/class-3.js f5b0494ce988e0cce386f3a5f38e0d943730c7ae59c60c6eb796de0c369130f8
-stress-games/territory/package.bin db44f2420b83236c0d9c9b32b326d2d970c54b4c9bd587392772ec6cc4981f7f
+stress-games/territory/class-1.js 90d2c92b9fb69c73279fc02552c5f151474a1b82a2f9d48d00980dd5c0fd1343
+stress-games/territory/class-2.js 295e8abfffb7abdf8b9a848856196724411ae2a2d787b2cf0d724ef066afb0d9
+stress-games/territory/class-3.js b175df4166f0d42ebe782c22bec1e2071a13520c20be2a1ee53ba2ce409b80b0
+stress-games/territory/package.bin a3ed17e6d955965d9e048a6303fa2cc0a0e7d7d0debab838d618c9a48d1ff72e
 teammates message GAME1031 ts/games/teammates/game.ts:14:27 Nothing changes field "open" of class "player": it keeps its start value. A param, or a literal, says so.
-teammates/class-1.js 385d7ae0d9f28246ed2e6dae0d40a7cb8079d93b96cb8cdae936640ad0924953
-teammates/class-2.js 3d228aaac83e8fc07647233ea2e10ac85504f0edb4d830fd0eed326035ebfb2b
+teammates/class-1.js 41af7203a8556023fe0f50e27aee9db07d3d3c7bbdd1811b791deef8f28a6e45
+teammates/class-2.js 2f51096b92d6fdf2318c32b4f98c41d7474b9d65b0f1767385447109906b80c7
 teammates/adapter-player-generic.js 26cc43a694465acb6a1c05e5dbc10d12ae3f9c39a892f88a7e952bb33bcb841f
-teammates/package.bin d6942afad9c5bd84d473fa70a6735ddf739b6854a25c2a25eb30c3634b8c8540
-timers/class-1.js 47a7577a3710fa7aa24fd47f7cfbd32b3a337b503d292dd07c3c5eb71a9b1c5d
-timers/class-2.js 3d228aaac83e8fc07647233ea2e10ac85504f0edb4d830fd0eed326035ebfb2b
+teammates/package.bin 391bf117a6ffb99e2467a538e941be2f873bbd76f28ca79018fcebf0eff8a409
+timers/class-1.js de2749f6e9a33176342aca46cd83a04c064551395d72ffc2dfc8c36d86b639c6
+timers/class-2.js 2f51096b92d6fdf2318c32b4f98c41d7474b9d65b0f1767385447109906b80c7
 timers/adapter-player-generic.js 14e90396941e2e928ca1e240d6c63798eb708b3a593985d79c141d19815c6d9b
 timers/adapter-player-s3-root.js 8e707be44b4e9bc83018dc5fba014fc41beb3282c42c8490cb83817a52fbe194
-timers/package.bin 63e08561817bdd70fb654bb419b7fb6470e44b689e0110cbf7f288930090c41d
+timers/package.bin 61fdec791a065bd9a576fd6ae127d83ae4945192d88eb9d4d6ae3471bb3315b3
 trouble-in-town message GAME1015 ts/games/trouble-in-town/game.ts:24:25 The timeline holds at least 135 timeline events of the widest type, "disaster" (10 bytes each), in 1357 bytes; each organizer pause and resume takes 12 of them.
 trouble-in-town warning GAME1015 ts/games/trouble-in-town/game.ts:24:25 Timeline event "disaster" may be pushed an unbounded number of times in one session (after beginNorth [game.ts:27] emit "disaster", a later root input can emit "disaster" again); once the timeline is full the root refuses further pushes and the game goes on without them. Only the organizer's inputs push it: about 135 fit.
-trouble-in-town/class-1.js 501a0e9c314af453159367d332cb00158672371a1c581ccb2198697c31be5c23
-trouble-in-town/class-2.js 1cdb720705ee4b3c5a8d757449ab65c938dc7297fa6e4f08ea5410fc9f5bf97b
-trouble-in-town/class-3.js 37fb5221e03ee50aa26d1892ff67217254e7ba5ca0164d601c6f6d2c7de66d80
+trouble-in-town/class-1.js c9714b9006942f7ba8caf753f20efc5a61047e596ceeb65b2da4d6c5c7b32880
+trouble-in-town/class-2.js e1cafda5f13f8cd9651427ac0d1483c7f6f9b37d011508db96bf1b39827d2a53
+trouble-in-town/class-3.js f92d9509c06bd15aa46f72ff7024547ada2fdf477387135d82813622f9630f49
 trouble-in-town/adapter-game-generic.js 770b654b9b2eae42d72abb154d61992cdc7e87635db0e6d26e267fd3df65d0ef
 trouble-in-town/adapter-station-generic.js c0943c98d617c894710685f4d77fd1bf40ef6eba57544ccf9f403e6c7f427b7d
 trouble-in-town/adapter-surveillance-generic.js df06c756383e12db33979232a4acae88fa0c35fbbe2f0e664c9d4db13f1f0f9d
-trouble-in-town/package.bin 8c15d35caff0c79ceb7675970bbf114d25d5594fba291f30467582d412369857
+trouble-in-town/package.bin b9cdf6bb7b3d586c2aa808107aaa46bccb537339b49e084e84a59f8543452ffc
 widths warning GAME1033 ts/games/widths/game.ts:19:39 The condition of "store" always holds: every value in the declared ranges of what it reads meets it. Remove it, or make it test what you meant; a write past a field's bounds stops at the bound by itself.
-widths/class-1.js 1ace9eab925df95c2d46a3c2a92c478a4e54f6e74cecc14e19b50b4c6d36bfc9
-widths/class-2.js 3d228aaac83e8fc07647233ea2e10ac85504f0edb4d830fd0eed326035ebfb2b
-widths/package.bin cdebc1b79cf9545bd1b1370211903b2e86f5d5eaed066152af70bff94ac0a0d7
+widths/class-1.js 0c7e4311cc8726a3048c7b92978d9010a03b08b67994806c05d437ddda5e9251
+widths/class-2.js 2f51096b92d6fdf2318c32b4f98c41d7474b9d65b0f1767385447109906b80c7
+widths/package.bin c916be7171375aae1f1addb92d2a98e3a1fe2947df446dc00a01d25a47a8f567

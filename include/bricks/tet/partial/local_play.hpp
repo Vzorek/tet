@@ -452,7 +452,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
 
         m_journal.records([&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
             if (bytes[0] == LocalRecords::write_kind) {
-                if (auto write = LocalRecords::write(bytes); write.number == number)
+                if (auto write = LocalRecords::write(bytes, m_owner); write.number == number)
                     out = std::move(write);
             }
 
@@ -1072,6 +1072,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         void reset() {
             count = 0;
             started.reset();
+            write.event = 0;
+            write.when = 0;
             write.parts.clear();
             overflow = false;
         }
@@ -1132,7 +1134,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         std::uint32_t made = 0;                           ///< Requests made, as replay counts them.
         std::vector<typename Outbox::Request> unsynced{}; ///< `R` records from `first_unsynced` on.
         std::vector<typename Outbox::Request> pending{};  ///< Requests replay made whose `R` record is not seen yet.
-        shared::Write unwritten{};                        ///< The write replay made whose `W` is not seen yet, if any.
+        shared::Write unwritten{}; ///< The write of the last event whose `W` is not seen yet; numbered 0 if none.
     };
 
     /// What `late` last saw: the timeline's entries and the timeline events applied.
@@ -1584,7 +1586,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             return Result::Full;
 
         m_staged.write.event = static_cast<std::uint8_t>(call.code);
-        stage(candidate);
+        stage(candidate, m_staged.write);
         // One time for both its records, no earlier than the last write's: the session clock may step back.
         const auto made = std::max({m_written_at, time.session, heard(time.session)});
         m_staged.write.when = made;
@@ -2305,7 +2307,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             reserve += LocalRecords::max_request_bytes - Outbox::max_data_bytes + m_staged.requests[i].data.size() + 3;
 
         if (const auto parts = m_staged.write.parts.size())
-            reserve += 1 + shared::Write::fixed_bytes + parts * shared::Write::part_bytes + 3;
+            reserve += 1 + shared::Write::own_fixed_bytes + parts * shared::Write::part_bytes + 3;
 
         close();
 
@@ -2444,9 +2446,9 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         return false;
     }
 
-    /// Stages with the write of the event that leaves `state` each value of this device that `all` reads and that it
-    /// has not written as it is there.
-    void stage(const State& state) {
+    /// Adds to `write`, of the event that leaves `state`, each value of this device that `all` reads and that it has not
+    /// written as it is there.
+    void stage(const State& state, shared::Write& write) {
         const auto [first, count] = owned();
         m_own.resize(count, shared::absent);
 
@@ -2454,7 +2456,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             const auto value = own(state, first + i);
 
             if (value != m_own[i])
-                m_staged.write.parts.push_back(
+                write.parts.push_back(
                     {.operation = shared::Operation::Own, .slot = static_cast<std::uint8_t>(first + i), .amount = value});
         }
     }
@@ -2466,9 +2468,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
             return;
 
         shared::Write write{.when = time.session, .parts = {}};
-        std::swap(write, m_staged.write);
-        stage(m_state);
-        std::swap(write, m_staged.write);
+        stage(m_state, write);
         this->write(write);
     }
 
@@ -2512,7 +2512,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
     void retake() {
         m_journal.records([&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t) {
             if (bytes[0] == LocalRecords::write_kind)
-                m_held->hold(LocalRecords::write(bytes));
+                m_held->hold(LocalRecords::write(bytes, m_owner));
 
             return true;
         });
@@ -2617,7 +2617,8 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
      * through the class as `Replay` does, guards included, with no reservations. The outbox
      * gets the `R` records from the oldest unsynced one on (acks are cumulative and marked in order); a request replay
      * makes whose `R` record is missing (power cut right after its event) is journaled again, and so is a write whose
-     * `W` is; every `W` of the session is held again. A boot restores no open
+     * `W` is, with the device's own values that its event changed; every `W` of the session is held again. What follows a
+     * `U` ran on the state it rebuilt, and replays on it (`rebuilt`). A boot restores no open
      * transaction, and its reserved units stay in its fields, but for a giving responder's: each
      * `H` after the newest `P` with no ending after it is ended given up, by its mode, at the first `expire`.
      * The responder table is rebuilt from the responders' endings and held marks after the
@@ -2662,6 +2663,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         m_interactions.shared_values = m_held.get();
         const auto after = from ? *from + 1 : 0;
         const auto start = std::min(after, boot.first_unsynced.value_or(after));
+        const auto late = rebuilt(from);
         const Replay replay(m_game, m_session, m_owner, m_staged, m_values);
         Replay::Played played{.state = m_state,
                               .sequence = m_sequence,
@@ -2675,7 +2677,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                     if (!m_held)
                         throw std::runtime_error("a write to no shared value");
 
-                    const auto write = LocalRecords::write(bytes);
+                    const auto write = LocalRecords::write(bytes, m_owner);
 
                     // Every write of this device is journaled but those it learned of from the root's answer alone.
                     if (write.number > m_held->heard(m_owner) + 1)
@@ -2684,7 +2686,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                     if (write.number > m_held->heard(m_owner))
                         wrote(write);
 
-                    boot.unwritten.parts.clear();
+                    boot.unwritten = {};
                     return true;
                 }
 
@@ -2743,19 +2745,31 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                     return true;
                 }
 
-                if (index >= after) {
-                    replay.apply(played, bytes);
+                if (index < after)
+                    return true;
 
-                    if (!m_staged.write.parts.empty()) {
-                        const auto event = LocalRecords::event(bytes, m_game);
-                        boot.unwritten = std::move(m_staged.write);
-                        boot.unwritten.event = event.code;
-                        boot.unwritten.when = event.made;
-                        boot.unwritten.number = event.write.value_or(0);
-                    }
+                replay.apply(played, bytes);
 
-                    made(boot);
+                if (bytes[0] == LateRecord::kind) {
+                    const auto& from_late = std::ranges::find(late, index, &Rebuilt::index)->played;
+
+                    if (from_late.sequence != played.sequence)
+                        throw std::runtime_error("a late record's rebuild lost records");
+
+                    played = from_late;
                 }
+
+                if (bytes[0] == LocalRecords::event_kind) {
+                    const auto event = LocalRecords::event(bytes, m_game);
+
+                    if (const auto number = event.write.value_or(0))
+                        boot.unwritten = {.number = number,
+                                          .when = event.made,
+                                          .event = event.code,
+                                          .parts = m_staged.write.parts};
+                }
+
+                made(boot);
 
                 return true;
             });
@@ -2767,18 +2781,22 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         m_timeline_events = played.timeline_events;
         m_ongoing = played.ongoing;
         m_corrected = played.corrected;
-        relate(from);
 
         for (const auto& escrow : held) {
             m_book.resolve({.initiator = escrow.initiator, .sequence = escrow.sequence, .accepted = true});
             m_book.add(escrow);
         }
 
-        // Its event gave it a number, which may follow on writes only the root's answer told of.
-        if (!boot.unwritten.parts.empty() && boot.unwritten.number > m_held->heard(m_owner) + 1)
-            m_held->start(boot.unwritten);
+        // Cut off from the last event, so the state is the one that left.
+        if (boot.unwritten.number) {
+            stage(m_state, boot.unwritten);
 
-        write(boot.unwritten);
+            // Its event gave it a number, which may follow on writes only the root's answer told of.
+            if (boot.unwritten.number > m_held->heard(m_owner) + 1)
+                m_held->start(boot.unwritten);
+
+            write(boot.unwritten);
+        }
 
         for (auto& request : boot.pending) {
             const auto ending = request.type == Report::type;
@@ -2980,12 +2998,18 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         return out;
     }
 
+    /// The play a `U` record rebuilt, after it; `index` is the record's in the session.
+    struct Rebuilt {
+        std::size_t index = 0;
+        Replay::Played played{};
+    };
+
     /**
-     * After boot replayed from the newest `P`: if a `U` came after it, the state is rebuilt from the newest `P` before
-     * the first record its entries may change, after the `U` before it, or from the session's start, through every `U`
-     * since (`LateEntries::Sequence`).
+     * What each `U` after the `newest` `P` rebuilt, oldest first: from the newest `P` before the first record the first
+     * one's entries may change, after the `U` before it, or from the session's start, through every `U` since
+     * (`LateEntries::Sequence`).
      */
-    void relate(std::optional<std::size_t> newest) {
+    std::vector<Rebuilt> rebuilt(std::optional<std::size_t> newest) {
         std::vector<std::pair<std::size_t, LateRecord>> undos; // Newest first.
         std::vector<std::pair<std::size_t, Replay::Played>> snapshots;
         std::vector<std::pair<std::size_t, std::uint32_t>> made; // The first session clock of each `E` and `C`.
@@ -3019,7 +3043,7 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
         }
 
         if (!target)
-            return;
+            return {};
 
         if (*target + 1 < undos.size())
             previous = undos[*target + 1].first + 1;
@@ -3044,18 +3068,21 @@ template <chronicler::Journal Log> class BasicLocalPlay final : public bayou::Ho
                                        base == snapshots.end() ? Replay::Played{.state = m_initial} : base->second);
         const auto from = base == snapshots.end() ? std::optional<std::size_t>{} : std::optional(base->first);
 
+        const auto last = undos.front().first;
+        const auto oldest = undos[*target].first;
+        std::vector<Rebuilt> out;
+
         m_journal.records([&](const DeviceJournal::Entry&, std::span<const std::uint8_t> bytes, std::size_t index) {
             if ((!from || index > *from) && bytes[0] != LocalRecords::answer_kind)
                 sequence.apply(bytes);
 
-            return true;
+            if (bytes[0] == LateRecord::kind && index >= oldest)
+                out.push_back({.index = index, .played = sequence.played()});
+
+            return index < last;
         });
 
-        if (sequence.played().sequence != m_sequence)
-            throw std::runtime_error("a late record's rebuild lost records");
-
-        m_state = sequence.played().state;
-        m_ongoing = sequence.played().ongoing;
+        return out;
     }
 
     /// Replay sends no request again: it numbers each one and keeps it until its `R` record is seen.
