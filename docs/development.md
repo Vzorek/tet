@@ -204,7 +204,9 @@ result and time. What failed leaves its output and a screenshot of each page tha
 
 Without a browser it fails rather than leave anything out: a run that skipped them looks like one that passed. Playwright's exact
 version is in `scripts/browser/package.json`, and each version of Playwright drives one build of Chromium and one of Firefox, so all are pinned there; to
-move them, change it and run `npm install --prefix scripts/browser`. `PLAYWRIGHT_MODULE` (the path of a Playwright's `index.mjs`) and
+move them, change it and run `npm install --prefix scripts/browser`. A Playwright has browsers only for the systems it knew when it was made, so the
+Action's job runs on a named Ubuntu, 24.04, rather than on GitHub's latest, which moves by itself: 1.59.1 has none for 26.04. A newer Playwright may
+let the job move to a newer Ubuntu. `PLAYWRIGHT_MODULE` (the path of a Playwright's `index.mjs`) and
 `CHROMIUM_PATH` and `FIREFOX_PATH` take installed ones instead.
 
 ## Property-based tests of the compiler

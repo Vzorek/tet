@@ -113,7 +113,7 @@ jobs:
   # Without a browser they fail. Playwright is at the version of scripts/browser/package-lock.json, which is of one Chromium and one Firefox.
   browser:
     needs: [check, build]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # Not latest: the pinned Playwright has no browsers for a newer Ubuntu. The two move together.
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
