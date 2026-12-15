@@ -230,9 +230,10 @@ await journey("rules-to-event", "From the rules to the event", async (j) => {
     assert.match(await steps.first().innerText(), /1\. Game event/);
     assert.match(await steps.nth(1).innerText(), /2\. Pause/);
     await shot(page, "The map, a farmer's box and the schedule");
+    // The button goes from the device's colours to light, then to dark, then back.
     await game.locator("#theme").click();
-    await shot(page, "The other colours");
     await game.locator("#theme").click();
+    await shot(page, "In dark colours");
     await game.locator("#theme").click();
   });
 
@@ -314,6 +315,9 @@ await journey("rules-to-event", "From the rules to the event", async (j) => {
     await grain.first().waitFor();
     await grain.first().fill("40");
     await shot(page, "Forty, before the tick");
+    await page.setViewportSize(phone);
+    await shot(page, "The same on a phone");
+    await page.setViewportSize(desk);
     await game.locator(".box.pinned form.values").getByRole("button", { name: "Set" }).click();
     await farmerState().filter({ hasText: '"grain": 40' }).waitFor();
     await shot(page, "Set");
@@ -349,10 +353,11 @@ await journey("rules-to-event", "From the rules to the event", async (j) => {
     await shot(page, "It asks what is lost");
     await at.agree("Change");
     await game.locator("#give .counts", { hasText: "mill: 2 devices, it expects at most 1." }).waitFor();
-    await at.joined("generic 0005");
     await shot(page, "Two mills");
     await at.mode("Play");
     await game.locator("#bar.running").waitFor();
+    // Prepare shows what was asked for; the box itself is a mill once it has joined again.
+    await game.locator("#live-devices li", { hasText: "generic 0005" }).filter({ hasText: "flour=0" }).waitFor({ timeout: 60_000 });
     await shot(page, "Back in Play");
   });
 
@@ -388,9 +393,10 @@ await journey("rules-to-event", "From the rules to the event", async (j) => {
     const organizer = await j.page({ viewport: phone, hasTouch: true, isMobile: true });
     await organizer.goto(/Admin: (\S+)/.exec(studio.output())[1]);
     await organizer.locator("body[data-ready]").waitFor();
+    await organizer.locator("#bar-game", { hasText: "Connecting" }).waitFor({ state: "detached", timeout: 60_000 });
     await shot(organizer, "The admin page opens");
     text("What can be pressed there, smaller than 44 px either way", (await smallTargets(organizer)).join("\n"));
-    await organizer.getByRole("button", { name: "Details" }).or(organizer.locator("#toggle-panel")).first().click();
-    await shot(organizer, "Its panel");
+    await organizer.getByRole("link", { name: /^(Play|Done setting up)/ }).click();
+    await shot(organizer, "Play, without a root");
   });
 });
